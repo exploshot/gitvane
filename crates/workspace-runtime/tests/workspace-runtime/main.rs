@@ -1,11 +1,19 @@
 #[path = "../admitted_reads.rs"]
 mod admitted_reads;
+#[path = "../agent_bus.rs"]
+mod agent_bus;
+#[path = "../agent_history.rs"]
+mod agent_history;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
+#[path = "../agent_run_io.rs"]
+mod agent_run_io;
 #[path = "../agent_run_microvm.rs"]
 mod agent_run_microvm;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
+#[path = "../agent_tooling.rs"]
+mod agent_tooling;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
 #[path = "../clone_operation.rs"]
@@ -40,6 +48,8 @@ mod microvm_launch;
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]
 mod native_mutation_protocol;
+#[path = "../overlap.rs"]
+mod overlap;
 #[path = "../path_probe.rs"]
 mod path_probe;
 #[path = "../pull_request_inbox_gate.rs"]

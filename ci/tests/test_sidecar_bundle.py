@@ -58,6 +58,13 @@ class SidecarBundleTests(unittest.TestCase):
         })
         self.assertEqual(config['bundle']['resources']['resources/sidecar-manifest.json'],
                          'sidecar-manifest.json')
+        resources = config['bundle']['resources']
+        self.assertEqual(len(resources), 7)
+        self.assertEqual(resources['resources/guest-image/kernel'], 'guest-image/kernel')
+        self.assertEqual(resources['resources/guest-image/rootfs.img.gz'], 'guest-image/rootfs.img.gz')
+        self.assertEqual(resources['resources/guest-image/manifest.json'], 'guest-image/manifest.json')
+        for name in ('cloud-hypervisor', 'virtiofsd', 'manifest.json'):
+            self.assertEqual(resources[f'resources/sidecars/{name}'], f'sidecars/{name}')
         self.assertEqual(base['bundle']['linux']['deb']['files']['/etc/apparmor.d/gitvane'],
                          'linux/apparmor/gitvane')
         self.assertEqual(base['bundle']['linux']['deb']['postInstallScript'],
@@ -67,6 +74,8 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertIn('sidecars.file(\'cloud-hypervisor\')', builder)
         self.assertIn('sidecars.file(\'virtiofsd\')', builder)
         self.assertIn('sidecars.file(\'manifest.json\')', builder)
+        self.assertIn("withDirectory('/src/src-tauri/resources/guest-image', guest)", builder)
+        self.assertIn("withDirectory('/src/src-tauri/resources/sidecars', sidecars)", builder)
         self.assertEqual(builder.count('check_sidecar_bundle.py /tmp/gitvane-deb'), 1)
         self.assertEqual(builder.count("'/src/tools/ci/check_sidecar_bundle.py', '/tmp/squashfs-root'"), 1)
         self.assertEqual(builder.count('apparmor_parser -Q -K /tmp/gitvane-policy/etc/apparmor.d/gitvane'), 1)

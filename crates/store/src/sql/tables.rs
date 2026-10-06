@@ -2,6 +2,21 @@ pub const SQL_RECORD_SUBJECT: &str = "sql_record";
 pub const SQL_DATABASE_SUBJECT: &str = "sql_database";
 pub const AGENT_RUNS_TABLE: &str = "agent_runs";
 pub const AGENT_RUN_STEPS_TABLE: &str = "agent_run_steps";
+pub const AGENT_RUN_PROVENANCE_TABLE: &str = "agent_run_provenance";
+pub const AGENT_TOOL_CALLS_TABLE: &str = "agent_tool_calls";
+pub const MCP_SERVER_ACTIVATIONS_TABLE: &str = "mcp_server_activations";
+pub const MCP_APPROVAL_SCOPE_TABLE: &str = "mcp_approval_scope";
+pub const MCP_APPROVAL_POLICY_DIGESTS_TABLE: &str = "mcp_approval_policy_digests";
+pub const MCP_APPROVAL_BOUNDARIES_TABLE: &str = "mcp_approval_boundaries";
+pub const MCP_TOOL_APPROVALS_TABLE: &str = "mcp_tool_approvals";
+pub const AGENT_RUN_UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
+pub const BUS_PRINCIPALS_TABLE: &str = "bus_principals";
+pub const BUS_MAILBOXES_TABLE: &str = "bus_mailboxes";
+pub const BUS_GRANTS_TABLE: &str = "bus_grants";
+pub const BUS_THREADS_TABLE: &str = "bus_threads";
+pub const BUS_MESSAGES_TABLE: &str = "bus_messages";
+pub const BUS_DELIVERIES_TABLE: &str = "bus_deliveries";
+pub const BUS_CLOCK_STATE_TABLE: &str = "bus_clock_state";
 pub const MICROVM_SESSIONS_TABLE: &str = "microvm_sessions";
 pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
 pub const REPOSITORY_TABLE: &str = "repository";
@@ -61,15 +76,33 @@ pub const DURABLE_PROVIDER_PROFILES_TABLE: &str = "durable_provider_profiles";
 pub const DURABLE_AUTHORIZED_REPOSITORIES_TABLE: &str = "durable_authorized_repositories";
 pub const DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE: &str = "durable_remote_deployment_consent";
 pub const DURABLE_REPOSITORY_CONFIGURATION_TABLE: &str = "durable_repository_configuration";
+pub const REPOSITORY_CONFIGURATION_LEGACY_KEYS_TABLE: &str = "repository_configuration_legacy_keys";
 pub const DURABLE_ACCOUNT_REGISTRY_TABLE: &str = "durable_account_registry";
 pub const DURABLE_TRACKER_CONNECTIONS_TABLE: &str = "durable_tracker_connections";
 pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
-pub const SQL_TABLE_NAMES: [&str; 66] = [
+pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
+pub const SQL_TABLE_NAMES: [&str; 83] = [
+    MCP_APPROVAL_SCOPE_TABLE,
+    MCP_APPROVAL_POLICY_DIGESTS_TABLE,
+    MCP_APPROVAL_BOUNDARIES_TABLE,
+    MCP_TOOL_APPROVALS_TABLE,
     AGENT_RUNS_TABLE,
+    MODEL_ACCOUNT_POOL_TABLE,
     AGENT_RUN_STEPS_TABLE,
+    AGENT_RUN_PROVENANCE_TABLE,
+    AGENT_TOOL_CALLS_TABLE,
+    MCP_SERVER_ACTIVATIONS_TABLE,
+    AGENT_RUN_UNREAD_OUTPUT_TABLE,
+    BUS_PRINCIPALS_TABLE,
+    BUS_MAILBOXES_TABLE,
+    BUS_GRANTS_TABLE,
+    BUS_THREADS_TABLE,
+    BUS_MESSAGES_TABLE,
+    BUS_DELIVERIES_TABLE,
+    BUS_CLOCK_STATE_TABLE,
     MICROVM_SESSIONS_TABLE,
     MICROVM_RESIDUE_TABLE,
     RECENT_REPOSITORY_TABLE,
@@ -82,6 +115,7 @@ pub const SQL_TABLE_NAMES: [&str; 66] = [
     DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
     DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
     DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+    REPOSITORY_CONFIGURATION_LEGACY_KEYS_TABLE,
     DURABLE_ACCOUNT_REGISTRY_TABLE,
     DURABLE_TRACKER_CONNECTIONS_TABLE,
     DURABLE_TRACKER_BINDINGS_TABLE,

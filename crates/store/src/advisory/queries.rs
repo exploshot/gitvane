@@ -10,26 +10,25 @@ use shared_types::{
 };
 
 use super::records::{self, AdvisoryPackage, MAX_METADATA_BYTES, MAX_PACKAGE_RANGES};
+use super::schema::rejected_packages::dsl as rejected;
 use super::{ADVISORY_MIGRATIONS, INVALID_STATE, database_error, invalid};
 
 const COUNT_ECOSYSTEM_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ?";
 const REVALIDATED_ECOSYSTEM_ROWS: usize = 1;
 const REVALIDATE_SQL: &str = "UPDATE sync_provenance SET fetched_at = ? WHERE ecosystem = ? AND revision = ? AND fetched_at <= ?";
-const COUNT_ADVISORIES_SQL: &str = "SELECT count(*) AS value FROM advisories";
 const DELETE_ECOSYSTEM_SQL: &str = "DELETE FROM sync_provenance WHERE ecosystem = ?";
 const INSERT_PROVENANCE_SQL: &str =
     "INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES (?, ?, ?)";
 const PROVENANCE_SQL: &str = "SELECT revision, fetched_at FROM sync_provenance WHERE ecosystem = ?";
-const OLDEST_ECOSYSTEM_SQL: &str = "SELECT ecosystem FROM sync_provenance WHERE ecosystem <> ? ORDER BY fetched_at, ecosystem LIMIT 1";
 const INSERT_ADVISORY_SQL: &str = "INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ecosystem, identifier) DO NOTHING";
 const MATCH_METADATA_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ? AND identifier = ? AND summary = ? AND severity_json = ? AND links_json = ? AND source_licence = ? AND withdrawn = ?";
-const INSERT_PACKAGE_SQL: &str = "INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES (?, ?, ?, ?, ?)";
-const INSERT_RANGE_SQL: &str = "INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+const INSERT_PACKAGE_SQL: &str = "INSERT INTO affected_packages (ecosystem, identifier, name, normalized_name, fixed_versions_json, affected_versions_json) VALUES (?, ?, ?, ?, ?, ?)";
+const INSERT_RANGE_SQL: &str = "INSERT INTO affected_ranges (ecosystem, identifier, name, normalized_name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 const INSERT_ALIAS_SQL: &str =
     "INSERT INTO aliases (ecosystem, identifier, alias) VALUES (?, ?, ?) ON CONFLICT DO NOTHING";
-const FINDINGS_SQL: &str = "SELECT a.identifier, a.summary, a.severity_json, a.links_json, a.source_licence, a.withdrawn, p.fixed_versions_json, p.affected_versions_json FROM advisories a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.name = ? ORDER BY a.identifier LIMIT ?";
-const RANGES_SQL: &str = "SELECT identifier, introduced, fixed, kind, last_affected, range_limit FROM (SELECT identifier, introduced, fixed, kind, last_affected, range_limit, row_number() OVER (PARTITION BY identifier ORDER BY ordinal) AS position FROM affected_ranges WHERE ecosystem = ? AND name = ?) WHERE position <= ? ORDER BY identifier, position";
-const ALIASES_SQL: &str = "SELECT identifier, alias FROM (SELECT a.identifier, a.alias, row_number() OVER (PARTITION BY a.identifier ORDER BY a.alias) AS position FROM aliases a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.name = ?) WHERE position <= ? ORDER BY identifier, alias";
+const FINDINGS_SQL: &str = "SELECT a.identifier, a.summary, a.severity_json, a.links_json, a.source_licence, a.withdrawn, p.fixed_versions_json, p.affected_versions_json FROM advisories a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.normalized_name = ? ORDER BY a.identifier LIMIT ?";
+const RANGES_SQL: &str = "SELECT identifier, introduced, fixed, kind, last_affected, range_limit FROM (SELECT identifier, introduced, fixed, kind, last_affected, range_limit, row_number() OVER (PARTITION BY identifier ORDER BY ordinal) AS position FROM affected_ranges WHERE ecosystem = ? AND normalized_name = ?) WHERE position <= ? ORDER BY identifier, position";
+const ALIASES_SQL: &str = "SELECT identifier, alias FROM (SELECT a.identifier, a.alias, row_number() OVER (PARTITION BY a.identifier ORDER BY a.alias) AS position FROM aliases a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.normalized_name = ?) WHERE position <= ? ORDER BY identifier, alias";
 const BYTES_SQL: &str =
     "SELECT page_count * page_size AS value FROM pragma_page_count(), pragma_page_size()";
 const TABLES_SQL: &str =
@@ -51,12 +50,6 @@ pub(super) struct ProvenanceRow {
     pub revision: String,
     #[diesel(sql_type = BigInt)]
     pub fetched_at: i64,
-}
-
-#[derive(QueryableByName)]
-struct EcosystemRow {
-    #[diesel(sql_type = Text)]
-    ecosystem: String,
 }
 
 #[derive(QueryableByName)]
@@ -143,13 +136,6 @@ pub(super) fn occupied_bytes(connection: &mut SqliteConnection) -> Result<u64> {
     u64::try_from(row.value).map_err(database_error)
 }
 
-pub(super) fn record_count(connection: &mut SqliteConnection) -> Result<i64> {
-    Ok(diesel::sql_query(COUNT_ADVISORIES_SQL)
-        .get_result::<Scalar>(connection)
-        .map_err(database_error)?
-        .value)
-}
-
 pub(super) fn delete_ecosystem(
     connection: &mut SqliteConnection,
     ecosystem: Ecosystem,
@@ -187,23 +173,6 @@ pub(super) fn provenance(
         .map_err(database_error)
 }
 
-pub(super) fn oldest_other_ecosystem(
-    connection: &mut SqliteConnection,
-    ecosystem: Ecosystem,
-) -> Result<Option<Ecosystem>> {
-    let row = diesel::sql_query(OLDEST_ECOSYSTEM_SQL)
-        .bind::<Text, _>(ecosystem.name())
-        .get_result::<EcosystemRow>(connection)
-        .optional()
-        .map_err(database_error)?;
-    row.map(|row| match row.ecosystem.as_str() {
-        "npm" => Ok(Ecosystem::Npm),
-        "cratesIo" => Ok(Ecosystem::CratesIo),
-        _ => Err(invalid(INVALID_STATE)),
-    })
-    .transpose()
-}
-
 pub(super) fn insert_package(
     connection: &mut SqliteConnection,
     ecosystem: Ecosystem,
@@ -216,6 +185,7 @@ pub(super) fn insert_package(
     let links = serde_json::to_string(&finding.links).map_err(database_error)?;
     let versions = serde_json::to_string(&finding.affected_versions).map_err(database_error)?;
     let fixed = serde_json::to_string(&finding.fixed_versions).map_err(database_error)?;
+    let normalized_name = records::normalized_package_name(ecosystem, &package.name);
     diesel::sql_query(INSERT_ADVISORY_SQL)
         .bind::<Text, _>(eco)
         .bind::<Text, _>(id)
@@ -243,6 +213,7 @@ pub(super) fn insert_package(
         .bind::<Text, _>(eco)
         .bind::<Text, _>(id)
         .bind::<Text, _>(&package.name)
+        .bind::<Text, _>(&normalized_name)
         .bind::<Text, _>(fixed)
         .bind::<Text, _>(versions)
         .execute(connection)
@@ -252,6 +223,7 @@ pub(super) fn insert_package(
             .bind::<Text, _>(eco)
             .bind::<Text, _>(id)
             .bind::<Text, _>(&package.name)
+            .bind::<Text, _>(&normalized_name)
             .bind::<BigInt, _>(i64::try_from(ordinal).map_err(database_error)?)
             .bind::<Text, _>(&range.introduced)
             .bind::<Nullable<Text>, _>(range.fixed.as_deref())
@@ -272,15 +244,63 @@ pub(super) fn insert_package(
     Ok(())
 }
 
+pub(super) fn insert_marker(
+    connection: &mut SqliteConnection,
+    marker: &shared_types::RejectedAdvisoryPackage,
+) -> Result<()> {
+    let normalized_name = records::normalized_package_name(marker.ecosystem, &marker.name);
+    diesel::insert_into(rejected::rejected_packages)
+        .values((
+            rejected::ecosystem.eq(marker.ecosystem.name()),
+            rejected::name.eq(marker.name.as_str()),
+            rejected::normalized_name.eq(normalized_name.as_str()),
+            rejected::identifier.eq(marker.identifier.as_str()),
+            rejected::reason_code.eq(marker.reason_code.name()),
+        ))
+        .on_conflict_do_nothing()
+        .execute(connection)
+        .map_err(database_error)?;
+    Ok(())
+}
+
+pub(super) fn rejected_identifiers(
+    connection: &mut SqliteConnection,
+    ecosystem: Ecosystem,
+    name: &str,
+) -> Result<Vec<String>> {
+    let normalized_name = records::normalized_package_name(ecosystem, name);
+    let rows = rejected::rejected_packages
+        .filter(rejected::ecosystem.eq(ecosystem.name()))
+        .filter(rejected::normalized_name.eq(normalized_name.as_str()))
+        .order(rejected::identifier.asc())
+        .select((rejected::identifier, rejected::reason_code))
+        .limit(i64::try_from(MAX_ADVISORY_FINDINGS + 1).map_err(database_error)?)
+        .load::<(String, String)>(connection)
+        .map_err(database_error)?;
+    if rows.len() > MAX_ADVISORY_FINDINGS {
+        return Err(invalid(records::COUNT_EXCEEDED));
+    }
+    let mut identifiers = Vec::with_capacity(rows.len());
+    for (identifier, code) in rows {
+        records::text(&identifier, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
+        if code != shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid.name() {
+            return Err(invalid(INVALID_STATE));
+        }
+        identifiers.push(identifier);
+    }
+    Ok(identifiers)
+}
+
 pub(super) fn lookup(
     connection: &mut SqliteConnection,
     ecosystem: Ecosystem,
     name: &str,
 ) -> Result<Vec<AdvisoryFinding>> {
     let limit = i64::try_from(MAX_ADVISORY_FINDINGS + 1).map_err(database_error)?;
+    let normalized_name = records::normalized_package_name(ecosystem, name);
     let rows = diesel::sql_query(FINDINGS_SQL)
         .bind::<Text, _>(ecosystem.name())
-        .bind::<Text, _>(name)
+        .bind::<Text, _>(&normalized_name)
         .bind::<BigInt, _>(limit)
         .load::<FindingRow>(connection)
         .map_err(database_error)?;
@@ -304,7 +324,7 @@ pub(super) fn lookup(
     }
     let ranges = diesel::sql_query(RANGES_SQL)
         .bind::<Text, _>(ecosystem.name())
-        .bind::<Text, _>(name)
+        .bind::<Text, _>(&normalized_name)
         .bind::<BigInt, _>(i64::try_from(MAX_PACKAGE_RANGES + 1).map_err(database_error)?)
         .load::<RangeRow>(connection)
         .map_err(database_error)?;
@@ -323,7 +343,7 @@ pub(super) fn lookup(
     }
     let aliases = diesel::sql_query(ALIASES_SQL)
         .bind::<Text, _>(ecosystem.name())
-        .bind::<Text, _>(name)
+        .bind::<Text, _>(&normalized_name)
         .bind::<BigInt, _>(i64::try_from(MAX_ADVISORY_ALIASES + 1).map_err(database_error)?)
         .load::<AliasRow>(connection)
         .map_err(database_error)?;

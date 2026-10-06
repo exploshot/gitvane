@@ -11,6 +11,8 @@ import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useShellStore } from '@/stores/shell'
+import { useAgentBusStore } from '@/stores/agentBus'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { ProviderReviewComment, ProviderReviewDetail } from '@/types/generated/bindings'
 
@@ -23,6 +25,7 @@ const commands = vi.hoisted(() => ({
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
   getProviderJobLog: vi.fn(),
+  bridgeReviewBusComment: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -71,6 +74,31 @@ beforeEach(() => {
 })
 
 describe('GcProviderReview comments tab grouping', () => {
+  it('maps a provider thread into one bus bridge and opens agent messages', async () => {
+    const comments: ProviderReviewComment[] = [
+      { id: 'comment-a', author: 'reviewer', body: 'first', createdAt: '2024-01-01T00:00:00Z', path: null,
+        line: null, headOid: null, threadId: 'provider-thread', resolved: false },
+      { id: 'comment-b', author: 'author', body: 'second', createdAt: '2024-01-02T00:00:00Z', path: null,
+        line: null, headOid: null, threadId: 'provider-thread', resolved: false },
+    ]
+    commands.bridgeReviewBusComment.mockResolvedValue({ status: 'ok', data: {
+      principalId: 'review-principal', threadId: 'bus-thread', reviewRef: `${baseDetail.request.webUrl}#thread=provider-thread`,
+    } })
+    const detail: ProviderReviewDetail = { ...baseDetail, comments: { items: comments, nextCursor: null } }
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
+      submitting: false, receipt: null, section: 'comments',
+    } })
+    await wrapper.get('[data-ui="review-bus.open.provider-thread"]').trigger('click')
+    await vi.waitFor(() => expect(commands.bridgeReviewBusComment).toHaveBeenCalledTimes(2))
+    expect(commands.bridgeReviewBusComment).toHaveBeenNthCalledWith(1,
+      `${baseDetail.request.webUrl}#thread=provider-thread`, 'comment-a', 'first')
+    expect(commands.bridgeReviewBusComment).toHaveBeenNthCalledWith(2,
+      `${baseDetail.request.webUrl}#thread=provider-thread`, 'comment-b', 'second')
+    await vi.waitFor(() => expect(useShellStore().activeView).toBe('agents'))
+    expect(useAgentBusStore().reviewBridge?.principalId).toBe('review-principal')
+    wrapper.unmount()
+  })
   it('groups published comments by threadId and disables resolve/reply with the honest reasons', async () => {
     const comments: ProviderReviewComment[] = [
       { id: 'c1', author: 'octocat', body: 'first note', createdAt: '2024-01-01T00:00:00Z',

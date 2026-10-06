@@ -78,6 +78,9 @@ pub fn analyze_with_cargo_parser(
         let name = path.rsplit('/').next();
         let mut rows = if name == Some(CARGO_MANIFEST) && ecosystems.contains(&Ecosystem::CratesIo)
         {
+            if cargo_cache.unreadable_member(path) {
+                continue;
+            }
             let text = text(bytes)?;
             let mut root = directory(path);
             let mut workspace = None;
@@ -104,6 +107,7 @@ pub fn analyze_with_cargo_parser(
                 },
                 &mut cargo_cache,
                 parser,
+                Some(documents),
             )?;
             let configured = Configuration::from_result(cargo_configuration(documents, path));
             let workspace_configured = Configuration::from_result(cargo_configuration(

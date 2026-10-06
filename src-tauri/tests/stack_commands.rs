@@ -91,6 +91,8 @@ mod stack_test_ops {
 const TEST_IDENTITY: &str = "ngg-374-test-identity";
 const TRUNK_BRANCH: &str = "main";
 const TRUNK_FILE: &str = "trunk.txt";
+const STORE_RELEASE_BOUND: Duration = Duration::from_secs(10);
+const STORE_RELEASE_POLL: Duration = Duration::from_millis(5);
 // see NGG-428: a well-formed OID no object in the fixture repository carries.
 const UNKNOWN_COMMIT_OID: &str = "1234567890abcdef1234567890abcdef12345678";
 const BRANCH_A: &str = "stack/a";
@@ -533,6 +535,15 @@ async fn sql_store_fixture(directory: &Path) -> Arc<store::SqlStore> {
     Arc::new(store::open_app_sql_store(directory).unwrap())
 }
 
+async fn release_store(store: Arc<store::SqlStore>) {
+    let deadline = std::time::Instant::now() + STORE_RELEASE_BOUND;
+    while Arc::strong_count(&store) > 1 {
+        assert!(std::time::Instant::now() < deadline, "job retained the store past its bound");
+        tokio::time::sleep(STORE_RELEASE_POLL).await;
+    }
+    drop(store);
+}
+
 fn node_tip(stack: &Stack, branch: &str) -> String {
     stack.nodes.iter().find(|node| node.branch_name == branch).unwrap().tip_oid.clone()
 }
@@ -696,7 +707,7 @@ async fn a_conflicted_apply_pauses_into_a_resumable_journal_that_survives_a_stor
     assert_eq!(incomplete.len(), 1);
     assert_eq!(incomplete[0].id, operation.id);
 
-    drop(store);
+    release_store(store).await;
     let restarted = sql_store_fixture(store_directory.path()).await;
     let recovered =
         ngg::stack_commands::list_incomplete_stack_operations_impl(&restarted, repo_path.clone())

@@ -286,6 +286,28 @@ describe('repository worktree slice', () => {
     expect(commands.pruneWorktrees).not.toHaveBeenCalled()
   })
 
+  it('keeps a removal confirmation when a refresh still finds the worktree', async () => {
+    const store = await readyStore()
+    store.requestWorktreeRemoval(linked.path)
+    expect(store.worktreeConfirmation?.kind).toBe('remove')
+    await store.loadWorktrees()
+    expect(store.worktreeConfirmation?.paths).toEqual([linked.path])
+    expect(await store.confirmWorktreeMutation()).toBe(true)
+    expect(commands.removeWorktree).toHaveBeenCalledWith(current.path, linked.path, false)
+  })
+
+  it('cancels removal when a refresh no longer lists the worktree', async () => {
+    const store = await readyStore()
+    store.requestWorktreeRemoval(linked.path)
+    const updated = records.filter(worktree => worktree.path !== linked.path)
+    commands.listWorktrees.mockResolvedValueOnce({ status: 'ok', data: updated })
+    await store.loadWorktrees()
+    expect(store.worktreeConfirmation).toBeNull()
+    expect(store.worktreeError?.message).toBe(WORKTREE_COPY.missing)
+    expect(await store.confirmWorktreeMutation()).toBe(false)
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
   it('refuses removal of the current worktree', async () => {
     const store = await readyStore()
     store.requestWorktreeRemoval(current.path)

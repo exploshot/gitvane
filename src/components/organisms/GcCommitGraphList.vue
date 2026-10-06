@@ -5,6 +5,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
+import GcCommitHoverHost from '@/components/organisms/GcCommitHoverHost.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { graphEdgeIndex } from '@/composables/graphEdgeIndex'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
@@ -31,6 +32,8 @@ const props = withDefaults(defineProps<{
 }>(), { compareSha: null, repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, suppressRevealNotice: false, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false, searchComplete: true, reorderableShas: () => new Set<string>(), reorderReason: null })
 const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number]; loadMore: []; reorder: [drop: HistoryReorderDrop] }>()
 const containerRef = ref<HTMLElement | null>(null)
+const commitHover = ref<InstanceType<typeof GcCommitHoverHost> | null>(null)
+const commitCardSha = ref<string | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
 let pendingReveal = false
@@ -85,6 +88,8 @@ const visibleRange = computed(() => ({
   first: firstVisibleRow.value, last: Math.min(displayRows.value.length, firstVisibleRow.value + visibleRowCount.value),
 }))
 const visibleRows = computed(() => displayRows.value.slice(visibleRange.value.first, visibleRange.value.last))
+const renderedCommitShas = computed(() => visibleRows.value.flatMap(row => row.kind === 'commit' ? [row.commit.sha] : []))
+const commitHoverIdentity = computed(() => JSON.stringify([props.repositoryKey, props.contextKey, props.query]))
 const dragSource = ref<string | null>(null)
 const dragTarget = ref<{ sha: string; index: number; before: boolean } | null>(null)
 const dragControlHeld = ref(false)
@@ -140,6 +145,9 @@ function onDragEnd(): void {
   window.removeEventListener('drop', onDragEnd)
 }
 onBeforeUnmount(onDragEnd)
+watch(() => props.commits, (commits, previous) => {
+  if (commits.length !== previous.length || commits.some((commit, index) => commit.sha !== previous[index]?.sha)) commitHover.value?.dismiss()
+})
 const layoutMatchesCommits = computed(() => graphLayoutMatches(props.commits, props.layout))
 const hoverNodes = computed(() => layoutMatchesCommits.value ? displayRows.value.slice(firstVisibleRow.value, firstVisibleRow.value + GRAPH_HOVER_NODE_LIMIT).map(row => row.kind === 'commit' ? row.commit : { sha: row.key, parents: [row.worktree.headOid] }) : [])
 const hover = useGraphHover(hoverNodes, computed(() => JSON.stringify([props.repositoryKey, props.contextKey, props.query])))
@@ -175,6 +183,7 @@ watch([() => props.commits.length, () => props.loadingMore, () => props.canLoadM
   if (props.query.trim()) checkScrollThreshold()
 }, { immediate: true })
 function onScroll(event: Event): void {
+  commitHover.value?.dismiss()
   scrollTop.value = (event.target as HTMLDivElement).scrollTop
   checkScrollThreshold()
 }
@@ -260,7 +269,9 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
       <template v-for="row in visibleRows" :key="row.key">
         <GcCommitGraphRow v-if="row.kind === 'commit'" :commit="row.commit" :reorder-modifier-held="reorderModifierHeld" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.commit.sha)" :highlighted="hover.ancestry.value?.has(row.commit.sha)" :hover-origin="hover.target.value === row.commit.sha" :refs="refsBySha.get(row.commit.sha) ?? []"
           :repository-key="repositoryKey" :context-key="contextKey" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef"
-          @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)"
+          @ref-menu-open="activeRefSha = $event; commitHover?.dismiss()" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)"
+          @commit-hover="commitHover?.onHover(row.commit, $event)" @commit-card-focus="commitHover?.focus(row.commit, $event)" @issue-hover="commitHover?.dismiss()"
+          :commit-card-open="commitCardSha === row.commit.sha"
           :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :selected="(selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead) || row.commit.sha === compareSha" :now="now" :widths="widths" class="absolute inset-x-0"
           :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('select', $event)" />
@@ -277,5 +288,7 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
         </div>
       </template>
     </div>
+    <GcCommitHoverHost ref="commitHover" :rendered-shas="renderedCommitShas" :refs-by-sha="refsBySha" :now="now"
+      :identity="commitHoverIdentity" @active="commitCardSha = $event" />
   </div>
 </template>

@@ -2,6 +2,9 @@ use crate::common;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, close_and_wait, spawn_take};
+use gitvane_cli::commands::stack::{self, StackCommand};
+use gitvane_cli::commands::transport::TokenArgs;
+use gitvane_cli::{Failure, GlobalArgs, Target};
 use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, sync_stack_impl};
 use serde_json::Value;
 use shared_errors::{Error, StackRejection};
@@ -12,7 +15,7 @@ use std::sync::Arc;
 
 const NATIVE_PROVENANCE: &str = "{\"kind\":\"native\"}";
 const STACK_SUBCOMMAND: &str = "stack";
-const STACK_READS: [&str; 9] = [
+const STACK_READS: [&str; 10] = [
     "list",
     "show",
     "preview",
@@ -22,8 +25,10 @@ const STACK_READS: [&str; 9] = [
     "reconcile",
     "submit-preview",
     "land-preview",
+    "bind-provider-preview",
 ];
-const STACK_PROVIDER_MUTATIONS: [&str; 4] = ["submit", "submit-recover", "land", "land-recover"];
+const STACK_PROVIDER_MUTATIONS: [&str; 5] =
+    ["submit", "submit-recover", "land", "land-recover", "bind-provider"];
 const LEASE_OWNER: &str = "marc";
 const LEASE_TASK: &str = "ngg-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
@@ -31,6 +36,14 @@ const BUSY_EXIT: i32 = 6;
 const CONFIRMATION_VERSION: u32 = 1;
 const LAND_TOKEN_ENV: &str = "GV_LAND_TEST_TOKEN";
 const LAND_LINKED_WORKTREE: &str = "linked-land";
+const BIND_OPEN_PR_NUMBER: u64 = 17;
+const BIND_SECOND_PR_NUMBER: u64 = 18;
+const BIND_MERGED_PR_NUMBER: u64 = 21;
+const BIND_FORK_REPOSITORY_ID: u64 = 99;
+const BIND_LAND_REMOTE: &str = "origin";
+const BIND_UNEXPECTED_LAND_WRITE: &str = "unexpected land write";
+const UNAVAILABLE_LINKED_WORKTREE: &str = "linked-unavailable";
+const BIND_TEST_STORE_REVISION: i64 = 0;
 
 struct NoCancellation;
 
@@ -913,6 +926,53 @@ fn clap_parses_every_stack_subcommand_shape() {
     );
     assert!(gitvane_cli::Cli::try_parse_from(["gv", "stack", "submit", "s1"]).is_err());
 
+    let cli = gitvane_cli::Cli::try_parse_from([
+        "gv",
+        "stack",
+        "bind-provider-preview",
+        "s1",
+        "--token-env",
+        "GV_TOKEN",
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::BindProviderPreview {
+                stack_id: "s1".to_owned(),
+                token: gitvane_cli::commands::transport::TokenArgs {
+                    token_env: Some("GV_TOKEN".to_owned()),
+                    token_file: None,
+                },
+            }
+        }
+    );
+    let cli = gitvane_cli::Cli::try_parse_from([
+        "gv",
+        "stack",
+        "bind-provider",
+        "s1",
+        "--confirm",
+        "token",
+        "--token-file",
+        "token.txt",
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::BindProvider {
+                stack_id: "s1".to_owned(),
+                confirm: "token".to_owned(),
+                token: gitvane_cli::commands::transport::TokenArgs {
+                    token_env: None,
+                    token_file: Some("token.txt".into()),
+                },
+            }
+        }
+    );
+    assert!(gitvane_cli::Cli::try_parse_from(["gv", "stack", "bind-provider", "s1"]).is_err());
+
     let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "land-preview", "s1"]).unwrap();
     assert_eq!(
         cli.command,
@@ -1578,6 +1638,622 @@ fn submission_adapter(
     )
 }
 
+fn bind_provider_fixture(
+    stacked: &StackedFixture,
+    transport: Arc<SubmissionTransport>,
+) -> (Arc<store::SqlStore>, RecoverySubmissionProvider, std::path::PathBuf, tokio::runtime::Runtime)
+{
+    use providers::contract::identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
+    };
+    use providers::transport::origin::InstanceOrigin;
+    use shared_types::provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind,
+    };
+
+    let store = Arc::new(store::open_peer_sql_store(stacked.data_dir.path()).unwrap());
+    let instance = ProviderInstance::new(
+        ProviderKind::GitHub,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://api.github.com").unwrap(),
+        InstanceOrigin::parse("https://github.com").unwrap(),
+    );
+    let scope = AccountScope::new(instance, AccountId::new("1").unwrap());
+    let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
+        .reference()
+        .unwrap();
+    let registration = store::PullRequestCacheRegistration {
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").unwrap(),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "1".to_owned(),
+        credential_reference: store::CredentialReference::parse(&reference).unwrap(),
+        login: Some("fixture".to_owned()),
+        remote_repository_id: "42".to_owned(),
+        display_name: "group/project".to_owned(),
+        full_path: "group/project".to_owned(),
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let registered = runtime.block_on(store.register_pull_request_cache(registration)).unwrap();
+    let (adapter, _) = submission_adapter(transport);
+    let account = shared_types::provider::ProviderAccountView::new(
+        ProviderAccount {
+            connection_id: "fixture-connection".to_owned(),
+            kind: DtoProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "fixture".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        registered.account.id.as_str().to_owned(),
+    );
+    let provider = RecoverySubmissionProvider {
+        account,
+        connection: Arc::new(SubmissionConnection(adapter)),
+        repository: shared_types::ProviderRepositoryKey {
+            provider: DtoProviderKind::GitHub,
+            remote_repository_id: "42".to_owned(),
+        },
+    };
+    let canonical =
+        git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+    (store, provider, canonical, runtime)
+}
+
+struct BoundLandPreviewProvider(providers::contract::dto::ChangeRequest);
+
+impl gitvane_core::stack_land::StackLandProvider for BoundLandPreviewProvider {
+    fn request(
+        &self,
+        _binding: &shared_types::StackProviderBinding,
+    ) -> shared_errors::Result<providers::contract::dto::ChangeRequest> {
+        Ok(self.0.clone())
+    }
+
+    fn trunk_tip(
+        &self,
+        _binding: &shared_types::StackProviderBinding,
+        _branch: &str,
+    ) -> shared_errors::Result<String> {
+        Err(Error::Validation { reason: BIND_UNEXPECTED_LAND_WRITE.to_owned() })
+    }
+
+    fn unstack(
+        &self,
+        _binding: &shared_types::StackProviderBinding,
+        _stack_number: u64,
+    ) -> shared_errors::Result<
+        providers::contract::dto::WriteOutcome<providers::contract::dto::ProviderStack>,
+    > {
+        Err(Error::Validation { reason: BIND_UNEXPECTED_LAND_WRITE.to_owned() })
+    }
+
+    fn close(
+        &self,
+        _binding: &shared_types::StackProviderBinding,
+        _head_oid: &str,
+        _trunk_branch: &str,
+    ) -> shared_errors::Result<
+        providers::contract::dto::WriteOutcome<providers::contract::dto::ChangeRequest>,
+    > {
+        Err(Error::Validation { reason: BIND_UNEXPECTED_LAND_WRITE.to_owned() })
+    }
+}
+
+#[test]
+fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
+    use gitvane_core::stack_provider_binding::{
+        confirm_stack_provider_binding_impl, preview_stack_provider_binding_impl,
+    };
+
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let replies = vec![
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+    ];
+    let transport = SubmissionTransport::new(replies);
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let _runtime_guard = runtime.enter();
+    let preview = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    )
+    .unwrap();
+    assert_eq!(preview.bound.nodes.len(), 1);
+    assert_eq!(
+        preview.bound.nodes[0].provider_binding.as_ref().unwrap().change_request_number,
+        BIND_OPEN_PR_NUMBER
+    );
+    let saved = confirm_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        preview,
+    )
+    .unwrap();
+    assert_eq!(saved.nodes.len(), 1);
+    stacked.fixture.repo.remote(BIND_LAND_REMOTE, "https://github.com/group/project.git").unwrap();
+    let remote_trunk = format!("refs/remotes/{BIND_LAND_REMOTE}/{}", stacked.trunk_branch);
+    stacked
+        .fixture
+        .repo
+        .reference(&remote_trunk, git2::Oid::from_str(tip).unwrap(), true, "land preview fixture")
+        .unwrap();
+    let land_request = observed_submission_request(
+        &stacked.node_branch,
+        &stacked.trunk_branch,
+        tip,
+        BIND_OPEN_PR_NUMBER,
+    );
+    let land = gitvane_core::stack_land::preview_with_provider(
+        stacked.fixture.path.to_str().unwrap(),
+        &saved,
+        BIND_LAND_REMOTE,
+        &BoundLandPreviewProvider(land_request),
+    )
+    .unwrap();
+    assert_eq!(land.requests_bottom_to_top.len(), saved.nodes.len());
+    let (exit, shown) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "show", &stacked.stack_id],
+    );
+    assert_eq!(exit, 0, "{shown}");
+    assert_eq!(
+        shown["result"]["data"]["nodes"][0]["providerBinding"]["changeRequestNumber"],
+        BIND_OPEN_PR_NUMBER
+    );
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(requests.iter().all(|request| request.method() == reqwest::Method::GET));
+    assert!(
+        requests
+            .iter()
+            .filter(|request| request
+                .url()
+                .query()
+                .is_some_and(|query| query.contains("state=all")))
+            .count()
+            == 2
+    );
+}
+
+#[test]
+fn bind_provider_confirmation_uses_repository_identity_for_a_non_bare_checkout() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+    use shared_types::provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    };
+
+    let stacked = stacked_fixture();
+    stacked.fixture.repo.remote(BIND_LAND_REMOTE, "https://github.com/group/project.git").unwrap();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+    ]);
+    let (store, provider, identity, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
+    assert_ne!(stacked.fixture.path.canonicalize().unwrap(), identity);
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: "github|https://api.github.com:443|1".to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "fixture".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    store::put_provider_profile(&store, &profile).unwrap();
+    let preview = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &identity,
+        &stacked.stack_id,
+    )
+    .unwrap();
+    assert!(!preview.bound.nodes.is_empty());
+    let token = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        serde_json::to_vec(
+            &serde_json::json!({"version": CONFIRMATION_VERSION, "preview": preview}),
+        )
+        .unwrap(),
+    );
+    let mut empty: Value = serde_json::from_str(&stacked.payload).unwrap();
+    empty["nodes"] = serde_json::json!([]);
+    empty["edges"] = serde_json::json!([]);
+    let (exit, updated) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "update", &stacked.stack_id, "--payload", &empty.to_string()],
+    );
+    assert_eq!(exit, 0, "{updated}");
+    assert_success(&updated, "stack.update", "update");
+    let (exit, reply) = json_land_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &[
+            "stack",
+            "bind-provider",
+            &stacked.stack_id,
+            "--confirm",
+            &token,
+            "--token-env",
+            LAND_TOKEN_ENV,
+        ],
+    );
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "stack", "refused");
+    assert!(reply["message"].as_str().unwrap().contains("no nodes"), "{reply}");
+}
+
+#[tokio::test]
+async fn removed_linked_worktree_reports_typed_unavailable_for_stack_binding_and_list() {
+    use gitvane_core::stack_provider_binding::StackProviderBindPreview;
+
+    let stacked = stacked_fixture();
+    let head = stacked.fixture.repo.find_commit(stacked.fixture.head).unwrap();
+    let branch = stacked.fixture.repo.branch(UNAVAILABLE_LINKED_WORKTREE, &head, false).unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let linked =
+        stacked.fixture.temp.path().canonicalize().unwrap().join(UNAVAILABLE_LINKED_WORKTREE);
+    stacked.fixture.repo.worktree(UNAVAILABLE_LINKED_WORKTREE, &linked, Some(&options)).unwrap();
+    drop(branch);
+    drop(head);
+
+    let main = Target::open(&GlobalArgs {
+        repo: Some(stacked.fixture.path.clone()),
+        ..GlobalArgs::default()
+    })
+    .await
+    .unwrap();
+    let linked_target =
+        Target::open(&GlobalArgs { repo: Some(linked.clone()), ..GlobalArgs::default() })
+            .await
+            .unwrap();
+    let main_identity =
+        git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+    let linked_identity = git_engine::repository_identity(linked.to_str().unwrap()).unwrap();
+    assert_eq!(main_identity, linked_identity);
+    assert_eq!(main.local().unwrap().admission().unwrap().common(), main_identity.as_path());
+    assert_eq!(
+        linked_target.local().unwrap().admission().unwrap().common(),
+        linked_identity.as_path()
+    );
+
+    let stack: Stack = serde_json::from_str(&stacked.payload).unwrap();
+    let preview = StackProviderBindPreview {
+        original: stack.clone(),
+        bound: stack,
+        store_revision: BIND_TEST_STORE_REVISION,
+    };
+    let confirm = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        serde_json::to_vec(&serde_json::json!({
+            "version": CONFIRMATION_VERSION,
+            "preview": preview,
+        }))
+        .unwrap(),
+    );
+    std::fs::remove_dir_all(&linked).unwrap();
+
+    let binding = stack::run(
+        StackCommand::BindProvider {
+            stack_id: stacked.stack_id.clone(),
+            confirm,
+            token: TokenArgs::default(),
+        },
+        &linked_target,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        binding,
+        Failure::Local(Error::RepositoryPathUnavailable { path }) if path == linked
+    ));
+
+    let listing = stack::run(StackCommand::List, &linked_target).await.unwrap_err();
+    assert!(matches!(
+        listing,
+        Failure::Local(Error::RepositoryPathUnavailable { path }) if path == linked
+    ));
+}
+
+#[test]
+fn bind_provider_preview_reports_the_node_and_mismatched_base() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let observed_base = "release";
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_list_response(&stacked.node_branch, observed_base, tip, BIND_OPEN_PR_NUMBER),
+    ]);
+    let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Stack {
+            reason: shared_errors::StackRejection::ProviderBindingBaseMismatch {
+                branch_name,
+                expected_base,
+                observed_base: actual_base,
+            },
+        }) if branch_name == stacked.node_branch
+            && expected_base == stacked.trunk_branch
+            && actual_base == observed_base
+    ));
+}
+
+#[test]
+fn bind_provider_preview_refuses_a_fork_head() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let response =
+        submission_response(&stacked.node_branch, &stacked.trunk_branch, tip, BIND_OPEN_PR_NUMBER)
+            .unwrap();
+    let mut request: Value = serde_json::from_slice(&response.body).unwrap();
+    request["head"]["repo"]["id"] = Value::from(BIND_FORK_REPOSITORY_ID);
+    let listing = Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::OK,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&vec![request]).unwrap(),
+    });
+    let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
+    let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Stack {
+            reason: StackRejection::LandSourceRepositoryMismatch { branch_name, number }
+        }) if branch_name == stacked.node_branch && number == BIND_OPEN_PR_NUMBER
+    ));
+}
+
+#[test]
+fn bind_provider_preview_refuses_gitlab() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+
+    let stacked = stacked_fixture();
+    let transport = SubmissionTransport::new(Vec::new());
+    let (store, mut provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
+    provider.account.kind = shared_types::provider::ProviderKind::GitLab;
+    provider.repository.provider = shared_types::provider::ProviderKind::GitLab;
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Stack { reason: StackRejection::LandProviderUnsupported { provider } })
+        if provider == shared_types::provider::ProviderKind::GitLab.to_string()
+    ));
+}
+
+#[test]
+fn bind_provider_confirmation_refuses_a_stale_preview() {
+    use gitvane_core::stack_provider_binding::{
+        confirm_stack_provider_binding_impl, preview_stack_provider_binding_impl,
+    };
+
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let transport = SubmissionTransport::new(vec![
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+    ]);
+    let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
+    let mut preview = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    )
+    .unwrap();
+    preview.store_revision += 1;
+    let result = confirm_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        preview,
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Stack { reason: StackRejection::StackProviderBindingPreviewStale { stack_id } })
+        if stack_id == stacked.stack_id
+    ));
+}
+
+#[test]
+fn bind_provider_preview_refuses_ambiguous_existing_pull_requests() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let first =
+        submission_response(&stacked.node_branch, &stacked.trunk_branch, tip, BIND_OPEN_PR_NUMBER)
+            .unwrap();
+    let second = submission_response(
+        &stacked.node_branch,
+        &stacked.trunk_branch,
+        tip,
+        BIND_SECOND_PR_NUMBER,
+    )
+    .unwrap();
+    let first: Value = serde_json::from_slice(&first.body).unwrap();
+    let second: Value = serde_json::from_slice(&second.body).unwrap();
+    let listing = Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::OK,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&vec![first, second]).unwrap(),
+    });
+    let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let _runtime_guard = runtime.enter();
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Stack { reason: StackRejection::ProviderBindingAmbiguous { branch_name } })
+        if branch_name == stacked.node_branch
+    ));
+    assert_eq!(transport.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn bind_provider_preview_refuses_a_stack_node_without_a_pull_request() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+
+    let stacked = stacked_fixture();
+    let listing = Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::OK,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&Vec::<Value>::new()).unwrap(),
+    });
+    let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let _runtime_guard = runtime.enter();
+    let result = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Stack { reason: StackRejection::LandBindingMissing { branch_name } })
+        if branch_name == stacked.node_branch
+    ));
+    assert_eq!(transport.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn bind_provider_preview_accepts_a_merged_pull_request() {
+    use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
+
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let response = submission_response(
+        &stacked.node_branch,
+        &stacked.trunk_branch,
+        tip,
+        BIND_MERGED_PR_NUMBER,
+    )
+    .unwrap();
+    let mut request: Value = serde_json::from_slice(&response.body).unwrap();
+    request["state"] = Value::String("closed".to_owned());
+    request["merged_at"] = Value::String("2026-10-05T12:00:00Z".to_owned());
+    let listing = Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::OK,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&vec![request]).unwrap(),
+    });
+    let transport = SubmissionTransport::new(vec![submission_repository_response(), listing]);
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(&stacked, Arc::clone(&transport));
+    let _runtime_guard = runtime.enter();
+    let preview = preview_stack_provider_binding_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    )
+    .unwrap();
+    let binding = preview.bound.nodes[0].provider_binding.as_ref().unwrap();
+    assert_eq!(preview.bound.nodes.len(), 1);
+    assert_eq!(binding.change_request_number, BIND_MERGED_PR_NUMBER);
+    assert_eq!(binding.state, shared_types::provider::ProviderRequestState::Merged);
+    assert_eq!(transport.requests.lock().unwrap().len(), 2);
+}
+
 fn observed_submission_request(
     branch: &str,
     base: &str,
@@ -2008,7 +2684,7 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
     assert_eq!(recovered.steps[0].state, StackStepState::Applied);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
-    let verify_store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let verify_store = store::open_peer_sql_store(stacked.data_dir.path()).unwrap();
     let stored = runtime
         .block_on(verify_store.load_stack_with_import(
             stack.id.as_str().to_owned(),

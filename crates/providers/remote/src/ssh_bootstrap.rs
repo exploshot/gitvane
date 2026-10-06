@@ -1,3 +1,5 @@
+use crate::VerifiedResourceBundle;
+use crate::remote_consent::DeploymentConsentToken;
 use crate::ssh_staging::Input;
 use crate::{AuthSecret, Cancellation, SshDaemonLauncher, SshLauncherExit, StagedDaemon};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -10,7 +12,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 const SESSION_BYTES: usize = 16;
-const OBSERVER_LIMIT: Duration = Duration::from_secs(180);
+const OBSERVER_LIMIT: Duration = Duration::from_secs(1800);
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct OwnedRemoteDaemon {
@@ -58,12 +60,30 @@ pub async fn prepare_and_launch(
     staged: StagedDaemon,
     intent: RemoteConnectIntent,
 ) -> Result<OwnedRemoteDaemon> {
+    prepare_and_launch_inner(staged, intent, None).await
+}
+
+pub async fn prepare_and_launch_with_resources(
+    staged: StagedDaemon,
+    intent: RemoteConnectIntent,
+    bundle: VerifiedResourceBundle,
+    consent: &DeploymentConsentToken,
+) -> Result<OwnedRemoteDaemon> {
+    staged.ensure_resource_consent(&bundle, consent)?;
+    prepare_and_launch_inner(staged, intent, Some(bundle)).await
+}
+
+async fn prepare_and_launch_inner(
+    staged: StagedDaemon,
+    intent: RemoteConnectIntent,
+    bundle: Option<VerifiedResourceBundle>,
+) -> Result<OwnedRemoteDaemon> {
     tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
     let stop = Cancellation::default();
     let _cancel = CancelOnDrop(stop.clone());
     let (sender, receiver) = oneshot::channel();
     tokio::spawn(async move {
-        let result = supervise(staged, intent, stop).await;
+        let result = supervise(staged, intent, bundle, stop).await;
         deliver_owned(sender, result).await
     });
     tokio::time::timeout(OBSERVER_LIMIT, receiver)
@@ -92,6 +112,7 @@ fn input(staged: &StagedDaemon, intent: &RemoteConnectIntent) -> Result<Prepared
 async fn supervise(
     staged: StagedDaemon,
     intent: RemoteConnectIntent,
+    bundle: Option<VerifiedResourceBundle>,
     stop: Cancellation,
 ) -> Result<OwnedRemoteDaemon> {
     let prepared = input(&staged, &intent);
@@ -99,12 +120,13 @@ async fn supervise(
         Ok(prepared) => prepared,
         Err(primary) => return fail_staging(staged, primary).await,
     };
-    supervise_prepared(staged, prepared, stop).await
+    supervise_prepared(staged, prepared, bundle, stop).await
 }
 
 async fn supervise_prepared(
     staged: StagedDaemon,
     prepared: PreparedInput,
+    bundle: Option<VerifiedResourceBundle>,
     stop: Cancellation,
 ) -> Result<OwnedRemoteDaemon> {
     let launch_config = match staged.launch_config() {
@@ -129,6 +151,18 @@ async fn supervise_prepared(
             .await;
         }
     };
+    if let Some(bundle) = bundle
+        && let Err(primary) = staged.stage_resources(bundle, stop.clone()).await
+    {
+        let primary = match staged.discard_prepared(receipt.runtime_directory()).await {
+            Ok(()) => primary,
+            Err(cleanup) => combine(primary, cleanup),
+        };
+        return fail_staging(staged, primary).await;
+    }
+    if stop.requested() {
+        return cancel_prepared_runtime(staged, receipt.runtime_directory()).await;
+    }
     let launcher = match SshDaemonLauncher::start(launch_config, &receipt) {
         Ok(launcher) => launcher,
         Err(primary) => {
@@ -156,6 +190,16 @@ async fn supervise_prepared(
         return Err(stop_owner(owned, Error::Cancelled).await);
     }
     Ok(owned)
+}
+pub async fn cancel_prepared_runtime(
+    staged: StagedDaemon,
+    runtime_directory: &str,
+) -> Result<OwnedRemoteDaemon> {
+    let primary = match staged.discard_prepared(runtime_directory).await {
+        Ok(()) => Error::Cancelled,
+        Err(cleanup) => combine(Error::Cancelled, cleanup),
+    };
+    fail_staging(staged, primary).await
 }
 async fn fail_staging(staged: StagedDaemon, primary: Error) -> Result<OwnedRemoteDaemon> {
     match staged.cleanup().await {

@@ -2,17 +2,35 @@ use crate::RepositoryLeaseFence;
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
 use rustix::fs::{Mode, OFlags, open, openat};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::fs;
 use std::fs::File;
 use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
+
+mod scan;
+
+use super::protocol::MountIdentity;
+pub(crate) use scan::scan_held_tree;
 
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
 pub const MAX_ANCHORED_FILE_BYTES: u64 = 16 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const MOUNTINFO_PATH: &str = "/proc/self/mountinfo";
+#[cfg(target_os = "linux")]
+const MOUNTPOINT_FIELD: usize = 4;
+#[cfg(target_os = "linux")]
+const OCTAL_DIGITS: usize = 3;
+#[cfg(target_os = "linux")]
+const OCTAL_RADIX: u8 = 8;
 
 pub struct WorktreeShare {
     identity: AgentWorktreeIdentity,
@@ -22,6 +40,7 @@ pub struct WorktreeShare {
     device: u64,
     inode: u64,
     owner: u32,
+    directories: BTreeMap<PathBuf, (u64, u64)>,
 }
 
 pub struct AnchoredReader<'a> {
@@ -51,6 +70,13 @@ impl WorktreeShare {
             metadata.uid(),
             MicroVmStage::Preflight,
         )?;
+        let directories = validate_contents(
+            &directory,
+            #[cfg(target_os = "linux")]
+            &identity.canonical_path,
+            metadata.dev(),
+            MicroVmStage::Preflight,
+        )?;
         Ok(Self {
             identity: identity.clone(),
             active_checkout: active_checkout.to_path_buf(),
@@ -59,10 +85,26 @@ impl WorktreeShare {
             device: metadata.dev(),
             inode: metadata.ino(),
             owner: metadata.uid(),
+            directories,
         })
     }
 
     pub fn revalidate(&self) -> Result<()> {
+        self.scan().map(|_| ())
+    }
+
+    pub fn revalidate_after_mount(&self) -> Result<()> {
+        if self.scan()? != self.directories {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
+        Ok(())
+    }
+
+    fn scan(&self) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
+        let held = self.directory.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        if held.dev() != self.device || held.ino() != self.inode || held.uid() != self.owner {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
         check_directory_identity(
             &self.identity.canonical_path,
             self.device,
@@ -70,7 +112,14 @@ impl WorktreeShare {
             self.owner,
             MicroVmStage::Mount,
         )?;
-        validate_owner(&self.identity, &self.active_checkout, MicroVmStage::Mount)
+        validate_owner(&self.identity, &self.active_checkout, MicroVmStage::Mount)?;
+        validate_contents(
+            &self.directory,
+            #[cfg(target_os = "linux")]
+            &self.identity.canonical_path,
+            self.device,
+            MicroVmStage::Mount,
+        )
     }
 
     pub fn reader(&self) -> AnchoredReader<'_> {
@@ -81,10 +130,79 @@ impl WorktreeShare {
         self.fence
     }
 
+    pub fn mount_identity(&self) -> Result<MountIdentity> {
+        let metadata =
+            self.directory.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        if metadata.dev() != self.device || metadata.ino() != self.inode {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
+        Ok(MountIdentity { device: metadata.dev(), inode: metadata.ino() })
+    }
+
     pub(crate) fn directory(&self) -> Result<&File> {
         self.revalidate()?;
         Ok(&self.directory)
     }
+}
+
+fn validate_contents(
+    directory: &File,
+    #[cfg(target_os = "linux")] root: &Path,
+    device: u64,
+    stage: MicroVmStage,
+) -> Result<BTreeMap<PathBuf, (u64, u64)>> {
+    #[cfg(target_os = "linux")]
+    validate_mounts(root, stage)?;
+    scan_held_tree(directory, device, stage)
+}
+
+#[cfg(target_os = "linux")]
+fn validate_mounts(root: &Path, stage: MicroVmStage) -> Result<()> {
+    let mountinfo = fs::read(MOUNTINFO_PATH).map_err(|_| unsafe_worktree(stage))?;
+    let mut population = 0;
+    for line in mountinfo.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        population += 1;
+        let mountpoint = line
+            .split(|byte| *byte == b' ')
+            .nth(MOUNTPOINT_FIELD)
+            .ok_or_else(|| unsafe_worktree(stage))?;
+        let path = decode_mountpoint(mountpoint, stage)?;
+        if path.starts_with(root) {
+            return Err(unsafe_worktree(stage));
+        }
+    }
+    if population == 0 {
+        return Err(unsafe_worktree(stage));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn decode_mountpoint(bytes: &[u8], stage: MicroVmStage) -> Result<PathBuf> {
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
+            let end = index + 1 + OCTAL_DIGITS;
+            let digits = bytes.get(index + 1..end).ok_or_else(|| unsafe_worktree(stage))?;
+            let mut value = 0_u8;
+            for digit in digits {
+                if !(b'0'..=b'7').contains(digit) {
+                    return Err(unsafe_worktree(stage));
+                }
+                value = value
+                    .checked_mul(OCTAL_RADIX)
+                    .and_then(|value| value.checked_add(*digit - b'0'))
+                    .ok_or_else(|| unsafe_worktree(stage))?;
+            }
+            decoded.push(value);
+            index = end;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(decoded)))
 }
 
 impl AnchoredReader<'_> {
@@ -158,13 +276,12 @@ fn validate_owner(
 ) -> Result<()> {
     let active = active_checkout.canonicalize().map_err(|_| unsafe_worktree(stage))?;
     let host = &identity.canonical_path;
-    if host.starts_with(&active) || active.starts_with(host) {
+    if active.starts_with(host) {
         return Err(unsafe_worktree(stage));
     }
-    let leased_root = host.parent().ok_or_else(|| unsafe_worktree(stage))?;
     let repository = active.to_str().ok_or_else(|| unsafe_worktree(stage))?;
-    let inspected = inspect_agent_worktree(repository, leased_root, identity)
-        .map_err(|_| unsafe_worktree(stage))?;
+    let inspected =
+        inspect_agent_worktree(repository, identity).map_err(|_| unsafe_worktree(stage))?;
     if !inspected.identity_matches {
         return Err(unsafe_worktree(stage));
     }

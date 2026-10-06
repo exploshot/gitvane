@@ -23,12 +23,20 @@ const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
 const AGENT_RUN_REPOSITORY_PATH_PARAMETER: &str = "repository_path";
 const AGENT_RUN_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_runs.rs";
+const AGENT_TOOLING_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_tooling.rs";
 const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("start_agent_run", "submit", "admit_queued"),
     ("list_agent_runs", "list", "admit_path"),
     ("subscribe_agent_runs", "replay_events_since", "admit_path"),
     ("get_agent_run_replay", "replay_events_since", "admit_path"),
     ("list_agent_worktree_owners", "list_worktree_ownership", "admit_path"),
+];
+const AGENT_TOOLING_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
+    ("preview_run_tool_grant", "preview_run_tool_grant", "admit_run_path"),
+    ("approve_run_tool_grant", "approve_run_tool_grant", "admit_run_path"),
+    ("list_run_tool_calls", "list_run_tool_calls", "admit_recorded_run_path"),
+    ("set_mcp_server_activation", "set_mcp_server_activation", "admit_path"),
+    ("get_tooling_configuration_status", "get_tooling_configuration_status", "admit_path"),
 ];
 const CHOKEPOINTS: [&str; 13] = [
     "run_repository_operation",
@@ -131,8 +139,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 45;
-const TYPED_READ_COMMANDS: usize = 28;
+const READ_REGISTRY_COMMANDS: usize = 46;
+const TYPED_READ_COMMANDS: usize = 29;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BuildRebase",
@@ -151,6 +159,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "ParseRebase",
     "RebaseRecoveries",
     "Remotes",
+    "ResolveRepositoryProviderLink",
     "ResolveMergeBase",
     "Stashes",
     "Status",
@@ -213,7 +222,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 43;
-const MUTATION_REGISTRY_VARIANTS: usize = 64;
+const MUTATION_REGISTRY_VARIANTS: usize = 65;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -265,6 +274,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "DeleteBranch",
     "RenameBranch",
     "SetBranchUpstream",
+    "FastForwardBranch",
     "AddRemote",
     "RemoveRemote",
     "RenameRemote",
@@ -280,7 +290,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "DropStash",
     "MergeLocalPullRequest",
 ];
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 19] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 20] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
@@ -300,12 +310,18 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 19] = [
     "AddRemote",
     "RemoveRemote",
     "RenameRemote",
+    "FastForwardBranch",
 ];
 const CUSTOM_ADMITTED_MUTATIONS: [&str; 2] = ["MergeLocalPullRequest", "CleanupBranch"];
 const IPC_TRANSPORT_VARIANTS: [&str; 5] =
     ["Fetch", "PullAbortingConflicts", "Push", "PushRefspec", "DeleteRemoteBranch"];
 const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["Pull"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
+const RUN_LOCAL_CHECKS_COMMAND: &str = "run_local_checks";
+const RUN_LOCAL_CHECKS_DELEGATE: &str = "run_local_checks_with_runtime";
+const LOCAL_CHECK_COMMANDS_SOURCE: &str = "src/local_check_commands.rs";
+const LOCAL_CHECK_REQUEST_ARGUMENT: &str = "request";
+const LOCAL_CHECK_CHOKEPOINT: &str = "run_custom_repository_mutation";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
 const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 6] = [
@@ -450,7 +466,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 82] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 87] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -465,12 +481,13 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 82] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
+    ("../crates/workspace-runtime/src/overlap.rs", "OverlapIndex::assess_overlaps"),
+    ("../crates/workspace-runtime/src/overlap.rs", "load_changed_ranges"),
     // see NGG-974
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "use"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "classify"),
     ("../crates/workspace-runtime/src/review_inventory.rs", "use"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_one"),
-    ("../crates/workspace-runtime/src/local_checks.rs", "run_local_check_suite"),
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
     // see NGG-285
@@ -487,6 +504,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 82] = [
     ("../crates/workspace-runtime/src/agent_leases.rs", "list_repository_leases"),
     // see NGG-1430
     ("../crates/workspace-runtime/src/agent_runs.rs", "use"),
+    ("../crates/workspace-runtime/src/agent_tooling.rs", "use"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::validate_repository_admission",
@@ -495,6 +513,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 82] = [
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::restore_repository_grant",
     ),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::prepare_entry"),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::admit"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
@@ -505,6 +524,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 82] = [
         "RepositoryScope::grant_registered_worktree",
     ),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::prepare_grant"),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "pin_authorized_directory"),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "pin_resolved_common_directory"),
     ("../crates/workspace-runtime/src/repository_scope.rs", "registered_worktree"),
     // see NGG-646
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryAdmission::with_binding"),
@@ -1719,6 +1740,42 @@ fn verified_agent_run_scoped_commands(universe: &Universe) -> BTreeSet<String> {
     verified
 }
 
+fn verified_agent_tooling_scoped_commands(universe: &Universe) -> BTreeSet<String> {
+    let source = parse(AGENT_TOOLING_RUNTIME_MODULE);
+    let methods: BTreeMap<String, &syn::ImplItemFn> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(block) => Some(block),
+            _ => None,
+        })
+        .flat_map(|block| block.items.iter())
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) => Some((method.sig.ident.to_string(), method)),
+            _ => None,
+        })
+        .collect();
+    assert!(!methods.is_empty());
+    let admit_path = methods.get("admit_path").expect("tooling path admission helper");
+    assert!(EngineScan::of_block(&admit_path.block).calls.contains("admit"));
+    let admit_run_path = methods.get("admit_run_path").expect("tooling run admission helper");
+    assert!(EngineScan::of_block(&admit_run_path.block).calls.contains("admit_path"));
+    let admit_recorded_run_path =
+        methods.get("admit_recorded_run_path").expect("recorded tooling run admission helper");
+    assert!(EngineScan::of_block(&admit_recorded_run_path.block).calls.contains("admit_path"));
+    let mut verified = BTreeSet::new();
+    for (command, method, admission) in AGENT_TOOLING_SCOPED_COMMANDS {
+        let (signature, block) =
+            universe.commands.get(command).expect("registered tooling command");
+        assert!(takes_repository_path(signature));
+        assert!(EngineScan::of_block(block).calls.contains(method));
+        let runtime = methods.get(method).expect("tooling service method");
+        assert!(EngineScan::of_block(&runtime.block).calls.contains(admission));
+        assert!(verified.insert(command.to_owned()));
+    }
+    verified
+}
+
 #[test]
 fn agent_run_commands_retain_repository_admission() {
     let universe = universe();
@@ -1940,6 +1997,33 @@ fn dispatched_commands(universe: &Universe) -> BTreeSet<String> {
         .collect()
 }
 
+fn verified_local_check_command(universe: &Universe) -> EngineScan {
+    let (_, block) = universe
+        .commands
+        .get(RUN_LOCAL_CHECKS_COMMAND)
+        .expect("local check command must remain registered");
+    let [syn::Stmt::Expr(Expr::Await(awaited), None)] = block.stmts.as_slice() else {
+        panic!("local check command must await its delegate as its entire body");
+    };
+    let Expr::Call(call) = awaited.base.as_ref() else {
+        panic!("local check command must call its delegate directly");
+    };
+    assert_eq!(called_name(&call.func).as_deref(), Some(RUN_LOCAL_CHECKS_DELEGATE));
+    assert!(
+        call.args.iter().any(|argument| forwards_binding(argument, LOCAL_CHECK_REQUEST_ARGUMENT)),
+        "local check command must forward the scoped request"
+    );
+    let source = parse(LOCAL_CHECK_COMMANDS_SOURCE);
+    let functions = free_functions(&source);
+    let delegate =
+        functions.get(RUN_LOCAL_CHECKS_DELEGATE).expect("local check delegate must remain defined");
+    let scan = EngineScan::of_body(&delegate.sig, &delegate.block);
+    assert_eq!(scan.engine_sites, 0);
+    assert!(scan.calls.contains(LOCAL_CHECK_CHOKEPOINT));
+    assert!(scan.dispatches, "local check delegate must retain repository grant admission");
+    scan
+}
+
 #[test]
 fn every_registered_command_resolves_to_the_module_that_defines_it() {
     let universe = universe();
@@ -1965,7 +2049,7 @@ fn every_registered_command_resolves_to_the_module_that_defines_it() {
 }
 
 #[test]
-fn provider_link_sql_write_is_declared_after_git_read_dispatch() {
+fn provider_link_reads_remote_sessions_and_writes_local_links_after_admission() {
     let universe = universe();
     assert!(universe.registered.len() >= REGISTERED_COMMAND_FLOOR);
     let (_, command) = universe
@@ -1974,6 +2058,11 @@ fn provider_link_sql_write_is_declared_after_git_read_dispatch() {
         .expect("provider link command must be registered");
     let mut command_calls = OrderedReadCalls::default();
     command_calls.visit_block(command);
+    assert_eq!(command_calls.calls.iter().filter(|call| *call == "run_repository_read").count(), 1);
+    assert_eq!(
+        command_calls.calls.iter().filter(|call| *call == "resolve_remote_forward_link").count(),
+        1
+    );
     assert_eq!(
         command_calls
             .calls
@@ -2012,7 +2101,8 @@ fn provider_link_sql_write_is_declared_after_git_read_dispatch() {
         })
         .collect();
     assert!(functions.len() > 2);
-    let forward = functions.get("resolve_forward_link").expect("forward resolver must exist");
+    let forward =
+        functions.get("resolve_forward_link_with_target").expect("forward resolver must exist");
     let writer = functions.get("persist_forward_link").expect("forward writer must exist");
     let mut forward_calls = OrderedReadCalls::default();
     forward_calls.visit_block(&forward.block);
@@ -2238,6 +2328,9 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     );
     dispatched.extend(delegated);
     dispatched.extend(verified_agent_run_scoped_commands(&universe));
+    verified_local_check_command(&universe);
+    dispatched.insert(RUN_LOCAL_CHECKS_COMMAND.to_owned());
+    dispatched.extend(verified_agent_tooling_scoped_commands(&universe));
 
     let unscoped: Vec<&String> = scoped.difference(&dispatched).collect();
     assert!(
@@ -2286,7 +2379,11 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
         let (_, block) = universe.commands.get(name).unwrap_or_else(|| {
             panic!("{name} must remain registered for Local PR mutation admission")
         });
-        let calls = EngineScan::of_block(block);
+        let calls = if name == RUN_LOCAL_CHECKS_COMMAND {
+            verified_local_check_command(&universe)
+        } else {
+            EngineScan::of_block(block)
+        };
         let wrapper = if name == MERGE_LOCAL_PULL_REQUEST_COMMAND {
             "run_custom_repository_identity_mutation"
         } else {
@@ -2461,6 +2558,8 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
 
     let mut dispatched = dispatched_commands(&universe);
     dispatched.extend(verified_agent_run_scoped_commands(&universe));
+    verified_local_check_command(&universe);
+    dispatched.insert(RUN_LOCAL_CHECKS_COMMAND.to_owned());
     let repository_provider_link_source = parse("src/repository_provider_link_commands.rs");
     let helpers = free_functions(&repository_provider_link_source);
     for name in &scoped_target {

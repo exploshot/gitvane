@@ -18,6 +18,14 @@ export const DEPENDENCY_STATUS_COPY = {
   absent: 'Advisory data is unavailable',
   loading: 'Loading dependency analysis',
 } as const
+export const DEPENDENCY_REJECTED_ADVISORY_COPY = 'Rejected advisory records: '
+
+export function dependencyFailureReason(insight: DependencyInsight | null): string | null {
+  const reason = insight?.failureReason
+  if (reason?.kind !== 'rejectedAdvisoryRecords') return null
+  return `${DEPENDENCY_REJECTED_ADVISORY_COPY}${reason.identifiers.join(', ')}`
+}
+
 export const DEPENDENCY_STATUS_CLASSES: Record<keyof typeof DEPENDENCY_STATUS_COPY, string> = {
   clear: 'text-green', vulnerable: 'text-red', unknown: 'text-tx3', unsupported: 'text-tx3',
   stale: 'text-amber', offline: 'text-tx3', failed: 'text-red', invalid: 'text-red',
@@ -114,7 +122,7 @@ export function defaultDependencyInsightSettings(): DependencyInsightSettings {
 export const DEPENDENCY_PAYLOAD_LIMITS = {
   selectionId: 128, generation: 4_294_967_295,
   insights: 20_000, name: 512, version: 256, path: 4_096, summary: 4_096,
-  findings: 256, aliases: 64, links: 32, ecosystems: 2, digest: 64,
+  findings: 1_024, aliases: 64, links: 32, ecosystems: 2, digest: 64,
   revision: 256, ranges: 256, affectedVersions: 4_096, url: 8_192,
 } as const
 const DEPENDENCY_ADVISORY_LINK_PREFIX = 'https://'
@@ -171,8 +179,11 @@ export const DEPENDENCY_DETAIL_COPY = {
   records: 'Advisory records', corpusBytes: 'Corpus bytes / budget',
   syncLocal: 'Download OSV advisory bundles for local matching. No package names are sent.',
   corpusStatus: 'Check corpus status', sync: 'Sync advisory corpus', loading: 'Loading',
-  fresh: 'Fresh', stale: 'Stale', absent: 'Absent', invalid: 'Invalid', osvBulkExport: 'OSV bulk export',
+  fresh: 'Fresh', stale: 'Stale', absent: 'Absent', invalid: 'Invalid', partial: 'Partial', osvBulkExport: 'OSV bulk export',
   noFindings: 'No advisory records returned', noComparison: 'Comparison has not been requested',
+} as const
+export const DEPENDENCY_CORPUS_FAILURE_COPY = {
+  download: 'Download failed', install: 'Install failed', worker: 'Installation worker failed',
 } as const
 export const DEPENDENCY_RELEASE_COPY = {
   known: 'Release metadata available', unknown: 'Release availability unknown',
@@ -188,6 +199,7 @@ export const DEPENDENCY_INTEGRATION_COPY = {
   onlineEnabled: 'Online release lookup is enabled for public registry dependencies only.',
   onlineDisabled: 'Online scan and release lookup are off. Advisory matching stays local.',
   onlineToggle: 'Allow online scan and release lookup',
+  openDependencySettings: 'Open dependency insights settings',
   onlineScan: 'Scan public dependencies online',
   repositoryUnavailable: 'Dependency analysis unavailable: an exact review repository or linked local repository is required.',
   spanUnavailable: 'Some dependency locations are unavailable; those lines are not decorated.',
@@ -197,7 +209,10 @@ export const DEPENDENCY_INTEGRATION_COPY = {
 export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock.yaml', 'Cargo.lock'] as const
 export const DEPENDENCY_SOURCE_POSITION_BASE = 1
 export const DEPENDENCY_DIFF_LINE_LIMIT = 100_000
+export const DEPENDENCY_ONLINE_SCAN_ROW_LIMIT = 1024
 export const DEPENDENCY_SETTINGS_SECTION: SettingsSectionId = 'general'
+export const ADVISORY_CORPUS_STATUS_EVENT = 'advisory-corpus-status-updated'
+export const ADVISORY_CORPUS_ERROR_EVENT = 'advisory-corpus-sync-failed'
 
 export type DependencyDefinitionSectionId = 'manifest' | 'updates' | 'advisory'
 export const DEPENDENCY_DEFINITION_SECTION_IDS: readonly DependencyDefinitionSectionId[] = ['manifest', 'updates', 'advisory']
@@ -254,19 +269,21 @@ export interface AdvisoryConfiguration {
 }
 
 export function advisoryConfigurationState(configuration: AdvisoryConfiguration): AdvisoryConfigurationState {
-  if (configuration.detailStatus === 'failed' || configuration.detailStatus === 'invalid') return 'failed'
-  if (configuration.corpusFreshness === null || configuration.corpusFreshness === 'absent' || configuration.corpusFreshness === 'invalid') return 'notConfigured'
-  return configuration.onlineScanEnabled ? 'configured' : 'notConfigured'
+  if (configuration.corpusFreshness === 'absent') return 'notConfigured'
+  if ((configuration.corpusFreshness === 'fresh' || configuration.corpusFreshness === null)
+    && (configuration.detailStatus === 'failed' || configuration.detailStatus === 'invalid')) return 'failed'
+  if (configuration.corpusFreshness !== 'fresh') return 'notConfigured'
+  return 'configured'
 }
 
 export const ADVISORY_CONFIGURATION_COPY: Record<AdvisoryConfigurationState, { title: string; body: string }> = {
   configured: {
     title: 'Advisory matching is configured',
-    body: 'Local matching uses the synced corpus. Online lookup is permitted for public registry dependencies only.',
+    body: 'Local matching uses the fresh synced corpus. Online lookup for public registry dependencies is controlled separately in settings.',
   },
   notConfigured: {
     title: 'Advisory matching is not configured yet',
-    body: 'No local advisory corpus is present, or online lookup is switched off. Both are settings you can change; neither is a failure.',
+    body: 'Local advisory matching requires a fresh corpus. Sync the corpus to restore trustworthy results.',
   },
   failed: {
     title: 'Advisory analysis failed',

@@ -13,6 +13,8 @@ on:
       - ci/src/guest_image.ts
       - ci/src/index.ts
       - Makefile
+      - tools/ci/validate_guest_image.py
+      - tools/ci/tests/test_validate_guest_image.py
       - .github/workflows/guest-image.yml
   pull_request:
     paths:
@@ -23,6 +25,8 @@ on:
       - ci/src/guest_image.ts
       - ci/src/index.ts
       - Makefile
+      - tools/ci/validate_guest_image.py
+      - tools/ci/tests/test_validate_guest_image.py
       - .github/workflows/guest-image.yml
 
 permissions:
@@ -58,28 +62,10 @@ jobs:
       - name: Build native guest image
         run: make guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" DAGGER_RUN='dagger --mod ci call --progress plain'
 
-      - name: Verify artifact digests and report size
+      - name: Verify guest image
         env:
           GUEST_IMAGE_ARCH: ${{ matrix.arch }}
-        run: |
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-
-          image = Path('dist/guest-images') / os.environ['GUEST_IMAGE_ARCH']
-          manifest = json.loads((image / 'manifest.json').read_text())
-          if manifest['arch'] != os.environ['GUEST_IMAGE_ARCH']:
-              raise SystemExit('guest architecture mismatch')
-          for name, key in (('kernel', 'kernelSha256'), ('rootfs.img', 'rootfsSha256')):
-              path = image / name
-              with path.open('rb') as artifact:
-                  digest = hashlib.file_digest(artifact, 'sha256').hexdigest()
-              if digest != manifest[key]:
-                  raise SystemExit(f'{name} digest mismatch')
-              print(f'{name}: {path.stat().st_size} bytes, sha256 {digest}')
-          PY
+        run: python3 tools/ci/validate_guest_image.py
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

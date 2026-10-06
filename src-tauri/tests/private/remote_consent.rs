@@ -37,7 +37,7 @@ fn request(host: &str, digest: char) -> RemoteDeploymentConsentRequest {
 fn service() -> (tempfile::TempDir, DeploymentConsentService) {
     let root = tempfile::tempdir().unwrap();
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
-    (root, DeploymentConsentService::new(database, Vec::new()))
+    (root, DeploymentConsentService::new(database, Vec::new(), None))
 }
 
 #[test]

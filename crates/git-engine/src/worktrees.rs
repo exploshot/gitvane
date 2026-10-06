@@ -8,18 +8,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
     Branch, BranchType, ErrorCode, Oid, Reference, Repository, Status as GitStatus, StatusOptions,
-    Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus,
+    Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus, WorktreePruneOptions,
 };
 #[cfg(unix)]
 use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;
 use shared_types::{
-    BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation, OperationConsequence, Worktree,
-    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
-    WorktreeUnavailableReason,
+    AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
+    OperationConsequence, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
 };
 
 use crate::{
+    agent_worktrees::agent_checkout_path,
     checkout::{branch_is_merged, create_branch_at_revision, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
@@ -122,6 +123,12 @@ pub enum WorktreePlacement {
     ContainedInRepository,
     UserChosenPath,
     OutsideRepository,
+}
+
+#[derive(Clone, Copy)]
+enum AddPlacement {
+    Public(WorktreePlacement),
+    Agent(AgentRunId),
 }
 
 static NEXT_DETACH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -269,10 +276,20 @@ pub fn add_worktree_with_placement(
         name,
         worktree_path,
         branch_name,
-        placement,
-        true,
-        environment,
+        AddPolicy {
+            placement: AddPlacement::Public(placement),
+            run_hook: true,
+            environment,
+            verify_run: None,
+        },
     )
+}
+
+struct AddPolicy<'a> {
+    placement: AddPlacement,
+    run_hook: bool,
+    environment: GitEnvironmentPolicy,
+    verify_run: Option<&'a dyn Fn() -> Result<(), Error>>,
 }
 
 fn add_worktree_with_placement_internal(
@@ -280,10 +297,9 @@ fn add_worktree_with_placement_internal(
     name: &str,
     worktree_path: &str,
     branch_name: &str,
-    placement: WorktreePlacement,
-    run_hook: bool,
-    environment: GitEnvironmentPolicy,
+    policy: AddPolicy,
 ) -> Result<WorktreeState, Error> {
+    let AddPolicy { placement, run_hook, environment, verify_run } = policy;
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
 
@@ -337,7 +353,18 @@ fn add_worktree_with_placement_internal(
     };
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
-    let worktree = match repo.worktree(name, &target_path, Some(&options)) {
+    if let Some(verify) = verify_run
+        && let Err(error) = verify()
+    {
+        return Err(with_rollback(error, rollback_add(&repo, &rollback, true)));
+    }
+    let added = repo.worktree(name, &target_path, Some(&options));
+    if let Some(verify) = verify_run
+        && let Err(error) = verify()
+    {
+        return Err(with_rollback(error, rollback_add(&repo, &rollback, true)));
+    }
+    let worktree = match added {
         Ok(worktree) => worktree,
         Err(err) => {
             let preserve_paths = err.code() == ErrorCode::Exists;
@@ -346,7 +373,9 @@ fn add_worktree_with_placement_internal(
         }
     };
     let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
-    if let Err(original) = checkout_worktree_with_git(&target_path, &git_dir, environment) {
+    if !matches!(placement, AddPlacement::Agent(_))
+        && let Err(original) = checkout_worktree_with_git(&target_path, &git_dir, environment)
+    {
         return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
     }
     if run_hook {
@@ -390,7 +419,7 @@ pub fn add_worktree_from_start_with_placement(
     let repo = open_repository(repo_path)?;
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
-    resolve_add_worktree_path(&repo, worktree_path, placement)?;
+    resolve_add_worktree_path(&repo, worktree_path, AddPlacement::Public(placement))?;
     ensure_worktree_name_available(&repo, name)?;
     // NGG-590: creates the branch directly, unlike checkout::create_branch, so
     // a worktree add is never blocked by an unrelated in-progress operation in
@@ -445,17 +474,20 @@ pub fn add_detached_worktree(
         worktree_path,
         oid,
         DetachedAddPolicy {
-            placement: WorktreePlacement::ContainedInRepository,
+            placement: AddPlacement::Public(WorktreePlacement::ContainedInRepository),
             environment,
             post_checkout: PostCheckoutHook::Run,
+            verify_run: None,
         },
     )
 }
 
 pub(crate) fn add_detached_agent_worktree(
     repo_path: &str,
+    run_id: AgentRunId,
     name: &str,
     worktree_path: &str,
+    verify_run: &dyn Fn() -> Result<(), Error>,
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let head = repo.head().map_err(|err| git_err(ADD_OPERATION, err))?;
@@ -467,11 +499,30 @@ pub(crate) fn add_detached_agent_worktree(
         worktree_path,
         commit.id(),
         DetachedAddPolicy {
-            placement: WorktreePlacement::OutsideRepository,
+            placement: AddPlacement::Agent(run_id),
             environment: GitEnvironmentPolicy::ScrubInherited,
             post_checkout: PostCheckoutHook::Skip,
+            verify_run: Some(verify_run),
         },
     )
+}
+
+pub(crate) fn prune_agent_worktree_registration(
+    repo: &Repository,
+    name: &str,
+    path: &Path,
+) -> Result<(), Error> {
+    let worktree = match repo.find_worktree(name) {
+        Ok(worktree) => worktree,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
+        Err(error) => return Err(git_err(PRUNE_OPERATION, error)),
+    };
+    if worktree.path() != path {
+        return Ok(());
+    }
+    let mut options = WorktreePruneOptions::new();
+    options.valid(true).working_tree(false);
+    worktree.prune(Some(&mut options)).map_err(|error| git_err(PRUNE_OPERATION, error))
 }
 
 // NGG-590: a bare positional start point matches `git worktree add`'s own
@@ -516,7 +567,12 @@ pub fn add_worktree_at_revision_with_placement(
                 name,
                 worktree_path,
                 commit_oid,
-                DetachedAddPolicy { placement, environment, post_checkout: PostCheckoutHook::Run },
+                DetachedAddPolicy {
+                    placement: AddPlacement::Public(placement),
+                    environment,
+                    post_checkout: PostCheckoutHook::Run,
+                    verify_run: None,
+                },
             )
         }
         Err(resolution_err) => {
@@ -629,7 +685,7 @@ fn add_worktree_from_tracking_branch(
 ) -> Result<WorktreeState, Error> {
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
-    resolve_add_worktree_path(repo, worktree_path, placement)?;
+    resolve_add_worktree_path(repo, worktree_path, AddPlacement::Public(placement))?;
     ensure_worktree_name_available(repo, name)?;
     let commit = tracking.get().peel_to_commit().map_err(|err| git_err(ADD_OPERATION, err))?;
     let mut local =
@@ -661,11 +717,11 @@ enum PostCheckoutHook {
     Skip,
 }
 
-#[derive(Clone, Copy)]
-struct DetachedAddPolicy {
-    placement: WorktreePlacement,
+struct DetachedAddPolicy<'a> {
+    placement: AddPlacement,
     environment: GitEnvironmentPolicy,
     post_checkout: PostCheckoutHook,
+    verify_run: Option<&'a dyn Fn() -> Result<(), Error>>,
 }
 
 fn add_worktree_detached_at_revision(
@@ -676,7 +732,7 @@ fn add_worktree_detached_at_revision(
     commit_oid: Oid,
     policy: DetachedAddPolicy,
 ) -> Result<WorktreeState, Error> {
-    let DetachedAddPolicy { placement, environment, post_checkout } = policy;
+    let DetachedAddPolicy { placement, environment, post_checkout, verify_run } = policy;
     // NGG-590: validate before creating anything, so a refused add leaves no
     // temporary branch or ref behind.
     validate_worktree_name(name)?;
@@ -690,12 +746,18 @@ fn add_worktree_detached_at_revision(
         name,
         worktree_path,
         &temp_branch_name,
-        placement,
-        false,
-        environment,
+        AddPolicy { placement, run_hook: false, environment, verify_run },
     ) {
         Ok(state) => state,
-        Err(err) => return Err(with_rollback(err, delete_created_branch(repo, &temp_branch_name))),
+        Err(err) => {
+            let cleanup = if matches!(placement, AddPlacement::Agent(_)) {
+                prune_agent_worktree_registration(repo, name, Path::new(worktree_path))
+                    .and_then(|()| delete_created_branch(repo, &temp_branch_name))
+            } else {
+                delete_created_branch(repo, &temp_branch_name)
+            };
+            return Err(with_rollback(err, cleanup));
+        }
     };
     let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
     if let Err(error) = detach_worktree_head(repo, &git_dir, commit_oid, &temp_branch_name) {
@@ -713,7 +775,12 @@ fn add_worktree_detached_at_revision(
             environment,
         )?;
     }
-    get_worktree_state(repo_path, &state.worktree.path)
+    get_worktree_state(repo_path, &state.worktree.path).map_err(|error| {
+        with_rollback(
+            error,
+            rollback_detached_worktree(repo_path, &state.worktree.path, &temp_branch_name),
+        )
+    })
 }
 
 fn checkout_worktree_with_git(
@@ -1869,17 +1936,30 @@ fn resolve_worktree_path(
 fn resolve_add_worktree_path(
     repo: &Repository,
     input: &str,
-    placement: WorktreePlacement,
+    placement: AddPlacement,
 ) -> Result<PathBuf, Error> {
     let target = match placement {
-        WorktreePlacement::ContainedInRepository => {
+        AddPlacement::Public(WorktreePlacement::ContainedInRepository) => {
             let target = validated_repo_path(repo, input)
                 .map_err(|err| invalid_worktree(ADD_OPERATION, &err.to_string()))?;
             canonicalize_missing_target(&target, ADD_OPERATION)?
         }
-        WorktreePlacement::UserChosenPath => resolve_user_chosen_path(repo, input, ADD_OPERATION)?,
-        WorktreePlacement::OutsideRepository => {
+        AddPlacement::Public(WorktreePlacement::UserChosenPath) => {
+            resolve_user_chosen_path(repo, input, ADD_OPERATION)?
+        }
+        AddPlacement::Public(WorktreePlacement::OutsideRepository) => {
             resolve_outside_repository_path(repo, input, ADD_OPERATION)?
+        }
+        AddPlacement::Agent(run_id) => {
+            let expected = agent_checkout_path(repo, run_id)?;
+            if Path::new(input) != expected {
+                return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_TARGETS_METADATA));
+            }
+            let target = canonicalize_missing_target(&expected, ADD_OPERATION)?;
+            if target != expected {
+                return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_TARGETS_METADATA));
+            }
+            target
         }
     };
     let gitdir = if repo.is_worktree() {
@@ -1889,7 +1969,9 @@ fn resolve_add_worktree_path(
         canonicalize_path(repo.path(), ADD_OPERATION)?
     };
     let root = canonicalize_path(&repository_workdir(repo)?, ADD_OPERATION)?;
-    if target.starts_with(&gitdir) || target == root {
+    if (target.starts_with(&gitdir) && !matches!(placement, AddPlacement::Agent(_)))
+        || target == root
+    {
         return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_TARGETS_METADATA));
     }
     match std::fs::symlink_metadata(&target) {

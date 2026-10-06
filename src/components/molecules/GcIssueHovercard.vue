@@ -14,6 +14,7 @@ import { ISSUE_HOVER, ISSUE_HOVER_COPY as copy } from '@/constants/issueHover'
 import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
 import { UI_LOCALE } from '@/constants/locale'
 import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
+import { hovercardPosition } from '@/composables/hovercardPosition'
 
 const props = defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: IssueHoverOutcome | null }>()
 const emit = defineEmits<{ open: [reference: { connectionId: string; issueId: string }]; dismiss: []; close: []; enter: []; leave: [event: MouseEvent | FocusEvent]; element: [element: HTMLElement | null] }>()
@@ -55,10 +56,9 @@ async function position(): Promise<void> {
   if (!props.target.anchor.isConnected) { emit('dismiss'); return }
   const anchor = props.target.anchor.getBoundingClientRect()
   const box = panel.value.getBoundingClientRect()
-  left.value = Math.max(ISSUE_HOVER.margin, Math.min(anchor.left, window.innerWidth - box.width - ISSUE_HOVER.margin))
-  const below = anchor.bottom + ISSUE_HOVER.gap
-  const desired = below + box.height <= window.innerHeight - ISSUE_HOVER.margin ? below : anchor.top - box.height - ISSUE_HOVER.gap
-  top.value = Math.max(ISSUE_HOVER.margin, Math.min(desired, window.innerHeight - box.height - ISSUE_HOVER.margin))
+  const position = hovercardPosition(anchor, box, window.innerWidth, window.innerHeight)
+  left.value = position.left
+  top.value = position.top
   ready.value = true
 }
 let resize: ResizeObserver | null = null

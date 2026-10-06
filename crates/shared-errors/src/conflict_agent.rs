@@ -8,4 +8,6 @@ pub enum ConflictAgentRefusal {
     AcceptanceRequired,
     #[error("conflict agent proposal does not match the paused node")]
     NodeMismatch,
+    #[error("conflict agent paused node is unavailable")]
+    Unavailable,
 }

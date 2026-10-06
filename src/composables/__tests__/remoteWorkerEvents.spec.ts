@@ -18,6 +18,10 @@ it('accepts plain untrusted text but rejects malformed ownership, oversized and 
   expect(checked).toBeGreaterThan(0)
   expect(checked).toBe(invalid.length)
 })
+it('accepts frame limit evidence only without chunk fields', () => {
+  expect(isWorkerOutput({ ...frame, update: { kind: 'frameLimitExceeded' } })).toBe(true)
+  expect(isWorkerOutput({ ...frame, update: { kind: 'frameLimitExceeded', text: 'unexpected' } })).toBe(false)
+})
 it('preserves empty profiles as honest unavailable configuration and refuses duplicates', () => {
   expect(isWorkerProfiles([])).toBe(true)
   const profiles = [{ profileId: 'approved-worker', label: 'Approved worker' }]

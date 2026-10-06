@@ -2,7 +2,7 @@ use git_engine::StackImportPlan;
 use gitvane_core::stack_import_binding::{
     ImportProviderFuture, StackImportProviderAccount, StackImportProviderObservation,
     StackImportProviderRepository, StackImportProviderSource, bind_import_hints,
-    import_provider_observations, validate_import_preview_hints,
+    bind_import_hints_to_stacks, import_provider_observations, validate_import_preview_hints,
 };
 use providers::contract::dto::{
     BranchAnchor, ChangeRequest, ChangeRequestState, RepositoryPermissions, RepositorySummary,
@@ -24,7 +24,9 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 const BRANCH: &str = "feature/import";
+const CHILD_BRANCH: &str = "feature/child";
 const TRUNK: &str = "main";
+const OBSERVED_BASE: &str = "release";
 const HEAD: &str = "1234567890abcdef1234567890abcdef12345678";
 const REMOTE_ID: &str = "42";
 const FORK_SOURCE_ID: &str = "99";
@@ -137,6 +139,61 @@ fn verified_provider_request_binds_imported_node() {
 }
 
 #[test]
+fn verified_request_refuses_a_base_different_from_the_stack_parent() {
+    let mut request = request();
+    request.target.ref_name = OBSERVED_BASE.to_owned();
+    let mut plan = plan();
+    assert_eq!(plan.imported_stacks[0].edges[0].parent_branch, TRUNK);
+    let issues = bind_import_hints(&mut plan, &[hint()], &[observation(request)]);
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].hint, hint());
+    assert_eq!(issues[0].reason, StackImportVerificationReason::BaseMismatch);
+    assert!(plan.imported_stacks[0].nodes[0].provider_binding.is_none());
+}
+
+#[test]
+fn verified_child_request_uses_its_primary_parent_as_the_expected_base() {
+    let mut plan = plan();
+    plan.imported_stacks[0].nodes.push(StackNode {
+        branch_name: CHILD_BRANCH.to_owned(),
+        tip_oid: HEAD.to_owned(),
+        provider_binding: None,
+    });
+    plan.imported_stacks[0].edges.push(StackEdge {
+        child_branch: CHILD_BRANCH.to_owned(),
+        parent_branch: BRANCH.to_owned(),
+        fork_oid: HEAD.to_owned(),
+        primary: true,
+    });
+    let child_hint = StackImportBindingHint {
+        branch_name: CHILD_BRANCH.to_owned(),
+        change_request_number: REQUEST_NUMBER,
+    };
+    let mut child_request = request();
+    child_request.source.ref_name = CHILD_BRANCH.to_owned();
+    child_request.target.ref_name = BRANCH.to_owned();
+    let issues = bind_import_hints(
+        &mut plan,
+        std::slice::from_ref(&child_hint),
+        &[observation(child_request)],
+    );
+    assert!(issues.is_empty());
+    assert_eq!(
+        plan.imported_stacks[0].nodes[1].provider_binding.as_ref().unwrap().target_branch,
+        BRANCH
+    );
+    plan.imported_stacks[0].nodes[1].provider_binding = None;
+    let mut wrong_base = request();
+    wrong_base.source.ref_name = CHILD_BRANCH.to_owned();
+    let issues =
+        bind_import_hints(&mut plan, std::slice::from_ref(&child_hint), &[observation(wrong_base)]);
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].hint, child_hint);
+    assert_eq!(issues[0].reason, StackImportVerificationReason::BaseMismatch);
+    assert!(plan.imported_stacks[0].nodes[1].provider_binding.is_none());
+}
+
+#[test]
 fn fork_request_binds_only_when_target_repository_matches_remote() {
     let mut fork_request = request();
     fork_request.from_fork = true;
@@ -183,8 +240,6 @@ fn mismatched_requests_remain_unverified() {
     let mut wrong_source_head = request();
     wrong_source_head.source.commit_oid =
         Some("abcdef1234567890abcdef1234567890abcdef12".to_string());
-    let mut wrong_target = request();
-    wrong_target.target.ref_name = "another-base".to_string();
     let mut wrong_source = request();
     wrong_source.source.repository_id = Some(RemoteRepositoryId::new(FORK_SOURCE_ID).unwrap());
     let mut wrong_repository = request();
@@ -195,7 +250,6 @@ fn mismatched_requests_remain_unverified() {
         vec![observation(wrong_branch)],
         vec![observation(wrong_head)],
         vec![observation(wrong_source_head)],
-        vec![observation(wrong_target)],
         vec![observation(wrong_source)],
         vec![observation(wrong_repository)],
     ];
@@ -316,6 +370,59 @@ fn two_open_exact_requests_leave_all_hints_ambiguous() {
     assert_eq!(issues.len(), hints.len());
     assert!(issues.iter().all(|issue| issue.reason == StackImportVerificationReason::Ambiguous));
     assert!(plan.imported_stacks[0].nodes[0].provider_binding.is_none());
+}
+
+#[test]
+fn native_stack_binding_prefers_open_request_over_merged_request() {
+    let mut stacks = plan().imported_stacks;
+    stacks[0].provenance = StackProvenance::Native {};
+    let mut merged = request();
+    merged.number += 1;
+    merged.state = ChangeRequestState::Merged;
+    let hints = vec![
+        hint(),
+        StackImportBindingHint {
+            branch_name: BRANCH.to_owned(),
+            change_request_number: merged.number,
+        },
+    ];
+    let issues = bind_import_hints_to_stacks(
+        &mut stacks,
+        &hints,
+        &[observation(merged), observation(request())],
+    );
+    assert_eq!(stacks.len(), 1);
+    assert_eq!(hints.len(), 2);
+    assert!(issues.is_empty());
+    assert_eq!(
+        stacks[0].nodes[0].provider_binding.as_ref().unwrap().change_request_number,
+        REQUEST_NUMBER
+    );
+}
+
+#[test]
+fn native_stack_binding_refuses_two_open_requests_for_one_head() {
+    let mut stacks = plan().imported_stacks;
+    stacks[0].provenance = StackProvenance::Native {};
+    let mut second = request();
+    second.number += 1;
+    let hints = vec![
+        hint(),
+        StackImportBindingHint {
+            branch_name: BRANCH.to_owned(),
+            change_request_number: second.number,
+        },
+    ];
+    let issues = bind_import_hints_to_stacks(
+        &mut stacks,
+        &hints,
+        &[observation(request()), observation(second)],
+    );
+    assert_eq!(stacks.len(), 1);
+    assert_eq!(hints.len(), 2);
+    assert_eq!(issues.len(), hints.len());
+    assert!(issues.iter().all(|issue| issue.reason == StackImportVerificationReason::Ambiguous));
+    assert!(stacks[0].nodes[0].provider_binding.is_none());
 }
 
 const GITHUB_HOST: &str = "github.com";

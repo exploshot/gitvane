@@ -1,0 +1,399 @@
+import argparse
+import ast
+import hashlib
+import importlib.util
+import tomllib
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+LANE_PATH = ROOT / 'tools/ci/lane_population.py'
+TOKEN = re.compile(r'\s+|//[^\n]*|/\*|(?:br|r)?#*"(?:\\.|[^"\\])*"#*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|.', re.S)
+ATTRIBUTE_START = ('#', '[')
+TEST_ATTRIBUTES = (('test',), ('tokio', ':', ':', 'test'))
+PIN_NAMES = ('CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
+DOC_COUNT_PATTERNS = {
+    'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
+    'Diesel migrations': r'(?m)^\| `store/` — Diesel/SQLite \|[^|\n]*?\b(\d+) Diesel migrations\b',
+    'Pinia stores': r'(?m)^`GcAgentsView`, `GcSettingsView`\) over [^\n]*?\b(\d+) Pinia stores\b',
+}
+
+
+def tokens(source):
+    result = []
+    index = 0
+    while index < len(source):
+        match = TOKEN.match(source, index)
+        if match is None:
+            raise ValueError('invalid Rust token')
+        value = match.group()
+        index = match.end()
+        if value == '/*':
+            depth = 1
+            while depth:
+                opening = source.find('/*', index)
+                closing = source.find('*/', index)
+                if closing < 0:
+                    raise ValueError('unterminated Rust comment')
+                if 0 <= opening < closing:
+                    depth += 1
+                    index = opening + 2
+                else:
+                    depth -= 1
+                    index = closing + 2
+        elif not value.isspace() and not value.startswith('//'):
+            result.append(value)
+    return result
+
+
+def balanced(items, start, opening, closing):
+    if items[start] != opening:
+        raise ValueError(f'expected {opening}')
+    depth = 1
+    index = start + 1
+    while depth and index < len(items):
+        if items[index] == opening:
+            depth += 1
+        elif items[index] == closing:
+            depth -= 1
+        index += 1
+    if depth:
+        raise ValueError(f'unclosed {opening}')
+    return items[start + 1:index - 1], index
+
+
+def attributes(items, index):
+    found = []
+    while items[index:index + 2] == list(ATTRIBUTE_START):
+        attribute, index = balanced(items, index + 1, '[', ']')
+        found.append(attribute)
+    return found, index
+
+
+def attribute_arguments(items):
+    parts = []
+    start = 0
+    depth = 0
+    for index, item in enumerate(items):
+        if item in ('(', '[', '{'):
+            depth += 1
+        elif item in (')', ']', '}'):
+            depth -= 1
+        elif item == ',' and depth == 0:
+            parts.append(items[start:index])
+            start = index + 1
+    if start < len(items):
+        parts.append(items[start:])
+    return parts
+
+
+def cfg_value(items, feature):
+    if not items:
+        raise ValueError('empty cfg expression')
+    if items[0] in ('any', 'all', 'not') and len(items) > 1 and items[1] == '(':
+        inner, end = balanced(items, 1, '(', ')')
+        if end != len(items):
+            raise ValueError('invalid cfg expression')
+        values = [cfg_value(part, feature) for part in attribute_arguments(inner)]
+        if items[0] == 'any':
+            return any(values)
+        if items[0] == 'all':
+            return all(values)
+        if len(values) != 1:
+            raise ValueError('not cfg requires one expression')
+        return not values[0]
+    if items == ['test']:
+        return True
+    if items == ['unix']:
+        return True
+    if items == ['windows']:
+        return False
+    if items[:2] == ['target_os', '='] and len(items) == 3:
+        return ast.literal_eval(items[2]) == 'linux'
+    if items[:2] == ['feature', '='] and len(items) == 3:
+        return ast.literal_eval(items[2]) in (feature or ())
+    raise ValueError(f'unsupported cfg expression: {items}')
+
+
+def enabled(attributes_, feature):
+    for attribute in attributes_:
+        if attribute[:2] == ['cfg', '(']:
+            inner, end = balanced(attribute, 1, '(', ')')
+            if end != len(attribute) or not cfg_value(inner, feature):
+                return False
+    return True
+
+
+def effective_attributes(attributes_, feature):
+    result = []
+    for attribute in attributes_:
+        if attribute[:2] == ['cfg_attr', '(']:
+            inner, end = balanced(attribute, 1, '(', ')')
+            if end != len(attribute):
+                raise ValueError('invalid cfg_attr expression')
+            parts = attribute_arguments(inner)
+            if len(parts) < 2:
+                raise ValueError('cfg_attr requires a condition and attribute')
+            if cfg_value(parts[0], feature):
+                result.extend(effective_attributes(parts[1:], feature))
+        else:
+            result.append(attribute)
+    return result
+
+
+def test_attribute(attributes_):
+    return any(tuple(attribute[:len(prefix)]) == prefix for attribute in attributes_ for prefix in TEST_ATTRIBUTES)
+
+
+def source_tests(path, feature=None, prefix='', visited=None):
+    if visited is None:
+        visited = set()
+    identity = (path.resolve(), prefix)
+    if identity in visited:
+        raise ValueError(f'repeated test source: {path}')
+    visited.add(identity)
+    items = tokens(path.read_text())
+    try:
+        return parse_items(items, path, feature, prefix, visited)
+    except ValueError as error:
+        raise ValueError(f'{path}: {error}') from error
+
+
+def parse_items(items, path, feature, prefix, visited):
+    names = []
+    index = 0
+    while index < len(items):
+        if items[index:index + 3] == ['#', '!', '[']:
+            _, index = balanced(items, index + 2, '[', ']')
+            continue
+        attrs, start = attributes(items, index)
+        attrs = effective_attributes(attrs, feature)
+        if not enabled(attrs, feature):
+            index = skip_item(items, start)
+            continue
+        cursor = start
+        if cursor < len(items) and items[cursor] == 'pub':
+            cursor += 1
+            if cursor < len(items) and items[cursor] == '(':
+                _, cursor = balanced(items, cursor, '(', ')')
+        while cursor < len(items) and items[cursor] in ('async', 'unsafe', 'extern', 'const'):
+            cursor += 1
+        if cursor + 1 < len(items) and items[cursor] == 'fn':
+            if test_attribute(attrs):
+                names.append(prefix + items[cursor + 1])
+            index = skip_item(items, cursor)
+            continue
+        if cursor + 1 < len(items) and items[cursor] == 'mod':
+            name = items[cursor + 1]
+            after = cursor + 2
+            if after < len(items) and items[after] == '{':
+                body, index = balanced(items, after, '{', '}')
+                names.extend(parse_items(body, path, feature, prefix + name + '::', visited))
+                continue
+            if after < len(items) and items[after] == ';':
+                paths = [attribute[2] for attribute in attrs if attribute[:2] == ['path', '='] and len(attribute) == 3]
+                relative = ast.literal_eval(paths[0]) if paths else f'{name}.rs'
+                source = path.parent / relative
+                if not source.is_file():
+                    raise ValueError(f'module source missing: {source}')
+                names.extend(source_tests(source, feature, prefix + name + '::', visited))
+                index = after + 1
+                continue
+        if items[start:start + 2] == ['include', '!']:
+            invocation, _ = balanced(items, start + 2, '(', ')')
+            strings = [value for value in invocation if value.startswith('"')]
+            relative = next((ast.literal_eval(value) for value in strings if value.startswith('"/tests/unit/')), None)
+            if relative is not None:
+                crate = next(parent for parent in path.parents if (parent / 'Cargo.toml').is_file())
+                names.extend(source_tests(crate / relative.lstrip('/'), feature, prefix, visited))
+            index = skip_item(items, start)
+            continue
+        index = skip_item(items, start)
+    return names
+
+
+def skip_item(items, index):
+    while index < len(items):
+        value = items[index]
+        if value == ';':
+            return index + 1
+        if value == '{':
+            _, end = balanced(items, index, '{', '}')
+            return end
+        if value == '(':
+            _, index = balanced(items, index, '(', ')')
+        elif value == '[':
+            _, index = balanced(items, index, '[', ']')
+        else:
+            index += 1
+    return index
+
+
+def digest(names, package):
+    baseline = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
+    basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline)
+    if not basenames:
+        raise ValueError(f'{package}: empty digest population')
+    return hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
+
+
+def dev_features(crate):
+    manifest = tomllib.loads((crate / 'Cargo.toml').read_text())
+    package = manifest['package']['name']
+    dependency = manifest.get('dev-dependencies', {}).get(package, {})
+    return set(dependency.get('features', ()))
+
+
+def populate(lane):
+    consolidated = {}
+    additional = []
+    digests = {}
+    all_names = {}
+    for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
+        if package == 'ngg':
+            crate = ROOT / 'src-tauri'
+        elif package == 'gitvane-cli':
+            crate = ROOT / 'crates/cli'
+        else:
+            crate = ROOT / 'crates' / package
+        if package in ('gitvane-core', 'shared-errors'):
+            source = crate / 'tests' / (f'{target}.rs' if package == 'gitvane-core' else 'main.rs')
+        else:
+            directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp', 'ngg': 'ngg'}.get(package, package)
+            source = crate / 'tests' / directory / 'main.rs'
+        features = dev_features(crate)
+        names = source_tests(source, features)
+        if not names:
+            raise ValueError(f'{package}: empty population')
+        if len(set(names)) != len(names):
+            raise ValueError(f'{package}: duplicate test names')
+        consolidated[package] = (target, len(names))
+        digests[package] = digest(names, package)
+        all_names[package] = names
+    for package, target, _ in lane.ADDITIONAL_TESTS:
+        crate = {'gitvane-daemon': 'daemon'}.get(package, package)
+        names = source_tests(ROOT / 'crates' / crate / 'tests' / f'{target}.rs')
+        if not names:
+            raise ValueError(f'{package}/{target}: empty population')
+        if len(set(names)) != len(names):
+            raise ValueError(f'{package}/{target}: duplicate test names')
+        additional.append((package, target, len(names)))
+        digests[f'{package}/{target}'] = digest(names, package)
+    package, target, feature, _ = lane.FEATURE_TESTS
+    feature_crate = ROOT / 'crates/workspace-runtime'
+    feature_names = source_tests(feature_crate / 'tests/workspace-runtime/main.rs', dev_features(feature_crate) | {feature})
+    if not feature_names:
+        raise ValueError(f'{package}+{feature}: empty population')
+    if len(set(feature_names)) != len(feature_names):
+        raise ValueError(f'{package}+{feature}: duplicate test names')
+    feature_tests = (package, target, feature, len(feature_names))
+    digests[f'{package}+{feature}'] = digest(feature_names, package)
+    filtered = {}
+    for package, (skip, _) in lane.FILTERED_TESTS.items():
+        names = [name for name in all_names[package] if skip not in name]
+        if not names or len(names) == len(all_names[package]):
+            raise ValueError(f'{package}: empty or ineffective filter')
+        filtered[package] = (skip, len(names))
+    restored = tuple(sorted(name.rsplit('::', 1)[-1] for name in all_names['git-engine'] if name.startswith('commit_row_actions::')))
+    if not restored:
+        raise ValueError('git-engine: empty restored commit row population')
+    paths = sorted((ROOT / 'tools/ci/tests').glob('test_*.py'))
+    python_names = sorted(node.name for path in paths for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_'))
+    if not python_names:
+        raise ValueError('tools/ci/tests: empty population')
+    return consolidated, tuple(additional), feature_tests, digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
+
+
+def replace_assignment(source, name, value):
+    tree = ast.parse(source)
+    matches = [node for node in tree.body if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name]
+    if len(matches) != 1:
+        raise ValueError(f'{name}: expected one assignment')
+    lines = source.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    replacements = []
+
+    def visit(node, expected):
+        if isinstance(node, ast.Dict) and isinstance(expected, dict):
+            keys = [ast.literal_eval(key) for key in node.keys]
+            if set(keys) != set(expected):
+                raise ValueError(f'{name}: target identities changed')
+            for key, child in zip(keys, node.values):
+                visit(child, expected[key])
+        elif isinstance(node, (ast.Tuple, ast.List)) and isinstance(expected, (tuple, list)):
+            if len(node.elts) != len(expected):
+                raise ValueError(f'{name}: target count changed')
+            for child, item in zip(node.elts, expected):
+                visit(child, item)
+        elif isinstance(node, ast.Constant):
+            if node.value != expected:
+                start = starts[node.lineno - 1] + node.col_offset
+                end = starts[node.end_lineno - 1] + node.end_col_offset
+                replacements.append((start, end, repr(expected)))
+        else:
+            raise ValueError(f'{name}: unsupported pin layout')
+
+    visit(matches[0].value, value)
+    for start, end, replacement in reversed(replacements):
+        source = source[:start] + replacement + source[end:]
+    return source
+
+
+def docs_count(source, expression, label, count):
+    pattern = re.compile(expression)
+    matches = list(pattern.finditer(source))
+    if len(matches) != 1:
+        raise ValueError(f'{label}: expected one documented count')
+    return source[:matches[0].start(1)] + str(count) + source[matches[0].end(1):]
+
+
+def updated_files(lane):
+    values = populate(lane)
+    source = LANE_PATH.read_text()
+    for name, value in zip(PIN_NAMES, values):
+        source = replace_assignment(source, name, value)
+    docs = (ROOT / 'CLAUDE.md').read_text()
+    app = (ROOT / 'src-tauri/src/lib.rs').read_text()
+    marker = 'tauri_specta::collect_commands!['
+    if app.count(marker) != 1:
+        raise ValueError('typed IPC command registry missing or ambiguous')
+    commands = app.split(marker, 1)[1].split('])', 1)[0]
+    registered = re.findall(r'^\s*[A-Za-z_][\w:]*,\s*$', commands, re.M)
+    migrations = list((ROOT / 'crates/store/migrations').glob('*/up.sql'))
+    stores = sum(len(re.findall(r'\bdefineStore\s*\(', path.read_text())) for path in (ROOT / 'src/stores').rglob('*.ts'))
+    for label, count in (
+        ('typed IPC commands', len(registered)),
+        ('Diesel migrations', len(migrations)),
+        ('Pinia stores', stores),
+    ):
+        if count == 0:
+            raise ValueError(f'{label}: empty population')
+        docs = docs_count(docs, DOC_COUNT_PATTERNS[label], label, count)
+    return {LANE_PATH: source, ROOT / 'CLAUDE.md': docs}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args(argv)
+    spec = importlib.util.spec_from_file_location('lane_population', LANE_PATH)
+    lane = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lane)
+    updates = updated_files(lane)
+    changed = [path for path, content in updates.items() if path.read_text() != content]
+    for path in changed:
+        print(path.relative_to(ROOT))
+        if not args.check:
+            path.write_text(updates[path])
+    return 1 if args.check and changed else 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, SyntaxError) as error:
+        print(f'repin: {error}', file=sys.stderr)
+        sys.exit(1)

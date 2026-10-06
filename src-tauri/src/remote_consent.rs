@@ -1,10 +1,12 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use providers_remote::{
-    DaemonDeploymentConsent, VerifiedDaemonArtifact, daemon_deployment_consent_request,
-    discover_ssh_host_for_consent, resolve_ssh_deployment_target,
+    DaemonDeploymentConsent, VerifiedDaemonArtifact, VerifiedResourceBundle,
+    daemon_deployment_consent_request, discover_ssh_host_for_consent,
+    resolve_ssh_deployment_target,
 };
 use shared_errors::RemoteConnectError;
 use shared_types::remote_consent::{
@@ -32,6 +34,7 @@ struct PendingPreview {
 pub struct DeploymentConsentService {
     database: Arc<store::SqlStore>,
     artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    resource_dir: Option<PathBuf>,
     previews: Mutex<HashMap<String, PendingPreview>>,
     consent_mutations: Mutex<()>,
     preview_capacity: Arc<Semaphore>,
@@ -66,10 +69,27 @@ impl DeploymentConsentService {
         let host = discover_ssh_host_for_consent(&target, &resolved, ssh_binary, known_hosts)
             .await
             .map_err(crate::remote_connections::ipc_error)?;
-        let request = request
+        let mut request = request
             .for_discovered_host(host.target(), host.uid(), host.runtime_base())
             .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })
             .map_err(IpcError::from)?;
+        if let Some(directory) = &self.resource_dir {
+            let directory = directory.clone();
+            let target = host.target();
+            let resources = tokio::task::spawn_blocking(move || {
+                VerifiedResourceBundle::open(&directory, target)
+                    .map(|bundle| bundle.consent_resources())
+            })
+            .await
+            .map_err(|_| shared_errors::Error::Ipc { detail: PREVIEW_UNAVAILABLE.to_owned() })
+            .map_err(IpcError::from)?
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })
+            .map_err(IpcError::from)?;
+            request = request
+                .with_resources(resources)
+                .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })
+                .map_err(IpcError::from)?;
+        }
         self.remember_preview(request.clone()).map_err(IpcError::from)?;
         Ok(request)
     }
@@ -77,10 +97,12 @@ impl DeploymentConsentService {
     pub fn new(
         database: Arc<store::SqlStore>,
         artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+        resource_dir: Option<PathBuf>,
     ) -> Self {
         Self {
             database,
             artifacts,
+            resource_dir,
             previews: Mutex::new(HashMap::new()),
             consent_mutations: Mutex::new(()),
             preview_capacity: Arc::new(Semaphore::new(MAX_PENDING_PREVIEWS)),

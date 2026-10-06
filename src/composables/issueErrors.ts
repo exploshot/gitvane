@@ -1,5 +1,19 @@
 import type { TrackerIssueListFailure, TrackerUnavailableReason } from '@/types/generated/bindings'
-import { REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import {
+  REMOTE_SESSION_UNAVAILABLE_ERROR_CODES,
+  REPOSITORY_ISSUES_COPY as copy,
+  REPOSITORY_UNAVAILABLE_ERROR_CODES,
+} from '@/constants/repositoryIssues'
+
+export function isUnavailableRepositoryError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error
+    && typeof error.code === 'string' && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)
+}
+
+export function isUnavailableRemoteSessionError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error
+    && typeof error.code === 'string' && REMOTE_SESSION_UNAVAILABLE_ERROR_CODES.has(error.code)
+}
 
 export function trackerFailureDetail(reason: TrackerIssueListFailure | TrackerUnavailableReason): string {
   if (typeof reason === 'object') {

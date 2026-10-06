@@ -49,7 +49,7 @@ use shared_types::{
 };
 use store::{
     CredentialReference, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES, ProviderAccountRecord,
-    RecordId, SqlStore, StoredDeployment, StoredProviderKind, open_app_sql_store,
+    RecordId, SqlStore, StoredDeployment, StoredProviderKind, open_peer_sql_store,
 };
 use tempfile::TempDir;
 
@@ -264,7 +264,7 @@ fn deep_path_profile(id: u64) -> ProviderProfile {
 }
 
 fn sql_store(directory: &TempDir) -> Arc<SqlStore> {
-    Arc::new(open_app_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
+    Arc::new(open_peer_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
 }
 
 async fn register_account(store: &SqlStore, remote_account: &str) -> RecordId {

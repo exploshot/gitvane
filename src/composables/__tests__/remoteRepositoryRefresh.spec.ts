@@ -7,10 +7,10 @@ import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh
 import { isRemoteRepositoryEvent } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 
-const mocks = vi.hoisted(() => ({ token: vi.fn(), listen: vi.fn(), unlisten: vi.fn(), watch: vi.fn() }))
+const mocks = vi.hoisted(() => ({ token: vi.fn(), stackRevision: vi.fn(), listStacks: vi.fn(), listen: vi.fn(), unlisten: vi.fn(), watch: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: mocks.listen }) }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getRepositoryChangeToken: mocks.token } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getRepositoryChangeToken: mocks.token, stackRevision: mocks.stackRevision, listStacksForRepository: mocks.listStacks } }))
 vi.mock('@/composables/useRepositoryWatch', () => ({ useRepositoryWatch: mocks.watch }))
 const SESSION = 'session_a_1234567'
 const INCARNATION = 'incarnation_12345'
@@ -44,6 +44,8 @@ function setup() {
 beforeEach(() => {
   vi.useFakeTimers()
   mocks.token.mockReset().mockResolvedValue({ status: 'ok', data: 'a'.repeat(40) })
+  mocks.stackRevision.mockReset().mockResolvedValue({ status: 'ok', data: 0 })
+  mocks.listStacks.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   mocks.unlisten.mockReset()
   mocks.listen.mockReset().mockImplementation((_name, handler) => { callback = handler; return Promise.resolve(mocks.unlisten) })
   mocks.watch.mockReset().mockImplementation(() => ({ stop: vi.fn(), rebuild: vi.fn() }))

@@ -1,5 +1,6 @@
 export type NotLinkedReason =
   | 'noRepository'
+  | 'unavailable'
   | 'noRemote'
   | 'unrecognizedRemotes'
   | 'unconnectedHost'
@@ -12,6 +13,7 @@ export const REPOSITORY_PULL_REQUESTS_PANEL_COPY = {
   notLinkedHeading: 'Not linked to a pull request provider',
   notLinkedReason: {
     noRepository: 'Open a repository to see its pull requests.',
+    unavailable: 'This repository is unavailable. Reopen it to see its pull requests.',
     noRemote: 'This checkout has no remotes to resolve a provider repository from.',
     unrecognizedRemotes: 'None of this checkout remotes point at a recognized provider host.',
     unconnectedHost: 'Connect a provider account for this repository host to see its pull requests.',

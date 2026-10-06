@@ -349,6 +349,7 @@ pub enum RemoteConnectFailureCode {
     InvalidSshPort,
     ArtifactRejected,
     ArtifactUnavailable,
+    ResourceBundleUnavailable,
     PreparationFailed,
     TunnelFailed,
     ProtocolFailed,
@@ -414,6 +415,9 @@ impl RemoteConnectFailure {
             Error::ConsentMissing => (Code::ConsentMissing, None),
             Error::ConsentArtifactUnapproved => (Code::ConsentArtifactUnapproved, None),
             Error::ConsentUnreadable => (Code::ConsentUnreadable, None),
+            Error::ResourceBundleUnavailable => {
+                (Code::ResourceBundleUnavailable, Some(Phase::Upload))
+            }
             Error::InvalidSshPort { .. } => (Code::InvalidSshPort, Some(Phase::Capability)),
             Error::Artifact(_) => (Code::ArtifactRejected, None),
             Error::Preparation(_) => (Code::PreparationFailed, Some(Phase::Preparation)),

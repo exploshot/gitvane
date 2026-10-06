@@ -7,7 +7,7 @@ import type { DependencyPopoverFailure, DependencyPopoverTarget } from '@/compos
 import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
 import {
   DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_DETAIL_COPY,
-  DEPENDENCY_SECTION_HEADING_CLASSES, dependencyAdvisoryLinks, dependencyDefinitionSections,
+  DEPENDENCY_SECTION_HEADING_CLASSES, dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFailureReason,
 } from '@/constants/dependencyInsights'
 import { DEPENDENCY_POPOVER, DEPENDENCY_POPOVER_COPY as copy, DEPENDENCY_POPOVER_ICONS } from '@/constants/dependencyPopover'
 
@@ -156,6 +156,13 @@ onBeforeUnmount(() => {
           >
             <GcIcon :name="DEPENDENCY_POPOVER_ICONS[status]" />
             {{ DEPENDENCY_STATUS_COPY[status] }}
+          </p>
+          <p
+            v-if="dependencyFailureReason(insight ?? null) !== null"
+            data-failure-reason
+            class="leading-gc-description text-tx3"
+          >
+            {{ dependencyFailureReason(insight ?? null) }}
           </p>
           <p
             v-if="insight?.unsupportedReason"

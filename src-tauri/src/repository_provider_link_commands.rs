@@ -8,19 +8,24 @@ use providers::contract::identity;
 use shared_errors::{Error, PullRequestStartRejection};
 use shared_types::provider::ProviderRepository;
 use shared_types::{
-    ForwardRepositoryLinkOutcome, RemoteBranchReviewUnavailableReason,
-    ResolveRemoteBranchReviewRequest, ResolveRemoteBranchReviewResolution,
-    ReverseRepositoryLinkResolution, ReviewTabRepositoryResolution,
+    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution,
+    RemoteBranchReviewUnavailableReason, RepositoryEndpoint, ResolveRemoteBranchReviewRequest,
+    ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution,
+    ReviewTabRepositoryResolution,
 };
 use tauri::State;
+use workspace_runtime::reads::{ReadOperation, ReadServices};
 
-use crate::error::IpcError;
+use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{
     GitOperationKind, admitted_worktree_for_common_directory, run_persistence_write,
-    run_repository_identity_operation,
+    run_repository_identity_operation, run_repository_read,
 };
+use crate::ipc::route;
 use crate::local_command_support::repository_path_str;
 use crate::provider_commands::ProviderService;
+use crate::remote_connections::RemoteWindowRegistry;
+use crate::remote_connections::service::RemoteConnectionService;
 type RemoteBranchReviewProviderTarget =
     gitvane_core::repository_provider_links::RemoteBranchReviewProviderTarget;
 type RemoteBranchReviewSnapshot =
@@ -81,9 +86,34 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
 pub async fn resolve_repository_provider_link(
     repo_path: String,
     store: State<'_, Arc<store::SqlStore>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<ForwardRepositoryLinkOutcome, IpcError> {
+    let endpoint =
+        shared_types::endpoint::parse_repository_endpoint(&repo_path).map_err(IpcError::from)?;
+    if matches!(endpoint, RepositoryEndpoint::Remote { .. }) {
+        let remotes = match run_repository_read(
+            route(&window, &remote, &windows),
+            repo_path,
+            ReadOperation::ResolveRepositoryProviderLink {},
+            ReadServices::default(),
+            None,
+        )
+        .await
+        {
+            Ok(result) => result.into_resolve_repository_provider_link().map_err(IpcError::from)?,
+            Err(error) => return repository_link_read_error(error),
+        };
+        return gitvane_core::repository_provider_links::resolve_remote_forward_link(
+            store.inner(),
+            &remotes,
+        )
+        .await
+        .map_err(IpcError::from);
+    }
     let target = repo_path.clone();
-    let discovery = run_repository_identity_operation(
+    let discovery = match run_repository_identity_operation(
         repo_path,
         GitOperationKind::Read,
         move |repository_identity| {
@@ -93,12 +123,46 @@ pub async fn resolve_repository_provider_link(
             )
         },
     )
-    .await?;
+    .await
+    {
+        Ok(discovery) => discovery,
+        Err(error) => return repository_link_discovery_error(error),
+    };
     run_persistence_write(gitvane_core::repository_provider_links::resolve_forward_link(
         store.inner(),
         discovery,
     ))
     .await
+}
+
+pub fn repository_link_read_error(
+    error: IpcError,
+) -> Result<ForwardRepositoryLinkOutcome, IpcError> {
+    if is_unavailable_repository_error(&error) { Ok(unavailable_link()) } else { Err(error) }
+}
+
+pub fn repository_link_discovery_error(
+    error: IpcError,
+) -> Result<ForwardRepositoryLinkOutcome, IpcError> {
+    if is_unavailable_repository_error(&error) { Ok(unavailable_link()) } else { Err(error) }
+}
+
+fn is_unavailable_repository_error(error: &IpcError) -> bool {
+    matches!(
+        error.code,
+        IpcErrorCode::RepositoryNotFound
+            | IpcErrorCode::RepositoryNotInSession
+            | IpcErrorCode::RepositoryPathUnavailable
+            | IpcErrorCode::RepositoryEndpointUnsupported
+    )
+}
+
+fn unavailable_link() -> ForwardRepositoryLinkOutcome {
+    ForwardRepositoryLinkOutcome {
+        resolution: ForwardRepositoryLinkResolution::Unavailable,
+        unrecognized_remotes: Vec::new(),
+        unconnected_hosts: Vec::new(),
+    }
 }
 
 #[tauri::command]

@@ -9,8 +9,11 @@ import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/cons
 import { REMOTE_CONNECT_FAILURE_SCHEMA_VERSION } from '@/constants/remoteConnect'
 import type {
   AdvisoryCorpusStatus,
+  AdvisoryCorpusSyncOutcome,
   AdvisoryProvenance,
   AgentRun,
+  AgentRunDetail,
+  AgentArtifactChunk,
   AgentRunPage,
   AgentRunReplay,
   AgentWorktreeLease,
@@ -21,6 +24,12 @@ import type {
   BranchIntegrationOutcome,
   BranchIntegrationPreview,
   BranchIntegrationSession,
+  BusDelivery,
+  BusReviewBridge,
+  BusMessage,
+  BusPage,
+  BusReceipt,
+  BusSubscription,
   CheckoutOutcome,
   CloneCancelOutcome,
   CloneStartOutcome,
@@ -44,6 +53,7 @@ import type {
   ForwardRepositoryLinkOutcome,
   GraphPage,
   GraphLayoutRow,
+  GitVaneTool,
   HistoryIndexStatus,
   IpcError,
   RemoteConnectFailure,
@@ -61,6 +71,8 @@ import type {
   LocalReviewThreadMutationOutcome,
   MergeLocalPullRequestOutcome,
   MergeConflict,
+  ModelProviderSnapshot,
+  McpServerActivation,
   OperationConsequence,
   PatchApplyOutcome,
   ProviderAccountListing,
@@ -92,6 +104,8 @@ import type {
   RemoteDirectoryListing,
   RemoteEntry,
   RemoteHostSpecs,
+  RunToolGrant,
+  RunToolGrantPreview,
   RepositoryGrantList,
   RepositoryStatus,
   RepositoryWatchSubscription,
@@ -133,6 +147,9 @@ import type {
   SubtreeEntry,
   SubtreeListing,
   TagCreateOutcome,
+  ToolApprovalScope,
+  ToolCallRecord,
+  ToolingConfigurationStatus,
   TrackerConnection,
   TrackerConnectOutcome,
   RepositoryTrackerBinding,
@@ -170,6 +187,7 @@ const AGENT_RUN: AgentRun = {
 }
 const AGENT_RUN_PAGE: AgentRunPage = { rows: [AGENT_RUN], nextCursor: null }
 const AGENT_RUN_REPLAY: AgentRunReplay = { events: [], nextSequence: 0, gapAfterSequence: null }
+const AGENT_RUN_DETAIL: AgentRunDetail = { run: AGENT_RUN, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null }
 const AGENT_WORKTREE_OWNERS: AgentWorktreeOwnershipSnapshot = { state: 'available', value: { rows: [] } }
 const AGENT_GUEST_MANIFEST_SHA256 = '0'.repeat(64)
 const AGENT_SESSION_DESCRIPTION: SessionDescription = {
@@ -196,6 +214,14 @@ const STACK_TIMESTAMP_MS = 1788512400000
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER = 'd'
 const PURGE_PLAN_FINGERPRINT_CHARACTER = 'e'
 const SHA256_HEX_LENGTH = 64
+const TOOLING_SERVER_ID = 'qa.agent.tools'
+const TOOLING_EXECUTABLE = '/bin/server'
+const TOOLING_DIGEST = 'a'.repeat(SHA256_HEX_LENGTH)
+const TOOLING_GRANT_FENCE = 1
+const TOOLING_GRANT_DURATION_MS = 60_000
+const TOOLING_ROLE_TOOLS: GitVaneTool[] = ['repository_status', 'commit_diff', 'commit_proposal']
+let toolingApprovalScope: ToolApprovalScope = 'global'
+let toolingActivation: McpServerActivation | null = null
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST = REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER.repeat(
   SHA256_HEX_LENGTH,
 )
@@ -488,6 +514,10 @@ const DEPENDENCY_SELECTION_GENERATION = 1
 const DEPENDENCY_INSIGHTS_PROVENANCE: AdvisoryProvenance = {
   source: 'osvBulkExport', bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent',
 }
+const QA_CORPUS_RECORDS_PER_ECOSYSTEM = 1
+const QA_CORPUS_DIGEST_HEX_LENGTH = 64
+const QA_CORPUS_REVISION = 'a'.repeat(QA_CORPUS_DIGEST_HEX_LENGTH)
+const QA_CORPUS_REQUEST_INVALID = 'Invalid QA advisory corpus request'
 function dependencyInsight(): DependencyInsight {
   return {
     identity: {
@@ -503,7 +533,7 @@ function dependencyInsight(): DependencyInsight {
     },
     provenance: DEPENDENCY_INSIGHTS_PROVENANCE,
     status: 'offline',
-    unsupportedReason: null,
+    unsupportedReason: null, failureReason: null,
   }
 }
 function dependencyAnalysisScope(args?: InvokeArgs): DependencyAnalysisScope {
@@ -652,6 +682,8 @@ export const control = {
     stashes.clear()
     stashSequence = 0
     jobSequence = 0
+    toolingApprovalScope = 'global'
+    toolingActivation = null
     control.dialogPath = DEFAULT_PATH
   },
 }
@@ -660,9 +692,58 @@ export function noFixtureMessage(command: string): string {
   return `${NO_FIXTURE}: ${command}`
 }
 
+const BUS_INITIAL_SEQUENCE = 0
+const BUS_MESSAGE_SEQUENCE = 1
+const BUS_SUBSCRIPTION_ID = 1
+const BUS_INITIAL_ATTEMPTS = 0
+const BUS_INITIAL_CLAIM_GENERATION = 0
+const BUS_MESSAGE: BusMessage = {
+  seq: BUS_MESSAGE_SEQUENCE,
+  id: 'qa-bus-message',
+  threadId: 'qa-bus-thread',
+  sender: 'qa-bus-sender',
+  provenance: 'human',
+  kind: 'note',
+  body: 'QA bus message',
+  sentAtMs: STACK_TIMESTAMP_MS,
+}
+const BUS_DELIVERY: BusDelivery = {
+  id: 'qa-bus-delivery', message: BUS_MESSAGE, recipient: 'qa-bus-recipient',
+  state: 'pending', attempts: BUS_INITIAL_ATTEMPTS,
+  claimGeneration: BUS_INITIAL_CLAIM_GENERATION, leasedUntilMs: null,
+  refusalReason: null,
+}
+
+const MODEL_PROVIDER_SNAPSHOT: ModelProviderSnapshot = {
+  revision: 'qa-model-provider-revision', accounts: [], availableCapacity: 0, coolingCapacity: 0,
+}
+
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  get_gui_bus_principal: (): string => BUS_DELIVERY.recipient,
+  get_bus_mailbox_mode: (): string => 'accept',
+  bridge_review_bus_comment: (args): BusReviewBridge => ({
+    principalId: BUS_DELIVERY.recipient,
+    threadId: BUS_MESSAGE.threadId,
+    reviewRef: typeof args?.reviewRef === 'string' ? args.reviewRef : REVIEW_SCOPE.pullRequestId,
+  }),
+  send_bus_message: (): BusMessage => BUS_MESSAGE,
+  list_bus_inbox: (): BusPage => ({ rows: [], nextSeq: BUS_INITIAL_SEQUENCE, hasMore: false }),
+  read_bus_message: (): BusDelivery => BUS_DELIVERY,
+  acknowledge_bus_delivery: (): BusReceipt => ({ deliveryId: BUS_DELIVERY.id, state: 'acked', atMs: STACK_TIMESTAMP_MS }),
+  set_bus_mailbox_mode: (): null => null,
+  release_held_bus_delivery: (): null => null,
+  subscribe_bus_changes: (): BusSubscription => ({ subscriptionId: BUS_SUBSCRIPTION_ID, initialSeq: BUS_INITIAL_SEQUENCE }),
+  unsubscribe_bus_changes: (): null => null,
+  get_model_provider_snapshot: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  add_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  remove_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  reorder_model_provider_accounts: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  set_model_provider_account_enabled: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  set_model_provider_account_concurrency: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   start_agent_run: (): AgentRun => AGENT_RUN,
   get_agent_run: (): AgentRun => AGENT_RUN,
+  get_agent_run_detail: (): AgentRunDetail => AGENT_RUN_DETAIL,
+  read_agent_artifact_chunk: (args): AgentArtifactChunk => ({ artifactId: args?.artifactId as string, offset: args?.offset as number, bytes: [], eof: true }),
   list_agent_runs: (): AgentRunPage => AGENT_RUN_PAGE,
   get_agent_run_replay: (): AgentRunReplay => AGENT_RUN_REPLAY,
   list_agent_worktree_owners: (): AgentWorktreeOwnershipSnapshot => AGENT_WORKTREE_OWNERS,
@@ -671,6 +752,47 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   pause_agent_run: (): AgentRun => ({ ...AGENT_RUN, state: 'paused', revision: 1 }),
   resume_agent_run: (): AgentRun => AGENT_RUN,
   subscribe_agent_runs: (): null => null,
+  preview_run_tool_grant: (args): RunToolGrantPreview => ({
+    runId: args?.runId as string,
+    fence: TOOLING_GRANT_FENCE,
+    roleTemplate: { role: 'author', tools: TOOLING_ROLE_TOOLS },
+    policyDecisions: TOOLING_ROLE_TOOLS.map(tool => ({ tool, decision: 'allowed' })),
+    server: TOOLING_SERVER_ID,
+    configurationDigest: TOOLING_DIGEST,
+  }),
+  approve_run_tool_grant: (args): RunToolGrant => ({
+    runId: args?.runId as string,
+    fence: TOOLING_GRANT_FENCE,
+    configurationDigest: TOOLING_DIGEST,
+    approvedTools: args?.tools as GitVaneTool[],
+    expiresAtMs: Date.now() + TOOLING_GRANT_DURATION_MS,
+  }),
+  list_run_tool_calls: (): ToolCallRecord[] => [],
+  set_mcp_server_activation: (args): McpServerActivation => {
+    toolingActivation = {
+      repositoryIdentity: args?.repositoryPath as string,
+      serverId: args?.serverId as string,
+      definitionDigest: args?.definitionDigest as string,
+      active: args?.active as boolean,
+      updatedAtMs: Date.now(),
+    }
+    return toolingActivation
+  },
+  get_tooling_configuration_status: (): ToolingConfigurationStatus => ({
+    servers: [{
+      serverId: TOOLING_SERVER_ID,
+      effectiveDigest: TOOLING_DIGEST,
+      definition: { id: TOOLING_SERVER_ID, transport: 'guestStdio', executable: TOOLING_EXECUTABLE, workdir: null },
+      activation: toolingActivation,
+    }],
+    approvalScope: toolingApprovalScope,
+    approvedTools: null,
+  }),
+  get_tool_approval_scope: (): ToolApprovalScope => toolingApprovalScope,
+  set_tool_approval_scope: (args): ToolApprovalScope => {
+    toolingApprovalScope = args?.scope as ToolApprovalScope
+    return toolingApprovalScope
+  },
   load_recent_repositories: (): [] => [],
   replace_recent_repositories: (): null => null,
   list_dropped_entity_changes: () => [],
@@ -730,6 +852,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   get_latest_local_check_run: (): LocalCheckRun | null => null,
   list_stacks_for_repository: (): Stack[] => [stackFixture()],
+  get_worktree_overlaps: () => ({ generation: '', overlaps: [], unavailable: [], truncated: [] }),
   stack_revision: (): number => 0,
   get_stack: stackFixture,
   reconcile_stack: (): StackReconciliation[] => [
@@ -1063,7 +1186,29 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     introduced: [], fixed: [], unchanged: [], added: [], removed: [], incomparable: [],
   }),
   get_advisory_corpus_status: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
-  sync_advisory_corpus: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
+  get_scheduled_advisory_corpus_status: (): null => null,
+  sync_advisory_corpus: (args): AdvisoryCorpusSyncOutcome => {
+    const request = args?.request
+    const selected = typeof request === 'object' && request !== null && 'ecosystems' in request
+      ? request.ecosystems : null
+    if (!Array.isArray(selected) || selected.length === 0
+      || selected.length > DEPENDENCY_INSIGHTS_DEFAULT_ENABLED_ECOSYSTEMS.length
+      || new Set(selected).size !== selected.length
+      || !selected.every(ecosystem => ecosystem === 'npm' || ecosystem === 'cratesIo')) {
+      throw { code: 'validation', message: QA_CORPUS_REQUEST_INVALID } satisfies IpcError
+    }
+    const ecosystems = selected as Ecosystem[]
+    const status: AdvisoryCorpusStatus = { ...advisoryCorpusStatus(),
+      provenance: { source: 'osvBulkExport', bundleRevisionSha256: QA_CORPUS_REVISION,
+        fetchedAtMillis: Date.now(), freshness: 'fresh' },
+      recordCount: ecosystems.length * QA_CORPUS_RECORDS_PER_ECOSYSTEM,
+      occupiedBytes: QA_CORPUS_RECORDS_PER_ECOSYSTEM,
+      countsByEcosystem: ecosystems.map(ecosystem => ({ ecosystem, count: QA_CORPUS_RECORDS_PER_ECOSYSTEM })),
+    }
+    return { status, ecosystems: status.countsByEcosystem.map(row => ({ ecosystem: row.ecosystem,
+      status: { ...status, recordCount: row.count, countsByEcosystem: [row] } })),
+      imported: status.countsByEcosystem.map(row => row.ecosystem), failures: [] }
+  },
   scan_dependencies_online: (args): DependencyInsightReport => dependencyInsightReport(args),
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,
@@ -1125,7 +1270,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   cancel_local_clone: (): CloneCancelOutcome => ({ jobId: '', accepted: false }),
   prepare_remote_deployment_consent: (): RemoteDeploymentConsentRequest => ({
     schemaVersion: 0, host: '', user: null, port: 0, remoteStagingPath: '',
-    remoteExecutableName: '', remoteRuntimePath: '', artifacts: [],
+    remoteExecutableName: '', remoteRuntimePath: '', artifacts: [], resources: [],
     runsAsInvokingSshUser: false, stagingRemovedAfterLaunch: false,
     stagingMayRemainAfterInterruptedUpload: false,
   }),

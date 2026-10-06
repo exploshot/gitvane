@@ -5,8 +5,9 @@ compile_error!("The mcp-bridge feature is restricted to debug builds.");
 #[cfg(all(feature = "wdio-webdriver", not(debug_assertions)))]
 compile_error!("The wdio-webdriver feature is restricted to debug builds.");
 
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use providers_remote::TransportLimits;
@@ -66,6 +67,8 @@ const E2E_MCP_QA_PROFILE: bool = cfg!(feature = "mcp-bridge");
 const E2E_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = true;";
 const RELEASE_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = false;";
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
+const OVERLAP_DEBOUNCE: Duration = Duration::from_millis(250);
+const OVERLAP_STATE_UNAVAILABLE: &str = "overlap watch state is unavailable";
 const COMMIT_GRAPH_STORE_ALREADY_MANAGED: &str = "commit graph store state is already managed";
 const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
 const STACK_RECOVERY_SCAN_PREFIX: &str = "stack operation recovery scan";
@@ -79,7 +82,7 @@ const LOCAL_CLONE_REGISTRY_ALREADY_MANAGED: &str = "local clone registry state i
 const PR_INBOX_GATE_ALREADY_MANAGED: &str = "pull request inbox gate state is already managed";
 const AGENT_RUN_SERVICES_ALREADY_MANAGED: &str = "agent run services are already managed";
 const AGENT_RUN_RECONCILIATION_PREFIX: &str = "agent run reconciliation";
-// see NGG-269: the artifact verifier refuses a `..` component.
+// see NGG-269
 #[cfg(debug_assertions)]
 const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root has no parent";
 #[cfg(debug_assertions)]
@@ -90,6 +93,13 @@ const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
+const ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+const BUS_RETENTION_ALREADY_MANAGED: &str = "agent bus retention task is already managed";
+const AGENT_HISTORY_RETENTION_ALREADY_MANAGED: &str =
+    "agent history retention task is already managed";
+const ADVISORY_SCHEDULER_ALREADY_MANAGED: &str = "advisory scheduler is already managed";
+const ADVISORY_SCHEDULER_STATUS_ALREADY_MANAGED: &str =
+    "advisory scheduler status is already managed";
 const HISTORY_INDEX_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 const GIT_SHUTDOWN_DRAIN_DEADLINE: Duration = Duration::from_secs(35);
 const SHUTDOWN_DRAIN_TIMEOUT_TITLE: &str = "GitVane shutdown is taking longer than expected";
@@ -145,6 +155,25 @@ fn manage_once<T: Send + Sync + 'static>(
         return Err(shared_errors::Error::Ipc { detail: already.to_owned() });
     }
     Ok(())
+}
+
+struct AdvisorySchedulerTask {
+    handle: tauri::async_runtime::JoinHandle<()>,
+    stop: tokio::sync::watch::Sender<bool>,
+}
+
+async fn stop_advisory_scheduler(mut task: AdvisorySchedulerTask) {
+    if let Err(error) = task.stop.send(true) {
+        eprintln!("advisory scheduler cancellation failed: {error}");
+    }
+    match tokio::time::timeout(ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE, &mut task.handle).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => eprintln!("advisory scheduler failed: {error}"),
+        Err(error) => {
+            eprintln!("advisory scheduler shutdown timed out: {error}");
+            task.handle.abort();
+        }
+    }
 }
 
 fn register_oauth_deep_link(
@@ -239,12 +268,20 @@ fn register_remote_transport(
     let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
         sql_store,
         daemon_artifacts.clone(),
+        Some(
+            app.path()
+                .resource_dir()
+                .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?,
+        ),
     ));
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
-    // see NGG-273: one trust anchor for connect and browse, the user's
-    // own OpenSSH store; the app never wrote its own known_hosts.
+    // see NGG-273
     let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()?,
+        resource_dir: app
+            .path()
+            .resource_dir()
+            .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?,
         artifacts: daemon_artifacts,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
@@ -275,20 +312,106 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         app_data_dir.clone(),
     )));
     app.manage(Arc::new(workspace_runtime::review_precompute::ReviewPrecomputeQueue::default()));
-    let event_app = app.handle().clone();
-    app.manage(std::sync::Arc::new(ngg::repository_watch::RepositoryWatchService::new(
-        move |event| {
-            event_app
-                .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, event)
-                .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-        },
-    )));
     let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
     app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
     let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+    let bus_service = workspace_runtime::agent_bus::BusService::new(sql_store.bus()?);
+    tauri::async_runtime::block_on(bus_service.register_gui_human())?;
+    app.manage(bus_service.clone());
+    let event_app = app.handle().clone();
+    let overlap_store = Arc::clone(&sql_store);
+    let overlap_epochs = Arc::new(ngg::overlap_watch::OverlapWatchEpochs::default());
+    let overlap_generations = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+    app.manage(Arc::new(ngg::repository_watch::RepositoryWatchService::new(move |event| {
+        let repo_path = event.repo_path.clone();
+        let epoch = overlap_epochs.advance(&repo_path)?;
+        event_app
+            .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, &event)
+            .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })?;
+        if event.error.is_some() || event.unavailable_reason.is_some() {
+            return Ok(());
+        }
+        let task_app = event_app.clone();
+        let task_store = Arc::clone(&overlap_store);
+        let task_epochs = Arc::clone(&overlap_epochs);
+        let task_generations = Arc::clone(&overlap_generations);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(OVERLAP_DEBOUNCE).await;
+            let result: Result<(), shared_errors::Error> = async {
+                if !task_epochs.is_latest(&repo_path, epoch)? {
+                    return Ok(());
+                }
+                let report =
+                    ngg::stack_commands::evaluate_worktree_overlaps(repo_path.clone(), task_store)
+                        .await
+                        .map_err(ngg::error::IpcError::into_shared_error)?;
+                task_epochs.publish_if_latest(&repo_path, epoch, || {
+                    let mut generations = task_generations.lock().map_err(|_| {
+                        shared_errors::Error::Ipc { detail: OVERLAP_STATE_UNAVAILABLE.to_owned() }
+                    })?;
+                    if generations.get(&repo_path) == Some(&report.generation) {
+                        return Ok(());
+                    }
+                    generations.insert(repo_path.clone(), report.generation.clone());
+                    let change = workspace_runtime::agent_bus::OverlapGenerationChanged {
+                        repo_path: repo_path.clone(),
+                        generation: report.generation,
+                    };
+                    task_app
+                        .state::<workspace_runtime::agent_bus::BusService>()
+                        .publish_overlap(change.clone());
+                    task_app
+                        .emit(
+                            workspace_runtime::agent_bus::OVERLAP_GENERATION_CHANGED_EVENT,
+                            change,
+                        )
+                        .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+                })?;
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                eprintln!("overlap watch evaluation failed: {error}");
+            }
+        });
+        Ok(())
+    })));
+    let corpus_event_app = app.handle().clone();
     ngg::dependency_insights_commands::implementation::initialize(
         app_data_dir.clone(),
         Arc::clone(&sql_store),
+        Arc::new(move |snapshot| {
+            let emitted = if snapshot.error.is_none() {
+                corpus_event_app.emit(
+                    ngg::dependency_insights_commands::implementation::ADVISORY_CORPUS_STATUS_EVENT,
+                    snapshot,
+                )
+            } else {
+                corpus_event_app.emit(
+                    ngg::dependency_insights_commands::implementation::ADVISORY_CORPUS_ERROR_EVENT,
+                    snapshot,
+                )
+            };
+            if let Err(error) = emitted {
+                eprintln!("advisory corpus event failed: {error}");
+            }
+        }),
+    )?;
+    let advisory_status = Arc::new(
+        ngg::dependency_insights_commands::implementation::AdvisorySchedulerStatus::default(),
+    );
+    manage_once(app, Arc::clone(&advisory_status), ADVISORY_SCHEDULER_STATUS_ALREADY_MANAGED)?;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let advisory_scheduler = tauri::async_runtime::spawn(
+        ngg::dependency_insights_commands::implementation::run_advisory_corpus_scheduler(
+            stopped,
+            advisory_status,
+        ),
+    );
+    manage_once(
+        app,
+        std::sync::Mutex::new(Some(AdvisorySchedulerTask { handle: advisory_scheduler, stop })),
+        ADVISORY_SCHEDULER_ALREADY_MANAGED,
     )?;
     let store_handle = Arc::new(store::open_gui_cache_store(&app_data_dir, sql_store.as_ref())?);
     app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(&sql_store))));
@@ -309,13 +432,71 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             None
         }
     };
-    let run_services = ngg::agent_run_commands::initialize(
+    let tooling_service = ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store));
+    let mcp_host = Arc::new(ngg::agent_tooling_commands::DesktopMcpHost::new(
+        tooling_service.as_ref(),
+        Arc::clone(&sql_store),
+        bus_service.clone(),
+    ));
+    let (run_services, local_check_vm) = ngg::agent_run_commands::initialize(
         Arc::clone(&sql_store),
         &app_data_dir,
         agent_resource_dir.as_deref(),
+        mcp_host,
+        bus_service.clone(),
     )?;
+    app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(local_check_vm));
     let reconciliation = Arc::clone(&run_services);
+    let bus_reconciliation = bus_service.clone();
+    let (bus_stop, bus_stopped) = tokio::sync::watch::channel(false);
+    let history_service = workspace_runtime::agent_history::AgentHistoryService::new(
+        Arc::clone(&sql_store),
+        app_data_dir.clone(),
+    );
+    let (history_stop, history_stopped) = tokio::sync::watch::channel(false);
+    let history_retention = tauri::async_runtime::spawn(async move {
+        if let Err(error) = history_service
+            .run_retention_sweeps(
+                workspace_runtime::agent_history::DEFAULT_AGENT_RETENTION_POLICY,
+                workspace_runtime::agent_history::AGENT_HISTORY_RETENTION_INTERVAL,
+                history_stopped,
+            )
+            .await
+        {
+            eprintln!("agent history retention sweep unavailable: {error}");
+        }
+    });
+    manage_once(
+        app,
+        std::sync::Mutex::new(Some(ngg::agent_run_commands::AgentHistoryRetentionTask::new(
+            history_retention,
+            history_stop,
+        ))),
+        AGENT_HISTORY_RETENTION_ALREADY_MANAGED,
+    )?;
+    let bus_retention = tauri::async_runtime::spawn(async move {
+        if let Err(error) = bus_service
+            .run_retention_sweeps(
+                workspace_runtime::agent_bus::BUS_RETENTION_SWEEP_INTERVAL,
+                bus_stopped,
+            )
+            .await
+        {
+            eprintln!("agent bus retention sweep unavailable: {error}");
+        }
+    });
+    manage_once(
+        app,
+        std::sync::Mutex::new(Some(ngg::agent_bus_commands::BusRetentionTask::new(
+            bus_retention,
+            bus_stop,
+        ))),
+        BUS_RETENTION_ALREADY_MANAGED,
+    )?;
     tauri::async_runtime::spawn(async move {
+        if let Err(error) = bus_reconciliation.reconcile_startup().await {
+            eprintln!("agent bus lease reconciliation unavailable: {error}");
+        }
         match reconciliation.reconcile().await {
             Ok(report) => eprintln!(
                 "{AGENT_RUN_RECONCILIATION_PREFIX}: examined={} blocked={} settled={}",
@@ -325,6 +506,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         }
     });
     manage_once(app, run_services, AGENT_RUN_SERVICES_ALREADY_MANAGED)?;
+    app.manage(tooling_service);
     let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
     app.manage(Arc::new(graph_cache));
     app.manage(Arc::new(ngg::history_index::HistoryIndexService::new(
@@ -553,6 +735,42 @@ fn handle_run_event(
             release_remote_window(app.clone(), label);
         }
         tauri::RunEvent::Exit => {
+            if let Some(task) = app
+                .try_state::<std::sync::Mutex<Option<ngg::agent_run_commands::AgentHistoryRetentionTask>>>()
+            {
+                match task.lock() {
+                    Ok(mut handle) => {
+                        if let Some(handle) = handle.take() {
+                            tauri::async_runtime::block_on(handle.stop());
+                        }
+                    }
+                    Err(error) => eprintln!("agent history retention shutdown failed: {error}"),
+                }
+            }
+            if let Some(task) = app
+                .try_state::<std::sync::Mutex<Option<ngg::agent_bus_commands::BusRetentionTask>>>()
+            {
+                match task.lock() {
+                    Ok(mut handle) => {
+                        if let Some(handle) = handle.take() {
+                            tauri::async_runtime::block_on(handle.stop());
+                        }
+                    }
+                    Err(error) => eprintln!("agent bus retention shutdown failed: {error}"),
+                }
+            }
+            if let Some(scheduler) =
+                app.try_state::<std::sync::Mutex<Option<AdvisorySchedulerTask>>>()
+            {
+                match scheduler.lock() {
+                    Ok(mut handle) => {
+                        if let Some(handle) = handle.take() {
+                            tauri::async_runtime::block_on(stop_advisory_scheduler(handle));
+                        }
+                    }
+                    Err(error) => eprintln!("advisory scheduler shutdown failed: {error}"),
+                }
+            }
             if let Err(error) =
                 app.state::<Arc<ngg::repository_watch::RepositoryWatchService>>().shutdown()
             {

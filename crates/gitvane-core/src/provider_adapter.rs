@@ -312,6 +312,17 @@ impl Adapter {
         }
     }
 
+    pub async fn requests_all(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<domain::ChangeRequest>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.list_all_change_requests(repository, cursor).await,
+            Self::GitLab(adapter) => adapter.list_all_change_requests(repository, cursor).await,
+        }
+    }
+
     pub async fn request(
         &self,
         repository: &identity::RepositoryIdentity,

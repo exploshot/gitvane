@@ -15,7 +15,7 @@ use shared_types::agent_runtime::{
 use shared_types::microvm::{
     GuestExit, MicroVmSessionId, ResidueKind, TeardownReport, TeardownResidue,
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use store::{AgentRunRecord, SqlStore, open_app_sql_store};
@@ -27,7 +27,8 @@ const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const REPOSITORY: &str = "/repository/common";
-const WORKTREE: &str = "/repository/runs/00000000000000000000000000000001";
+const WORKTREE_RUN: &str = "/repository/runs/00000000000000000000000000000001";
+const WORKTREE: &str = "/repository/runs/00000000000000000000000000000001/checkout";
 const OWNER: &str = "agent";
 const TASK: &str = "task";
 
@@ -58,7 +59,9 @@ fn queued() -> AgentRunRecord {
             created_at_ms: FIRST_TIME,
             updated_at_ms: FIRST_TIME,
         },
+        source_worktree_path: None,
         task_ref: TASK.to_owned(),
+        input: None,
         worktree_admin_identity: None,
         lease_id: None,
         lease_fence: None,
@@ -145,7 +148,7 @@ fn permit_with_fence(fence: u64) -> Arc<TestPermit> {
     .expect("holder");
     let record = RepositoryLeaseControlRecord::new(
         holder,
-        PathBuf::from(WORKTREE),
+        PathBuf::from(WORKTREE_RUN),
         RepositoryLeaseFence::new(fence).expect("fence"),
         RepositoryLeaseStatus::Active,
     )
@@ -206,11 +209,7 @@ impl AgentRunner for ProviderRunner {
 }
 
 fn scope(permit: &Arc<TestPermit>) -> RepositoryLeaseScope<'_, TestPermit> {
-    RepositoryLeaseScope {
-        repository_path: REPOSITORY,
-        leased_root: Path::new("/repository/runs"),
-        permit,
-    }
+    RepositoryLeaseScope { repository_path: REPOSITORY, permit }
 }
 
 #[tokio::test]
@@ -302,7 +301,6 @@ async fn lost_provider_recovery_handle_blocks_without_aborting_reconciliation() 
             |_| {
                 Ok(Some((
                     REPOSITORY.to_owned(),
-                    PathBuf::from("/repository/runs"),
                     Arc::clone(&grant),
                     ReconcileObservation::LostHandle,
                 )))

@@ -33,6 +33,8 @@ const maxHeight = ref<number>(geometry.maximumHeight)
 const panelId = `repository-switcher-${useId()}`
 const branchBusy = computed(() => repository.branchCheckoutPending || repository.loadState === 'loading' || picker.opening.value
   || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
+const branchLabel = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null ? copy.branchesUnavailable
+  : !repository.branchesLoaded ? copy.branchesLoading : repository.currentBranch?.name ?? copy.detached)
 const repositoryBusy = computed(() => picker.opening.value)
 const entries = computed(() => recent.displayRepositories.filter(entry => entry.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
 const branches = computed(() => repository.branchLoadError === null
@@ -140,11 +142,11 @@ onBeforeUnmount(removeListeners)
         <strong>{{ repository.repositoryName === null ? copy.noRepository : repository.repositoryName }}</strong><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
-    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${repository.branchLoadError?.message ?? repository.currentBranch?.name ?? copy.detached}`">
+    <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${repository.branchLoadError?.message ?? branchLabel}`">
       <button ref="branchButton" type="button" data-ui="branch.switch" class="branch-trigger" :aria-describedby="describedBy" :aria-label="copy.branches"
         aria-haspopup="dialog" :aria-expanded="active === 'branches'" :aria-controls="active === 'branches' ? panelId : undefined"
         :disabled="branchBusy || repository.loadState !== 'ready'" @click="toggle('branches')">
-        <GcIcon name="branch" size="branch" /><span>{{ repository.branchLoadError ? copy.branchesUnavailable : repository.currentBranch?.name ?? copy.detached }}</span><GcIcon name="chevron" size="tiny" />
+        <GcIcon name="branch" size="branch" /><span>{{ branchLabel }}</span><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
     <span v-if="repository.branchCheckoutPending" role="status">{{ copy.switching }}</span>
@@ -174,7 +176,8 @@ onBeforeUnmount(removeListeners)
             <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
           </button>
           </GcTooltip>
-          <p v-if="repository.branchLoadError === null && !branches.length">{{ copy.noBranches }}</p>
+          <p v-if="repository.branchLoadError === null && !repository.branchesLoaded" role="status">{{ copy.branchesLoading }}</p>
+          <p v-else-if="repository.branchLoadError === null && !branches.length">{{ copy.noBranches }}</p>
         </template>
       </div>
       <footer v-if="active === 'repositories'"><button type="button" data-switch-option :disabled="repositoryBusy" @click="openFolder"><GcIcon name="folder" size="control" />{{ copy.open }}</button></footer>

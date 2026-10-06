@@ -182,6 +182,15 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).toContain(COPY.notLinkedReason.unconnectedHost)
   })
 
+  it('renders an unavailable remote session without mapping a provider repository', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'unavailable' })))
+
+    const { wrapper } = mountPanel('remote://session/grant')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked'))
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
+    expect(bindings.mapProviderRepository).not.toHaveBeenCalled()
+  })
+
   it('never falls back to a guess and renders the ambiguous state when two provider repositories match', async () => {
     const otherLinked: LinkedProviderRepository = { providerAccountId: 'provider_account:2', host: 'github.com', fullPath: 'group/other' }
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'ambiguous', candidates: [linked, otherLinked] })))

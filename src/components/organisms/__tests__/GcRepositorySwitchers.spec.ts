@@ -22,7 +22,7 @@ function mountSwitchers() {
   const recent = useRecentRepositories(pinia)
   const current = { ...makeBranch('main', childCommit.sha), isHead: true }
   const feature = { ...makeBranch('feature', childCommit.sha), isHead: false }
-  store.$patch({ repoPath: '/repos/current', loadState: 'ready', branches: [current, feature] })
+  store.$patch({ repoPath: '/repos/current', loadState: 'ready', branches: [current, feature], branchesLoaded: true })
   recent.recordRepository('/repos/current')
   recent.recordRepository('/another/same name ')
   const wrapper = mount(GcRepositorySwitchers, { attachTo: document.body, global: { plugins: [pinia] } })
@@ -41,6 +41,22 @@ async function search(value: string) {
 }
 
 describe('GcRepositorySwitchers', () => {
+  it('distinguishes a pending branch read and lost session from detached HEAD', async () => {
+    const { wrapper, store } = mountSwitchers()
+    store.$patch({ branches: [], branchesLoaded: false })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="branch.switch"]').text()).toContain(SWITCHER_COPY.branchesLoading)
+    expect(wrapper.text()).not.toContain(SWITCHER_COPY.detached)
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    expect(popup().textContent).toContain(SWITCHER_COPY.branchesLoading)
+    expect(popup().textContent).not.toContain(SWITCHER_COPY.noBranches)
+
+    store.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }
+    await flushPromises()
+    expect(wrapper.get('[data-ui="branch.switch"]').text()).toContain(SWITCHER_COPY.branchesUnavailable)
+    expect(wrapper.text()).not.toContain(SWITCHER_COPY.detached)
+  })
+
   it('shows a failed branch read instead of reporting no matching branches', async () => {
     const { wrapper, store } = mountSwitchers()
     store.$patch({ branches: [], branchLoadError: { code: 'git', message: 'Branch scan failed' } })

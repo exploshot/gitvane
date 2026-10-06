@@ -234,6 +234,7 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   artifactUnavailable: import.meta.env.DEV
     ? "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host. Run `make daemon-bundle` to build one for local development."
     : "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host.",
+  resourceBundleUnavailable: 'The guest resource bundle is missing or failed verification, so contained tasks cannot run on this host.',
   preparationFailed: 'Preparing the remote daemon failed.',
   tunnelFailed: 'Could not open a tunnel to the host.',
   protocolFailed: 'The remote protocol handshake failed.',
@@ -297,6 +298,7 @@ export const REMOTE_CONNECTION_BANNER_COPY = {
   reconnecting: (host: string) => `Reconnecting to ${host}… Your unsent changes remain in this tab.`,
   transportLost: (host: string) => `Lost connection to ${host}. Data already loaded is kept - start a new connection to resume.`,
   requested: (host: string) => `Disconnected from ${host}. Data already loaded is kept.`,
+  repositoryUnavailable: (host: string) => `Repository access on ${host} is unavailable. Start a new connection to resume.`,
   connectAgain: 'Connect again',
   connectAgainPending: 'Connecting...',
 } as const

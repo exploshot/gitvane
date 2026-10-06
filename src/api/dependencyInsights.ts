@@ -1,11 +1,13 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands } from '@/types/generated/bindings'
 import type {
-  AdvisoryBundleProvenance, AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+  AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, CorpusSyncFailureReason, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
   DependencyInsight, DependencyInsightReport, DependencyInsightSelector, Ecosystem, EcosystemAdvisoryCount, SyncAdvisoryCorpusRequest,
-  WorkspaceReview,
+  WorkspaceReview, ScheduledCorpusSnapshot,
 } from '@/types/generated/bindings'
-import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_PAYLOAD_LIMITS as LIMIT } from '@/constants/dependencyInsights'
+import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_ONLINE_SCAN_ROW_LIMIT, DEPENDENCY_PAYLOAD_LIMITS as LIMIT } from '@/constants/dependencyInsights'
+
+const CORPUS_SYNC_FAILURE_REASONS = ['download', 'install', 'worker'] as const satisfies readonly CorpusSyncFailureReason[]
 
 function fields(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -84,6 +86,10 @@ function insight(value: unknown): value is DependencyInsight {
       && span(value.resolved.span) && text(value.resolved.lockfilePath, LIMIT.path))
     || !['resolved', 'unresolved', 'unsupportedSource', 'lockfileMissing', 'lockfileMalformed'].includes(String(value.resolutionState))
     || !optionalText(value.unsupportedReason, LIMIT.summary)
+    || !(value.failureReason === null || fields(value.failureReason)
+      && value.failureReason.kind === 'rejectedAdvisoryRecords'
+      && list(value.failureReason.identifiers, LIMIT.findings, (item) => text(item, LIMIT.name))
+      && value.failureReason.identifiers.length > 0)
     || !list(value.findings, LIMIT.findings, finding) || !fields(value.releases)
     || !optionalText(value.releases.latestWithinConstraint, LIMIT.version)
     || !optionalText(value.releases.latestStableOverall, LIMIT.version)
@@ -91,6 +97,7 @@ function insight(value: unknown): value is DependencyInsight {
     || !['known', 'unknown', 'offline', 'unsupported'].includes(String(value.releases.state))
     || !provenance(value.provenance) || !fields(value.provenance)
     || !['clear', 'vulnerable', 'unknown', 'unsupported', 'stale', 'offline', 'failed'].includes(String(value.status))) return false
+  if (value.failureReason !== null && value.status !== 'failed') return false
   if (value.releases.state === 'known') {
     if (value.releases.latestStableOverall === null || value.resolved === null
       || value.identity.source !== 'registry') return false
@@ -134,13 +141,41 @@ function ecosystemCount(value: unknown): value is EcosystemAdvisoryCount {
 function corpus(value: unknown): value is AdvisoryCorpusStatus {
   if (!fields(value) || !fields(value.provenance) || !provenance(value.provenance) || !count(value.recordCount)
     || !count(value.occupiedBytes) || !count(value.budgetBytes) || value.occupiedBytes > value.budgetBytes
-    || !Array.isArray(value.countsByEcosystem) || value.countsByEcosystem.length !== LIMIT.ecosystems
+    || !Array.isArray(value.countsByEcosystem) || value.countsByEcosystem.length > LIMIT.ecosystems
     || !value.countsByEcosystem.every(ecosystemCount)) return false
   const counts = value.countsByEcosystem
-  return new Set(counts.map((item) => item.ecosystem)).size === LIMIT.ecosystems
+  return new Set(counts.map((item) => item.ecosystem)).size === counts.length
     && counts.reduce((total, item) => total + item.count, 0) === value.recordCount
     && (value.provenance.freshness !== 'fresh' || counts.every((item) => item.count > 0))
     && (value.recordCount !== 0 || value.provenance.freshness === 'absent')
+}
+function syncOutcome(value: unknown): value is AdvisoryCorpusSyncOutcome {
+  if (!fields(value) || !corpus(value.status)
+    || !list(value.ecosystems, LIMIT.ecosystems, item => fields(item) && ecosystem(item.ecosystem)
+      && corpus(item.status) && item.status.countsByEcosystem.length === 1
+      && item.status.countsByEcosystem[0]?.ecosystem === item.ecosystem)
+    || !list(value.imported, LIMIT.ecosystems, ecosystem)
+    || !list(value.failures, LIMIT.ecosystems, item => fields(item) && ecosystem(item.ecosystem)
+      && CORPUS_SYNC_FAILURE_REASONS.some(reason => reason === item.reason) && text(item.message, LIMIT.summary))) return false
+  const outcomes = value.ecosystems as AdvisoryCorpusSyncOutcome['ecosystems']
+  const imported = value.imported as Ecosystem[]
+  const failures = value.failures as AdvisoryCorpusSyncOutcome['failures']
+  const keys = outcomes.map(item => item.ecosystem)
+  return imported.length > 0 && new Set(keys).size === keys.length
+    && new Set(imported).size === imported.length
+    && new Set(failures.map(item => item.ecosystem)).size === failures.length
+    && imported.every(item => outcomes.some(row => row.ecosystem === item && row.status.provenance.freshness === 'fresh')
+      && !failures.some(failure => failure.ecosystem === item))
+    && failures.every(item => keys.includes(item.ecosystem))
+    && imported.length + failures.length === keys.length
+    && value.status.countsByEcosystem.length === keys.length
+    && value.status.countsByEcosystem.every(item => outcomes.some(row => row.ecosystem === item.ecosystem
+      && row.status.recordCount === item.count))
+}
+function syncOutcomeForRequest(expected: readonly Ecosystem[]): (value: unknown) => value is AdvisoryCorpusSyncOutcome {
+  return (value): value is AdvisoryCorpusSyncOutcome => syncOutcome(value)
+    && value.ecosystems.length === expected.length
+    && value.ecosystems.every(item => expected.includes(item.ecosystem))
 }
 export class DependencyInsightsApiError extends IpcApiError {}
 export interface DependencyRepositoryTarget { repoPath: string | null; review: WorkspaceReview | null }
@@ -209,10 +244,35 @@ export async function compareDependencies(target: DependencyRepositoryInput, ana
 export async function getAdvisoryCorpusStatus(): Promise<AdvisoryCorpusStatus> {
   return validated(unwrapIpc(await commands.getAdvisoryCorpusStatus(), DependencyInsightsApiError), corpus)
 }
-export async function syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest): Promise<AdvisoryCorpusStatus> {
-  return validated(unwrapIpc(await commands.syncAdvisoryCorpus(request), DependencyInsightsApiError), corpus)
+export function validateScheduledCorpusSnapshot(value: unknown): ScheduledCorpusSnapshot {
+  return validated(value, (candidate): candidate is ScheduledCorpusSnapshot =>
+    fields(candidate) && count(candidate.generation) && candidate.generation > 0
+    && (candidate.outcome === null && fields(candidate.error)
+      && text(candidate.error.code, LIMIT.summary) && text(candidate.error.message, LIMIT.summary, true)
+      || candidate.error === null && syncOutcome(candidate.outcome)))
 }
-export async function scanDependenciesOnline(target: DependencyRepositoryInput, analysisScope: DependencyAnalysisScope): Promise<DependencyInsightReport> {
+export async function getScheduledAdvisoryCorpusStatus(): Promise<ScheduledCorpusSnapshot | null> {
+  const value = unwrapIpc(await commands.getScheduledAdvisoryCorpusStatus(), DependencyInsightsApiError)
+  return value === null ? null : validateScheduledCorpusSnapshot(value)
+}
+export async function syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest): Promise<AdvisoryCorpusSyncOutcome> {
+  const selected = { ...request, ecosystems: [...request.ecosystems] }
+  if (selected.ecosystems.length > LIMIT.ecosystems
+    || new Set(selected.ecosystems).size !== selected.ecosystems.length
+    || !selected.ecosystems.every(ecosystem)) {
+    throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
+  }
+  return validated(unwrapIpc(await commands.syncAdvisoryCorpus(selected), DependencyInsightsApiError), syncOutcomeForRequest(selected.ecosystems))
+}
+export async function scanDependenciesOnline(target: DependencyRepositoryInput, analysisScope: DependencyAnalysisScope, visible: readonly DependencyInsightSelector[]): Promise<DependencyInsightReport> {
   const requested = requestedScope(analysisScope)
-  return selectedReport(unwrapIpc(await commands.scanDependenciesOnline(repositoryTarget(target), requested), DependencyInsightsApiError), requested)
+  if (!list(visible, DEPENDENCY_ONLINE_SCAN_ROW_LIMIT, (item) => fields(item) && identity(item.identity) && optionalText(item.version, LIMIT.version))) {
+    throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
+  }
+  const selected = visible.map(item => ({ identity: { ...item.identity }, version: item.version }))
+  const keys = selected.map(item => JSON.stringify([item.identity, item.version]))
+  if (new Set(keys).size !== keys.length) {
+    throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
+  }
+  return selectedReport(unwrapIpc(await commands.scanDependenciesOnline(repositoryTarget(target), requested, selected), DependencyInsightsApiError), requested)
 }

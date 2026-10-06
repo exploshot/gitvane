@@ -1,0 +1,71 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
+import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
+import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_ENDPOINT_PREFIX, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_MS_PER_SECOND, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
+import type { AccountProfile, AccountToolKind, ModelProviderLane } from '@/types/generated/bindings'
+
+const props = defineProps<{ lane: ModelProviderLane; busy: boolean }>()
+const emit = defineEmits<{ add: [profile: AccountProfile] }>()
+const tool = ref<AccountToolKind>('codex')
+const label = ref('')
+const reference = ref('')
+const concurrency = ref(String(MODEL_PROVIDER_MIN_CONCURRENCY))
+const validationError = ref<string | null>(null)
+const tools = [
+  { value: 'claude_code', label: MODEL_PROVIDER_TOOL_LABELS.claude_code },
+  { value: 'codex', label: MODEL_PROVIDER_TOOL_LABELS.codex },
+] as const
+
+function add(): void {
+  const name = label.value.trim()
+  const credentialValue = reference.value.trim()
+  if (!name || (props.lane !== 'subscription' && !credentialValue)) return
+  const concurrencyCap = Number(concurrency.value)
+  if (!Number.isSafeInteger(concurrencyCap) || concurrencyCap < MODEL_PROVIDER_MIN_CONCURRENCY) {
+    validationError.value = copy.invalidConcurrency
+    return
+  }
+  if (props.lane === 'local' && credentialValue.length <= MODEL_PROVIDER_ENDPOINT_PREFIX.length) {
+    validationError.value = copy.invalidEndpoint
+    return
+  }
+  if (props.lane === 'local' && !credentialValue.startsWith(MODEL_PROVIDER_ENDPOINT_PREFIX)) {
+    validationError.value = copy.invalidEndpoint
+    return
+  }
+  validationError.value = null
+  const credential: AccountProfile['credential'] = props.lane === 'subscription'
+    ? { lane: 'subscription_profile' }
+    : props.lane === 'apiKey'
+      ? { lane: 'api_key', handle: credentialValue }
+      : { lane: 'endpoint', url: credentialValue }
+  const now = Math.floor(Date.now() / MODEL_PROVIDER_MS_PER_SECOND)
+  emit('add', {
+    id: crypto.randomUUID(), tool: tool.value, label: name, credential,
+    enabled: true, concurrencyCap,
+    createdAtUnixSeconds: now, updatedAtUnixSeconds: now,
+  })
+}
+</script>
+
+<template>
+  <form class="gc-settings-row model-provider-add" data-model-provider-add-form @submit.prevent="add">
+    <GcSettingsSelect v-model="tool" :label="copy.tool" :options="tools" :disabled="busy" data-model-provider-tool />
+    <GcSettingsTextInput v-model="label" :label="copy.accountLabel" :disabled="busy" required data-model-provider-label />
+    <GcSettingsTextInput v-if="lane === 'apiKey'" v-model="reference" :label="copy.credentialReference" :disabled="busy" required data-model-provider-reference />
+    <GcSettingsTextInput v-if="lane === 'local'" v-model="reference" :label="copy.endpoint" type="url" :disabled="busy" required data-model-provider-endpoint />
+    <GcSettingsTextInput v-model="concurrency" :label="copy.concurrency(MODEL_PROVIDER_MIN_CONCURRENCY)" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" step="1" :disabled="busy" required data-model-provider-add-concurrency />
+    <p v-if="lane === 'subscription'" class="gc-settings-description">{{ copy.subscriptionHelp }}</p>
+    <p v-if="lane === 'apiKey'" class="gc-settings-description">{{ copy.credentialReferenceHelp }}</p>
+    <p v-if="lane === 'local'" class="gc-settings-description">{{ copy.endpointHelp }}</p>
+    <p v-if="validationError" class="gc-settings-description" role="alert">{{ validationError }}</p>
+    <button type="submit" class="gc-settings-button" :disabled="busy" data-model-provider-submit>{{ copy.saveAccount }}</button>
+  </form>
+</template>
+
+<style scoped>
+.model-provider-add { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.model-provider-add > p { grid-column: 1 / -1; }
+.model-provider-add > button { justify-self: start; }
+</style>

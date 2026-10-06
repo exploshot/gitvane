@@ -1,18 +1,21 @@
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseError, LeaseId, LeaseService,
-    PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence,
-    RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope,
-    RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness,
-    RunnerStopReport, RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
+    MAX_LIMIT_ATTEMPTS, PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord,
+    RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit,
+    RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle,
+    RunTransition, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
-    WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use store::{AgentRunRecord, open_app_sql_store};
 
 const FIRST_TIME: i64 = 100;
@@ -21,13 +24,32 @@ const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const STATE_COUNT: usize = 10;
 const EVENT_COUNT: usize = 14;
-const LEGAL_COUNT: usize = 33;
+const LEGAL_COUNT: usize = 34;
 const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
 const TASK: &str = "task";
 const REPOSITORY_ID: &str = "/repository/common";
 const WORKTREE_PATH: &str = "/repository/runs/00000000000000000000000000000001";
+const WORKTREE_CHECKOUT_PATH: &str = "/repository/runs/00000000000000000000000000000001/checkout";
+const CHECKOUT_DIRECTORY: &str = "checkout";
+const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
+const FILTERED_FILE: &str = "payload.bin";
+const FILTER_ATTRIBUTES: &str = "*.bin filter=fixture\n";
+const FILTER_SMUDGE_CONFIG: &str = "filter.fixture.smudge";
+const FILTER_SMUDGE_COMMAND: &str = "cat";
+const FILTER_DRIVER: &str = "fixture";
+const FILTERED_PATH_COUNT: usize = 1;
+const INITIAL_FILE: &str = "README.md";
+const INITIAL_CONTENT: &str = "initial\n";
+const INITIAL_COMMIT_MESSAGE: &str = "initial";
+const AUTHOR_NAME: &str = "Test Author";
+const AUTHOR_EMAIL: &str = "author@example.test";
+const WORKER_EXECUTABLE: &str = "/bin/sh";
+const WORKER_CAPACITY: usize = 1;
+const OUTPUT_CAPACITY: usize = 4;
+const WORKER_TTL: Duration = Duration::from_secs(10);
+const WORKER_HEARTBEAT: Duration = Duration::from_secs(1);
 
 fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([1; 16])
@@ -61,7 +83,9 @@ fn record(state: RunState, repository_id: &str, worktree_path: Option<&str>) -> 
             created_at_ms: FIRST_TIME,
             updated_at_ms: FIRST_TIME,
         },
+        source_worktree_path: None,
         task_ref: TASK.to_owned(),
+        input: None,
         worktree_admin_identity: worktree_id.map(|_| admin_identity()),
         lease_id: if state == RunState::Queued { None } else { Some(LEASE_ID.to_owned()) },
         lease_fence: if state == RunState::Queued { None } else { Some(FIRST_FENCE) },
@@ -90,7 +114,7 @@ fn events() -> Vec<RunTransition> {
             fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
             owner_instance_id: OWNER.to_owned(),
         },
-        RunTransition::WorktreeCreated(identity(REPOSITORY_ID, WORKTREE_PATH)),
+        RunTransition::WorktreeCreated(identity(REPOSITORY_ID, WORKTREE_CHECKOUT_PATH)),
         RunTransition::Started(IsolationClass::DirectProcess),
         RunTransition::PauseRequested,
         RunTransition::Paused,
@@ -107,7 +131,7 @@ fn events() -> Vec<RunTransition> {
         RunTransition::Requeued,
         RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
         RunTransition::WorktreeRecovered {
-            identity: identity(REPOSITORY_ID, WORKTREE_PATH),
+            identity: identity(REPOSITORY_ID, WORKTREE_CHECKOUT_PATH),
             lease_id: LEASE_ID.to_owned(),
             fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
             owner_instance_id: OWNER.to_owned(),
@@ -118,7 +142,7 @@ fn events() -> Vec<RunTransition> {
 fn allowed(state: RunState, event: usize) -> bool {
     use RunState::*;
     match state {
-        Queued => matches!(event, 0 | 6 | 9 | 10),
+        Queued => matches!(event, 0 | 6 | 9 | 10 | 11),
         Preparing => matches!(event, 1 | 2 | 6 | 9 | 10 | 13),
         Running => matches!(event, 3 | 6 | 8 | 9 | 10),
         Pausing => matches!(event, 4 | 9 | 10),
@@ -158,7 +182,7 @@ fn transition_matrix_covers_every_state_and_event() {
             {
                 None
             } else {
-                Some(WORKTREE_PATH)
+                Some(WORKTREE_CHECKOUT_PATH)
             };
             let current = record(state, REPOSITORY_ID, worktree_path);
             let result = apply_run_transition(&current, event, NEXT_TIME);
@@ -241,11 +265,11 @@ fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
     RunLifecycle::new(store, Arc::new(DirectProcessRunner::new(leases)))
 }
 
-struct FencedRunner;
+struct FencedRunner(IsolationClass);
 
 impl AgentRunner for FencedRunner {
     fn isolation(&self) -> IsolationClass {
-        IsolationClass::DirectProcess
+        self.0
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
@@ -280,7 +304,145 @@ impl AgentRunner for FencedRunner {
 }
 
 fn fenced_lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
-    RunLifecycle::new(store, Arc::new(FencedRunner))
+    RunLifecycle::new(store, Arc::new(FencedRunner(IsolationClass::DirectProcess)))
+}
+
+struct TestWorktreeAuthority {
+    path: PathBuf,
+    common: PathBuf,
+}
+
+impl WorktreeAuthority for TestWorktreeAuthority {
+    fn canonical_path(&self) -> &Path {
+        &self.path
+    }
+
+    fn common_repository_path(&self) -> &Path {
+        &self.common
+    }
+
+    fn validate(&self) -> agents::LeaseResult<()> {
+        Ok(())
+    }
+
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(LeaseError::AuthorityRefused)
+        }
+    }
+}
+
+#[tokio::test]
+async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch() {
+    let classes = [IsolationClass::DirectProcess, IsolationClass::MicroVm];
+    assert!(!classes.is_empty());
+    for isolation in classes {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let repository_path = scratch.path().join("repository");
+        let repository = git2::Repository::init(&repository_path).expect("repository");
+        std::fs::write(repository_path.join(INITIAL_FILE), INITIAL_CONTENT).expect("initial file");
+        let mut index = repository.index().expect("index");
+        index.add_path(Path::new(INITIAL_FILE)).expect("initial stage");
+        index.write().expect("index write");
+        let tree = repository.find_tree(index.write_tree().expect("tree id")).expect("tree");
+        let author = git2::Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("author");
+        repository
+            .commit(Some("HEAD"), &author, &author, INITIAL_COMMIT_MESSAGE, &tree, &[])
+            .expect("initial commit");
+        let common = repository.commondir().canonicalize().expect("common directory");
+        let repository_text = repository_path.to_str().expect("repository path");
+        let mut initial = record(RunState::Queued, common.to_str().expect("common path"), None);
+        initial.run.required_isolation = isolation;
+        let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+        store.insert_agent_run(initial).await.expect("insert run");
+        let lease_path = common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id().to_hex());
+        let lease = Arc::new(permit(&common, &lease_path, FIRST_FENCE));
+        let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FencedRunner(isolation)));
+        let prepared =
+            lifecycle.prepare(run_id(), 0, lease.as_ref(), NEXT_TIME).await.expect("prepare");
+        let created = lifecycle
+            .create_worktree(
+                run_id(),
+                prepared.run.revision,
+                RepositoryLeaseScope { repository_path: repository_text, permit: &lease },
+                worktree_id(),
+                NEXT_TIME,
+            )
+            .await
+            .expect("create worktree");
+        let worktree =
+            git_engine::identify_agent_worktree(repository_text, run_id()).expect("identity");
+        std::fs::write(worktree.canonical_path.join(".gitattributes"), FILTER_ATTRIBUTES)
+            .expect("attributes");
+        std::fs::write(worktree.canonical_path.join(FILTERED_FILE), INITIAL_CONTENT)
+            .expect("filtered payload");
+        let checkout = git2::Repository::open(&worktree.canonical_path).expect("checkout");
+        let mut index = checkout.index().expect("checkout index");
+        index.add_path(Path::new(FILTERED_FILE)).expect("filtered stage");
+        index.write().expect("checkout index write");
+        checkout
+            .config()
+            .expect("checkout config")
+            .set_str(FILTER_SMUDGE_CONFIG, FILTER_SMUDGE_COMMAND)
+            .expect("filter config");
+        let service = Arc::new(
+            LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        );
+        let worktree_handle = service
+            .register_worktree(Arc::new(TestWorktreeAuthority {
+                path: worktree.canonical_path.clone(),
+                common: common.clone(),
+            }))
+            .expect("worktree handle");
+        let context = RunContext {
+            run_id: run_id(),
+            attempt: created.run.attempt,
+            worktree,
+            required_isolation: isolation,
+            lease_fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+            repository_path: repository_text.to_owned(),
+            worktree_handle,
+            owner: OWNER.to_owned(),
+            task: TASK.to_owned(),
+            input: AgentRunInput::new(
+                BoundedText::new(TASK.to_owned()).expect("task text"),
+                Vec::new(),
+            )
+            .expect("run input"),
+            timing: WorkerTiming { ttl: WORKER_TTL, heartbeat_interval: WORKER_HEARTBEAT },
+            launch: WorkerProcessLaunch {
+                profile: Arc::new(
+                    WorkerProcessProfile::new(
+                        PathBuf::from(WORKER_EXECUTABLE),
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                    .expect("worker profile"),
+                ),
+                input: None,
+                limits: WorkerProcessLimits {
+                    max_runtime: WORKER_TTL,
+                    termination_grace: WORKER_HEARTBEAT,
+                    drain_deadline: WORKER_HEARTBEAT,
+                    output_updates: OUTPUT_CAPACITY,
+                },
+            },
+            lane_launch: None,
+            guest_mcp: None,
+        };
+        assert!(matches!(
+            lifecycle.start(run_id(), created.run.revision, &lease, context, NEXT_TIME).await,
+            Err(Error::AgentRun {
+                reason: AgentRunError::FilteredWorktreeUnavailable { driver, path_count }
+            }) if driver == FILTER_DRIVER && path_count == FILTERED_PATH_COUNT
+        ));
+        let failed = store.get_agent_run(run_id()).await.expect("failed run");
+        assert_eq!(failed.run.state, RunState::Failed);
+        assert_eq!(failed.run.failure, Some(RunFailure::IsolationUnavailable));
+    }
 }
 
 async fn fixture_transition(
@@ -325,16 +487,88 @@ async fn store_conflict_and_cancel_intent_are_typed_and_idempotent() {
 }
 
 #[tokio::test]
+async fn another_runs_lease_cannot_create_worktree() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let repository_path = scratch.path().join("repository");
+    let repository = git2::Repository::init(&repository_path).expect("repository");
+    let repository_id = repository.commondir().canonicalize().expect("common dir");
+    let root = repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    let other_run_id = AgentRunId::from_bytes(OTHER_RUN_ID_BYTES);
+    let other_path = root.join(other_run_id.to_hex());
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    let repository_id_text = repository_id.to_str().expect("repository identity");
+    store
+        .insert_agent_run(record(RunState::Queued, repository_id_text, None))
+        .await
+        .expect("insert run");
+    let prepared =
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare run");
+    let lease = Arc::new(permit(&repository_id, &other_path, FIRST_FENCE));
+    let lifecycle = lifecycle(Arc::clone(&store));
+    assert!(matches!(
+        lifecycle
+            .create_worktree(
+                run_id(),
+                prepared.run.revision,
+                RepositoryLeaseScope {
+                    repository_path: repository_path.to_str().expect("repository path"),
+                    permit: &lease,
+                },
+                worktree_id(),
+                NEXT_TIME,
+            )
+            .await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+    assert!(!root.join(run_id().to_hex()).exists());
+    assert!(!other_path.exists());
+}
+
+#[tokio::test]
+async fn same_run_suffix_on_another_lease_path_cannot_create_worktree() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let repository_path = scratch.path().join("repository");
+    let repository = git2::Repository::init(&repository_path).expect("repository");
+    let repository_id = repository.commondir().canonicalize().expect("common dir");
+    let wrong_path = scratch.path().join("different").join(run_id().to_hex());
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    store
+        .insert_agent_run(record(RunState::Queued, repository_id.to_str().expect("UTF-8"), None))
+        .await
+        .expect("insert run");
+    let prepared =
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let lease = Arc::new(permit(&repository_id, &wrong_path, FIRST_FENCE));
+    let lifecycle = lifecycle(Arc::clone(&store));
+    assert!(matches!(
+        lifecycle
+            .create_worktree(
+                run_id(),
+                prepared.run.revision,
+                RepositoryLeaseScope {
+                    repository_path: repository_path.to_str().expect("repository path"),
+                    permit: &lease,
+                },
+                worktree_id(),
+                NEXT_TIME,
+            )
+            .await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
+    ));
+    assert!(!repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY).exists());
+}
+
+#[tokio::test]
 async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
     let scratch = tempfile::tempdir().expect("scratch");
     let repository_path = scratch.path().join("repository");
-    let runs_root = scratch.path().join("runs");
-    std::fs::create_dir(&runs_root).expect("runs root");
     let repository = git2::Repository::init(&repository_path).expect("repository");
     let repository_id = repository.commondir().canonicalize().expect("common dir");
+    let runs_root = repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY);
     let repository_id_text = repository_id.to_str().expect("UTF-8 repository path");
     let worktree_path = runs_root.join(run_id().to_hex());
-    let worktree_path_text = worktree_path.to_str().expect("UTF-8 worktree path");
+    let worktree_path_text = worktree_path.join(CHECKOUT_DIRECTORY);
+    let worktree_path_text = worktree_path_text.to_str().expect("UTF-8 worktree path");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     let initial = record(RunState::Queued, repository_id_text, None);
     store.insert_agent_run(initial).await.expect("insert");
@@ -355,7 +589,6 @@ async fn reconciliation_fails_a_vanished_worktree_with_retained_disposition() {
             recorded,
             RepositoryLeaseScope {
                 repository_path: repository_path.to_str().expect("UTF-8 checkout"),
-                leased_root: &runs_root,
                 permit: &lease,
             },
             ReconcileObservation::LostHandle,
@@ -381,11 +614,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let blocked = lifecycle
         .reconcile_one(
             prepared.clone(),
-            RepositoryLeaseScope {
-                repository_path: REPOSITORY_ID,
-                leased_root: Path::new("/repository/runs"),
-                permit: &lease,
-            },
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
             ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
@@ -396,11 +625,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let repeated = lifecycle
         .reconcile_one(
             blocked.clone(),
-            RepositoryLeaseScope {
-                repository_path: REPOSITORY_ID,
-                leased_root: Path::new("/repository/runs"),
-                permit: &lease,
-            },
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
             ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
@@ -410,11 +635,7 @@ async fn reconciliation_blocks_unknown_liveness_idempotently() {
     let failed = lifecycle
         .reconcile_one(
             blocked,
-            RepositoryLeaseScope {
-                repository_path: REPOSITORY_ID,
-                leased_root: Path::new("/repository/runs"),
-                permit: &lease,
-            },
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
             ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
@@ -435,11 +656,7 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
     let failed = lifecycle
         .reconcile_one(
             prepared,
-            RepositoryLeaseScope {
-                repository_path: REPOSITORY_ID,
-                leased_root: Path::new("/repository/runs"),
-                permit: &lease,
-            },
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
             ReconcileObservation::LostHandle,
             NEXT_TIME,
         )
@@ -450,8 +667,21 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
 }
 
 #[test]
+fn limit_retry_at_attempt_cap_returns_typed_failure() {
+    let mut running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    running.run.attempt = RunAttempt::new(MAX_LIMIT_ATTEMPTS);
+    let result = apply_run_transition(&running, &RunTransition::RetryAfterLimit, NEXT_TIME);
+    assert!(matches!(
+        result,
+        Err(Error::AgentRun {
+            reason: AgentRunError::LimitAttemptsExhausted { attempts, .. },
+        }) if attempts == MAX_LIMIT_ATTEMPTS
+    ));
+}
+
+#[test]
 fn pause_resume_and_cancel_keep_identity_and_advance_attempts() {
-    let running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_PATH));
+    let running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
     let (pausing, _) = apply_run_transition(&running, &RunTransition::PauseRequested, NEXT_TIME)
         .expect("pause intent");
     let (paused, _) =
@@ -481,7 +711,7 @@ fn pause_resume_and_cancel_keep_identity_and_advance_attempts() {
 
 #[test]
 fn cleanup_requires_a_verified_pending_removal_and_cannot_reopen_removed_identity() {
-    let terminal = record(RunState::Failed, REPOSITORY_ID, Some(WORKTREE_PATH));
+    let terminal = record(RunState::Failed, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
     assert!(matches!(
         apply_run_transition(
             &terminal,
@@ -516,10 +746,10 @@ fn cleanup_requires_a_verified_pending_removal_and_cannot_reopen_removed_identit
 async fn orphan_recovery_refuses_an_unmatched_worktree() {
     let scratch = tempfile::tempdir().expect("scratch");
     let repository_path = scratch.path().join("repository");
-    let runs_root = scratch.path().join("runs");
-    std::fs::create_dir(&runs_root).expect("runs root");
     let repository = git2::Repository::init(&repository_path).expect("repository");
     let repository_id = repository.commondir().canonicalize().expect("common dir");
+    let runs_root = repository_id.join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    std::fs::create_dir(&runs_root).expect("agent root");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     store
         .insert_agent_run(record(RunState::Queued, repository_id.to_str().expect("UTF-8"), None))
@@ -536,7 +766,6 @@ async fn orphan_recovery_refuses_an_unmatched_worktree() {
                 prepared.run.revision,
                 RepositoryLeaseScope {
                     repository_path: repository_path.to_str().expect("UTF-8 checkout"),
-                    leased_root: &runs_root,
                     permit: &lease,
                 },
                 NEXT_TIME,
@@ -552,7 +781,7 @@ async fn orphan_recovery_refuses_an_unmatched_worktree() {
 fn recovered_worktree_replaces_the_old_attempt_fence() {
     let current = record(RunState::Preparing, REPOSITORY_ID, None);
     let recovered = RunTransition::WorktreeRecovered {
-        identity: identity(REPOSITORY_ID, WORKTREE_PATH),
+        identity: identity(REPOSITORY_ID, WORKTREE_CHECKOUT_PATH),
         lease_id: LEASE_ID.to_owned(),
         fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
         owner_instance_id: OWNER.to_owned(),
@@ -562,7 +791,7 @@ fn recovered_worktree_replaces_the_old_attempt_fence() {
     assert_eq!(next.run.worktree_id, Some(worktree_id()));
     assert_eq!(step.kind, shared_types::agent_runtime::RunStepKind::WorktreeCreate);
     let stale = RunTransition::WorktreeRecovered {
-        identity: identity(REPOSITORY_ID, WORKTREE_PATH),
+        identity: identity(REPOSITORY_ID, WORKTREE_CHECKOUT_PATH),
         lease_id: LEASE_ID.to_owned(),
         fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
         owner_instance_id: OWNER.to_owned(),
@@ -601,7 +830,7 @@ async fn reconciliation_retains_an_unproven_attempt_when_repository_vanishes() {
     fixture_transition(
         &store,
         prepared.run.revision,
-        RunTransition::WorktreeCreated(identity(REPOSITORY_ID, WORKTREE_PATH)),
+        RunTransition::WorktreeCreated(identity(REPOSITORY_ID, WORKTREE_CHECKOUT_PATH)),
         NEXT_TIME,
     )
     .await
@@ -641,11 +870,7 @@ async fn reconciliation_rejects_a_stale_row_and_live_owner_grant() {
         lifecycle
             .reconcile_one(
                 initial,
-                RepositoryLeaseScope {
-                    repository_path: REPOSITORY_ID,
-                    leased_root: Path::new("/repository/runs"),
-                    permit: &matching,
-                },
+                RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &matching },
                 ReconcileObservation::LiveOwner,
                 NEXT_TIME,
             )
@@ -657,11 +882,7 @@ async fn reconciliation_rejects_a_stale_row_and_live_owner_grant() {
         lifecycle
             .reconcile_one(
                 prepared,
-                RepositoryLeaseScope {
-                    repository_path: REPOSITORY_ID,
-                    leased_root: Path::new("/repository/runs"),
-                    permit: &stale,
-                },
+                RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &stale },
                 ReconcileObservation::LiveOwner,
                 NEXT_TIME,
             )

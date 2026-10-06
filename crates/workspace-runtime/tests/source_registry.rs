@@ -10,6 +10,15 @@ use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
+
+const REBASE_CONFLICT_FILE: &str = "file.txt";
+const REBASE_FIRST_CONTENT: &str = "one\n";
+const REBASE_SECOND_CONTENT: &str = "two\n";
+const REBASE_RESOLVED_CONTENT: &str = "resolved replay\n";
+const REBASE_STEP_COUNT: usize = 2;
+const REBASE_RECOVERY_COUNT: usize = 1;
+const REBASE_CONFLICT_COUNT: usize = 1;
+
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, GitScheduler) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repo");
@@ -288,4 +297,140 @@ async fn conflict_registry_reads_and_resolves_real_merge_conflict() {
     for stage in 1..=3 {
         assert!(disk_index.get_path(std::path::Path::new("file.txt"), stage).is_none());
     }
+}
+
+#[tokio::test]
+async fn retained_rebase_sequencer_resolves_merged_buffer_and_continues() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    let mut config = repo.config().unwrap();
+    config.set_str("user.name", "Fixture").unwrap();
+    config.set_str("user.email", "fixture@example.test").unwrap();
+    let upstream = repo.head().unwrap().target().unwrap().to_string();
+    append(&repo, REBASE_FIRST_CONTENT);
+    let head = append(&repo, REBASE_SECOND_CONTENT);
+    let mut plan = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        path.clone(),
+        ReadOperation::BuildRebase { upstream_oid: upstream, head_oid: head },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_build_rebase_plan()
+    .unwrap();
+    assert_eq!(plan.steps.len(), REBASE_STEP_COUNT);
+    plan.steps[0].action = RebaseAction::Drop;
+    let plan = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        path.clone(),
+        ReadOperation::ParseRebase { plan },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_parse_rebase_plan()
+    .unwrap();
+    let conflict = execute_mutation(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        MutationOperation::ExecuteRebase { plan },
+        None,
+    )
+    .await;
+    let sequencer = match conflict {
+        Err(Error::RebaseConflict { sequencer_path, .. }) => sequencer_path,
+        other => panic!("expected a retained rebase conflict: {other:?}"),
+    };
+    let recoveries = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        path.clone(),
+        ReadOperation::RebaseRecoveries {},
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_list_rebase_recoveries()
+    .unwrap();
+    assert_eq!(recoveries.entries.len(), REBASE_RECOVERY_COUNT);
+    let shared_types::RebaseRecoveryEntry::Available(recovery) = &recoveries.entries[0] else {
+        panic!("retained rebase must be available")
+    };
+    let pause = recovery.execution.pause.clone().expect("retained rebase pause");
+    assert_eq!(std::path::Path::new(&pause.sequencer_path), sequencer.as_path());
+    let conflicts = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        sequencer.clone(),
+        ReadOperation::MergeConflicts {},
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_get_merge_conflicts()
+    .unwrap();
+    assert_eq!(conflicts.len(), REBASE_CONFLICT_COUNT);
+    assert_eq!(conflicts[0].path, REBASE_CONFLICT_FILE);
+    execute_mutation(
+        scope.clone(),
+        &scheduler,
+        sequencer.clone(),
+        MutationOperation::ResolveConflicts {
+            resolutions: vec![shared_types::ConflictResolution {
+                path: REBASE_CONFLICT_FILE.into(),
+                choice: shared_types::ConflictResolutionChoice::Merged {
+                    content: REBASE_RESOLVED_CONTENT.as_bytes().to_vec(),
+                },
+            }],
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let remaining = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        sequencer.clone(),
+        ReadOperation::MergeConflicts {},
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_get_merge_conflicts()
+    .unwrap();
+    assert!(remaining.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(sequencer.join(REBASE_CONFLICT_FILE)).unwrap(),
+        REBASE_RESOLVED_CONTENT
+    );
+    let result = execute_mutation(
+        scope,
+        &scheduler,
+        path.clone(),
+        MutationOperation::ContinueRebase { pause },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_continue_rebase_plan()
+    .unwrap();
+    assert!(result.pause.is_none());
+    assert_eq!(
+        std::fs::read_to_string(path.join(REBASE_CONFLICT_FILE)).unwrap(),
+        REBASE_RESOLVED_CONTENT
+    );
 }

@@ -6,21 +6,26 @@ import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { remoteConnectionBannerVisible } from '@/composables/remoteConnectionPresentation'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { REMOTE_CONNECTION_BANNER_COPY, WORKSPACE_TAB_REMOTE_FALLBACK_HOST } from '@/constants/remoteConnect'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
-const props = defineProps<{ repoPath: string | null }>()
+const props = defineProps<{ repoPath: string | null; unavailableReason?: string | null }>()
 
 const connections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 
 const record = computed(() => isRemoteRepository(props.repoPath) ? connections.recordFor(props.repoPath) : null)
-const visible = computed(() => record.value !== null && remoteConnectionBannerVisible(record.value.health))
+const repositoryUnavailable = computed(() => props.unavailableReason !== null && props.unavailableReason !== undefined
+  && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(props.unavailableReason))
+const visible = computed(() => record.value !== null
+  && (repositoryUnavailable.value || remoteConnectionBannerVisible(record.value.health)))
 const host = computed(() => record.value?.host ?? WORKSPACE_TAB_REMOTE_FALLBACK_HOST)
 const message = computed(() => {
   const health = record.value?.health
   if (health === undefined) return ''
   if (health.status === 'reconnecting') return REMOTE_CONNECTION_BANNER_COPY.reconnecting(host.value)
   if (health.status === 'disconnected') return REMOTE_CONNECTION_BANNER_COPY[health.reason](host.value)
+  if (repositoryUnavailable.value) return REMOTE_CONNECTION_BANNER_COPY.repositoryUnavailable(host.value)
   return ''
 })
 
@@ -43,7 +48,7 @@ async function connectAgain(): Promise<void> {
     <GcIcon name="remote" size="control" />
     <span class="min-w-0 flex-1 truncate">{{ message }}</span>
     <button
-      v-if="record?.health.status === 'disconnected'"
+      v-if="record?.health.status === 'disconnected' || repositoryUnavailable"
       type="button"
       data-ui="remote-connection.connect-again"
       :disabled="connections.connecting"

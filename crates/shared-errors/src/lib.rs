@@ -5,8 +5,14 @@ pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
 pub mod account_registry;
+mod agent_bus;
+pub use agent_bus::AgentBusRejection;
 mod agent_run;
 pub use agent_run::AgentRunError;
+mod agent_history;
+pub use agent_history::AgentHistoryRejection;
+mod agent_tooling;
+pub use agent_tooling::AgentToolingRejection;
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue};
@@ -125,6 +131,12 @@ pub enum Error {
     AgentRun { reason: AgentRunError },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
+    #[error("agent history refused: {reason}")]
+    AgentHistory { reason: AgentHistoryRejection },
+    #[error("agent tooling refused: {reason}")]
+    AgentTooling { reason: AgentToolingRejection },
+    #[error("agent bus refused: {reason}")]
+    AgentBus { reason: AgentBusRejection },
     #[error("history purge refused: {reason}")]
     HistoryPurgeRefused { reason: String },
     #[error("history purge ref moved: {ref_name}")]
@@ -318,6 +330,9 @@ pub enum Error {
     #[error("provider '{provider}' returned HTTP {status_code}: {detail}")]
     ProviderResponse { provider: String, status_code: u16, detail: String },
 
+    #[error("provider '{provider}' refused HTTP {status_code}: {detail}")]
+    ProviderRefused { provider: String, status_code: u16, detail: String },
+
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
     RateLimited { provider: String, detail: String },
 
@@ -491,6 +506,9 @@ pub enum Error {
 
     #[error("rename of branch '{branch_name}' refused: {detail}")]
     BranchRenameRefused { branch_name: String, detail: String },
+
+    #[error("fast-forward of branch '{branch_name}' refused: {detail}")]
+    BranchFastForwardRefused { branch_name: String, detail: String },
 
     #[error("branch '{branch_name}' refused: {detail}")]
     BranchMutationRefused { branch_name: String, detail: String },

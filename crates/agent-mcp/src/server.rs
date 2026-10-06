@@ -1,0 +1,1130 @@
+use crate::inbox::{BusDoorbell, doorbell_message};
+use crate::relay::{
+    RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer, RelaySender,
+};
+use agents::RepositoryLeaseFence;
+use agents::microvm::session::McpHostChannel;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ClientJsonRpcMessage, ClientRequest,
+    ContentBlock, Implementation, InitializeRequestParams, InitializeResult, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::service::{QuitReason, RequestContext, RoleServer};
+use rmcp::{ErrorData, ServerHandler};
+use serde::de::{
+    Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_types::agent_bus::BusMcpTool;
+use shared_types::agent_tooling::{
+    GitVaneTool, MAX_TOOL_CALL_ELAPSED_MS, MAX_TOOL_IDENTIFIER_BYTES, MAX_TOOL_PAYLOAD_BYTES,
+    RunToolGrant, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision, ToolDecisionSource,
+};
+use shared_types::repository_configuration::EffectiveConfiguration;
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::fmt;
+use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use store::{MAX_TOOL_CALLS_PER_RUN, SqlStore, append_tool_call};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf};
+use tokio::sync::mpsc;
+use workspace_runtime::agent_tooling::{HOST_TOOL_SERVER, RunTooling, ToolingSource};
+
+pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
+pub const MCP_SERVER_NAME: &str = "gitvane";
+pub const MCP_SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+const UNKNOWN_TOOL: &str = "unknown_tool";
+const INVALID_ARGUMENTS: &str = "invalid arguments";
+const CALL_DENIED: &str = "tool call denied";
+const CALL_REJECTED: &str = "tool result rejected";
+const TOOL_CALL_METHOD: &str = "tools/call";
+const BATCH_REFUSED: &str = "batch_refused";
+const INBOUND_LINE_REJECTED: &str = "inbound_line_rejected";
+const HELLO_LINE_REJECTED: &str = "hello_line_rejected";
+const INITIAL_AUDIT_ELAPSED_MS: u64 = 0;
+pub const MAX_RAW_MESSAGE_DEPTH: usize = 32;
+
+struct RawMessage {
+    ambiguous: bool,
+    id: Option<Value>,
+}
+
+#[derive(Default)]
+struct RawObservation {
+    methods: Vec<String>,
+    names: Vec<String>,
+}
+
+struct RawValue {
+    value: Value,
+    ambiguous: bool,
+}
+
+struct RawValueSeed<'a> {
+    depth: usize,
+    observation: &'a RefCell<RawObservation>,
+    in_params: bool,
+}
+
+struct RawMessageSeed<'a> {
+    observation: &'a RefCell<RawObservation>,
+}
+
+impl<'de> DeserializeSeed<'de> for RawMessageSeed<'_> {
+    type Value = RawMessage;
+
+    fn deserialize<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<Self::Value, D::Error> {
+        struct RawMessageVisitor<'a> {
+            observation: &'a RefCell<RawObservation>,
+        }
+
+        impl<'de> Visitor<'de> for RawMessageVisitor<'_> {
+            type Value = RawMessage;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a JSON-RPC object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                let mut seen = HashSet::new();
+                let mut message = RawMessage { ambiguous: false, id: None };
+                while let Some(key) = map.next_key::<String>()? {
+                    let duplicate = !seen.insert(key.clone());
+                    message.ambiguous |= duplicate;
+                    let value = map.next_value_seed(RawValueSeed {
+                        depth: 1,
+                        observation: self.observation,
+                        in_params: key == "params",
+                    })?;
+                    message.ambiguous |= value.ambiguous;
+                    match key.as_str() {
+                        "method" => {
+                            if let Some(method) = value.value.as_str() {
+                                self.observation.borrow_mut().methods.push(method.to_owned());
+                            }
+                        }
+                        "id" => {
+                            if duplicate || value.ambiguous {
+                                message.id = None;
+                            } else {
+                                message.id = Some(value.value);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(message)
+            }
+        }
+
+        deserializer.deserialize_any(RawMessageVisitor { observation: self.observation })
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for RawValueSeed<'_> {
+    type Value = RawValue;
+
+    fn deserialize<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<Self::Value, D::Error> {
+        if self.depth > MAX_RAW_MESSAGE_DEPTH {
+            IgnoredAny::deserialize(deserializer)?;
+            return Ok(RawValue { value: Value::Null, ambiguous: true });
+        }
+
+        struct RawValueVisitor<'a> {
+            depth: usize,
+            observation: &'a RefCell<RawObservation>,
+            in_params: bool,
+        }
+
+        impl<'de> Visitor<'de> for RawValueVisitor<'_> {
+            type Value = RawValue;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a JSON value")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                let mut seen = HashSet::new();
+                let mut ambiguous = false;
+                let mut values = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    ambiguous |= !seen.insert(key.clone());
+                    let value = map.next_value_seed(RawValueSeed {
+                        depth: self.depth + 1,
+                        observation: self.observation,
+                        in_params: false,
+                    })?;
+                    ambiguous |= value.ambiguous;
+                    if self.in_params
+                        && key == "name"
+                        && let Some(name) = value.value.as_str()
+                    {
+                        self.observation.borrow_mut().names.push(name.to_owned());
+                    }
+                    values.insert(key, value.value);
+                }
+                Ok(RawValue { value: Value::Object(values), ambiguous })
+            }
+
+            fn visit_seq<S: SeqAccess<'de>>(
+                self,
+                mut sequence: S,
+            ) -> std::result::Result<Self::Value, S::Error> {
+                let mut values = Vec::new();
+                let mut ambiguous = false;
+                while let Some(value) = sequence.next_element_seed(RawValueSeed {
+                    depth: self.depth + 1,
+                    observation: self.observation,
+                    in_params: false,
+                })? {
+                    ambiguous |= value.ambiguous;
+                    values.push(value.value);
+                }
+                Ok(RawValue { value: Value::Array(values), ambiguous })
+            }
+
+            fn visit_bool<E: serde::de::Error>(
+                self,
+                value: bool,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawValue { value: Value::Bool(value), ambiguous: false })
+            }
+
+            fn visit_i64<E: serde::de::Error>(
+                self,
+                value: i64,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawValue { value: Value::from(value), ambiguous: false })
+            }
+
+            fn visit_u64<E: serde::de::Error>(
+                self,
+                value: u64,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawValue { value: Value::from(value), ambiguous: false })
+            }
+
+            fn visit_f64<E: serde::de::Error>(
+                self,
+                value: f64,
+            ) -> std::result::Result<Self::Value, E> {
+                let number = serde_json::Number::from_f64(value)
+                    .ok_or_else(|| E::custom("non-finite JSON number"))?;
+                Ok(RawValue { value: Value::Number(number), ambiguous: false })
+            }
+
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawValue { value: Value::String(value.to_owned()), ambiguous: false })
+            }
+
+            fn visit_string<E: serde::de::Error>(
+                self,
+                value: String,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(RawValue { value: Value::String(value), ambiguous: false })
+            }
+
+            fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+                Ok(RawValue { value: Value::Null, ambiguous: false })
+            }
+        }
+
+        deserializer.deserialize_any(RawValueVisitor {
+            depth: self.depth,
+            observation: self.observation,
+            in_params: self.in_params,
+        })
+    }
+}
+
+fn rejected(reason: AgentToolingRejection) -> Error {
+    Error::AgentTooling { reason }
+}
+
+fn now_ms() -> Result<i64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
+    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(AgentToolingRejection::StaleGrant))
+}
+
+fn tool_name(tool: GitVaneTool) -> &'static str {
+    match tool {
+        GitVaneTool::RepositoryStatus => "repository_status",
+        GitVaneTool::CommitDiff => "commit_diff",
+        GitVaneTool::ReviewSuggestionDraft => "review_suggestion_draft",
+        GitVaneTool::CommitProposal => "commit_proposal",
+        GitVaneTool::ConflictProposal => "conflict_proposal",
+    }
+}
+
+fn named_tool(name: &str) -> Option<GitVaneTool> {
+    match name {
+        "repository_status" => Some(GitVaneTool::RepositoryStatus),
+        "commit_diff" => Some(GitVaneTool::CommitDiff),
+        "review_suggestion_draft" => Some(GitVaneTool::ReviewSuggestionDraft),
+        "commit_proposal" => Some(GitVaneTool::CommitProposal),
+        "conflict_proposal" => Some(GitVaneTool::ConflictProposal),
+        _ => None,
+    }
+}
+
+fn named_bus_tool(name: &str) -> Option<BusMcpTool> {
+    BusMcpTool::ALL.into_iter().find(|tool| tool.name() == name)
+}
+
+fn bus_schema(tool: BusMcpTool) -> serde_json::Map<String, Value> {
+    let required: &[&str] = match tool {
+        BusMcpTool::InboxList => &["after_seq", "limit"],
+        BusMcpTool::InboxRead => &["delivery_id"],
+        BusMcpTool::InboxAck => &["delivery_id", "claim_generation"],
+        BusMcpTool::MessageSend => &["thread_id", "recipients", "kind", "body", "idempotency_key"],
+    };
+    let mut properties = serde_json::Map::new();
+    for field in required {
+        let kind = match *field {
+            "after_seq" | "limit" | "claim_generation" => "integer",
+            "recipients" => "array",
+            _ => "string",
+        };
+        properties.insert((*field).to_owned(), json!({"type":kind}));
+    }
+    if tool == BusMcpTool::MessageSend {
+        properties.insert("parent_message_id".to_owned(), json!({"type":["string","null"]}));
+    }
+    let mut schema = serde_json::Map::new();
+    schema.insert("type".to_owned(), json!("object"));
+    schema.insert("properties".to_owned(), Value::Object(properties));
+    schema.insert("required".to_owned(), json!(required));
+    schema.insert("additionalProperties".to_owned(), json!(false));
+    schema
+}
+
+fn schema(tool: GitVaneTool) -> serde_json::Map<String, Value> {
+    let fields: &[&str] = match tool {
+        GitVaneTool::RepositoryStatus => &[],
+        GitVaneTool::CommitDiff => &["path"],
+        GitVaneTool::ReviewSuggestionDraft => &["path", "expectedBaseOid", "body"],
+        GitVaneTool::CommitProposal => &["expectedBaseOid", "message"],
+        GitVaneTool::ConflictProposal => &["path", "expectedBaseOid", "resolution"],
+    };
+    let properties = fields
+        .iter()
+        .map(|field| ((*field).to_owned(), json!({"type":"string"})))
+        .collect::<serde_json::Map<String, Value>>();
+    let mut schema = serde_json::Map::new();
+    schema.insert("type".to_owned(), Value::String("object".to_owned()));
+    schema.insert("properties".to_owned(), Value::Object(properties));
+    schema.insert("required".to_owned(), json!(fields));
+    schema.insert("additionalProperties".to_owned(), Value::Bool(false));
+    schema
+}
+
+fn mcp_error(error: Error) -> ErrorData {
+    ErrorData::internal_error(error.to_string(), None)
+}
+
+pub trait ToolAuthority: Send + Sync {
+    fn authorize(
+        &self,
+        grant: &RunToolGrant,
+        fence: RepositoryLeaseFence,
+        tool: GitVaneTool,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<ToolDecision>> + Send;
+}
+
+pub struct RunToolAuthorization<S> {
+    tooling: Arc<RunTooling<S>>,
+    effective: EffectiveConfiguration,
+}
+
+impl<S: ToolingSource> RunToolAuthorization<S> {
+    pub fn new(tooling: Arc<RunTooling<S>>, effective: EffectiveConfiguration) -> Self {
+        Self { tooling, effective }
+    }
+}
+
+impl<S: ToolingSource> ToolAuthority for RunToolAuthorization<S> {
+    async fn authorize(
+        &self,
+        grant: &RunToolGrant,
+        fence: RepositoryLeaseFence,
+        tool: GitVaneTool,
+        now_ms: i64,
+    ) -> Result<ToolDecision> {
+        self.tooling.authorize_tool_name(grant, fence, &self.effective, tool, now_ms).await
+    }
+}
+
+pub trait ToolAudit: Send + Sync {
+    fn append(&self, record: &ToolCallRecord) -> impl Future<Output = Result<()>> + Send;
+}
+
+impl ToolAudit for SqlStore {
+    async fn append(&self, record: &ToolCallRecord) -> Result<()> {
+        append_tool_call(self, record).await
+    }
+}
+
+impl ToolAudit for Arc<SqlStore> {
+    async fn append(&self, record: &ToolCallRecord) -> Result<()> {
+        append_tool_call(self, record).await
+    }
+}
+
+pub trait ToolExecutor: Send + Sync {
+    fn execute(
+        &self,
+        grant: &RunToolGrant,
+        input: ToolCallInput,
+    ) -> impl Future<Output = Result<ToolCallOutput>> + Send;
+
+    fn authorize_bus(
+        &self,
+        grant: &RunToolGrant,
+        tool: BusMcpTool,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        let _ = (grant, tool);
+        async { Ok(false) }
+    }
+
+    fn execute_bus(
+        &self,
+        grant: &RunToolGrant,
+        tool: BusMcpTool,
+        arguments: Value,
+    ) -> impl Future<Output = Result<Value>> + Send {
+        let _ = (grant, tool, arguments);
+        async { Err(rejected(AgentToolingRejection::Denied)) }
+    }
+
+    fn bus_doorbell(
+        &self,
+        grant: &RunToolGrant,
+    ) -> impl Future<Output = Result<Option<BusDoorbell>>> + Send {
+        let _ = grant;
+        async { Ok(None) }
+    }
+}
+
+pub struct GitVaneToolServer<A, E, U> {
+    authority: Arc<A>,
+    executor: Arc<E>,
+    audit: Arc<U>,
+    authenticator: RelayAuthenticator,
+}
+
+struct RunHandler<A, E, U> {
+    authority: Arc<A>,
+    executor: Arc<E>,
+    audit: Arc<U>,
+    grant: RunToolGrant,
+    fence: RepositoryLeaseFence,
+    sequence: AtomicU64,
+}
+
+struct AbortBridge(tokio::task::JoinHandle<Result<()>>);
+
+impl Drop for AbortBridge {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static>
+    GitVaneToolServer<A, E, U>
+{
+    pub fn new(authority: A, executor: E, audit: U) -> Self {
+        Self {
+            authority: Arc::new(authority),
+            executor: Arc::new(executor),
+            audit: Arc::new(audit),
+            authenticator: RelayAuthenticator::new(),
+        }
+    }
+
+    pub async fn serve(&self, channel: McpHostChannel, grant: RunToolGrant) -> Result<()> {
+        self.serve_channel(channel, grant).await
+    }
+
+    pub async fn serve_channel<C: RelayChannel + 'static>(
+        &self,
+        channel: C,
+        grant: RunToolGrant,
+    ) -> Result<()> {
+        let fence = RepositoryLeaseFence::new(grant.fence())
+            .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
+        let vm_id = channel.peer_session_id().clone();
+        let nonce = channel.peer_nonce();
+        let mut reader = RelayReader::new(channel);
+        let handler = Arc::new(RunHandler {
+            authority: Arc::clone(&self.authority),
+            executor: Arc::clone(&self.executor),
+            audit: Arc::clone(&self.audit),
+            grant,
+            fence,
+            sequence: AtomicU64::new(0),
+        });
+        if let Err(error) = self
+            .authenticator
+            .authenticate_relay(&mut reader, handler.grant.run_id(), fence, &vm_id, nonce)
+            .await
+        {
+            if let Some(evidence) = reader.take_rejection_evidence() {
+                handler.audit_malformed(Some(HELLO_LINE_REJECTED), &evidence, false).await?;
+            }
+            return Err(error);
+        }
+        let doorbell = self.executor.bus_doorbell(&handler.grant).await?;
+        let doorbell_sender = reader.sender();
+        let doorbells = async move {
+            if let Some(mut doorbell) = doorbell {
+                loop {
+                    if doorbell.changed().await?.is_none() {
+                        break;
+                    }
+                    let message = serde_json::to_vec(&doorbell_message())
+                        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                    doorbell_sender.send(&message).await?;
+                }
+            }
+            std::future::pending::<Result<()>>().await
+        };
+        let (server_stream, bridge_stream) = tokio::io::duplex(crate::relay::MAX_RELAY_LINE_BYTES);
+        let (read, write) = tokio::io::split(server_stream);
+        let mut bridge =
+            AbortBridge(tokio::spawn(bridge_relay(reader, bridge_stream, Arc::clone(&handler))));
+        let server = async {
+            let running = rmcp::serve_server(handler, (read, write))
+                .await
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+            let reason = running
+                .waiting()
+                .await
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+            match reason {
+                QuitReason::Closed => Ok(()),
+                _ => Err(rejected(AgentToolingRejection::ProtocolRejected)),
+            }
+        };
+        tokio::pin!(server);
+        tokio::pin!(doorbells);
+        tokio::select! {
+            biased;
+            doorbell_result = &mut doorbells => {
+                doorbell_result?;
+                server.await
+            }
+            bridge_result = &mut bridge.0 => {
+                bridge_result.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))??;
+                server.await
+            }
+            server_result = &mut server => {
+                if let Err(error) = server_result {
+                    bridge.0.abort();
+                    return Err(error);
+                }
+                (&mut bridge.0).await.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?
+            }
+        }
+    }
+}
+
+async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: ToolAudit>(
+    mut reader: RelayReader<C>,
+    stream: DuplexStream,
+    handler: Arc<RunHandler<A, E, U>>,
+) -> Result<()> {
+    let (from_server, mut to_server) = tokio::io::split(stream);
+    let response_sender = reader.sender();
+    let request_sender = reader.sender();
+    let (response_id_sender, mut response_id_receiver) = mpsc::unbounded_channel();
+    let requests = async {
+        loop {
+            let line = match reader.line().await {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(error) => {
+                    if let Some(evidence) = reader.take_rejection_evidence() {
+                        handler
+                            .audit_malformed(Some(INBOUND_LINE_REJECTED), &evidence, false)
+                            .await?;
+                    }
+                    return Err(error);
+                }
+            };
+            if line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'[') {
+                handler.audit_malformed(Some(BATCH_REFUSED), &line, false).await?;
+                continue;
+            }
+            let observation = RefCell::new(RawObservation::default());
+            let mut deserializer = serde_json::Deserializer::from_slice(&line);
+            let raw = RawMessageSeed { observation: &observation }.deserialize(&mut deserializer);
+            let raw = match raw {
+                Ok(raw) if deserializer.end().is_ok() => Some(raw),
+                _ => None,
+            };
+            let observed = observation.into_inner();
+            let raw = match raw {
+                Some(message) => message,
+                None => {
+                    handler.audit_malformed(None, &line, true).await?;
+                    continue;
+                }
+            };
+            let tool_call = observed.methods.iter().any(|method| method == TOOL_CALL_METHOD);
+            if raw.ambiguous {
+                let result = handler.audit_malformed(None, &line, true).await?;
+                if tool_call && let Some(id) = raw.id {
+                    send_rejection(&request_sender, id, result).await?;
+                }
+                continue;
+            }
+            let decoded = serde_json::from_slice::<ClientJsonRpcMessage>(&line);
+            let typed_call = matches!(
+                &decoded,
+                Ok(ClientJsonRpcMessage::Request(message))
+                    if matches!(&message.request, ClientRequest::CallToolRequest(_))
+            );
+            if tool_call && !typed_call {
+                if let Some(name) = observed.names.first().filter(|name| valid_tool_name(name)) {
+                    handler.audit_attempt(name, &line).await?;
+                }
+                let result = handler
+                    .audit_malformed(observed.names.first().map(String::as_str), &line, false)
+                    .await?;
+                if let Some(id) = raw.id {
+                    send_rejection(&request_sender, id, result).await?;
+                }
+                continue;
+            }
+            let expected_id = match decoded {
+                Ok(ClientJsonRpcMessage::Request(message)) => Some(
+                    serde_json::to_value(&message.id)
+                        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?,
+                ),
+                Ok(ClientJsonRpcMessage::Notification(_))
+                | Ok(ClientJsonRpcMessage::Response(_) | ClientJsonRpcMessage::Error(_)) => None,
+                Err(_) => {
+                    handler.audit_malformed(None, &line, true).await?;
+                    continue;
+                }
+            };
+            to_server
+                .write_all(&line)
+                .await
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+            to_server
+                .write_all(b"\n")
+                .await
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+            if let Some(expected_id) = expected_id {
+                loop {
+                    let reply_id = tokio::time::timeout(
+                        std::time::Duration::from_millis(MAX_TOOL_CALL_ELAPSED_MS),
+                        response_id_receiver.recv(),
+                    )
+                    .await
+                    .map_err(|_| rejected(AgentToolingRejection::TimedOut))?
+                    .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+                    if expected_id == reply_id {
+                        break;
+                    }
+                }
+            }
+        }
+        to_server.shutdown().await.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))
+    };
+    tokio::try_join!(
+        requests,
+        forward_responses(from_server, response_sender, response_id_sender)
+    )?;
+    Ok(())
+}
+
+async fn send_rejection<C: RelayChannel>(
+    sender: &RelaySender<C>,
+    id: Value,
+    result: CallToolResult,
+) -> Result<()> {
+    let response = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
+        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+    sender.send(&response).await
+}
+
+async fn forward_responses<C: RelayChannel>(
+    mut from_server: ReadHalf<DuplexStream>,
+    sender: RelaySender<C>,
+    response_ids: mpsc::UnboundedSender<Value>,
+) -> Result<()> {
+    let mut output = RelayResponseBuffer::new();
+    let mut chunk = [0; crate::relay::RELAY_READ_BYTES];
+    loop {
+        let count = from_server
+            .read(&mut chunk)
+            .await
+            .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+        if count == 0 {
+            return if output.is_empty() {
+                Ok(())
+            } else {
+                Err(rejected(AgentToolingRejection::ProtocolRejected))
+            };
+        }
+        for byte in &chunk[..count] {
+            if let Some(line) = output.push(*byte)? {
+                let response: Value = serde_json::from_slice(&line)
+                    .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                sender.send(&line).await?;
+                if (response.get("result").is_some() || response.get("error").is_some())
+                    && let Some(id) = response.get("id")
+                {
+                    response_ids
+                        .send(id.clone())
+                        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                }
+            }
+        }
+    }
+}
+
+impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
+    fn next_sequence(&self) -> Result<u64> {
+        let sequence = self
+            .sequence
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| value.checked_add(1))
+            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?
+            + 1;
+        if sequence > MAX_TOOL_CALLS_PER_RUN as u64 {
+            return Err(rejected(AgentToolingRejection::LimitExceeded));
+        }
+        Ok(sequence)
+    }
+
+    async fn audit_attempt(&self, name: &str, raw: &[u8]) -> Result<()> {
+        let attempt = ToolCallRecord::new(
+            self.grant.run_id(),
+            self.fence.get(),
+            self.next_sequence()?,
+            HOST_TOOL_SERVER.to_owned(),
+            name.to_owned(),
+            ToolDecision::Attempted,
+            format!("{:x}", Sha256::digest(raw)),
+            None,
+            INITIAL_AUDIT_ELAPSED_MS,
+        )?;
+        self.audit.append(&attempt).await
+    }
+
+    async fn audit_malformed(
+        &self,
+        name: Option<&str>,
+        raw: &[u8],
+        ambiguous: bool,
+    ) -> Result<CallToolResult> {
+        let start = Instant::now();
+        let sequence = self.next_sequence()?;
+        let name = name.filter(|name| !ambiguous && valid_tool_name(name));
+        let name = match name {
+            Some(name) => name,
+            None => UNKNOWN_TOOL,
+        };
+        let decision = match named_tool(name) {
+            Some(tool)
+                if !ambiguous
+                    && raw.len() <= MAX_TOOL_PAYLOAD_BYTES
+                    && self.grant.approved_tools().contains(&tool) =>
+            {
+                match self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await {
+                    Ok(ToolDecision::Allowed) => {
+                        ToolDecision::Denied { source: ToolDecisionSource::Validation }
+                    }
+                    Ok(denied) => denied,
+                    Err(error) => {
+                        self.audit_failed_call(
+                            sequence,
+                            name,
+                            &format!("{:x}", Sha256::digest(raw)),
+                            start,
+                            ToolDecision::AuthorizationFailed,
+                            &error,
+                        )
+                        .await?;
+                        return Err(error);
+                    }
+                }
+            }
+            _ if !ambiguous
+                && raw.len() <= MAX_TOOL_PAYLOAD_BYTES
+                && named_bus_tool(name).is_some() =>
+            {
+                match self
+                    .executor
+                    .authorize_bus(
+                        &self.grant,
+                        named_bus_tool(name)
+                            .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?,
+                    )
+                    .await
+                {
+                    Ok(true) => ToolDecision::Denied { source: ToolDecisionSource::Validation },
+                    Ok(false) => ToolDecision::Denied { source: ToolDecisionSource::Broker },
+                    Err(error) => {
+                        self.audit_failed_call(
+                            sequence,
+                            name,
+                            &format!("{:x}", Sha256::digest(raw)),
+                            start,
+                            ToolDecision::AuthorizationFailed,
+                            &error,
+                        )
+                        .await?;
+                        return Err(error);
+                    }
+                }
+            }
+            _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
+        };
+        let result = CallToolResult::error(vec![ContentBlock::text(
+            if matches!(decision, ToolDecision::Denied { source: ToolDecisionSource::Validation }) {
+                INVALID_ARGUMENTS
+            } else {
+                CALL_DENIED
+            },
+        )]);
+        let result_bytes = serde_json::to_vec(&result)
+            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+        let elapsed_ms = u64::try_from(start.elapsed().as_millis())
+            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+        let record = ToolCallRecord::new(
+            self.grant.run_id(),
+            self.fence.get(),
+            sequence,
+            HOST_TOOL_SERVER.to_owned(),
+            name.to_owned(),
+            decision,
+            format!("{:x}", Sha256::digest(raw)),
+            Some(format!("{:x}", Sha256::digest(&result_bytes))),
+            elapsed_ms,
+        )?;
+        self.audit.append(&record).await?;
+        Ok(result)
+    }
+
+    async fn audit_failed_call(
+        &self,
+        sequence: u64,
+        name: &str,
+        digest: &str,
+        start: Instant,
+        decision: ToolDecision,
+        error: &Error,
+    ) -> Result<()> {
+        let elapsed_ms = u64::try_from(start.elapsed().as_millis())
+            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?
+            .min(MAX_TOOL_CALL_ELAPSED_MS);
+        let record = ToolCallRecord::new(
+            self.grant.run_id(),
+            self.fence.get(),
+            sequence,
+            HOST_TOOL_SERVER.to_owned(),
+            name.to_owned(),
+            decision,
+            digest.to_owned(),
+            Some(format!("{:x}", Sha256::digest(error.to_string().as_bytes()))),
+            elapsed_ms,
+        )?;
+        self.audit.append(&record).await
+    }
+
+    async fn call(
+        &self,
+        request: CallToolRequestParams,
+        request_id: &rmcp::model::RequestId,
+    ) -> Result<CallToolResult> {
+        let start = Instant::now();
+        let sequence = self.next_sequence()?;
+        let name = request.name.as_ref();
+        let raw = serde_json::to_vec(&request)
+            .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+        let digest = format!("{:x}", Sha256::digest(&raw));
+        let valid_payload = raw.len() <= MAX_TOOL_PAYLOAD_BYTES;
+        let audit_name = if valid_tool_name(name) { name } else { UNKNOWN_TOOL };
+        let tool = named_tool(name);
+        let bus_tool = named_bus_tool(name);
+        let outcome_sequence = self.next_sequence()?;
+        let attempt_elapsed_ms = u64::try_from(start.elapsed().as_millis())
+            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+        let attempt = ToolCallRecord::new(
+            self.grant.run_id(),
+            self.fence.get(),
+            sequence,
+            HOST_TOOL_SERVER.to_owned(),
+            audit_name.to_owned(),
+            ToolDecision::Attempted,
+            digest.clone(),
+            None,
+            attempt_elapsed_ms,
+        )?;
+        self.audit.append(&attempt).await?;
+        let mut failed_decision = ToolDecision::AuthorizationFailed;
+        let outcome: Result<(ToolDecision, CallToolResult)> = async {
+            let mut decision = match tool {
+                Some(tool) if valid_payload && self.grant.approved_tools().contains(&tool) => {
+                    self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await?
+                }
+                None if valid_payload && bus_tool.is_some() => {
+                    if self
+                        .executor
+                        .authorize_bus(
+                            &self.grant,
+                            bus_tool
+                                .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?,
+                        )
+                        .await?
+                    {
+                        ToolDecision::Allowed
+                    } else {
+                        ToolDecision::Denied { source: ToolDecisionSource::Broker }
+                    }
+                }
+                _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },
+            };
+            failed_decision = decision;
+            let result = if decision == ToolDecision::Allowed {
+                if let Some(bus_tool) = bus_tool {
+                    let arguments = serde_json::to_value(&request.arguments)
+                        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                    let output = self
+                        .executor
+                        .execute_bus(&self.grant, bus_tool, arguments)
+                        .await
+                        .inspect_err(|error| {
+                            failed_decision = match error {
+                                Error::AgentTooling { reason: AgentToolingRejection::Denied }
+                                | Error::AgentBus {
+                                    reason: shared_errors::AgentBusRejection::GrantDenied,
+                                } => ToolDecision::Denied { source: ToolDecisionSource::Broker },
+                                Error::AgentBus {
+                                    reason:
+                                        shared_errors::AgentBusRejection::InvalidReference
+                                        | shared_errors::AgentBusRejection::InvalidBody
+                                        | shared_errors::AgentBusRejection::BodyTooLarge,
+                                } => {
+                                    ToolDecision::Denied { source: ToolDecisionSource::Validation }
+                                }
+                                _ => ToolDecision::AuthorizationFailed,
+                            };
+                        })?;
+                    let encoded = serde_json::to_string(&output)
+                        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+                    let result = CallToolResult::success(vec![ContentBlock::text(encoded)]);
+                    if serialized_response_len(&result, request_id)?
+                        >= crate::relay::MAX_RELAY_LINE_BYTES - 1
+                    {
+                        decision = ToolDecision::Denied { source: ToolDecisionSource::Validation };
+                        CallToolResult::error(vec![ContentBlock::text(CALL_REJECTED)])
+                    } else {
+                        result
+                    }
+                } else {
+                    let input: std::result::Result<ToolCallInput, _> =
+                        serde_json::from_value(json!({
+                            "name": name, "arguments": request.arguments
+                        }));
+                    match input {
+                        Ok(input) => {
+                            let output =
+                                self.executor.execute(&self.grant, input).await.inspect_err(
+                                    |error| {
+                                        if matches!(
+                                            error,
+                                            Error::AgentTooling {
+                                                reason: AgentToolingRejection::Denied
+                                            }
+                                        ) {
+                                            failed_decision = ToolDecision::Denied {
+                                                source: ToolDecisionSource::Broker,
+                                            };
+                                        }
+                                    },
+                                )?;
+                            let encoded = serde_json::to_string(&output)
+                                .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+                            let result = if output.is_error() {
+                                CallToolResult::error(vec![ContentBlock::text(encoded)])
+                            } else {
+                                CallToolResult::success(vec![ContentBlock::text(encoded)])
+                            };
+                            if serialized_response_len(&result, request_id)?
+                                >= crate::relay::MAX_RELAY_LINE_BYTES - 1
+                            {
+                                decision =
+                                    ToolDecision::Denied { source: ToolDecisionSource::Validation };
+                                CallToolResult::error(vec![ContentBlock::text(CALL_REJECTED)])
+                            } else {
+                                result
+                            }
+                        }
+                        Err(_) => {
+                            decision =
+                                ToolDecision::Denied { source: ToolDecisionSource::Validation };
+                            CallToolResult::error(vec![ContentBlock::text(INVALID_ARGUMENTS)])
+                        }
+                    }
+                }
+            } else {
+                CallToolResult::error(vec![ContentBlock::text(CALL_DENIED)])
+            };
+            Ok((decision, result))
+        }
+        .await;
+        let (decision, result) = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                self.audit_failed_call(
+                    outcome_sequence,
+                    audit_name,
+                    &digest,
+                    start,
+                    failed_decision,
+                    &error,
+                )
+                .await?;
+                return Err(error);
+            }
+        };
+        let completion = (|| -> Result<(String, u64)> {
+            let result_bytes = serde_json::to_vec(&result)
+                .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+            let elapsed_ms = u64::try_from(start.elapsed().as_millis())
+                .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+            if elapsed_ms > MAX_TOOL_CALL_ELAPSED_MS {
+                return Err(rejected(AgentToolingRejection::LimitExceeded));
+            }
+            Ok((format!("{:x}", Sha256::digest(&result_bytes)), elapsed_ms))
+        })();
+        let (result_digest, elapsed_ms) = match completion {
+            Ok(completion) => completion,
+            Err(error) => {
+                self.audit_failed_call(
+                    outcome_sequence,
+                    audit_name,
+                    &digest,
+                    start,
+                    decision,
+                    &error,
+                )
+                .await?;
+                return Err(error);
+            }
+        };
+        let record = ToolCallRecord::new(
+            self.grant.run_id(),
+            self.fence.get(),
+            outcome_sequence,
+            HOST_TOOL_SERVER.to_owned(),
+            audit_name.to_owned(),
+            decision,
+            digest,
+            Some(result_digest),
+            elapsed_ms,
+        )?;
+        self.audit.append(&record).await?;
+        Ok(result)
+    }
+}
+
+fn valid_tool_name(name: &str) -> bool {
+    name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && name.len() <= MAX_TOOL_IDENTIFIER_BYTES
+}
+
+fn serialized_response_len(result: &CallToolResult, id: &rmcp::model::RequestId) -> Result<usize> {
+    serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
+        .map(|bytes| bytes.len())
+        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))
+}
+
+impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static> ServerHandler
+    for RunHandler<A, E, U>
+{
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder().enable_tools().enable_tool_list_changed().build(),
+        )
+        .with_protocol_version(ProtocolVersion::V_2025_06_18)
+        .with_server_info(Implementation::new(MCP_SERVER_NAME, MCP_SERVER_VERSION))
+    }
+
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
+        Cow::Borrowed(&[ProtocolVersion::V_2025_06_18])
+    }
+
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> std::result::Result<InitializeResult, ErrorData> {
+        if request.protocol_version != ProtocolVersion::V_2025_06_18 {
+            return Err(ErrorData::invalid_params("unsupported protocol version", None));
+        }
+        context.peer.set_peer_info(request.clone());
+        self.negotiate_initialize(&request)
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> std::result::Result<ListToolsResult, ErrorData> {
+        let mut tools = Vec::new();
+        for tool in self.grant.approved_tools().iter().copied() {
+            let decision = self
+                .authority
+                .authorize(&self.grant, self.fence, tool, now_ms().map_err(mcp_error)?)
+                .await
+                .map_err(mcp_error)?;
+            if decision == ToolDecision::Allowed {
+                tools.push(Tool::new(tool_name(tool), "GitVane tool", schema(tool)));
+            }
+        }
+        for tool in BusMcpTool::ALL {
+            if self.executor.authorize_bus(&self.grant, tool).await.map_err(mcp_error)? {
+                tools.push(Tool::new(tool.name(), "GitVane inbox tool", bus_schema(tool)));
+            }
+        }
+        Ok(ListToolsResult::with_all_items(tools))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> std::result::Result<CallToolResponse, ErrorData> {
+        self.call(request, &context.id).await.map(Into::into).map_err(mcp_error)
+    }
+}

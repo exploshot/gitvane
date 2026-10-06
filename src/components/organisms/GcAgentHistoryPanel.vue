@@ -1,0 +1,120 @@
+<script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from 'vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcCard from '@/components/atoms/GcCard.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { getAgentRunDetail, readAgentArtifactChunk } from '@/api/agentRuns'
+import {
+  AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS,
+  AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_RUN_COPY,
+} from '@/constants/agentRuns'
+import type { AgentArtifact, AgentRunDetail, AgentRunId } from '@/types/generated/bindings'
+
+const props = defineProps<{ runId: AgentRunId; revision: number }>()
+const detail = ref<AgentRunDetail | null>(null)
+const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
+const error = ref<string | null>(null)
+const downloading = ref<string | null>(null)
+let generation = 0
+
+async function load(reset = true): Promise<void> {
+  const current = ++generation
+  if (reset) {
+    detail.value = null
+    phase.value = 'loading'
+  }
+  error.value = null
+  try {
+    const currentDetail = detail.value
+    const lastStep = currentDetail === null ? undefined : currentDetail.steps[currentDetail.steps.length - 1]
+    const lastArtifact = currentDetail === null ? undefined : currentDetail.artifacts[currentDetail.artifacts.length - 1]
+    const page = await getAgentRunDetail(
+      props.runId,
+      reset ? null : currentDetail?.nextStepSequence ?? lastStep?.sequence ?? null,
+      reset ? null : currentDetail?.nextArtifactId ?? lastArtifact?.id ?? null,
+    )
+    if (current !== generation) return
+    detail.value = reset || detail.value === null ? page : {
+      ...page,
+      steps: [...detail.value.steps, ...page.steps],
+      artifacts: [...detail.value.artifacts, ...page.artifacts],
+    }
+    phase.value = 'ready'
+  } catch (reason) {
+    if (current !== generation) return
+    const code = typeof reason === 'object' && reason !== null && 'ipcError' in reason
+      ? (reason.ipcError as { code?: string }).code : null
+    phase.value = code === 'agent_run_not_found' ? 'unavailable' : 'error'
+    error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.historyFailed
+  }
+}
+
+async function download(artifact: AgentArtifact): Promise<void> {
+  if (downloading.value !== null) return
+  downloading.value = artifact.id
+  error.value = null
+  try {
+    if (artifact.sizeBytes > AGENT_HISTORY_MAX_ARTIFACT_BYTES) throw new RangeError(AGENT_RUN_COPY.downloadFailed)
+    const bytes: number[] = []
+    let offset = 0
+    while (offset < artifact.sizeBytes) {
+      const chunk = await readAgentArtifactChunk(artifact.id, offset, AGENT_HISTORY_CHUNK_MAX_BYTES)
+      if (chunk.bytes.length === 0) throw new RangeError(AGENT_RUN_COPY.downloadFailed)
+      bytes.push(...chunk.bytes)
+      offset += chunk.bytes.length
+      if (chunk.eof && offset !== artifact.sizeBytes) throw new RangeError(AGENT_RUN_COPY.downloadFailed)
+    }
+    if (artifact.sizeBytes === 0) await readAgentArtifactChunk(artifact.id, 0)
+    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = artifact.id
+    document.body.append(anchor)
+    anchor.click()
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(url), AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS)
+  } catch {
+    error.value = AGENT_RUN_COPY.downloadFailed
+  } finally {
+    downloading.value = null
+  }
+}
+
+watch(() => [props.runId, props.revision] as const, () => { void load() }, { immediate: true })
+onBeforeUnmount(() => { generation += 1 })
+</script>
+
+<template>
+  <GcCard class="p-gc-14" data-ui="agent-history.panel">
+    <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.history }}</h2>
+    <GcEmptyState v-if="phase === 'loading'" icon="spinner" :line="AGENT_RUN_COPY.historyLoading" />
+    <GcEmptyState v-else-if="phase === 'unavailable'" icon="warning" :line="AGENT_RUN_COPY.historyUnavailable" :detail="AGENT_RUN_COPY.historyUnavailableDetail" />
+    <div v-else-if="phase === 'error'" data-ui="agent-history.error">
+      <p>{{ AGENT_RUN_COPY.historyFailed }}</p>
+      <GcButton @click="load()">{{ AGENT_RUN_COPY.historyRetry }}</GcButton>
+    </div>
+    <div v-else-if="detail" data-ui="agent-history.ready">
+      <p class="text-gc-12 text-tx2">{{ detail.run.state }} · {{ detail.run.runId }}</p>
+      <p v-if="detail.worktreeAvailability === 'removed'" data-ui="agent-history.worktree-removed">{{ AGENT_RUN_COPY.worktreeRemoved }}</p>
+      <p v-else-if="detail.worktreeAvailability === 'missing' || detail.worktreeAvailability === 'unavailable'"
+        data-ui="agent-history.worktree-missing">{{ AGENT_RUN_COPY.worktreeMissing }}</p>
+      <h3 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.steps }}</h3>
+      <p v-if="detail.steps.length === 0">{{ AGENT_RUN_COPY.noSteps }}</p>
+      <ol v-else data-ui="agent-history.steps">
+        <li v-for="step in detail.steps" :key="step.sequence" class="py-gc-4 text-gc-12">
+          {{ step.sequence }} · {{ step.kind }} · {{ step.state }}
+        </li>
+      </ol>
+      <h3 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.artifacts }}</h3>
+      <p v-if="detail.artifacts.length === 0">{{ AGENT_RUN_COPY.noArtifacts }}</p>
+      <ul v-else data-ui="agent-history.artifacts">
+        <li v-for="artifact in detail.artifacts" :key="artifact.id" class="py-gc-4 text-gc-12">
+          {{ artifact.kind }} · {{ artifact.sizeBytes }} B · SHA-256 {{ artifact.sha256Hex }}
+          <GcButton size="row" :disabled="downloading !== null" @click="download(artifact)">{{ AGENT_RUN_COPY.downloadArtifact }}</GcButton>
+        </li>
+      </ul>
+      <GcButton v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null" @click="load(false)">{{ AGENT_RUN_COPY.moreHistory }}</GcButton>
+      <p v-if="error" data-ui="agent-history.download-error">{{ error }}</p>
+    </div>
+  </GcCard>
+</template>

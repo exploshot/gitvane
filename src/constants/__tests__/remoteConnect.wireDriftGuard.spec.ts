@@ -63,4 +63,8 @@ describe('NGG-244 remote-connect wire contract drift guard', () => {
       expect(message.length, `expected a non-empty message for ${code}`).toBeGreaterThan(0)
     }
   })
+
+  it('explains why a missing guest resource bundle blocks remote contained tasks', () => {
+    expect(remoteConnectFailureMessage('resourceBundleUnavailable')).toContain('guest resource bundle')
+  })
 })

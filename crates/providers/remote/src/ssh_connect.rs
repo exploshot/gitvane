@@ -1,8 +1,9 @@
 use crate::remote_consent::DaemonDeploymentConsent;
 use crate::{
     Cancellation, OwnedRemoteDaemon, RemoteClient, SshStagingConfig, SshTunnel, SshTunnelConfig,
-    TransportLimits, VerifiedDaemonArtifact, discover_ssh_host, prepare_and_launch,
-    resolve_ssh_deployment_target, stage_daemon,
+    TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle, discover_ssh_host,
+    prepare_and_launch, prepare_and_launch_with_resources, resolve_ssh_deployment_target,
+    stage_daemon,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -17,7 +18,7 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 const NONCE_BYTES: usize = 16;
-const ATTEMPT_LIMIT: Duration = Duration::from_secs(360);
+const ATTEMPT_LIMIT: Duration = Duration::from_secs(1800);
 const TUNNEL_START: Duration = Duration::from_secs(30);
 const AUTH_LIMIT: Duration = Duration::from_secs(30);
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
@@ -95,12 +96,36 @@ where
     P: RpcOperation + Clone + Serialize + Send + 'static,
     R: DeserializeOwned + Send + 'static,
 {
+    connect_owned_remote_inner(config, intent, None).await
+}
+
+pub async fn connect_owned_remote_with_resources<P, R>(
+    config: SshConnectConfig,
+    intent: RemoteConnectIntent,
+    resource_dir: PathBuf,
+) -> Result<OwnedRemoteConnection<P, R>>
+where
+    P: RpcOperation + Clone + Serialize + Send + 'static,
+    R: DeserializeOwned + Send + 'static,
+{
+    connect_owned_remote_inner(config, intent, Some(resource_dir)).await
+}
+
+async fn connect_owned_remote_inner<P, R>(
+    config: SshConnectConfig,
+    intent: RemoteConnectIntent,
+    resource_dir: Option<PathBuf>,
+) -> Result<OwnedRemoteConnection<P, R>>
+where
+    P: RpcOperation + Clone + Serialize + Send + 'static,
+    R: DeserializeOwned + Send + 'static,
+{
     let runtime = Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
     let stop = Cancellation::default();
     let _guard = StopOnDrop(stop.clone());
     let (sender, receiver) = oneshot::channel();
     runtime.spawn(async move {
-        let result = connect::<P, R>(config, intent, stop).await;
+        let result = connect::<P, R>(config, intent, resource_dir, stop).await;
         match sender.send(result) {
             Ok(()) => Ok(()),
             Err(Ok(owned)) => owned.shutdown().await,
@@ -115,6 +140,7 @@ where
 async fn connect<P, R>(
     config: SshConnectConfig,
     intent: RemoteConnectIntent,
+    resource_dir: Option<PathBuf>,
     stop: Cancellation,
 ) -> Result<OwnedRemoteConnection<P, R>>
 where
@@ -157,6 +183,28 @@ where
         .find(|artifact| artifact.manifest().target() == capabilities.target())
         .cloned()
         .ok_or(Error::UnsupportedHost)?;
+    let resources = match resource_dir {
+        Some(directory) => {
+            let target = capabilities.target();
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    VerifiedResourceBundle::open(&directory, target)
+                })
+                .await
+                .map_err(|_| Error::SupervisorStopped)??,
+            )
+        }
+        None => None,
+    };
+    let resource_consent = resources
+        .as_ref()
+        .map(|bundle| {
+            request
+                .clone()
+                .with_resources(bundle.consent_resources())
+                .and_then(|request| config.consent.authorize(&request))
+        })
+        .transpose()?;
     let staged = stage_daemon(staging, capabilities, artifact, &consent_token).await?;
     if stop.requested() {
         return match staged.cleanup().await {
@@ -164,7 +212,14 @@ where
             Err(cleanup) => Err(combine(Error::Cancelled, cleanup)),
         };
     }
-    let daemon = prepare_and_launch(staged, deployment_intent.clone()).await?;
+    let daemon = match resources {
+        Some(bundle) => {
+            let consent = resource_consent.as_ref().ok_or(Error::ConsentMissing)?;
+            prepare_and_launch_with_resources(staged, deployment_intent.clone(), bundle, consent)
+                .await?
+        }
+        None => prepare_and_launch(staged, deployment_intent.clone()).await?,
+    };
     if stop.requested() {
         return Err(stop_daemon(daemon, Error::Cancelled).await);
     }

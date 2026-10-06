@@ -30,7 +30,7 @@ const REPLACE_TEXT_TOO_LARGE: &str = "history replace-text file exceeds the 1 Mi
 pub enum HistoryCommand {
     #[command(about = "Remove paths and secrets from selected history")]
     Purge {
-        #[arg(help = "Repository-relative path or glob to purge", required = true)]
+        #[arg(help = "Repository-relative path or glob to purge")]
         paths: Vec<PathBuf>,
         #[arg(long = "ref", help = "Rewrite this ref; repeat to select several refs", value_name = "REF", value_parser = crate::parse_text)]
         refs: Vec<String>,

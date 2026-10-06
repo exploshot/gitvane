@@ -183,6 +183,7 @@ pub enum RemoteWorkerOutputUpdate {
         #[serde(rename = "droppedBytes")]
         dropped_bytes: u64,
     },
+    FrameLimitExceeded {},
     Finished {
         outcome: RemoteWorkerOutcome,
     },
@@ -196,6 +197,7 @@ impl From<&WorkerOutputUpdate> for RemoteWorkerOutputUpdate {
             WorkerOutputUpdate::Truncated { dropped_bytes } => {
                 Self::Truncated { dropped_bytes: dropped_bytes.value() }
             }
+            WorkerOutputUpdate::FrameLimitExceeded {} => Self::FrameLimitExceeded {},
             WorkerOutputUpdate::Finished { outcome } => {
                 Self::Finished { outcome: (*outcome).into() }
             }

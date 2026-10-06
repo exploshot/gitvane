@@ -10,7 +10,7 @@ use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{DependencyAnalysisScope, DependencyInsightSettings};
 use std::fs;
 
-const EXPECTED_COMMANDS: usize = 6;
+const EXPECTED_COMMANDS: usize = 7;
 const REGISTERED_COMMAND_FLOOR: usize = 200;
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MIN_OID_PREFIX_LENGTH: usize = 4;
@@ -180,8 +180,8 @@ fn command_signatures_match_the_ipc_bindings_baseline() {
         "async fn get_dependency_insight(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, selector: DependencyInsightSelector, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyInsight, IpcError>",
         "async fn compare_dependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyComparison, IpcError>",
         "async fn get_advisory_corpus_status() -> Result<AdvisoryCorpusStatus, IpcError>",
-        "async fn sync_advisory_corpus(request: SyncAdvisoryCorpusRequest) -> Result<AdvisoryCorpusStatus, IpcError>",
-        "async fn scan_dependencies_online(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyInsightReport, IpcError>",
+        "async fn sync_advisory_corpus(request: SyncAdvisoryCorpusRequest) -> Result<AdvisoryCorpusSyncOutcome, IpcError>",
+        "async fn scan_dependencies_online(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, visible: Vec<DependencyInsightSelector>, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyInsightReport, IpcError>",
     ];
     for text in signatures {
         let expected: syn::Signature = syn::parse_str(text).expect("frozen signature");
@@ -374,6 +374,7 @@ fn reports_preserve_mixed_bundle_evidence_and_empty_reports_have_no_provenance()
             resolved: None,
             resolution_state: ResolutionState::Unresolved,
             unsupported_reason: None,
+            failure_reason: None,
             findings: Vec::new(),
             releases: ReleaseAvailability::default(),
             provenance: match ecosystem {

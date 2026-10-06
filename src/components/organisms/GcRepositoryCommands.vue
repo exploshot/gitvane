@@ -18,7 +18,11 @@ const emit = defineEmits<{ focusCommit: []; rebaseInteractive: []; compareWithCu
 
 const repository = useRepositoryStore()
 const actions = useRepositoryCommands()
-const { pending, busy, error, notice, remotes, remotesLoading, deletableBranches, pullOutcome, pullJob } = actions
+const { pending, busy, error, notice, remotes, remotesLoading, remotesLoaded, deletableBranches, pullOutcome, pullJob } = actions
+const branchUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null)
+const branchLabel = computed(() => branchUnavailable.value ? copy.repositoryUnavailable
+  : !repository.branchesLoaded ? copy.loadingBranches : repository.currentBranch?.name ?? copy.detached)
+const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.remoteEntriesError !== null || repository.branchLoadError !== null)
 const active = ref<RepositoryCommandKind | null>(null)
 const pendingAction = ref<typeof active.value>(null)
 const root = ref<HTMLElement | null>(null)
@@ -215,7 +219,7 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
       </template>
       <form v-else-if="active === 'pull'" @submit.prevent="pullPolicy && actions.pull(pullPolicy)">
         <p>{{ copy.pullHint }}</p>
-        <p>{{ copy.pullCurrent }}: {{ repository.currentBranch?.name ?? copy.pullDetached }}</p>
+        <p>{{ copy.pullCurrent }}: {{ branchUnavailable ? copy.repositoryUnavailable : !repository.branchesLoaded ? copy.loadingBranches : repository.currentBranch?.name ?? copy.pullDetached }}</p>
         <label>{{ copy.pullPolicy }}<select v-model="pullPolicy" required :disabled="pending" data-ui="repo.pull.policy">
           <option value="" disabled>{{ copy.choosePullPolicy }}</option>
           <option value="fastForwardOnly">{{ copy.fastForwardOnly }}</option>
@@ -232,14 +236,15 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
         <button class="command-submit" type="submit" :disabled="busy || !pullPolicy || !repository.currentBranch" data-ui="repo.pull.submit">{{ copy.pull }}</button>
       </form>
       <form v-else @submit.prevent="active === 'fetch' ? actions.fetch(remote, prune, tags) : actions.push(remote)">
-        <p v-if="remotesLoading" role="status">{{ copy.loadingRemotes }}</p>
+        <p v-if="remotesUnavailable" role="status">{{ copy.repositoryUnavailable }}</p>
+        <p v-else-if="remotesLoading" role="status">{{ copy.loadingRemotes }}</p>
         <label>{{ copy.remote }}<select v-model="remote" required :disabled="pending || remotesLoading"><option value="" disabled>{{ copy.remote }}</option><option v-for="entry in remotes" :key="entry.name" :value="entry.name">{{ entry.name }} · {{ entry.sanitizedUrl }}</option></select></label>
-        <p v-if="!remotesLoading && !remotes.length">{{ copy.noRemotes }} <GcButton :disabled="busy" @click="actions.loadRemotes">{{ copy.retry }}</GcButton></p>
+        <p v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length">{{ copy.noRemotes }} <GcButton :disabled="busy" @click="actions.loadRemotes">{{ copy.retry }}</GcButton></p>
         <template v-if="active === 'fetch'">
           <label class="checkbox"><input v-model="prune" type="checkbox" :disabled="pending">{{ copy.prune }}</label>
           <label class="checkbox"><input v-model="tags" type="checkbox" :disabled="pending">{{ copy.tags }}</label>
         </template>
-        <template v-else><p>{{ repository.currentBranch?.name ?? copy.detached }}</p><p>{{ copy.pushHint }}</p></template>
+        <template v-else><p>{{ branchLabel }}</p><p>{{ copy.pushHint }}</p></template>
         <button class="command-submit" type="submit" :disabled="busy || remotesLoading || !remote || active === 'push' && !repository.currentBranch">{{ copy[active] }}</button>
       </form>
     </section>

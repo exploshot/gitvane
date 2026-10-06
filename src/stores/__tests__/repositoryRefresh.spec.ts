@@ -289,6 +289,20 @@ describe('repository refresh reconciliation', () => {
     expect(store.commitDiffFiles).toBe(diff)
   })
 
+  it('keeps a removal confirmation opened during a background refresh', async () => {
+    const store = ready()
+    const graph = deferred<unknown>()
+    commands.getCommitGraph.mockReturnValueOnce(graph.promise)
+    const refresh = store.refreshRepository()
+    await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledOnce())
+    store.requestWorktreeRemoval(linked.path)
+    expect(store.worktreeConfirmation?.paths).toEqual([linked.path])
+    graph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
+    expect(await refresh).toBe(true)
+    expect(store.worktreeConfirmation?.paths).toEqual([linked.path])
+    expect(store.worktreeConfirmation?.generation).toBe(store.worktreeGeneration)
+  })
+
   it.each(['navigation', 'repository', 'status', 'worktrees'] as const)('rejects a refresh superseded by %s', async (change) => {
     const store = ready()
     const graph = deferred<unknown>()

@@ -1,5 +1,8 @@
+pub mod agent_history;
 pub mod agent_runs;
+pub mod agent_tooling;
 mod backup;
+mod bus;
 pub mod conditional_validators;
 mod connection;
 mod db_models;
@@ -11,6 +14,8 @@ mod limits;
 mod local_checks;
 pub mod microvm;
 mod migrate;
+mod model_account_pool;
+pub mod network_mount;
 mod open;
 mod presets;
 pub mod provider_account_teams;
@@ -37,6 +42,13 @@ mod worker;
 #[path = "../../tests/unit/sql_error.rs"]
 mod sql_error_tests;
 
+pub use bus::{
+    BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
+    StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusExisting, StoredBusPageRow,
+    StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+};
 pub use conditional_validators::{
     DELETE_CONDITIONAL_VALIDATOR_OPERATION, DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,
     LOAD_CONDITIONAL_VALIDATORS_OPERATION, UPSERT_CONDITIONAL_VALIDATOR_OPERATION,
@@ -71,6 +83,7 @@ pub use local_checks::{
     remove_local_check_definition, validate_local_check_definition,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
+pub use model_account_pool::AccountRegistryMutation;
 pub use open::{
     SHM_SIDECAR_SUFFIX, SQL_DATABASE_FILE_NAME, WAL_SIDECAR_SUFFIX, open_migrated, sidecar_path,
     sql_database_path,
@@ -233,6 +246,6 @@ pub use types::{
     WorktreePresence,
 };
 pub use worker::{
-    CONNECTION_CLOSED, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic, open_app_sql_store,
-    open_peer_sql_store,
+    CONNECTION_CLOSED, GuiBusStore, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic,
+    open_app_sql_store, open_peer_sql_store,
 };

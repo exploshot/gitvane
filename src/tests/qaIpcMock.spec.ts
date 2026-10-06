@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import type { JobId, Stack, StashEntry, StashListing } from '@/types/generated/bindings'
+import type { AdvisoryCorpusSyncOutcome, JobId, Stack, StashEntry, StashListing } from '@/types/generated/bindings'
 
 import { registeredCommandNames } from '@/tests/support/rustSource'
 import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
@@ -53,6 +53,7 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
   if (name === 'list_stashes') args = { repoPath: STASH_REPO, job: STASH_JOB }
   if (name === 'canonicalize_repository_path') args = { path: STASH_REPO }
   if (name === 'save_stash') args = { repoPath: STASH_REPO, request: STASH_SAVE }
+  if (name === 'set_tool_approval_scope') args = { scope: 'global' }
   if (name === 'update_stack') args = { repoPath: QA_STACK_REPO, stack: await internals.invoke('get_stack') }
   if (name === 'set_review_nodes_expanded') args = { request: { nodeIds: [{ kind: 'file', fileId: 'qa-file' }], expanded: true } }
   if (name === 'apply_stash' || name === 'pop_stash' || name === 'drop_stash') {
@@ -74,6 +75,16 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
 }
 
 describe('qa/ipc-mock.ts fixture-table coverage', () => {
+  it('returns a typed advisory sync outcome for the requested ecosystem', async () => {
+    const outcome = await internals.invoke('sync_advisory_corpus', {
+      request: { ecosystems: ['npm'], budgetBytes: 1024, force: false },
+    }) as AdvisoryCorpusSyncOutcome
+    expect(outcome.imported).toEqual(['npm'])
+    expect(outcome.failures).toEqual([])
+    expect(outcome.ecosystems).toHaveLength(1)
+    expect(outcome.ecosystems[0]?.status.provenance.freshness).toBe('fresh')
+  })
+
   it('reconciles every branch in the QA stack with a typed in-sync outcome', async () => {
     const stack = await internals.invoke('get_stack') as Stack
     expect(stack.nodes).toHaveLength(1)

@@ -8,6 +8,7 @@ import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
+import { COMMIT_HOVER, COMMIT_HOVER_KEYS } from '@/constants/commitHover'
 import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
@@ -29,6 +30,47 @@ function layoutAt(index: number, row = index): GraphLayoutRow {
 function layoutFor(count: number): GraphLayoutRow[] {
   return Array.from({ length: count }, (_, index) => layoutAt(index))
 }
+
+it('opens the commit card in unfiltered indexed history and focuses it from the row', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
+  const commit = commitAt(0)
+  const wrapper = mount(GcIndexedCommitGraph, {
+    attachTo: document.body,
+    props: {
+      repositoryKey: '/repo', contextKey: 'commit-card', seedFilter: null,
+      commits: [commit], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
+  })
+  const button = wrapper.get<HTMLElement>('[data-commit-row-select]')
+  expect(button.attributes('title')).toBeUndefined()
+  expect(button.attributes('aria-haspopup')).toBe('dialog')
+  expect(button.attributes('aria-expanded')).toBe('false')
+  expect(button.attributes('aria-keyshortcuts')).toBe(COMMIT_HOVER_KEYS.shortcut)
+  await button.trigger('mouseenter')
+  await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs)
+  await nextTick()
+  expect(document.querySelector('[data-commit-hovercard]')?.textContent).toContain(commit.summary)
+  expect(button.attributes('aria-expanded')).toBe('true')
+  expect(button.attributes('aria-controls')).toBe(document.querySelector('[data-commit-hovercard]')?.id)
+  await button.trigger('keydown', { key: COMMIT_HOVER_KEYS.open, altKey: true })
+  await nextTick()
+  await nextTick()
+  expect(document.activeElement).toBe(document.querySelector('[data-commit-hovercard]'))
+  document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: COMMIT_HOVER_KEYS.dismiss, bubbles: true }))
+  await nextTick()
+  expect(document.activeElement).toBe(button.element)
+  expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+  await button.trigger('mouseenter')
+  await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs)
+  await nextTick()
+  await wrapper.get('[data-ui="indexed-history-scroll"]').trigger('scroll')
+  expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+  expect(button.attributes('aria-expanded')).toBe('false')
+})
 
 it('retries a failed commit index and clears its repository error', async () => {
   const pinia = createPinia()

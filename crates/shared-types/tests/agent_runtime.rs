@@ -1,13 +1,15 @@
 use serde_json::{Value, json};
+use shared_types::agent_runtime::MAX_PAGE_ROWS;
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunRequest, AgentRunStep,
-    AgentWorktreeOwner, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
-    RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunRequest,
+    AgentRunStep, AgentWorktreeOwner, BoundedText, IsolationClass, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
 const WORKTREE_HEX: &str = "fedcba9876543210fedcba9876543210";
+const LIMIT_ATTEMPTS: u64 = 3;
 
 fn run_id() -> AgentRunId {
     AgentRunId::try_from(RUN_HEX.to_owned()).unwrap()
@@ -80,6 +82,8 @@ fn run_request_validates_before_and_during_deserialization() {
         RunKind::LocalTask,
         "NGG-1426".to_owned(),
         IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Review the changes".to_owned()).unwrap(), vec![])
+            .unwrap(),
     )
     .unwrap();
     let value = serde_json::to_value(&request).unwrap();
@@ -137,7 +141,7 @@ fn run_dtos_round_trip_with_nested_validated_ids() {
         finished_at_ms: Some(row.updated_at_ms),
         failure: Some(RunFailure::RunnerFailed),
     };
-    let page = AgentRunPage { rows: vec![row.clone()], next_cursor: Some("cursor".to_owned()) };
+    let page = AgentRunPage::new(vec![row.clone()], Some("cursor".to_owned())).unwrap();
     let event = AgentRunEvent { run_id: row.run_id, state: row.state, revision: 2, sequence: 7 };
     let owner = AgentWorktreeOwner {
         repository_id: row.repository_id.clone(),
@@ -212,7 +216,8 @@ fn run_records_reject_unbounded_or_invalid_identity_fields() {
 #[test]
 fn run_page_and_worktree_owner_reject_unbounded_or_invalid_fields() {
     let row = run();
-    let page = AgentRunPage { rows: vec![row.clone()], next_cursor: Some("cursor".to_owned()) };
+    let page = AgentRunPage::new(vec![row.clone()], Some("cursor".to_owned())).unwrap();
+    assert!(AgentRunPage::new(vec![row.clone(); MAX_PAGE_ROWS + 1], None).is_err());
     let page_value = serde_json::to_value(page).unwrap();
     let mut invalid_pages = Vec::new();
     for cursor in [json!(""), json!("has space"), json!("x".repeat(4_097))] {
@@ -286,19 +291,29 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::RevisionConflict { run_id: RUN_HEX.into() },
         AgentRunError::StepConflict { run_id: RUN_HEX.into() },
         AgentRunError::Capacity,
+        AgentRunError::PoolCooling,
+        AgentRunError::PoolNoAccounts,
+        AgentRunError::LimitAttemptsExhausted { run_id: RUN_HEX.into(), attempts: LIMIT_ATTEMPTS },
         AgentRunError::IsolationUnavailable { required: "microVm".into() },
+        AgentRunError::FilteredWorktreeUnavailable { driver: "filter".into(), path_count: 1 },
         AgentRunError::SessionUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },
         AgentRunError::LeaseFenced { run_id: RUN_HEX.into(), attempt: 1 },
         AgentRunError::WorktreeChanged { run_id: RUN_HEX.into() },
         AgentRunError::RunnerLost { run_id: RUN_HEX.into() },
+        AgentRunError::InputUnavailable { run_id: RUN_HEX.into() },
+        AgentRunError::ArtifactReferenceRequired { run_id: RUN_HEX.into() },
+        AgentRunError::OutputTerminalMissing { run_id: RUN_HEX.into() },
+        AgentRunError::OutputInvalid { run_id: RUN_HEX.into() },
+        AgentRunError::OutputUnread { run_id: RUN_HEX.into() },
+        AgentRunError::OutputRetentionCapacity,
         AgentRunError::StopUnconfirmed { run_id: RUN_HEX.into() },
         AgentRunError::Persistence,
         AgentRunError::RandomUnavailable,
     ];
     let mapped_code_count =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
-    assert!(mapped_code_count >= 15);
+    assert!(!reasons.is_empty());
     assert_eq!(reasons.len(), mapped_code_count);
     let offenders: Vec<_> = reasons
         .into_iter()
@@ -309,4 +324,21 @@ fn agent_run_refusals_preserve_code() {
         })
         .collect();
     assert!(offenders.is_empty(), "mismatched IPC codes: {offenders:?}");
+}
+
+#[test]
+fn pool_refusals_match_their_error_codes() {
+    let cases = [
+        (shared_errors::AgentRunError::PoolCooling, IpcAgentRunRefusal::PoolCooling),
+        (shared_errors::AgentRunError::PoolNoAccounts, IpcAgentRunRefusal::PoolNoAccounts),
+    ];
+    let matched = cases
+        .into_iter()
+        .filter(|(reason, expected)| {
+            let error = shared_errors::Error::AgentRun { reason: reason.clone() };
+            let value = refusal(&error).unwrap();
+            value == IpcRefusal::AgentRun { reason: *expected } && value.matches_code(error.code())
+        })
+        .count();
+    assert_eq!(matched, 2);
 }

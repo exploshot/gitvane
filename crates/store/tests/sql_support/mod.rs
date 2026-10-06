@@ -38,6 +38,10 @@ pub fn scratch() -> TempDir {
     TempDir::new().expect("temporary directory")
 }
 
+pub fn migration_number(version: &str) -> usize {
+    version.parse().expect("numeric migration version")
+}
+
 pub fn open_in(directory: &Path) -> SqliteConnection {
     open_migrated(&sql_database_path(directory)).expect("migrated database")
 }

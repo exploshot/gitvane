@@ -12,6 +12,7 @@ members = [
     "crates/store",
     "crates/workspace-runtime",
     "crates/agents",
+    "crates/agent-mcp",
     "crates/providers",
     "crates/providers/remote",
     "crates/daemon-binding",
@@ -26,6 +27,7 @@ license = "Apache-2.0"
 repository = "https://github.com/exploshot/next-git-gui"
 
 [workspace.dependencies]
+rmcp = { version = "=3.5.0", default-features = false, features = ["server"] }
 unicode-width = "0.2"
 clap = { version = "4.5", features = ["derive"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
@@ -46,6 +48,7 @@ dependency-insights = { path = "crates/dependency-insights" }
 store = { path = "crates/store" }
 workspace-runtime = { path = "crates/workspace-runtime" }
 agents = { path = "crates/agents" }
+agent-mcp = { path = "crates/agent-mcp" }
 providers = { path = "crates/providers" }
 providers-remote = { path = "crates/providers/remote" }
 
@@ -72,6 +75,7 @@ diesel = { version = "2.3.13", default-features = false, features = ["sqlite", "
 diesel_migrations = { version = "2.3.0", default-features = false, features = ["sqlite"] }
 rusqlite = { version = "0.37.0", features = ["bundled", "backup"] }
 sha2 = "0.10"
+flate2 = "1.1"
 objc2 = "=0.6.4"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSError", "NSFileHandle", "NSString", "NSURL"] }
 block2 = "=0.6.2"
@@ -87,6 +91,7 @@ tauri-plugin-single-instance = { version = "=2.4.4", features = ["deep-link"] }
 tempfile = "3"
 serde_yaml = "=0.9.34"
 semver = "1"
+glob = "0.3"
 node-semver = "=2.2.0"
 httpdate = "1"
 toml = "0.8"

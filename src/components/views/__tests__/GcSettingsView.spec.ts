@@ -16,7 +16,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 const { commands, retrySessionPersistence } = vi.hoisted(() => ({
   commands: {
     getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(),
-    listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(),
+    listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), getModelProviderSnapshot: vi.fn(),
   },
   retrySessionPersistence: vi.fn(),
 }))
@@ -38,6 +38,7 @@ beforeEach(() => {
   commands.getApplicationIdentity.mockResolvedValue({ status: 'ok', data: { name: 'GitVane Test', version: '2.3.4' } })
   commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [{ id: 'tab-1' }], activeTabId: 'tab-1' } })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [remote] })
+  commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { revision: 'revision-1', accounts: [], availableCapacity: 0, coolingCapacity: 0 } })
   retrySessionPersistence.mockResolvedValue(undefined)
 })
 
@@ -52,7 +53,7 @@ async function panel(openRepository = false) {
   const repository = useRepositoryStore(pinia)
   if (openRepository) {
     repository.$patch({
-      repoPath: '/repo', loadState: 'ready',
+      repoPath: '/repo', loadState: 'ready', branchesLoaded: true,
       status: { head: 'main', headSha: head, detached: false, entries: [] },
       branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: head, isHead: true, upstream: null, ahead: 0, behind: 0 }],
     })
@@ -64,6 +65,24 @@ async function panel(openRepository = false) {
 }
 
 describe('GcSettingsView', () => {
+  it('shows model provider capacity from the typed snapshot', async () => {
+    commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [{
+        id: 'account-1', tool: 'codex', label: 'Work Codex', lane: 'subscription',
+        enabled: true, concurrencyCap: 3, modelFamilies: ['codex'], running: 1, cooling: null, availability: 'ready',
+      }],
+      revision: 'revision-1',
+      availableCapacity: 2,
+      coolingCapacity: 0,
+    } })
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="providers"]').trigger('click')
+    await flushPromises()
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-model-provider-account]').text()).toContain('Work Codex')
+    expect(wrapper.get('[data-settings-live-effect] .gc-settings-effect-value').text()).toBe('2')
+  })
+
   it('shows every dialog shortcut and its chord on the Keyboard page', async () => {
     const { wrapper } = await panel()
     await wrapper.get('[data-settings-section="keyboard"]').trigger('click')
@@ -316,7 +335,7 @@ describe('GcSettingsView', () => {
   it('keeps every blocked section inspectable without exposing tracker IDs or implementation copy', async () => {
     const { wrapper } = await panel()
     const blocked = SETTINGS_SECTIONS.filter(section => section.comingSoon)
-    expect(blocked).toHaveLength(6)
+    expect(blocked).toHaveLength(5)
     expect(blocked.map(section => section.id)).not.toContain('engine')
     for (const section of blocked) {
       await wrapper.get(`[data-settings-section="${section.id}"]`).trigger('click')

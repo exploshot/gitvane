@@ -1,22 +1,22 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agents::{
-    LeaseError, LeaseResult, LeaseService, MIN_WORKER_OUTPUT_UPDATES, SystemLeaseClock,
-    WORKER_PROCESS_RUNTIME_OPERATION, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_process,
+    ContainedWorkerBackend, GuestTask, LeaseError, LeaseResult, LeaseService, SystemLeaseClock,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, start_owned_contained_worker,
 };
-use shared_errors::{Error, WorkerError};
+use shared_errors::{Error, MicroVmStage, WorkerError};
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
-    LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
-    LocalCommitOid, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus,
+    LocalCheckVerdict, LocalCommitOid, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    RunLocalChecksOutcome,
 };
 
 const OWNER: &str = "local-check-runner";
@@ -25,17 +25,67 @@ const WORKER_CAPACITY: usize = 1;
 const HEARTBEAT_SECS: u64 = 1;
 const STOP_WINDOW_SECS: u64 = 5;
 const OUTPUT_UPDATES: usize = 64;
-const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
-const PATH_VARIABLE: &str = "PATH";
 const INVALID_DEFINITIONS: &str = "local check definition set is invalid";
 const INVALID_HEAD_OID: &str = "local check head oid is invalid";
 const COMMIT_OID_BYTES: usize = 40;
-const PROGRAM_NOT_FOUND: &str = "local check program was not found on the runner PATH";
-const PROGRAM_UNSAFE: &str = "local check program resolves inside the repository";
 const CLOCK_UNAVAILABLE: &str = "local check timestamp is unavailable";
 const WORKER_FAILURE: &str = "local check worker failed";
+const GUEST_SHELL: &str = "/bin/sh";
+const GUEST_SHELL_NAME: &str = "sh";
 const MAX_PULL_REQUEST_ID_BYTES: usize = git_engine::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
-const _: () = assert!(OUTPUT_UPDATES >= MIN_WORKER_OUTPUT_UPDATES);
+
+struct BackendGuest {
+    backend: Arc<dyn ContainedWorkerBackend>,
+}
+
+impl LocalCheckGuest for BackendGuest {
+    fn program_path(&self, program: &str) -> Option<PathBuf> {
+        (program == GUEST_SHELL_NAME).then(|| PathBuf::from(GUEST_SHELL))
+    }
+
+    fn backend(
+        &self,
+        _worktree_directory: Arc<File>,
+    ) -> Result<Arc<dyn ContainedWorkerBackend>, Error> {
+        Ok(Arc::clone(&self.backend))
+    }
+}
+
+pub trait LocalCheckGuest: Send + Sync {
+    fn program_path(&self, program: &str) -> Option<PathBuf>;
+    fn backend(
+        &self,
+        worktree_directory: Arc<File>,
+    ) -> Result<Arc<dyn ContainedWorkerBackend>, Error>;
+}
+
+pub struct ResolvedLocalCheck {
+    definition: LocalCheckDefinition,
+    program: PathBuf,
+}
+
+pub fn resolve_local_check_programs(
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Option<&dyn LocalCheckGuest>,
+) -> Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal> {
+    let guest = guest.ok_or(LocalCheckRunRefusal::VmUnavailable)?;
+    definitions
+        .into_iter()
+        .map(|definition| {
+            let program = guest
+                .program_path(&definition.program)
+                .ok_or(LocalCheckRunRefusal::GuestTaskUnsupported)?;
+            if !program.is_absolute()
+                || !program
+                    .components()
+                    .all(|component| matches!(component, Component::RootDir | Component::Normal(_)))
+            {
+                return Err(LocalCheckRunRefusal::GuestTaskUnsupported);
+            }
+            Ok(ResolvedLocalCheck { definition, program })
+        })
+        .collect()
+}
 
 struct CheckAuthority {
     path: PathBuf,
@@ -51,6 +101,14 @@ pub struct WorktreeDirectoryIdentity {
 }
 
 impl WorktreeDirectoryIdentity {
+    pub fn from_open_directory(directory: File) -> std::io::Result<Self> {
+        let pinned = directory.metadata()?;
+        if !pinned.is_dir() {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory));
+        }
+        Ok(Self { device: pinned.dev(), inode: pinned.ino(), directory: Arc::new(directory) })
+    }
+
     pub fn capture(path: &Path) -> std::io::Result<Self> {
         let metadata = std::fs::symlink_metadata(path)?;
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
@@ -82,17 +140,23 @@ impl WorktreeAuthority for CheckAuthority {
     fn canonical_path(&self) -> &Path {
         &self.path
     }
-
     fn common_repository_path(&self) -> &Path {
         &self.common
     }
-
     fn validate(&self) -> LeaseResult<()> {
         let actual = self.path.canonicalize().map_err(|_| LeaseError::AuthorityRefused)?;
         if actual != self.path || !self.identity.matches(&self.path) {
             return Err(LeaseError::AuthorityRefused);
         }
         Ok(())
+    }
+    fn validate_directory(&self, directory: &File) -> LeaseResult<()> {
+        let metadata = directory.metadata().map_err(|_| LeaseError::AuthorityRefused)?;
+        if metadata.dev() == self.identity.device && metadata.ino() == self.identity.inode {
+            Ok(())
+        } else {
+            Err(LeaseError::AuthorityRefused)
+        }
     }
 }
 
@@ -101,10 +165,40 @@ pub async fn run_local_check_suite(
     pr_id: &str,
     head_oid: &str,
     definitions: Vec<LocalCheckDefinition>,
-) -> Result<LocalCheckRun, Error> {
+) -> Result<RunLocalChecksOutcome, Error> {
+    run_local_check_suite_with_backend(repo_path, pr_id, head_oid, definitions, None).await
+}
+
+pub async fn run_local_check_suite_with_backend(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
+) -> Result<RunLocalChecksOutcome, Error> {
+    let guest = backend.map(|backend| BackendGuest { backend });
+    let guest = guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest);
+    let checks = resolve_local_check_programs(definitions, guest);
+    run_local_check_suite_contained(repo_path, pr_id, head_oid, checks, guest).await
+}
+
+pub async fn run_local_check_suite_contained(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
+    guest: Option<&dyn LocalCheckGuest>,
+) -> Result<RunLocalChecksOutcome, Error> {
+    let Some(guest) = guest else {
+        return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable });
+    };
+    let checks = match checks {
+        Ok(checks) => checks,
+        Err(reason) => return Ok(RunLocalChecksOutcome::Refused { reason }),
+    };
     if pr_id.is_empty()
         || pr_id.len() > MAX_PULL_REQUEST_ID_BYTES
-        || definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS
+        || checks.len() > MAX_LOCAL_CHECK_DEFINITIONS
     {
         return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
     }
@@ -113,88 +207,47 @@ pub async fn run_local_check_suite(
         return Err(Error::Validation { reason: INVALID_HEAD_OID.to_owned() });
     }
     let mut names = BTreeSet::new();
-    for definition in &definitions {
-        store::validate_local_check_definition(definition)?;
-        if !names.insert(&definition.name) {
+    for check in &checks {
+        store::validate_local_check_definition(&check.definition)?;
+        if !names.insert(&check.definition.name) {
             return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
         }
     }
     let started_at = timestamp()?;
-    if definitions.is_empty() {
-        return Ok(LocalCheckRun {
-            head_oid: LocalCommitOid::new(head_oid),
-            started_at,
-            finished_at: timestamp()?,
-            checks: Vec::new(),
-            verdict: LocalCheckVerdict::NotRun,
-        });
+    let mut results = Vec::with_capacity(checks.len());
+    for check in checks {
+        results.push(run_one(repo_path, head_oid, check.definition, check.program, guest).await?);
     }
-    let repository_identity = Path::new(repo_path).canonicalize().map_err(|error| Error::Repo {
-        operation: TASK,
-        path: Some(PathBuf::from(repo_path)),
-        detail: error.to_string(),
-    })?;
-    let mut repository_roots = vec![repository_identity];
-    for worktree in git_engine::list_worktrees(repo_path)? {
-        if worktree.prunable {
-            continue;
-        }
-        let worktree_path = Path::new(&worktree.path);
-        match worktree_path.canonicalize() {
-            Ok(path) => repository_roots.push(path),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(Error::Repo {
-                    operation: TASK,
-                    path: Some(PathBuf::from(worktree.path)),
-                    detail: error.to_string(),
-                });
-            }
-        }
-    }
-    let search_path = std::env::var_os(PATH_VARIABLE)
-        .ok_or_else(|| Error::Validation { reason: PROGRAM_NOT_FOUND.to_owned() })?;
-    let mut checks = Vec::with_capacity(definitions.len());
-    for definition in definitions {
-        checks
-            .push(run_one(repo_path, &repository_roots, &search_path, head_oid, definition).await?);
-    }
-    let failed = checks
+    let failed = results
         .iter()
         .filter(|check| !matches!(check.status, LocalCheckStatus::Passed))
         .map(|check| check.name.clone())
         .collect::<Vec<_>>();
-    let verdict = if failed.is_empty() {
+    let verdict = if results.is_empty() {
+        LocalCheckVerdict::NotRun
+    } else if failed.is_empty() {
         LocalCheckVerdict::Green
     } else {
         LocalCheckVerdict::Red { failed }
     };
-    Ok(LocalCheckRun {
-        head_oid: LocalCommitOid::new(head_oid),
-        started_at,
-        finished_at: timestamp()?,
-        checks,
-        verdict,
+    Ok(RunLocalChecksOutcome::Started {
+        run: LocalCheckRun {
+            head_oid: LocalCommitOid::new(head_oid),
+            started_at,
+            finished_at: timestamp()?,
+            checks: results,
+            verdict,
+        },
     })
 }
 
 async fn run_one(
     repo_path: &str,
-    repository_roots: &[PathBuf],
-    search_path: &OsString,
     head_oid: &str,
     definition: LocalCheckDefinition,
+    program: PathBuf,
+    guest: &dyn LocalCheckGuest,
 ) -> Result<LocalCheckResult, Error> {
-    let executable = match resolve_program(search_path, &definition.program, repository_roots) {
-        Ok(executable) => executable,
-        Err(reason) => {
-            return Ok(LocalCheckResult {
-                name: definition.name,
-                status: LocalCheckStatus::LaunchFailed { reason },
-                output_excerpt: String::new(),
-            });
-        }
-    };
     let worktree = git_engine::create_local_check_worktree(repo_path, head_oid)?;
     let identity = match WorktreeDirectoryIdentity::capture(worktree.path()) {
         Ok(identity) => identity,
@@ -209,10 +262,15 @@ async fn run_one(
             );
         }
     };
-    let result =
-        execute_in_worktree(search_path, executable, &definition, &worktree, identity).await;
+    let (result, safe_to_remove) =
+        execute_in_worktree(&definition, program, guest, &worktree, identity).await;
+    if !safe_to_remove {
+        std::mem::forget(worktree);
+        return result;
+    }
+    let executed = result?;
     let cleanup = worktree.remove();
-    finish_check(result, cleanup)
+    finish_check(Ok(executed), cleanup)
 }
 
 pub fn finish_check(
@@ -231,62 +289,68 @@ pub fn finish_check(
 }
 
 async fn execute_in_worktree(
-    search_path: &OsString,
-    executable: File,
     definition: &LocalCheckDefinition,
+    program: PathBuf,
+    guest: &dyn LocalCheckGuest,
     worktree: &git_engine::LocalCheckWorktree,
     identity: WorktreeDirectoryIdentity,
-) -> Result<LocalCheckResult, Error> {
-    let service = Arc::new(
-        LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock::default()))
-            .map_err(worker_error)?,
-    );
-    let authority = Arc::new(CheckAuthority {
-        path: worktree.path().canonicalize().map_err(|error| Error::Repo {
-            operation: TASK,
-            path: Some(worktree.path().to_path_buf()),
-            detail: error.to_string(),
-        })?,
-        common: worktree.common_repository_path().to_path_buf(),
-        identity: identity.clone(),
-    });
-    let handle = service.register_worktree(authority).map_err(worker_error)?;
-    let timeout = Duration::from_secs(definition.timeout_secs);
-    let ttl = Duration::from_secs(shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS);
-    let profile = WorkerProcessProfile::new_pinned(
-        executable,
-        definition.args.iter().map(OsString::from).collect(),
-        vec![(OsString::from(PATH_VARIABLE), search_path.clone())],
-    )
-    .map_err(worker_error)?
-    .with_working_directory(identity.directory());
-    let launched = start_owned_process(
-        Arc::clone(&service),
-        handle,
-        OWNER,
-        TASK,
-        WorkerTiming { ttl, heartbeat_interval: Duration::from_secs(HEARTBEAT_SECS) },
-        WorkerProcessLaunch {
+) -> (Result<LocalCheckResult, Error>, bool) {
+    let prepared = (|| -> Result<_, Error> {
+        let service = Arc::new(
+            LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .map_err(worker_error)?,
+        );
+        let authority = Arc::new(CheckAuthority {
+            path: worktree.path().canonicalize().map_err(|error| Error::Repo {
+                operation: TASK,
+                path: Some(worktree.path().to_path_buf()),
+                detail: error.to_string(),
+            })?,
+            common: worktree.common_repository_path().to_path_buf(),
+            identity: identity.clone(),
+        });
+        let handle = service.register_worktree(authority).map_err(worker_error)?;
+        let backend = guest.backend(identity.directory())?;
+        let profile = WorkerProcessProfile::new(
+            program,
+            definition.args.iter().map(OsString::from).collect(),
+            Vec::new(),
+        )
+        .map_err(worker_error)?
+        .with_working_directory(identity.directory());
+        let task = GuestTask::new(WorkerProcessLaunch {
             profile: Arc::new(profile),
             input: None,
             limits: WorkerProcessLimits {
-                max_runtime: timeout,
+                max_runtime: Duration::from_secs(definition.timeout_secs),
                 termination_grace: Duration::from_secs(STOP_WINDOW_SECS),
                 drain_deadline: Duration::from_secs(STOP_WINDOW_SECS),
                 output_updates: OUTPUT_UPDATES,
             },
-        },
-    );
-    let (process, mut output) = match launched {
-        Ok(value) => value,
+        })
+        .map_err(worker_error)?;
+        let process = start_owned_contained_worker(
+            Arc::clone(&service),
+            handle,
+            OWNER,
+            TASK,
+            WorkerTiming {
+                ttl: Duration::from_secs(shared_types::MAX_LOCAL_CHECK_TIMEOUT_SECS),
+                heartbeat_interval: Duration::from_secs(HEARTBEAT_SECS),
+            },
+            task,
+            backend,
+        )
+        .map_err(worker_error)?;
+        Ok((service, process))
+    })();
+    let (service, (process, mut output)) = match prepared {
+        Ok(process) => process,
         Err(error) => {
-            return Ok(LocalCheckResult {
-                name: definition.name.clone(),
-                status: LocalCheckStatus::LaunchFailed {
-                    reason: bounded_reason(&error.to_string()),
-                },
-                output_excerpt: String::new(),
-            });
+            return (
+                Ok(launch_failed(definition.name.clone(), &bounded_reason(&error.to_string()))),
+                true,
+            );
         }
     };
     let drain = tokio::spawn(async move {
@@ -298,10 +362,43 @@ async fn execute_in_worktree(
         }
         excerpt
     });
-    let waited = process.wait().await;
-    let excerpt = drain.await.map_err(|error| Error::Ipc { detail: error.to_string() })?;
-    let status = classify_wait(waited);
-    Ok(LocalCheckResult { name: definition.name.clone(), status, output_excerpt: excerpt })
+    let started = Instant::now();
+    let completion = process.wait().await;
+    let elapsed = started.elapsed();
+    let timeout = Duration::from_secs(definition.timeout_secs);
+    let safe_to_remove = match service.snapshot() {
+        Ok(snapshot) => completion.teardown_confirmed && snapshot.is_empty(),
+        Err(error) => return (Err(worker_error(error)), false),
+    };
+    let excerpt = match drain.await {
+        Ok(excerpt) => excerpt,
+        Err(error) => return (Err(Error::Ipc { detail: error.to_string() }), safe_to_remove),
+    };
+    let status = classify_contained_wait(completion.outcome, elapsed, timeout);
+    (
+        Ok(LocalCheckResult { name: definition.name.clone(), status, output_excerpt: excerpt }),
+        safe_to_remove,
+    )
+}
+
+fn classify_contained_wait(
+    waited: Result<WorkerOutcome, shared_errors::WorkerProcessWaitError<WorkerOutcome>>,
+    elapsed: Duration,
+    timeout: Duration,
+) -> LocalCheckStatus {
+    let outcome = match waited {
+        Ok(outcome) => outcome,
+        Err(error)
+            if matches!(
+                &error.error,
+                WorkerError::Operation(Error::MicroVmRefused { stage: MicroVmStage::Stream, .. })
+            ) && elapsed >= timeout =>
+        {
+            return LocalCheckStatus::TimedOut;
+        }
+        other => return classify_wait(other),
+    };
+    outcome_status(outcome)
 }
 
 pub fn classify_wait(
@@ -309,34 +406,31 @@ pub fn classify_wait(
 ) -> LocalCheckStatus {
     let outcome = match waited {
         Ok(outcome) => outcome,
-        Err(error) if worker_timed_out(&error.error) => return LocalCheckStatus::TimedOut,
-        Err(error) if advisory_release_failure(&error.error) => {
-            eprintln!("local check worker completion: {error}");
-            match error.outcome {
-                Some(outcome) => outcome,
-                None => {
-                    return LocalCheckStatus::LaunchFailed {
-                        reason: bounded_reason(&error.error.to_string()),
-                    };
-                }
+        Err(error) if advisory_release_failure(&error.error) => match error.outcome {
+            Some(outcome) => outcome,
+            None => {
+                return LocalCheckStatus::LaunchFailed {
+                    reason: bounded_reason(&error.error.to_string()),
+                };
             }
-        }
+        },
         Err(error) => {
             return LocalCheckStatus::LaunchFailed {
                 reason: bounded_reason(&error.error.to_string()),
             };
         }
     };
+    outcome_status(outcome)
+}
+
+fn outcome_status(outcome: WorkerOutcome) -> LocalCheckStatus {
     match outcome {
         WorkerOutcome::Exited { code: 0 } => LocalCheckStatus::Passed,
         WorkerOutcome::Exited { code } => LocalCheckStatus::Failed { exit_code: i32::from(code) },
         WorkerOutcome::Signaled { signal } => {
             LocalCheckStatus::Failed { exit_code: -i32::from(signal.value()) }
         }
-        WorkerOutcome::Fenced {} => {
-            LocalCheckStatus::LaunchFailed { reason: WORKER_FAILURE.to_owned() }
-        }
-        WorkerOutcome::LaunchFailed {} => {
+        WorkerOutcome::Fenced {} | WorkerOutcome::LaunchFailed {} => {
             LocalCheckStatus::LaunchFailed { reason: WORKER_FAILURE.to_owned() }
         }
     }
@@ -347,43 +441,12 @@ fn advisory_release_failure(error: &WorkerError) -> bool {
         if *operation == shared_errors::AGENT_LEASE_ADVISORY_OPERATION)
 }
 
-pub fn resolve_program(
-    search_path: &OsString,
-    program: &str,
-    repository_roots: &[PathBuf],
-) -> Result<File, String> {
-    for directory in std::env::split_paths(search_path) {
-        if !directory.is_absolute() {
-            continue;
-        }
-        let candidate = directory.join(program);
-        let executable =
-            match OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&candidate) {
-                Ok(executable) => executable,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(bounded_reason(&error.to_string())),
-            };
-        let metadata = match executable.metadata() {
-            Ok(metadata) => metadata,
-            Err(error) => return Err(bounded_reason(&error.to_string())),
-        };
-        if !metadata.is_file() || metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK == 0 {
-            continue;
-        }
-        let canonical =
-            candidate.canonicalize().map_err(|error| bounded_reason(&error.to_string()))?;
-        let canonical_metadata =
-            std::fs::metadata(&canonical).map_err(|error| bounded_reason(&error.to_string()))?;
-        if metadata.dev() != canonical_metadata.dev() || metadata.ino() != canonical_metadata.ino()
-        {
-            return Err(PROGRAM_UNSAFE.to_owned());
-        }
-        if repository_roots.iter().any(|root| canonical.starts_with(root)) {
-            return Err(PROGRAM_UNSAFE.to_owned());
-        }
-        return Ok(executable);
+fn launch_failed(name: String, reason: &str) -> LocalCheckResult {
+    LocalCheckResult {
+        name,
+        status: LocalCheckStatus::LaunchFailed { reason: bounded_reason(reason) },
+        output_excerpt: String::new(),
     }
-    Err(PROGRAM_NOT_FOUND.to_owned())
 }
 
 fn append_excerpt(output: &mut String, text: &str) {
@@ -422,19 +485,6 @@ fn bounded_reason(reason: &str) -> String {
 
 fn worker_error(error: impl std::fmt::Display) -> Error {
     Error::Agent { agent: OWNER.to_owned(), operation: TASK, detail: error.to_string() }
-}
-
-fn worker_timed_out(error: &WorkerError) -> bool {
-    match error {
-        WorkerError::Operation(Error::Agent { operation, .. }) => {
-            *operation == WORKER_PROCESS_RUNTIME_OPERATION
-        }
-        WorkerError::StoppingFailed { cause, completion } => {
-            worker_timed_out(cause) || worker_timed_out(completion)
-        }
-        WorkerError::ReleaseFailed { cause, .. } => worker_timed_out(cause),
-        _ => false,
-    }
 }
 
 fn timestamp() -> Result<i64, Error> {

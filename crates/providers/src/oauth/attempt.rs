@@ -142,6 +142,7 @@ pub fn classify(error: &Error) -> ProviderSignInFailure {
         Error::Transport { .. } => ProviderSignInErrorCode::Network,
         Error::Provider { .. }
         | Error::ProviderResponse { .. }
+        | Error::ProviderRefused { .. }
         | Error::Validation { .. }
         | Error::Authentication { .. } => ProviderSignInErrorCode::ProviderRejected,
         _ => ProviderSignInErrorCode::Unknown,

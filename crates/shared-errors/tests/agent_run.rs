@@ -1,6 +1,7 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 15;
+const EXPECTED_RUN_ERRORS: usize = 25;
+const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
 fn agent_run_errors_have_distinct_codes_and_classes() {
@@ -27,9 +28,24 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             ErrorClass::Conflict,
         ),
         (AgentRunError::Capacity, "agent_run_capacity", ErrorClass::Busy),
+        (AgentRunError::PoolCooling, "agent_run_pool_cooling", ErrorClass::Refused),
+        (AgentRunError::PoolNoAccounts, "agent_run_pool_no_accounts", ErrorClass::Refused),
+        (
+            AgentRunError::LimitAttemptsExhausted {
+                run_id: "run".into(),
+                attempts: LIMIT_ATTEMPTS,
+            },
+            "agent_run_limit_attempts_exhausted",
+            ErrorClass::Refused,
+        ),
         (
             AgentRunError::IsolationUnavailable { required: "microVm".into() },
             "agent_run_isolation_unavailable",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::FilteredWorktreeUnavailable { driver: "lfs".into(), path_count: 1 },
+            "agent_run_filtered_worktree_unavailable",
             ErrorClass::Refused,
         ),
         (
@@ -56,6 +72,36 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             AgentRunError::RunnerLost { run_id: "run".into() },
             "agent_run_runner_lost",
             ErrorClass::Conflict,
+        ),
+        (
+            AgentRunError::InputUnavailable { run_id: "run".into() },
+            "agent_run_input_unavailable",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::ArtifactReferenceRequired { run_id: "run".into() },
+            "agent_run_artifact_reference_required",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::OutputTerminalMissing { run_id: "run".into() },
+            "agent_run_output_terminal_missing",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::OutputInvalid { run_id: "run".into() },
+            "agent_run_output_invalid",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::OutputUnread { run_id: "run".into() },
+            "agent_run_output_unread",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::OutputRetentionCapacity,
+            "agent_run_output_retention_capacity",
+            ErrorClass::Refused,
         ),
         (
             AgentRunError::StopUnconfirmed { run_id: "run".into() },

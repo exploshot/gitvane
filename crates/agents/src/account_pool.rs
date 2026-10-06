@@ -1,0 +1,670 @@
+use serde::{Deserialize, Serialize};
+use shared_errors::{AgentRunError, Error, Result};
+use shared_types::account_registry::{AccountId, AccountRegistry, AccountToolKind, MAX_ACCOUNTS};
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_tooling::{LimitSignal, ModelField, PositiveTimestamp, ResetTime};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+use store::SqlStore;
+
+pub const MIN_POOL_BACKOFF_MS: i64 = 1_000;
+pub const MAX_POOL_BACKOFF_MS: i64 = 300_000;
+pub const DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP: usize = 1;
+const MAX_POOL_BACKOFF_SHIFT: u32 = 9;
+const MAX_MODEL_FAMILIES_PER_ACCOUNT: usize = 8;
+const POOL_STATE_VERSION: u16 = 1;
+const MAX_POOL_CAS_RETRIES: usize = 16;
+
+fn invalid() -> Error {
+    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+}
+
+fn unavailable() -> Error {
+    Error::AgentRun { reason: AgentRunError::Persistence }
+}
+
+pub trait AccountPoolClock: Send + Sync {
+    fn now_ms(&self) -> Result<i64>;
+}
+
+pub struct SystemAccountPoolClock;
+
+impl AccountPoolClock for SystemAccountPoolClock {
+    fn now_ms(&self) -> Result<i64> {
+        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| unavailable())?;
+        i64::try_from(elapsed.as_millis()).map_err(|_| unavailable())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelAccount {
+    pub id: AccountId,
+    pub credential_id: AccountId,
+    pub tool: AccountToolKind,
+    pub enabled: bool,
+    pub concurrency_cap: usize,
+    pub model_families: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolPackage {
+    pub run_id: AgentRunId,
+    pub model_family: String,
+    pub pin: Option<AccountId>,
+    pub wait_for_cooling: bool,
+    allow_fallback_on_limit: bool,
+}
+
+impl PoolPackage {
+    pub fn new(
+        run_id: AgentRunId,
+        model_family: String,
+        pin: Option<AccountId>,
+        wait_for_cooling: bool,
+    ) -> Result<Self> {
+        ModelField::new(model_family.clone())?;
+        Ok(Self { run_id, model_family, pin, wait_for_cooling, allow_fallback_on_limit: false })
+    }
+
+    pub fn enable_fallback_on_limit(mut self) -> Self {
+        self.allow_fallback_on_limit = true;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountLease {
+    pub run_id: AgentRunId,
+    pub account_id: AccountId,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoolingUntil {
+    Stated(PositiveTimestamp),
+    Estimated(PositiveTimestamp),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolAccountStatus {
+    pub id: AccountId,
+    pub enabled: bool,
+    pub concurrency_cap: usize,
+    pub model_families: Vec<String>,
+    pub running: usize,
+    pub cooling: Option<CoolingUntil>,
+}
+
+impl CoolingUntil {
+    pub fn at_ms(self) -> i64 {
+        match self {
+            Self::Stated(at) | Self::Estimated(at) => at.value(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PoolAdmission {
+    Leased(AccountLease),
+    Queued,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct AccountState {
+    account: ModelAccount,
+    enabled: bool,
+    cooling: Option<CoolingUntil>,
+    last_limited_ms: Option<i64>,
+    limit_count: u32,
+    held: usize,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct PoolState {
+    version: u16,
+    accounts: Vec<AccountState>,
+    leases: HashMap<AgentRunId, AccountLease>,
+    sticky_accounts: HashMap<AgentRunId, AccountId>,
+    completed: HashSet<AgentRunId>,
+    next_generation: u64,
+}
+
+pub struct AccountPool {
+    clock: Arc<dyn AccountPoolClock>,
+    state: Mutex<PoolState>,
+    store: Option<Arc<SqlStore>>,
+}
+
+pub struct AccountLeaseGuard {
+    pool: Arc<AccountPool>,
+    lease: Option<AccountLease>,
+}
+
+impl AccountLeaseGuard {
+    pub fn new(pool: Arc<AccountPool>, lease: AccountLease) -> Self {
+        Self { pool, lease: Some(lease) }
+    }
+
+    pub fn lease(&self) -> Result<&AccountLease> {
+        self.lease.as_ref().ok_or_else(invalid)
+    }
+
+    pub fn complete(&mut self) -> Result<()> {
+        let lease = self.lease()?;
+        self.pool.complete(lease)?;
+        self.lease = None;
+        Ok(())
+    }
+
+    pub fn release(&mut self) -> Result<()> {
+        let lease = self.lease()?;
+        self.pool.release(lease)?;
+        self.lease = None;
+        Ok(())
+    }
+
+    pub fn preserve_for_recovery(&mut self) -> Result<()> {
+        self.lease.take().ok_or_else(invalid)?;
+        Ok(())
+    }
+
+    pub fn limited(
+        &mut self,
+        package: &PoolPackage,
+        signal: &LimitSignal,
+    ) -> Result<PoolAdmission> {
+        let admission = match self.pool.limited(self.lease()?, package, signal) {
+            Ok(admission) => admission,
+            Err(error @ Error::AgentRun { reason: AgentRunError::PoolCooling }) => {
+                self.lease = None;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        self.lease = match &admission {
+            PoolAdmission::Leased(lease) => Some(lease.clone()),
+            PoolAdmission::Queued => None,
+        };
+        Ok(admission)
+    }
+}
+
+impl Drop for AccountLeaseGuard {
+    fn drop(&mut self) {
+        if let Some(lease) = self.lease.take()
+            && let Err(error) = self.pool.release(&lease)
+        {
+            eprintln!("model account lease release failed: {error}");
+        }
+    }
+}
+
+impl AccountPool {
+    pub fn snapshot(&self) -> Result<Vec<PoolAccountStatus>> {
+        let now = self.clock.now_ms()?;
+        self.change(|state| {
+            state.refresh(now);
+            Ok(state
+                .accounts
+                .iter()
+                .map(|entry| PoolAccountStatus {
+                    id: entry.account.id.clone(),
+                    enabled: entry.enabled,
+                    concurrency_cap: entry.account.concurrency_cap,
+                    model_families: entry.account.model_families.clone(),
+                    running: entry.held,
+                    cooling: entry.cooling,
+                })
+                .collect())
+        })
+    }
+
+    pub fn new(
+        registry: &AccountRegistry,
+        accounts: Vec<ModelAccount>,
+        clock: Arc<dyn AccountPoolClock>,
+    ) -> Result<Self> {
+        registry.validate().map_err(|reason| Error::AccountRegistry { reason })?;
+        if accounts.is_empty() || accounts.len() > MAX_ACCOUNTS {
+            return Err(invalid());
+        }
+        let mut states = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            let profile = registry
+                .accounts()
+                .iter()
+                .find(|profile| profile.id == account.credential_id)
+                .ok_or_else(invalid)?;
+            if account.tool != profile.tool
+                || account.concurrency_cap == 0
+                || account.model_families.is_empty()
+                || account.model_families.len() > MAX_MODEL_FAMILIES_PER_ACCOUNT
+                || account
+                    .model_families
+                    .iter()
+                    .enumerate()
+                    .any(|(index, family)| account.model_families[..index].contains(family))
+                || states.iter().any(|state: &AccountState| state.account.id == account.id)
+            {
+                return Err(invalid());
+            }
+            for family in &account.model_families {
+                ModelField::new(family.clone())?;
+            }
+            let enabled = profile.enabled && account.enabled;
+            states.push(AccountState {
+                account,
+                enabled,
+                cooling: None,
+                last_limited_ms: None,
+                limit_count: 0,
+                held: 0,
+            });
+        }
+        Ok(Self {
+            clock,
+            state: Mutex::new(PoolState {
+                version: POOL_STATE_VERSION,
+                accounts: states,
+                leases: HashMap::new(),
+                sticky_accounts: HashMap::new(),
+                completed: HashSet::new(),
+                next_generation: 0,
+            }),
+            store: None,
+        })
+    }
+
+    pub fn new_durable(
+        registry: &AccountRegistry,
+        accounts: Vec<ModelAccount>,
+        clock: Arc<dyn AccountPoolClock>,
+        store: Arc<SqlStore>,
+    ) -> Result<Self> {
+        let mut pool = Self::new(registry, accounts, clock)?;
+        let baseline = pool.state.lock().map_err(|_| unavailable())?.clone();
+        for _ in 0..MAX_POOL_CAS_RETRIES {
+            let previous = store.load_model_account_pool_state()?;
+            let mut next = match &previous {
+                Some(encoded) => serde_json::from_str(encoded).map_err(|_| unavailable())?,
+                None => baseline.clone(),
+            };
+            next.reconcile_config(&baseline)?;
+            let encoded = serde_json::to_string(&next).map_err(|_| unavailable())?;
+            if store.compare_model_account_pool_state(previous, encoded)? {
+                *pool.state.lock().map_err(|_| unavailable())? = next;
+                pool.store = Some(store);
+                return Ok(pool);
+            }
+        }
+        Err(unavailable())
+    }
+
+    pub fn load_existing(
+        store: Arc<SqlStore>,
+        clock: Arc<dyn AccountPoolClock>,
+    ) -> Result<Option<Self>> {
+        let Some(encoded) = store.load_model_account_pool_state()? else {
+            return Ok(None);
+        };
+        let state: PoolState = serde_json::from_str(&encoded).map_err(|_| unavailable())?;
+        state.validate_structure()?;
+        Ok(Some(Self { clock, state: Mutex::new(state), store: Some(store) }))
+    }
+
+    fn change<T>(&self, mut update: impl FnMut(&mut PoolState) -> Result<T>) -> Result<T> {
+        let mut guard = self.state.lock().map_err(|_| unavailable())?;
+        if let Some(store) = &self.store {
+            for _ in 0..MAX_POOL_CAS_RETRIES {
+                let previous = store.load_model_account_pool_state()?.ok_or_else(unavailable)?;
+                let mut next: PoolState =
+                    serde_json::from_str(&previous).map_err(|_| unavailable())?;
+                next.validate_structure()?;
+                let result = update(&mut next)?;
+                let encoded = serde_json::to_string(&next).map_err(|_| unavailable())?;
+                if store.compare_model_account_pool_state(Some(previous), encoded)? {
+                    *guard = next;
+                    return Ok(result);
+                }
+            }
+            return Err(unavailable());
+        }
+        let mut next = guard.clone();
+        let result = update(&mut next)?;
+        *guard = next;
+        Ok(result)
+    }
+
+    pub fn capacity(&self, model_family: &str) -> Result<usize> {
+        let now = self.clock.now_ms()?;
+        self.change(|state| {
+            state.refresh(now);
+            state
+                .accounts
+                .iter()
+                .filter(|entry| {
+                    entry.enabled
+                        && entry.cooling.is_none()
+                        && entry.account.model_families.iter().any(|family| family == model_family)
+                })
+                .try_fold(0usize, |total, entry| {
+                    total.checked_add(entry.account.concurrency_cap).ok_or_else(unavailable)
+                })
+        })
+    }
+
+    pub fn cooling_until(&self, account_id: &AccountId) -> Result<Option<CoolingUntil>> {
+        let now = self.clock.now_ms()?;
+        self.change(|state| {
+            state.refresh(now);
+            let account = state
+                .accounts
+                .iter()
+                .find(|entry| &entry.account.id == account_id)
+                .ok_or_else(invalid)?;
+            Ok(account.cooling)
+        })
+    }
+
+    pub fn acquire(&self, package: &PoolPackage) -> Result<PoolAdmission> {
+        let now = self.clock.now_ms()?;
+        self.change(|state| {
+            state.refresh(now);
+            state.acquire(package)
+        })
+    }
+
+    pub fn leased_account(&self, lease: &AccountLease) -> Result<ModelAccount> {
+        let state = self.state.lock().map_err(|_| unavailable())?;
+        state.check_lease(lease)?;
+        state
+            .accounts
+            .iter()
+            .find(|entry| entry.account.id == lease.account_id)
+            .map(|entry| entry.account.clone())
+            .ok_or_else(unavailable)
+    }
+
+    pub fn limited(
+        &self,
+        lease: &AccountLease,
+        package: &PoolPackage,
+        signal: &LimitSignal,
+    ) -> Result<PoolAdmission> {
+        if lease.run_id != package.run_id {
+            return Err(invalid());
+        }
+        let now = self.clock.now_ms()?;
+        self.change(|state| {
+            state.refresh(now);
+            state.check_lease(lease)?;
+            let entry = state
+                .accounts
+                .iter_mut()
+                .find(|entry| entry.account.id == lease.account_id)
+                .ok_or_else(unavailable)?;
+            let until = match signal.reset() {
+                ResetTime::Stated { at_ms } => CoolingUntil::Stated(at_ms),
+                ResetTime::Estimated { at_ms } => {
+                    let maximum = now.checked_add(MAX_POOL_BACKOFF_MS).ok_or_else(unavailable)?;
+                    CoolingUntil::Estimated(PositiveTimestamp::new(at_ms.value().min(maximum))?)
+                }
+                ResetTime::Absent => {
+                    let shift = entry.limit_count.min(MAX_POOL_BACKOFF_SHIFT);
+                    let backoff = MIN_POOL_BACKOFF_MS
+                        .checked_shl(shift)
+                        .ok_or_else(unavailable)?
+                        .min(MAX_POOL_BACKOFF_MS);
+                    let at = now.checked_add(backoff).ok_or_else(unavailable)?;
+                    CoolingUntil::Estimated(PositiveTimestamp::new(at)?)
+                }
+            };
+            entry.cooling = Some(until);
+            entry.last_limited_ms = Some(now);
+            entry.limit_count = entry.limit_count.checked_add(1).ok_or_else(unavailable)?;
+            state.release(lease)?;
+            if package.allow_fallback_on_limit && package.pin.is_none() {
+                state.sticky_accounts.remove(&package.run_id);
+            } else {
+                state.sticky_accounts.insert(package.run_id, lease.account_id.clone());
+            }
+            state.refresh(now);
+            match state.acquire(package) {
+                Err(error @ Error::AgentRun { reason: AgentRunError::PoolCooling }) => {
+                    Ok(Err(error))
+                }
+                Ok(admission) => Ok(Ok(admission)),
+                Err(error) => Err(error),
+            }
+        })?
+    }
+
+    pub fn complete(&self, lease: &AccountLease) -> Result<()> {
+        self.change(|state| {
+            state.release(lease)?;
+            state.sticky_accounts.remove(&lease.run_id);
+            state.completed.insert(lease.run_id);
+            Ok(())
+        })
+    }
+
+    pub fn release(&self, lease: &AccountLease) -> Result<()> {
+        self.change(|state| {
+            state.release(lease)?;
+            state.sticky_accounts.remove(&lease.run_id);
+            Ok(())
+        })
+    }
+
+    pub fn cancel(&self, run_id: AgentRunId) -> Result<()> {
+        self.change(|state| {
+            if let Some(lease) = state.leases.get(&run_id).cloned() {
+                state.release(&lease)?;
+            }
+            state.sticky_accounts.remove(&run_id);
+            state.completed.insert(run_id);
+            Ok(())
+        })
+    }
+
+    pub fn reconcile(&self, live_agents: &HashSet<AgentRunId>) -> Result<usize> {
+        self.change(|state| {
+            let stale: Vec<_> = state
+                .leases
+                .values()
+                .filter(|lease| !live_agents.contains(&lease.run_id))
+                .cloned()
+                .collect();
+            let count = stale.len();
+            for lease in stale {
+                state.release(&lease)?;
+                state.sticky_accounts.remove(&lease.run_id);
+            }
+            Ok(count)
+        })
+    }
+}
+
+impl PoolState {
+    fn reconcile_config(&mut self, baseline: &Self) -> Result<()> {
+        if self.version != POOL_STATE_VERSION {
+            return Err(unavailable());
+        }
+        let mut updated = Vec::with_capacity(baseline.accounts.len());
+        for expected in &baseline.accounts {
+            let Some(stored) =
+                self.accounts.iter().find(|entry| entry.account.id == expected.account.id)
+            else {
+                updated.push(expected.clone());
+                continue;
+            };
+            if stored.account.credential_id != expected.account.credential_id
+                || stored.account.tool != expected.account.tool
+            {
+                return Err(unavailable());
+            }
+            let mut entry = stored.clone();
+            entry.account = expected.account.clone();
+            entry.enabled = expected.enabled;
+            updated.push(entry);
+        }
+        if self.accounts.iter().any(|entry| {
+            !updated.iter().any(|current| current.account.id == entry.account.id) && entry.held > 0
+        }) {
+            return Err(unavailable());
+        }
+        self.accounts = updated;
+        self.sticky_accounts.retain(|_, account_id| {
+            self.accounts.iter().any(|entry| &entry.account.id == account_id)
+        });
+        self.validate_structure()
+    }
+
+    fn validate_structure(&self) -> Result<()> {
+        if self.version != POOL_STATE_VERSION
+            || self.accounts.is_empty()
+            || self.accounts.len() > MAX_ACCOUNTS
+            || self.accounts.iter().enumerate().any(|(index, entry)| {
+                entry.account.concurrency_cap == 0
+                    || entry.account.model_families.is_empty()
+                    || entry.account.model_families.len() > MAX_MODEL_FAMILIES_PER_ACCOUNT
+                    || entry.account.model_families.iter().enumerate().any(
+                        |(family_index, family)| {
+                            entry.account.model_families[..family_index].contains(family)
+                        },
+                    )
+                    || entry.last_limited_ms.is_some_and(|at| at < 0)
+                    || self.accounts[..index]
+                        .iter()
+                        .any(|prior| prior.account.id == entry.account.id)
+            })
+        {
+            return Err(unavailable());
+        }
+        for entry in &self.accounts {
+            for family in &entry.account.model_families {
+                ModelField::new(family.clone()).map_err(|_| unavailable())?;
+            }
+            let held =
+                self.leases.values().filter(|lease| lease.account_id == entry.account.id).count();
+            if held != entry.held {
+                return Err(unavailable());
+            }
+        }
+        if self.leases.values().any(|lease| {
+            lease.generation == 0
+                || lease.generation > self.next_generation
+                || self.completed.contains(&lease.run_id)
+                || self.leases.get(&lease.run_id) != Some(lease)
+                || !self.accounts.iter().any(|entry| entry.account.id == lease.account_id)
+        }) || self.sticky_accounts.iter().any(|(run_id, account_id)| {
+            self.completed.contains(run_id)
+                || !self.accounts.iter().any(|entry| &entry.account.id == account_id)
+        }) {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
+    fn refresh(&mut self, now: i64) {
+        for entry in &mut self.accounts {
+            if entry.cooling.is_some_and(|until| now >= until.at_ms()) {
+                entry.cooling = None;
+            }
+        }
+    }
+
+    fn acquire(&mut self, package: &PoolPackage) -> Result<PoolAdmission> {
+        if package.model_family.trim().is_empty()
+            || self.leases.contains_key(&package.run_id)
+            || self.completed.contains(&package.run_id)
+        {
+            return Err(invalid());
+        }
+        let eligible: Vec<usize> = self
+            .accounts
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.enabled
+                    && entry
+                        .account
+                        .model_families
+                        .iter()
+                        .any(|family| family == &package.model_family)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if eligible.is_empty() {
+            return Err(invalid());
+        }
+        let pin = package.pin.as_ref().or_else(|| self.sticky_accounts.get(&package.run_id));
+        let chosen = if let Some(pin) = pin {
+            let index = eligible
+                .iter()
+                .copied()
+                .find(|index| &self.accounts[*index].account.id == pin)
+                .ok_or_else(invalid)?;
+            let entry = &self.accounts[index];
+            if entry.cooling.is_some() || entry.held >= entry.account.concurrency_cap {
+                return Ok(PoolAdmission::Queued);
+            }
+            index
+        } else {
+            let available = eligible
+                .iter()
+                .copied()
+                .filter(|index| {
+                    let entry = &self.accounts[*index];
+                    entry.cooling.is_none() && entry.held < entry.account.concurrency_cap
+                })
+                .max_by(|left, right| {
+                    let a = &self.accounts[*left];
+                    let b = &self.accounts[*right];
+                    (a.account.concurrency_cap - a.held)
+                        .cmp(&(b.account.concurrency_cap - b.held))
+                        .then_with(|| b.last_limited_ms.cmp(&a.last_limited_ms))
+                        .then_with(|| b.account.id.cmp(&a.account.id))
+                });
+            match available {
+                Some(index) => index,
+                None if !package.wait_for_cooling
+                    && eligible.iter().all(|index| self.accounts[*index].cooling.is_some()) =>
+                {
+                    return Err(Error::AgentRun { reason: AgentRunError::PoolCooling });
+                }
+                None => return Ok(PoolAdmission::Queued),
+            }
+        };
+        self.next_generation = self.next_generation.checked_add(1).ok_or_else(unavailable)?;
+        let entry = &mut self.accounts[chosen];
+        entry.held = entry.held.checked_add(1).ok_or_else(unavailable)?;
+        let lease = AccountLease {
+            run_id: package.run_id,
+            account_id: entry.account.id.clone(),
+            generation: self.next_generation,
+        };
+        self.leases.insert(package.run_id, lease.clone());
+        Ok(PoolAdmission::Leased(lease))
+    }
+
+    fn check_lease(&self, lease: &AccountLease) -> Result<()> {
+        if self.leases.get(&lease.run_id) != Some(lease) {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    fn release(&mut self, lease: &AccountLease) -> Result<()> {
+        self.check_lease(lease)?;
+        let entry = self
+            .accounts
+            .iter_mut()
+            .find(|entry| entry.account.id == lease.account_id)
+            .ok_or_else(unavailable)?;
+        entry.held = entry.held.checked_sub(1).ok_or_else(unavailable)?;
+        self.leases.remove(&lease.run_id);
+        Ok(())
+    }
+}

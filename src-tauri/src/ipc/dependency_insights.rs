@@ -5,9 +5,11 @@ pub use corpus::AdvisoryCorpusSync;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::IpcError;
+use crate::error::refusal::IpcRefusal;
 use crate::ipc::dispatch::{self, GitOperationKind};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::*;
@@ -21,7 +23,75 @@ const REQUEST_LOCK: &str = "dependency request registry lock is poisoned";
 const REQUEST_SCAN_LOCK: &str = "dependency scan registry lock is poisoned";
 const REQUEST_BUDGET: &str = "dependency selection registry exceeds its bound";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
+const INVALID_VISIBLE_SELECTION: &str =
+    "online scan requires distinct dependencies visible in the diff";
+pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
+const SECONDS_PER_HOUR: u64 = 3_600;
+const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
+    Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
+pub const ADVISORY_CORPUS_STATUS_EVENT: &str = "advisory-corpus-status-updated";
+pub const ADVISORY_CORPUS_ERROR_EVENT: &str = "advisory-corpus-sync-failed";
 pub const MAX_REQUEST_SELECTIONS: usize = 4096;
+const SCHEDULER_GENERATION_STEP: u32 = 1;
+const SCHEDULER_STATUS_LOCK: &str = "advisory scheduler status lock is poisoned";
+const SCHEDULER_GENERATION_EXHAUSTED: &str = "advisory scheduler generation is exhausted";
+
+#[derive(Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledCorpusError {
+    pub code: crate::error::IpcErrorCode,
+    pub message: String,
+    pub refusal: Option<IpcRefusal>,
+}
+
+#[derive(Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledCorpusSnapshot {
+    pub generation: u32,
+    pub outcome: Option<AdvisoryCorpusSyncOutcome>,
+    pub error: Option<ScheduledCorpusError>,
+}
+
+#[derive(Default)]
+pub struct AdvisorySchedulerStatus {
+    latest: Mutex<Option<ScheduledCorpusSnapshot>>,
+}
+
+impl AdvisorySchedulerStatus {
+    pub fn latest(&self) -> shared_errors::Result<Option<ScheduledCorpusSnapshot>> {
+        let latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
+        Ok(latest.clone())
+    }
+
+    pub fn record(
+        &self,
+        result: &Result<AdvisoryCorpusSyncOutcome, IpcError>,
+    ) -> shared_errors::Result<ScheduledCorpusSnapshot> {
+        let mut latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
+        let previous = latest.as_ref().map_or(0, |snapshot| snapshot.generation);
+        let generation = previous
+            .checked_add(SCHEDULER_GENERATION_STEP)
+            .ok_or_else(|| invalid(SCHEDULER_GENERATION_EXHAUSTED))?;
+        let snapshot = match result {
+            Ok(outcome) => {
+                ScheduledCorpusSnapshot { generation, outcome: Some(outcome.clone()), error: None }
+            }
+            Err(error) => ScheduledCorpusSnapshot {
+                generation,
+                outcome: None,
+                error: Some(ScheduledCorpusError {
+                    code: error.code,
+                    message: error.message.clone(),
+                    refusal: error.refusal.clone(),
+                }),
+            },
+        };
+        *latest = Some(snapshot.clone());
+        Ok(snapshot)
+    }
+}
+
+pub type CorpusEventSink = Arc<dyn Fn(&ScheduledCorpusSnapshot) + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) enum DependencyRepositoryAccess {
@@ -33,13 +103,18 @@ struct Service {
     directory: PathBuf,
     settings: Arc<store::SqlStore>,
     sync: AdvisoryCorpusSync,
+    events: CorpusEventSink,
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
 static REQUESTS: OnceLock<RequestGenerations> = OnceLock::new();
 
-pub fn initialize(directory: PathBuf, settings: Arc<store::SqlStore>) -> shared_errors::Result<()> {
+pub fn initialize(
+    directory: PathBuf,
+    settings: Arc<store::SqlStore>,
+    events: CorpusEventSink,
+) -> shared_errors::Result<()> {
     SERVICE
-        .set(Service { directory, settings, sync: AdvisoryCorpusSync::new()? })
+        .set(Service { directory, settings, sync: AdvisoryCorpusSync::new()?, events })
         .map_err(|_| invalid(SERVICE_DUPLICATE))
 }
 
@@ -291,18 +366,20 @@ pub(crate) async fn compare_dependencies_impl(
 pub(crate) async fn scan_dependencies_online_impl(
     repository: DependencyRepositoryAccess,
     scope: DependencyAnalysisScope,
+    visible: Vec<DependencyInsightSelector>,
     request: RequestGeneration,
 ) -> Result<DependencyInsightReport, IpcError> {
     let configured = settings().await?;
     require_online(&configured)?;
     requests().checkpoint(&request)?;
     let (_, mut head) = analyze_pair(repository, scope.clone(), &request).await?;
+    let selected = visible_online_rows(&head, &visible)?;
     let transport = providers::release::RegistryReleaseTransport::new(
         providers::release::ReqwestReleaseHttp::new()?,
     );
     let mut releases = BTreeMap::new();
-    for row in &mut head {
-        if row.identity.source != PackageSource::Registry {
+    for (index, row) in head.iter_mut().enumerate() {
+        if !selected.contains(&index) || row.identity.source != PackageSource::Registry {
             continue;
         }
         requests().checkpoint(&request)?;
@@ -333,22 +410,49 @@ pub(crate) async fn scan_dependencies_online_impl(
     Ok(report(scope, head)?)
 }
 
+pub fn visible_online_rows(
+    insights: &[DependencyInsight],
+    visible: &[DependencyInsightSelector],
+) -> shared_errors::Result<Vec<usize>> {
+    if visible.len() > MAX_ONLINE_SCAN_ROWS {
+        return Err(invalid(INVALID_VISIBLE_SELECTION));
+    }
+    let mut selected = Vec::with_capacity(visible.len());
+    for selector in visible {
+        selector.validated()?;
+        let mut matches = insights.iter().enumerate().filter(|(_, row)| selector.matches(row));
+        let Some((index, _)) = matches.next() else {
+            return Err(invalid(INVALID_VISIBLE_SELECTION));
+        };
+        if matches.next().is_some() || selected.contains(&index) {
+            return Err(invalid(INVALID_VISIBLE_SELECTION));
+        }
+        selected.push(index);
+    }
+    Ok(selected)
+}
+
 pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, IpcError> {
     let configured = settings().await?;
     let directory = service()?.directory.clone();
+    let ecosystems = configured.enabled_ecosystems;
+    let budget = configured.corpus_budget_bytes;
     dispatch::run_git_operation(GitOperationKind::Read, move || {
-        store::advisory::AdvisoryStore::open_with_budget(
-            &directory,
-            configured.corpus_budget_bytes,
-        )?
-        .status(now()?)
+        store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?
+            .status_for_ecosystems(now()?, &ecosystems)
     })
     .await
 }
 
 pub async fn sync_advisory_corpus_impl(
     request: SyncAdvisoryCorpusRequest,
-) -> Result<AdvisoryCorpusStatus, IpcError> {
+) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
+    sync_advisory_corpus_request(request).await
+}
+
+async fn sync_advisory_corpus_request(
+    request: SyncAdvisoryCorpusRequest,
+) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
     let configured = settings().await?;
     for ecosystem in &request.ecosystems {
         configured.ecosystem_enabled(*ecosystem)?;
@@ -359,17 +463,129 @@ pub async fn sync_advisory_corpus_impl(
     service.sync.sync(service.directory.clone(), request, &transport).await
 }
 
-fn with_configured_corpus_budget(
+pub fn advisory_corpus_sync_due(
+    provenance: &[AdvisoryProvenance],
+    now_millis: i64,
+    cadence_hours: u32,
+) -> bool {
+    provenance.iter().any(|bundle| {
+        bundle.freshness != AdvisoryFreshness::Fresh
+            || bundle.freshness_at(now_millis, cadence_hours) != AdvisoryFreshness::Fresh
+    })
+}
+
+async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusSyncOutcome>, IpcError> {
+    let configured = settings().await?;
+    let service = service()?;
+    let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+    service
+        .sync
+        .sync_if_due(
+            service.directory.clone(),
+            SyncAdvisoryCorpusRequest {
+                ecosystems: configured.enabled_ecosystems,
+                budget_bytes: configured.corpus_budget_bytes,
+                force: false,
+            },
+            configured.sync_cadence_hours,
+            &transport,
+        )
+        .await
+}
+
+pub fn advisory_corpus_sync_log_lines(outcome: &AdvisoryCorpusSyncOutcome) -> Vec<String> {
+    let ecosystems = outcome
+        .imported
+        .iter()
+        .map(|ecosystem| format!("{}=fresh", ecosystem.name()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut lines = vec![format!("advisory corpus synced: {ecosystems}")];
+    lines.extend(outcome.failures.iter().map(|failure| {
+        format!("advisory corpus sync failed: {}: {}", failure.ecosystem.name(), failure.message)
+    }));
+    lines
+}
+
+pub fn emit_scheduled_sync_result(
+    result: Result<Option<AdvisoryCorpusSyncOutcome>, IpcError>,
+    status: &AdvisorySchedulerStatus,
+    events: &CorpusEventSink,
+) {
+    let result = match result {
+        Ok(Some(status)) => Ok(status),
+        Ok(None) => return,
+        Err(error) => Err(error),
+    };
+    match &result {
+        Ok(synced) => {
+            for line in advisory_corpus_sync_log_lines(synced) {
+                eprintln!("{line}");
+            }
+        }
+        Err(error) => eprintln!("advisory corpus sync failed: {}", error.message),
+    }
+    match status.record(&result) {
+        Ok(snapshot) => events(&snapshot),
+        Err(error) => eprintln!("advisory corpus status recording failed: {error}"),
+    }
+}
+
+pub async fn run_advisory_corpus_scheduler(
+    stop: tokio::sync::watch::Receiver<bool>,
+    status: Arc<AdvisorySchedulerStatus>,
+) {
+    run_advisory_corpus_scheduler_with(stop, status, sync_advisory_corpus_if_due).await;
+}
+
+pub async fn run_advisory_corpus_scheduler_with<F, Fut>(
+    mut stop: tokio::sync::watch::Receiver<bool>,
+    status: Arc<AdvisorySchedulerStatus>,
+    mut sync: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Option<AdvisoryCorpusSyncOutcome>, IpcError>>,
+{
+    loop {
+        if *stop.borrow() {
+            return;
+        }
+        let result = tokio::select! {
+            result = sync() => result,
+            changed = stop.changed() => {
+                if let Err(error) = changed {
+                    eprintln!("advisory scheduler cancellation failed: {error}");
+                }
+                return;
+            }
+        };
+        if *stop.borrow() {
+            return;
+        }
+        match service() {
+            Ok(service) => emit_scheduled_sync_result(result, &status, &service.events),
+            Err(delivery_error) => {
+                eprintln!("advisory corpus event delivery failed: {delivery_error}")
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL) => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+pub fn with_configured_corpus_budget(
     mut request: SyncAdvisoryCorpusRequest,
     configured: &DependencyInsightSettings,
 ) -> SyncAdvisoryCorpusRequest {
     request.budget_bytes = configured.corpus_budget_bytes;
     request
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/dependency_insights.rs"]
-mod tests;
 
 pub fn release_cache_key(row: &DependencyInsight) -> (Ecosystem, String, String, Option<String>) {
     (

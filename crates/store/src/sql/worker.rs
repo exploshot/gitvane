@@ -24,15 +24,22 @@ use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_file,
 };
 use crate::sql::backup::{RestoreCandidate, backup_to};
+use crate::sql::bus::{
+    self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusPageRow,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+};
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
 use crate::sql::dropped_entity_change;
+use crate::sql::durable_records;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
 use crate::sql::migrate::{apply_migrations, require_current_migrations};
 use crate::sql::open::{
-    open_migrated, restrict_sidecars, sidecar_path, sql_database_path, with_migration_lock,
+    GuiOwnerLock, acquire_gui_owner_lock, open_migrated, restrict_sidecars, sidecar_path,
+    sql_database_path, with_migration_lock,
 };
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
@@ -72,12 +79,13 @@ use crate::sql::stack_records::{
 };
 use crate::sql::stack_resolution;
 use crate::sql::store;
-use crate::sql::tables::SQL_DATABASE_SUBJECT;
+use crate::sql::tables::{DURABLE_REPOSITORY_CONFIGURATION_TABLE, SQL_DATABASE_SUBJECT};
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
     StoredProviderKind, StoredStackStepState,
 };
+use shared_types::repository_configuration::{RepositoryConfiguration, SCOPE_KEY_SEPARATOR};
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
 
@@ -108,6 +116,7 @@ type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
 
 struct WorkerState {
     connection: Option<SqliteConnection>,
+    gui_owner_lock: Option<GuiOwnerLock>,
     path: PathBuf,
     closed: bool,
     schema_policy: SchemaPolicy,
@@ -145,6 +154,7 @@ impl WorkerState {
         };
         self.connection = None;
         self.closed = true;
+        self.gui_owner_lock = None;
         flushed
     }
 
@@ -166,13 +176,20 @@ thread_local! {
 }
 
 pub struct SqlStore {
-    sender: mpsc::Sender<Job>,
+    sender: Option<mpsc::Sender<Job>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    bus_enabled: bool,
     queued: Arc<AtomicU32>,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
     review_analysis_loads: AtomicU64,
+}
+
+pub struct GuiBusStore {
+    store: Arc<SqlStore>,
+    clock: Arc<dyn BusClock>,
 }
 
 struct QueueSlot {
@@ -246,7 +263,7 @@ fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()>
 }
 
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
-    let (mut connection, path) = open_app_connection(app_data_dir)?;
+    let (mut connection, path, gui_owner_lock) = open_app_connection(app_data_dir)?;
     let swept_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -258,12 +275,13 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         )
     })?;
     store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
-    start_store(connection, path, SchemaPolicy::Migrate)
+    start_store(connection, path, SchemaPolicy::Migrate, Some(gui_owner_lock))
 }
 
 // see NGG-471: peers must not sweep the GUI's in-flight drafts.
 pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     create_private_directory(app_data_dir)?;
+    crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
     let connection = with_migration_lock(&path, || {
         match std::fs::symlink_metadata(&path) {
@@ -282,7 +300,7 @@ pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         restrict_sidecars(&path)?;
         Ok(connection)
     })?;
-    start_store(connection, path, SchemaPolicy::RequireCurrent)
+    start_store(connection, path, SchemaPolicy::RequireCurrent, None)
 }
 
 fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
@@ -305,25 +323,36 @@ fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
     Ok(connection)
 }
 
-fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf)> {
+fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf, GuiOwnerLock)> {
     create_private_directory(app_data_dir)?;
+    crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
+    let gui_owner_lock = acquire_gui_owner_lock(&path)?;
     let connection = open_migrated(&path)?;
-    Ok((connection, path))
+    Ok((connection, path, gui_owner_lock))
 }
 
 fn start_store(
     connection: SqliteConnection,
     path: PathBuf,
     schema_policy: SchemaPolicy,
+    gui_owner_lock: Option<GuiOwnerLock>,
 ) -> Result<SqlStore> {
     let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
-    spawn_worker(
+    let worker = spawn_worker(
         receiver,
-        WorkerState { connection: Some(connection), path, closed: false, schema_policy },
+        WorkerState {
+            connection: Some(connection),
+            gui_owner_lock,
+            path,
+            closed: false,
+            schema_policy,
+        },
     )?;
     Ok(SqlStore {
-        sender,
+        sender: Some(sender),
+        worker: Some(worker),
+        bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
         queued: Arc::new(AtomicU32::new(0)),
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
         #[cfg(feature = "test-support")]
@@ -333,7 +362,10 @@ fn start_store(
     })
 }
 
-fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Result<()> {
+fn spawn_worker(
+    mut receiver: mpsc::Receiver<Job>,
+    mut state: WorkerState,
+) -> Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name(SQL_WORKER_THREAD_NAME.to_string())
         .spawn(move || {
@@ -342,11 +374,289 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
                 job(&mut state);
             }
         })
-        .map(drop)
         .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
 }
 
+impl Drop for SqlStore {
+    fn drop(&mut self) {
+        self.sender = None;
+        if let Some(worker) = self.worker.take()
+            && worker.thread().id() != std::thread::current().id()
+        {
+            drop(worker.join());
+        }
+    }
+}
+
+impl GuiBusStore {
+    pub async fn register_gui_human(&self) -> Result<String> {
+        let now_ms = self.clock.now_ms()?;
+        self.store
+            .with_state(move |state| bus::register_gui_human(state.connection()?, now_ms))
+            .await
+    }
+
+    pub async fn review_bridge(
+        &self,
+        human_id: String,
+        review_ref: String,
+    ) -> Result<(String, String)> {
+        let now_ms = self.clock.now_ms()?;
+        self.store
+            .with_state(move |state| {
+                bus::review_bridge(state.connection()?, &human_id, &review_ref, now_ms)
+            })
+            .await
+    }
+
+    pub async fn mailbox_mode(&self, human_id: String) -> Result<String> {
+        self.store.with_state(move |state| bus::mailbox_mode(state.connection()?, &human_id)).await
+    }
+
+    pub async fn ack_gui_delivery(
+        &self,
+        human_id: String,
+        delivery_id: String,
+        claim_generation: u64,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.store
+            .with_state(move |state| {
+                bus::ack_gui_delivery(
+                    state.connection()?,
+                    &human_id,
+                    &delivery_id,
+                    claim_generation,
+                    now_ms,
+                )
+            })
+            .await
+    }
+
+    pub async fn read_bus_delivery(
+        &self,
+        recipient_id: String,
+        delivery_id: String,
+    ) -> Result<(StoredBusDelivery, Option<String>)> {
+        self.store
+            .with_state(move |state| {
+                bus::read_bus_delivery(state.connection()?, &recipient_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn sent_bus_message(
+        &self,
+        sender_id: String,
+        message_id: String,
+    ) -> Result<shared_types::agent_bus::BusMessage> {
+        self.store
+            .with_state(move |state| {
+                bus::sent_bus_message(state.connection()?, &sender_id, &message_id)
+            })
+            .await
+    }
+
+    pub async fn bus_delivery_body_bytes(
+        &self,
+        recipient_id: String,
+        delivery_id: String,
+    ) -> Result<usize> {
+        self.store
+            .with_state(move |state| {
+                bus::bus_delivery_body_bytes(state.connection()?, &recipient_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn bind_run_principal(
+        &self,
+        run_id: String,
+        fence: u64,
+    ) -> Result<StoredBusRunPrincipal> {
+        self.store
+            .with_state(move |state| bus::bind_run_principal(state.connection()?, &run_id, fence))
+            .await
+    }
+
+    pub async fn close(&self) -> Result<()> {
+        self.store.close().await
+    }
+
+    pub async fn insert_bus_outbox(&self, send: StoredBusSend) -> Result<StoredBusSendOutcome> {
+        self.store.with_state(move |state| bus::insert_bus_outbox(state.connection()?, send)).await
+    }
+
+    pub async fn claim_bus_delivery(
+        &self,
+        claim: StoredBusClaim,
+    ) -> Result<Option<StoredBusDelivery>> {
+        let clock = Arc::clone(&self.clock);
+        self.store
+            .with_state(move |state| {
+                bus::claim_bus_delivery(state.connection()?, claim, clock.as_ref())
+            })
+            .await
+    }
+
+    pub async fn ack_bus_delivery(&self, ack: StoredBusAck) -> Result<()> {
+        let clock = Arc::clone(&self.clock);
+        self.store
+            .with_state(move |state| {
+                bus::ack_bus_delivery(state.connection()?, ack, clock.as_ref())
+            })
+            .await
+    }
+
+    pub async fn release_bus_delivery(&self, release: StoredBusAck) -> Result<()> {
+        let clock = Arc::clone(&self.clock);
+        self.store
+            .with_state(move |state| {
+                bus::release_bus_delivery(state.connection()?, release, clock.as_ref())
+            })
+            .await
+    }
+
+    pub async fn expire_bus_leases(&self, batch_limit: u32) -> Result<u32> {
+        let clock = Arc::clone(&self.clock);
+        let batch_limit = batch_limit.min(bus::BUS_CLAIM_EXPIRY_BATCH_SIZE);
+        self.store
+            .with_state(move |state| {
+                bus::expire_bus_leases(state.connection()?, batch_limit, clock.as_ref())
+            })
+            .await
+    }
+
+    pub async fn send_validated<F>(
+        &self,
+        request: StoredBusSendRequest,
+        decide: F,
+    ) -> Result<StoredBusSendOutcome>
+    where
+        F: FnOnce(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
+    {
+        self.store
+            .with_state(move |state| bus::send_validated(state.connection()?, &request, decide))
+            .await
+    }
+
+    pub async fn bus_page(
+        &self,
+        recipient_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn has_pending_bus_delivery(&self, recipient_id: String) -> Result<bool> {
+        self.store
+            .with_state(move |state| {
+                bus::has_pending_bus_delivery(state.connection()?, &recipient_id)
+            })
+            .await
+    }
+
+    pub async fn held_bus_page(
+        &self,
+        human_id: String,
+        recipient_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::held_bus_page(state.connection()?, &human_id, &recipient_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn release_held_bus_delivery(
+        &self,
+        human_id: String,
+        delivery_id: String,
+    ) -> Result<Option<String>> {
+        self.store
+            .with_state(move |state| {
+                bus::release_held_bus_delivery(state.connection()?, &human_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn sweep_bus_retention(&self, cutoff_ms: i64) -> Result<StoredBusRetentionOutcome> {
+        self.store
+            .with_state(move |state| bus::sweep_bus_retention(state.connection()?, cutoff_ms))
+            .await
+    }
+
+    pub async fn set_bus_mailbox_mode(
+        &self,
+        human_id: String,
+        principal_id: String,
+        mode: String,
+        pending_cap: u32,
+        changed_at_ms: i64,
+    ) -> Result<()> {
+        self.store
+            .with_state(move |state| {
+                bus::set_bus_mailbox_mode(
+                    state.connection()?,
+                    &human_id,
+                    &principal_id,
+                    &mode,
+                    pending_cap,
+                    changed_at_ms,
+                )
+            })
+            .await
+    }
+
+    pub async fn grant_bus_thread(
+        &self,
+        human_id: String,
+        sender_id: String,
+        recipient_id: String,
+        thread_id: String,
+        expires_at_ms: Option<i64>,
+    ) -> Result<()> {
+        self.store
+            .with_state(move |state| {
+                bus::grant_bus_thread(
+                    state.connection()?,
+                    &human_id,
+                    &sender_id,
+                    &recipient_id,
+                    &thread_id,
+                    expires_at_ms,
+                )
+            })
+            .await
+    }
+}
+
 impl SqlStore {
+    pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
+        self.bus_with_clock(Arc::new(SystemBusClock))
+    }
+
+    fn bus_with_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
+        if !self.bus_enabled {
+            return Err(Error::AgentBus {
+                reason: shared_errors::AgentBusRejection::StorageUnavailable,
+            });
+        }
+        Ok(GuiBusStore { store: Arc::clone(self), clock })
+    }
+
+    #[cfg(any(feature = "test-fixtures", feature = "test-support"))]
+    pub fn bus_with_test_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
+        self.bus_with_clock(clock)
+    }
+
     pub async fn insert_dropped_entity_changes(
         &self,
         records: Vec<NewDroppedEntityChange>,
@@ -1591,6 +1901,27 @@ impl SqlStore {
         .await
     }
 
+    pub async fn list_repository_configurations(
+        &self,
+        repository_identity: &str,
+    ) -> Result<Vec<RepositoryConfiguration>> {
+        let identity = repository_identity.to_owned();
+        self.call(move |connection| {
+            let prefix = format!("{identity}{SCOPE_KEY_SEPARATOR}");
+            durable_records::list_prefix(
+                connection,
+                DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+                &prefix,
+            )?
+            .into_iter()
+            .map(|row| {
+                crate::repository_configuration::decode(&identity, &row.record_key, &row.payload)
+            })
+            .collect()
+        })
+        .await
+    }
+
     pub async fn close(&self) -> Result<()> {
         self.with_state(WorkerState::close).await
     }
@@ -2107,7 +2438,7 @@ impl SqlStore {
         })?
     }
 
-    pub(super) async fn call<T, F>(&self, work: F) -> Result<T>
+    pub(crate) async fn call<T, F>(&self, work: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
@@ -2145,7 +2476,10 @@ impl SqlStore {
     fn dispatch(&self, job: Job) -> Result<()> {
         #[cfg(feature = "test-support")]
         self.dispatched_round_trips.fetch_add(1, Ordering::SeqCst);
-        match self.sender.try_send(job) {
+        let sender = self.sender.as_ref().ok_or_else(|| {
+            sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, WORKER_STOPPED.to_string())
+        })?;
+        match sender.try_send(job) {
             Ok(()) => Ok(()),
             Err(dispatch_error) => {
                 #[cfg(feature = "test-support")]

@@ -1,18 +1,35 @@
 import { defineStore } from 'pinia'
+import { isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 import * as api from '@/api/dependencyInsights'
 import {
+  ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
   dependencyEvidenceStatus, DEPENDENCY_INTEGRATION_COPY, DEPENDENCY_DETAIL_COPY,
   DEPENDENCY_GENERATION_INITIAL, DEPENDENCY_GENERATION_STEP, DEPENDENCY_EXACT_MATCH_COUNT,
 } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
 import type {
-  AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
-  DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, SyncAdvisoryCorpusRequest,
+  AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, CorpusSyncFailure, EcosystemCorpusStatus, ScheduledCorpusSnapshot, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+  DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, IpcError, SyncAdvisoryCorpusRequest,
 } from '@/types/generated/bindings'
 
 import { errorMessage } from '@/utils/ipcError'
 
 export type DependencyViewStatus = keyof typeof DEPENDENCY_STATUS_COPY
+type CorpusSyncRefusalStatus = Exclude<DependencyViewStatus, 'clear' | 'vulnerable' | 'unknown' | 'loading'>
+type CorpusSyncOutcome = { kind: 'succeeded' } | { kind: 'refused'; status: CorpusSyncRefusalStatus }
+export function corpusSyncRefusalStatus(outcome: CorpusSyncOutcome | null): CorpusSyncRefusalStatus | null {
+  if (outcome === null) return null
+  switch (outcome.kind) {
+    case 'succeeded': return null
+    case 'refused': return outcome.status
+    default: {
+      const exhaustive: never = outcome
+      return exhaustive
+    }
+  }
+}
 export interface DependencySelection {
   target: api.DependencyRepositoryTarget
   scope: DependencyAnalysisScope
@@ -32,6 +49,13 @@ interface DependencyState {
   comparisonGeneration: number
   reportGeneration: number
   corpusGeneration: number
+  schedulerGeneration: number
+  schedulerFailed: boolean
+  corpusSyncInFlight: boolean
+  corpusSyncGeneration: number
+  corpusSyncOutcome: CorpusSyncOutcome | null
+  corpusSyncFailures: CorpusSyncFailure[]
+  corpusEcosystems: EcosystemCorpusStatus[]
   detail: DependencyLoad<DependencyInsight>
   comparison: DependencyLoad<DependencyComparison>
   report: DependencyLoad<DependencyInsightReport>
@@ -40,16 +64,18 @@ interface DependencyState {
 function empty<T>(status: DependencyViewStatus = 'absent'): DependencyLoad<T> {
   return { status, data: null, message: null, refusal: null }
 }
-function failed<T>(reason: unknown): DependencyLoad<T> {
-  const refusal = reason instanceof api.DependencyInsightsApiError && reason.ipcError.refusal?.kind === 'dependencyInsights'
-    ? reason.ipcError.refusal.reason : null
-  let status: DependencyViewStatus = 'failed'
+function failed<T>(reason: unknown): DependencyLoad<T> & { status: CorpusSyncRefusalStatus } {
+  const ipcError: IpcError | null = reason instanceof api.DependencyInsightsApiError ? reason.ipcError
+    : reason !== null && typeof reason === 'object' && 'code' in reason && 'refusal' in reason
+      ? reason as IpcError : null
+  const refusal = ipcError?.refusal?.kind === 'dependencyInsights' ? ipcError.refusal.reason : null
+  let status: CorpusSyncRefusalStatus = 'failed'
   if (refusal === 'corpusAbsent' || refusal === 'advisorySourceUnconfigured') status = 'absent'
   if (refusal === 'corpusStaleBeyondHorizon') status = 'stale'
   if (refusal === 'onlineScanDisabled') status = 'offline'
   if (refusal === 'privateSourceNotTransmittable' || refusal === 'ecosystemDisabled') status = 'unsupported'
   if (refusal === 'advisoryRecordInvalid' || refusal === 'releasePayloadInvalid'
-    || reason instanceof api.DependencyInsightsApiError && reason.ipcError.code === 'validation') status = 'invalid'
+    || ipcError?.code === 'validation') status = 'invalid'
   return { status, data: null, refusal, message: errorMessage(reason, DEPENDENCY_DETAIL_COPY.failed) }
 }
 export function sameDependencyIdentity(left: DependencyIdentity, right: DependencyIdentity): boolean {
@@ -73,14 +99,113 @@ function snapshot(selection: DependencySelection): DependencySelection {
     identity: { ...selection.identity },
   }
 }
+const corpusEventsKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusEvents') as never
+const corpusStatusRequestKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusStatusRequest') as never
+const corpusSyncRequestKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusSyncRequest') as never
+const corpusDisposeWrappedKey: unique symbol = Symbol.for('gitvane.dependencyInsights.corpusDisposeWrapped') as never
+type CorpusRuntime = {
+  [corpusEventsKey]?: () => void
+  [corpusStatusRequestKey]?: Promise<void>
+  [corpusSyncRequestKey]?: Promise<void>
+  [corpusDisposeWrappedKey]?: boolean
+}
+type CorpusEventStore = { startCorpusEvents(): void; stopCorpusEvents(): void }
+const liveCorpusStores: Set<CorpusEventStore> = import.meta.hot?.data?.corpusStores ?? new Set<CorpusEventStore>()
+type CorpusHotModule = {
+  dispose(callback: () => void): void
+  accept(callback: () => void): void
+}
+export function bindCorpusHotLifecycle(
+  hot: CorpusHotModule | undefined,
+  stores: Set<CorpusEventStore>,
+): void {
+  hot?.dispose(() => {
+    for (const store of stores) store.stopCorpusEvents()
+  })
+  hot?.accept(() => {
+    for (const store of stores) store.startCorpusEvents()
+  })
+}
 export const useDependencyInsightsStore = defineStore('dependencyInsights', {
   state: (): DependencyState => ({
     selectionId: crypto.randomUUID(), selection: null, requestGeneration: DEPENDENCY_GENERATION_INITIAL,
     comparisonGeneration: DEPENDENCY_GENERATION_INITIAL, reportGeneration: DEPENDENCY_GENERATION_INITIAL,
     corpusGeneration: DEPENDENCY_GENERATION_INITIAL,
+    schedulerGeneration: DEPENDENCY_GENERATION_INITIAL,
+    schedulerFailed: false,
+    corpusSyncInFlight: false,
+    corpusSyncGeneration: DEPENDENCY_GENERATION_INITIAL,
+    corpusSyncOutcome: null,
+    corpusSyncFailures: [], corpusEcosystems: [],
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
   }),
   actions: {
+    startCorpusEvents(): void {
+      const runtime = this as typeof this & CorpusRuntime
+      if (!isTauri() || runtime[corpusEventsKey] !== undefined) return
+      let active = true
+      const unlisteners: UnlistenFn[] = []
+      const stop = () => {
+        if (!active) return
+        active = false
+        for (const unlisten of unlisteners) unlisten()
+        delete runtime[corpusEventsKey]
+      }
+      runtime[corpusEventsKey] = stop
+      liveCorpusStores.add(this)
+      if (runtime[corpusDisposeWrappedKey] !== true) {
+        const dispose = this.$dispose.bind(this)
+        this.$dispose = () => {
+          this.stopCorpusEvents()
+          this.corpusGeneration += DEPENDENCY_GENERATION_STEP
+          runtime[corpusStatusRequestKey] = undefined
+          runtime[corpusSyncRequestKey] = undefined
+          liveCorpusStores.delete(this)
+          dispose()
+        }
+        runtime[corpusDisposeWrappedKey] = true
+      }
+      void (async () => {
+        const stopStatus = await listen<unknown>(ADVISORY_CORPUS_STATUS_EVENT, event => {
+          if (active) this.receiveScheduledCorpus(event.payload)
+        })
+        if (!active) { stopStatus(); return }
+        unlisteners.push(stopStatus)
+        const stopError = await listen<unknown>(ADVISORY_CORPUS_ERROR_EVENT, event => {
+          if (active) this.receiveScheduledCorpus(event.payload)
+        })
+        if (!active) { stopError(); return }
+        unlisteners.push(stopError)
+        const snapshot = await api.getScheduledAdvisoryCorpusStatus()
+        if (active && snapshot !== null) this.applyScheduledCorpus(snapshot)
+      })().catch(reason => {
+        if (active) { stop(); this.failCorpusSync(reason) }
+      })
+    },
+    stopCorpusEvents(): void {
+      (this as typeof this & CorpusRuntime)[corpusEventsKey]?.()
+    },
+    receiveScheduledCorpus(payload: unknown): void {
+      try {
+        this.applyScheduledCorpus(api.validateScheduledCorpusSnapshot(payload))
+      } catch (reason: unknown) {
+        this.failCorpusSync(reason)
+      }
+    },
+    applyScheduledCorpus(snapshot: ScheduledCorpusSnapshot): void {
+      if (snapshot.generation <= this.schedulerGeneration) return
+      this.schedulerGeneration = snapshot.generation
+      this.schedulerFailed = snapshot.error !== null
+      this.completeCorpusSync(snapshot.error === null
+        ? { kind: 'succeeded' } : { kind: 'refused', status: failed(snapshot.error).status })
+      if (snapshot.outcome !== null) {
+        this.acceptCorpusSync(snapshot.outcome)
+      } else {
+        this.corpusSyncFailures = []
+        this.corpusEcosystems = []
+        this.corpus = failed(snapshot.error)
+      }
+    },
     clearSelection(): void {
       this.requestGeneration += DEPENDENCY_GENERATION_STEP
       this.comparisonGeneration += DEPENDENCY_GENERATION_STEP
@@ -142,7 +267,9 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.report = empty('loading')
       this.detail = empty('loading')
       try {
-        const data = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(selected.target, selected.scope)
+        const data = online
+          ? await api.scanDependenciesOnline(selected.target, selected.scope, [{ identity: selected.identity, version: selected.version }])
+          : await api.analyzeDependencies(selected.target, selected.scope)
         if (selectionGeneration !== this.requestGeneration || generation !== this.reportGeneration) return
         this.report = { status: dependencyEvidenceStatus(data.provenance), data,
           message: data.truncated ? DEPENDENCY_INTEGRATION_COPY.truncated : null, refusal: null }
@@ -163,17 +290,91 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         }
       }
     },
-    async loadCorpus(request: SyncAdvisoryCorpusRequest | null = null): Promise<void> {
-      const generation = this.corpusGeneration + DEPENDENCY_GENERATION_STEP
-      this.corpusGeneration = generation
-      this.corpus = empty('loading')
-      try {
-        const data = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
-        if (generation !== this.corpusGeneration) return
-        this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
-      } catch (reason: unknown) {
-        if (generation === this.corpusGeneration) this.corpus = failed(reason)
+    loadCorpus(request: SyncAdvisoryCorpusRequest | null = null): Promise<void> {
+      if (request !== null) {
+        const runtime = this as typeof this & CorpusRuntime
+        const pending = runtime[corpusSyncRequestKey]
+        if (pending !== undefined) return pending
+        this.corpusSyncInFlight = true
+        const sync = this.fetchCorpus(request).finally(() => {
+          if (runtime[corpusSyncRequestKey] === sync) runtime[corpusSyncRequestKey] = undefined
+          this.corpusSyncInFlight = false
+        })
+        runtime[corpusSyncRequestKey] = sync
+        return sync
       }
+      return this.refreshCorpus(false)
+    },
+    refreshCorpus(completedSync: boolean): Promise<void> {
+      const runtime = this as typeof this & CorpusRuntime
+      const pending = runtime[corpusStatusRequestKey]
+      if (pending !== undefined && !completedSync) return pending
+      const refresh = this.fetchCorpus(null, completedSync).finally(() => {
+        if (runtime[corpusStatusRequestKey] === refresh) {
+          runtime[corpusStatusRequestKey] = undefined
+        }
+      })
+      runtime[corpusStatusRequestKey] = refresh
+      return refresh
+    },
+    async fetchCorpus(request: SyncAdvisoryCorpusRequest | null, supersedeSync = false): Promise<void> {
+      const statusDuringSync = request === null && this.corpusSyncInFlight && !supersedeSync
+      const generation = this.corpusGeneration + (statusDuringSync ? 0 : DEPENDENCY_GENERATION_STEP)
+      if (!statusDuringSync) {
+        this.corpusGeneration = generation
+        this.corpus = empty('loading')
+      }
+      try {
+        const result = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
+        if (generation !== this.corpusGeneration) return
+        this.schedulerFailed = false
+        if (request !== null) {
+          this.completeCorpusSync()
+          this.acceptCorpusSync(result as AdvisoryCorpusSyncOutcome)
+        } else {
+          const data = result as AdvisoryCorpusStatus
+          this.corpusSyncFailures = []
+          this.corpusEcosystems = []
+          this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
+        }
+      } catch (reason: unknown) {
+        if (request === null && generation === this.corpusGeneration) {
+          this.corpus = failed(reason)
+        } else if (request !== null) {
+          if (generation === this.corpusGeneration) {
+            const failure = failed<AdvisoryCorpusStatus>(reason)
+            this.completeCorpusSync({ kind: 'refused', status: failure.status })
+            this.corpusSyncFailures = []
+            this.corpusEcosystems = []
+            this.corpus = failure
+          }
+        }
+      }
+    },
+    failCorpusSync(reason: unknown): void {
+      const runtime = this as typeof this & CorpusRuntime
+      const failure = failed<AdvisoryCorpusStatus>(reason)
+      this.completeCorpusSync({ kind: 'refused', status: failure.status })
+      this.corpusSyncFailures = []
+      this.corpusEcosystems = []
+      runtime[corpusStatusRequestKey] = undefined
+      this.corpus = failure
+    },
+    completeCorpusSync(outcome: CorpusSyncOutcome = { kind: 'succeeded' }): void {
+      this.corpusGeneration += DEPENDENCY_GENERATION_STEP
+      this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
+      this.corpusSyncOutcome = outcome
+    },
+    acceptCorpusSync(outcome: AdvisoryCorpusSyncOutcome): void {
+      this.corpusSyncFailures = outcome.failures
+      this.corpusEcosystems = outcome.ecosystems
+      const data = outcome.status
+      this.corpus = { status: outcome.failures.length > 0 || data.provenance.freshness === 'fresh'
+        ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
     },
   },
 })
+if (import.meta.hot?.data !== undefined) {
+  import.meta.hot.data.corpusStores = liveCorpusStores
+  bindCorpusHotLifecycle(import.meta.hot, liveCorpusStores)
+}

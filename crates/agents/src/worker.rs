@@ -216,7 +216,11 @@ where
                 } else {
                     lease.checkpoint().map_err(WorkerError::Lease)
                 };
-                if let Err(error) = state {
+                if let Err(error) = state
+                    && !(matches!(shutdown, ShutdownPolicy::ProcessDrain)
+                        && matches!(&error, WorkerError::Lease(crate::LeaseError::Fenced))
+                        && lease.quarantined())
+                {
                     cancel.store(true, Ordering::Release);
                     stopping = Some(error);
                     stopping_since = Some(Instant::now());

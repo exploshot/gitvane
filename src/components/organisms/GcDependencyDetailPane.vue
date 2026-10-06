@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import {
   ADVISORY_CONFIGURATION_ACTIONS_LABEL, ADVISORY_CONFIGURATION_CLASSES, ADVISORY_CONFIGURATION_COPY,
   ADVISORY_CONFIGURATION_ICONS, advisoryConfigurationState, DEPENDENCY_ACTION_CLASSES,
+  DEPENDENCY_CORPUS_FAILURE_COPY,
   DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY, DEPENDENCY_INTEGRATION_COPY,
   DEPENDENCY_SECTION_HEADING_CLASSES, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
-  dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFetchedAt,
+  dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFailureReason, dependencyFetchedAt,
 } from '@/constants/dependencyInsights'
 import type { DefinitionEntry } from '@/constants/definitionList'
 import type { AdvisoryBundleProvenance } from '@/types/generated/bindings'
 import { useSettingsStore } from '@/stores/settings'
-import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { corpusSyncRefusalStatus, useDependencyInsightsStore } from '@/stores/dependencyInsights'
 
 const props = withDefaults(defineProps<{ returnFocusTo?: HTMLElement | null }>(), { returnFocusTo: null })
 const emit = defineEmits<{ close: [] }>()
@@ -24,10 +25,13 @@ const identity = computed(() => insight.value?.identity ?? store.selection?.iden
 const onlineEnabled = computed(() => settings.loaded && !settings.busy
   && !settings.settings.dependencyInsights.offlineOnly && settings.settings.dependencyInsights.onlineScanEnabled)
 const refreshDisabled = computed(() => store.selection === null || store.detail.status === 'loading')
+const syncRefusal = computed(() => corpusSyncRefusalStatus(store.corpusSyncOutcome))
 const security = computed(() => {
+  if (syncRefusal.value !== null) return syncRefusal.value
   const data = insight.value
   if (store.detail.status !== 'clear') return store.detail.status
   if (data === null) return 'absent'
+  if (data.status !== 'clear') return data.status
   if (data.provenance.freshness !== 'fresh') return data.provenance.freshness
   if (data.resolutionState !== 'resolved' || data.resolved === null || data.identity.source !== 'registry') return 'unknown'
   if (data.findings.length > 0) return 'invalid'
@@ -38,14 +42,16 @@ const sections = computed(() => {
   return selected === null ? null : dependencyDefinitionSections(selected, insight.value)
 })
 const advisoryState = computed(() => advisoryConfigurationState({
-  detailStatus: store.detail.status,
-  corpusFreshness: store.corpus.data?.provenance.freshness ?? null,
+  detailStatus: syncRefusal.value ?? store.detail.status,
+  corpusFreshness: store.corpusEcosystems.length > 0
+    ? store.corpusEcosystems.find(row => row.ecosystem === identity.value?.ecosystem)?.status.provenance.freshness ?? null
+    : store.corpus.data?.provenance.freshness ?? null,
   onlineScanEnabled: onlineEnabled.value,
 }))
 const advisoryCopy = computed(() => ADVISORY_CONFIGURATION_COPY[advisoryState.value])
 const syncDisabled = computed(() => !settings.loaded
   || settings.settings.dependencyInsights.enabledEcosystems.length === 0
-  || store.corpus.status === 'loading')
+  || store.corpusSyncInFlight)
 const comparisonRows = computed<DefinitionEntry[]>(() => {
   const data = store.comparison.data
   if (data === null) return []
@@ -70,12 +76,21 @@ const corpusEntries = computed<DefinitionEntry[]>(() => {
   const data = store.corpus.data
   if (data === null) return []
   return [
-    { id: 'corpusFreshness', label: COPY.freshness, value: COPY[data.provenance.freshness] },
+    { id: 'corpusFreshness', label: COPY.freshness,
+      value: store.corpusSyncFailures.length > 0 ? COPY.partial : COPY[data.provenance.freshness] },
     { id: 'corpusRecords', label: COPY.records, value: `${data.recordCount}` },
     { id: 'corpusBytes', label: COPY.corpusBytes, value: `${data.occupiedBytes} / ${data.budgetBytes}` },
     { id: 'corpusRevision', label: COPY.revision, value: data.provenance.bundleRevisionSha256 ?? COPY.unknown, monospace: true },
     { id: 'corpusFetched', label: COPY.fetched, value: dependencyFetchedAt(data.provenance.fetchedAtMillis) },
-    ...data.countsByEcosystem.map((row) => ({ id: `corpus-${row.ecosystem}`, label: row.ecosystem, value: `${row.count}` })),
+    ...(store.corpusEcosystems.length > 0
+      ? store.corpusEcosystems.map((row) => {
+        const failure = store.corpusSyncFailures.find(item => item.ecosystem === row.ecosystem)
+        return { id: `corpus-${row.ecosystem}`, label: row.ecosystem,
+          value: failure === undefined
+            ? `${COPY[row.status.provenance.freshness]} · ${row.status.recordCount} ${COPY.records}`
+            : `${DEPENDENCY_CORPUS_FAILURE_COPY[failure.reason]}: ${failure.message}` }
+      })
+      : data.countsByEcosystem.map((row) => ({ id: `corpus-${row.ecosystem}`, label: row.ecosystem, value: `${row.count}` }))),
   ]
 })
 function evidenceEntries(bundle: AdvisoryBundleProvenance): DefinitionEntry[] {
@@ -87,7 +102,7 @@ function evidenceEntries(bundle: AdvisoryBundleProvenance): DefinitionEntry[] {
   ]
 }
 function syncCorpus(): void {
-  if (!settings.loaded || store.corpus.status === 'loading') return
+  if (syncDisabled.value) return
   const configured = settings.settings.dependencyInsights
   void store.loadCorpus({ ecosystems: [...configured.enabledEcosystems], budgetBytes: configured.corpusBudgetBytes, force: false })
 }
@@ -102,7 +117,13 @@ function onKeydown(event: KeyboardEvent): void {
   event.stopPropagation()
   close()
 }
-onMounted(() => header.value?.focus({ preventScroll: true }))
+onMounted(() => {
+  header.value?.focus({ preventScroll: true })
+  if (store.corpus.status === 'absent' && store.corpus.data === null) void store.loadCorpus()
+})
+watch(onlineEnabled, (enabled, wasEnabled) => {
+  if (enabled && !wasEnabled && store.selection !== null) void store.analyze(true)
+})
 </script>
 
 <template>
@@ -154,6 +175,13 @@ onMounted(() => header.value?.focus({ preventScroll: true }))
         {{ insight.unsupportedReason }}
       </p>
       <p
+        v-if="dependencyFailureReason(insight) !== null"
+        data-failure-reason
+        class="leading-gc-description text-tx3"
+      >
+        {{ dependencyFailureReason(insight) }}
+      </p>
+      <p
         v-if="store.detail.message !== null"
         role="alert"
         class="leading-gc-description text-tx3"
@@ -175,7 +203,7 @@ onMounted(() => header.value?.focus({ preventScroll: true }))
         {{ advisoryCopy.body }}
       </p>
       <div
-        v-if="advisoryState !== 'failed'"
+        v-if="advisoryState !== 'failed' || syncRefusal !== null"
         data-advisory-actions
         :aria-label="ADVISORY_CONFIGURATION_ACTIONS_LABEL"
         role="group"

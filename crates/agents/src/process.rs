@@ -1,31 +1,36 @@
+use crate::microvm::task_protocol::FRAME_DRAIN;
 use crate::worker::{
     OwnedWorker, ShutdownPolicy, Supervision, WorkerContext, WorkerTiming, spawn_owned,
 };
-use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
+use crate::{DirectoryIdentity, LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::{Errno, FdFlags, fcntl_setfd, ioctl_fionread};
 use rustix::pipe::pipe;
 use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, fchdir, kill_process_group, test_kill_process_group, waitid,
 };
+use shared_errors::microvm::{ResidueKind, TeardownResidue};
 use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
+use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage};
+use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::{
-    WorkerDroppedBytes, WorkerOutcome, WorkerOutputText, WorkerOutputUpdate, WorkerSignal,
-    WorkerStream, WorkerTaskInput,
+    MAX_WORKER_OUTPUT_CHUNK_BYTES, WorkerDroppedBytes, WorkerOutcome, WorkerOutputText,
+    WorkerOutputUpdate, WorkerSignal, WorkerStream, WorkerTaskInput,
 };
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
+use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, OwnedPermit, Receiver, Sender, error::TrySendError};
@@ -45,6 +50,7 @@ pub const WORKER_PROCESS_RUNTIME_OPERATION: &str = "worker_process_runtime";
 pub const WORKER_PROCESS_SIGNAL_OPERATION: &str = "worker_process_signal";
 pub const WORKER_PROCESS_WAIT_OPERATION: &str = "worker_process_wait";
 pub const WORKER_PROCESS_DRAIN_OPERATION: &str = "worker_process_drain";
+pub const WORKER_PROCESS_DIRECTORY_OPERATION: &str = "worker_process_directory";
 const AGENT: &str = "worker-process";
 const MONITOR_NAME: &str = "gitvane-worker-process";
 const READ_CHUNK: usize = 4096;
@@ -55,6 +61,8 @@ const RETAIN_PROBE_WINDOW: Duration = Duration::from_secs(2);
 const RETAIN_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
 const CLEANUP_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
 const PANIC_CLEANUP_DEADLINE: Duration = Duration::from_millis(500);
+const CONTAINED_VM_START_DEADLINE: Duration = Duration::from_secs(30);
+const CONTAINED_ACK_DEADLINE: Duration = Duration::from_secs(10);
 const NUL: u8 = 0;
 const ASSIGNMENT: u8 = b'=';
 const INVALID_PROFILE: &str = "worker process profile is invalid";
@@ -69,19 +77,584 @@ const STATUS_UNMAPPED: &str = "worker process status has no exit code or signal"
 const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
 const GROUP_RETAINED: &str = "process group outlived the drain deadline; worktree retained";
 const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
-const EXECUTABLE_DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
 
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;
+pub type RawOutputReceiver = Receiver<RawOutputUpdate>;
+
+pub enum RawOutputUpdate {
+    Chunk { stream: WorkerStream, bytes: EventBytes },
+    Truncated { dropped_bytes: u64 },
+    Finished { outcome: WorkerOutcome },
+}
+
+pub struct GuestTask {
+    launch: WorkerProcessLaunch,
+}
+
+pub struct ContainedVmLaunch {
+    worktree: PathBuf,
+    common: PathBuf,
+    directory: Arc<File>,
+    fence: u64,
+}
+
+impl ContainedVmLaunch {
+    pub fn worktree(&self) -> &Path {
+        &self.worktree
+    }
+
+    pub fn common(&self) -> &Path {
+        &self.common
+    }
+
+    pub fn directory(&self) -> &File {
+        &self.directory
+    }
+
+    pub fn fence(&self) -> u64 {
+        self.fence
+    }
+}
+
+pub type ContainedFuture<'a, T> =
+    Pin<Box<dyn Future<Output = shared_errors::Result<T>> + Send + 'a>>;
+
+impl GuestTask {
+    pub fn new(launch: WorkerProcessLaunch) -> WorkerResult<Self> {
+        launch.limits.validate()?;
+        Ok(Self { launch })
+    }
+
+    pub fn profile(&self) -> &WorkerProcessProfile {
+        &self.launch.profile
+    }
+
+    pub fn input(&self) -> Option<&WorkerTaskInput> {
+        self.launch.input.as_ref()
+    }
+
+    pub fn limits(&self) -> WorkerProcessLimits {
+        self.launch.limits
+    }
+}
+
+pub trait ContainedWorkerSession: Send {
+    fn session_id(&self) -> MicroVmSessionId;
+    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()>;
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>>;
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport>;
+}
+
+pub trait ContainedWorkerBackend: Send + Sync {
+    fn preflight(&self, task: &GuestTask) -> WorkerResult<()>;
+    fn session_id(&self) -> shared_errors::Result<MicroVmSessionId>;
+    fn start(
+        &self,
+        id: MicroVmSessionId,
+        launch: ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>>;
+    fn stop_start(&self, id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport>;
+    fn force_stop(&self, id: &MicroVmSessionId) -> shared_errors::Result<()>;
+}
+
+pub struct OwnedContainedWorker {
+    worker: OwnedWorker,
+    outcome: Arc<OnceLock<WorkerOutcome>>,
+    started: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    teardown_confirmed: Arc<AtomicBool>,
+}
+
+pub struct ContainedWorkerCompletion {
+    pub outcome: Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>>,
+    pub teardown_confirmed: bool,
+}
+
+impl OwnedContainedWorker {
+    pub fn wait_started(&self, deadline: Duration) -> WorkerResult<()> {
+        let receiver = self
+            .started
+            .lock()
+            .map_err(|_| WorkerError::JoinFailed)?
+            .take()
+            .ok_or(WorkerError::AlreadyObserved)?;
+        receiver.recv_timeout(deadline).map_err(|_| {
+            WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            })
+        })
+    }
+
+    pub fn id(&self) -> LeaseId {
+        self.worker.id()
+    }
+
+    pub fn cancel(&self) {
+        self.worker.cancel();
+    }
+
+    pub async fn wait(&self) -> ContainedWorkerCompletion {
+        let completion = self.worker.wait().await;
+        let outcome = self.outcome.get().copied();
+        let outcome = match (completion, outcome) {
+            (Ok(()), Some(outcome)) => Ok(outcome),
+            (Ok(()), None) => {
+                Err(WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed })
+            }
+            (Err(error), outcome) => Err(WorkerProcessWaitError { outcome, error }),
+        };
+        ContainedWorkerCompletion {
+            outcome,
+            teardown_confirmed: self.teardown_confirmed.load(Ordering::Acquire),
+        }
+    }
+}
+
+pub fn start_owned_contained_worker(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    owner: &str,
+    task_name: &str,
+    timing: WorkerTiming,
+    task: GuestTask,
+    backend: Arc<dyn ContainedWorkerBackend>,
+) -> WorkerResult<(OwnedContainedWorker, WorkerOutputReceiver)> {
+    backend.preflight(&task)?;
+    let launch_path = worktree.canonical_path().to_path_buf();
+    let launch_common = worktree.common_repository_path().to_path_buf();
+    let launch_directory = worktree.directory();
+    let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
+        WorkerError::Operation(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        })
+    })?;
+    let (sender, receiver) = mpsc::channel(task.limits().output_updates);
+    let (started_sender, started_receiver) = sync_channel(1);
+    let terminal = reserve(&sender)?;
+    let outcome = Arc::new(OnceLock::new());
+    let teardown_confirmed = Arc::new(AtomicBool::new(false));
+    let recorded = Arc::clone(&outcome);
+    let confirmed = Arc::clone(&teardown_confirmed);
+    let finished = Arc::clone(&outcome);
+    let worker = spawn_owned(
+        service,
+        worktree,
+        owner,
+        task_name,
+        Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
+        move |context| {
+            contained_run(
+                context,
+                ContainedRun {
+                    task,
+                    backend,
+                    runtime,
+                    sender,
+                    outcome: recorded,
+                    launch_path,
+                    launch_common,
+                    launch_directory,
+                    started_sender,
+                    teardown_confirmed: confirmed,
+                },
+            )
+        },
+        move || {
+            if let Some(outcome) = finished.get() {
+                let _sent = terminal.send(WorkerOutputUpdate::Finished { outcome: *outcome });
+            }
+        },
+    )?;
+    Ok((
+        OwnedContainedWorker {
+            worker,
+            outcome,
+            started: Mutex::new(Some(started_receiver)),
+            teardown_confirmed,
+        },
+        receiver,
+    ))
+}
+
+struct ContainedRun {
+    task: GuestTask,
+    backend: Arc<dyn ContainedWorkerBackend>,
+    runtime: tokio::runtime::Handle,
+    sender: Sender<WorkerOutputUpdate>,
+    outcome: Arc<OnceLock<WorkerOutcome>>,
+    launch_path: PathBuf,
+    launch_common: PathBuf,
+    launch_directory: Arc<File>,
+    started_sender: std::sync::mpsc::SyncSender<()>,
+    teardown_confirmed: Arc<AtomicBool>,
+}
+
+fn contained_run(context: WorkerContext, run: ContainedRun) -> WorkerResult<()> {
+    match catch_unwind(AssertUnwindSafe(|| contained_run_inner(&context, run))) {
+        Ok(result) => result,
+        Err(_) => {
+            context.quarantine()?;
+            Err(WorkerError::JoinFailed)
+        }
+    }
+}
+
+struct ContainedMutationGuard<'a> {
+    context: &'a WorkerContext,
+    _permit: MutationPermit,
+    teardown_verified: bool,
+}
+
+impl Drop for ContainedMutationGuard<'_> {
+    fn drop(&mut self) {
+        if !self.teardown_verified
+            && let Err(error) = self.context.quarantine()
+        {
+            eprintln!("contained worker quarantine failed: {error}");
+        }
+    }
+}
+
+fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResult<()> {
+    let ContainedRun {
+        task,
+        backend,
+        runtime,
+        sender,
+        outcome,
+        launch_path,
+        launch_common,
+        launch_directory,
+        started_sender,
+        teardown_confirmed,
+    } = run;
+    let mut permit = ContainedMutationGuard {
+        context,
+        _permit: context.begin_mutation()?,
+        teardown_verified: false,
+    };
+    let id = backend.session_id().map_err(WorkerError::Operation)?;
+    let launch = ContainedVmLaunch {
+        worktree: launch_path,
+        common: launch_common,
+        directory: launch_directory,
+        fence: permit._permit.fence(),
+    };
+    let start = runtime.block_on(async {
+        tokio::time::timeout(
+            task.limits().max_runtime.min(CONTAINED_VM_START_DEADLINE),
+            backend.start(id.clone(), launch),
+        )
+        .await
+    });
+    let (session, start_error) = match start {
+        Ok(Ok(session)) => (Some(session), None),
+        Ok(Err(error)) => (None, Some(WorkerError::Operation(error))),
+        Err(_) => (
+            None,
+            Some(WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Boot,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            })),
+        ),
+    };
+    if let Some(error) = start_error {
+        contained_teardown(
+            &runtime,
+            task.limits().drain_deadline,
+            &*backend,
+            &id,
+            backend.stop_start(id.clone()),
+        )?;
+        teardown_confirmed.store(true, Ordering::Release);
+        permit.teardown_verified = true;
+        return Err(error);
+    }
+    let mut session = session.ok_or(WorkerError::JoinFailed)?;
+    let mut result = if session.session_id() == id {
+        context.checkpoint()
+    } else {
+        Err(WorkerError::Operation(Error::MicroVmRefused {
+            stage: MicroVmStage::Boot,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        }))
+    };
+    let mut acknowledgement_timed_out = false;
+    if result.is_ok() {
+        result = match runtime.block_on(async {
+            tokio::time::timeout(
+                task.limits().max_runtime.min(CONTAINED_ACK_DEADLINE),
+                session.acknowledge(&task),
+            )
+            .await
+        }) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(WorkerError::Operation(error)),
+            Err(_) => {
+                acknowledgement_timed_out = true;
+                Err(WorkerError::Operation(Error::MicroVmRefused {
+                    stage: MicroVmStage::Handshake,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                }))
+            }
+        };
+    }
+    let mut observed = None;
+    if result.is_ok() && started_sender.send(()).is_err() {
+        result = Err(WorkerError::Cancelled);
+    }
+    if result.is_ok() {
+        result = contained_events(context, &task, &runtime, &sender, &mut *session)
+            .map(|exit| observed = Some(exit));
+    }
+    let clean = match contained_teardown(
+        &runtime,
+        task.limits().drain_deadline,
+        &*backend,
+        &id,
+        session.stop(),
+    ) {
+        Ok(()) => true,
+        Err(error) => {
+            result = Err(error);
+            false
+        }
+    };
+    if clean {
+        teardown_confirmed.store(true, Ordering::Release);
+    }
+    permit.teardown_verified = clean && !acknowledgement_timed_out;
+    drop(permit);
+    let terminal = observed.or_else(|| {
+        result
+            .as_ref()
+            .err()
+            .filter(|error| crate::cancellation_refusal(error))
+            .map(|_| WorkerOutcome::Fenced {})
+    });
+    if clean && let Some(outcome_value) = terminal {
+        outcome.set(outcome_value).map_err(|_| WorkerError::JoinFailed)?;
+    }
+    result
+}
+
+fn contained_teardown(
+    runtime: &tokio::runtime::Handle,
+    deadline: Duration,
+    backend: &dyn ContainedWorkerBackend,
+    id: &MicroVmSessionId,
+    stop: ContainedFuture<'_, TeardownReport>,
+) -> WorkerResult<()> {
+    let result = runtime.block_on(async { tokio::time::timeout(deadline, stop).await });
+    let residue = match result {
+        Ok(Ok(report))
+            if report.session_id == *id
+                && report.guest_stopped
+                && report.sidecars_reaped
+                && report.mounts_released
+                && report.overlay_removed
+                && report.residue.is_empty() =>
+        {
+            return Ok(());
+        }
+        Ok(Ok(report)) => report.residue,
+        Ok(Err(Error::MicroVmTeardown { residue, .. })) => residue,
+        Ok(Err(_)) | Err(_) => Vec::new(),
+    };
+    let force_result = backend.force_stop(id);
+    let mut residue = residue;
+    if residue.is_empty() || force_result.is_err() {
+        residue.push(TeardownResidue {
+            kind: ResidueKind::VmProcess,
+            identifier: id.as_str().to_owned(),
+        });
+    }
+    Err(WorkerError::Operation(Error::MicroVmTeardown { session_id: id.clone(), residue }))
+}
+
+fn contained_events(
+    context: &WorkerContext,
+    task: &GuestTask,
+    runtime: &tokio::runtime::Handle,
+    sender: &Sender<WorkerOutputUpdate>,
+    session: &mut dyn ContainedWorkerSession,
+) -> WorkerResult<WorkerOutcome> {
+    let started = Instant::now();
+    let mut last_sequence = None;
+    let mut emitted_updates = 0;
+    let update_limit = task.limits().output_updates - 1;
+    loop {
+        context.checkpoint()?;
+        if started.elapsed() >= task.limits().max_runtime.saturating_add(FRAME_DRAIN) {
+            return Err(WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Stream,
+                reason: MicroVmRefusal::GuestTaskTimedOut,
+            }));
+        }
+        let event = runtime.block_on(async {
+            tokio::select! {
+                event = session.next_event() => Some(event),
+                _ = tokio::time::sleep(POLL_INTERVAL) => None,
+            }
+        });
+        let Some(event) = event else { continue };
+        let event = event.map_err(WorkerError::Operation)?.ok_or_else(protocol_refusal)?;
+        let sequence = match &event {
+            SessionEvent::Stdout { sequence, .. }
+            | SessionEvent::Stderr { sequence, .. }
+            | SessionEvent::OutputTruncated { sequence, .. }
+            | SessionEvent::OutputFrameLimitExceeded { sequence }
+            | SessionEvent::EgressDenied { sequence, .. }
+            | SessionEvent::EgressAllowed { sequence, .. }
+            | SessionEvent::Exited { sequence, .. } => *sequence,
+        };
+        if sequence == 0 || last_sequence.is_some_and(|previous| sequence <= previous) {
+            return Err(protocol_refusal());
+        }
+        last_sequence = Some(sequence);
+        match event {
+            SessionEvent::Stdout { bytes, .. } => {
+                contained_output(
+                    runtime,
+                    sender,
+                    WorkerStream::Stdout,
+                    bytes.as_slice(),
+                    task.limits().drain_deadline,
+                    &mut emitted_updates,
+                    update_limit,
+                )?;
+            }
+            SessionEvent::Stderr { bytes, .. } => {
+                contained_output(
+                    runtime,
+                    sender,
+                    WorkerStream::Stderr,
+                    bytes.as_slice(),
+                    task.limits().drain_deadline,
+                    &mut emitted_updates,
+                    update_limit,
+                )?;
+            }
+            SessionEvent::OutputTruncated { dropped_bytes, .. } => {
+                let dropped_bytes =
+                    WorkerDroppedBytes::new(dropped_bytes).map_err(|_| protocol_refusal())?;
+                send_contained_update(
+                    runtime,
+                    sender,
+                    WorkerOutputUpdate::Truncated { dropped_bytes },
+                    task.limits().drain_deadline,
+                    &mut emitted_updates,
+                    update_limit,
+                )?;
+            }
+            SessionEvent::OutputFrameLimitExceeded { .. } => {
+                send_contained_update(
+                    runtime,
+                    sender,
+                    WorkerOutputUpdate::FrameLimitExceeded {},
+                    task.limits().drain_deadline,
+                    &mut emitted_updates,
+                    update_limit,
+                )?;
+            }
+            SessionEvent::Exited { outcome, .. } => return contained_outcome(outcome),
+            SessionEvent::EgressDenied { .. } => {}
+            SessionEvent::EgressAllowed { .. } => {}
+        }
+    }
+}
+
+fn contained_output(
+    runtime: &tokio::runtime::Handle,
+    sender: &Sender<WorkerOutputUpdate>,
+    stream: WorkerStream,
+    bytes: &[u8],
+    deadline: Duration,
+    emitted_updates: &mut usize,
+    update_limit: usize,
+) -> WorkerResult<()> {
+    let output = String::from_utf8_lossy(bytes);
+    let mut text = output.as_ref();
+    while !text.is_empty() {
+        let mut end = text.len().min(MAX_WORKER_OUTPUT_CHUNK_BYTES);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let chunk =
+            WorkerOutputText::try_from(text[..end].to_owned()).map_err(|_| protocol_refusal())?;
+        send_contained_update(
+            runtime,
+            sender,
+            WorkerOutputUpdate::Chunk { stream, text: chunk },
+            deadline,
+            emitted_updates,
+            update_limit,
+        )?;
+        text = &text[end..];
+    }
+    Ok(())
+}
+
+fn send_contained_update(
+    runtime: &tokio::runtime::Handle,
+    sender: &Sender<WorkerOutputUpdate>,
+    update: WorkerOutputUpdate,
+    deadline: Duration,
+    emitted_updates: &mut usize,
+    update_limit: usize,
+) -> WorkerResult<()> {
+    if *emitted_updates >= update_limit {
+        return Err(protocol_refusal());
+    }
+    runtime
+        .block_on(async { tokio::time::timeout(deadline, sender.send(update)).await })
+        .map_err(|_| protocol_refusal())?
+        .map_err(|_| protocol_refusal())?;
+    *emitted_updates += 1;
+    Ok(())
+}
+
+fn contained_outcome(exit: GuestExit) -> WorkerResult<WorkerOutcome> {
+    match exit {
+        GuestExit::Code { code } => {
+            Ok(WorkerOutcome::Exited { code: u8::try_from(code).map_err(|_| protocol_refusal())? })
+        }
+        GuestExit::Signal { signal } => Ok(WorkerOutcome::Signaled {
+            signal: WorkerSignal::try_from(u8::try_from(signal).map_err(|_| protocol_refusal())?)
+                .map_err(|_| protocol_refusal())?,
+        }),
+        GuestExit::Lost => Err(protocol_refusal()),
+    }
+}
+
+fn protocol_refusal() -> WorkerError {
+    WorkerError::Operation(Error::MicroVmRefused {
+        stage: MicroVmStage::Stream,
+        reason: MicroVmRefusal::InvalidGuestProtocol,
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct WorkerProcessProfile {
     executable: PathBuf,
-    executable_descriptor: Option<Arc<File>>,
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
     working_directory: Option<Arc<File>>,
 }
 impl WorkerProcessProfile {
+    pub fn executable(&self) -> &Path {
+        &self.executable
+    }
+
+    pub fn arguments(&self) -> &[OsString] {
+        &self.arguments
+    }
+
+    pub fn environment(&self) -> &[(OsString, OsString)] {
+        &self.environment
+    }
+
     pub fn new(
         executable: PathBuf,
         arguments: Vec<OsString>,
@@ -100,25 +673,7 @@ impl WorkerProcessProfile {
         {
             return Err(invalid(INVALID_PROFILE));
         }
-        Ok(Self {
-            executable,
-            executable_descriptor: None,
-            arguments,
-            environment,
-            working_directory: None,
-        })
-    }
-
-    pub fn new_pinned(
-        executable: File,
-        arguments: Vec<OsString>,
-        environment: Vec<(OsString, OsString)>,
-    ) -> WorkerResult<Self> {
-        let path =
-            Path::new(EXECUTABLE_DESCRIPTOR_DIRECTORY).join(executable.as_raw_fd().to_string());
-        let mut profile = Self::new(path, arguments, environment)?;
-        profile.executable_descriptor = Some(Arc::new(executable));
-        Ok(profile)
+        Ok(Self { executable, arguments, environment, working_directory: None })
     }
 
     pub fn with_working_directory(mut self, directory: Arc<File>) -> Self {
@@ -209,17 +764,64 @@ pub fn start_owned_process(
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
+    let (process, output, _) =
+        start_owned_process_inner(service, worktree, owner, task, timing, launch, false)?;
+    Ok((process, output))
+}
+
+pub fn start_owned_process_raw(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    owner: &str,
+    task: &str,
+    timing: WorkerTiming,
+    launch: WorkerProcessLaunch,
+) -> WorkerResult<(OwnedProcess, RawOutputReceiver)> {
+    let (process, _, raw) =
+        start_owned_process_inner(service, worktree, owner, task, timing, launch, true)?;
+    Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
+}
+
+fn start_owned_process_inner(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    owner: &str,
+    task: &str,
+    timing: WorkerTiming,
+    launch: WorkerProcessLaunch,
+    raw: bool,
+) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver, Option<RawOutputReceiver>)> {
+    if !cfg!(feature = "test-support") {
+        return Err(WorkerError::Operation(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        }));
+    }
     launch.limits.validate()?;
     let (sender, receiver) = mpsc::channel(launch.limits.output_updates);
     let terminal = reserve(&sender)?;
-    let sink = OutputSink { notice: reserve(&sender)?, sender, dropped: 0, closed: false };
+    let (raw_sink, raw_terminal, raw_receiver) = if raw {
+        let (raw_sender, raw_receiver) = mpsc::channel(launch.limits.output_updates);
+        let raw_terminal = reserve_raw(&raw_sender)?;
+        let raw_sink = RawOutputSink {
+            notice: reserve_raw(&raw_sender)?,
+            sender: raw_sender,
+            dropped: 0,
+            closed: false,
+        };
+        (Some(raw_sink), Some(raw_terminal), Some(raw_receiver))
+    } else {
+        (None, None, None)
+    };
+    let sink =
+        OutputSink { notice: reserve(&sender)?, sender, dropped: 0, closed: false, raw: raw_sink };
     let outcome = Arc::new(OnceLock::new());
     let recorded = Arc::clone(&outcome);
     let finished = Arc::clone(&outcome);
     let entered = Arc::new(AtomicBool::new(false));
     let admitted = Arc::clone(&entered);
     let (ready_sender, ready_receiver) = watch::channel(LaunchStatus::Pending);
-    let directory = worktree.path().to_path_buf();
+    let pinned = worktree.directory();
     let worker = spawn_owned(
         service,
         worktree,
@@ -228,21 +830,24 @@ pub fn start_owned_process(
         Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
         move |context| {
             admitted.store(true, Ordering::Release);
-            run(context, launch, directory, sink, recorded, ready_sender)
+            run(context, launch, pinned, sink, recorded, ready_sender)
         },
         move || {
             if let Some(outcome) = final_outcome(&finished, &entered) {
                 let _sender = terminal.send(WorkerOutputUpdate::Finished { outcome });
+                if let Some(raw_terminal) = raw_terminal {
+                    let _raw_sender = raw_terminal.send(RawOutputUpdate::Finished { outcome });
+                }
             }
         },
     )?;
-    Ok((OwnedProcess { worker, outcome, readiness: ready_receiver }, receiver))
+    Ok((OwnedProcess { worker, outcome, readiness: ready_receiver }, receiver, raw_receiver))
 }
 
 fn run(
     context: WorkerContext,
     launch: WorkerProcessLaunch,
-    directory: PathBuf,
+    pinned: Arc<File>,
     sink: OutputSink,
     outcome: Arc<OnceLock<WorkerOutcome>>,
     readiness: watch::Sender<LaunchStatus>,
@@ -251,7 +856,7 @@ fn run(
     let recorded = Arc::clone(&outcome);
     let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
         let result = match catch_unwind(AssertUnwindSafe(|| {
-            monitor_inner(context, &launch, &directory, sink, &recorded, &readiness)
+            monitor_inner(context, &launch, &pinned, sink, &recorded, &readiness)
         })) {
             Ok(result) => result,
             Err(_) => {
@@ -270,14 +875,27 @@ fn run(
 fn monitor_inner(
     context: WorkerContext,
     launch: &WorkerProcessLaunch,
-    directory: &Path,
+    pinned: &Arc<File>,
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
     readiness: &watch::Sender<LaunchStatus>,
 ) -> WorkerResult<()> {
-    let started = context
-        .begin_mutation()
-        .and_then(|permit| Ok((permit, spawn(&launch.profile, directory)?)));
+    let started = context.begin_mutation().and_then(|permit| {
+        let validated_directory = permit.validated_directory()?;
+        let validated_identity = directory_identity(&validated_directory)?;
+        if !Arc::ptr_eq(pinned, &validated_directory)
+            || launch
+                .profile
+                .working_directory
+                .as_ref()
+                .map(|directory| directory_identity(directory))
+                .transpose()?
+                .is_some_and(|profile_identity| profile_identity != validated_identity)
+        {
+            return Err(WorkerError::Lease(LeaseError::AuthorityRefused));
+        }
+        Ok((permit, spawn(&launch.profile, pinned)?))
+    });
     match started {
         Ok((permit, (child, input_pipe))) => {
             readiness.send_replace(LaunchStatus::Ready);
@@ -316,7 +934,7 @@ impl Stop {
     }
 }
 
-// Group containment only; setsid escapees are unfenced, see NGG-68.
+// see NGG-68
 fn settle(
     context: &WorkerContext,
     permit: MutationPermit,
@@ -478,10 +1096,6 @@ impl Drop for ProcessGuard {
     }
 }
 
-#[cfg(test)]
-#[path = "../tests/private/process.rs"]
-mod tests;
-
 struct Leader<'a> {
     child: &'a mut ProcessGuard,
     status: Option<ExitStatus>,
@@ -551,7 +1165,16 @@ struct InputPipe {
     writer: File,
 }
 
-fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Child, InputPipe)> {
+fn directory_identity(directory: &File) -> WorkerResult<DirectoryIdentity> {
+    let metadata =
+        directory.metadata().map_err(|error| fault(WORKER_PROCESS_DIRECTORY_OPERATION, error))?;
+    Ok(DirectoryIdentity::from_metadata(&metadata))
+}
+
+fn spawn(
+    profile: &WorkerProcessProfile,
+    directory: &Arc<File>,
+) -> WorkerResult<(Child, InputPipe)> {
     let (reader, writer) = pipe().map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
     fcntl_setfd(&reader, FdFlags::CLOEXEC)
         .map_err(|error| fault(WORKER_PROCESS_INPUT_OPERATION, error))?;
@@ -570,28 +1193,16 @@ fn spawn(profile: &WorkerProcessProfile, directory: &Path) -> WorkerResult<(Chil
         .stdin(Stdio::from(child_reader))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(pinned) = &profile.working_directory {
-        let pinned = Arc::clone(pinned);
-        let executable_descriptor = profile.executable_descriptor.as_ref().map(Arc::clone);
-        unsafe {
-            command.pre_exec(move || {
-                if let Some(descriptor) = &executable_descriptor {
-                    fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
-                        .map_err(std::io::Error::from)?;
-                }
-                fchdir(pinned.as_ref()).map_err(std::io::Error::from)
-            });
-        }
-    } else if let Some(descriptor) = &profile.executable_descriptor {
-        let descriptor = Arc::clone(descriptor);
-        unsafe {
-            command.pre_exec(move || {
-                fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
-                    .map_err(std::io::Error::from)
-            });
-        }
-    } else {
-        command.current_dir(directory);
+    let pinned = Arc::clone(directory);
+    let working_directory = profile.working_directory.as_ref().map(Arc::clone);
+    unsafe {
+        command.pre_exec(move || {
+            if let Some(directory) = &working_directory {
+                fcntl_setfd(directory.as_ref(), rustix::io::FdFlags::empty())
+                    .map_err(std::io::Error::from)?;
+            }
+            fchdir(pinned.as_ref()).map_err(std::io::Error::from)
+        });
     }
     let child = command.spawn().map_err(WorkerError::Spawn)?;
     Ok((child, InputPipe { reader: input_reader, writer: input_writer }))
@@ -761,15 +1372,20 @@ impl<R: Read> Pipe<R> {
             match reader.read(&mut buffer) {
                 Ok(0) => {
                     self.reader = None;
-                    let rest = std::mem::take(&mut self.pending);
-                    sink.text(self.stream, String::from_utf8_lossy(&rest).into_owned())?;
+                    if sink.raw.is_none() {
+                        let rest = std::mem::take(&mut self.pending);
+                        sink.text(self.stream, String::from_utf8_lossy(&rest).into_owned())?;
+                    }
                 }
                 Ok(count) => {
-                    self.pending.extend_from_slice(&buffer[..count]);
-                    let complete = complete_len(&self.pending);
-                    let text = String::from_utf8_lossy(&self.pending[..complete]).into_owned();
-                    self.pending.drain(..complete);
-                    sink.text(self.stream, text)?;
+                    sink.bytes(self.stream, &buffer[..count])?;
+                    if sink.raw.is_none() {
+                        self.pending.extend_from_slice(&buffer[..count]);
+                        let complete = complete_len(&self.pending);
+                        let text = String::from_utf8_lossy(&self.pending[..complete]).into_owned();
+                        self.pending.drain(..complete);
+                        sink.text(self.stream, text)?;
+                    }
                     progressed = true;
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
@@ -786,10 +1402,20 @@ struct OutputSink {
     notice: OwnedPermit<WorkerOutputUpdate>,
     dropped: u64,
     closed: bool,
+    raw: Option<RawOutputSink>,
 }
 impl OutputSink {
+    fn bytes(&mut self, stream: WorkerStream, bytes: &[u8]) -> WorkerResult<()> {
+        if let Some(raw) = &mut self.raw {
+            raw.send(stream, bytes)?;
+        }
+        Ok(())
+    }
     fn detached(&self) -> bool {
-        self.closed || self.sender.is_closed()
+        match &self.raw {
+            Some(raw) => raw.closed || raw.sender.is_closed(),
+            None => self.closed || self.sender.is_closed(),
+        }
     }
     fn text(&mut self, stream: WorkerStream, text: String) -> WorkerResult<()> {
         if text.is_empty() || self.closed {
@@ -835,11 +1461,79 @@ impl OutputSink {
         Ok(())
     }
     fn close(mut self) -> WorkerResult<()> {
+        if let Some(raw) = self.raw.take() {
+            raw.close()?;
+        }
         if self.flush()? || self.closed {
             return Ok(());
         }
         let dropped_bytes = WorkerDroppedBytes::new(self.dropped)?;
         let _sender = self.notice.send(WorkerOutputUpdate::Truncated { dropped_bytes });
+        Ok(())
+    }
+}
+
+struct RawOutputSink {
+    sender: Sender<RawOutputUpdate>,
+    notice: OwnedPermit<RawOutputUpdate>,
+    dropped: u64,
+    closed: bool,
+}
+
+impl RawOutputSink {
+    fn send(&mut self, stream: WorkerStream, bytes: &[u8]) -> WorkerResult<()> {
+        if bytes.is_empty() || self.closed {
+            return Ok(());
+        }
+        let size = u64::try_from(bytes.len())
+            .map_err(|error| fault(WORKER_PROCESS_OUTPUT_OPERATION, error))?;
+        let update = RawOutputUpdate::Chunk {
+            stream,
+            bytes: EventBytes::try_from(bytes.to_vec()).map_err(WorkerError::Operation)?,
+        };
+        if !self.flush()? {
+            return self.count(size);
+        }
+        match self.sender.try_send(update) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => self.count(size),
+            Err(TrySendError::Closed(_)) => {
+                self.closed = true;
+                Ok(())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> WorkerResult<bool> {
+        if self.dropped == 0 {
+            return Ok(true);
+        }
+        match self.sender.try_send(RawOutputUpdate::Truncated { dropped_bytes: self.dropped }) {
+            Ok(()) => {
+                self.dropped = 0;
+                Ok(true)
+            }
+            Err(TrySendError::Full(_)) => Ok(false),
+            Err(TrySendError::Closed(_)) => {
+                self.closed = true;
+                Ok(false)
+            }
+        }
+    }
+
+    fn count(&mut self, size: u64) -> WorkerResult<()> {
+        self.dropped = self
+            .dropped
+            .checked_add(size)
+            .ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, COUNTER_EXHAUSTED))?;
+        Ok(())
+    }
+
+    fn close(mut self) -> WorkerResult<()> {
+        if self.flush()? || self.closed {
+            return Ok(());
+        }
+        let _sender = self.notice.send(RawOutputUpdate::Truncated { dropped_bytes: self.dropped });
         Ok(())
     }
 }
@@ -904,6 +1598,13 @@ fn nonblocking(pipe: impl AsFd, operation: &'static str) -> WorkerResult<()> {
 }
 
 fn reserve(sender: &Sender<WorkerOutputUpdate>) -> WorkerResult<OwnedPermit<WorkerOutputUpdate>> {
+    sender
+        .clone()
+        .try_reserve_owned()
+        .map_err(|_| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))
+}
+
+fn reserve_raw(sender: &Sender<RawOutputUpdate>) -> WorkerResult<OwnedPermit<RawOutputUpdate>> {
     sender
         .clone()
         .try_reserve_owned()

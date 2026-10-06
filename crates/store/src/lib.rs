@@ -40,6 +40,11 @@ mod secure_fs;
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use sql::agent_history::AGENT_RETENTION_BATCH_MAX;
+pub use sql::agent_tooling::{
+    get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
+    revoke_tool_approval, set_tool_approval_policy_digest, set_tool_approval_scope,
+};
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(
     connection: &mut diesel::SqliteConnection,
@@ -122,6 +127,7 @@ pub use schema::REMOTE_DEPLOYMENT_CONSENT_TABLE;
 pub use schema::{REPOSITORY_CONFIGURATION_TABLE, repository_configuration_identity};
 
 pub use schema::ACCOUNT_REGISTRY_TABLE;
+pub use sql::AccountRegistryMutation;
 
 pub use job_sequence_ledger::JobSequenceLedger;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
@@ -129,7 +135,15 @@ pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRecordPage, AgentRunRepository,
 };
+pub use sql::agent_tooling::{
+    MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
+    set_server_activation,
+};
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
+pub use sql::network_mount::{
+    is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
+    require_local_macos_filesystem,
+};
 pub use sql::review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
     clear_review_mark, list_review_marks, prune_review_marks, set_review_mark,
@@ -174,8 +188,8 @@ pub use sql::{
     DIESEL_MIGRATION_TABLE, DRAFT_COMMENT_LIST_LIMIT, DRAFT_COMMENT_TABLE,
     DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed, DiffSide, DraftCommentRecord,
     FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION,
-    GET_LAST_USED_INBOX_FILTER_OPERATION, HeadReconciliation, LAST_USED_INBOX_FILTER_SLOT,
-    LIST_INBOX_OPERATION, LOAD_CONDITIONAL_VALIDATORS_OPERATION,
+    GET_LAST_USED_INBOX_FILTER_OPERATION, GuiBusStore, HeadReconciliation,
+    LAST_USED_INBOX_FILTER_SLOT, LIST_INBOX_OPERATION, LOAD_CONDITIONAL_VALIDATORS_OPERATION,
     LOAD_SAVED_INBOX_FILTERS_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, LONG_OID_LENGTH,
     LocalDirectoryPath, LocalPullRequestProjectionRecord, MAX_BODY_BYTES,
     MAX_CONFIGURED_REVIEW_TEAMMATES, MAX_DRAFT_COMMENTS_PER_DRAFT,
@@ -277,6 +291,13 @@ pub use sql::{
     upsert_pull_request, upsert_saved_pr_inbox_filter, upsert_saved_pr_view,
     upsert_saved_pr_view_for_account, upsert_worktree, validate_body_field,
     validate_local_check_definition, validate_supported, validate_text_field,
+};
+pub use sql::{
+    BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
+    StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusExisting, StoredBusPageRow,
+    StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,

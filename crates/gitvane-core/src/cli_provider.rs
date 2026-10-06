@@ -38,6 +38,7 @@ const PROVIDER_REPOSITORY_LINKED_ELSEWHERE: &str =
     "the provider repository is linked to another local repository";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const LOCAL_REPOSITORY_NOT_CACHED: &str = "the current repository is not registered";
+const REPOSITORY_UNAVAILABLE: &str = "the repository is unavailable";
 const DRAFT_REPOSITORY_MISMATCH: &str = "review draft belongs to another repository";
 const DRAFT_NOT_FOUND: &str = "review draft was not found";
 const PULL_REQUEST_NOT_IN_REPOSITORY: &str = "pull request is not in this repository";
@@ -64,6 +65,9 @@ pub async fn resolve_linked_account(
     let canonical_git_dir = discovery.canonical_git_dir.clone();
     let linked = match resolve_forward_link(sql, discovery).await?.resolution {
         ForwardRepositoryLinkResolution::Resolved { repository } => repository,
+        ForwardRepositoryLinkResolution::Unavailable => {
+            return Err(invalid(REPOSITORY_UNAVAILABLE));
+        }
         ForwardRepositoryLinkResolution::NoRemote
         | ForwardRepositoryLinkResolution::UnrecognizedRemotes
         | ForwardRepositoryLinkResolution::UnconnectedHost => {

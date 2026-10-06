@@ -59,6 +59,7 @@ const OCCUPIED_OWNER: &str = "AgentQ";
 const OCCUPIED_TASK: &str = "run-243";
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const LEASE_REMAINING_MS: u64 = 60_000;
+const TYPED_FAILURE_REQUEST_ID: u64 = 1;
 
 const LEASE_COMMAND: &str = "list_agent_worktree_leases";
 const STASHES_COMMAND: &str = "list_stashes";
@@ -1480,21 +1481,77 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("microvm_refused", IpcErrorCode::MicroVmRefused),
         ("microvm_failed", IpcErrorCode::MicroVmFailed),
         ("microvm_teardown", IpcErrorCode::MicroVmTeardown),
+        ("agent_bus_unknown_principal", IpcErrorCode::AgentBusUnknownPrincipal),
+        ("agent_bus_unknown_thread", IpcErrorCode::AgentBusUnknownThread),
+        ("agent_bus_grant_denied", IpcErrorCode::AgentBusGrantDenied),
+        ("agent_bus_mailbox_refused", IpcErrorCode::AgentBusMailboxRefused),
+        ("agent_bus_mailbox_held", IpcErrorCode::AgentBusMailboxHeld),
+        ("agent_bus_queue_full", IpcErrorCode::AgentBusQueueFull),
+        ("agent_bus_subscription_capacity", IpcErrorCode::AgentBusSubscriptionCapacity),
+        ("agent_bus_duplicate_key_conflict", IpcErrorCode::AgentBusDuplicateKeyConflict),
+        ("agent_bus_body_too_large", IpcErrorCode::AgentBusBodyTooLarge),
+        ("agent_bus_invalid_body", IpcErrorCode::AgentBusInvalidBody),
+        ("agent_bus_invalid_reference", IpcErrorCode::AgentBusInvalidReference),
+        ("agent_bus_rate_limited", IpcErrorCode::AgentBusRateLimited),
+        ("agent_bus_hop_limit", IpcErrorCode::AgentBusHopLimit),
+        ("agent_bus_lease_lost", IpcErrorCode::AgentBusLeaseLost),
+        ("agent_bus_claim_expired", IpcErrorCode::AgentBusClaimExpired),
+        ("agent_bus_clock_regression", IpcErrorCode::AgentBusClockRegression),
+        ("agent_bus_cursor_expired", IpcErrorCode::AgentBusCursorExpired),
+        ("agent_bus_storage_unavailable", IpcErrorCode::AgentBusStorageUnavailable),
+        ("agent_bus_network_mount_refused", IpcErrorCode::AgentBusNetworkMountRefused),
+        ("agent_bus_gui_owner_busy", IpcErrorCode::AgentBusGuiOwnerBusy),
         ("agent_run_invalid_request", IpcErrorCode::AgentRunInvalidRequest),
         ("agent_run_not_found", IpcErrorCode::AgentRunNotFound),
         ("agent_run_invalid_transition", IpcErrorCode::AgentRunInvalidTransition),
         ("agent_run_revision_conflict", IpcErrorCode::AgentRunRevisionConflict),
         ("agent_run_step_conflict", IpcErrorCode::AgentRunStepConflict),
         ("agent_run_capacity", IpcErrorCode::AgentRunCapacity),
+        ("agent_run_limit_attempts_exhausted", IpcErrorCode::AgentRunLimitAttemptsExhausted),
+        ("agent_run_pool_cooling", IpcErrorCode::AgentRunPoolCooling),
+        ("agent_run_pool_no_accounts", IpcErrorCode::AgentRunPoolNoAccounts),
         ("agent_run_isolation_unavailable", IpcErrorCode::AgentRunIsolationUnavailable),
+        (
+            "agent_run_filtered_worktree_unavailable",
+            IpcErrorCode::AgentRunFilteredWorktreeUnavailable,
+        ),
         ("agent_run_session_unavailable", IpcErrorCode::AgentRunSessionUnavailable),
         ("agent_run_lease_occupied", IpcErrorCode::AgentRunLeaseOccupied),
         ("agent_run_lease_fenced", IpcErrorCode::AgentRunLeaseFenced),
         ("agent_run_worktree_changed", IpcErrorCode::AgentRunWorktreeChanged),
         ("agent_run_runner_lost", IpcErrorCode::AgentRunRunnerLost),
+        ("agent_run_input_unavailable", IpcErrorCode::AgentRunInputUnavailable),
+        ("agent_run_artifact_reference_required", IpcErrorCode::AgentRunArtifactReferenceRequired),
+        ("agent_run_output_terminal_missing", IpcErrorCode::AgentRunOutputTerminalMissing),
+        ("agent_run_output_invalid", IpcErrorCode::AgentRunOutputInvalid),
+        ("agent_run_output_unread", IpcErrorCode::AgentRunOutputUnread),
+        ("agent_run_output_retention_capacity", IpcErrorCode::AgentRunOutputRetentionCapacity),
         ("agent_run_stop_unconfirmed", IpcErrorCode::AgentRunStopUnconfirmed),
         ("agent_run_persistence", IpcErrorCode::AgentRunPersistence),
+        ("agent_history_invalid_request", IpcErrorCode::AgentHistoryInvalidRequest),
+        ("agent_history_artifact_missing", IpcErrorCode::AgentHistoryArtifactMissing),
+        (
+            "agent_history_artifact_digest_mismatch",
+            IpcErrorCode::AgentHistoryArtifactDigestMismatch,
+        ),
+        ("agent_history_storage_unavailable", IpcErrorCode::AgentHistoryStorageUnavailable),
         ("agent_run_random_unavailable", IpcErrorCode::AgentRunRandomUnavailable),
+        ("agent_tooling_denied", IpcErrorCode::AgentToolingDenied),
+        ("agent_tooling_stale_grant", IpcErrorCode::AgentToolingStaleGrant),
+        ("agent_tooling_timed_out", IpcErrorCode::AgentToolingTimedOut),
+        ("agent_tooling_cancelled", IpcErrorCode::AgentToolingCancelled),
+        ("agent_tooling_rejected_result", IpcErrorCode::AgentToolingRejectedResult),
+        ("agent_tooling_path_rejected", IpcErrorCode::AgentToolingPathRejected),
+        ("agent_tooling_model_rejected", IpcErrorCode::AgentToolingModelRejected),
+        ("agent_tooling_model_unavailable", IpcErrorCode::AgentToolingModelUnavailable),
+        ("agent_tooling_limit_exceeded", IpcErrorCode::AgentToolingLimitExceeded),
+        ("agent_tooling_protocol_rejected", IpcErrorCode::AgentToolingProtocolRejected),
+        ("agent_tooling_stream_rejected", IpcErrorCode::AgentToolingStreamRejected),
+        (
+            "agent_tooling_server_activation_rejected",
+            IpcErrorCode::AgentToolingServerActivationRejected,
+        ),
+        ("agent_tooling_server_launch_rejected", IpcErrorCode::AgentToolingServerLaunchRejected),
         ("branch_integration", IpcErrorCode::BranchIntegration),
         ("authentication", IpcErrorCode::Credential),
         ("transport_dns", IpcErrorCode::Transport),
@@ -1514,6 +1571,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("hunk_id_stale", IpcErrorCode::Conflict),
         ("rate_limited", IpcErrorCode::Provider),
         ("provider_response", IpcErrorCode::Provider),
+        ("provider_refused", IpcErrorCode::Provider),
         ("provider_response_field", IpcErrorCode::Provider),
         ("provider", IpcErrorCode::Provider),
         ("worktree_occupied_by_agent", IpcErrorCode::WorktreeOccupiedByAgent),
@@ -1588,6 +1646,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("reset_refused", IpcErrorCode::ResetRefused),
         ("branch_upstream_refused", IpcErrorCode::BranchUpstreamRefused),
         ("branch_rename_refused", IpcErrorCode::BranchRenameRefused),
+        ("branch_fast_forward_refused", IpcErrorCode::BranchFastForwardRefused),
         ("branch_mutation_refused", IpcErrorCode::BranchMutationRefused),
         ("tag_exists", IpcErrorCode::TagExists),
         ("tag_target_invalid", IpcErrorCode::TagTargetInvalid),
@@ -1693,12 +1752,89 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
 }
 
 #[test]
+fn every_agent_tooling_rejection_round_trips_to_its_desktop_code() {
+    use shared_errors::{AgentToolingRejection, Error};
+    use shared_types::ipc_refusal::{IpcAgentToolingRefusal, IpcRefusal};
+
+    let reasons = [
+        AgentToolingRejection::Denied,
+        AgentToolingRejection::StaleGrant,
+        AgentToolingRejection::TimedOut,
+        AgentToolingRejection::Cancelled,
+        AgentToolingRejection::RejectedResult,
+        AgentToolingRejection::PathRejected,
+        AgentToolingRejection::ModelRejected,
+        AgentToolingRejection::ModelUnavailable,
+        AgentToolingRejection::LimitExceeded,
+        AgentToolingRejection::ProtocolRejected,
+        AgentToolingRejection::StreamRejected,
+        AgentToolingRejection::ServerActivationRejected,
+        AgentToolingRejection::ServerLaunchRejected,
+    ];
+    let code_count =
+        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_tooling_")).count();
+    assert!(code_count > 0);
+    assert_eq!(reasons.len(), code_count);
+    for reason in reasons {
+        let expected = match reason {
+            AgentToolingRejection::Denied => IpcErrorCode::AgentToolingDenied,
+            AgentToolingRejection::StaleGrant => IpcErrorCode::AgentToolingStaleGrant,
+            AgentToolingRejection::TimedOut => IpcErrorCode::AgentToolingTimedOut,
+            AgentToolingRejection::Cancelled => IpcErrorCode::AgentToolingCancelled,
+            AgentToolingRejection::RejectedResult => IpcErrorCode::AgentToolingRejectedResult,
+            AgentToolingRejection::PathRejected => IpcErrorCode::AgentToolingPathRejected,
+            AgentToolingRejection::ModelRejected => IpcErrorCode::AgentToolingModelRejected,
+            AgentToolingRejection::ModelUnavailable => IpcErrorCode::AgentToolingModelUnavailable,
+            AgentToolingRejection::LimitExceeded => IpcErrorCode::AgentToolingLimitExceeded,
+            AgentToolingRejection::ProtocolRejected => IpcErrorCode::AgentToolingProtocolRejected,
+            AgentToolingRejection::StreamRejected => IpcErrorCode::AgentToolingStreamRejected,
+            AgentToolingRejection::ServerActivationRejected => {
+                IpcErrorCode::AgentToolingServerActivationRejected
+            }
+            AgentToolingRejection::ServerLaunchRejected => {
+                IpcErrorCode::AgentToolingServerLaunchRejected
+            }
+        };
+        let error = Error::AgentTooling { reason };
+        let code = error.code();
+        let failure = RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+            id: RequestId::new(TYPED_FAILURE_REQUEST_ID).unwrap(),
+            grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+            error: RpcFailure {
+                code: RpcFailureCode::ExecutionFailed,
+                message: ProtocolText::try_from(code.to_owned()).unwrap(),
+                data: None,
+                typed: Some(Box::new(RpcTypedFailure::from_error(&error).unwrap())),
+                git_exit: None,
+            },
+        };
+        let wire = serde_json::to_value(failure).unwrap();
+        let decoded = serde_json::from_value(wire).unwrap();
+        let result = rpc_failure_ipc_error(decoded);
+        assert_eq!(result.code, expected, "{code}");
+        assert_eq!(
+            result.refusal,
+            Some(IpcRefusal::AgentTooling { reason: IpcAgentToolingRefusal::from(&reason) })
+        );
+    }
+}
+
+#[test]
 fn typed_daemon_refusals_round_trip_each_payload_kind() {
     let cases = [
+        (
+            "agent_bus_unknown_principal",
+            serde_json::json!({"kind": "agentBus", "reason": "unknownPrincipal"}),
+        ),
         (
             "agent_run_invalid_request",
             serde_json::json!({"kind": "agentRun", "reason": "invalidRequest"}),
         ),
+        ("agent_tooling_denied", serde_json::json!({"kind": "agentTooling", "reason": "denied"})),
         ("stash_mutation_refused", serde_json::json!({"kind": "stash", "reason": "entryMoved"})),
         (
             "submodule_url_unusable",

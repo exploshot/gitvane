@@ -24,7 +24,7 @@ function apply(run: WorkerRun, frame: RemoteWorkerOutputEvent): boolean {
   run.sequence = frame.sequence
   const update = frame.update
   if (update.kind === 'finished') run.outcome = update.outcome
-  else if (update.kind === 'truncated') run.truncated = true
+  else if (update.kind === 'truncated' || update.kind === 'frameLimitExceeded') run.truncated = true
   else {
     const bytes = workerBytes(update.text)
     run.logs.push({ sequence: frame.sequence, stream: update.stream, text: update.text, bytes })

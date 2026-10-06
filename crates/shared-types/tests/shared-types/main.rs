@@ -1,9 +1,15 @@
 #[path = "../account_registry.rs"]
 mod account_registry;
+#[path = "../agent_bus.rs"]
+mod agent_bus;
 #[path = "../agent_lease_advisory.rs"]
 mod agent_lease_advisory;
+#[path = "../agent_run_io.rs"]
+mod agent_run_io;
 #[path = "../agent_runtime.rs"]
 mod agent_runtime;
+#[path = "../agent_tooling.rs"]
+mod agent_tooling;
 #[path = "../branch_integration_contract.rs"]
 mod branch_integration_contract;
 #[path = "../branch_integration_settings.rs"]
@@ -20,6 +26,10 @@ mod dependency_insights;
 mod diff_target_wire;
 #[path = "../enum_field_wire.rs"]
 mod enum_field_wire;
+#[path = "../guest_manifest.rs"]
+mod guest_manifest;
+#[path = "../ipc_refusal.rs"]
+mod ipc_refusal;
 #[path = "../issue_tracker_contract.rs"]
 mod issue_tracker_contract;
 #[path = "../local_review.rs"]

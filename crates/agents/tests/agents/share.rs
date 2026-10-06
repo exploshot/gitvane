@@ -19,6 +19,7 @@ const AUTHOR_EMAIL: &str = "author@example.test";
 const INITIAL_COMMIT: &str = "initial";
 const EXECUTABLE_MODE: u32 = 0o755;
 const FILE_BYTES: &[u8] = b"\xff\x80\r\nlast";
+const MOUNT_DIRECTORY: &str = "mounted-directory";
 
 struct Fixture {
     _root: TempDir,
@@ -31,8 +32,6 @@ impl Fixture {
         let root = tempfile::tempdir().expect("temporary root");
         let root_path = root.path().canonicalize().expect("canonical root");
         let checkout = root_path.join("checkout");
-        let leased = root_path.join("leased");
-        fs::create_dir(&leased).expect("leased root");
         let repo = Repository::init(&checkout).expect("repository");
         fs::write(checkout.join(INITIAL_FILE), b"initial\n").expect("initial file");
         let mut index = repo.index().expect("index");
@@ -44,7 +43,6 @@ impl Fixture {
         repo.commit(Some("HEAD"), &author, &author, INITIAL_COMMIT, &tree, &[]).expect("commit");
         let identity = git_engine::create_agent_worktree(
             checkout.to_str().expect("checkout path"),
-            &leased,
             AgentRunId::from_bytes(RUN_BYTES),
             WorktreeId::from_bytes(WORKTREE_BYTES),
         )
@@ -158,6 +156,18 @@ fn changed_or_removed_worktree_is_refused_on_revalidation() {
         assert_unsafe(share.reader().read(Path::new(INITIAL_FILE)), MicroVmStage::Mount);
     }
     assert!(tested > 0);
+}
+
+#[test]
+fn changed_nested_directory_is_refused_after_mount() {
+    let fixture = Fixture::new();
+    let directory = fixture.identity.canonical_path.join(MOUNT_DIRECTORY);
+    fs::create_dir(&directory).expect("nested directory");
+    let share = fixture.share();
+    let moved = directory.with_extension("moved");
+    fs::rename(&directory, &moved).expect("move nested directory");
+    fs::create_dir(&directory).expect("replacement directory");
+    assert_unsafe(share.revalidate_after_mount(), MicroVmStage::Mount);
 }
 
 #[test]

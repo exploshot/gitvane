@@ -1,6 +1,14 @@
 import type { AgentRun } from '@/types/generated/bindings'
 
 export const AGENT_RUN_PAGE_LIMIT = 100
+export const AGENT_HISTORY_CHUNK_MAX_BYTES = 64 * 1024
+export const AGENT_HISTORY_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
+export const AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS = 60_000
+export const AGENT_HISTORY_INVALID_CURSOR = 'Invalid agent history cursor or limit'
+export const AGENT_HISTORY_INVALID_RESPONSE = 'Invalid agent history response'
+export const AGENT_HISTORY_INVALID_ARTIFACT = 'Invalid artifact read'
+export const AGENT_HISTORY_INVALID_ARTIFACT_RESPONSE = 'Invalid artifact response'
+export const AGENT_HISTORY_WORKTREE_AVAILABILITY = ['none', 'available', 'removed', 'missing', 'unavailable'] as const
 
 export const AGENT_RUN_GROUPS = ['queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
 export type AgentRunGroup = typeof AGENT_RUN_GROUPS[number]
@@ -31,6 +39,22 @@ export const AGENT_RUN_COPY = {
   worktrees: 'Worktree ownership',
   worktreeUnavailable: 'Worktree unavailable',
   noOwner: 'Unowned',
+  history: 'Run history',
+  openRun: 'Open agent run',
+  historyLoading: 'Loading run history…',
+  historyUnavailable: 'Run history unavailable',
+  historyUnavailableDetail: 'This run is missing or cannot be opened.',
+  historyFailed: 'Run history could not be loaded.',
+  historyRetry: 'Retry history',
+  steps: 'Steps',
+  artifacts: 'Artifacts',
+  noSteps: 'No recorded steps.',
+  noArtifacts: 'No recorded artifacts.',
+  moreHistory: 'Load more history',
+  downloadArtifact: 'Download',
+  downloadFailed: 'Artifact could not be downloaded.',
+  worktreeRemoved: 'Worktree removed',
+  worktreeMissing: 'Worktree missing',
   pause: 'Pause',
   resume: 'Resume',
   cancel: 'Cancel',

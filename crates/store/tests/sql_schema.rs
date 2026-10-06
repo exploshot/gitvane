@@ -1,19 +1,23 @@
 use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
-    advisory_corpus_pointer, agent_run_steps, agent_runs, conditional_request_validator,
+    advisory_corpus_pointer, agent_run_provenance, agent_run_steps, agent_run_unread_output,
+    agent_runs, agent_tool_calls, bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes,
+    bus_messages, bus_principals, bus_threads, conditional_request_validator,
     dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
     durable_app_settings, durable_authorized_repositories, durable_import_completion,
     durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
     durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
     durable_worktree_view_state, local_check_definitions, local_check_runs,
-    local_pull_request_projection, microvm_residue, microvm_sessions, pr_inbox_last_used_filter,
-    provider_account, provider_account_team, provider_account_team_refresh, provider_repository,
-    pull_request, pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    local_pull_request_projection, mcp_approval_boundaries, mcp_approval_policy_digests,
+    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
+    microvm_sessions, model_account_pool_state, pr_inbox_last_used_filter, provider_account,
+    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
+    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
     pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
     pull_request_sync_state, recent_repository, recent_repository_import, repository,
-    repository_provider_link, review_analysis, review_analysis_chunk,
-    review_analysis_configured_teammate, review_analysis_file_index,
+    repository_configuration_legacy_keys, repository_provider_link, review_analysis,
+    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_file_index,
     review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
     review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
     saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
@@ -74,6 +78,20 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(run_identity_rows.is_empty());
     assert!(run_state_rows.is_empty());
     assert!(run_end_rows.is_empty());
+    let run_input_rows = agent_runs::table
+        .select(agent_runs::input_json)
+        .limit(ZERO_ROWS)
+        .load::<Option<String>>(&mut connection)
+        .expect("agent run input projection");
+    assert!(run_input_rows.is_empty());
+    covered += 1;
+
+    let unread_output_rows = agent_run_unread_output::table
+        .select((agent_run_unread_output::run_id, agent_run_unread_output::state))
+        .limit(ZERO_ROWS)
+        .load::<(String, String)>(&mut connection)
+        .expect("agent run unread output projection");
+    assert!(unread_output_rows.is_empty());
     covered += 1;
 
     let step_identity_rows = agent_run_steps::table
@@ -101,6 +119,152 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("agent run steps outcome projection");
     assert!(step_identity_rows.is_empty());
     assert!(step_outcome_rows.is_empty());
+    covered += 1;
+
+    let provenance_rows = agent_run_provenance::table
+        .select((
+            agent_run_provenance::run_id,
+            agent_run_provenance::fence,
+            agent_run_provenance::record_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64, String)>(&mut connection)
+        .expect("agent run provenance projection");
+    assert!(provenance_rows.is_empty());
+    covered += 1;
+    let pool_rows = model_account_pool_state::table
+        .select((model_account_pool_state::record_key, model_account_pool_state::state_json))
+        .limit(ZERO_ROWS)
+        .load::<(Option<i32>, String)>(&mut connection)
+        .expect("model account pool projection");
+    assert!(pool_rows.is_empty());
+    covered += 1;
+    let legacy_keys = repository_configuration_legacy_keys::table
+        .select((
+            repository_configuration_legacy_keys::record_key,
+            repository_configuration_legacy_keys::original_payload,
+            repository_configuration_legacy_keys::upgraded_payload,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, Vec<u8>, Vec<u8>)>(&mut connection)
+        .expect("repository configuration legacy keys projection");
+    assert!(legacy_keys.is_empty());
+    covered += 1;
+    let tool_call_rows = agent_tool_calls::table
+        .select((
+            agent_tool_calls::run_id,
+            agent_tool_calls::sequence,
+            agent_tool_calls::fence,
+            agent_tool_calls::record_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64, i64, String)>(&mut connection)
+        .expect("agent tool calls projection");
+    assert!(tool_call_rows.is_empty());
+    covered += 1;
+    let activation_rows = mcp_server_activations::table
+        .select((
+            mcp_server_activations::repository_identity,
+            mcp_server_activations::server_id,
+            mcp_server_activations::definition_digest,
+            mcp_server_activations::active,
+            mcp_server_activations::updated_at_ms,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, bool, i64)>(&mut connection)
+        .expect("MCP server activation projection");
+    assert!(activation_rows.is_empty());
+    covered += 1;
+    let approval_scope_rows = mcp_approval_scope::table
+        .select((mcp_approval_scope::singleton, mcp_approval_scope::scope))
+        .limit(ZERO_ROWS)
+        .load::<(i32, String)>(&mut connection)
+        .expect("MCP approval scope projection");
+    assert!(approval_scope_rows.is_empty());
+    covered += 1;
+    let approval_digest_rows = mcp_approval_policy_digests::table
+        .select((
+            mcp_approval_policy_digests::repository_identity,
+            mcp_approval_policy_digests::active_digest,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String)>(&mut connection)
+        .expect("MCP approval policy digest projection");
+    assert!(approval_digest_rows.is_empty());
+    covered += 1;
+    let approval_boundary_rows = mcp_approval_boundaries::table
+        .select((
+            mcp_approval_boundaries::repository_identity,
+            mcp_approval_boundaries::last_invalidated_approval_id,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64)>(&mut connection)
+        .expect("MCP approval boundary projection");
+    assert!(approval_boundary_rows.is_empty());
+    covered += 1;
+    let approval_rows = mcp_tool_approvals::table
+        .select((
+            mcp_tool_approvals::id,
+            mcp_tool_approvals::scope,
+            mcp_tool_approvals::run_id,
+            mcp_tool_approvals::repository_identity,
+            mcp_tool_approvals::origin_repository_identity,
+            mcp_tool_approvals::configuration_digest,
+            mcp_tool_approvals::tool,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(i64, String, String, String, String, String, String)>(&mut connection)
+        .expect("MCP tool approvals projection");
+    assert!(approval_rows.is_empty());
+    covered += 1;
+
+    let principal_rows = bus_principals::table
+        .select(bus_principals::id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("bus principal projection");
+    assert!(principal_rows.is_empty());
+    covered += 1;
+    let mailbox_rows = bus_mailboxes::table
+        .select(bus_mailboxes::principal_id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("bus mailbox projection");
+    assert!(mailbox_rows.is_empty());
+    covered += 1;
+    let grant_rows = bus_grants::table
+        .select(bus_grants::sender_id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("bus grant projection");
+    assert!(grant_rows.is_empty());
+    covered += 1;
+    let thread_rows = bus_threads::table
+        .select(bus_threads::id)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("bus thread projection");
+    assert!(thread_rows.is_empty());
+    covered += 1;
+    let message_rows = bus_messages::table
+        .select(bus_messages::seq)
+        .limit(ZERO_ROWS)
+        .load::<i64>(&mut connection)
+        .expect("bus message projection");
+    assert!(message_rows.is_empty());
+    covered += 1;
+    let delivery_rows = bus_deliveries::table
+        .select(bus_deliveries::message_seq)
+        .limit(ZERO_ROWS)
+        .load::<i64>(&mut connection)
+        .expect("bus delivery sequence projection");
+    assert!(delivery_rows.is_empty());
+    covered += 1;
+    let clock_rows = bus_clock_state::table
+        .select(bus_clock_state::last_seen_ms)
+        .load::<i64>(&mut connection)
+        .expect("bus clock projection");
+    assert_eq!(clock_rows.len(), 1);
     covered += 1;
 
     let durable_account_registry_rows = durable_account_registry::table
@@ -1083,6 +1247,7 @@ fn every_declared_column_survives_the_applied_migrations() {
 
     let catalogued = user_table_names(&mut connection);
     assert!(!catalogued.is_empty());
+    assert!(covered > 0);
     assert_eq!(covered, catalogued.len());
     assert_eq!(covered, SQL_TABLE_NAMES.len());
 }

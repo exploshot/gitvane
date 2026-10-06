@@ -23,6 +23,7 @@ pub struct UnrecognizedRemote {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ForwardRepositoryLinkResolution {
+    Unavailable,
     NoRemote,
     UnrecognizedRemotes,
     UnconnectedHost,

@@ -10,7 +10,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.inn
 const insight: DependencyInsight = {
   identity: { ecosystem: 'npm', name: '<img src=x onerror=alert(1)>', aliasOf: null, source: 'registry', manifestPath: 'package.json', workspaceRoot: '' },
   declared: { raw: '^1.0.0', span: null, kind: 'caret' }, resolved: { version: '1.0.0', span: null, lockfilePath: 'pnpm-lock.yaml' },
-  resolutionState: 'resolved', unsupportedReason: null, findings: [], status: 'clear',
+  resolutionState: 'resolved', unsupportedReason: null, failureReason: null, findings: [], status: 'clear',
   releases: { state: 'offline', latestWithinConstraint: null, latestStableOverall: null, majorUpgrade: false },
   provenance: { source: 'osvBulkExport', bundleRevisionSha256: 'a'.repeat(64), fetchedAtMillis: 1000, freshness: 'fresh' },
 }

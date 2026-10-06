@@ -23,6 +23,7 @@ pub const DEFAULT_CONTROL_QUEUE_FRAMES: usize = 8;
 pub const DEFAULT_MCP_QUEUE_FRAMES: usize = 8;
 pub const DEFAULT_EGRESS_QUEUE_FRAMES: usize = 8;
 pub const MAX_QUEUE_FRAMES_PER_CHANNEL: usize = 64;
+const MOUNT_ROOT_FIELD: &str = "mount_root";
 
 const STDOUT_CHANNEL_ID: u8 = 1;
 const STDERR_CHANNEL_ID: u8 = 2;
@@ -268,9 +269,47 @@ pub struct GuestHandshake {
     pub session_id: MicroVmSessionId,
     pub nonce: Vec<u8>,
     pub manifest_digest: String,
+    #[serde(default)]
+    pub mount_root: Option<MountIdentity>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MountIdentity {
+    pub device: u64,
+    pub inode: u64,
 }
 
 impl GuestHandshake {
+    pub fn decode(payload: &[u8]) -> Result<Self> {
+        let value: serde_json::Value =
+            serde_json::from_slice(payload).map_err(|_| Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            })?;
+        if let Some(root) = value.get(MOUNT_ROOT_FIELD) {
+            serde_json::from_value::<Option<MountIdentity>>(root.clone()).map(drop).map_err(
+                |_| Error::MicroVmRefused {
+                    stage: MicroVmStage::Mount,
+                    reason: MicroVmRefusal::ShareMountMismatch,
+                },
+            )?;
+        }
+        serde_json::from_value(value).map_err(|_| Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    }
+
+    pub fn verify_mount_root(&self, expected: MountIdentity) -> Result<()> {
+        if self.mount_root != Some(expected) {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Mount,
+                reason: MicroVmRefusal::ShareMountMismatch,
+            });
+        }
+        Ok(())
+    }
+
     pub fn verify(&self, session: &MicroVmSessionId, nonce: &[u8], manifest: &str) -> Result<()> {
         if self.version != PROTOCOL_VERSION
             || nonce.len() != HOST_NONCE_BYTES

@@ -22,6 +22,7 @@ const GIT_PROGRAM: &str = "git";
 const DIRECTORY_FLAG: &str = "-C";
 const REBASE_COMMAND: &str = "rebase";
 const AUTOSTASH_FLAG: &str = "--autostash";
+const ONTO_FLAG: &str = "--onto";
 const CONTINUE_FLAG: &str = "--continue";
 const SKIP_FLAG: &str = "--skip";
 const ABORT_FLAG: &str = "--abort";
@@ -53,7 +54,31 @@ pub fn run_native_rebase(
     expected_head_oid: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
-    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, false, environment)
+    run_native_rebase_with_autostash(
+        repo_path,
+        upstream_oid,
+        None,
+        expected_head_oid,
+        false,
+        environment,
+    )
+}
+
+pub fn run_native_rebase_onto(
+    repo_path: &str,
+    upstream_oid: &str,
+    newbase_oid: &str,
+    expected_head_oid: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<RebaseExecution, Error> {
+    run_native_rebase_with_autostash(
+        repo_path,
+        upstream_oid,
+        Some(newbase_oid),
+        expected_head_oid,
+        false,
+        environment,
+    )
 }
 
 pub(crate) fn run_native_rebase_autostash(
@@ -62,17 +87,26 @@ pub(crate) fn run_native_rebase_autostash(
     expected_head_oid: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
-    run_native_rebase_with_autostash(repo_path, upstream_oid, expected_head_oid, true, environment)
+    run_native_rebase_with_autostash(
+        repo_path,
+        upstream_oid,
+        None,
+        expected_head_oid,
+        true,
+        environment,
+    )
 }
 
 fn run_native_rebase_with_autostash(
     repo_path: &str,
     upstream_oid: &str,
+    newbase_oid: Option<&str>,
     expected_head_oid: &str,
     autostash: bool,
     environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
     let upstream = validated_oid(upstream_oid)?;
+    let newbase = newbase_oid.map(validated_oid).transpose()?;
     let expected_head = validated_oid(expected_head_oid)?;
     let repo = open_repository(repo_path)?;
     if native_rebase_state(&repo) {
@@ -98,7 +132,12 @@ fn run_native_rebase_with_autostash(
     }
     ensure_no_active_rebase_in(&repo)?;
     let staged = if autostash { staged_entries(&repo, expected_head)? } else { None };
-    match run(&repo, repo_path, upstream_oid, autostash, environment) {
+    let newbase_text = newbase.map(|oid| oid.to_string());
+    let arguments = match &newbase_text {
+        Some(newbase) => vec![ONTO_FLAG, newbase.as_str(), upstream_oid],
+        None => vec![upstream_oid],
+    };
+    match run(&repo, repo_path, &arguments, autostash, environment) {
         Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
         Err(error) => {
             if native_rebase_state(&repo) {
@@ -117,14 +156,20 @@ fn run_native_rebase_with_autostash(
         .peel_to_commit()
         .map_err(|error| rebase_error(error.to_string()))?
         .id();
-    let replayed_nothing = repo
-        .graph_descendant_of(actual_head, upstream)
-        .map_err(|error| rebase_error(error.to_string()))?;
+    let replayed_nothing = after == actual_head
+        || (newbase.is_none()
+            && repo
+                .graph_descendant_of(actual_head, upstream)
+                .map_err(|error| rebase_error(error.to_string()))?);
     let applied_step_count = if replayed_nothing {
         NO_STEPS_APPLIED
     } else {
+        let replay_base = match newbase {
+            Some(oid) => oid,
+            None => upstream,
+        };
         let (applied, _) = repo
-            .graph_ahead_behind(after, upstream)
+            .graph_ahead_behind(after, replay_base)
             .map_err(|error| rebase_error(error.to_string()))?;
         u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
     };
@@ -204,7 +249,7 @@ pub fn continue_native_rebase(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, CONTINUE_FLAG, false, environment)?;
+    run(&repo, repo_path, &[CONTINUE_FLAG], false, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -214,7 +259,7 @@ pub fn skip_native_rebase(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, SKIP_FLAG, false, environment)?;
+    run(&repo, repo_path, &[SKIP_FLAG], false, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -224,7 +269,7 @@ pub fn abort_native_rebase(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_native_rebase(&repo)?;
-    run(&repo, repo_path, ABORT_FLAG, false, environment)?;
+    run(&repo, repo_path, &[ABORT_FLAG], false, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
@@ -253,7 +298,7 @@ pub(crate) fn native_rebase_state(repo: &Repository) -> bool {
 fn run(
     repo: &Repository,
     repo_path: &str,
-    argument: &str,
+    arguments: &[&str],
     autostash: bool,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
@@ -263,7 +308,7 @@ fn run(
         command.arg(AUTOSTASH_FLAG);
     }
     let mut child = command
-        .arg(argument)
+        .args(arguments)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()

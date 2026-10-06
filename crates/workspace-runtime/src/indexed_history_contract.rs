@@ -57,6 +57,7 @@ impl ReadOperation {
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
             Self::ResolveMergeBase { base_sha, head_sha } => sha(base_sha) && sha(head_sha),
             Self::Remotes { .. }
+            | Self::ResolveRepositoryProviderLink { .. }
             | Self::RemoteShow { .. }
             | Self::ConfiguredFetchRefspecs { .. }
             | Self::ConfiguredPullPolicy {}
@@ -159,6 +160,7 @@ impl ReadResult {
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
             (
                 Self::Remotes(_)
+                | Self::ResolveRepositoryProviderLink(_)
                 | Self::RemoteShow(_)
                 | Self::BuildRebase(_)
                 | Self::ParseRebase(_)

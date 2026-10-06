@@ -1,0 +1,14 @@
+DELETE FROM affected_ranges;
+DELETE FROM affected_packages;
+DELETE FROM aliases;
+DELETE FROM rejected_packages;
+DELETE FROM advisories;
+DELETE FROM sync_provenance;
+DROP INDEX rejected_package_normalized_lookup;
+DROP INDEX rejected_package_normalized_key;
+DROP INDEX affected_range_normalized_lookup;
+DROP INDEX affected_package_normalized_lookup;
+DROP INDEX affected_package_normalized_key;
+ALTER TABLE rejected_packages DROP COLUMN normalized_name;
+ALTER TABLE affected_ranges DROP COLUMN normalized_name;
+ALTER TABLE affected_packages DROP COLUMN normalized_name;

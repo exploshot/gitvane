@@ -35,6 +35,7 @@ const TOP_STASH = 'refs/stash'
 const TOPIC_BRANCH = 'e2e-topic'
 const STORY = 'story.txt'
 const REBASE_PANEL = 'section[aria-label="Interactive rebase"]'
+const PREPARE_PLAN = 'Prepare plan'
 const BRANCH_MENU = '.repository-switch-menu'
 const BRANCH_ALERTS = `${BRANCH_MENU} [role="alert"], .repository-switchers [role="alert"]`
 const REPOSITORY_SOURCE_MENU = '[data-ui="menu-button.panel"]'
@@ -126,6 +127,7 @@ async function waitForStagingReady(path, target) {
     const panel = document.querySelector('[data-ui="repo.diff"]')
     return panel?.getAttribute('aria-label') === selectedPath
       && panel.getAttribute('data-staging-ready') === selectedTarget
+      && panel.querySelector('.diff-viewport')?.getAttribute('aria-busy') === 'false'
   }, path, target))
 }
 async function openHistoryPurge() {
@@ -311,6 +313,8 @@ async function abortRetainedRebases() {
   if (!(await exists(await gitPath(SEQUENCER_ROOT)))) return
   await openRebaseMode()
   await browser.$('[data-rebase-recoveries-refresh]').waitForEnabled()
+  const recoveryError = await browser.$(`${REBASE_PANEL} [role="alert"]`)
+  if (await recoveryError.isExisting()) throw new Error(await recoveryError.getText())
   for (const path of await abortableRecoveryPaths()) {
     const inspect = await (await recoveryRow(path)).$('button=Inspect retained rebase')
     await inspect.waitForEnabled()
@@ -502,6 +506,17 @@ async function resolveBuffer(content, expectedState) {
   await browser.$(`${CONFLICT_PANEL} ${expectedState}`).waitForDisplayed()
 }
 
+async function prepareRebasePlan(upstream, head) {
+  const inputs = await browser.$$(`${REBASE_PANEL} fieldset input`)
+  assert.equal(inputs.length, 2)
+  await inputs[0].waitForEnabled()
+  await inputs[0].setValue(upstream)
+  await inputs[1].setValue(head)
+  const prepare = await browser.$(`${REBASE_PANEL} fieldset`).$(`button=${PREPARE_PLAN}`)
+  await prepare.waitForClickable()
+  await prepare.click()
+}
+
 async function prepareConflictingRebase() {
   const base = await commitFile('rebase.txt', 'base\n', 'Rebase base')
   await commitFile('rebase.txt', 'one\n', 'First replay')
@@ -509,12 +524,7 @@ async function prepareConflictingRebase() {
   await refreshUntilHead(original)
   await openRebaseMode()
   const panel = await browser.$('section[aria-label="Interactive rebase"]')
-  const inputs = await panel.$$('fieldset input')
-  assert.equal(inputs.length, 2)
-  await inputs[0].setValue(base)
-  await inputs[1].setValue(original)
-  await panel.$('button=Prepare plan').waitForEnabled()
-  await panel.$('button=Prepare plan').click()
+  await prepareRebasePlan(base, original)
   const first = await panel.$(`[data-rebase-commit="${(await git('rev-parse', 'HEAD~1')).trim()}"]`)
   await waitForDisplayedWithin(first, REBASE_PANEL)
   await selectOption(await first.$('select'), 'drop')
@@ -532,6 +542,19 @@ async function prepareConflictingRebase() {
   return { base, original, sequencer }
 }
 
+async function guardRecentRepositories() {
+  return browser.execute((key) => {
+    if (typeof window.__gitvaneOriginalStorageSetItem !== 'function') {
+      const originalSetItem = Storage.prototype.setItem
+      window.__gitvaneOriginalStorageSetItem = originalSetItem
+      Storage.prototype.setItem = function (candidate, value) {
+        if (candidate !== key) originalSetItem.call(this, candidate, value)
+      }
+    }
+    return localStorage.getItem(key)
+  }, RECENT_REPOSITORIES_STORAGE_KEY)
+}
+
 describe('real binary repository workflow', () => {
   let savedRecentRepositories
   let savedUserRecentRepositories
@@ -540,14 +563,7 @@ describe('real binary repository workflow', () => {
     await browser.switchToWindow(await browser.getWindowHandle())
     assert.equal(await browser.execute(() => window.__GITVANE_E2E_PROFILE__ === true), true)
     savedUserRecentRepositories = await browser.execute((key) => localStorage.getItem(key), USER_RECENT_REPOSITORIES_STORAGE_KEY)
-    savedRecentRepositories = await browser.execute((key) => {
-      const originalSetItem = Storage.prototype.setItem
-      window.__gitvaneOriginalStorageSetItem = originalSetItem
-      Storage.prototype.setItem = function (candidate, value) {
-        if (candidate !== key) originalSetItem.call(this, candidate, value)
-      }
-      return localStorage.getItem(key)
-    }, RECENT_REPOSITORIES_STORAGE_KEY)
+    savedRecentRepositories = await guardRecentRepositories()
   })
 
   after(async () => {
@@ -559,6 +575,14 @@ describe('real binary repository workflow', () => {
       else originalSetItem.call(localStorage, key, value)
     }, { key: RECENT_REPOSITORIES_STORAGE_KEY, value: savedRecentRepositories })
     assert.equal(await browser.execute((key) => localStorage.getItem(key), USER_RECENT_REPOSITORIES_STORAGE_KEY), savedUserRecentRepositories)
+  })
+
+  afterEach(async function () {
+    if (this.currentTest?.state !== 'failed') return
+    await browser.reloadSession()
+    await browser.switchToWindow(await browser.getWindowHandle())
+    assert.equal(await browser.execute(() => window.__GITVANE_E2E_PROFILE__ === true), true)
+    await guardRecentRepositories()
   })
 
   beforeEach(async () => {
@@ -778,11 +802,12 @@ describe('real binary repository workflow', () => {
     assert.equal((await git('show', 'HEAD:rebase.txt')).trim(), 'two')
     await cleanIndexAndWorktree()
     assert.ok((await git('-C', first.sequencer, 'rev-parse', '--is-inside-work-tree')).trim() === 'true')
-    await browser.$('button=Prepare another rebase').click()
+    const close = await browser.$(CLOSE_RECOVERY)
+    await close.waitForEnabled()
+    await close.click()
 
     const panel = await browser.$('section[aria-label="Interactive rebase"]')
-    await panel.$('button=Prepare plan').waitForEnabled()
-    await panel.$('button=Prepare plan').click()
+    await prepareRebasePlan(first.base, first.original)
     const firstCommit = (await git('rev-parse', 'HEAD~1')).trim()
     await waitForDisplayedWithin(await panel.$(`[data-rebase-commit="${firstCommit}"]`), REBASE_PANEL)
     const dropped = await panel.$(`[data-rebase-commit="${firstCommit}"]`)
@@ -978,18 +1003,34 @@ describe('real binary repository workflow', () => {
     await browser.$('[data-ui="explorer-manage-worktrees"]').click()
     const manager = await browser.$('[data-ui="worktree-manager"]')
     await manager.waitForDisplayed()
-    await manager.$('input[name="worktreeName"]').setValue(WORKTREE_NAME)
-    await manager.$('input[name="worktreePath"]').setValue(WORKTREE_NAME)
-    await manager.$('input[name="worktreeBranch"]').setValue(WORKTREE_BRANCH)
-    await manager.$('button[type="submit"]').click()
+    await browser.waitUntil(async () => await browser.execute(() => {
+      const manager = document.querySelector('[data-ui="worktree-manager"]')
+      const form = manager?.querySelector('form')
+      const fields = ['worktreeName', 'worktreePath', 'worktreeBranch']
+        .map(name => form?.querySelector(`input[name="${name}"]`))
+      const submit = form?.querySelector('button[type="submit"]')
+      return manager?.getAttribute('aria-busy') === 'false'
+        && fields.every(field => field instanceof HTMLInputElement && field.isConnected && !field.disabled)
+        && submit instanceof HTMLButtonElement && submit.isConnected && !submit.disabled
+    }), { timeoutMsg: 'worktree manager did not enable the create form' })
+    await browser.$('[data-ui="worktree-manager"] input[name="worktreeName"]').setValue(WORKTREE_NAME)
+    await browser.$('[data-ui="worktree-manager"] input[name="worktreePath"]').setValue(WORKTREE_NAME)
+    await browser.$('[data-ui="worktree-manager"] input[name="worktreeBranch"]').setValue(WORKTREE_BRANCH)
+    await browser.$('[data-ui="worktree-manager"] button[type="submit"]').click()
     await browser.waitUntil(async () => (await worktreePaths()).includes(WORKTREE_PATH))
     assert.deepEqual(await worktreePaths(), [repo, WORKTREE_PATH])
     assert.equal(await oid(WORKTREE_PATH), head)
     assert.equal((await gitAt(WORKTREE_PATH, 'symbolic-ref', '--short', 'HEAD')).trim(), WORKTREE_BRANCH)
     assert.equal(await oid(repo, `refs/heads/${WORKTREE_BRANCH}`), head)
-    const row = await manager.$(`[data-worktree-path="${WORKTREE_PATH}"]`)
-    await row.waitForDisplayed()
-    await row.$('[data-worktree-remove]').click()
+    const removeSelector = `[data-worktree-path="${WORKTREE_PATH}"] [data-worktree-remove]`
+    await browser.waitUntil(async () => await browser.execute((selector) => {
+      const manager = document.querySelector('[data-ui="worktree-manager"]')
+      const remove = manager?.querySelector(selector)
+      if (manager?.getAttribute('aria-busy') !== 'false'
+        || !(remove instanceof HTMLButtonElement) || !remove.isConnected || remove.disabled) return false
+      remove.click()
+      return true
+    }, removeSelector), { timeoutMsg: `worktree manager did not enable Remove for ${WORKTREE_PATH}` })
     const confirmation = await browser.$('[role="alertdialog"]')
     await confirmation.waitForDisplayed()
     assert.ok((await confirmation.getText()).includes(WORKTREE_PATH))

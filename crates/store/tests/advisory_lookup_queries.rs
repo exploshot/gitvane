@@ -88,6 +88,7 @@ fn lookup_batches_range_and_alias_reads_at_finding_limit() {
             &"a".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH),
             FETCHED_AT,
             expected.iter().cloned().map(Ok),
+            &[],
         )
         .expect("install corpus");
     store.update_pointer(&mut state, FETCHED_AT).expect("publish corpus");

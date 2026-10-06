@@ -1,28 +1,183 @@
+use crate::microvm::session::McpHostChannel;
+use crate::model_lanes::LaneLaunch;
 use crate::{
-    LeaseService, OwnedProcess, PublicationPermit, RepositoryLeaseFence, RepositoryLeasePermit,
-    WorkerOutputReceiver, WorkerProcessLaunch, WorkerTiming, WorktreeHandle, start_owned_process,
+    LeaseService, OwnedProcess, PublicationPermit, RawOutputReceiver, RawOutputUpdate,
+    RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLaunch, WorkerTiming, WorktreeHandle,
+    start_owned_process_raw,
 };
 use git_engine::{
-    AgentWorktreeIdentity, create_agent_worktree, identify_agent_worktree, inspect_agent_worktree,
-    remove_clean_agent_worktree, repository_identity,
+    AgentWorktreeIdentity, agent_worktree_path, create_agent_worktree, identify_agent_worktree,
+    inspect_agent_worktree, refuse_filtered_agent_worktree, remove_clean_agent_worktree,
+    repository_identity,
 };
-use shared_errors::{AgentRunError, Error, LeaseError, MicroVmStage, Result, WorkerError};
+use shared_errors::{
+    AgentRunError, AgentToolingRejection, Error, LeaseError, MicroVmRefusal, MicroVmStage, Result,
+    WorkerError,
+};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunState,
-    RunStepKind, RunStepState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
+    RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
+use shared_types::agent_tooling::{McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
-    GuestExit, MicroVmSessionId, SessionEvent, TeardownReport, TeardownResidue,
+    EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId, SessionEvent,
+    TeardownReport, TeardownResidue,
 };
 use shared_types::remote_workers::WorkerOutcome;
+use shared_types::remote_workers::{WorkerStream, WorkerTaskInput};
+use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 pub type AgentRunFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunnerControlFrame {
+    OutputTruncated { dropped_bytes: u64 },
+    OutputFrameLimitExceeded,
+    EgressDenied { host: EgressHost, reason: EgressDenyReason },
+    EgressAllowed { host: EgressHost },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunnerOutputFrame {
+    Stdout(EventBytes),
+    Stderr(EventBytes),
+    Control(RunnerControlFrame),
+    Terminal(RunnerLiveness),
+}
+
+pub struct RunnerOutputStream {
+    source: RunnerOutputSource,
+    run_id: AgentRunId,
+    last_sequence: u64,
+    finished: bool,
+}
+
+enum RunnerOutputSource {
+    Direct(RawOutputReceiver),
+    MicroVm(mpsc::Receiver<SessionEvent>, watch::Receiver<RunnerLiveness>),
+}
+
+impl RunnerOutputStream {
+    pub async fn recv(&mut self) -> Result<Option<RunnerOutputFrame>> {
+        if self.finished {
+            return Ok(None);
+        }
+        let frame = match &mut self.source {
+            RunnerOutputSource::Direct(output) => {
+                let update = output.recv().await.ok_or_else(|| runner_lost(self.run_id))?;
+                match update {
+                    RawOutputUpdate::Chunk { stream, bytes } => match stream {
+                        WorkerStream::Stdout => RunnerOutputFrame::Stdout(bytes),
+                        WorkerStream::Stderr => RunnerOutputFrame::Stderr(bytes),
+                    },
+                    RawOutputUpdate::Truncated { dropped_bytes } => {
+                        RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated {
+                            dropped_bytes,
+                        })
+                    }
+                    RawOutputUpdate::Finished { outcome } => {
+                        let status = match outcome {
+                            WorkerOutcome::Fenced {} => RunnerLiveness::Fenced,
+                            outcome => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
+                        };
+                        RunnerOutputFrame::Terminal(status)
+                    }
+                }
+            }
+            RunnerOutputSource::MicroVm(events, status) => loop {
+                match events.try_recv() {
+                    Ok(event) => break map_vm_output(event, &mut self.last_sequence)?,
+                    Err(mpsc::error::TryRecvError::Disconnected)
+                    | Err(mpsc::error::TryRecvError::Empty) => {}
+                }
+                match observed_liveness(IsolationClass::MicroVm, *status.borrow_and_update()) {
+                    RunnerLiveness::Exited(exit) => {
+                        break RunnerOutputFrame::Terminal(RunnerLiveness::Exited(exit));
+                    }
+                    RunnerLiveness::Fenced => {
+                        break RunnerOutputFrame::Terminal(RunnerLiveness::Fenced);
+                    }
+                    RunnerLiveness::Unknown => return Err(runner_lost(self.run_id)),
+                    RunnerLiveness::Alive => {}
+                }
+                if events.is_closed() {
+                    return Err(runner_lost(self.run_id));
+                }
+                tokio::select! {
+                    event = events.recv() => {
+                        break map_vm_output(event.ok_or_else(|| runner_lost(self.run_id))?,
+                            &mut self.last_sequence)?;
+                    }
+                    changed = status.changed() => {
+                        changed.map_err(|_| runner_lost(self.run_id))?;
+                    }
+                }
+            },
+        };
+        if matches!(frame, RunnerOutputFrame::Terminal(_)) {
+            self.finished = true;
+        }
+        Ok(Some(frame))
+    }
+}
+
+fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerOutputFrame> {
+    let sequence = match &event {
+        SessionEvent::Stdout { sequence, .. }
+        | SessionEvent::Stderr { sequence, .. }
+        | SessionEvent::OutputTruncated { sequence, .. }
+        | SessionEvent::OutputFrameLimitExceeded { sequence }
+        | SessionEvent::EgressDenied { sequence, .. }
+        | SessionEvent::EgressAllowed { sequence, .. }
+        | SessionEvent::Exited { sequence, .. } => *sequence,
+    };
+    if sequence <= *last_sequence || sequence == UNASSIGNED_EVENT_SEQUENCE {
+        return Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        });
+    }
+    if matches!(event, SessionEvent::OutputTruncated { dropped_bytes: 0, .. }) {
+        return Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        });
+    }
+    *last_sequence = sequence;
+    Ok(match event {
+        SessionEvent::Stdout { bytes, .. } => RunnerOutputFrame::Stdout(bytes),
+        SessionEvent::Stderr { bytes, .. } => RunnerOutputFrame::Stderr(bytes),
+        SessionEvent::OutputTruncated { dropped_bytes, .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { dropped_bytes })
+        }
+        SessionEvent::OutputFrameLimitExceeded { .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded)
+        }
+        SessionEvent::EgressDenied { host, reason, .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason })
+        }
+        SessionEvent::EgressAllowed { host, .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { host })
+        }
+        SessionEvent::Exited { outcome, .. } => {
+            if outcome == GuestExit::Lost {
+                return Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Stream,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                });
+            }
+            RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                outcome,
+            )))
+        }
+    })
+}
 
 const INITIAL_ATTEMPT: u64 = 0;
 const ATTEMPT_INCREMENT: u64 = 1;
@@ -98,6 +253,7 @@ pub struct RunHandle {
     checkpoint: Option<mpsc::Sender<oneshot::Sender<Result<()>>>>,
     stop_proven: Option<watch::Sender<bool>>,
     settled_stop: Mutex<Option<RunnerStopReport>>,
+    direct_output: StdMutex<Option<RawOutputReceiver>>,
 }
 
 enum RunHandleKind {
@@ -112,6 +268,23 @@ pub trait MicroVmBackendHandle: Send + Sync {
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
     fn stop(&self) -> AgentRunFuture<TeardownReport>;
+    fn open_host_mcp_channel(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<McpHostChannel> {
+        let _ = (run_id, fence);
+        Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
+    }
+    fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        let _ = (run_id, fence, revision);
+        Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
+    }
 }
 
 impl RunHandleKind {
@@ -128,6 +301,10 @@ impl RunHandleKind {
             Self::MicroVmSession(backend) => backend.cancel(),
         }
     }
+
+    fn observed_liveness(&self, status: RunnerLiveness) -> RunnerLiveness {
+        observed_liveness(self.isolation(), status)
+    }
 }
 
 impl Drop for RunHandle {
@@ -139,6 +316,35 @@ impl Drop for RunHandle {
 impl RunHandle {
     pub fn run_id(&self) -> AgentRunId {
         self.run_id
+    }
+
+    pub fn open_host_mcp_channel(
+        &self,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<McpHostChannel> {
+        match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(backend) => {
+                backend.open_host_mcp_channel(self.run_id, fence)
+            }
+            RunHandleKind::DirectProcess(_) => Box::pin(async {
+                Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+            }),
+        }
+    }
+
+    pub fn send_inbox_doorbell(
+        &self,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(backend) => {
+                backend.send_inbox_doorbell(self.run_id, fence, revision)
+            }
+            RunHandleKind::DirectProcess(_) => Box::pin(async {
+                Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+            }),
+        }
     }
 
     pub fn micro_vm(
@@ -162,11 +368,39 @@ impl RunHandle {
             checkpoint: None,
             stop_proven: None,
             settled_stop: Mutex::new(None),
+            direct_output: StdMutex::new(None),
         })
     }
 
     pub fn isolation(&self) -> IsolationClass {
         self.runner.isolation()
+    }
+
+    pub fn take_output(&self) -> AgentRunFuture<RunnerOutputStream> {
+        let source = match self.runner.as_ref() {
+            RunHandleKind::DirectProcess(_) => {
+                self.direct_output.lock().map_err(|_| runner_lost(self.run_id)).and_then(
+                    |mut output| {
+                        output
+                            .take()
+                            .map(RunnerOutputSource::Direct)
+                            .ok_or_else(|| run_error(AgentRunError::InvalidRequest))
+                    },
+                )
+            }
+            RunHandleKind::MicroVmSession(backend) => backend
+                .take_events()
+                .map(|events| RunnerOutputSource::MicroVm(events, self.status.clone())),
+        };
+        let run_id = self.run_id;
+        Box::pin(async move {
+            Ok(RunnerOutputStream {
+                source: source?,
+                run_id,
+                last_sequence: UNASSIGNED_EVENT_SEQUENCE,
+                finished: false,
+            })
+        })
     }
 
     pub fn take_micro_vm_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
@@ -256,11 +490,11 @@ impl RunHandle {
     pub fn terminal_waiter(&self) -> AgentRunFuture<()> {
         let mut status = self.status.clone();
         let run_id = self.run_id;
-        let isolation = self.isolation();
+        let runner = Arc::clone(&self.runner);
         Box::pin(async move {
             loop {
                 let current = *status.borrow_and_update();
-                match observed_liveness(isolation, current) {
+                match runner.observed_liveness(current) {
                     RunnerLiveness::Exited(_) | RunnerLiveness::Fenced => return Ok(()),
                     RunnerLiveness::Unknown => return Err(stop_unconfirmed(run_id)),
                     RunnerLiveness::Alive => {
@@ -286,7 +520,6 @@ fn observed_liveness(isolation: IsolationClass, status: RunnerLiveness) -> Runne
             RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Lost)),
         )
         | (IsolationClass::MicroVm, RunnerLiveness::Exited(RunnerExitEvidence::Process(_)))
-        | (IsolationClass::MicroVm, RunnerLiveness::Fenced)
         | (IsolationClass::DirectProcess, RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_))) => {
             RunnerLiveness::Unknown
         }
@@ -308,12 +541,20 @@ pub struct RunContext {
     pub required_isolation: IsolationClass,
     pub lease_fence: RepositoryLeaseFence,
     pub repository_path: String,
-    pub leased_root: PathBuf,
     pub worktree_handle: WorktreeHandle,
     pub owner: String,
     pub task: String,
+    pub input: AgentRunInput,
     pub timing: WorkerTiming,
     pub launch: WorkerProcessLaunch,
+    pub lane_launch: Option<LaneLaunch>,
+    pub guest_mcp: Option<GuestMcpAdmission>,
+}
+
+pub struct GuestMcpAdmission {
+    pub effective: EffectiveConfiguration,
+    pub activations: Vec<McpServerActivation>,
+    pub grant: RunToolGrant,
 }
 
 pub trait AgentRunner: Send + Sync {
@@ -347,21 +588,36 @@ impl AgentRunner for DirectProcessRunner {
         let leases = Arc::clone(&self.leases);
         Box::pin(async move {
             tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
+            context.input.validate()?;
             if context.required_isolation != IsolationClass::DirectProcess {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", context.required_isolation),
                 }));
             }
+            if context.guest_mcp.is_some() {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ServerActivationRejected,
+                });
+            }
+            if context.lane_launch.is_some() {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
+                });
+            }
             let run_id = context.run_id;
             let attempt = context.attempt;
+            let mut launch = context.launch;
+            let input = serde_json::to_string(&context.input)
+                .map_err(|_| run_error(AgentRunError::InvalidRequest))?;
+            launch.input = Some(WorkerTaskInput::try_from(input)?);
             let (process, output) = tokio::task::spawn_blocking(move || {
-                start_owned_process(
+                start_owned_process_raw(
                     leases,
                     context.worktree_handle,
                     &context.owner,
                     &context.task,
                     context.timing,
-                    context.launch,
+                    launch,
                 )
             })
             .await
@@ -381,7 +637,6 @@ impl AgentRunner for DirectProcessRunner {
                 _ => runner_lost(run_id),
             })?;
             let process = Arc::new(process);
-            tokio::spawn(drain_output(output));
             if process.wait_started().await.is_err() {
                 process.cancel();
                 return match process.wait().await {
@@ -418,6 +673,7 @@ impl AgentRunner for DirectProcessRunner {
                 checkpoint: None,
                 stop_proven: None,
                 settled_stop: Mutex::new(None),
+                direct_output: StdMutex::new(Some(output)),
             })
         })
     }
@@ -497,10 +753,6 @@ fn stop_direct_process(handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
     })
 }
 
-async fn drain_output(mut output: WorkerOutputReceiver) {
-    while output.recv().await.is_some() {}
-}
-
 #[derive(Debug, Clone)]
 pub enum RunTransition {
     Prepare {
@@ -529,8 +781,11 @@ pub enum RunTransition {
     Failed(RunFailure),
     RecoveryBlocked(RunFailure),
     Requeued,
+    RetryAfterLimit,
     Cleanup(WorktreeDisposition),
 }
+
+pub const MAX_LIMIT_ATTEMPTS: u64 = 3;
 
 pub fn apply_run_transition(
     current: &AgentRunRecord,
@@ -569,7 +824,8 @@ pub fn apply_run_transition(
         (RecoveryBlocked, RunTransition::RecoveryBlocked(_)) => {
             (RecoveryBlocked, RunStepKind::Reconcile)
         }
-        (RecoveryBlocked, RunTransition::Requeued) => (Queued, RunStepKind::Reconcile),
+        (Queued | RecoveryBlocked, RunTransition::Requeued) => (Queued, RunStepKind::Reconcile),
+        (Running, RunTransition::RetryAfterLimit) => (Queued, RunStepKind::Reconcile),
         (Completed | Failed | Cancelled, RunTransition::Cleanup(_)) => {
             (from, RunStepKind::WorktreeCleanup)
         }
@@ -644,7 +900,26 @@ pub fn apply_run_transition(
             next.run.failure = None;
         }
         RunTransition::Requeued => {
+            if from == RecoveryBlocked {
+                next.run.attempt = increment_attempt(next.run.attempt)?;
+            }
+            next.lease_id = None;
+            next.lease_fence = None;
+            next.owner_instance_id = None;
+            next.run.failure = None;
+            if next.run.worktree_id.is_some() {
+                next.run.disposition = WorktreeDisposition::Active;
+            }
+        }
+        RunTransition::RetryAfterLimit => {
+            if next.run.attempt.value() >= MAX_LIMIT_ATTEMPTS {
+                return Err(run_error(AgentRunError::LimitAttemptsExhausted {
+                    run_id: next.run.run_id.to_hex(),
+                    attempts: next.run.attempt.value(),
+                }));
+            }
             next.run.attempt = increment_attempt(next.run.attempt)?;
+            next.run.actual_isolation = None;
             next.lease_id = None;
             next.lease_fence = None;
             next.owner_instance_id = None;
@@ -762,7 +1037,6 @@ pub struct ReconcileReport {
 
 pub struct RepositoryLeaseScope<'a, P> {
     pub repository_path: &'a str,
-    pub leased_root: &'a Path,
     pub permit: &'a Arc<P>,
 }
 
@@ -864,15 +1138,14 @@ impl RunLifecycle {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
         if scope.permit.grant().record().worktree_path()
-            != scope.leased_root.join(run_id.to_hex()).as_path()
+            != agent_worktree_path(scope.repository_path, run_id)?.as_path()
         {
             return Err(fenced(&current.run));
         }
         let repository_path = scope.repository_path.to_owned();
-        let leased_root = scope.leased_root.to_path_buf();
         let identity = self
             .with_publication(&current, scope.permit, move || {
-                create_agent_worktree(&repository_path, &leased_root, run_id, worktree_id)
+                create_agent_worktree(&repository_path, run_id, worktree_id)
             })
             .await?;
         self.transition(run_id, revision, RunTransition::WorktreeCreated(identity), now_ms).await
@@ -896,14 +1169,14 @@ impl RunLifecycle {
         }
         self.check_reconcile_permit(&current, scope.permit.as_ref())?;
         let repository_path = scope.repository_path.to_owned();
-        let leased_root = scope.leased_root.to_path_buf();
         let identity = self
             .with_publication(&current, scope.permit, move || {
-                identify_agent_worktree(&repository_path, &leased_root, run_id)
+                identify_agent_worktree(&repository_path, run_id)
             })
             .await?;
         if identity.repository_id != current.run.repository_id
-            || scope.permit.grant().record().worktree_path() != identity.canonical_path.as_path()
+            || identity.canonical_path.parent()
+                != Some(scope.permit.grant().record().worktree_path())
         {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
@@ -963,13 +1236,31 @@ impl RunLifecycle {
         }
         self.inspect_worktree(
             &current,
-            &RepositoryLeaseScope {
-                repository_path: &context.repository_path,
-                leased_root: &context.leased_root,
-                permit,
-            },
+            &RepositoryLeaseScope { repository_path: &context.repository_path, permit },
         )
         .await?;
+        let worktree_path = context.worktree.canonical_path.clone();
+        let filter_check =
+            tokio::task::spawn_blocking(move || refuse_filtered_agent_worktree(&worktree_path))
+                .await
+                .map_err(|_| persistence())?;
+        match filter_check {
+            Err(
+                error @ Error::AgentRun {
+                    reason: AgentRunError::FilteredWorktreeUnavailable { .. },
+                },
+            ) => {
+                self.transition(
+                    run_id,
+                    revision,
+                    RunTransition::Failed(RunFailure::IsolationUnavailable),
+                    now_ms,
+                )
+                .await?;
+                return Err(error);
+            }
+            result => result?,
+        }
         let handle = self.start_with_fence(&current, permit, context).await?;
         match self
             .transition(run_id, revision, RunTransition::Started(self.runner.isolation()), now_ms)
@@ -1155,6 +1446,7 @@ impl RunLifecycle {
         revision: u64,
         scope: RepositoryLeaseScope<'_, P>,
         now_ms: i64,
+        output_capacity: usize,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.revision != revision {
@@ -1172,17 +1464,25 @@ impl RunLifecycle {
         }
         self.check_reconcile_permit(&current, scope.permit.as_ref())?;
         self.inspect_worktree(&current, &scope).await?;
-        self.transition(
-            run_id,
-            revision,
-            RunTransition::Resume {
+        let (next, step) = apply_run_transition(
+            &current,
+            &RunTransition::Resume {
                 lease_id: scope.permit.grant().record().holder().lease_id().to_hex(),
                 fence: scope.permit.grant().record().fence(),
                 owner_instance_id: scope.permit.grant().record().holder().owner().to_owned(),
             },
             now_ms,
-        )
-        .await
+        )?;
+        self.store
+            .transition_agent_run_reserving_output(
+                run_id,
+                revision,
+                next.clone(),
+                step,
+                output_capacity,
+            )
+            .await?;
+        Ok(next)
     }
 
     pub async fn reconcile_one<P: RepositoryLeasePermit + Sync + 'static>(
@@ -1283,9 +1583,7 @@ impl RunLifecycle {
     pub async fn reconcile<P, F>(&self, mut authority: F, now_ms: i64) -> Result<ReconcileReport>
     where
         P: RepositoryLeasePermit + Sync + 'static,
-        F: FnMut(
-            &AgentRunRecord,
-        ) -> Result<Option<(String, PathBuf, Arc<P>, ReconcileObservation)>>,
+        F: FnMut(&AgentRunRecord) -> Result<Option<(String, Arc<P>, ReconcileObservation)>>,
     {
         let mut cursor = None;
         let mut report = ReconcileReport::default();
@@ -1295,10 +1593,9 @@ impl RunLifecycle {
             for record in page.rows {
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
                 let settled = match authority(&record)? {
-                    Some((repository_path, leased_root, permit, observation)) => {
+                    Some((repository_path, permit, observation)) => {
                         let scope = RepositoryLeaseScope {
                             repository_path: &repository_path,
-                            leased_root: &leased_root,
                             permit: &permit,
                         };
                         self.reconcile_one(record.clone(), scope, observation, now_ms).await?
@@ -1386,12 +1683,11 @@ impl RunLifecycle {
         let inspection = self
             .with_publication(&current, scope.permit, {
                 let repository_path = scope.repository_path.to_owned();
-                let leased_root = scope.leased_root.to_path_buf();
                 let identity = identity.clone();
                 move || {
-                    inspect_agent_worktree(&repository_path, &leased_root, &identity).map_err(
-                        |_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }),
-                    )
+                    inspect_agent_worktree(&repository_path, &identity).map_err(|_| {
+                        run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+                    })
                 }
             })
             .await;
@@ -1424,9 +1720,8 @@ impl RunLifecycle {
                     )
                     .await?;
                 let repository_path = scope.repository_path.to_owned();
-                let leased_root = scope.leased_root.to_path_buf();
                 self.with_publication(&pending, scope.permit, move || {
-                    remove_clean_agent_worktree(&repository_path, &leased_root, &identity)
+                    remove_clean_agent_worktree(&repository_path, &identity)
                 })
                 .await?;
                 self.transition(
@@ -1464,6 +1759,7 @@ impl RunLifecycle {
         if !matches!(
             current.run.state,
             RunState::Pausing
+                | RunState::Running
                 | RunState::Paused
                 | RunState::Cancelling
                 | RunState::Completed
@@ -1800,7 +2096,7 @@ impl RunLifecycle {
             let mut status_open = true;
             let mut stop_open = true;
             loop {
-                let liveness = observed_liveness(isolation, *status.borrow_and_update());
+                let liveness = runner_handle.observed_liveness(*status.borrow_and_update());
                 let terminal =
                     matches!(liveness, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced);
                 let micro_vm_stopped =
@@ -1898,11 +2194,9 @@ impl RunLifecycle {
         if grant.common_repository_path() != Path::new(&record.run.repository_id)
             || record.lease_fence.is_some_and(|fence| fence != grant.record().fence().get())
             || record.lease_id.as_deref().is_some_and(|id| id != grant_lease_id.as_str())
-            || record
-                .run
-                .worktree_path
-                .as_deref()
-                .is_some_and(|path| Path::new(path) != grant.record().worktree_path())
+            || record.run.worktree_path.as_deref().is_some_and(|path| {
+                Path::new(path).parent() != Some(grant.record().worktree_path())
+            })
         {
             return Err(fenced(&record.run));
         }
@@ -1917,11 +2211,9 @@ impl RunLifecycle {
         let grant = permit.grant();
         if grant.common_repository_path() != Path::new(&record.run.repository_id)
             || record.lease_fence.is_some_and(|fence| grant.record().fence().get() <= fence)
-            || record
-                .run
-                .worktree_path
-                .as_deref()
-                .is_some_and(|path| Path::new(path) != grant.record().worktree_path())
+            || record.run.worktree_path.as_deref().is_some_and(|path| {
+                Path::new(path).parent() != Some(grant.record().worktree_path())
+            })
         {
             return Err(fenced(&record.run));
         }
@@ -1940,11 +2232,9 @@ impl RunLifecycle {
             || grant.record().fence().get() < fence
             || grant.record().fence().get() == fence
                 && record.lease_id.as_deref() != Some(grant_lease_id.as_str())
-            || record
-                .run
-                .worktree_path
-                .as_deref()
-                .is_some_and(|path| Path::new(path) != grant.record().worktree_path())
+            || record.run.worktree_path.as_deref().is_some_and(|path| {
+                Path::new(path).parent() != Some(grant.record().worktree_path())
+            })
         {
             return Err(fenced(&record.run));
         }
@@ -1989,11 +2279,10 @@ impl RunLifecycle {
     ) -> Result<()> {
         let identity = self.worktree_identity(record)?;
         let repository_path = scope.repository_path.to_owned();
-        let leased_root = scope.leased_root.to_path_buf();
         let run_id = record.run.run_id;
         let inspection = self
             .with_publication(record, scope.permit, move || {
-                inspect_agent_worktree(&repository_path, &leased_root, &identity).map_err(|_| {
+                inspect_agent_worktree(&repository_path, &identity).map_err(|_| {
                     run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
                 })
             })

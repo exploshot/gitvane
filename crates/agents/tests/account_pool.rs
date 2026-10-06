@@ -1,0 +1,520 @@
+use agents::{
+    AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
+    MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
+};
+use shared_errors::{AgentRunError, Error, Result};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+};
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_tooling::{LimitKind, LimitSignal, PositiveTimestamp, ResetTime};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use store::{AccountRegistryMutation, SqlStore, open_app_sql_store};
+
+const FIRST_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
+const SECOND_ACCOUNT: &str = "00000000-0000-0000-0000-000000000002";
+const MODEL_FAMILY: &str = "claude";
+const NOW_MS: i64 = 10_000;
+const RESET_MS: i64 = 20_000;
+const CAP: usize = 2;
+const ACCOUNT_COUNT: usize = 2;
+const RUN_ID_BYTES: usize = 16;
+const FIRST_RUN_ID: u8 = 1;
+const SECOND_RUN_ID: u8 = 2;
+const QUEUED_ID: u8 = 5;
+const RUN_IDS: [u8; 4] = [1, 2, 3, 4];
+
+struct FakeClock(AtomicI64);
+
+#[derive(Default)]
+struct FakeVendorLane {
+    attempts: Vec<(AgentRunId, AccountId)>,
+    completed: HashSet<AgentRunId>,
+}
+
+impl FakeVendorLane {
+    fn run(&mut self, lease: &AccountLease) -> Option<LimitSignal> {
+        self.attempts.push((lease.run_id, lease.account_id.clone()));
+        if self.attempts.len() == 1 {
+            Some(stated_limit())
+        } else {
+            self.completed.insert(lease.run_id);
+            None
+        }
+    }
+}
+
+impl FakeClock {
+    fn set(&self, at_ms: i64) {
+        self.0.store(at_ms, Ordering::SeqCst);
+    }
+}
+
+impl AccountPoolClock for FakeClock {
+    fn now_ms(&self) -> Result<i64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+fn account_id(raw: &str) -> AccountId {
+    AccountId::try_from(raw.to_owned()).expect("valid account")
+}
+
+fn definitions() -> (AccountRegistry, Vec<ModelAccount>) {
+    let profiles: Vec<_> = [FIRST_ACCOUNT, SECOND_ACCOUNT]
+        .into_iter()
+        .map(|raw| AccountProfile {
+            id: account_id(raw),
+            tool: AccountToolKind::ClaudeCode,
+            label: raw.to_owned(),
+            credential: AccountCredentialReference::SubscriptionProfile,
+            enabled: true,
+            concurrency_cap: CAP,
+            created_at_unix_seconds: 1,
+            updated_at_unix_seconds: 1,
+        })
+        .collect();
+    assert_eq!(profiles.len(), ACCOUNT_COUNT);
+    let accounts = profiles
+        .iter()
+        .map(|profile| ModelAccount {
+            id: profile.id.clone(),
+            credential_id: profile.id.clone(),
+            tool: profile.tool,
+            enabled: true,
+            concurrency_cap: CAP,
+            model_families: vec![MODEL_FAMILY.to_owned()],
+        })
+        .collect();
+    let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new()).expect("registry");
+    (registry, accounts)
+}
+
+fn fixture() -> (AccountPool, Arc<FakeClock>) {
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, accounts) = definitions();
+    let pool = AccountPool::new(&registry, accounts, clock.clone()).expect("pool");
+    (pool, clock)
+}
+
+fn persist_registry(store: &SqlStore, registry: &AccountRegistry) {
+    assert_eq!(registry.accounts().len(), ACCOUNT_COUNT);
+    let (_, mut revision) = store.load_configured_account_registry_revision().expect("empty");
+    for profile in registry.accounts() {
+        revision = store
+            .mutate_configured_account_registry(
+                revision,
+                AccountRegistryMutation::Add(profile.clone()),
+            )
+            .expect("account persisted");
+    }
+}
+
+fn package(id: u8, pin: Option<&str>, wait_for_cooling: bool) -> PoolPackage {
+    PoolPackage::new(
+        AgentRunId::from_bytes([id; RUN_ID_BYTES]),
+        MODEL_FAMILY.to_owned(),
+        pin.map(account_id),
+        wait_for_cooling,
+    )
+    .expect("package")
+}
+
+fn lease(admission: PoolAdmission) -> AccountLease {
+    match admission {
+        PoolAdmission::Leased(lease) => lease,
+        PoolAdmission::Queued => panic!("expected lease"),
+    }
+}
+
+fn stated_limit() -> LimitSignal {
+    LimitSignal::new(
+        LimitKind::Rate,
+        ResetTime::Stated { at_ms: PositiveTimestamp::new(RESET_MS).expect("reset") },
+        "fake_vendor".to_owned(),
+    )
+    .expect("signal")
+}
+
+#[test]
+fn accounts_times_cap_run_and_next_queues() {
+    let (pool, _) = fixture();
+    let mut leases = Vec::new();
+    assert_eq!(RUN_IDS.len(), ACCOUNT_COUNT * CAP);
+    for id in RUN_IDS {
+        leases.push(lease(pool.acquire(&package(id, None, true)).expect("admit")));
+    }
+    assert_eq!(leases.len(), ACCOUNT_COUNT * CAP);
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+    assert_eq!(
+        pool.acquire(&package(QUEUED_ID, None, true)).expect("queue"),
+        PoolAdmission::Queued
+    );
+    assert_eq!(
+        leases.iter().filter(|item| item.account_id == account_id(FIRST_ACCOUNT)).count(),
+        CAP
+    );
+    assert_eq!(
+        leases.iter().filter(|item| item.account_id == account_id(SECOND_ACCOUNT)).count(),
+        CAP
+    );
+}
+
+#[test]
+fn vendor_429_requeues_to_another_account_and_completes_once() {
+    let (pool, _) = fixture();
+    let package = package(FIRST_RUN_ID, None, true).enable_fallback_on_limit();
+    let mut vendor = FakeVendorLane::default();
+    let first = lease(pool.acquire(&package).expect("first"));
+    let signal = vendor.run(&first).expect("fake 429");
+    let second = lease(pool.limited(&first, &package, &signal).expect("requeue"));
+    assert_ne!(first.account_id, second.account_id);
+    assert_ne!(first.generation, second.generation);
+    assert_eq!(vendor.run(&second), None);
+    pool.complete(&second).expect("complete");
+    assert_eq!(vendor.attempts.len(), 2);
+    assert_eq!(vendor.completed.len(), 1);
+    assert!(vendor.completed.contains(&package.run_id));
+    assert!(pool.complete(&second).is_err());
+    assert!(pool.acquire(&package).is_err());
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), CAP);
+}
+
+#[test]
+fn default_limit_handling_resumes_the_same_account_after_reset() {
+    let (pool, clock) = fixture();
+    let first_package = package(FIRST_RUN_ID, None, true);
+    let first = lease(pool.acquire(&first_package).expect("first"));
+    assert_eq!(
+        pool.limited(&first, &first_package, &stated_limit()).expect("cool"),
+        PoolAdmission::Queued
+    );
+    let available = lease(pool.acquire(&package(SECOND_RUN_ID, None, true)).expect("available"));
+    assert_ne!(available.account_id, first.account_id);
+    clock.set(RESET_MS);
+    let resumed = lease(pool.acquire(&first_package).expect("resumed"));
+    assert_eq!(resumed.account_id, first.account_id);
+}
+
+#[test]
+fn equal_headroom_prefers_the_least_recently_limited_account() {
+    let (pool, clock) = fixture();
+    let first_package = package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true);
+    let first = lease(pool.acquire(&first_package).expect("first"));
+    assert_eq!(
+        pool.limited(&first, &first_package, &stated_limit()).expect("limit"),
+        PoolAdmission::Queued
+    );
+    clock.set(RESET_MS);
+    let chosen = lease(pool.acquire(&package(SECOND_RUN_ID, None, true)).expect("chosen"));
+    assert_eq!(chosen.account_id, account_id(SECOND_ACCOUNT));
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+}
+
+#[test]
+fn cooling_expires_at_the_stated_reset() {
+    let (pool, clock) = fixture();
+    let package = package(1, Some(FIRST_ACCOUNT), true);
+    let first = lease(pool.acquire(&package).expect("first"));
+    assert_eq!(
+        pool.limited(&first, &package, &stated_limit()).expect("cool"),
+        PoolAdmission::Queued
+    );
+    assert_eq!(
+        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        Some(CoolingUntil::Stated(PositiveTimestamp::new(RESET_MS).expect("reset")))
+    );
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), CAP);
+    clock.set(RESET_MS - 1);
+    assert_eq!(pool.acquire(&package).expect("before reset"), PoolAdmission::Queued);
+    clock.set(RESET_MS);
+    let next = lease(pool.acquire(&package).expect("at reset"));
+    assert_eq!(next.account_id, account_id(FIRST_ACCOUNT));
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+}
+
+#[test]
+fn pinned_package_waits_while_its_account_cools() {
+    let (pool, _) = fixture();
+    let pinned = package(1, Some(FIRST_ACCOUNT), false);
+    let first = lease(pool.acquire(&pinned).expect("first"));
+    assert_eq!(
+        pool.limited(&first, &pinned, &stated_limit()).expect("wait"),
+        PoolAdmission::Queued
+    );
+    assert_eq!(pool.acquire(&pinned).expect("wait"), PoolAdmission::Queued);
+    let other = lease(pool.acquire(&package(2, None, true)).expect("other"));
+    assert_eq!(other.account_id, account_id(SECOND_ACCOUNT));
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), CAP);
+}
+
+#[test]
+fn cancelling_a_package_releases_its_account_lease() {
+    let (pool, _) = fixture();
+    let first = lease(pool.acquire(&package(1, Some(FIRST_ACCOUNT), true)).expect("first"));
+    let second = lease(pool.acquire(&package(2, Some(FIRST_ACCOUNT), true)).expect("second"));
+    assert_ne!(first.run_id, second.run_id);
+    assert_eq!(
+        pool.acquire(&package(3, Some(FIRST_ACCOUNT), true)).expect("queue"),
+        PoolAdmission::Queued
+    );
+    pool.cancel(first.run_id).expect("cancel");
+    let replacement =
+        lease(pool.acquire(&package(3, Some(FIRST_ACCOUNT), true)).expect("replacement"));
+    assert_eq!(replacement.account_id, first.account_id);
+    assert!(pool.acquire(&package(1, Some(FIRST_ACCOUNT), true)).is_err());
+}
+
+#[test]
+fn crash_reconciliation_releases_only_stale_leases() {
+    let (pool, _) = fixture();
+    let lost = lease(pool.acquire(&package(1, Some(FIRST_ACCOUNT), true)).expect("lost"));
+    let live = lease(pool.acquire(&package(2, Some(FIRST_ACCOUNT), true)).expect("live"));
+    let live_agents = HashSet::from([live.run_id]);
+    assert_eq!(live_agents.len(), 1);
+    assert_eq!(pool.reconcile(&live_agents).expect("reconcile"), 1);
+    let replacement =
+        lease(pool.acquire(&package(3, Some(FIRST_ACCOUNT), true)).expect("replacement"));
+    assert_eq!(replacement.account_id, lost.account_id);
+    assert!(pool.complete(&lost).is_err());
+    assert_eq!(
+        pool.acquire(&package(4, Some(FIRST_ACCOUNT), true)).expect("queue"),
+        PoolAdmission::Queued
+    );
+}
+
+#[test]
+fn durable_restart_reconciles_held_leases_against_live_agents() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    let pool = AccountPool::new_durable(&registry, accounts, clock.clone(), store.clone())
+        .expect("durable pool");
+    let lost = lease(pool.acquire(&package(1, Some(FIRST_ACCOUNT), true)).expect("lost"));
+    let live = lease(pool.acquire(&package(2, Some(FIRST_ACCOUNT), true)).expect("live"));
+    assert_ne!(lost.run_id, live.run_id);
+    drop(pool);
+    let restored =
+        AccountPool::load_existing(store, clock).expect("load pool").expect("restored pool");
+    let live_agents = HashSet::from([live.run_id]);
+    assert_eq!(live_agents.len(), 1);
+    assert_eq!(restored.reconcile(&live_agents).expect("reconcile"), 1);
+    let replacement =
+        lease(restored.acquire(&package(3, Some(FIRST_ACCOUNT), true)).expect("replacement"));
+    assert_eq!(replacement.account_id, lost.account_id);
+    assert!(restored.complete(&lost).is_err());
+}
+
+#[test]
+fn durable_pool_applies_changed_account_capacity_and_enabled_state() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, mut accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    assert_eq!(accounts.len(), ACCOUNT_COUNT);
+    let initial =
+        AccountPool::new_durable(&registry, accounts.clone(), clock.clone(), store.clone())
+            .expect("initial pool");
+    assert_eq!(initial.capacity(MODEL_FAMILY).expect("initial capacity"), ACCOUNT_COUNT * CAP);
+    drop(initial);
+    accounts[0].concurrency_cap = 1;
+    accounts[1].enabled = false;
+    let restored =
+        AccountPool::new_durable(&registry, accounts, clock, store).expect("updated pool");
+    assert_eq!(restored.capacity(MODEL_FAMILY).expect("updated capacity"), 1);
+}
+
+#[test]
+fn lowering_cap_below_live_leases_queues_next_admission() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, mut accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    assert_eq!(accounts.len(), ACCOUNT_COUNT);
+    accounts[1].enabled = false;
+    let pool =
+        AccountPool::new_durable(&registry, accounts.clone(), clock.clone(), Arc::clone(&store))
+            .expect("initial pool");
+    let first = lease(
+        pool.acquire(&package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("first lease"),
+    );
+    let second = lease(
+        pool.acquire(&package(SECOND_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("second lease"),
+    );
+    accounts[0].concurrency_cap = 1;
+    let updated = AccountPool::new_durable(&registry, accounts, clock, store).expect("lowered cap");
+    assert_eq!(updated.snapshot().expect("snapshot")[0].running, CAP);
+    assert_eq!(
+        updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("queued"),
+        PoolAdmission::Queued
+    );
+    updated.release(&first).expect("release first");
+    assert_eq!(
+        updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("still queued"),
+        PoolAdmission::Queued
+    );
+    updated.release(&second).expect("release second");
+    assert!(matches!(
+        updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("admitted"),
+        PoolAdmission::Leased(_)
+    ));
+}
+
+#[test]
+fn no_wait_errors_only_when_every_eligible_account_cools() {
+    let (pool, _) = fixture();
+    let first_package = package(1, Some(FIRST_ACCOUNT), true);
+    let second_package = package(2, Some(SECOND_ACCOUNT), true);
+    let first = lease(pool.acquire(&first_package).expect("first"));
+    let second = lease(pool.acquire(&second_package).expect("second"));
+    assert_eq!(
+        pool.limited(&first, &first_package, &stated_limit()).expect("first cool"),
+        PoolAdmission::Queued
+    );
+    assert_eq!(
+        pool.limited(&second, &second_package, &stated_limit()).expect("second cool"),
+        PoolAdmission::Queued
+    );
+    let result = pool.acquire(&package(3, None, false));
+    assert!(matches!(result, Err(Error::AgentRun { reason: AgentRunError::PoolCooling })));
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), 0);
+}
+
+#[test]
+fn absent_vendor_reset_uses_a_typed_estimate() {
+    let (pool, _) = fixture();
+    let package = package(1, Some(FIRST_ACCOUNT), true);
+    let first = lease(pool.acquire(&package).expect("first"));
+    let signal = LimitSignal::new(LimitKind::Quota, ResetTime::Absent, "fake_vendor".to_owned())
+        .expect("signal");
+    assert_eq!(pool.limited(&first, &package, &signal).expect("cool"), PoolAdmission::Queued);
+    assert_eq!(
+        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        Some(CoolingUntil::Estimated(
+            PositiveTimestamp::new(NOW_MS + MIN_POOL_BACKOFF_MS).expect("estimate")
+        ))
+    );
+}
+
+#[test]
+fn dropping_a_held_account_lease_releases_capacity() {
+    let (pool, _) = fixture();
+    let pool = Arc::new(pool);
+    let first_package = package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true);
+    let first = lease(pool.acquire(&first_package).expect("first"));
+    let guard = AccountLeaseGuard::new(Arc::clone(&pool), first);
+    let second =
+        lease(pool.acquire(&package(SECOND_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("second"));
+    assert_eq!(
+        pool.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("queued"),
+        PoolAdmission::Queued
+    );
+    drop(guard);
+    let replacement =
+        lease(pool.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("replacement"));
+    assert_eq!(replacement.account_id, second.account_id);
+}
+
+#[test]
+fn vendor_stated_reset_is_preserved_beyond_estimated_backoff() {
+    let (pool, _) = fixture();
+    let package = package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true);
+    let first = lease(pool.acquire(&package).expect("first"));
+    let distant_reset = NOW_MS + MAX_POOL_BACKOFF_MS + MAX_POOL_BACKOFF_MS;
+    let signal = LimitSignal::new(
+        LimitKind::Rate,
+        ResetTime::Stated { at_ms: PositiveTimestamp::new(distant_reset).expect("reset") },
+        "fake_vendor".to_owned(),
+    )
+    .expect("signal");
+    assert_eq!(pool.limited(&first, &package, &signal).expect("limited"), PoolAdmission::Queued);
+    assert_eq!(
+        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        Some(CoolingUntil::Stated(PositiveTimestamp::new(distant_reset).expect("stated reset")))
+    );
+}
+
+#[test]
+fn durable_instances_admit_one_last_slot_once() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, mut accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    assert_eq!(accounts.len(), ACCOUNT_COUNT);
+    accounts[0].concurrency_cap = 1;
+    accounts[1].enabled = false;
+    let first = AccountPool::new_durable(&registry, accounts.clone(), clock.clone(), store.clone())
+        .expect("first instance");
+    let second =
+        AccountPool::new_durable(&registry, accounts, clock, store).expect("second instance");
+    let held = lease(first.acquire(&package(FIRST_RUN_ID, None, true)).expect("first lease"));
+    assert_eq!(
+        second.acquire(&package(SECOND_RUN_ID, None, true)).expect("second admission"),
+        PoolAdmission::Queued
+    );
+    first.release(&held).expect("release");
+    let next = lease(second.acquire(&package(SECOND_RUN_ID, None, true)).expect("new lease"));
+    assert_eq!(next.account_id, held.account_id);
+}
+
+#[test]
+fn unconfirmed_stop_keeps_durable_lease_until_reconciliation() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, mut accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    assert_eq!(accounts.len(), ACCOUNT_COUNT);
+    accounts[0].concurrency_cap = 1;
+    accounts[1].enabled = false;
+    let pool = Arc::new(
+        AccountPool::new_durable(&registry, accounts, clock.clone(), store.clone())
+            .expect("durable pool"),
+    );
+    let held = lease(pool.acquire(&package(FIRST_RUN_ID, None, true)).expect("lease"));
+    let mut guard = AccountLeaseGuard::new(Arc::clone(&pool), held.clone());
+    guard.preserve_for_recovery().expect("preserve");
+    drop(guard);
+    drop(pool);
+    let restored = AccountPool::load_existing(store, clock).expect("load").expect("durable state");
+    assert_eq!(
+        restored.acquire(&package(SECOND_RUN_ID, None, true)).expect("before recovery"),
+        PoolAdmission::Queued
+    );
+    let live = HashSet::from([held.run_id]);
+    assert_eq!(live.len(), 1);
+    assert_eq!(restored.reconcile(&live).expect("unconfirmed recovery"), 0);
+    assert_eq!(restored.reconcile(&HashSet::new()).expect("confirmed recovery"), 1);
+    assert!(matches!(
+        restored.acquire(&package(SECOND_RUN_ID, None, true)).expect("after recovery"),
+        PoolAdmission::Leased(_)
+    ));
+}
+
+#[test]
+fn all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit() {
+    let (pool, _) = fixture();
+    let pool = Arc::new(pool);
+    let first_package = package(FIRST_RUN_ID, None, false).enable_fallback_on_limit();
+    let first = lease(pool.acquire(&first_package).expect("first"));
+    let second_package = package(SECOND_RUN_ID, Some(SECOND_ACCOUNT), true);
+    let second = lease(pool.acquire(&second_package).expect("second"));
+    assert_eq!(
+        pool.limited(&second, &second_package, &stated_limit()).expect("second limit"),
+        PoolAdmission::Queued
+    );
+    let mut guard = AccountLeaseGuard::new(Arc::clone(&pool), first);
+    assert!(matches!(
+        guard.limited(&first_package, &stated_limit()),
+        Err(Error::AgentRun { reason: AgentRunError::PoolCooling })
+    ));
+    assert!(guard.lease().is_err());
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), 0);
+}

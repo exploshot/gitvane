@@ -5,13 +5,13 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunStep, IsolationClass, RunAttempt,
-    RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
-    WorktreeId, validate_repository_id,
+    AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunStep, IsolationClass,
+    RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState,
+    WorktreeDisposition, WorktreeId, validate_repository_id,
 };
 
 use crate::sql::error::write_transaction;
-use crate::sql::schema::{agent_run_steps, agent_runs};
+use crate::sql::schema::{agent_run_steps, agent_run_unread_output, agent_runs};
 use crate::sql::tables::AGENT_RUNS_TABLE;
 use crate::sql::worker::SqlStore;
 
@@ -27,11 +27,16 @@ const MAX_TASK_REF_BYTES: usize = 4096;
 const MAX_METADATA_BYTES: usize = 4096;
 const INSERT_OPERATION: &str = "agent_run_insert";
 const TRANSITION_OPERATION: &str = "agent_run_transition";
+const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
+const OUTPUT_PENDING: &str = "pending";
+const OUTPUT_UNREAD: &str = "unread";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRunRecord {
     pub run: AgentRun,
+    pub source_worktree_path: Option<String>,
     pub task_ref: String,
+    pub input: Option<AgentRunInput>,
     pub worktree_admin_identity: Option<String>,
     pub lease_id: Option<String>,
     pub lease_fence: Option<u64>,
@@ -69,6 +74,8 @@ struct DbAgentRun {
     created_at_ms: i64,
     updated_at_ms: i64,
     ended_at_ms: Option<i64>,
+    input_json: Option<String>,
+    source_worktree_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Queryable)]
@@ -152,6 +159,16 @@ fn positive_u64(value: i64) -> Result<u64> {
 fn validate_record(record: &AgentRunRecord) -> Result<()> {
     let run = &record.run;
     run.validate()?;
+    if record.source_worktree_path.as_ref().is_some_and(|path| {
+        path.is_empty()
+            || !std::path::Path::new(path).is_absolute()
+            || path.chars().any(char::is_control)
+    }) {
+        return Err(invalid_request());
+    }
+    if let Some(input) = &record.input {
+        input.validate()?;
+    }
     if record.task_ref.trim().is_empty()
         || record.task_ref.len() > MAX_TASK_REF_BYTES
         || record.task_ref.chars().any(char::is_control)
@@ -191,9 +208,16 @@ impl DbAgentRun {
             repository_id: run.repository_id.clone(),
             worktree_id: run.worktree_id.map(WorktreeId::to_hex),
             worktree_path: run.worktree_path.clone(),
+            source_worktree_path: record.source_worktree_path.clone(),
             worktree_admin_identity: record.worktree_admin_identity.clone(),
             kind: encode(&run.kind)?,
             task_ref: record.task_ref.clone(),
+            input_json: record
+                .input
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|_| invalid_request())?,
             state: encode(&run.state)?,
             required_isolation: encode(&run.required_isolation)?,
             actual_isolation: encode_optional(&run.actual_isolation)?,
@@ -234,7 +258,12 @@ impl DbAgentRun {
         };
         let record = AgentRunRecord {
             run,
+            source_worktree_path: self.source_worktree_path,
             task_ref: self.task_ref,
+            input: self
+                .input_json
+                .map(|json| serde_json::from_str(&json).map_err(|_| persistence()))
+                .transpose()?,
             worktree_admin_identity: self.worktree_admin_identity,
             lease_id: self.lease_id,
             lease_fence: self.lease_fence.map(positive_u64).transpose()?,
@@ -322,6 +351,7 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
         (Paused | RecoveryBlocked, Queued) => {
             matches!(step, RunStepKind::Admission | RunStepKind::Reconcile)
         }
+        (Running, Queued) => step == RunStepKind::Reconcile,
         (Queued | Preparing | Running | Paused | RecoveryBlocked, Cancelling) => {
             step == RunStepKind::Stop
         }
@@ -376,16 +406,143 @@ fn page_records(rows: Vec<DbAgentRun>, limit: u32) -> Result<AgentRunRecordPage>
 
 fn page(rows: Vec<DbAgentRun>, limit: u32) -> Result<AgentRunPage> {
     let records = page_records(rows, limit)?;
-    Ok(AgentRunPage {
-        rows: records.rows.into_iter().map(|record| record.run).collect(),
-        next_cursor: records.next_cursor,
-    })
+    AgentRunPage::new(
+        records.rows.into_iter().map(|record| record.run).collect(),
+        records.next_cursor,
+    )
 }
 
 pub struct AgentRunRepository;
 
 impl AgentRunRepository {
+    pub fn unread_output_count(connection: &mut SqliteConnection) -> Result<usize> {
+        let count: i64 = agent_run_unread_output::table
+            .filter(agent_run_unread_output::state.eq(OUTPUT_UNREAD))
+            .count()
+            .get_result(connection)
+            .map_err(|_| persistence())?;
+        usize::try_from(count).map_err(|_| persistence())
+    }
+
+    pub fn has_unread_output(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+    ) -> Result<bool> {
+        let found: Option<String> = agent_run_unread_output::table
+            .find(run_id.to_hex())
+            .filter(agent_run_unread_output::state.eq(OUTPUT_UNREAD))
+            .select(agent_run_unread_output::run_id)
+            .first(connection)
+            .optional()
+            .map_err(|_| persistence())?;
+        Ok(found.is_some())
+    }
+
+    fn reserved_output_count(connection: &mut SqliteConnection) -> Result<usize> {
+        let count: i64 = agent_run_unread_output::table
+            .count()
+            .get_result(connection)
+            .map_err(|_| persistence())?;
+        usize::try_from(count).map_err(|_| persistence())
+    }
+
+    fn insert_pending_output(connection: &mut SqliteConnection, run_id: AgentRunId) -> Result<()> {
+        diesel::insert_into(agent_run_unread_output::table)
+            .values((
+                agent_run_unread_output::run_id.eq(run_id.to_hex()),
+                agent_run_unread_output::state.eq(OUTPUT_PENDING),
+            ))
+            .execute(connection)
+            .map_err(|_| persistence())?;
+        Ok(())
+    }
+
+    pub fn reserve_pending_output(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        capacity: usize,
+    ) -> Result<()> {
+        write_transaction(connection, OUTPUT_RESERVE_OPERATION, AGENT_RUNS_TABLE, |connection| {
+            if agent_run_unread_output::table
+                .find(run_id.to_hex())
+                .select(agent_run_unread_output::run_id)
+                .first::<String>(connection)
+                .optional()
+                .map_err(|_| persistence())?
+                .is_some()
+            {
+                return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
+            }
+            if Self::reserved_output_count(connection)? >= capacity {
+                return Err(run_error(AgentRunError::OutputRetentionCapacity));
+            }
+            Self::insert_pending_output(connection, run_id)
+        })
+    }
+
+    pub fn release_pending_output(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+    ) -> Result<()> {
+        diesel::delete(
+            agent_run_unread_output::table
+                .find(run_id.to_hex())
+                .filter(agent_run_unread_output::state.eq(OUTPUT_PENDING)),
+        )
+        .execute(connection)
+        .map_err(|_| persistence())?;
+        Ok(())
+    }
+
+    pub fn promote_pending_output(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+    ) -> Result<()> {
+        diesel::update(
+            agent_run_unread_output::table
+                .find(run_id.to_hex())
+                .filter(agent_run_unread_output::state.eq(OUTPUT_PENDING)),
+        )
+        .set(agent_run_unread_output::state.eq(OUTPUT_UNREAD))
+        .execute(connection)
+        .map_err(|_| persistence())?;
+        Ok(())
+    }
+
+    pub fn consume_unread_output(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+    ) -> Result<()> {
+        let changed = diesel::delete(
+            agent_run_unread_output::table
+                .find(run_id.to_hex())
+                .filter(agent_run_unread_output::state.eq(OUTPUT_UNREAD)),
+        )
+        .execute(connection)
+        .map_err(|_| persistence())?;
+        if changed != 1 {
+            return Err(persistence());
+        }
+        Ok(())
+    }
+
     pub fn insert(connection: &mut SqliteConnection, record: &AgentRunRecord) -> Result<()> {
+        Self::insert_with_output_capacity(connection, record, None)
+    }
+
+    pub fn insert_bounded(
+        connection: &mut SqliteConnection,
+        record: &AgentRunRecord,
+        capacity: usize,
+    ) -> Result<()> {
+        Self::insert_with_output_capacity(connection, record, Some(capacity))
+    }
+
+    fn insert_with_output_capacity(
+        connection: &mut SqliteConnection,
+        record: &AgentRunRecord,
+        capacity: Option<usize>,
+    ) -> Result<()> {
         let row = DbAgentRun::from_record(record)?;
         if record.run.state != RunState::Queued
             || record.run.revision != FIRST_REVISION
@@ -414,6 +571,11 @@ impl AgentRunRepository {
             failure: None,
         })?;
         write_transaction(connection, INSERT_OPERATION, AGENT_RUNS_TABLE, |connection| {
+            if let Some(capacity) = capacity
+                && Self::reserved_output_count(connection)? >= capacity
+            {
+                return Err(run_error(AgentRunError::OutputRetentionCapacity));
+            }
             diesel::insert_into(agent_runs::table)
                 .values(&row)
                 .execute(connection)
@@ -422,6 +584,9 @@ impl AgentRunRepository {
                 .values(admission)
                 .execute(connection)
                 .map_err(|_| persistence())?;
+            if capacity.is_some() {
+                Self::insert_pending_output(connection, record.run.run_id)?;
+            }
             Ok(())
         })
     }
@@ -442,6 +607,35 @@ impl AgentRunRepository {
         revision: u64,
         next: &AgentRunRecord,
         step: &AgentRunStep,
+    ) -> Result<AgentRun> {
+        Self::transition_with_output_capacity(connection, run_id, revision, next, step, None)
+    }
+
+    pub fn transition_reserving_output(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+        capacity: usize,
+    ) -> Result<AgentRun> {
+        Self::transition_with_output_capacity(
+            connection,
+            run_id,
+            revision,
+            next,
+            step,
+            Some(capacity),
+        )
+    }
+
+    fn transition_with_output_capacity(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+        capacity: Option<usize>,
     ) -> Result<AgentRun> {
         let row = DbAgentRun::from_record(next)?;
         if next.run.run_id != run_id
@@ -467,6 +661,7 @@ impl AgentRunRepository {
                 || current.run.kind != next.run.kind
                 || current.run.required_isolation != next.run.required_isolation
                 || current.task_ref != next.task_ref
+                || current.input != next.input
                 || current.run.created_at_ms != next.run.created_at_ms
                 || next.run.updated_at_ms < current.run.updated_at_ms
                 || next.run.attempt.value() < current.run.attempt.value()
@@ -477,10 +672,14 @@ impl AgentRunRepository {
                         (current.run.state, next.run.state),
                         (RunState::Queued, RunState::Preparing)
                             | (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                            | (RunState::Running, RunState::Queued)
                     )
                 || matches!(
                     (current.run.state, next.run.state),
-                    (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                    (
+                        RunState::Paused | RunState::RecoveryBlocked | RunState::Running,
+                        RunState::Queued
+                    )
                 ) && next.run.attempt == current.run.attempt
                 || current.run.worktree_id.is_some()
                     && (current.run.worktree_id != next.run.worktree_id
@@ -518,6 +717,33 @@ impl AgentRunRepository {
                     to: encode(&next.run.state)?,
                 }));
             }
+            if current.run.state == RunState::Running && next.run.state == RunState::Queued {
+                diesel::delete(agent_run_unread_output::table.find(run_id.to_hex()))
+                    .execute(connection)
+                    .map_err(|_| persistence())?;
+            }
+            if let Some(capacity) = capacity {
+                if current.run.state != RunState::Paused
+                    || next.run.state != RunState::Queued
+                    || step.kind != RunStepKind::Admission
+                {
+                    return Err(invalid_request());
+                }
+                if agent_run_unread_output::table
+                    .find(run_id.to_hex())
+                    .select(agent_run_unread_output::run_id)
+                    .first::<String>(connection)
+                    .optional()
+                    .map_err(|_| persistence())?
+                    .is_some()
+                {
+                    return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
+                }
+                if Self::reserved_output_count(connection)? >= capacity {
+                    return Err(run_error(AgentRunError::OutputRetentionCapacity));
+                }
+                Self::insert_pending_output(connection, run_id)?;
+            }
             let last: Option<i64> = agent_run_steps::table
                 .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
                 .select(max(agent_run_steps::sequence))
@@ -548,6 +774,11 @@ impl AgentRunRepository {
                     }
                     _ => persistence(),
                 })?;
+            if next.run.state == RunState::Running {
+                Self::promote_pending_output(connection, run_id)?;
+            } else if matches!(next.run.state, RunState::Failed | RunState::Cancelled) {
+                Self::release_pending_output(connection, run_id)?;
+            }
             Ok(next.run.clone())
         })
     }
@@ -606,14 +837,17 @@ impl AgentRunRepository {
     pub fn steps_since(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
-        after_sequence: u64,
+        after_sequence: Option<u64>,
         limit: u32,
     ) -> Result<Vec<AgentRunStep>> {
         Self::get(connection, run_id)?;
         let query_limit = page_limit(limit)? - i64::from(PAGE_PROBE);
-        let rows: Vec<DbAgentRunStep> = agent_run_steps::table
-            .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
-            .filter(agent_run_steps::sequence.gt(positive_i64(after_sequence)?))
+        let mut query =
+            agent_run_steps::table.filter(agent_run_steps::run_id.eq(run_id.to_hex())).into_boxed();
+        if let Some(after) = after_sequence {
+            query = query.filter(agent_run_steps::sequence.gt(positive_i64(after)?));
+        }
+        let rows: Vec<DbAgentRunStep> = query
             .order(agent_run_steps::sequence.asc())
             .limit(query_limit)
             .load(connection)
@@ -657,10 +891,56 @@ impl AgentRunRepository {
 }
 
 impl SqlStore {
+    pub async fn unread_agent_run_output_count(&self) -> Result<usize> {
+        self.call(AgentRunRepository::unread_output_count).await.map_err(typed_store_error)
+    }
+
+    pub async fn agent_run_has_unread_output(&self, run_id: AgentRunId) -> Result<bool> {
+        self.call(move |connection| AgentRunRepository::has_unread_output(connection, run_id))
+            .await
+            .map_err(typed_store_error)
+    }
+
+    pub async fn reserve_agent_run_pending_output(
+        &self,
+        run_id: AgentRunId,
+        capacity: usize,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            AgentRunRepository::reserve_pending_output(connection, run_id, capacity)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn release_agent_run_pending_output(&self, run_id: AgentRunId) -> Result<()> {
+        self.call(move |connection| AgentRunRepository::release_pending_output(connection, run_id))
+            .await
+            .map_err(typed_store_error)
+    }
+
+    pub async fn consume_agent_run_unread_output(&self, run_id: AgentRunId) -> Result<()> {
+        self.call(move |connection| AgentRunRepository::consume_unread_output(connection, run_id))
+            .await
+            .map_err(typed_store_error)
+    }
+
     pub async fn insert_agent_run(&self, record: AgentRunRecord) -> Result<()> {
         self.call(move |connection| AgentRunRepository::insert(connection, &record))
             .await
             .map_err(typed_store_error)
+    }
+
+    pub async fn insert_bounded_agent_run(
+        &self,
+        record: AgentRunRecord,
+        capacity: usize,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            AgentRunRepository::insert_bounded(connection, &record, capacity)
+        })
+        .await
+        .map_err(typed_store_error)
     }
 
     pub async fn get_agent_run(&self, run_id: AgentRunId) -> Result<AgentRunRecord> {
@@ -678,6 +958,23 @@ impl SqlStore {
     ) -> Result<AgentRun> {
         self.call(move |connection| {
             AgentRunRepository::transition(connection, run_id, revision, &next, &step)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn transition_agent_run_reserving_output(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        next: AgentRunRecord,
+        step: AgentRunStep,
+        capacity: usize,
+    ) -> Result<AgentRun> {
+        self.call(move |connection| {
+            AgentRunRepository::transition_reserving_output(
+                connection, run_id, revision, &next, &step, capacity,
+            )
         })
         .await
         .map_err(typed_store_error)
@@ -715,7 +1012,7 @@ impl SqlStore {
         limit: u32,
     ) -> Result<Vec<AgentRunStep>> {
         self.call(move |connection| {
-            AgentRunRepository::steps_since(connection, run_id, after_sequence, limit)
+            AgentRunRepository::steps_since(connection, run_id, Some(after_sequence), limit)
         })
         .await
         .map_err(typed_store_error)

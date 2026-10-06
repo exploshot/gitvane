@@ -3,23 +3,56 @@
 let
   lib = pkgs.lib;
   busybox = pkgs.busybox;
-  git = pkgs.git;
+  git = pkgs.gitMinimal;
   nodejs = pkgs.nodejs_22;
   python3 = pkgs.python3;
   claudeCode = pkgsUnstable.claude-code;
   codex = pkgsUnstable.codex;
+  commandPackages = {
+    busybox = busybox;
+    claude-code = claudeCode;
+    codex = codex;
+    gitvane-egress = egressClient;
+    git = git;
+    gitvane-task-service = taskService;
+    nodejs = nodejs;
+    python3 = python3;
+  };
+  guestCommands = builtins.fromJSON (builtins.readFile ./guest-commands.json);
+  doorbellCommands = builtins.filter (command: command ? doorbell_prefix) guestCommands;
+  doorbellCommand = if builtins.length doorbellCommands == 1 then builtins.head doorbellCommands else throw "expected one inbox doorbell command";
+  commandHeader = pkgs.writeText "gitvane-guest-commands.h" (
+    "static const char *const commands[] = { 0, "
+    + lib.concatMapStringsSep ", " (command: builtins.toJSON command.path) guestCommands
+    + " };\n#define INBOX_DOORBELL_PROGRAM ${builtins.toJSON doorbellCommand.path}\n#define INBOX_DOORBELL_COMMAND ${builtins.toJSON doorbellCommand.doorbell_prefix}\n"
+  );
   mcpRelay = pkgs.pkgsStatic.stdenv.mkDerivation {
     pname = "gitvane-mcp-relay";
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static ${./guest-mcp-relay.c} -o gitvane-mcp-relay
+      $CC -O2 -Wall -Wextra -Werror -static -include ${./guest-inbox.h} ${./guest-mcp-relay.c} -o gitvane-mcp-relay
     '';
     installPhase = ''
       mkdir -p "$out/bin"
       cp gitvane-mcp-relay "$out/bin/"
     '';
   };
+  taskService = pkgs.pkgsStatic.stdenv.mkDerivation {
+    pname = "gitvane-task-service";
+    version = "1";
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} ${./guest-task-service.c} -o gitvane-task-service
+    '';
+    installPhase = ''
+      mkdir -p "$out/bin"
+      cp gitvane-task-service "$out/bin/"
+    '';
+  };
+  egressClient = pkgs.writeShellScriptBin "gitvane-egress" ''
+    exec /bin/python3 /etc/gitvane/egress.py request "$@"
+  '';
   kernel = pkgs.linux.override {
     structuredExtraConfig = with lib.kernel; {
       DEVTMPFS = yes;
@@ -47,7 +80,6 @@ let
   sourceDateEpoch = "1";
   filesystemBlockBytes = 4096;
   filesystemHeadroomBytes = 134217728;
-  filesystemCapacityFactor = 2;
   inodeHeadroom = 4096;
   runtimes = [
     { name = "busybox"; package = busybox; }
@@ -57,6 +89,8 @@ let
     { name = "claude-code"; package = claudeCode; }
     { name = "codex"; package = codex; }
     { name = "gitvane-mcp-relay"; package = mcpRelay; }
+    { name = "gitvane-task-service"; package = taskService; }
+    { name = "gitvane-egress"; package = egressClient; version = "1"; }
   ];
   manifest = pkgs.writeText "guest-manifest.json" (builtins.toJSON {
     arch = system;
@@ -67,7 +101,7 @@ let
     nixpkgsRevision = nixpkgsRevision;
     packages = map (runtime: {
       inherit (runtime) name;
-      version = runtime.package.version;
+      version = runtime.version or runtime.package.version;
       storePath = toString runtime.package;
     }) runtimes;
   });
@@ -84,6 +118,7 @@ let
     ${busybox}/bin/mount -t tmpfs tmpfs /run
     ${busybox}/bin/mount -t tmpfs tmpfs /tmp
     ${busybox}/bin/mkdir -p /run/gitvane
+    ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
     export HOME=/run/gitvane
     export PATH=/bin
     exec ${busybox}/bin/init
@@ -93,7 +128,7 @@ pkgs.stdenvNoCC.mkDerivation {
     pname = "gitvane-agent-guest-image";
     version = "1";
     dontUnpack = true;
-    nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.libfaketime pkgs.python3 ];
+    nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.python3 ];
     buildPhase = ''
       export LC_ALL=C
       for option in DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
@@ -111,28 +146,27 @@ with pathlib.Path(sys.argv[2]).open('rb') as kernel_artifact:
     manifest['kernelSha256'] = hashlib.file_digest(kernel_artifact, 'sha256').hexdigest()
 print(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
 PY
-      mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp
+      mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree
       LC_ALL=C sort ${closure}/store-paths | while IFS= read -r storePath; do
         cp -a --no-preserve=ownership "$storePath" root/nix/store/
       done
       cp guest-manifest.json root/etc/gitvane/guest-manifest.json
+      cp ${./guest-egress.py} root/etc/gitvane/egress.py
       cp ${init} root/init
       chmod 0555 root/init
-      printf '::respawn:/bin/sh\n' > root/etc/inittab
+      printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n' > root/etc/inittab
       ln -s /init root/sbin/init
-      ln -s ${busybox}/bin/sh root/bin/sh
       ln -s ${busybox}/bin/busybox root/bin/true
-      ln -s ${git}/bin/git root/bin/git
-      ln -s ${nodejs}/bin/node root/bin/node
-      ln -s ${python3}/bin/python3 root/bin/python3
-      ln -s ${claudeCode}/bin/claude root/bin/claude
-      ln -s ${codex}/bin/codex root/bin/codex
+      ${lib.concatMapStringsSep "\n      " (command:
+        "ln -s ${commandPackages.${command.package}}/${command.target} root${command.path}"
+      ) guestCommands}
       ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
+      ln -s ${taskService}/bin/gitvane-task-service root/bin/gitvane-task-service
       find root -exec touch -h -d @${sourceDateEpoch} {} +
       bytes=$(du -sb root | cut -f1)
-      blocks=$(( (bytes * ${toString filesystemCapacityFactor} + ${toString filesystemHeadroomBytes} + ${toString (filesystemBlockBytes - 1)}) / ${toString filesystemBlockBytes} ))
+      blocks=$(( (bytes + ${toString filesystemHeadroomBytes} + ${toString (filesystemBlockBytes - 1)}) / ${toString filesystemBlockBytes} ))
       inodes=$(find root | wc -l)
-      inodes=$(( inodes * ${toString filesystemCapacityFactor} + ${toString inodeHeadroom} ))
+      inodes=$(( inodes + ${toString inodeHeadroom} ))
       truncate -s "$((blocks * ${toString filesystemBlockBytes}))" rootfs.img
       export SOURCE_DATE_EPOCH=${sourceDateEpoch}
       export E2FSPROGS_FAKE_TIME=${sourceDateEpoch}
@@ -147,12 +181,21 @@ PY
       dumpe2fs -h rootfs.img 2>/dev/null | grep -E '^Filesystem features:' | grep -qw read-only
       debugfs -R 'cat /etc/gitvane/guest-manifest.json' rootfs.img > extracted-manifest.json
       cmp guest-manifest.json extracted-manifest.json
+      gzip -n -9 -c rootfs.img > rootfs.img.gz
+      python3 - "$(stat -c %s rootfs.img)" "$(stat -c %s rootfs.img.gz)" <<'PY' > size-report.json
+import json
+import sys
+
+raw, shipped = map(int, sys.argv[1:])
+print(json.dumps({'rootfsBytes': raw, 'shippedBytes': shipped}, sort_keys=True))
+PY
     '';
     installPhase = ''
       mkdir -p "$out"
       cp ${kernelImage} "$out/kernel"
-      cp rootfs.img "$out/rootfs.img"
-      python3 - "$out" guest-manifest.json <<'PY'
+      cp rootfs.img.gz "$out/rootfs.img.gz"
+      cp size-report.json "$out/size-report.json"
+      python3 - "$out" guest-manifest.json rootfs.img <<'PY'
 import hashlib
 import json
 import pathlib
@@ -160,7 +203,10 @@ import sys
 
 destination = pathlib.Path(sys.argv[1])
 manifest = json.loads(pathlib.Path(sys.argv[2]).read_text())
-with (destination / 'rootfs.img').open('rb') as artifact:
+with pathlib.Path(sys.argv[3]).open('rb') as artifact:
+    manifest['rootfsUncompressedSha256'] = hashlib.file_digest(artifact, 'sha256').hexdigest()
+manifest['rootfsUncompressedBytes'] = pathlib.Path(sys.argv[3]).stat().st_size
+with (destination / 'rootfs.img.gz').open('rb') as artifact:
     manifest['rootfsSha256'] = hashlib.file_digest(artifact, 'sha256').hexdigest()
 (destination / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
 PY

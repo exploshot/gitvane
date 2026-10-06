@@ -651,7 +651,7 @@ async fn remote_branch_review_refuses_a_removed_provider_link_during_provider_io
         ],
         0,
     );
-    let (database_dir, database, provider) =
+    let (_database_dir, database, provider) =
         command_context(&repo_path, Arc::clone(&transport)).await;
     let common = git_engine::repository_identity(&repo_path).unwrap();
     let local = database
@@ -661,7 +661,7 @@ async fn remote_branch_review_refuses_a_removed_provider_link_during_provider_io
         .await
         .unwrap()
         .expect("command fixture persists its selected local repository");
-    let second_worker = store::open_app_sql_store(database_dir.path()).unwrap();
+    let writer = Arc::clone(&database);
     let started = transport.started.notified();
     let requested = request(repo_path.clone(), observed_oid);
     let task = tokio::spawn(async move {
@@ -672,9 +672,9 @@ async fn remote_branch_review_refuses_a_removed_provider_link_during_provider_io
         .await
         .expect("provider request never reached the transport");
     assert_eq!(
-        second_worker.test_delete_repository_provider_link(local.id).await.unwrap(),
+        writer.test_delete_repository_provider_link(local.id).await.unwrap(),
         1,
-        "the second worker must remove exactly the selected repository link"
+        "the writer must remove exactly the selected repository link"
     );
     transport.resume();
 

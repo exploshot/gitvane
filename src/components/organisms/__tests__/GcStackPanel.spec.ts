@@ -409,7 +409,11 @@ async function appliedRestack(operation: StackOperation = stackOperationFixture(
   await mounted.wrapper.get('[data-stack-build-preview]').trigger('click')
   await flushPromises()
   await mounted.wrapper.get('[data-stack-apply-restack]').trigger('click')
-  await flushPromises()
+  await vi.waitFor(() => {
+    expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
+    expect(mounted.wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    expect(mounted.store.stateFor(repoPath).applyBusy).toBe(false)
+  })
   return { ...mounted, operation }
 }
 
@@ -1511,6 +1515,7 @@ describe('GcStackPanel', () => {
     const offered: StackOperationStateKind[] = []
 
     for (const kind of declaredKinds) {
+      mockCommands.applyStackRestack.mockClear()
       const { wrapper } = await appliedRestack(stackOperationFixture({ state: operationState(kind) }))
       expect(wrapper.find(`[data-stack-operation-state="${kind}"]`).exists()).toBe(true)
       if (wrapper.find('[data-stack-undo]').exists()) offered.push(kind)

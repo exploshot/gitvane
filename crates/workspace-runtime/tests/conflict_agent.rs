@@ -1,11 +1,13 @@
 use shared_errors::{ConflictAgentRefusal, Error};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentProposal,
-    ConflictAgentStages, ConflictBlob, ConflictResolution, ConflictResolutionChoice, StackId,
-    StackOperationId,
+    ConflictAgentStages, ConflictBlob, ConflictResolution, ConflictResolutionChoice, MergeConflict,
+    StackId, StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackPause,
+    StackPauseReason,
 };
 use workspace_runtime::conflict_agent::{
-    accept_conflict_agent_proposal, validate_conflict_agent_proposal,
+    accept_conflict_agent_proposal, proposal_from_output, seal_paused_conflicts,
+    validate_conflict_agent_proposal,
 };
 
 fn node() -> ConflictAgentNodeIdentity {
@@ -45,6 +47,52 @@ fn proposal(path: &str) -> ConflictAgentProposal {
     }
 }
 
+fn paused_operation() -> StackOperation {
+    StackOperation {
+        id: StackOperationId::new("operation-a".to_owned()),
+        stack_id: StackId::new("stack-a".to_owned()),
+        kind: StackOperationKind::Restack,
+        state: StackOperationState::Paused {
+            pauses: vec![StackPause {
+                branch_name: "feature/a".to_owned(),
+                worktree_path: "/worktree".to_owned(),
+                conflicted_paths: vec!["src/lib.rs".to_owned()],
+                diverged_paths: Vec::new(),
+                blocked_descendants: Vec::new(),
+                reason: StackPauseReason::Conflict,
+            }],
+        },
+        steps: Vec::new(),
+        merge_base_collapses: Vec::new(),
+        created_at_unix_ms: 0,
+        updated_at_unix_ms: 0,
+    }
+}
+
+fn conflict(path: &str) -> MergeConflict {
+    MergeConflict {
+        path: path.to_owned(),
+        ancestor: Some(blob("ancestor")),
+        ours: Some(blob("ours")),
+        theirs: Some(blob("theirs")),
+        hunks: Vec::new(),
+    }
+}
+
+#[test]
+fn paused_node_bundle_contains_exactly_its_conflicts_and_blob_stages() {
+    let operation = paused_operation();
+    let sealed = seal_paused_conflicts(&operation, "feature/a", vec![conflict("src/lib.rs")])
+        .expect("sealed pause");
+    assert_eq!(sealed.node(), &node());
+    assert_eq!(sealed.paths().len(), 1);
+    assert_eq!(sealed.paths()[0].stages.ours.as_ref().map(|blob| blob.oid.as_str()), Some("ours"));
+    assert!(matches!(
+        seal_paused_conflicts(&operation, "feature/a", vec![conflict("Cargo.toml")]),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
+}
+
 #[test]
 fn refuses_proposal_outside_conflict_set() {
     let error = validate_conflict_agent_proposal(&bundle(), &proposal("Cargo.toml"));
@@ -63,4 +111,31 @@ fn proposal_requires_explicit_acceptance() {
     ));
     let accepted = accept_conflict_agent_proposal(&bundle(), proposal("src/lib.rs"), true);
     assert!(accepted.is_ok());
+}
+
+#[test]
+fn proposal_is_parsed_from_runner_output_and_confined_to_bundle() {
+    let valid = serde_json::to_string(&proposal("src/lib.rs")).expect("proposal wire");
+    let invalid = serde_json::to_string(&proposal("Cargo.toml")).expect("outside proposal wire");
+    assert!(proposal_from_output(&bundle(), &valid).is_ok());
+    assert!(matches!(
+        proposal_from_output(&bundle(), &invalid),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::OutsideConflictSet })
+    ));
+}
+
+#[test]
+fn failed_cli_stream_cannot_publish_an_earlier_proposal() {
+    let text = serde_json::to_string(&proposal("src/lib.rs")).expect("proposal wire");
+    let assistant = serde_json::json!({
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": text}]}
+    });
+    let output = format!("{assistant}\n{{\"type\":\"turn.failed\"}}");
+    let completed = format!("{assistant}\n{{\"type\":\"turn.completed\"}}");
+    assert!(proposal_from_output(&bundle(), &completed).is_ok());
+    assert!(matches!(
+        proposal_from_output(&bundle(), &output),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::InvalidBundle })
+    ));
 }

@@ -11,7 +11,7 @@ import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
-import { isRepositoryChangeToken, REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeToken, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -54,12 +54,9 @@ interface TabController {
   notificationsUnavailable: () => void
 }
 
-// NGG-240: one controller per open tab, independent of which tab is active —
-// switching the active tab starts and stops nothing, and a background tab's
-// watch survives it becoming inactive.
+// see NGG-240
 function createTabController(
-  store: RepositoryStore, tabId: TabId, listenerFailed: () => boolean,
-  remoteConnections: RemoteConnectionsStore,
+  store: RepositoryStore, tabId: TabId, listenerFailed: () => boolean, remoteConnections: RemoteConnectionsStore,
 ): TabController {
   let alive = true
   let generation = 0
@@ -145,6 +142,7 @@ function createTabController(
           }
         }
         if (!refreshed && alive && current === generation && path === repoPath.value) {
+          if (settleUnavailableRefresh()) return
           pendingInvalidation = true
           deferred = !unblockedWhileRunning
         }
@@ -182,6 +180,7 @@ function createTabController(
             stackChecked = true
           }
         } else if (!refreshed && alive && current === generation && path === repoPath.value) {
+          if (settleUnavailableRefresh()) return
           pendingInvalidation = true
           deferred = !unblockedWhileRunning
         }
@@ -195,7 +194,17 @@ function createTabController(
       if (alive && current === generation && path === repoPath.value) {
         const tab = store.resolveTab(tabId)
         if (tab !== null) {
+          if (remote && listenerFailed()) {
+            notificationsUnavailable()
+            return
+          }
           const failure = refreshError(reason)
+          if (remote && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
+            pendingInvalidation = false
+            closedEndpoint = path
+            settleUnavailable(failure.message)
+            return
+          }
           tab.state.refreshError = failure
           tab.state.refreshState = 'error'
           useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message, retryAlways(() => { void poll('manual') }))
@@ -219,20 +228,44 @@ function createTabController(
           void poll('focus')
         } else {
           schedule()
-          // see NGG-244: settle syncing->connected once no immediate retry
-          // follows - success, failure or a deferred retry all settle it.
-          // settleSync only clears 'invalidated' - a later disconnect wins.
+          // see NGG-244
           if (remote && alive && path === repoPath.value) remoteConnections.settleSync(path)
         }
       }
     }
   }
-  function notificationsUnavailable(): void {
+  function settleUnavailable(message: string): void {
     const tab = store.resolveTab(tabId)
     if (tab !== null && isRemoteRepository(tab.state.repoPath)) {
-      tab.state.refreshError = { code: 'ipc', message: REMOTE_REFRESH_COPY.unavailable }
+      const unavailable: IpcError = { code: 'repository_not_in_session', message }
+      if (tab.state.branchLoadError?.code !== unavailable.code) {
+        tab.handles.loadGeneration += 1
+        tab.handles.remoteEntriesGeneration += 1
+      }
+      tab.state.branchLoadError = unavailable
+      tab.state.remoteEntriesError = unavailable
+      tab.state.branchesLoaded = false
+      tab.state.remoteEntriesLoaded = false
+      tab.state.refreshError = unavailable
       tab.state.refreshState = 'error'
+      if (tab.state.loadState === 'loading') {
+        tab.state.error = unavailable
+        tab.state.loadState = 'error'
+      }
     }
+  }
+  function settleUnavailableRefresh(): boolean {
+    const failure = store.resolveTab(tabId)?.state.refreshError
+    if (failure === null || failure === undefined || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) return false
+    closedEndpoint = repoPath.value
+    settleUnavailable(failure.message)
+    return true
+  }
+  function notificationsUnavailable(): void {
+    const tab = store.resolveTab(tabId)
+    if (tab === null || !isRemoteRepository(tab.state.repoPath)) return
+    tab.state.refreshError = { code: 'ipc', message: REMOTE_REFRESH_COPY.unavailable }
+    tab.state.refreshState = 'error'
   }
   function remoteEvent(value: RemoteRepositoryEvent): void {
     const path = repoPath.value
@@ -252,11 +285,7 @@ function createTabController(
       pendingInvalidation = false
       generation += 1
       store.cancelRepositoryRefresh(tabId)
-      const tab = store.resolveTab(tabId)
-      if (tab !== null) {
-        tab.state.refreshError = { code: 'ipc', message: REMOTE_REFRESH_COPY.disconnected }
-        tab.state.refreshState = 'error'
-      }
+      settleUnavailable(REMOTE_REFRESH_COPY.disconnected)
       return
     }
     if (closedEndpoint === path) return

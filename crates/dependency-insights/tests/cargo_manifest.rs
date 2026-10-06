@@ -28,6 +28,11 @@ const WORKSPACE: &str = include_str!("fixtures/cargo/workspace.toml");
 const MEMBER: &str = include_str!("fixtures/cargo/member.toml");
 const INHERITED_PACKAGE_VERSION: &str = include_str!("fixtures/cargo/inherited_member.toml");
 const ROOT_WORKSPACE: &str = include_str!("fixtures/cargo/inherited_workspace.toml");
+const VIRTUAL_WORKSPACE: &str = include_str!("fixtures/cargo/virtual_workspace.toml");
+const VIRTUAL_WORKSPACE_LOCK: &str = include_str!("fixtures/cargo/virtual_workspace.lock");
+const FOO_IMPL: &str = include_str!("fixtures/cargo/foo_impl.toml");
+const VIRTUAL_ROOT_DEPENDENCY_COUNT: usize = 2;
+const VIRTUAL_MEMBER_DEPENDENCY_COUNT: usize = 1;
 
 fn analyze(manifest: &str, lock: Option<&str>) -> shared_errors::Result<Vec<DependencyInsight>> {
     analyze_cargo(CargoAnalysisInput {
@@ -37,6 +42,33 @@ fn analyze(manifest: &str, lock: Option<&str>) -> shared_errors::Result<Vec<Depe
         workspace_manifest: None,
         lockfile: lock.map(|text| CargoLockfile { path: "Cargo.lock", text }),
     })
+}
+
+fn analyze_virtual_workspace(lock: &str) -> shared_errors::Result<Vec<DependencyInsight>> {
+    let documents = std::collections::BTreeMap::from([
+        ("Cargo.toml".to_owned(), VIRTUAL_WORKSPACE.as_bytes().to_vec()),
+        ("Cargo.lock".to_owned(), lock.as_bytes().to_vec()),
+        ("crates/foo-impl/Cargo.toml".to_owned(), FOO_IMPL.as_bytes().to_vec()),
+    ]);
+    dependency_insights::revision::analyze(
+        &documents,
+        &[shared_types::dependency_insights::Ecosystem::CratesIo],
+    )
+}
+
+fn assert_virtual_workspace_rows(rows: &[DependencyInsight], member_count: usize) {
+    assert!(!rows.is_empty());
+    assert_eq!(rows.len(), VIRTUAL_ROOT_DEPENDENCY_COUNT + member_count);
+    assert_eq!(
+        rows.iter().filter(|row| row.identity.manifest_path == "Cargo.toml").count(),
+        VIRTUAL_ROOT_DEPENDENCY_COUNT
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.identity.manifest_path == "crates/foo-impl/Cargo.toml")
+            .count(),
+        member_count
+    );
 }
 
 fn populated(manifest: &str, insights: &[DependencyInsight]) {
@@ -152,6 +184,186 @@ fn inherited_workspace_package_version_selects_the_matching_lockfile_root() {
     assert_eq!(insights.len(), 1);
     assert_eq!(insights[0].resolution_state, ResolutionState::Resolved);
     assert_eq!(insights[0].resolved.as_ref().expect("lockfile match").version, "1.0.219");
+}
+
+#[test]
+fn virtual_workspace_ignores_non_member_path_package_edges() {
+    let insights = analyze_virtual_workspace(VIRTUAL_WORKSPACE_LOCK)
+        .expect("virtual workspace dependency resolution");
+    assert_virtual_workspace_rows(&insights, VIRTUAL_MEMBER_DEPENDENCY_COUNT);
+    let serde = insights
+        .iter()
+        .find(|insight| {
+            insight.identity.name == "serde" && insight.identity.manifest_path == "Cargo.toml"
+        })
+        .expect("workspace serde");
+    assert_eq!(serde.resolution_state, ResolutionState::Resolved);
+    assert_eq!(serde.resolved.as_ref().expect("member lock edge").version, "1.0.219");
+    let orphan = insights.iter().find(|insight| insight.identity.name == "orphan").expect("orphan");
+    assert_eq!(orphan.resolution_state, ResolutionState::Unresolved);
+    assert!(orphan.resolved.is_none());
+}
+
+#[test]
+fn virtual_workspace_ignores_member_edges_without_workspace_inheritance() {
+    for (declaration, member_count) in [
+        ("", 0),
+        ("[dependencies]\nserde = '^1.0'\n", VIRTUAL_MEMBER_DEPENDENCY_COUNT),
+        ("[dependencies]\norphan = { workspace = true }\n", VIRTUAL_MEMBER_DEPENDENCY_COUNT),
+    ] {
+        let member = format!("[package]\nname = 'foo'\nversion = '0.1.0'\n\n{declaration}");
+        let documents = std::collections::BTreeMap::from([
+            ("Cargo.toml".to_owned(), VIRTUAL_WORKSPACE.as_bytes().to_vec()),
+            ("Cargo.lock".to_owned(), VIRTUAL_WORKSPACE_LOCK.as_bytes().to_vec()),
+            ("crates/foo-impl/Cargo.toml".to_owned(), member.into_bytes()),
+        ]);
+        let rows = dependency_insights::revision::analyze(
+            &documents,
+            &[shared_types::dependency_insights::Ecosystem::CratesIo],
+        )
+        .expect("workspace without serde inheritance");
+        assert_virtual_workspace_rows(&rows, member_count);
+        let serde = rows
+            .iter()
+            .find(|row| row.identity.name == "serde" && row.identity.manifest_path == "Cargo.toml")
+            .expect("workspace serde row");
+        assert_eq!(serde.resolution_state, ResolutionState::Unresolved);
+        assert!(serde.resolved.is_none());
+    }
+}
+
+#[test]
+fn virtual_workspace_bounds_member_pattern_count_before_glob_matching() {
+    let patterns = vec!["'crates/*'"; dependency_insights::revision::MAX_REVISION_DOCUMENTS + 1];
+    let workspace = format!(
+        "[workspace]\nmembers = [{}]\n\n[workspace.dependencies]\nserde = '^1.0'\n",
+        patterns.join(", ")
+    );
+    let documents = std::collections::BTreeMap::from([
+        ("Cargo.toml".to_owned(), workspace.into_bytes()),
+        ("Cargo.lock".to_owned(), VIRTUAL_WORKSPACE_LOCK.as_bytes().to_vec()),
+        ("crates/foo-impl/Cargo.toml".to_owned(), FOO_IMPL.as_bytes().to_vec()),
+    ]);
+    let rows = dependency_insights::revision::analyze(
+        &documents,
+        &[shared_types::dependency_insights::Ecosystem::CratesIo],
+    )
+    .expect("bounded member patterns");
+    assert!(!rows.is_empty());
+    let serde = rows.iter().find(|row| row.identity.name == "serde").expect("serde row");
+    assert_eq!(serde.resolution_state, ResolutionState::Unresolved);
+}
+
+#[test]
+fn virtual_workspace_globs_resolve_members_and_exclude_matching_directories() {
+    for pattern in ["crates/*", "crates/foo-imp?", "crates/foo-imp[l]"] {
+        let workspace = format!(
+            "[workspace]\nmembers = ['{pattern}']\nexclude = ['crates/detached']\n\n[workspace.dependencies]\nserde = '^1.0'\norphan = '^2.0'\n"
+        );
+        let documents = std::collections::BTreeMap::from([
+            ("Cargo.toml".to_owned(), workspace.into_bytes()),
+            ("Cargo.lock".to_owned(), VIRTUAL_WORKSPACE_LOCK.as_bytes().to_vec()),
+            ("crates/foo-impl/Cargo.toml".to_owned(), FOO_IMPL.as_bytes().to_vec()),
+            (
+                "crates/detached/Cargo.toml".to_owned(),
+                b"[package]\nname = 'detached'\nversion = '0.1.0'\n".to_vec(),
+            ),
+            (
+                "crates/nested/detached/Cargo.toml".to_owned(),
+                b"[package]\nname = 'detached'\nversion = '0.1.0'\n".to_vec(),
+            ),
+        ]);
+        let rows = dependency_insights::revision::analyze(
+            &documents,
+            &[shared_types::dependency_insights::Ecosystem::CratesIo],
+        )
+        .expect("workspace glob resolution");
+        assert_virtual_workspace_rows(&rows, VIRTUAL_MEMBER_DEPENDENCY_COUNT);
+        let serde = rows
+            .iter()
+            .find(|row| row.identity.name == "serde" && row.identity.manifest_path == "Cargo.toml")
+            .expect("workspace serde row");
+        assert_eq!(serde.resolution_state, ResolutionState::Resolved, "{pattern}");
+        let orphan = rows.iter().find(|row| row.identity.name == "orphan").expect("orphan row");
+        assert_eq!(orphan.resolution_state, ResolutionState::Unresolved, "{pattern}");
+    }
+}
+
+#[test]
+fn virtual_workspace_ignores_same_name_non_member_path_package() {
+    let lock = format!(
+        "{VIRTUAL_WORKSPACE_LOCK}\n[[package]]\nname = 'foo'\nversion = '0.2.0'\ndependencies = ['orphan 2.0.0']\n"
+    );
+    let rows = analyze_virtual_workspace(&lock).expect("same-name non-member lock package");
+    assert_virtual_workspace_rows(&rows, VIRTUAL_MEMBER_DEPENDENCY_COUNT);
+    let serde = rows
+        .iter()
+        .find(|row| row.identity.name == "serde" && row.identity.manifest_path == "Cargo.toml")
+        .expect("workspace serde row");
+    assert_eq!(serde.resolution_state, ResolutionState::Resolved);
+    let orphan = rows.iter().find(|row| row.identity.name == "orphan").expect("orphan row");
+    assert_eq!(orphan.resolution_state, ResolutionState::Unresolved);
+}
+
+#[test]
+fn virtual_workspace_dependency_without_member_lock_edge_is_unresolved() {
+    let lock =
+        VIRTUAL_WORKSPACE_LOCK.replace("dependencies = [\"serde 1.0.219\"]", "dependencies = []");
+    let insights =
+        analyze_virtual_workspace(&lock).expect("virtual workspace without a dependency edge");
+    assert_virtual_workspace_rows(&insights, VIRTUAL_MEMBER_DEPENDENCY_COUNT);
+    assert!(insights.iter().all(|insight| insight.resolution_state == ResolutionState::Unresolved));
+    assert!(insights.iter().all(|insight| insight.resolved.is_none()));
+}
+
+#[test]
+fn virtual_workspace_resolves_member_with_package_name_different_from_path() {
+    let rows = analyze_virtual_workspace(VIRTUAL_WORKSPACE_LOCK).expect("renamed workspace member");
+    assert_virtual_workspace_rows(&rows, VIRTUAL_MEMBER_DEPENDENCY_COUNT);
+    let serde = rows
+        .iter()
+        .find(|row| row.identity.name == "serde" && row.identity.manifest_path == "Cargo.toml")
+        .expect("workspace serde row");
+    assert_eq!(serde.resolution_state, ResolutionState::Resolved);
+    assert_eq!(serde.resolved.as_ref().expect("member edge").version, "1.0.219");
+    let member = rows
+        .iter()
+        .find(|row| row.identity.manifest_path == "crates/foo-impl/Cargo.toml")
+        .expect("member serde row");
+    assert_eq!(member.identity.name, "serde");
+    assert_eq!(member.resolution_state, ResolutionState::Resolved);
+    assert_eq!(member.resolved.as_ref().expect("member lock edge").version, "1.0.219");
+}
+
+#[test]
+fn virtual_workspace_with_missing_member_manifest_is_unresolved() {
+    let documents = std::collections::BTreeMap::from([
+        ("Cargo.toml".to_owned(), VIRTUAL_WORKSPACE.as_bytes().to_vec()),
+        ("Cargo.lock".to_owned(), VIRTUAL_WORKSPACE_LOCK.as_bytes().to_vec()),
+    ]);
+    let rows = dependency_insights::revision::analyze(
+        &documents,
+        &[shared_types::dependency_insights::Ecosystem::CratesIo],
+    )
+    .expect("missing member manifest");
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.resolution_state == ResolutionState::Unresolved));
+}
+
+#[test]
+fn virtual_workspace_with_unreadable_member_manifest_is_unresolved() {
+    let documents = std::collections::BTreeMap::from([
+        ("Cargo.toml".to_owned(), VIRTUAL_WORKSPACE.as_bytes().to_vec()),
+        ("Cargo.lock".to_owned(), VIRTUAL_WORKSPACE_LOCK.as_bytes().to_vec()),
+        ("crates/foo-impl/Cargo.toml".to_owned(), vec![0xff]),
+    ]);
+    let rows = dependency_insights::revision::analyze(
+        &documents,
+        &[shared_types::dependency_insights::Ecosystem::CratesIo],
+    )
+    .expect("unreadable member manifest");
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.resolution_state == ResolutionState::Unresolved));
 }
 
 #[test]

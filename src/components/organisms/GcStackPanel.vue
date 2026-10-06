@@ -12,6 +12,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcStackImportOffer from '@/components/molecules/GcStackImportOffer.vue'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
+import GcStackConflictAgentHook from '@/components/molecules/GcStackConflictAgentHook.vue'
 import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.vue'
 import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.vue'
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
@@ -764,6 +765,11 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <h4>{{ STACK_VIEW_COPY.blocked }}</h4>
                   <ul><li v-for="branch in selectedPause.blockedDescendants" :key="branch">{{ branch }}</li></ul>
                   <GcButton data-stack-open-resolver :aria-expanded="resolverOpen" @click="resolverOpen = !resolverOpen">{{ STACK_VIEW_COPY.resolver }}</GcButton>
+                  <GcStackConflictAgentHook
+                    v-if="selectedPause.reason === 'conflict' && repoPath !== null"
+                    :repo-path="repoPath" :operation-id="operation.id" :branch-name="selectedPause.branchName"
+                    @applied="resolverOpen = false"
+                  />
                 </div>
                 <GcConflictResolutionPanel v-if="resolverOpen" :repo-path="selectedPause.worktreePath" />
                 <div class="flex gap-gc-8">

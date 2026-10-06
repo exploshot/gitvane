@@ -1,7 +1,11 @@
+#[path = "../agent_bus_commands.rs"]
+mod agent_bus_commands;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
 #[path = "../agent_run_subscription.rs"]
 mod agent_run_subscription;
+#[path = "../agent_tooling_ipc.rs"]
+mod agent_tooling_ipc;
 #[path = "../blocking_ipc.rs"]
 mod blocking_ipc;
 #[path = "../branch_upstream_contract.rs"]
@@ -28,10 +32,14 @@ mod core_commands;
 mod credential_file_error;
 #[path = "../delete_remote_branch_contract.rs"]
 mod delete_remote_branch_contract;
+#[path = "../dependency_corpus_scheduler.rs"]
+mod dependency_corpus_scheduler;
 #[path = "../dependency_corpus_sync.rs"]
 mod dependency_corpus_sync;
 #[path = "../dependency_insights_ipc.rs"]
 mod dependency_insights_ipc;
+#[path = "../dependency_insights_unit.rs"]
+mod dependency_insights_unit;
 #[path = "../desktop_git_config_credentials.rs"]
 mod desktop_git_config_credentials;
 #[path = "../desktop_transport.rs"]
@@ -83,6 +91,10 @@ mod local_review_threads_ipc;
 #[cfg(feature = "mcp-bridge")]
 #[path = "../../../tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge/tests/authentication.rs"]
 mod mcp_authentication;
+#[path = "../model_provider_snapshot.rs"]
+mod model_provider_snapshot;
+#[path = "../overlap_watch.rs"]
+mod overlap_watch;
 #[path = "../provider_restoration.rs"]
 mod provider_restoration;
 #[path = "../provider_token_kind.rs"]

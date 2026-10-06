@@ -51,7 +51,7 @@ const emit = defineEmits<{
   addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   reloadSubmodules: []
 }>()
-const { repoPath, displayRepositoryPath, repositoryName, currentBranch, remoteEntries, remoteEntriesLoaded, remoteEntriesError } = storeToRefs(useRepositoryStore())
+const { repoPath, displayRepositoryPath, repositoryName, currentBranch, branchesLoaded, branchLoadError, loadState, remoteEntries, remoteEntriesLoaded, remoteEntriesError } = storeToRefs(useRepositoryStore())
 const { accounts, accountsLoading, accountLoadDetails } = storeToRefs(useProvidersStore())
 const tab = ref<RepoSettingsTab>('general')
 const remoteIntegrations = computed(() => remoteEntries.value.map(remote => {
@@ -91,11 +91,11 @@ watch(tab, selected => {
       <p v-else-if="repoPath === null">{{ copy.noRepository }}</p>
       <dl v-else-if="tab === 'general'">
         <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
-        <dt>{{ copy.branch }}</dt><dd>{{ currentBranch?.name ?? copy.detached }}</dd>
-        <dt>{{ copy.remotes }}</dt><dd>{{ remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
+        <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? copy.repositoryUnavailable : !branchesLoaded ? copy.repositoryLoading : currentBranch?.name ?? copy.detached }}</dd>
+        <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? copy.repositoryUnavailable : !remoteEntriesLoaded ? copy.repositoryLoading : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
-        <p v-if="remoteEntriesError" role="alert">{{ remoteEntriesError.message }}</p>
+        <p v-if="loadState === 'error' || branchLoadError || remoteEntriesError" role="status">{{ copy.repositoryUnavailable }}</p>
         <p v-else-if="!remoteEntriesLoaded" role="status">{{ copy.remoteLoading }}</p>
         <p v-else-if="remoteIntegrations.length === 0">{{ copy.noRemotes }}</p>
         <dl v-else><template v-for="remote in remoteIntegrations" :key="remote.name"><dt data-ui="repo.settings.integration.name">{{ remote.name }}</dt><dd data-ui="repo.settings.integration.status">{{ remote.status }}</dd></template></dl>

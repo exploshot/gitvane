@@ -144,12 +144,7 @@ fn artifact_verification_rejects_missing_links_directories_and_fifos_without_blo
             Err(DaemonArtifactError::UnsafeResource)
         ));
         fs::remove_dir(&path).unwrap();
-        rustix::fs::mkfifoat(
-            rustix::fs::CWD,
-            &path,
-            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-        )
-        .unwrap();
+        make_fifo(&path);
         let started = Instant::now();
         assert!(matches!(
             verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION),
@@ -289,4 +284,12 @@ fn startup_catalog_refuses_a_target_whose_manifest_is_absent() {
         catalog.is_empty(),
         "a target directory without a manifest must never populate the catalog"
     );
+}
+
+const FIFO_PERMISSIONS: libc::mode_t = 0o600;
+
+fn make_fifo(path: &std::path::Path) {
+    let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))
+        .expect("fifo path");
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), FIFO_PERMISSIONS) }, 0);
 }

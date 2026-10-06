@@ -19,6 +19,7 @@ const REAP_LIMIT: Duration = Duration::from_secs(5);
 const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
+const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct SshLauncherConfig {
@@ -266,6 +267,9 @@ fn append(failure: &mut Option<Error>, next: Error) {
     });
 }
 fn command(config: &SshLauncherConfig, receipt: &DaemonBootstrapReceipt) -> Result<Command> {
+    let resources = Path::new(receipt.executable_path()).parent().ok_or(invalid("resource"))?;
+    safe_path(resources, "resource")?;
+    let resources = resources.to_str().ok_or(invalid("resource"))?;
     let mut command = Command::new(&config.ssh_binary);
     command.args(HARDENED_SSH_ARGUMENTS);
     if let Some(host) = &config.pinned_host {
@@ -284,7 +288,7 @@ fn command(config: &SshLauncherConfig, receipt: &DaemonBootstrapReceipt) -> Resu
         .arg("--")
         .arg(&config.host)
         .arg(format!(
-            "exec '{}' --serve-owned '{}'",
+            "{RESOURCE_DIRECTORY_ENV}='{resources}' exec '{}' --serve-owned '{}'",
             receipt.executable_path(),
             receipt.runtime_directory()
         ))

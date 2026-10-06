@@ -14,6 +14,16 @@ pub enum StackRejection {
     LandHeadsOutsideTrunk { remote: String, trunk_branch: String, branches: Vec<String> },
     #[error("stack branch '{branch_name}' has no provider pull request to land")]
     LandBindingMissing { branch_name: String },
+    #[error("stack branch '{branch_name}' matches more than one provider pull request")]
+    ProviderBindingAmbiguous { branch_name: String },
+    #[error(
+        "provider pull request for '{branch_name}' targets '{observed_base}', expected primary parent '{expected_base}'"
+    )]
+    ProviderBindingBaseMismatch {
+        branch_name: String,
+        expected_base: String,
+        observed_base: String,
+    },
     #[error("provider '{provider}' cannot remove a pull request from a native stack")]
     LandProviderUnsupported { provider: String },
     #[error("stack land preview for '{stack_id}' no longer matches the repository or provider")]
@@ -282,6 +292,8 @@ pub enum StackRejection {
     StackSubmissionNothingToSubmit { stack_id: String },
     #[error("stack '{stack_id}' changed since the submission preview was built")]
     StackSubmissionPreviewStale { stack_id: String },
+    #[error("stack '{stack_id}' changed since the provider binding preview was built")]
+    StackProviderBindingPreviewStale { stack_id: String },
     #[error("stack '{stack_id}' changed since sync loaded it")]
     StackSyncStale { stack_id: String },
     #[error(

@@ -2,11 +2,11 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use shared_errors::{
-    BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
+    AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 183;
+const EXPECTED_ERROR_CODE_COUNT: usize = 233;
 const EXPECTED_CLASS_COUNT: usize = 8;
 const HELPER_MISSING: &str = "missing";
 
@@ -126,6 +126,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (Error::HunkIdInvalid, "hunk_id_invalid", ErrorClass::InvalidInput),
+        (
+            Error::AgentRun { reason: AgentRunError::PoolNoAccounts },
+            "agent_run_pool_no_accounts",
+            ErrorClass::Refused,
+        ),
         (
             Error::ReviewRepository { reason: ReviewRepositoryRejection::PreparationPanicked },
             "review_repository",

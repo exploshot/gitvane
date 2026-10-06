@@ -1,6 +1,9 @@
+pub mod agent_bus_commands;
 pub mod agent_run_commands;
+pub mod agent_tooling_commands;
 pub mod branch_hygiene_commands;
 pub mod branch_integration_commands;
+pub mod conflict_agent_commands;
 pub mod dependency_insights_commands;
 pub mod desktop_workers;
 pub mod error;
@@ -17,6 +20,7 @@ pub mod local_merge_commands;
 pub mod local_pull_request_commands;
 pub mod local_review_thread_commands;
 pub mod oauth_commands;
+pub mod overlap_watch;
 pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
@@ -118,8 +122,32 @@ pub fn specta_typescript_config() -> specta_typescript::Typescript {
 pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            agent_bus_commands::send_bus_message,
+            agent_bus_commands::get_gui_bus_principal,
+            agent_bus_commands::get_bus_mailbox_mode,
+            agent_bus_commands::bridge_review_bus_comment,
+            agent_bus_commands::list_bus_inbox,
+            agent_bus_commands::read_bus_message,
+            agent_bus_commands::acknowledge_bus_delivery,
+            agent_bus_commands::set_bus_mailbox_mode,
+            agent_bus_commands::release_held_bus_delivery,
+            agent_bus_commands::subscribe_bus_changes,
+            agent_bus_commands::unsubscribe_bus_changes,
             agent_run_commands::start_agent_run,
+            conflict_agent_commands::conflict_agent_available,
+            conflict_agent_commands::get_conflict_agent_bundle,
+            conflict_agent_commands::dispatch_conflict_agent,
+            conflict_agent_commands::get_conflict_agent_proposal,
+            conflict_agent_commands::accept_conflict_agent_proposal,
             agent_run_commands::get_agent_run,
+            agent_run_commands::get_agent_run_detail,
+            agent_run_commands::read_agent_artifact_chunk,
+            agent_run_commands::get_model_provider_snapshot,
+            agent_run_commands::add_model_provider_account,
+            agent_run_commands::remove_model_provider_account,
+            agent_run_commands::reorder_model_provider_accounts,
+            agent_run_commands::set_model_provider_account_enabled,
+            agent_run_commands::set_model_provider_account_concurrency,
             agent_run_commands::get_agent_session_description,
             agent_run_commands::list_agent_runs,
             agent_run_commands::get_agent_run_replay,
@@ -128,6 +156,13 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_run_commands::pause_agent_run,
             agent_run_commands::resume_agent_run,
             agent_run_commands::subscribe_agent_runs,
+            agent_tooling_commands::preview_run_tool_grant,
+            agent_tooling_commands::approve_run_tool_grant,
+            agent_tooling_commands::list_run_tool_calls,
+            agent_tooling_commands::set_mcp_server_activation,
+            agent_tooling_commands::get_tooling_configuration_status,
+            agent_tooling_commands::get_tool_approval_scope,
+            agent_tooling_commands::set_tool_approval_scope,
             recent_repository_commands::load_recent_repositories,
             recent_repository_commands::replace_recent_repositories,
             issue_tracker_commands::list_issue_tracker_connections,
@@ -338,6 +373,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             remote_consent::revoke_remote_deployment_consent,
             remote_consent::list_remote_deployment_consent,
             stack_commands::list_stacks_for_repository,
+            stack_commands::get_worktree_overlaps,
             stack_commands::stack_revision,
             stack_commands::list_dropped_entity_changes,
             stack_commands::mark_dropped_entity_change_reviewed,
@@ -384,6 +420,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             dependency_insights_commands::get_dependency_insight,
             dependency_insights_commands::compare_dependencies,
             dependency_insights_commands::get_advisory_corpus_status,
+            dependency_insights_commands::get_scheduled_advisory_corpus_status,
             dependency_insights_commands::sync_advisory_corpus,
             dependency_insights_commands::scan_dependencies_online,
         ])

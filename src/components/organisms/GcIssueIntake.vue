@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
-import { trackerFailureDetail } from '@/composables/issueErrors'
+import {
+  isUnavailableRemoteSessionError,
+  isUnavailableRepositoryError,
+  trackerFailureDetail,
+} from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -71,6 +76,17 @@ let issueLookupRequest = 0
 
 function failure(path: string): void {
   toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
+}
+
+function unavailableRemoteSession(): void {
+  generation += 1
+  repository = null
+  issues.value = []
+  mentionedProviderIssues.value = new Map()
+  mentioned.value = new Set()
+  nextCursor.value = null
+  loading.value = false
+  state.value = { kind: 'notLinked', reason: 'unavailable' }
 }
 
 function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure): void {
@@ -168,6 +184,14 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
 
 async function loadTrackers(path: string, owner: number, more = false, refresh = false): Promise<void> {
   const requestId = ++trackerRequest
+  if (isRemoteRepository(path)) {
+    trackerBindings.value = []
+    trackerIssues.value = []
+    trackerLoading.value = false
+    trackerListReady.value = true
+    void loadMentionedIssues(path, owner)
+    return
+  }
   const assigned = filter.value === ISSUE_FILTER_IDS.assigned
   trackerLoading.value = true
   if (!more) { trackerListReady.value = false; trackerIssues.value = []; trackerOffsets.value = new Map() }
@@ -177,7 +201,10 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     ])
     if (owner !== generation || requestId !== trackerRequest) return
     if (connections.status === 'error') { trackerFailure(path, 'connections'); return }
-    if (bindings.status === 'error') { trackerFailure(path, 'bindings'); return }
+    if (bindings.status === 'error') {
+      if (!isUnavailableRepositoryError(bindings.error)) trackerFailure(path, 'bindings')
+      return
+    }
     trackerHosts.value = new Map(connections.data.map(connection => [connection.connectionId, new URL(connection.baseUrl).host]))
     const connected = new Set(connections.data.map(connection => connection.connectionId))
     trackerBindings.value = bindings.data.bindings.filter(binding => connected.has(binding.connectionId))
@@ -235,7 +262,14 @@ async function loadMentions(path: string, owner: number): Promise<void> {
   try {
     const branches = await commands.listBranches(path)
     if (owner !== generation || requestId !== mentionRequest) return
-    if (branches.status === 'error') { failure(path); return }
+    if (branches.status === 'error') {
+      const unavailable = isRemoteRepository(path)
+        ? isUnavailableRemoteSessionError(branches.error)
+        : isUnavailableRepositoryError(branches.error)
+      if (unavailable && isRemoteRepository(path)) unavailableRemoteSession()
+      else if (!unavailable) failure(path)
+      return
+    }
     const references = new Set<string>()
     for (const branch of branches.data) {
       if (branch.kind !== 'localBranch' && branch.kind !== 'remoteBranch') continue
@@ -247,8 +281,12 @@ async function loadMentions(path: string, owner: number): Promise<void> {
     mentioned.value = references
     mentionsReady.value = true
     void loadMentionedIssues(path, owner)
-  } catch {
-    if (owner === generation && requestId === mentionRequest) failure(path)
+  } catch (error) {
+    const unavailable = isRemoteRepository(path) && isUnavailableRemoteSessionError(error)
+    if (owner === generation && requestId === mentionRequest) {
+      if (unavailable) unavailableRemoteSession()
+      else failure(path)
+    }
   }
 }
 
@@ -320,7 +358,7 @@ async function resolve(path: string | null): Promise<void> {
   trackerOffsets.value = new Map()
   mentioned.value = new Set()
   void loadTrackers(path, owner)
-  void loadMentions(path, owner)
+  if (!isRemoteRepository(path)) void loadMentions(path, owner)
   state.value = { kind: 'loading' }
   try {
     const link = await resolveRepositoryIssueProviderLink(path)
@@ -347,6 +385,7 @@ async function resolve(path: string | null): Promise<void> {
     providerLogin.value = account?.login ?? null
     state.value = { kind: 'ready' }
     await loadPage(null, owner)
+    if (owner === generation && isRemoteRepository(path)) void loadMentions(path, owner)
   } catch {
     if (owner === generation) {
       state.value = { kind: 'error', message: copy.loadFailed }

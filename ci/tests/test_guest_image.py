@@ -26,23 +26,25 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_manifest_contains_every_runtime_and_required_field(self):
         source = DEFINITION.read_text()
-        package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9]+; \}', source)
+        package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9]+; (?:version = "[0-9]+"; )?\}', source)
         self.assertGreater(len(package_names), 0)
-        self.assertEqual(len(package_names), 7)
+        self.assertEqual(len(package_names), 9)
         self.assertEqual(set(package_names),
                          {'busybox', 'git', 'nodejs', 'python3', 'claude-code',
-                          'codex', 'gitvane-mcp-relay'})
+                          'codex', 'gitvane-mcp-relay', 'gitvane-task-service', 'gitvane-egress'})
         manifest = source.split('manifest = pkgs.writeText', 1)[1].split('closure =', 1)[0]
         self.assertGreater(len(manifest), 0)
         for field in ('arch = system;', 'kernel = {', 'version = kernel.version;',
                       'storePath = toString kernel;', 'nixpkgsRevision = nixpkgsRevision;',
-                      'packages = map', 'version = runtime.package.version;',
+                      'packages = map', 'version = runtime.version or runtime.package.version;',
                       'storePath = toString runtime.package;'):
             with self.subTest(field=field):
                 self.assertIn(field, manifest)
         self.assertIn('root/etc/gitvane/guest-manifest.json', source)
         self.assertIn("manifest['kernelSha256']", source)
         self.assertIn("manifest['rootfsSha256']", source)
+        self.assertIn("manifest['rootfsUncompressedSha256']", source)
+        self.assertIn("manifest['rootfsUncompressedBytes']", source)
         self.assertIn("debugfs -R 'cat /etc/gitvane/guest-manifest.json'", source)
         self.assertIn('cmp guest-manifest.json extracted-manifest.json', source)
 
@@ -63,6 +65,10 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('root/etc/inittab', source)
         self.assertIn('root/bin/true', source)
         self.assertIn('rootfs.img', source)
+        self.assertIn('gzip -n -9 -c rootfs.img > rootfs.img.gz', source)
+        self.assertNotIn('stagedBytes', source)
+        self.assertIn('filesystemHeadroomBytes = 134217728;', source)
+        self.assertNotIn('filesystemCapacityFactor', source)
         self.assertIn('mount -o remount,ro /', source)
         self.assertIn('root/bin/gitvane-mcp-relay', source)
         self.assertIn('chown -hR 0:0 root', source)
@@ -84,11 +90,19 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('selectGuestArchitecture(requestedArch, engineMachine)', source)
         self.assertIn('nix build --no-link --print-out-paths', source)
         self.assertIn('nix build --rebuild --no-link', source)
+        self.assertIn('guest-image-report-python = pkgs.python3;', FLAKE.read_text())
+        self.assertIn('.guest-image-report-python)', source)
+        self.assertIn('"$python/bin/python3"', source)
+        self.assertIn("'path-info', '-rS', '--json'", source)
+        self.assertIn('topContributors', source)
+        self.assertNotIn('closureMembers', source)
+        self.assertNotIn('closureNarBytes', source)
+        self.assertNotIn('previousCapacityBytes', DEFINITION.read_text())
         self.assertNotIn('binfmt', source)
         self.assertNotIn('qemu', source)
         workflow = WORKFLOW.read_text()
-        self.assertIn("if digest != manifest[key]:", workflow)
-        self.assertIn("if manifest['arch'] != os.environ['GUEST_IMAGE_ARCH']:", workflow)
+        self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
+        self.assertIn('tools/ci/validate_guest_image.py', workflow)
 
 
 if __name__ == '__main__':

@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { GRAPH_HOVER_DELAY_MS } from '@/constants/graphWorkspace'
+import { COMMIT_HOVER } from '@/constants/commitHover'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
@@ -734,6 +735,52 @@ it('shares hover ancestry with rows and canvas, then clears it after scrolling o
   await vi.advanceTimersByTimeAsync(GRAPH_HOVER_DELAY_MS)
   await wrapper.setProps({ contextKey: 'new-owner' })
   expect(wrapper.getComponent(GcCommitGraphCanvas).props('ancestry')).toBeNull()
+})
+
+it('mounts one delayed commit hovercard for the active row', async () => {
+  vi.useFakeTimers()
+  const commits = [makeCommit(301), makeCommit(302)]
+  const wrapper = mountList(commits, new Map(), true)
+  const buttons = wrapper.findAll('[data-commit-row-select]')
+  expect(buttons).toHaveLength(commits.length)
+  await buttons[0]!.trigger('mouseenter')
+  await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs - 1)
+  expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+  await vi.advanceTimersByTimeAsync(1)
+  await nextTick()
+  expect(document.querySelectorAll('[data-commit-hovercard]')).toHaveLength(1)
+  expect(document.querySelector('[data-commit-hovercard]')?.textContent).toContain(commits[0]!.summary)
+  await buttons[1]!.trigger('mouseenter')
+  await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs)
+  await nextTick()
+  expect(document.querySelectorAll('[data-commit-hovercard]')).toHaveLength(1)
+  expect(document.querySelector('[data-commit-hovercard]')?.textContent).toContain(commits[1]!.summary)
+  await wrapper.trigger('scroll')
+  expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+})
+
+it('dismisses the commit card and document listeners when its filtered row disappears', async () => {
+  vi.useFakeTimers()
+  const commit = makeCommit(401)
+  const wrapper = mountList([commit], new Map([[commit.sha, [makeBranch('topic', commit.sha)]]]), true)
+  await wrapper.setProps({ query: 'topic' })
+  const button = wrapper.get('[data-commit-row-select]')
+  const add = vi.spyOn(document, 'addEventListener')
+  await button.trigger('mouseenter')
+  await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs)
+  await nextTick()
+  expect(document.querySelectorAll('[data-commit-hovercard]')).toHaveLength(1)
+  const keydownListener = add.mock.calls.find(([name]) => name === 'keydown')?.[1]
+  const scrollListener = add.mock.calls.find(([name, , capture]) => name === 'scroll' && capture === true)?.[1]
+  expect(keydownListener).toBeDefined()
+  expect(scrollListener).toBeDefined()
+  const remove = vi.spyOn(document, 'removeEventListener')
+  await wrapper.setProps({ refsBySha: new Map() })
+  expect(wrapper.findAllComponents(GcCommitGraphRow)).toHaveLength(0)
+  expect(button.element.isConnected).toBe(false)
+  expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+  expect(remove).toHaveBeenCalledWith('keydown', keydownListener)
+  expect(remove).toHaveBeenCalledWith('scroll', scrollListener, true)
 })
 
 it('preserves WIP keyboard inspection and clears hover when the WIP identity is recycled', async () => {

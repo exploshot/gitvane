@@ -29,7 +29,7 @@ const SUPERSEDED_RECONCILIATION: u8 = 2;
 const LATEST_RECONCILIATION: u8 = 3;
 
 fn sql_store(directory: &tempfile::TempDir) -> Arc<store::SqlStore> {
-    Arc::new(store::open_app_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
+    Arc::new(store::open_peer_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
 }
 
 #[derive(Default)]

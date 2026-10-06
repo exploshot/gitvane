@@ -27,6 +27,7 @@ diesel = { workspace = true }
 diesel_migrations = { workspace = true }
 rusqlite = { workspace = true }
 getrandom = { workspace = true }
+libc = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 

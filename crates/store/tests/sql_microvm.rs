@@ -13,7 +13,7 @@ use store::{
     open_migrated, sql_database_path, sql_schema,
 };
 
-use crate::sql_support::{open_in, scratch, user_table_names};
+use crate::sql_support::{open_in, revert_after, scratch, user_table_names};
 
 const GUEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SIDECAR_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -21,14 +21,25 @@ const EXPECTED_UNSETTLED: usize = 2;
 const EXPECTED_COLUMNS: usize = 14;
 const MICROVM_MIGRATION_VERSION: &str = "00000000000063";
 const OAUTH_MIGRATION_VERSION: &str = "00000000000064";
+const SOURCE_WORKTREE_MIGRATION_VERSION: &str = "00000000000075";
+const SOURCE_WORKTREE: &str = "/scratch/source-worktree";
+const SET_SOURCE_WORKTREE: &str = "UPDATE agent_runs SET source_worktree_path = ? WHERE run_id = ?";
+const EXPECTED_UPDATED_RUNS: usize = 1;
 const SESSION_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_sessions') ORDER BY cid";
 const RESIDUE_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_residue') ORDER BY cid";
+const ROLLED_BACK_RUN: &str = "SELECT task_ref FROM agent_runs WHERE run_id = ?";
 const MICROVM_TABLES: [&str; 2] = ["microvm_sessions", "microvm_residue"];
 
 #[derive(QueryableByName)]
 struct ColumnName {
     #[diesel(sql_type = Text)]
     name: String,
+}
+
+#[derive(QueryableByName)]
+struct RolledBackRun {
+    #[diesel(sql_type = Text)]
+    task_ref: String,
 }
 
 fn agent_run(seed: u8) -> AgentRunRecord {
@@ -50,7 +61,9 @@ fn agent_run(seed: u8) -> AgentRunRecord {
             created_at_ms: 1,
             updated_at_ms: 1,
         },
+        source_worktree_path: None,
         task_ref: format!("microvm-{seed}"),
+        input: None,
         worktree_admin_identity: None,
         lease_id: None,
         lease_fence: None,
@@ -82,8 +95,11 @@ fn record(connection: &mut SqliteConnection, seed: u8) -> NewMicroVmRecord {
 fn migration_down_and_up_preserves_existing_agent_runs() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let full_tables = user_table_names(&mut connection);
+    assert!(!full_tables.is_empty());
+    revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let run = agent_run(8);
-    AgentRunRepository::insert(&mut connection, &run).expect("insert agent run");
+    crate::sql_agent_runs::seed_run_without_source_worktree(&mut connection, &run);
     let new = NewMicroVmRecord {
         session: SessionDescription::new(
             run.run.run_id,
@@ -106,6 +122,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
         &[TeardownResidue { kind: ResidueKind::Overlay, identifier: "overlay-8".to_owned() }],
     )
     .expect("residue before rollback");
+    revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let before_tables = user_table_names(&mut connection);
     assert_eq!(
         MICROVM_TABLES
@@ -129,15 +146,35 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
             .count(),
         0
     );
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survived rollback"),
-        run
-    );
+    let surviving: RolledBackRun = diesel::sql_query(ROLLED_BACK_RUN)
+        .bind::<Text, _>(run.run.run_id.to_hex())
+        .get_result(&mut connection)
+        .expect("run survived rollback");
+    assert_eq!(surviving.task_ref, run.task_ref);
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply microvm migration");
     assert_eq!(applied.to_string(), MICROVM_MIGRATION_VERSION);
     let applied_oauth = connection.run_next_migration(MIGRATIONS).expect("apply oauth migration");
     assert_eq!(applied_oauth.to_string(), OAUTH_MIGRATION_VERSION);
-    assert_eq!(user_table_names(&mut connection), before_tables);
+    loop {
+        let applied = connection.run_next_migration(MIGRATIONS).expect("restore later migration");
+        if applied.to_string() == SOURCE_WORKTREE_MIGRATION_VERSION {
+            break;
+        }
+    }
+    let updated = diesel::sql_query(SET_SOURCE_WORKTREE)
+        .bind::<Text, _>(SOURCE_WORKTREE)
+        .bind::<Text, _>(run.run.run_id.to_hex())
+        .execute(&mut connection)
+        .expect("source worktree restored");
+    assert_eq!(updated, EXPECTED_UPDATED_RUNS);
+    connection.run_pending_migrations(MIGRATIONS).expect("restore later migrations");
+    let mut run = run;
+    run.source_worktree_path = Some(SOURCE_WORKTREE.to_owned());
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run after migration"),
+        run
+    );
+    assert_eq!(user_table_names(&mut connection), full_tables);
     assert!(
         MicroVmRepository::list_unsettled_microvms(&mut connection)
             .expect("no restored session")

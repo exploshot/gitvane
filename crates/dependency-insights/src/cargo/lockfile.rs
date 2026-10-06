@@ -10,7 +10,7 @@ use toml::Spanned;
 
 use super::{
     CargoLockfile, input,
-    manifest::{self, Declaration},
+    manifest::{self, Declaration, WorkspaceMembers},
 };
 
 const MIN_CARGO_LOCK_VERSION: i64 = 1;
@@ -128,33 +128,53 @@ pub(super) fn resolve<'a>(
     declaration: &Declaration,
     packages: &'a LockedPackages,
     package_identity: Option<(&str, Option<&str>)>,
+    workspace_members: Option<&WorkspaceMembers>,
     path: &str,
 ) -> Result<Vec<&'a LockedPackage>> {
     let requirement = semver::VersionReq::parse(&declaration.requirement)
         .map_err(|_| input::manifest_error(path, INVALID_REQUIREMENT))?;
-    let Some((package_name, package_version)) = package_identity else {
-        return Ok(Vec::new());
-    };
-    let Some(root_candidates) = packages.get(package_name) else {
-        return Ok(Vec::new());
-    };
-    let mut roots = root_candidates.iter().filter(|package| {
-        package.source.is_none()
-            && package_version.is_none_or(|version| package.resolved.version == version)
-    });
-    let Some(root) = roots.next() else {
-        return Ok(Vec::new());
-    };
-    if roots.next().is_some() {
-        return Ok(Vec::new());
-    }
     let Some(candidates) = packages.get(&declaration.name) else {
         return Ok(Vec::new());
     };
-    let Some(dependencies) = root.dependencies.as_deref() else {
-        return Ok(Vec::new());
+    let edges: BTreeSet<&str> = match package_identity {
+        Some((package_name, package_version)) => {
+            let Some(root_candidates) = packages.get(package_name) else {
+                return Ok(Vec::new());
+            };
+            let mut roots = root_candidates.iter().filter(|package| {
+                package.source.is_none()
+                    && package_version.is_none_or(|version| package.resolved.version == version)
+            });
+            let Some(root) = roots.next() else {
+                return Ok(Vec::new());
+            };
+            if roots.next().is_some() {
+                return Ok(Vec::new());
+            }
+            let Some(dependencies) = root.dependencies.as_deref() else {
+                return Ok(Vec::new());
+            };
+            dependencies.iter().map(String::as_str).collect()
+        }
+        None => match workspace_members {
+            Some(members) => members
+                .values()
+                .filter(|(_, _, inherited)| inherited.contains(&declaration.alias))
+                .filter_map(|(name, version, _)| {
+                    packages.get(name).map(|packages| (version, packages))
+                })
+                .flat_map(|(version, packages)| {
+                    packages.iter().filter(move |package| {
+                        package.source.is_none() && package.resolved.version == version.as_str()
+                    })
+                })
+                .filter_map(|package| package.dependencies.as_deref())
+                .flatten()
+                .map(String::as_str)
+                .collect(),
+            None => BTreeSet::new(),
+        },
     };
-    let edges: BTreeSet<&str> = dependencies.iter().map(String::as_str).collect();
     let mut version_counts = BTreeMap::<&semver::Version, usize>::new();
     for candidate in candidates {
         *version_counts.entry(&candidate.version).or_insert(0) += 1;

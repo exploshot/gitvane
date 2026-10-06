@@ -2,6 +2,8 @@
 mod advisory_lookup_queries;
 #[path = "../advisory_store.rs"]
 mod advisory_store;
+#[path = "../agent_tooling.rs"]
+mod agent_tooling;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
 #[path = "../cache_budget.rs"]
@@ -24,6 +26,8 @@ mod durable_workspace;
 mod issue_tracker;
 #[path = "../job_sequence_ledger.rs"]
 mod job_sequence_ledger;
+#[path = "../mcp_approvals.rs"]
+mod mcp_approvals;
 #[path = "../migration_seam.rs"]
 mod migration_seam;
 #[path = "../pinned_range_allocation.rs"]
@@ -36,6 +40,8 @@ mod recovery_retention;
 mod redb_sqlite_durable_migration;
 #[path = "../remote_deployment_consent.rs"]
 mod remote_deployment_consent;
+#[path = "../sql_agent_bus.rs"]
+mod sql_agent_bus;
 #[path = "../sql_agent_runs.rs"]
 mod sql_agent_runs;
 #[path = "../sql_backup.rs"]
@@ -122,6 +128,8 @@ mod sql_migration_stack_step_structural_resolution;
 mod sql_migration_stack_submission_actions;
 #[path = "../sql_migrations.rs"]
 mod sql_migrations;
+#[path = "../sql_model_account_registry.rs"]
+mod sql_model_account_registry;
 #[path = "../sql_ngg_1160_regression.rs"]
 mod sql_ngg_1160_regression;
 #[path = "../sql_peer_migrations.rs"]

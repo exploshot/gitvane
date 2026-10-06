@@ -1,0 +1,71 @@
+import json
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[3]
+DOORBELL_METHOD = 'notifications/tools/list_changed'
+
+
+class GuestInboxTests(unittest.TestCase):
+    def test_guest_doorbell_command_is_wired_to_mcp_notice_without_body(self):
+        commands = json.loads((ROOT / 'nix/guest-commands.json').read_text())
+        self.assertGreater(len(commands), 0)
+        doorbells = [command for command in commands if 'doorbell_prefix' in command]
+        self.assertEqual(len(doorbells), 1)
+        doorbell = doorbells[0]
+        self.assertEqual(doorbell['package'], 'gitvane-task-service')
+        self.assertEqual(doorbell['target'], 'bin/gitvane-task-service')
+        self.assertTrue(doorbell['doorbell_prefix'])
+        self.assertEqual(sum(command['path'] == doorbell['path'] for command in commands), 1)
+        image = (ROOT / 'nix/agent-guest-image.nix').read_text()
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        relay = (ROOT / 'nix/guest-mcp-relay.c').read_text()
+        header = (ROOT / 'nix/guest-inbox.h').read_text()
+        self.assertIn('gitvane-task-service = taskService;', image)
+        self.assertIn('-include ${./guest-inbox.h}', image)
+        self.assertIn('builtins.toJSON doorbellCommand.path', image)
+        self.assertIn('builtins.toJSON doorbellCommand.doorbell_prefix', image)
+        self.assertIn('command ? doorbell_prefix', image)
+        self.assertIn('memcmp(bytes, "GVT1", 4)', service)
+        self.assertIn('task->program = commands[bytes[4]]', service)
+        self.assertIn('strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0', service)
+        self.assertIn('strncmp(value, INBOX_DOORBELL_COMMAND,', service)
+        self.assertNotIn(f'#define INBOX_DOORBELL_PROGRAM "{doorbell["path"]}"', service)
+        self.assertNotIn(f'#define INBOX_DOORBELL_COMMAND "{doorbell["doorbell_prefix"]}"', service)
+        self.assertIn('argc == 2 ? send_inbox_doorbell(argv[1]) : 2', service)
+        self.assertIn('send(channel, revision, sizeof(revision), 0)', service)
+        self.assertIn('active = child', service)
+        self.assertIn('waitpid(active, NULL, WNOHANG)', service)
+        self.assertIn('value != (long)getppid()', service)
+        self.assertIn('serve_inbox_doorbell(channel, &task)', service)
+        self.assertIn('send_inbox_doorbell(task->arguments[1])', service)
+        self.assertIn('send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES, deadline_ms)', service)
+        self.assertIn('recv(doorbell, bytes, sizeof(bytes), 0)', relay)
+        self.assertIn('send_inbox_notice(doorbell)', relay)
+        self.assertIn(f'#define INBOX_DOORBELL_METHOD "{DOORBELL_METHOD}"', header)
+        host_inbox = (ROOT / 'crates/agent-mcp/src/inbox.rs').read_text()
+        self.assertIn(f'pub const DOORBELL_METHOD: &str = "{DOORBELL_METHOD}";', host_inbox)
+        notice = relay.split('static int send_inbox_notice(', 1)[1].split('int main(', 1)[0]
+        self.assertIn('INBOX_DOORBELL_METHOD', notice)
+        self.assertNotIn('params', notice)
+        self.assertNotIn('body', notice)
+        self.assertNotIn('STDIN_FILENO', notice)
+
+    def test_incomplete_guest_request_expires_without_blocking_the_listener_forever(self):
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        reader = service.split('static int read_all_until(', 1)[1].split('static int monotonic_ms(', 1)[0]
+        listener = service.split('int main(', 1)[1]
+        self.assertIn('#define REQUEST_READ_DEADLINE_MS 2000', service)
+        self.assertIn('now_ms >= deadline_ms', reader)
+        self.assertIn('poll(&stream, 1, wait_ms)', reader)
+        self.assertIn('recv(fd, bytes + offset, length - offset, MSG_DONTWAIT)', reader)
+        self.assertIn('now_ms < deadline_ms ? 0 : -1', reader)
+        self.assertIn('read_deadline_ms = accepted_ms + REQUEST_READ_DEADLINE_MS', listener)
+        self.assertIn('read_all_until(channel, prefix, sizeof(prefix), read_deadline_ms)', listener)
+        self.assertIn('read_all_until(channel, bytes, length, read_deadline_ms)', listener)
+        self.assertIn('close(channel); continue;', listener)
+
+
+if __name__ == '__main__':
+    unittest.main()

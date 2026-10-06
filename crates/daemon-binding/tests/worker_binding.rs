@@ -1,29 +1,35 @@
 #![cfg(unix)]
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
-    LeaseClock, LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits,
-    WorkerProcessProfile,
+    ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask, LeaseClock,
+    LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits, WorkerProcessProfile,
 };
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult, WorkerHost};
 use providers_remote::{
-    AuthSecret, Cancellation, ClientWorkerOutput, ReadHandler, RemoteClient, RemoteServer,
-    TransportLimits, WORKER_OUTPUT_STREAM_CLOSED,
+    AuthSecret, Cancellation, ClientWorkerOutput, MAX_PENDING_WORKER_FRAMES, ReadHandler,
+    RemoteClient, RemoteServer, TransportLimits, WORKER_OUTPUT_STREAM_CLOSED,
 };
-use shared_errors::Error;
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, WorkerError, WorkerResult,
+};
+use shared_types::microvm::{EventBytes, SessionEvent, TeardownReport};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::*;
 use shared_types::remote_workers::*;
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
-use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -36,6 +42,7 @@ use workspace_runtime::repository_scope::{
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+type BackendHandles = (Arc<TestBackend>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Notify>);
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -69,6 +76,102 @@ const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not st
 const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STOP_CONTROL_UNAVAILABLE: &str = "remote worker control is unavailable";
+const FAKE_VM_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const GUEST_ACK: &[u8] = b"ACK1";
+
+fn guest_ack_channel() -> Cursor<Vec<u8>> {
+    let mut bytes = u32::try_from(GUEST_ACK.len()).expect("ack length").to_be_bytes().to_vec();
+    bytes.extend_from_slice(GUEST_ACK);
+    Cursor::new(bytes)
+}
+
+fn fake_vm_id() -> MicroVmSessionId {
+    MicroVmSessionId::try_from(FAKE_VM_ID.to_owned()).expect("session id")
+}
+
+fn clean_vm_report() -> TeardownReport {
+    TeardownReport {
+        session_id: fake_vm_id(),
+        guest_stopped: true,
+        sidecars_reaped: true,
+        mounts_released: true,
+        overlay_removed: true,
+        residue: Vec::new(),
+    }
+}
+
+struct DelayedVmBackend {
+    gate: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+}
+
+struct DelayedVmSession {
+    gate: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+    protocol: GuestTaskProtocol,
+    channel: Cursor<Vec<u8>>,
+    request: Vec<u8>,
+}
+
+impl ContainedWorkerSession for DelayedVmSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        fake_vm_id()
+    }
+
+    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        let written = write_request(&mut self.request, task);
+        Box::pin(async move {
+            written?;
+            self.protocol.acknowledge(&mut self.channel)
+        })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        Box::pin(async { std::future::pending().await })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        self.stopping.store(true, Ordering::Release);
+        let gate = Arc::clone(&self.gate);
+        Box::pin(async move {
+            gate.notified().await;
+            Ok(clean_vm_report())
+        })
+    }
+}
+
+impl ContainedWorkerBackend for DelayedVmBackend {
+    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
+        Ok(())
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId, Error> {
+        Ok(fake_vm_id())
+    }
+
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        let session = DelayedVmSession {
+            gate: Arc::clone(&self.gate),
+            stopping: Arc::clone(&self.stopping),
+            protocol: GuestTaskProtocol::new(),
+            channel: guest_ack_channel(),
+            request: Vec::new(),
+        };
+        Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
+    }
+
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(clean_vm_report()) })
+    }
+
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<(), Error> {
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 struct ExpireBeforeAdmissionClock {
@@ -208,11 +311,25 @@ fn binding_with_clock(
     markers: &Path,
     clock: Arc<dyn LeaseClock>,
 ) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
+    binding_with_clock_and_backend(repository, markers, clock, None)
+}
+
+fn binding_with_clock_and_backend(
+    repository: &Repository,
+    markers: &Path,
+    clock: Arc<dyn LeaseClock>,
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
+) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
     let leases = Arc::new(LeaseService::new(LEASE_CAPACITY, clock)?);
     let mut repositories = vec![(text(MAIN)?, Arc::new(repository.scope.admit(&repository.main)?))];
     for (index, path) in repository.agents.iter().enumerate() {
         repositories.push((text(&agent_label(index))?, Arc::new(repository.scope.admit(path)?)));
     }
+    let worker_host = host(markers)?;
+    let worker_host = match backend {
+        Some(backend) => worker_host.with_contained_backend(backend),
+        None => worker_host,
+    };
     let binding = DaemonReadBinding::with_repositories(
         Arc::clone(&repository.scope),
         GitScheduler::default(),
@@ -220,7 +337,7 @@ fn binding_with_clock(
         Arc::clone(&leases),
         repositories,
     )?
-    .with_worker_host(host(markers)?);
+    .with_worker_host(worker_host);
     Ok((binding, leases))
 }
 
@@ -250,9 +367,20 @@ fn failure(response: RpcResponse<RepositoryResult>) -> TestResult<RpcFailure> {
 }
 
 async fn daemon() -> TestResult<Daemon> {
+    daemon_with_backend(None).await
+}
+
+async fn daemon_with_backend(
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
+) -> TestResult<Daemon> {
     let repository = repository()?;
     let markers = tempfile::tempdir()?;
-    let (binding, leases) = binding(&repository, markers.path())?;
+    let (binding, leases) = binding_with_clock_and_backend(
+        &repository,
+        markers.path(),
+        Arc::new(SystemLeaseClock::default()),
+        backend,
+    )?;
     let server = RemoteServer::new(
         binding.clone(),
         AuthSecret::from_bytes(SECRET),
@@ -916,6 +1044,35 @@ async fn revoked_grant_cancels_its_worker_and_still_delivers_one_terminal() -> T
 }
 
 #[tokio::test]
+async fn remote_worker_revocation_retains_lease_until_clean_vm_stop() -> TestResult {
+    let gate = Arc::new(Notify::new());
+    let stopping = Arc::new(AtomicBool::new(false));
+    let backend: Arc<dyn ContainedWorkerBackend> =
+        Arc::new(DelayedVmBackend { gate: Arc::clone(&gate), stopping: Arc::clone(&stopping) });
+    let mut daemon = daemon_with_backend(Some(backend)).await?;
+    let grant = daemon.agent(0)?;
+    let lease = daemon.launched(&grant, SLEEPER, "task-contained", "input").await?;
+    let binding = daemon.binding.clone();
+    let session = daemon.session();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    timeout(WAIT, async {
+        while !stopping.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let held = daemon.leases.snapshot()?;
+    assert_eq!(held.len(), 1);
+    assert!(!revocation.is_finished());
+    gate.notify_one();
+    assert!(timeout(WAIT, revocation).await???);
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(frames.len(), 1);
+    assert!(daemon.leases.snapshot()?.is_empty());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
 async fn occupied_worktree_removal_stays_typed_until_the_broken_worker_drains() -> TestResult {
     let mut daemon = daemon().await?;
     let agent = daemon.agent(0)?;
@@ -1012,6 +1169,7 @@ async fn reused_slot_acknowledgement_never_overtakes_an_unwritten_terminal() -> 
         launched.insert(daemon.launched(&grant, FAST, &format!("task-{index}"), "x").await?);
     }
     assert_eq!(launched.len(), full);
+    let initial = launched.clone();
     let fifth = daemon.agent(full)?;
     let attempts = timeout(WAIT, async {
         loop {
@@ -1037,6 +1195,9 @@ async fn reused_slot_acknowledgement_never_overtakes_an_unwritten_terminal() -> 
     while terminals.len() < launched.len() {
         let frame = daemon.frame().await?;
         if frame.update().is_terminal() {
+            if terminals.is_empty() {
+                assert!(initial.contains(frame.lease_id()));
+            }
             assert!(terminals.insert(frame.lease_id().clone()), "one terminal per lease");
         }
     }
@@ -1336,5 +1497,586 @@ async fn launch_under_another_sessions_grant_is_refused_before_spawn() -> TestRe
     binding.close_session(&second.session_id).unwrap();
     timeout(WAIT, binding.shutdown_and_drain()).await??;
     assert!(leases.snapshot()?.is_empty());
+    Ok(())
+}
+
+const DRAINED_READY_FRAME: usize = 1;
+const GUEST_PROTOCOL_RESERVED_UPDATES: usize = 2;
+const OUTPUT_UPDATES: usize =
+    MAX_PENDING_WORKER_FRAMES + DRAINED_READY_FRAME + GUEST_PROTOCOL_RESERVED_UPDATES;
+const GUEST_LEASE_CAPACITY: usize = 2;
+const GRANT_COUNT: usize = 2;
+const PROTOCOL_LIMIT: usize = 4096;
+const POLL: Duration = Duration::from_millis(10);
+const ROOT_LABEL: &str = "main";
+const WORKTREE_LABEL: &str = "agent";
+const GUEST_EXECUTABLE: &str = "/bin/sh";
+const PROFILE: &str = "guest-profile";
+const TASK: &str = "guest-task";
+const INPUT: &str = "task-input";
+const SESSION: &str = "0123456789abcdef0123456789abcdef";
+const GUEST_READY: &str = "guest ready\n";
+const REQUEST: u64 = 1;
+const PROFILE_REQUEST: u64 = 2;
+const BLOCKED_MUTATION_FILE: &str = "ignored.txt";
+const SINGLE_WORKER_COUNT: usize = 1;
+
+struct Fixture {
+    _root: TempDir,
+    worktree: PathBuf,
+    scope: Arc<RepositoryScope>,
+    binding: DaemonReadBinding,
+    scheduler: GitScheduler,
+    leases: Arc<LeaseService>,
+    welcome: ServerWelcome,
+}
+
+fn fixture_text(value: &str) -> TestResult<ProtocolText> {
+    Ok(ProtocolText::try_from(value.to_owned())?)
+}
+
+fn session_id() -> shared_errors::Result<MicroVmSessionId> {
+    MicroVmSessionId::try_from(SESSION.to_owned())
+}
+
+fn report(clean: bool) -> shared_errors::Result<TeardownReport> {
+    Ok(TeardownReport {
+        session_id: session_id()?,
+        guest_stopped: clean,
+        sidecars_reaped: clean,
+        mounts_released: clean,
+        overlay_removed: clean,
+        residue: Vec::new(),
+    })
+}
+
+fn fixture(backend: Arc<dyn ContainedWorkerBackend>) -> TestResult<Fixture> {
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path())?;
+    std::fs::write(root.path().join("file.txt"), GUEST_READY)?;
+    let mut index = repo.index()?;
+    index.add_path(Path::new("file.txt"))?;
+    index.write()?;
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[])?;
+    let main = root.path().canonicalize()?;
+    git_engine::add_worktree(
+        main.to_str().ok_or("main path")?,
+        WORKTREE_LABEL,
+        WORKTREE_LABEL,
+        WORKTREE_LABEL,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )?;
+    let worktree = main.join(WORKTREE_LABEL);
+    let scope = Arc::new(RepositoryScope::default());
+    for path in [&main, &worktree] {
+        scope.grant_repository_identity(
+            repository_identity_from_directory(path)?,
+            path,
+            GrantSource::UserDialog,
+        )?;
+    }
+    let leases =
+        Arc::new(LeaseService::new(GUEST_LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let scheduler = GitScheduler::default();
+    let binding = DaemonReadBinding::with_repositories(
+        Arc::clone(&scope),
+        scheduler.clone(),
+        ReadServices::default(),
+        Arc::clone(&leases),
+        vec![
+            (fixture_text(ROOT_LABEL)?, Arc::new(scope.admit(&main)?)),
+            (fixture_text(WORKTREE_LABEL)?, Arc::new(scope.admit(&worktree)?)),
+        ],
+    )?;
+    let profile = WorkerProfile {
+        profile_id: WorkerProfileId::try_from(PROFILE.to_owned())?,
+        label: WorkerProfileLabel::try_from(PROFILE.to_owned())?,
+    };
+    let process =
+        WorkerProcessProfile::new(PathBuf::from(GUEST_EXECUTABLE), Vec::new(), Vec::new())?;
+    let limits = WorkerProcessLimits {
+        max_runtime: TTL,
+        termination_grace: HEARTBEAT,
+        drain_deadline: WAIT,
+        output_updates: OUTPUT_UPDATES,
+    };
+    let host = WorkerHost::new(vec![(profile, process)], limits, TTL, HEARTBEAT)?
+        .with_contained_backend(backend);
+    let binding = binding.with_worker_host(host);
+    let welcome = ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("nonce-1234567890123456".to_owned())?,
+        session_id: RemoteSessionId::try_from("session-worker-containment".to_owned())?,
+        incarnation: RemoteIncarnationId::try_from("daemon-1234567890123456".to_owned())?,
+        daemon_version: fixture_text("test")?,
+        request_bytes: PROTOCOL_LIMIT,
+        response_bytes: PROTOCOL_LIMIT,
+    };
+    binding.session_opened(&welcome)?;
+    Ok(Fixture { _root: root, worktree, scope, binding, scheduler, leases, welcome })
+}
+
+impl Fixture {
+    fn grant(&self) -> TestResult<shared_types::remote_protocol::RemoteGrantId> {
+        let catalog = self.binding.repository_grants(&self.welcome)?.ok_or("missing grants")?;
+        assert_eq!(catalog.repositories.len(), GRANT_COUNT);
+        let grant = catalog
+            .repositories
+            .iter()
+            .find(|entry| entry.label.as_str() == WORKTREE_LABEL)
+            .ok_or("missing worktree grant")?;
+        Ok(grant.grant_id.clone())
+    }
+
+    fn request(
+        &self,
+        operation: WorkerControlOperation,
+        id: u64,
+    ) -> TestResult<RpcRequest<RepositoryOperation>> {
+        let params = RepositoryOperation::WorkerControl(operation);
+        Ok(RpcRequest {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: self.welcome.session_id.clone(),
+            incarnation: self.welcome.incarnation.clone(),
+            id: RequestId::new(id)?,
+            grant_id: self.grant()?,
+            method: params.method(),
+            params,
+        })
+    }
+
+    fn launch(&self) -> TestResult<RpcRequest<RepositoryOperation>> {
+        self.request(
+            WorkerControlOperation::Launch {
+                profile_id: WorkerProfileId::try_from(PROFILE.to_owned())?,
+                task_id: WorkerTaskId::try_from(TASK.to_owned())?,
+                input: WorkerTaskInput::try_from(INPUT.to_owned())?,
+            },
+            REQUEST,
+        )
+    }
+
+    fn repository_lease(
+        &self,
+    ) -> TestResult<workspace_runtime::repository_lease_admin::RepositoryLeaseView> {
+        let admission = Arc::new(self.scope.admit(&self.worktree)?);
+        Ok(inspect_repository_lease(Arc::clone(&self.scope), admission)?
+            .ok_or("missing repository lease")?)
+    }
+}
+
+struct TestBackend {
+    session: Mutex<Option<TestSession>>,
+    started: Arc<AtomicBool>,
+}
+
+struct TestSession {
+    id: MicroVmSessionId,
+    stopping: Arc<AtomicBool>,
+    stop_gate: Arc<Notify>,
+    clean: bool,
+    ready: bool,
+    stream: bool,
+    sequence: u64,
+    protocol: GuestTaskProtocol,
+    channel: Cursor<Vec<u8>>,
+    request: Vec<u8>,
+}
+
+impl TestBackend {
+    fn new(clean: bool) -> TestResult<BackendHandles> {
+        Self::with_stream(clean, false)
+    }
+
+    fn with_stream(clean: bool, stream: bool) -> TestResult<BackendHandles> {
+        let started = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop_gate = Arc::new(Notify::new());
+        let backend = Arc::new(Self {
+            session: Mutex::new(Some(TestSession {
+                id: session_id()?,
+                stopping: Arc::clone(&stopping),
+                stop_gate: Arc::clone(&stop_gate),
+                clean,
+                ready: false,
+                stream,
+                sequence: REQUEST,
+                protocol: GuestTaskProtocol::new(),
+                channel: guest_ack_channel(),
+                request: Vec::new(),
+            })),
+            started: Arc::clone(&started),
+        });
+        Ok((backend, started, stopping, stop_gate))
+    }
+}
+
+impl ContainedWorkerBackend for TestBackend {
+    fn preflight(&self, task: &GuestTask) -> WorkerResult<()> {
+        if task.profile().executable() != Path::new(GUEST_EXECUTABLE) {
+            return Err(WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            }));
+        }
+        Ok(())
+    }
+
+    fn session_id(&self) -> shared_errors::Result<MicroVmSessionId> {
+        session_id()
+    }
+
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        self.started.store(true, Ordering::Release);
+        Box::pin(async {
+            let session = self
+                .session
+                .lock()
+                .map_err(|_| Error::MicroVmRefused {
+                    stage: MicroVmStage::Boot,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                })?
+                .take()
+                .ok_or(Error::MicroVmRefused {
+                    stage: MicroVmStage::Boot,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                })?;
+            Ok(Box::new(session) as Box<dyn ContainedWorkerSession>)
+        })
+    }
+
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { report(true) })
+    }
+
+    fn force_stop(&self, _id: &MicroVmSessionId) -> shared_errors::Result<()> {
+        Ok(())
+    }
+}
+
+impl ContainedWorkerSession for TestSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        self.id.clone()
+    }
+
+    fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
+        let written = write_request(&mut self.request, task);
+        let missing_input = task.input().is_none();
+        Box::pin(async move {
+            written?;
+            if missing_input {
+                return Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Handshake,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                });
+            }
+            self.protocol.acknowledge(&mut self.channel)
+        })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        Box::pin(async move {
+            if self.ready {
+                if !self.stream {
+                    std::future::pending().await
+                }
+                if self.sequence >= (OUTPUT_UPDATES - GUEST_PROTOCOL_RESERVED_UPDATES) as u64 {
+                    std::future::pending().await
+                }
+                self.sequence += 1;
+            } else {
+                self.ready = true;
+            }
+            Ok(Some(SessionEvent::Stdout {
+                sequence: self.sequence,
+                bytes: EventBytes::try_from(GUEST_READY.as_bytes().to_vec())?,
+            }))
+        })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        self.stopping.store(true, Ordering::Release);
+        let gate = Arc::clone(&self.stop_gate);
+        let clean = self.clean;
+        Box::pin(async move {
+            gate.notified().await;
+            report(clean)
+        })
+    }
+}
+
+async fn stopped(stopping: &AtomicBool) -> TestResult {
+    timeout(WAIT, async {
+        while !stopping.load(Ordering::Acquire) {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_vm_refuses_without_worker_lease() -> TestResult {
+    let fixture = fixture(Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable(
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        },
+    )))?;
+    let request = fixture.request(WorkerControlOperation::ListProfiles {}, PROFILE_REQUEST)?;
+    let listed = fixture.binding.execute(request, Cancellation::default()).await?;
+    assert!(
+        matches!(listed, RepositoryResult::WorkerControl(WorkerControlResult::ProfilesListed { profiles }) if profiles.profiles().is_empty())
+    );
+    let result = fixture.binding.execute(fixture.launch()?, Cancellation::default()).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        })
+    ));
+    assert_eq!(fixture.binding.active_workers(&fixture.welcome.session_id)?, 0);
+    assert!(fixture.leases.snapshot()?.is_empty());
+    assert!(
+        inspect_repository_lease(
+            Arc::clone(&fixture.scope),
+            Arc::new(fixture.scope.admit(&fixture.worktree)?)
+        )?
+        .is_none()
+    );
+    fixture.binding.close_session(&fixture.welcome.session_id)?;
+    timeout(WAIT, fixture.binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_waits_for_clean_teardown() -> TestResult {
+    let (backend, started, stopping, stop_gate) = TestBackend::new(true)?;
+    let fixture = fixture(backend)?;
+    let grant = fixture.grant()?;
+    let mut frames =
+        fixture.binding.take_worker_output(&fixture.welcome)?.ok_or("missing output")?;
+    let launched = fixture.binding.execute(fixture.launch()?, Cancellation::default()).await?;
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    fixture.binding.response_delivered(
+        &fixture.welcome.session_id,
+        RequestId::new(REQUEST)?,
+        true,
+    )?;
+    let ready = timeout(WAIT, frames.next()).await??;
+    assert!(
+        matches!(ready.update(), WorkerOutputUpdate::Chunk { text, .. } if text.as_str() == GUEST_READY)
+    );
+    assert!(started.load(Ordering::Acquire));
+    let binding = fixture.binding.clone();
+    let session = fixture.welcome.session_id.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    stopped(&stopping).await?;
+    assert!(!revocation.is_finished());
+    assert_eq!(fixture.leases.snapshot()?.len(), 1);
+    assert_eq!(fixture.repository_lease()?.state, RepositoryLeaseState::Active);
+    stop_gate.notify_one();
+    assert!(timeout(WAIT, revocation).await???);
+    let terminal = timeout(WAIT, frames.next()).await??;
+    assert!(matches!(
+        terminal.update(),
+        WorkerOutputUpdate::Finished { outcome: WorkerOutcome::Fenced {} }
+    ));
+    assert!(fixture.leases.snapshot()?.is_empty());
+    fixture.binding.close_session(&fixture.welcome.session_id)?;
+    timeout(WAIT, fixture.binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_drains_contained_worker_while_output_queue_is_full() -> TestResult {
+    let (backend, _, stopping, stop_gate) = TestBackend::with_stream(true, true)?;
+    let fixture = fixture(backend)?;
+    let mut frames =
+        fixture.binding.take_worker_output(&fixture.welcome)?.ok_or("missing output")?;
+    let grant = fixture.grant()?;
+    let launched = fixture.binding.execute(fixture.launch()?, Cancellation::default()).await?;
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    fixture.binding.response_delivered(
+        &fixture.welcome.session_id,
+        RequestId::new(REQUEST)?,
+        true,
+    )?;
+    let ready = timeout(WAIT, frames.next()).await??;
+    assert!(matches!(ready.update(), WorkerOutputUpdate::Chunk { .. }));
+    tokio::time::sleep(OUTPUT_QUEUE_FILL).await;
+    assert_eq!(fixture.leases.snapshot()?.len(), 1);
+    let binding = fixture.binding.clone();
+    let session = fixture.welcome.session_id.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    stopped(&stopping).await?;
+    assert!(!revocation.is_finished());
+    stop_gate.notify_one();
+    assert!(timeout(FENCE_WAIT, revocation).await???);
+    assert!(fixture.leases.snapshot()?.is_empty());
+    drop(frames);
+    fixture.binding.close_session(&fixture.welcome.session_id)?;
+    timeout(WAIT, fixture.binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_reports_teardown_failure_after_worker_leaves_during_grant_drain() -> TestResult
+{
+    let (backend, _, stopping, stop_gate) = TestBackend::new(false)?;
+    let fixture = fixture(backend)?;
+    let grant = fixture.grant()?;
+    let mut frames =
+        fixture.binding.take_worker_output(&fixture.welcome)?.ok_or("missing output")?;
+    let launched = fixture.binding.execute(fixture.launch()?, Cancellation::default()).await?;
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    fixture.binding.response_delivered(
+        &fixture.welcome.session_id,
+        RequestId::new(REQUEST)?,
+        true,
+    )?;
+    assert!(matches!(
+        timeout(WAIT, frames.next()).await??.update(),
+        WorkerOutputUpdate::Chunk { .. }
+    ));
+    assert_eq!(fixture.binding.active_workers(&fixture.welcome.session_id)?, SINGLE_WORKER_COUNT);
+
+    let common = fixture.scope.admit(&fixture.worktree)?.common().to_path_buf();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let scheduler = fixture.scheduler.clone();
+    let held = tokio::spawn(async move {
+        scheduler
+            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
+                entered.send(()).map_err(|_| Error::RemoteCleanupLockPoisoned)?;
+                wait.recv_timeout(WAIT).map_err(|_| Error::RemoteCleanupLockPoisoned)?;
+                Ok(())
+            })
+            .await
+    });
+    timeout(WAIT, started).await??;
+    let registered = fixture.scheduler.retained_sequence_count()?;
+    let params = RepositoryOperation::Mutation(MutationOperation::IgnoreFile {
+        file: BLOCKED_MUTATION_FILE.to_owned(),
+    });
+    let pending_request = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: fixture.welcome.session_id.clone(),
+        incarnation: fixture.welcome.incarnation.clone(),
+        id: RequestId::new(PROFILE_REQUEST)?,
+        grant_id: grant.clone(),
+        method: params.method(),
+        params,
+    };
+    let binding = fixture.binding.clone();
+    let pending =
+        tokio::spawn(
+            async move { binding.execute(pending_request, Cancellation::default()).await },
+        );
+    timeout(WAIT, async {
+        while fixture.scheduler.retained_sequence_count()? <= registered {
+            tokio::time::sleep(POLL).await;
+        }
+        TestResult::Ok(())
+    })
+    .await??;
+    assert!(!pending.is_finished());
+
+    let binding = fixture.binding.clone();
+    let session = fixture.welcome.session_id.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    stopped(&stopping).await?;
+    stop_gate.notify_one();
+    let terminal = timeout(WAIT, frames.next()).await??;
+    assert!(matches!(
+        terminal.update(),
+        WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} }
+    ));
+    timeout(WAIT, async {
+        while fixture.binding.active_workers(&fixture.welcome.session_id)? != 0 {
+            tokio::time::sleep(POLL).await;
+        }
+        TestResult::Ok(())
+    })
+    .await??;
+    assert!(!revocation.is_finished());
+    release.send(())?;
+    timeout(WAIT, held).await???;
+    assert!(timeout(WAIT, pending).await??.is_err());
+    let expected_session = session_id()?;
+    assert!(matches!(
+        timeout(WAIT, revocation).await??,
+        Err(Error::MicroVmTeardown { session_id, .. }) if session_id == expected_session
+    ));
+    fixture.binding.close_session(&fixture.welcome.session_id)?;
+    assert!(timeout(WAIT, fixture.binding.shutdown_and_drain()).await?.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn uncertain_stop_keeps_worktree_occupied() -> TestResult {
+    let (backend, started, stopping, stop_gate) = TestBackend::new(false)?;
+    let fixture = fixture(backend)?;
+    let grant = fixture.grant()?;
+    let mut frames =
+        fixture.binding.take_worker_output(&fixture.welcome)?.ok_or("missing output")?;
+    let launched = fixture.binding.execute(fixture.launch()?, Cancellation::default()).await?;
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    fixture.binding.response_delivered(
+        &fixture.welcome.session_id,
+        RequestId::new(REQUEST)?,
+        true,
+    )?;
+    let ready = timeout(WAIT, frames.next()).await??;
+    assert!(
+        matches!(ready.update(), WorkerOutputUpdate::Chunk { text, .. } if text.as_str() == GUEST_READY)
+    );
+    assert!(started.load(Ordering::Acquire));
+    let binding = fixture.binding.clone();
+    let session = fixture.welcome.session_id.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    stopped(&stopping).await?;
+    assert!(!revocation.is_finished());
+    stop_gate.notify_one();
+    let expected_session = session_id()?;
+    assert!(matches!(
+        timeout(WAIT, revocation).await??,
+        Err(Error::MicroVmTeardown { session_id, .. }) if session_id == expected_session
+    ));
+    let terminal = timeout(WAIT, frames.next()).await??;
+    assert!(matches!(
+        terminal.update(),
+        WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} }
+    ));
+    let snapshots = fixture.leases.snapshot()?;
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].status, LeaseStatus::Quarantined);
+    assert_eq!(fixture.repository_lease()?.state, RepositoryLeaseState::Broken);
+    let gate = LeaseMutationAdmission::new(Arc::clone(&fixture.scope), Arc::clone(&fixture.leases));
+    let occupied = gate.acquire(Arc::new(fixture.scope.admit(&fixture.worktree)?));
+    assert!(matches!(occupied, Err(Error::WorktreeOccupiedByAgent { .. })));
+    fixture.binding.close_session(&fixture.welcome.session_id)?;
+    assert!(timeout(WAIT, fixture.binding.shutdown_and_drain()).await?.is_err());
     Ok(())
 }

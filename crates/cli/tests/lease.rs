@@ -4,8 +4,10 @@ use common::{
     assert_failure, assert_success, close_and_wait, close_broken_and_wait, json_in, spawn_take,
     write_stdin,
 };
+use gitvane_cli::commands::lease;
 use gitvane_cli::commands::lease::STDIN_DRAIN_BUFFER_BYTES;
-use gitvane_cli::{GlobalArgs, Target, commands::lease};
+#[cfg(target_os = "linux")]
+use gitvane_cli::{GlobalArgs, Target};
 use serde_json::Value;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
@@ -17,9 +19,13 @@ use std::time::{Duration, Instant};
 
 const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
 const BACKGROUND_CHILD_SLEEP_SECONDS: u64 = 5;
+#[cfg(target_os = "linux")]
 const LEAK_CHILD_SLEEP_SECONDS: u64 = 10;
+#[cfg(target_os = "linux")]
 const READER_LEAK_INVOCATIONS: usize = 2;
+#[cfg(target_os = "linux")]
 const READER_LEAK_CHILD_ENV: &str = "GITVANE_LEASE_READER_LEAK_CHILD";
+#[cfg(target_os = "linux")]
 const READER_LEAK_TEST_NAME: &str =
     "json_child_output_readers_finish_when_descendant_keeps_pipes_open";
 const CHILD_REPLY_DEADLINE_SECONDS: u64 = 2;

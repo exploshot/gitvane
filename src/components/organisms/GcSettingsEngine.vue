@@ -6,6 +6,7 @@ import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
+import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
 import { BRANCH_INTEGRATION_COPY, BRANCH_INTEGRATION_OPTIONS, ENGINE_FETCH_DEFAULTS, SETTINGS_ENGINE_COPY as copy } from '@/constants/settings'
@@ -16,12 +17,19 @@ import type { BranchIntegrationDefault } from '@/types/generated/bindings'
 const repository = useRepositoryStore()
 const settings = useSettingsStore()
 const actions = useRepositoryCommands()
-const { busy, pending, error, remotes, remotesLoading, fetchOutcome, pushOutcome, pushWarnings } = actions
+const { busy, pending, error, remotes, remotesLoading, remotesLoaded, fetchOutcome, pushOutcome, pushWarnings } = actions
 const selected = ref('')
 const prune = ref<boolean>(ENGINE_FETCH_DEFAULTS.prune)
 const downloadTags = ref<boolean>(ENGINE_FETCH_DEFAULTS.downloadTags)
 
 const branchName = computed(() => repository.currentBranch?.name ?? null)
+const branchLabel = computed(() => repositoryBranchLabel(
+  repository.loadState === 'error' || repository.branchLoadError !== null,
+  repository.branchesLoaded,
+  branchName.value,
+  { unavailable: copy.repositoryUnavailable, loading: copy.branchLoading, detached: copy.detached },
+))
+const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null || repository.remoteEntriesError !== null)
 const options = computed(() => [
   { value: '', label: copy.chooseRemote, disabled: true },
   ...remotes.value.map(entry => ({ value: entry.name, label: `${entry.name} · ${entry.sanitizedUrl}` })),
@@ -89,11 +97,12 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       </div>
       <div class="gc-settings-row">
         <span class="gc-settings-label">{{ copy.branch }}</span>
-        <span class="gc-settings-value" data-settings-engine-branch>{{ branchName ?? copy.detached }}</span>
+        <span class="gc-settings-value" data-settings-engine-branch>{{ branchLabel }}</span>
       </div>
     </GcSettingsGroup>
     <GcSettingsGroup :title="copy.remotesGroup">
-      <p v-if="remotesLoading" class="gc-settings-row gc-settings-description" role="status">{{ copy.loading }}</p>
+      <p v-if="remotesUnavailable" class="gc-settings-row gc-settings-description" role="status">{{ copy.repositoryUnavailable }}</p>
+      <p v-else-if="remotesLoading" class="gc-settings-row gc-settings-description" role="status">{{ copy.loading }}</p>
       <div v-for="entry in remotes" :key="entry.name" class="gc-settings-row" data-settings-engine-remote>
         <span class="gc-settings-label">{{ entry.name }}</span>
         <span class="gc-settings-value">{{ entry.sanitizedUrl }}</span>
@@ -101,7 +110,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       <GcSettingsRow v-if="remotes.length" :label="copy.remote">
         <GcSettingsSelect v-model="selected" :label="copy.remote" :options="options" :disabled="pending || remotesLoading" />
       </GcSettingsRow>
-      <GcSettingsRow v-if="!remotesLoading && !error && !remotes.length" :label="copy.noRemotes" :description="copy.noRemotesHint" />
+      <GcSettingsRow v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length" :label="copy.noRemotes" :description="copy.noRemotesHint" />
       <div class="gc-settings-row">
         <button type="button" class="gc-settings-button" data-settings-engine-retry :disabled="pending || remotesLoading" @click="load">{{ copy.retry }}</button>
       </div>
@@ -116,7 +125,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       <div class="gc-settings-row">
         <button type="button" class="gc-settings-button" data-settings-engine-fetch :disabled="blocked" @click="runFetch">{{ copy.fetch }}</button>
       </div>
-      <GcSettingsRow :label="copy.push" :description="branchName === null ? copy.detachedHint : copy.pushHint">
+      <GcSettingsRow :label="copy.push" :description="branchName === null && repository.branchesLoaded && !remotesUnavailable ? copy.detachedHint : copy.pushHint">
         <button type="button" class="gc-settings-button" data-settings-engine-push :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</button>
       </GcSettingsRow>
       <p v-if="pending" class="gc-settings-row gc-settings-description" role="status">{{ copy.working }}</p>

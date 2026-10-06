@@ -115,6 +115,22 @@ it('bounds output by bytes and rejects foreign origin and gaps', async () => {
   expect(store.receive(chunk(accepted + 2))).toBe(false)
 })
 
+it('records frame limit evidence without adding a chunk and continues the sequence', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.launch.mockImplementation(async (_endpoint, profileId, taskId) => ({ status: 'ok', data: { origin, leaseId, profileId, taskId } }))
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(true)
+  expect(store.receive({ origin, leaseId, sequence: 1, update: { kind: 'frameLimitExceeded' } })).toBe(true)
+  const run = store.runs[origin.endpoint]!
+  expect(run.truncated).toBe(true)
+  expect(run.logs).toHaveLength(0)
+  expect(run.bytes).toBe(0)
+  expect(store.receive(chunk(2))).toBe(true)
+  expect(run.logs).toHaveLength(1)
+  expect(run.sequence).toBe(2)
+})
+
 it.each(['active', 'expired', 'broken', 'ownerClosed', 'draining'] as const)('authoritative %s lease prevents launch even after subscription is ready', async status => {
   const store = useRemoteWorkersStore()
   store.subscriptionReady()

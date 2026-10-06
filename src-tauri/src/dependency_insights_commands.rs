@@ -3,9 +3,9 @@ use crate::ipc::dispatch::{self, GitOperationKind};
 use crate::provider_commands::ProviderService;
 use crate::review_repository::ReviewRepositoryService;
 use shared_types::{
-    AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyInsight,
-    DependencyInsightReport, DependencyInsightSelector, DependencyRepositoryTarget,
-    SyncAdvisoryCorpusRequest,
+    AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, DependencyAnalysisScope, DependencyComparison,
+    DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
+    DependencyRepositoryTarget, SyncAdvisoryCorpusRequest,
 };
 use std::sync::Arc;
 use tauri::State;
@@ -128,9 +128,17 @@ pub async fn get_advisory_corpus_status() -> Result<AdvisoryCorpusStatus, IpcErr
 
 #[tauri::command]
 #[specta::specta]
+pub fn get_scheduled_advisory_corpus_status(
+    status: State<'_, Arc<implementation::AdvisorySchedulerStatus>>,
+) -> Result<Option<implementation::ScheduledCorpusSnapshot>, IpcError> {
+    status.latest().map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn sync_advisory_corpus(
     request: SyncAdvisoryCorpusRequest,
-) -> Result<AdvisoryCorpusStatus, IpcError> {
+) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
     sync_advisory_corpus_impl(request).await
 }
 
@@ -139,6 +147,7 @@ pub async fn sync_advisory_corpus(
 pub async fn scan_dependencies_online(
     target: DependencyRepositoryTarget,
     scope: DependencyAnalysisScope,
+    visible: Vec<DependencyInsightSelector>,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
@@ -148,7 +157,8 @@ pub async fn scan_dependencies_online(
         dispatch::run_repository_operation(repo_path, GitOperationKind::Read, || Ok(())).await?;
     }
     let repository = repository_access(target, &scope, store.inner(), &provider, &service).await?;
-    let result = scan_dependencies_online_impl(repository.clone(), scope.clone(), request).await?;
+    let result =
+        scan_dependencies_online_impl(repository.clone(), scope.clone(), visible, request).await?;
     revalidate_repository_access(&repository, &scope, store.inner(), &provider, &service).await?;
     Ok(result)
 }

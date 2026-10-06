@@ -7,7 +7,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agents::microvm::backend::{BackendDriver, BackendHandle, GuestExitFuture, VmStream};
+use agents::microvm::backend::{
+    BackendDriver, BackendHandle, GuestExitFuture, ShareBinding, VmStream,
+};
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES};
 use agents::microvm::session::{
@@ -16,7 +18,9 @@ use agents::microvm::session::{
 };
 use agents::microvm::share::WorktreeShare;
 use serde::Serialize;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result, TeardownResidue};
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
+};
 use shared_types::agent_runtime::RunAttempt;
 use shared_types::microvm::{GuestExit, SessionDescription, SessionEvent, TeardownReport};
 use store::MicroVmRecord;
@@ -328,6 +332,10 @@ struct MeasuredDriver {
 }
 
 impl BackendDriver for MeasuredDriver {
+    fn share_binding(&self) -> ShareBinding {
+        self.inner.share_binding()
+    }
+
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
         let result = self.inner.stop(grace);
         mark(Milestone::BackendStopped, &self.marks, self.clock.as_ref())?;
@@ -364,6 +372,12 @@ impl GuestTransport for MeasuredTransport {
     fn exchange(&self, frame: GuestFrame) -> Result<GuestFrame> {
         self.inner.exchange(frame)
     }
+    fn exchange_bounded(&self, frame: GuestFrame, timeout: Duration) -> Result<GuestFrame> {
+        self.inner.exchange_bounded(frame, timeout)
+    }
+    fn abort_exchange(&self) -> Result<()> {
+        self.inner.abort_exchange()
+    }
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
         self.inner.next()
     }
@@ -372,6 +386,15 @@ impl GuestTransport for MeasuredTransport {
     }
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
         self.inner.open_mcp(backend)
+    }
+    fn start_egress(
+        &self,
+        backend: &BackendHandle,
+        session: &MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        capability: &[u8],
+    ) -> Result<()> {
+        self.inner.start_egress(backend, session, nonce, capability)
     }
 }
 

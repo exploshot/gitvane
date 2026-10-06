@@ -180,7 +180,6 @@ fn purge_replace_text_matches_crlf_literal_and_regex_patterns() {
         [
             "history",
             "purge",
-            CRLF_REPLACE_TEXT_FILE,
             "--replace-text",
             replace_text.to_str().expect("pattern file path is valid UTF-8"),
             "--dry-run",
@@ -232,7 +231,7 @@ fn directory_argument_matches_files_beneath_it() {
     drop(parent);
     drop(index);
 
-    let (status, reply) = json_in(&fixture.path, ["history", "purge", "secrets/", "--dry-run"]);
+    let (status, reply) = json_in(&fixture.path, ["history", "purge", "secrets", "--dry-run"]);
     assert_eq!(status, 0, "{reply}");
     assert!(reply["result"]["data"]["commitsScanned"].as_u64().unwrap() > 0);
     assert!(reply["result"]["data"]["blobsRemoved"].as_u64().unwrap() > 0);

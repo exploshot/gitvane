@@ -1,5 +1,6 @@
 use crate::views::{render_table, sanitize};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
+use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
     Stack, StackBackupRestore, StackNodePreviewVerdict, StackOperation, StackOperationState,
@@ -43,6 +44,39 @@ pub fn show(stack: &Stack) -> String {
 
 pub fn create(stack: &Stack) -> String {
     format!("created stack {}\n", sanitize(stack.id.as_str()))
+}
+
+const BIND_PROVIDER_TITLE: &str = "Provider bindings";
+const BIND_PROVIDER_HEADERS: [&str; 3] = ["BRANCH", "PR", "STATE"];
+
+pub fn bind_provider_preview(preview: &StackProviderBindPreview, token: &str) -> String {
+    let rows = preview
+        .bound
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            node.provider_binding.as_ref().map(|binding| {
+                [
+                    sanitize(&node.branch_name),
+                    binding.change_request_number.to_string(),
+                    format!("{:?}", binding.state).to_lowercase(),
+                ]
+            })
+        })
+        .collect();
+    format!(
+        "{}\nConfirmation token: {}\n",
+        render_table(BIND_PROVIDER_TITLE, BIND_PROVIDER_HEADERS, rows),
+        sanitize(token)
+    )
+}
+
+pub fn bind_provider(stack: &Stack) -> String {
+    format!(
+        "bound {} provider pull request(s) for stack {}\n",
+        stack.nodes.len(),
+        sanitize(stack.id.as_str())
+    )
 }
 
 pub fn delete(stack_id: &str) -> String {

@@ -1,9 +1,9 @@
 mod lease_validation;
 mod leases;
 pub use leases::{
-    LeaseClock, LeaseError, LeaseId, LeaseResult, LeaseService, LeaseSnapshot, LeaseStatus,
-    MutationPermit, OwnerSession, RepositoryMutationPermit, SystemLeaseClock, WorkerLease,
-    WorktreeAuthority, WorktreeHandle,
+    DirectoryIdentity, LeaseClock, LeaseError, LeaseId, LeaseResult, LeaseService, LeaseSnapshot,
+    LeaseStatus, MutationPermit, OwnerSession, RepositoryMutationPermit, SystemLeaseClock,
+    WorkerLease, WorktreeAuthority, WorktreeHandle,
 };
 
 mod lease_control;
@@ -20,20 +20,48 @@ pub use worker::{
 };
 mod process;
 pub use process::{
-    MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME, MAX_WORKER_PROCESS_STOP_WINDOW,
-    MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES,
-    MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, WORKER_PROCESS_DRAIN_OPERATION,
-    WORKER_PROCESS_INPUT_OPERATION, WORKER_PROCESS_OUTPUT_OPERATION,
-    WORKER_PROCESS_RUNTIME_OPERATION, WORKER_PROCESS_SIGNAL_OPERATION,
-    WORKER_PROCESS_WAIT_OPERATION, WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, start_owned_process,
+    ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerCompletion,
+    ContainedWorkerSession, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,
+    MAX_WORKER_PROCESS_STOP_WINDOW, MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT,
+    MAX_WORKER_PROFILE_VALUE_BYTES, MIN_WORKER_OUTPUT_UPDATES, OwnedContainedWorker, OwnedProcess,
+    RawOutputReceiver, RawOutputUpdate, WORKER_PROCESS_DIRECTORY_OPERATION,
+    WORKER_PROCESS_DRAIN_OPERATION, WORKER_PROCESS_INPUT_OPERATION,
+    WORKER_PROCESS_OUTPUT_OPERATION, WORKER_PROCESS_RUNTIME_OPERATION,
+    WORKER_PROCESS_SIGNAL_OPERATION, WORKER_PROCESS_WAIT_OPERATION, WorkerOutputReceiver,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, start_owned_contained_worker,
+    start_owned_process, start_owned_process_raw,
 };
+mod vendor_auth_probe;
+pub use vendor_auth_probe::vendor_auth_probe;
 
 mod advisory;
+mod cli_driver;
+pub use cli_driver::{
+    AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest,
+    CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider,
+    GuestCommandSpec, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
+    MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
+    limit_signal_from_cli_output, terminal_limit_signal_from_cli_output,
+};
+mod account_pool;
+pub mod guest_mcp;
 pub mod microvm;
+mod model_lanes;
 mod run_lifecycle;
+pub use account_pool::{
+    AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
+    DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP, MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount,
+    PoolAccountStatus, PoolAdmission, PoolPackage, SystemAccountPoolClock,
+};
+pub use model_lanes::{
+    ApiKeyLane, LaneDispatch, LaneDispatcher, LaneHealth, LaneLaunch, LaneObservation,
+    LaneProvenance, LocalInferenceLane, LocalModelEndpoint, ModelLaneAdapter, ModelLaneRunner,
+    ModelRunFuture, ModelRunOutcome, ModelVendor, SubscriptionLane, validate_api_model_endpoint,
+};
 pub use run_lifecycle::{
-    AgentRunFuture, AgentRunner, DirectProcessRunner, MicroVmBackendHandle, ReconcileObservation,
-    ReconcileReport, RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition,
-    RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, apply_run_transition,
+    AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MAX_LIMIT_ATTEMPTS,
+    MicroVmBackendHandle, ReconcileObservation, ReconcileReport, RepositoryLeaseScope, RunContext,
+    RunHandle, RunLifecycle, RunTransition, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, RunnerOutputStream, RunnerStopReport, RunnerStopVerdict,
+    apply_run_transition,
 };

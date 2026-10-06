@@ -26,7 +26,8 @@ pub const MAX_DEPENDENCY_PATH_BYTES: usize = 4_096;
 pub const MAX_ADVISORY_ALIASES: usize = 64;
 pub const MAX_ADVISORY_LINKS: usize = 32;
 pub const MAX_ADVISORY_SUMMARY_BYTES: usize = 4_096;
-pub const MAX_ADVISORY_FINDINGS: usize = 256;
+pub const MAX_ADVISORY_FINDINGS: usize = 1_024;
+pub const MAX_ADVISORY_REJECTED_PACKAGES: usize = 100_000;
 pub const MAX_ADVISORY_AFFECTED_VERSIONS: usize = 4_096;
 pub const ADVISORY_BUNDLE_DIGEST_HEX_LENGTH: usize = 64;
 pub const DEPENDENCY_CLEAR_STATUS_COPY: &str = "No known vulnerabilities found";
@@ -299,6 +300,24 @@ pub enum AdvisoryRangeKind {
     Ecosystem,
 }
 
+const TWO_PART_VERSION_COMPONENTS: usize = 2;
+
+pub fn parse_advisory_version(
+    raw: &str,
+    kind: AdvisoryRangeKind,
+) -> std::result::Result<semver::Version, semver::Error> {
+    if kind == AdvisoryRangeKind::Ecosystem
+        && raw.split('.').count() == TWO_PART_VERSION_COMPONENTS
+        && raw
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        semver::Version::parse(&format!("{raw}.0"))
+    } else {
+        semver::Version::parse(raw)
+    }
+}
+
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
 )]
@@ -499,6 +518,35 @@ impl Default for AdvisoryProvenance {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum DependencyInsightFailureReason {
+    RejectedAdvisoryRecords { identifiers: Vec<String> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AdvisoryRejectionCode {
+    AdvisoryRecordInvalid,
+}
+
+impl AdvisoryRejectionCode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::AdvisoryRecordInvalid => "advisoryRecordInvalid",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RejectedAdvisoryPackage {
+    pub ecosystem: Ecosystem,
+    pub name: String,
+    pub identifier: String,
+    pub reason_code: AdvisoryRejectionCode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyInsight {
     pub identity: DependencyIdentity,
@@ -506,6 +554,7 @@ pub struct DependencyInsight {
     pub resolved: Option<ResolvedVersion>,
     pub resolution_state: ResolutionState,
     pub unsupported_reason: Option<String>,
+    pub failure_reason: Option<DependencyInsightFailureReason>,
     pub findings: Vec<AdvisoryFinding>,
     pub releases: ReleaseAvailability,
     pub provenance: AdvisoryProvenance,
@@ -606,6 +655,38 @@ pub struct AdvisoryCorpusStatus {
     pub occupied_bytes: u64,
     pub budget_bytes: u64,
     pub counts_by_ecosystem: Vec<EcosystemAdvisoryCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EcosystemCorpusStatus {
+    pub ecosystem: Ecosystem,
+    pub status: AdvisoryCorpusStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CorpusSyncFailureReason {
+    Download,
+    Install,
+    Worker,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CorpusSyncFailure {
+    pub ecosystem: Ecosystem,
+    pub reason: CorpusSyncFailureReason,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryCorpusSyncOutcome {
+    pub status: AdvisoryCorpusStatus,
+    pub ecosystems: Vec<EcosystemCorpusStatus>,
+    pub imported: Vec<Ecosystem>,
+    pub failures: Vec<CorpusSyncFailure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

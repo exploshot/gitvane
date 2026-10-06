@@ -41,8 +41,8 @@ async fn retargeted_repository_symlink_cannot_break_a_lease_from_the_new_target(
     git(first_root.path(), &["init", "-b", "main"]);
     git(second_root.path(), &["init", "-b", "main"]);
     let alias = alias_root.path().join("repository-alias");
-    let first_repository = first_root.path().to_path_buf();
-    let second_repository = second_root.path().to_path_buf();
+    let first_repository = first_root.path().canonicalize().unwrap();
+    let second_repository = second_root.path().canonicalize().unwrap();
     std::os::unix::fs::symlink(&first_repository, &alias).unwrap();
     let alias_text = alias.to_str().unwrap();
     let admitted_identity = git_engine::repository_identity(alias_text).unwrap();
@@ -88,6 +88,13 @@ impl WorktreeAuthority for FixtureAuthority {
     }
     fn validate(&self) -> Result<(), LeaseError> {
         if self.canonical.is_dir() { Ok(()) } else { Err(LeaseError::AuthorityRefused) }
+    }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
     }
 }
 

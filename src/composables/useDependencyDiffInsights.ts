@@ -8,7 +8,7 @@ import {
   DEPENDENCY_SOURCE_POSITION_BASE, DEPENDENCY_PAYLOAD_LIMITS, dependencyLineKey, dependencySegments,
 } from '@/constants/dependencyInsights'
 import type { DecorationSpan, DependencyDecorations } from '@/constants/dependencyInsights'
-import { sameDependencyIdentity, useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { corpusSyncRefusalStatus, sameDependencyIdentity, useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import type { DependencyViewStatus } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -91,6 +91,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   const settings = useSettingsStore()
   const workspace = useWorkspaceStore()
   const store = useDependencyInsightsStore()
+  store.startCorpusEvents()
   const report = shallowRef<DependencyInsightReport | null>(null)
   const repository = shallowRef<api.DependencyRepositoryTarget | null>(null)
   const status = ref<DependencyViewStatus>('absent')
@@ -99,18 +100,19 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   const returnFocusTo = shallowRef<HTMLElement | null>(null)
   let selectionGeneration: number | null = null
   let generation = DEPENDENCY_GENERATION_INITIAL
+  let observedCorpusSyncGeneration = store.corpusSyncGeneration
   const eligible = computed(() => DEPENDENCY_SOURCE_FILES.some(name => input.value.path === name || input.value.path.endsWith(`/${name}`)))
   const scope = computed<DependencyAnalysisScope | null>(() => input.value.headRevision === null ? null : {
     selectionId, generation: DEPENDENCY_GENERATION_STEP,
     headRevision: input.value.headRevision, baseRevision: input.value.baseRevision,
     ecosystems: [...settings.settings.dependencyInsights.enabledEcosystems],
   })
-  const contextKey = computed(() => JSON.stringify([
-    input.value.repoPath, input.value.reviewTabId, scope.value, input.value.path, input.value.surface,
-    settings.settings.dependencyInsights.offlineOnly, settings.settings.dependencyInsights.onlineScanEnabled,
-  ]))
   const onlineEnabled = computed(() => settings.loaded && !settings.busy
     && !settings.settings.dependencyInsights.offlineOnly && settings.settings.dependencyInsights.onlineScanEnabled)
+  const contextKey = computed(() => JSON.stringify([
+    input.value.repoPath, input.value.reviewTabId, scope.value, input.value.path, input.value.surface,
+    onlineEnabled.value,
+  ]))
   function selectedInsight(identity: DependencyIdentity, version: string | null): DependencyInsight | null {
     if (report.value === null) return null
     let selected: DependencyInsight | null = null
@@ -122,7 +124,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     if (selected === null) return null
     return {
       ...selected,
-      status: report.value.truncated ? 'unknown' : selected.status,
+      status: corpusSyncRefusalStatus(store.corpusSyncOutcome) !== null ? 'failed' : report.value.truncated ? 'unknown' : selected.status,
     }
   }
   const popover = useDependencyPopover(contextKey, async (identity, version) => {
@@ -132,12 +134,24 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     }
     return selected
   })
-  async function analyze(online = false): Promise<void> {
+  async function analyze(online = false, preserveDetails = false): Promise<void> {
+    if (online && report.value === null) {
+      const context = contextKey.value
+      await analyze(false, preserveDetails)
+      if (report.value === null || context !== contextKey.value) return
+    }
+    const visible = new Map<string, { identity: DependencyIdentity; version: string | null }>()
+    if (online) {
+      for (const decoration of [...(mapped.value.decorations?.values() ?? [])].flat()) {
+        const selector = { identity: decoration.identity, version: decoration.version }
+        visible.set(JSON.stringify(selector), selector)
+      }
+    }
     const token = generation + DEPENDENCY_GENERATION_STEP
     generation = token
     const current = () => token === generation
     popover.dismiss()
-    closeDetails()
+    if (!preserveDetails) closeDetails()
     report.value = null
     message.value = null
     repository.value = null
@@ -172,7 +186,9 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
         target = { repoPath: path, review: null }
       }
       repository.value = target
-      const result = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(target, selectedScope)
+      const result = online
+        ? await api.scanDependenciesOnline(target, selectedScope, [...visible.values()])
+        : await api.analyzeDependencies(target, selectedScope)
       if (!current()) return
       if (result.scope.selectionId !== selectedScope.selectionId || result.scope.generation !== selectedScope.generation
         || result.scope.headRevision !== selectedScope.headRevision || result.scope.baseRevision !== selectedScope.baseRevision
@@ -182,7 +198,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
         return
       }
       report.value = result
-      status.value = dependencyEvidenceStatus(result.provenance)
+      status.value = corpusSyncRefusalStatus(store.corpusSyncOutcome) ?? dependencyEvidenceStatus(result.provenance)
       if (result.truncated) message.value = COPY.truncated
     } catch (reason: unknown) {
       if (!current()) return
@@ -214,7 +230,8 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       const spans = result.get(key) ?? []
       const decoration: DecorationSpan = {
         span, lineByteStart: span.byteStart - span.column + DEPENDENCY_SOURCE_POSITION_BASE,
-        content: line.content, identity: insight.identity, version: insight.resolved?.version ?? null, status: data.truncated ? 'unknown' : insight.status,
+        content: line.content, identity: insight.identity, version: insight.resolved?.version ?? null,
+        status: corpusSyncRefusalStatus(store.corpusSyncOutcome) !== null ? 'failed' : data.truncated ? 'unknown' : insight.status,
         freshness: insight.provenance.freshness,
       }
       if (span.column < DEPENDENCY_SOURCE_POSITION_BASE || spans.length >= DEPENDENCY_DECORATION_LIMITS.spansPerLine) {
@@ -273,7 +290,15 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       returnFocusTo.value = null
     }
   })
-  watch(contextKey, () => { closeDetails(); void analyze() }, { immediate: true, flush: 'sync' })
+  watch(contextKey, () => { closeDetails(); void analyze(onlineEnabled.value) }, { immediate: true, flush: 'sync' })
+  watch(() => store.corpusSyncGeneration, () => {
+    if (!eligible.value) { observedCorpusSyncGeneration = store.corpusSyncGeneration; return }
+    if (observedCorpusSyncGeneration === store.corpusSyncGeneration) return
+    observedCorpusSyncGeneration = store.corpusSyncGeneration
+    const online = onlineEnabled.value
+    void analyze(online, true)
+    if (detailsOpen.value && store.selection !== null) void store.analyze(online)
+  })
   onScopeDispose(() => { generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
   return { eligible, status, message, report, mapped, popover, contextKey, onlineEnabled, analyze, openDetails, closeDetails, detailsOpen, returnFocusTo }
 }

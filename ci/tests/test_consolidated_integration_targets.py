@@ -9,12 +9,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/git-engine': ('git-engine', 145),
-    'crates/store': ('store', 92),
-    'src-tauri': ('ngg', 71),
-    'crates/providers': ('providers', 46),
-    'crates/shared-types': ('shared-types', 49),
-    'crates/workspace-runtime': ('workspace-runtime', 43),
+    'crates/agent-mcp': ('agent-mcp', 3),
+    'crates/git-engine': ('git-engine', 147),
+    'crates/store': ('store', 96),
+    'src-tauri': ('ngg', 77),
+    'crates/providers': ('providers', 49),
+    'crates/shared-types': ('shared-types', 54),
+    'crates/workspace-runtime': ('workspace-runtime', 47),
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
@@ -34,7 +35,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('Cargo.toml', includes)
         self.assertIn('Cargo.lock', includes)
         self.assertIn('tools/tauri-wdio/README.md', includes)
-        self.assertEqual(len(EXPECTED_MODULES), 7)
+        self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
+        self.assertEqual(len(EXPECTED_MODULES), 8)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 self.assertIn(f'{crate}/Cargo.toml', includes)
@@ -42,7 +44,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 self.assertIn(f'{crate}/tests/{directory}/main.rs', includes)
 
     def test_every_former_crate_root_is_in_the_single_target(self):
-        self.assertEqual(len(EXPECTED_MODULES), 7)
+        self.assertEqual(len(EXPECTED_MODULES), 8)
         for crate, (directory, expected) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 tests = ROOT / crate / 'tests'
@@ -56,6 +58,14 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 modules = set(MODULE.findall(main))
                 self.assertEqual(len(modules), expected)
                 self.assertEqual(modules, sources)
+
+    def test_account_pool_acceptance_is_in_the_agents_lane(self):
+        main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()
+        source = (ROOT / 'crates/agents/tests/account_pool.rs').read_text()
+        names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
+        self.assertEqual(len(names), 18)
+        self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
+        self.assertEqual(len(set(names)), len(names))
 
     def test_self_spawning_workers_use_their_discovered_names(self):
         cases = {

@@ -5,6 +5,18 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
+  'agent_bus_unknown_principal', 'agent_bus_unknown_thread', 'agent_bus_grant_denied',
+  'agent_bus_mailbox_refused', 'agent_bus_mailbox_held', 'agent_bus_queue_full',
+  'agent_bus_subscription_capacity',
+  'agent_bus_duplicate_key_conflict', 'agent_bus_body_too_large', 'agent_bus_invalid_body',
+  'agent_bus_invalid_reference', 'agent_bus_rate_limited', 'agent_bus_hop_limit',
+  'agent_bus_lease_lost', 'agent_bus_claim_expired', 'agent_bus_clock_regression', 'agent_bus_cursor_expired',
+  'agent_bus_storage_unavailable', 'agent_bus_network_mount_refused', 'agent_bus_gui_owner_busy',
+  'agent_tooling_denied', 'agent_tooling_stale_grant', 'agent_tooling_timed_out',
+  'agent_tooling_cancelled', 'agent_tooling_rejected_result', 'agent_tooling_path_rejected',
+  'agent_tooling_model_rejected', 'agent_tooling_model_unavailable', 'agent_tooling_limit_exceeded', 'agent_tooling_protocol_rejected',
+  'agent_tooling_stream_rejected', 'agent_tooling_server_activation_rejected',
+  'agent_tooling_server_launch_rejected',
   'microvm_refused', 'microvm_failed', 'microvm_teardown',
   'repo', 'cli_output_closed', 'repository_not_found', 'git', 'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase',
   'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_conflict', 'conflict', 'worktree', 'worktree_rollback_failed',
@@ -26,7 +38,7 @@ export const IPC_ERROR_CODES = [
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
   'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'review_precompute_failed', 'history_pin_retirement_overflow', 'remote_request_capacity_busy', 'review_precompute_capacity_busy', 'review_precompute_runtime_unavailable', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
-  'reset_refused', 'branch_rename_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
+  'reset_refused', 'branch_rename_refused', 'branch_fast_forward_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
   'revert_refused', 'revert_mainline_required', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
   'worktree_removal_partially_succeeded', 'review_order_rules_rejected',
@@ -35,9 +47,12 @@ export const IPC_ERROR_CODES = [
   'worktree_remove_dirty', 'worktree_remove_ignored', 'worktree_not_a_working_tree', 'worktree_remove_locked',
   'worktree_remove_symlink', 'worktree_staged_deletion_failed',
   'agent_run_invalid_request', 'agent_run_not_found', 'agent_run_invalid_transition', 'agent_run_revision_conflict',
-  'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_isolation_unavailable', 'agent_run_lease_occupied',
+  'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_pool_cooling', 'agent_run_pool_no_accounts', 'agent_run_limit_attempts_exhausted', 'agent_run_isolation_unavailable', 'agent_run_filtered_worktree_unavailable', 'agent_run_lease_occupied',
   'agent_run_lease_fenced', 'agent_run_worktree_changed', 'agent_run_runner_lost', 'agent_run_stop_unconfirmed',
   'agent_run_persistence', 'agent_run_random_unavailable', 'agent_run_session_unavailable',
+  'agent_run_input_unavailable', 'agent_run_artifact_reference_required',
+  'agent_run_output_terminal_missing', 'agent_run_output_invalid', 'agent_run_output_unread',
+  'agent_run_output_retention_capacity',
 ] as const satisfies readonly IpcErrorCode[]
 
 // NGG-221: fails typecheck the moment a Rust IpcErrorCode variant

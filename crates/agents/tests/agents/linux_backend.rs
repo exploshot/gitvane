@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     sync::Mutex,
     time::Duration,
@@ -24,6 +24,10 @@ const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const KERNEL: &[u8] = b"linux kernel fixture";
 const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] = b"scratch image fixture";
+const SHARE_IDENTITY_FILE: &str = "share.identity";
+const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
+const HELD_SHARE_DIR: &str = "held-share";
+const SHARE_ARG: &str = ".";
 const FAKE_PROCESS: &str = r##"#!/bin/sh
 exec python3 - "$@" <<'PY'
 import os, select, socket, sys
@@ -34,6 +38,13 @@ def option(name):
     return sys.argv[index + 1]
 
 Path('@ARGS@').write_text('\n'.join(sys.argv[1:]))
+if '--shared-dir' in sys.argv:
+    shared = option('--shared-dir')
+    assert shared == '.'
+    actual = os.stat(shared)
+    expected = tuple(map(int, Path('@EXPECTED_SHARE_IDENTITY@').read_text().split()))
+    assert (actual.st_dev, actual.st_ino) == expected
+    Path('@VIRTIO_SHARE_IDENTITY@').write_text(f'{actual.st_dev} {actual.st_ino}')
 Path('@PID@').write_text(str(os.getpid()))
 listeners = []
 if '--socket-path' in sys.argv:
@@ -121,6 +132,19 @@ struct Fixture {
     runtime: PathBuf,
 }
 
+impl Fixture {
+    fn plan(&self) -> DevicePlan {
+        let plan = DevicePlan::from_spec(&self.spec).expect("plan");
+        let metadata = plan.share_file().metadata().expect("held share metadata");
+        fs::write(
+            self.root.path().join(SHARE_IDENTITY_FILE),
+            format!("{} {}", metadata.dev(), metadata.ino()),
+        )
+        .expect("held share identity");
+        plan
+    }
+}
+
 fn arch() -> GuestArchitecture {
     #[cfg(target_arch = "aarch64")]
     {
@@ -159,7 +183,15 @@ fn fixture() -> Fixture {
         let script = FAKE_PROCESS
             .replace("@ARGS@", &root.path().join(format!("{name}.args")).display().to_string())
             .replace("@PID@", &root.path().join(format!("{name}.pid")).display().to_string())
-            .replace("@HANDSHAKE@", &root.path().join("handshake").display().to_string());
+            .replace("@HANDSHAKE@", &root.path().join("handshake").display().to_string())
+            .replace(
+                "@EXPECTED_SHARE_IDENTITY@",
+                &root.path().join(SHARE_IDENTITY_FILE).display().to_string(),
+            )
+            .replace(
+                "@VIRTIO_SHARE_IDENTITY@",
+                &root.path().join(VIRTIO_SHARE_IDENTITY_FILE).display().to_string(),
+            );
         let path = sidecars.join(name);
         fs::write(&path, script).expect("script");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
@@ -253,7 +285,7 @@ fn missing_tampered_and_symlinked_sidecars_are_refused() {
 #[test]
 fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     let fixture = fixture();
-    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let plan = fixture.plan();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
     let handle =
@@ -271,6 +303,14 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     let virtio_args = fs::read_to_string(fixture.root.path().join("virtiofsd.args")).expect("args");
     let virtio_lines: Vec<_> = virtio_args.lines().collect();
     assert!(virtio_lines.windows(2).any(|pair| pair == ["--sandbox", "namespace"]));
+    assert_eq!(virtio_lines.iter().filter(|line| **line == "--shared-dir").count(), 1);
+    assert!(virtio_lines.windows(2).any(|pair| pair == ["--shared-dir", SHARE_ARG]));
+    assert_eq!(
+        fs::read_to_string(fixture.root.path().join(VIRTIO_SHARE_IDENTITY_FILE))
+            .expect("bound share identity"),
+        fs::read_to_string(fixture.root.path().join(SHARE_IDENTITY_FILE))
+            .expect("held share identity")
+    );
     assert_eq!(
         fs::metadata(fixture.runtime.join(SESSION_ID)).expect("runtime").permissions().mode()
             & 0o777,
@@ -280,9 +320,32 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
 }
 
 #[test]
+fn share_launch_uses_held_directory_after_visible_path_swap() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let visible = fixture.root.path().join("share");
+    fs::rename(&visible, fixture.root.path().join(HELD_SHARE_DIR)).expect("move held share");
+    fs::create_dir(&visible).expect("replacement share");
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start from held share");
+    assert_eq!(
+        fs::read_to_string(fixture.root.path().join(VIRTIO_SHARE_IDENTITY_FILE))
+            .expect("virtio share identity"),
+        fs::read_to_string(fixture.root.path().join(SHARE_IDENTITY_FILE))
+            .expect("held share identity")
+    );
+    let replacement = fs::metadata(&visible).expect("replacement metadata");
+    let held = plan.share_file().metadata().expect("held metadata");
+    assert_ne!((replacement.dev(), replacement.ino()), (held.dev(), held.ino()));
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
 fn resolved_sidecars_execute_verified_bytes_after_in_place_replacement() {
     let fixture = fixture();
-    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let plan = fixture.plan();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
     for name in ["cloud-hypervisor", "virtiofsd"] {
         fs::write(fixture.sidecars.join(name), b"#!/bin/sh\nexit 99\n").expect("replace bytes");
@@ -298,7 +361,7 @@ fn resolved_sidecars_execute_verified_bytes_after_in_place_replacement() {
 #[test]
 fn stop_reaps_children_removes_runtime_and_handshake_works() {
     let fixture = fixture();
-    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let plan = fixture.plan();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
@@ -333,7 +396,7 @@ fn malformed_vsock_acknowledgements_are_refused() {
         assert_ne!(changed, script);
         fs::write(&cloud, changed).expect("script");
         write_manifest(&fixture.sidecars);
-        let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+        let plan = fixture.plan();
         let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
         let handle =
             LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
@@ -357,7 +420,7 @@ fn failed_power_button_response_is_not_clean_stop() {
     assert_ne!(changed, script);
     fs::write(&cloud, changed).expect("script");
     write_manifest(&fixture.sidecars);
-    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let plan = fixture.plan();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
@@ -372,7 +435,7 @@ fn failed_power_button_response_is_not_clean_stop() {
 #[test]
 fn drop_without_stop_reaps_children() {
     let fixture = fixture();
-    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let plan = fixture.plan();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
@@ -388,7 +451,7 @@ fn drop_without_stop_reaps_children() {
 #[test]
 fn existing_runtime_directory_is_refused() {
     let fixture = fixture();
-    let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+    let plan = fixture.plan();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
     fs::create_dir(fixture.runtime.join(SESSION_ID)).expect("existing");
     let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
@@ -412,7 +475,7 @@ fn preflight_refuses_in_order_before_creating_runtime() {
         ("userns", MicroVmRefusal::UserNamespaceDenied, &["arch", "kvm", "userns"][..]),
     ] {
         let fixture = fixture();
-        let plan = DevicePlan::from_spec(&fixture.spec).expect("plan");
+        let plan = fixture.plan();
         let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
         let host = FakeHost::failing(failure);
         let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)

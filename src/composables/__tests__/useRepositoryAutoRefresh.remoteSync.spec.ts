@@ -5,13 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
-import { isRemoteRepositoryEvent } from '@/composables/remoteRepositoryEvents'
+import { isRemoteRepositoryEvent, REMOTE_REFRESH_COPY } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RemoteRepositoryEvent } from '@/types/generated/bindings'
 
-const { getToken } = vi.hoisted(() => ({ getToken: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getRepositoryChangeToken: getToken } }))
+const commands = vi.hoisted(() => ({
+  getRepositoryChangeToken: vi.fn(), getCommitIndexStatus: vi.fn(), getRepositoryStatus: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), listRemotes: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
 vi.mock('@/composables/useRepositoryWatch', () => ({
   useRepositoryWatch: () => ({ rebuild: vi.fn().mockResolvedValue(undefined), stop: vi.fn() }),
 }))
@@ -41,7 +44,12 @@ function disconnectedEvent(): RemoteRepositoryEvent {
 }
 
 beforeEach(() => {
-  getToken.mockReset().mockResolvedValue({ status: 'ok', data: 'a'.repeat(40) })
+  commands.getRepositoryChangeToken.mockReset().mockResolvedValue({ status: 'ok', data: 'a'.repeat(40) })
+  commands.getCommitIndexStatus.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  commands.getRepositoryStatus.mockReset().mockResolvedValue({ status: 'ok', data: { head: null, headSha: null, detached: false, entries: [] } })
+  commands.getCommitGraph.mockReset()
+  commands.listBranches.mockReset()
+  commands.listRemotes.mockReset()
   mocks.unlisten.mockReset()
   mocks.listen.mockReset().mockImplementation((_name, handler) => { callback = handler; return Promise.resolve(mocks.unlisten) })
 })
@@ -66,6 +74,51 @@ function setup() {
 }
 
 describe('remote invalidation settles the connection pill', () => {
+  it('settles an initial load with pending graph and branch reads when the session disconnects', async () => {
+    const { store } = setup()
+    await flushPromises()
+    let resolveGraph!: (value: unknown) => void
+    let resolveBranches!: (value: unknown) => void
+    let resolveRemotes!: (value: unknown) => void
+    commands.getCommitGraph.mockReturnValueOnce(new Promise(resolve => { resolveGraph = resolve }))
+    commands.listBranches.mockReturnValueOnce(new Promise(resolve => { resolveBranches = resolve }))
+    commands.listRemotes.mockReturnValueOnce(new Promise(resolve => { resolveRemotes = resolve }))
+    const load = store.loadRepository(ENDPOINT)
+    await flushPromises()
+    expect(commands.getCommitGraph).toHaveBeenCalledOnce()
+    expect(commands.listBranches).toHaveBeenCalledOnce()
+    expect(commands.listRemotes).toHaveBeenCalledOnce()
+    expect(store.loadState).toBe('loading')
+    const generation = store.loadGeneration
+    callback({ payload: disconnectedEvent() })
+    await flushPromises()
+    expect(store.loadGeneration).toBeGreaterThan(generation)
+    expect(store.loadState).toBe('error')
+    expect(store.error?.code).toBe('repository_not_in_session')
+    expect(store.branchLoadError?.code).toBe('repository_not_in_session')
+    expect(store.remoteEntriesError?.code).toBe('repository_not_in_session')
+    resolveGraph({ status: 'ok', data: { nodes: [], layout: [] } })
+    resolveBranches({ status: 'ok', data: [] })
+    resolveRemotes({ status: 'ok', data: [] })
+    await load
+    await flushPromises()
+    expect(store.loadState).toBe('error')
+    expect(store.error?.code).toBe('repository_not_in_session')
+    expect(store.branchesLoaded).toBe(false)
+    expect(store.remoteEntriesLoaded).toBe(false)
+  })
+
+  it('keeps a remote repository available when notifications cannot be registered', async () => {
+    mocks.listen.mockRejectedValueOnce(new Error('listener unavailable'))
+    const { store } = setup()
+    await flushPromises()
+    expect(store.loadState).toBe('ready')
+    expect(store.branchLoadError).toBeNull()
+    expect(store.remoteEntriesError).toBeNull()
+    expect(store.refreshError).toEqual({ code: 'ipc', message: REMOTE_REFRESH_COPY.unavailable })
+    expect(store.refreshState).toBe('error')
+  })
+
   it('shows syncing while the triggered refresh is in flight, then settles to connected once it resolves', async () => {
     let resolveRefresh!: (value: boolean) => void
     const { store, remoteConnections } = setup()
@@ -99,6 +152,29 @@ describe('remote invalidation settles the connection pill', () => {
     resolveRefresh(false)
     await flushPromises()
     expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'connected' })
+  })
+
+  it('settles typed unavailable refresh failures and clears branch and remote availability', async () => {
+    const { store, remoteConnections } = setup()
+    await flushPromises()
+    store.$patch({ branchesLoaded: true, remoteEntriesLoaded: true,
+      refreshState: 'ready', refreshError: null })
+    vi.spyOn(store, 'refreshRepository').mockImplementation(async () => {
+      store.$patch({ refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session ended.' } })
+      return false
+    })
+
+    const event = invalidatedEvent('1')
+    remoteConnections.applyEvent(event)
+    callback({ payload: event })
+    await flushPromises()
+
+    expect(store.branchLoadError?.code).toBe('repository_not_in_session')
+    expect(store.remoteEntriesError?.code).toBe('repository_not_in_session')
+    expect(store.branchesLoaded).toBe(false)
+    expect(store.remoteEntriesLoaded).toBe(false)
+    expect(store.refreshError?.code).toBe('repository_not_in_session')
+    expect(store.refreshState).toBe('error')
   })
 
   it('never resurrects a disconnected endpoint that disconnected while the settling refresh was in flight', async () => {

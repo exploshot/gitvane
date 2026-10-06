@@ -11,22 +11,32 @@ import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
 import GcDependencyPopover from '@/components/molecules/GcDependencyPopover.vue'
 import { dependencyInsight, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
-import { DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION } from '@/constants/dependencyInsights'
+import {
+  advisoryConfigurationState, DEPENDENCY_INTEGRATION_COPY as COPY,
+  DEPENDENCY_INSIGHTS_SCHEMA_VERSION, ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
+} from '@/constants/dependencyInsights'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
+import * as dependencyInsightsApi from '@/api/dependencyInsights'
+import { advisoryCorpusStatus, corpusSyncOutcome, FIRST_SCHEDULER_GENERATION, scheduledCorpusSnapshot } from '@/api/__tests__/dependencyInsightsFixtures'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useSettingsStore } from '@/stores/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useShellStore } from '@/stores/shell'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
-import type { DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
+import type { AdvisoryCorpusStatus, AdvisoryFreshness, DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   analyzeDependencies: vi.fn(), getDependencyInsight: vi.fn(), scanDependenciesOnline: vi.fn(),
+  getAdvisoryCorpusStatus: vi.fn(), getScheduledAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
   resolveReviewTabRepository: vi.fn(), saveAppSettings: vi.fn(),
 }))
+const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/core')>(), isTauri: tauri.isTauri }))
+vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/event')>(), listen: tauri.listen }))
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
@@ -35,8 +45,10 @@ const REPO = '/repo'
 const HEAD = 'a'.repeat(40)
 const BASE = 'b'.repeat(40)
 const TAB = 'review-dependencies'
+const CORPUS_BUDGET_BYTES = 1_073_741_824
 const CONTENT = '{"dependencies":{"example":"^1.0.0"}}'
 const PATCH = `@@ -1,1 +1,1 @@\n-${CONTENT}\n+${CONTENT}\n`
+let statusHandler: ((event: { payload: unknown }) => void) | undefined
 const scope: DependencyAnalysisScope = { selectionId: 'test-selection', generation: 1, headRevision: HEAD, baseRevision: BASE, ecosystems: ['npm', 'cratesIo'] }
 const providerFile: ProviderChangedFile = {
   path: PATH, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false, patch: PATCH,
@@ -56,6 +68,18 @@ function report(): DependencyInsightReport {
   insight.declared.span = { byteStart, byteEnd: byteStart + insight.declared.raw.length, line: 1, column: byteStart + 1 }
   return { schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [insight], provenance: [{ ecosystem: insight.identity.ecosystem, provenance: insight.provenance }], truncated: false }
 }
+function corpusStatus(): AdvisoryCorpusStatus {
+  const status = advisoryCorpusStatus(2)
+  return {
+    ...status,
+    occupiedBytes: 2, budgetBytes: CORPUS_BUDGET_BYTES,
+    countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 1 }],
+  }
+}
+function validatedSnapshot(snapshot: ReturnType<typeof scheduledCorpusSnapshot>): ReturnType<typeof scheduledCorpusSnapshot> {
+  expect(dependencyInsightsApi.validateScheduledCorpusSnapshot(snapshot)).toEqual(snapshot)
+  return snapshot
+}
 function history() {
   return mount(GcRepositoryDiffPanel, {
     props: { file: historyFile, path: PATH, repoPath: REPO, comparison: 'fixture', focused: false },
@@ -67,8 +91,13 @@ beforeEach(() => {
   expect(historyFile.hunks.length).toBeGreaterThanOrEqual(1)
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  tauri.isTauri.mockReset().mockReturnValue(false)
+  tauri.listen.mockReset()
+  statusHandler = undefined
   commands.analyzeDependencies.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
   commands.getDependencyInsight.mockResolvedValue({ status: 'ok', data: report().insights[0] })
+  commands.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: corpusStatus() })
+  commands.getScheduledAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: null })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: REPO } })
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
   const workspace = useWorkspaceStore()
@@ -78,6 +107,276 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
+  it('only fresh corpus is configured for every freshness and online toggle', () => {
+    const freshness: readonly (AdvisoryFreshness | null)[] = ['fresh', 'stale', 'absent', 'invalid', null]
+    const toggles = [false, true] as const
+    const expectedCases = [
+      'fresh:false', 'fresh:true', 'stale:false', 'stale:true',
+      'absent:false', 'absent:true', 'invalid:false', 'invalid:true',
+      'null:false', 'null:true',
+    ]
+    const checked: string[] = []
+    for (const corpusFreshness of freshness) {
+      for (const onlineScanEnabled of toggles) {
+        const configuration = { detailStatus: 'unknown' as const, corpusFreshness, onlineScanEnabled }
+        expect(advisoryConfigurationState(configuration)).toBe(corpusFreshness === 'fresh' ? 'configured' : 'notConfigured')
+        expect(advisoryConfigurationState({ ...configuration, detailStatus: 'failed' })).toBe(corpusFreshness === 'fresh' || corpusFreshness === null ? 'failed' : 'notConfigured')
+        expect(advisoryConfigurationState({ ...configuration, detailStatus: 'invalid' })).toBe(corpusFreshness === 'fresh' || corpusFreshness === null ? 'failed' : 'notConfigured')
+        checked.push(`${corpusFreshness}:${onlineScanEnabled}`)
+      }
+    }
+    expect(checked.length).toBeGreaterThanOrEqual(expectedCases.length)
+    expect(checked).toEqual(expectedCases)
+  })
+  it('reruns open dependency analysis after corpus sync', async () => {
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    const initialAnalyses = commands.analyzeDependencies.mock.calls.length
+    expect(initialAnalyses).toBeGreaterThanOrEqual(1)
+    const store = useDependencyInsightsStore()
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusSyncOutcome(corpusStatus()) })
+    await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
+    wrapper.unmount()
+  })
+  it('keeps resolved advisory states non-green after failed sync until a successful sync', async () => {
+    const wrapper = history()
+    await flushPromises()
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('clear')
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('clear')
+
+    const store = useDependencyInsightsStore()
+    store.failCorpusSync(new Error('background sync failed'))
+    await flushPromises()
+    expect(store.corpus.status).toBe('failed')
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('failed')
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('failed')
+    expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('failed')
+
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusSyncOutcome(corpusStatus()) })
+    await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
+    await flushPromises()
+    expect(store.corpus.status).toBe('unknown')
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('clear')
+    expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('clear')
+  })
+  it('keeps invalid sync refusals non-green after reading an older fresh corpus', async () => {
+    const wrapper = history()
+    await flushPromises()
+    const store = useDependencyInsightsStore()
+    store.failCorpusSync({ code: 'dependency_insights_rejected', message: 'invalid advisory record',
+      refusal: { kind: 'dependencyInsights', reason: 'advisoryRecordInvalid' } })
+    await flushPromises()
+    expect(store.corpus.status).toBe('invalid')
+    await store.loadCorpus()
+    await flushPromises()
+    expect(store.corpus.data?.provenance.freshness).toBe('fresh')
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('invalid')
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('failed')
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('invalid')
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusSyncOutcome(corpusStatus()) })
+    await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
+    await flushPromises()
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('clear')
+  })
+  it('preserves a startup sync failure before the first dependency diff mounts', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let errorHandler: ((event: { payload: unknown }) => void) | undefined
+    tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
+      if (eventName === ADVISORY_CORPUS_ERROR_EVENT) errorHandler = handler
+      return Promise.resolve(vi.fn())
+    })
+    const store = useDependencyInsightsStore()
+    store.startCorpusEvents()
+    await flushPromises()
+    if (errorHandler === undefined) throw new Error('Corpus error listener required')
+    const snapshot = validatedSnapshot(scheduledCorpusSnapshot(null, FIRST_SCHEDULER_GENERATION, 'startup sync failed'))
+    errorHandler({ payload: snapshot })
+    const wrapper = history()
+    await flushPromises()
+    expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('failed')
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('failed')
+    wrapper.unmount()
+    store.$dispose()
+  })
+  it('does not replay corpus syncs from periods when the consumer was ineligible', async () => {
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: 'README.md', hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    expect(commands.analyzeDependencies).not.toHaveBeenCalled()
+    const store = useDependencyInsightsStore()
+    store.completeCorpusSync()
+    store.completeCorpusSync()
+    await flushPromises()
+    expect(commands.analyzeDependencies).not.toHaveBeenCalled()
+    await wrapper.setProps({ context: { ...context, path: PATH } })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
+    store.completeCorpusSync()
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(2)
+  })
+  it('Coalesces queued corpus events into one analysis per opened diff', async () => {
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    const initial = commands.analyzeDependencies.mock.calls.length
+    expect(initial).toBeGreaterThanOrEqual(1)
+    const store = useDependencyInsightsStore()
+    store.completeCorpusSync()
+    store.completeCorpusSync()
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initial + 1)
+    wrapper.unmount()
+  })
+  it('Keeps a newer background failure when an older explicit sync succeeds', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    let errorHandler: ((event: { payload: unknown }) => void) | undefined
+    tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
+      if (eventName === ADVISORY_CORPUS_ERROR_EVENT) errorHandler = handler
+      return Promise.resolve(vi.fn())
+    })
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    const initialAnalyses = commands.analyzeDependencies.mock.calls.length
+    expect(initialAnalyses).toBeGreaterThanOrEqual(1)
+    const response = deferred<{ status: 'ok'; data: ReturnType<typeof corpusSyncOutcome> }>()
+    commands.syncAdvisoryCorpus.mockReturnValue(response.promise)
+    const store = useDependencyInsightsStore()
+    const pending = store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
+    if (errorHandler === undefined) throw new Error('Corpus error listener required')
+    const snapshot = validatedSnapshot(scheduledCorpusSnapshot(null, FIRST_SCHEDULER_GENERATION, 'background sync failed'))
+    errorHandler({ payload: snapshot })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
+    response.resolve({ status: 'ok', data: corpusSyncOutcome(corpusStatus()) })
+    await pending
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
+    expect(store.corpus.data).toBeNull()
+    expect(store.corpus.status).toBe('failed')
+    wrapper.unmount()
+  })
+  it('one corpus snapshot reruns each mounted consumer once', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    tauri.listen.mockImplementation((eventName: string, handler: (event: { payload: unknown }) => void) => {
+      if (eventName === ADVISORY_CORPUS_STATUS_EVENT) statusHandler = handler
+      return Promise.resolve(vi.fn())
+    })
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const consumers = [
+      mount(GcDependencyDiffInsights, { props: { context } }),
+      mount(GcDependencyDiffInsights, { props: { context } }),
+    ]
+    await flushPromises()
+    expect(consumers.length).toBeGreaterThan(1)
+    expect(tauri.listen.mock.calls.map(call => call[0])).toEqual([ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT])
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(consumers.length)
+    const initialSelectionIds = commands.analyzeDependencies.mock.calls.map(call => (call[1] as DependencyAnalysisScope).selectionId)
+    expect(new Set(initialSelectionIds).size).toBe(consumers.length)
+    const initialStatusReads = commands.getAdvisoryCorpusStatus.mock.calls.length
+    if (statusHandler === undefined) throw new Error('Corpus status listener required')
+    const snapshot = validatedSnapshot(scheduledCorpusSnapshot(corpusStatus(), FIRST_SCHEDULER_GENERATION))
+    statusHandler({ payload: snapshot })
+    await flushPromises()
+    expect(commands.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(initialStatusReads)
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialSelectionIds.length + consumers.length)
+    const rerunSelectionIds = commands.analyzeDependencies.mock.calls.slice(initialSelectionIds.length)
+      .map(call => (call[1] as DependencyAnalysisScope).selectionId)
+    expect(rerunSelectionIds.sort()).toEqual(initialSelectionIds.sort())
+  })
+  it('Scans only tokens visible in the opened diff after online lookup is enabled', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    const hidden = dependencyInsight()
+    hidden.identity.name = 'hidden-package'
+    hidden.identity.manifestPath = 'other/package.json'
+    commands.analyzeDependencies.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope, insights: [...report().insights, hidden] } }))
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    commands.scanDependenciesOnline.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
+    settings.settings.dependencyInsights.onlineScanEnabled = true
+    settings.settings.dependencyInsights.offlineOnly = false
+    await flushPromises()
+    expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+    const visible = commands.scanDependenciesOnline.mock.calls[0]?.[2]
+    expect(visible).toHaveLength(1)
+    expect(visible[0].identity.name).toBe('example')
+    expect(visible.some((selector: { identity: { name: string } }) => selector.identity.name === hidden.identity.name)).toBe(false)
+    wrapper.unmount()
+  })
+  it('Does not start an old online scan after the opened diff changes during offline analysis', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    settings.settings.dependencyInsights.onlineScanEnabled = true
+    settings.settings.dependencyInsights.offlineOnly = false
+    const old = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
+    commands.analyzeDependencies.mockReturnValueOnce(old.promise)
+    commands.scanDependenciesOnline.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await wrapper.setProps({ context: { ...context, headRevision: 'c'.repeat(HEAD.length) } })
+    await flushPromises()
+    old.resolve({ status: 'ok', data: { ...report(), scope } })
+    await flushPromises()
+    expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+    expect((commands.scanDependenciesOnline.mock.calls[0]?.[1] as DependencyAnalysisScope).headRevision).toBe('c'.repeat(HEAD.length))
+    wrapper.unmount()
+  })
+  it('reruns initial analysis online after persisted settings finish loading', async () => {
+    const settings = useSettingsStore()
+    settings.loading = true
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
+    expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
+    commands.scanDependenciesOnline.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
+    settings.settings.dependencyInsights.onlineScanEnabled = true
+    settings.settings.dependencyInsights.offlineOnly = false
+    settings.loaded = true
+    await flushPromises()
+    expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
+    settings.loading = false
+    await flushPromises()
+    expect(commands.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+  it('online lookup off banner opens general dependency settings', async () => {
+    const wrapper = mount(GcDependencyDiffInsights, {
+      props: { context: { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+        path: PATH, hunks: historyFile.hunks, surface: 'history' } },
+    })
+    await wrapper.get('[data-dependency-settings-link]').trigger('click')
+    const shell = useShellStore()
+    expect(shell.activeView).toBe('settings')
+    expect(shell.settingsSection).toBe('general')
+    wrapper.unmount()
+  })
   it('analyzes the exact loaded revisions when comparison controls have changed', async () => {
     const repository = useRepositoryStore()
     repository.repoPath = REPO
@@ -231,7 +530,7 @@ describe('dependency integration', () => {
     expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(0)
     expect(wrapper.text()).toContain(COPY.spanUnavailable)
   })
-  it('pr_and_history_views_use_the_same_analysis_contract', async () => {
+  it('pr and history views use the same analysis contract', async () => {
     const pr = mount(GcPrDiffViewer, {
       props: { files: [providerFile], selectedPath: PATH, reviewTabId: TAB, headOid: HEAD, baseOid: BASE },
       attachTo: document.body,
@@ -275,7 +574,7 @@ describe('dependency integration', () => {
     expect(wrapper.get('[role="status"]').attributes('data-state')).toBe('unknown')
     expect(commands.resolveReviewTabRepository).not.toHaveBeenCalled()
   })
-  it('history_view_labels_findings_checked_against_current_advisories', async () => {
+  it('history view labels findings checked against current advisories', async () => {
     const wrapper = history()
     await flushPromises()
     expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.history)
@@ -284,7 +583,7 @@ describe('dependency integration', () => {
     expect(wrapper.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
     expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
   })
-  it('settings_toggle_disables_online_scan_and_the_ui_says_so', async () => {
+  it('settings toggle disables online scan and the ui says so', async () => {
     const settings = useSettingsStore()
     settings.loaded = true
     const panel = mount(GcDependencySettings)
@@ -305,7 +604,7 @@ describe('dependency integration', () => {
     expect(commands.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({ dependencyInsights: settings.settings.dependencyInsights }))
     expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
   })
-  it('reuses_the_existing_review_shell_for_dependency_content', async () => {
+  it('reuses the existing review shell for dependency content', async () => {
     const wrapper = mount(GcReviewDetailPane, {
       props: { diff: historyFile, anchor: null, loading: false, error: null,
         viewerKey: TAB, reviewTabId: TAB, baseOid: BASE, headOid: HEAD },
@@ -366,6 +665,8 @@ describe('dependency integration', () => {
     settings.settings.dependencyInsights.onlineScanEnabled = true
     settings.settings.dependencyInsights.offlineOnly = false
     const pending = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
+    commands.scanDependenciesOnline.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
     commands.scanDependenciesOnline.mockReturnValueOnce(pending.promise)
     const wrapper = history()
     await flushPromises()
@@ -550,6 +851,8 @@ it('dismisses earlier pinned evidence during a rescan and reopens the new bundle
   settings.settings.dependencyInsights.offlineOnly = false
   const pending = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
   let requested: DependencyAnalysisScope | null = null
+  commands.scanDependenciesOnline.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) =>
+    Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
   commands.scanDependenciesOnline.mockImplementationOnce((_repo: string, scope: DependencyAnalysisScope) => {
     requested = scope
     return pending.promise

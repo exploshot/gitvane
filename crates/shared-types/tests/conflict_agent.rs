@@ -1,6 +1,7 @@
 use shared_types::{
-    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
-    ConflictBlob, StackId, StackOperationId,
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, ConflictAgentBundle,
+    ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages, ConflictBlob,
+    IsolationClass, RunKind, StackId, StackOperationId,
 };
 
 fn node() -> ConflictAgentNodeIdentity {
@@ -42,4 +43,40 @@ fn refuses_duplicate_or_traversing_conflict_paths() {
     let traversal = ConflictAgentBundle::seal(node(), vec![path("../outside")]);
     assert!(duplicate.is_err());
     assert!(traversal.is_err());
+}
+
+#[test]
+fn sealed_bundle_round_trips_as_per_run_input() {
+    let bundle = ConflictAgentBundle::seal(node(), vec![path("src/lib.rs")])
+        .expect("sealed conflict bundle");
+    let input = AgentRunInput::new(
+        BoundedText::new("Resolve this node".to_owned()).expect("bounded instructions"),
+        Vec::new(),
+    )
+    .expect("run input")
+    .with_conflict_bundle(bundle.clone());
+    let wire = serde_json::to_value(&input).expect("input wire");
+    let restored: AgentRunInput = serde_json::from_value(wire).expect("restored input");
+    assert_eq!(restored.conflict_bundle(), Some(&bundle));
+}
+
+#[test]
+fn conflict_bundle_cannot_be_attached_to_a_non_conflict_run() {
+    let bundle = ConflictAgentBundle::seal(node(), vec![path("src/lib.rs")])
+        .expect("sealed conflict bundle");
+    let input = AgentRunInput::new(
+        BoundedText::new("Resolve this node".to_owned()).expect("bounded instructions"),
+        Vec::new(),
+    )
+    .expect("run input")
+    .with_conflict_bundle(bundle);
+    let request = AgentRunRequest::new(
+        AgentRunId::from_bytes([1; 16]),
+        "/repo".to_owned(),
+        RunKind::Reviewer,
+        "task-a".to_owned(),
+        IsolationClass::MicroVm,
+        input,
+    );
+    assert!(request.is_err());
 }

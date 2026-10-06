@@ -6,20 +6,22 @@ use crate::common;
 use gitvane_core::provider_adapter::account_git_host;
 use gitvane_core::repository_provider_links::{
     RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery, partition_remote_identities,
-    resolve_forward_link, resolve_reverse_link,
+    resolve_forward_link, resolve_remote_forward_link, resolve_reverse_link,
 };
-use ngg::error::IpcErrorCode;
+use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
-    GrantSource, grant_repository_to_scope, repository_identity_from_directory,
+    GitOperationKind, GrantSource, grant_repository_to_scope, repository_identity_from_directory,
+    run_repository_identity_operation,
 };
 use ngg::repository_provider_link_commands::{
-    resolve_local_repository_id_impl, start_connection_error,
+    repository_link_discovery_error, repository_link_read_error, resolve_local_repository_id_impl,
+    start_connection_error,
 };
 use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
 use providers::transport::origin::InstanceOrigin;
-use shared_errors::Error;
+use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::{
     AnchorContextHashRequest, DiffSide, ForwardRepositoryLinkResolution,
     ReverseRepositoryLinkResolution,
@@ -63,6 +65,8 @@ const ANCHOR_DIGEST_LEN: usize = 64;
 const MANY_ACCOUNT_COUNT: usize = 64;
 const LINK_LOOKUP_ROUND_TRIPS: u64 = 2;
 const CONNECTION_FAILURE_DETAIL: &str = "connection verification failed";
+const DISCOVERY_OPERATION: &str = "list_remotes";
+const DISCOVERY_FAILURE_DETAIL: &str = "remote configuration cannot be read";
 
 fn reported(reason: &str) -> String {
     Error::Validation { reason: reason.to_string() }.to_string()
@@ -80,6 +84,74 @@ fn provider_connection_failure_keeps_its_error_code() {
         error.message,
         format!("provider 'github' request failed: {CONNECTION_FAILURE_DETAIL}")
     );
+}
+
+#[test]
+fn malformed_remote_response_preserves_protocol_error() {
+    let malformed =
+        IpcError::from(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope });
+
+    let error = repository_link_read_error(malformed).expect_err("malformed response must fail");
+    assert_eq!(error.code, IpcErrorCode::RemoteProtocol);
+    assert!(error.message.contains("remote envelope is malformed"));
+}
+
+#[test]
+fn missing_remote_session_returns_unavailable_link() {
+    let missing = IpcError::from(Error::RepositoryNotInSession { path: None });
+
+    let outcome = repository_link_read_error(missing).expect("missing session is unavailable");
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
+}
+
+#[test]
+fn vanished_remote_checkout_returns_unavailable_link() {
+    let unavailable =
+        IpcError::from(Error::RepositoryPathUnavailable { path: PathBuf::from("/repos/missing") });
+
+    let outcome =
+        repository_link_read_error(unavailable).expect("a vanished remote checkout is unavailable");
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
+}
+
+#[test]
+fn local_repository_discovery_repo_error_propagates() {
+    let discovery_error = IpcError::from(Error::Repo {
+        operation: DISCOVERY_OPERATION,
+        path: None,
+        detail: DISCOVERY_FAILURE_DETAIL.to_string(),
+    });
+    let message = discovery_error.message.clone();
+
+    let error = repository_link_discovery_error(discovery_error)
+        .expect_err("a remote configuration failure must propagate");
+
+    assert_eq!(error.code, IpcErrorCode::Repo);
+    assert_eq!(error.message, message);
+}
+
+#[tokio::test]
+async fn vanished_local_repository_discovery_returns_unavailable() {
+    let clone = local_clone(CLONE_NAME);
+    let identity = repository_identity_from_directory(&clone.worktree).expect("worktree identity");
+    let recorded_identity = identity.as_str().to_string();
+    grant_repository_to_scope(identity, &clone.worktree, GrantSource::UserDialog)
+        .expect("worktree grant");
+    std::fs::remove_dir_all(&clone.worktree).expect("remove admitted worktree");
+
+    let admission_error = run_repository_identity_operation(
+        clone.worktree.to_str().expect("UTF-8 worktree path").to_string(),
+        GitOperationKind::Read,
+        |_| Ok(()),
+    )
+    .await
+    .expect_err("vanished repository must fail admission");
+    assert_eq!(admission_error.code, IpcErrorCode::RepositoryPathUnavailable);
+
+    let outcome = repository_link_discovery_error(admission_error)
+        .expect("vanished repository is unavailable");
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
+    assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
 }
 
 fn provider_host(raw: &str) -> ProviderHost {
@@ -294,6 +366,43 @@ async fn resolve_forward_link_matches_single_connected_account_and_persists() {
         .expect("repository lookup")
         .expect("repository row persisted by forward resolution");
     assert_eq!(persisted.canonical_git_dir.as_str(), clone.canonical_git_dir);
+}
+
+#[tokio::test]
+async fn remote_forward_link_resolves_cached_provider_without_creating_local_repository() {
+    let (_temp_dir, store) = setup_store().await;
+    let account_id = seed_provider_account(&store, GITHUB_HOST, GITHUB_ACCOUNT_ID).await;
+    cache_provider_repository(&store, account_id, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+    let remotes = [git_engine::RemoteEntry {
+        name: "origin".to_string(),
+        sanitized_url: GITHUB_CLONE_URL.to_string(),
+    }];
+
+    let outcome =
+        resolve_remote_forward_link(&store, &remotes).await.expect("remote forward resolution");
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.host, GITHUB_HOST);
+            assert_eq!(repository.full_path, REPO_FULL_PATH);
+        }
+        other => panic!("expected remote provider link, got {other:?}"),
+    }
+    let repositories = store.list_repositories().await.expect("local repositories listed");
+    assert!(repositories.is_empty(), "remote link must not create a local repository row");
+}
+
+#[tokio::test]
+async fn remote_forward_link_without_cached_provider_is_unverified() {
+    let (_temp_dir, store) = setup_store().await;
+    seed_provider_account(&store, GITHUB_HOST, GITHUB_ACCOUNT_ID).await;
+    let remotes = [git_engine::RemoteEntry {
+        name: "origin".to_string(),
+        sanitized_url: GITHUB_CLONE_URL.to_string(),
+    }];
+
+    let outcome =
+        resolve_remote_forward_link(&store, &remotes).await.expect("remote forward resolution");
+    assert!(matches!(outcome.resolution, ForwardRepositoryLinkResolution::Unverified { .. }));
 }
 
 #[tokio::test]
@@ -1305,7 +1414,7 @@ impl ApiCredentialStore for Credentials {
 async fn setup_provider(temp_dir: &tempfile::TempDir, connection_id: &str) -> ProviderService {
     let app_data_dir = temp_dir.path().join("app_data");
     let database =
-        Arc::new(open_app_sql_store(&app_data_dir).expect("provider durable store opened"));
+        Arc::new(store::open_peer_sql_store(&app_data_dir).expect("provider durable store opened"));
     let credentials = Arc::new(Credentials::default());
     credentials
         .present

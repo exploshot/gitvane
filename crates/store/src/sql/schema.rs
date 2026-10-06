@@ -1,6 +1,74 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    mcp_approval_scope (singleton) {
+        singleton -> Integer,
+        scope -> Text,
+    }
+}
+
+diesel::table! {
+    mcp_approval_policy_digests (repository_identity) {
+        repository_identity -> Text,
+        active_digest -> Text,
+    }
+}
+
+diesel::table! {
+    mcp_approval_boundaries (repository_identity) {
+        repository_identity -> Text,
+        last_invalidated_approval_id -> BigInt,
+    }
+}
+
+diesel::table! {
+    mcp_tool_approvals (id) {
+        id -> BigInt,
+        scope -> Text,
+        run_id -> Text,
+        repository_identity -> Text,
+        origin_repository_identity -> Text,
+        configuration_digest -> Text,
+        tool -> Text,
+    }
+}
+
+diesel::table! {
+    agent_run_provenance (run_id) {
+        run_id -> Text,
+        fence -> BigInt,
+        record_json -> Text,
+    }
+}
+
+diesel::table! {
+    repository_configuration_legacy_keys (record_key) {
+        record_key -> Text,
+        original_payload -> Binary,
+        upgraded_payload -> Binary,
+    }
+}
+
+diesel::table! {
+    agent_tool_calls (run_id, sequence) {
+        run_id -> Text,
+        sequence -> BigInt,
+        fence -> BigInt,
+        record_json -> Text,
+    }
+}
+
+diesel::table! {
+    mcp_server_activations (repository_identity, server_id) {
+        repository_identity -> Text,
+        server_id -> Text,
+        definition_digest -> Text,
+        active -> Bool,
+        updated_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
     microvm_sessions (session_id) {
         session_id -> Text,
         run_id -> Text,
@@ -37,6 +105,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    model_account_pool_state (record_key) {
+        record_key -> Nullable<Integer>,
+        state_json -> Text,
+    }
+}
+
+diesel::table! {
     agent_runs (run_id) {
         run_id -> Text,
         run_group_id -> Text,
@@ -59,6 +134,8 @@ diesel::table! {
         created_at_ms -> BigInt,
         updated_at_ms -> BigInt,
         ended_at_ms -> Nullable<BigInt>,
+        input_json -> Nullable<Text>,
+        source_worktree_path -> Nullable<Text>,
     }
 }
 
@@ -77,6 +154,120 @@ diesel::table! {
         failure_code -> Nullable<Text>,
     }
 }
+
+diesel::table! {
+    agent_artifacts (id) {
+        id -> Text,
+        run_id -> Text,
+        step_sequence -> Nullable<BigInt>,
+        kind -> Text,
+        relative_path -> Text,
+        sha256_hex -> Text,
+        size_bytes -> BigInt,
+        created_at_ms -> BigInt,
+        expires_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    agent_run_unread_output (run_id) {
+        run_id -> Text,
+        state -> Text,
+    }
+}
+
+diesel::table! {
+    bus_clock_state (singleton) {
+        singleton -> Integer,
+        last_seen_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    bus_principals (id) {
+        id -> Text,
+        kind -> Text,
+        run_id -> Nullable<Text>,
+        session_id -> Nullable<Text>,
+        repository_id -> Nullable<Text>,
+        owner_instance -> Nullable<Text>,
+        owner_fence -> BigInt,
+        created_at_ms -> BigInt,
+        retired_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    bus_mailboxes (principal_id) {
+        principal_id -> Text,
+        mode -> Text,
+        pending_cap -> BigInt,
+        changed_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    bus_grants (sender_id, recipient_id, scope_kind, scope_id) {
+        sender_id -> Text,
+        recipient_id -> Text,
+        scope_kind -> Text,
+        scope_id -> Text,
+        expires_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    bus_threads (id) {
+        id -> Text,
+        kind -> Text,
+        repository_id -> Nullable<Text>,
+        review_ref -> Nullable<Text>,
+        created_at_ms -> BigInt,
+        closed_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    bus_messages (seq) {
+        seq -> BigInt,
+        id -> Text,
+        thread_id -> Text,
+        sender_id -> Text,
+        provenance -> Text,
+        kind -> Text,
+        body -> Text,
+        body_digest -> Text,
+        idempotency_key -> Text,
+        parent_message_id -> Nullable<Text>,
+        hop_count -> BigInt,
+        sent_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    bus_deliveries (id) {
+        id -> Text,
+        message_id -> Text,
+        message_seq -> BigInt,
+        recipient_id -> Text,
+        state -> Text,
+        attempts -> BigInt,
+        claim_generation -> BigInt,
+        lease_owner -> Nullable<Text>,
+        lease_fence -> Nullable<BigInt>,
+        claimed_at_ms -> Nullable<BigInt>,
+        leased_until_ms -> Nullable<BigInt>,
+        acked_at_ms -> Nullable<BigInt>,
+        refusal_reason -> Nullable<Text>,
+    }
+}
+
+diesel::joinable!(bus_mailboxes -> bus_principals (principal_id));
+diesel::joinable!(bus_grants -> bus_principals (sender_id));
+diesel::joinable!(bus_principals -> agent_runs (run_id));
+diesel::joinable!(bus_messages -> bus_principals (sender_id));
+diesel::joinable!(bus_messages -> bus_threads (thread_id));
+diesel::joinable!(bus_deliveries -> bus_principals (recipient_id));
 
 diesel::table! {
     recent_repository_import (profile) {
@@ -778,6 +969,10 @@ diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id)
 diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
+diesel::joinable!(agent_artifacts -> agent_runs (run_id));
+diesel::joinable!(agent_run_provenance -> agent_runs (run_id));
+diesel::joinable!(agent_tool_calls -> agent_runs (run_id));
+diesel::joinable!(agent_run_unread_output -> agent_runs (run_id));
 diesel::joinable!(microvm_sessions -> agent_runs (run_id));
 diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
 
@@ -789,8 +984,26 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    repository_configuration_legacy_keys,
+    mcp_approval_scope,
+    mcp_approval_policy_digests,
+    mcp_approval_boundaries,
+    mcp_tool_approvals,
     agent_runs,
+    model_account_pool_state,
     agent_run_steps,
+    agent_artifacts,
+    agent_run_provenance,
+    agent_tool_calls,
+    mcp_server_activations,
+    agent_run_unread_output,
+    bus_clock_state,
+    bus_principals,
+    bus_mailboxes,
+    bus_grants,
+    bus_threads,
+    bus_messages,
+    bus_deliveries,
     microvm_sessions,
     microvm_residue,
     recent_repository,

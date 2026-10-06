@@ -21,7 +21,7 @@ pub struct ConflictAgentNodeIdentity {
     pub branch_name: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictAgentStages {
     pub ancestor: Option<ConflictBlob>,
@@ -29,14 +29,14 @@ pub struct ConflictAgentStages {
     pub theirs: Option<ConflictBlob>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictAgentPath {
     pub path: String,
     pub stages: ConflictAgentStages,
 }
 
-#[derive(Clone, Debug, Serialize, Type)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireConflictAgentBundle")]
 pub struct ConflictAgentBundle {
     node: ConflictAgentNodeIdentity,

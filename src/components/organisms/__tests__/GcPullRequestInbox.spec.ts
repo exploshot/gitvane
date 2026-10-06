@@ -376,11 +376,14 @@ describe('GcPullRequestInbox', () => {
   })
 
   it('switches buckets from the tab list', async () => {
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, request.bucket === 'authored' ? rows : [], request.bucket === 'authored' ? statuses : [])))
     const wrapper = await mountInbox()
     await wrapper.get('[data-bucket="reviewRequested"]').trigger('click')
     await flushPromises()
     expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith(expect.objectContaining({ bucket: 'reviewRequested' }))
     expect(wrapper.get('[data-bucket="reviewRequested"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.text()).toContain(PR_INBOX_COPY.empty)
   })
 
   it('applies and saves a custom filter that becomes the last used filter', async () => {

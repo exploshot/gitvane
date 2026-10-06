@@ -288,6 +288,13 @@ pub fn helper() {
     fs::write(root.join("runtime-path"), runtime.to_str().unwrap()).unwrap();
     let executable = PathBuf::from(request.executable_path());
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
+    let mut directory = root.join("home/.gitvane");
+    for name in [None, Some("bin"), Some(request.artifact().sha256())] {
+        if let Some(name) = name {
+            directory.push(name);
+        }
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
     fs::copy(root.join("bundle/gitvane-daemon"), &executable).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(root.join("prepared"), b"created").unwrap();

@@ -1,5 +1,7 @@
 use super::{render_table, sanitize};
-use shared_types::{BranchHygieneReport, BranchHygieneVerdict, BranchRef, RefKind};
+use shared_types::{
+    BranchFastForwardOutcome, BranchHygieneReport, BranchHygieneVerdict, BranchRef, RefKind,
+};
 
 const TITLE: &str = "Branches";
 const HEADERS: [&str; 6] = ["KIND", "NAME", "TARGET", "UPSTREAM", "AHEAD", "BEHIND"];
@@ -116,4 +118,16 @@ pub fn renamed(new_name: &str) -> String {
 
 pub fn upstream_set(name: &str) -> String {
     format!("Set upstream for branch {}\n", sanitize(name))
+}
+
+pub fn fast_forwarded(outcome: &BranchFastForwardOutcome) -> String {
+    if outcome.up_to_date {
+        format!("Branch {} is up to date\n", sanitize(&outcome.branch_name))
+    } else {
+        format!(
+            "Fast-forwarded branch {} to {}\n",
+            sanitize(&outcome.branch_name),
+            outcome.target_oid
+        )
+    }
 }

@@ -1,8 +1,11 @@
 use crate::lease_validation::{validate_absolute_path, validate_label};
+use rustix::fs::{Mode, OFlags, open, openat};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::fs::{File, Metadata};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -11,6 +14,8 @@ use std::time::{Duration, Instant};
 
 const ID_BYTES: usize = 16;
 const MAX_LEASE_DURATION: Duration = Duration::from_secs(3600);
+const DIRECTORY_FLAGS: OFlags =
+    OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
 pub use shared_errors::{LeaseError, LeaseResult};
 
@@ -35,8 +40,23 @@ pub trait WorktreeAuthority: Send + Sync {
     fn canonical_path(&self) -> &Path;
     fn common_repository_path(&self) -> &Path;
     fn validate(&self) -> LeaseResult<()>;
+    fn validate_directory(&self, directory: &File) -> LeaseResult<()>;
+    fn inspected_directory(&self) -> Option<&File> {
+        None
+    }
     fn advisory_directory(&self) -> Option<&Path> {
         None
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct DirectoryIdentity {
+    device: u64,
+    inode: u64,
+}
+impl DirectoryIdentity {
+    pub fn from_metadata(metadata: &Metadata) -> Self {
+        Self { device: metadata.dev(), inode: metadata.ino() }
     }
 }
 
@@ -104,6 +124,7 @@ pub struct WorktreeHandle {
     core: Weak<Core>,
     path: PathBuf,
     common: PathBuf,
+    directory: Arc<File>,
     authority: Arc<dyn WorktreeAuthority>,
 }
 impl WorktreeHandle {
@@ -115,8 +136,8 @@ impl WorktreeHandle {
         &self.common
     }
 
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
+    pub(crate) fn directory(&self) -> Arc<File> {
+        Arc::clone(&self.directory)
     }
     pub(crate) fn advisory_directory(&self) -> Option<&Path> {
         self.authority.advisory_directory()
@@ -131,6 +152,7 @@ struct Entry {
     deadline: Duration,
     status: LeaseStatus,
     common: PathBuf,
+    directory: Arc<File>,
     authority: Arc<dyn WorktreeAuthority>,
 }
 struct State {
@@ -149,6 +171,10 @@ pub struct LeaseService {
 }
 
 impl LeaseService {
+    pub fn capacity(&self) -> usize {
+        self.core.capacity
+    }
+
     pub fn new(capacity: usize, clock: Arc<dyn LeaseClock>) -> LeaseResult<Self> {
         if capacity == 0 {
             return Err(LeaseError::InvalidInput);
@@ -182,15 +208,27 @@ impl LeaseService {
         &self,
         authority: Arc<dyn WorktreeAuthority>,
     ) -> LeaseResult<WorktreeHandle> {
-        authority.validate()?;
         let path = authority.canonical_path();
         let common = authority.common_repository_path();
         validate_absolute_path(common)?;
         validate_absolute_path(path)?;
+        let directory = match authority.inspected_directory() {
+            Some(inspected) => {
+                Arc::new(inspected.try_clone().map_err(|_| LeaseError::AuthorityRefused)?)
+            }
+            None => Arc::new(open_directory(path)?),
+        };
+        authority.validate()?;
+        authority.validate_directory(&directory)?;
+        let metadata = directory.metadata().map_err(|_| LeaseError::AuthorityRefused)?;
+        if !metadata.is_dir() {
+            return Err(LeaseError::AuthorityRefused);
+        }
         Ok(WorktreeHandle {
             core: Arc::downgrade(&self.core),
             path: path.to_path_buf(),
             common: common.to_path_buf(),
+            directory,
             authority,
         })
     }
@@ -238,6 +276,7 @@ impl LeaseService {
                 deadline,
                 status: LeaseStatus::Active,
                 common: worktree.common.clone(),
+                directory: Arc::clone(&worktree.directory),
                 authority: Arc::clone(&worktree.authority),
             },
         );
@@ -309,6 +348,26 @@ impl LeaseService {
     }
 }
 
+fn open_directory(path: &Path) -> LeaseResult<File> {
+    let mut directory = File::from(
+        open(Path::new("/"), DIRECTORY_FLAGS, Mode::empty())
+            .map_err(|_| LeaseError::AuthorityRefused)?,
+    );
+    for component in path.components() {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(name) => {
+                directory = File::from(
+                    openat(&directory, name, DIRECTORY_FLAGS, Mode::empty())
+                        .map_err(|_| LeaseError::AuthorityRefused)?,
+                );
+            }
+            _ => return Err(LeaseError::AuthorityRefused),
+        }
+    }
+    Ok(directory)
+}
+
 struct Reservation {
     core: Arc<Core>,
     path: PathBuf,
@@ -327,22 +386,37 @@ impl Reservation {
         Ok(entry)
     }
     fn validate(&self) -> LeaseResult<()> {
-        let (authority, common) = {
+        self.validate_with(|authority, path, common, _directory| {
+            validate_authority(authority, path, common)
+        })
+    }
+    fn validated_directory(&self) -> LeaseResult<Arc<File>> {
+        self.validate_with(|authority, path, common, directory| {
+            validate_authority(authority, path, common)?;
+            authority.validate_directory(directory)?;
+            Ok(Arc::clone(directory))
+        })
+    }
+    fn validate_with<T>(
+        &self,
+        validate: impl FnOnce(&Arc<dyn WorktreeAuthority>, &Path, &Path, &Arc<File>) -> LeaseResult<T>,
+    ) -> LeaseResult<T> {
+        let (authority, common, directory) = {
             let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
             refresh(&self.core, &mut state)?;
             let entry = self.current(&mut state)?;
             if entry.status != LeaseStatus::Active {
                 return Err(LeaseError::Fenced);
             }
-            (Arc::clone(&entry.authority), entry.common.clone())
+            (Arc::clone(&entry.authority), entry.common.clone(), Arc::clone(&entry.directory))
         };
-        validate_authority(&authority, &self.path, &common)?;
+        let result = validate(&authority, &self.path, &common, &directory)?;
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
         refresh(&self.core, &mut state)?;
         if self.current(&mut state)?.status != LeaseStatus::Active {
             return Err(LeaseError::Fenced);
         }
-        Ok(())
+        Ok(result)
     }
     fn cleanup(&self) -> LeaseResult<ReservationCleanup> {
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
@@ -467,6 +541,9 @@ impl MutationPermit {
     }
     pub fn checkpoint(&self) -> LeaseResult<()> {
         self.reservation.validate()
+    }
+    pub(crate) fn validated_directory(&self) -> LeaseResult<Arc<File>> {
+        self.reservation.validated_directory()
     }
 }
 

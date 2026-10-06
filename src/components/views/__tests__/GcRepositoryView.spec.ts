@@ -53,6 +53,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 }, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
+const REMOTE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
 
 afterEach(async () => { await flushPromises() })
 enableAutoUnmount(afterEach)
@@ -175,6 +176,41 @@ describe('GcRepositoryView', () => {
     commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
     await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
     expect(commands.openRepository).toHaveBeenCalledOnce()
+  })
+
+  it('offers remote reconnect instead of the local picker for an unavailable remote repository', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const remoteConnections = useRemoteConnectionsStore(pinia)
+    store.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
+      error: { code: 'repository_not_in_session', message: REPOSITORY_COPY.unavailableDetail } })
+    remoteConnections.$patch({ connections: { [REMOTE_ENDPOINT]: {
+      endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
+      sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      health: { status: 'disconnected', reason: 'transportLost' },
+    } } })
+    await nextTick()
+
+    expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain(REPOSITORY_COPY.unavailableDetail)
+    expect(wrapper.find('[data-ui="repo.locate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="repo.grant-action"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
+  })
+
+  it('offers remote reconnect when the unavailable reason is typed but connection health is connected', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const remoteConnections = useRemoteConnectionsStore(pinia)
+    store.$patch({ repoPath: REMOTE_ENDPOINT, loadState: 'error',
+      error: { code: 'repository_not_in_session', message: REPOSITORY_COPY.unavailableDetail } })
+    remoteConnections.$patch({ connections: { [REMOTE_ENDPOINT]: {
+      endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
+      sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      health: { status: 'connected' },
+    } } })
+    await nextTick()
+
+    expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connection.banner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connection.connect-again"]').exists()).toBe(true)
   })
 
   it('shows a way out when an open repository disappears during refresh', async () => {

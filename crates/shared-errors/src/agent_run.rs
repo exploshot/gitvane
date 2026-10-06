@@ -12,8 +12,16 @@ pub enum AgentRunError {
     StepConflict { run_id: String },
     #[error("agent run capacity is exhausted")]
     Capacity,
+    #[error("every eligible model account is cooling and waiting was declined")]
+    PoolCooling,
+    #[error("no model accounts are configured")]
+    PoolNoAccounts,
+    #[error("agent run {run_id} exhausted its limit attempts after {attempts} starts")]
+    LimitAttemptsExhausted { run_id: String, attempts: u64 },
     #[error("required agent run isolation {required} is unavailable")]
     IsolationUnavailable { required: String },
+    #[error("agent worktree requires filter {driver} for {path_count} paths")]
+    FilteredWorktreeUnavailable { driver: String, path_count: usize },
     #[error("agent run {run_id} has no recorded microVM session")]
     SessionUnavailable { run_id: String },
     #[error("repository lease is occupied by {owner} on task {task_id}")]
@@ -24,6 +32,18 @@ pub enum AgentRunError {
     WorktreeChanged { run_id: String },
     #[error("agent run {run_id} runner was lost")]
     RunnerLost { run_id: String },
+    #[error("agent run {run_id} has no durable input")]
+    InputUnavailable { run_id: String },
+    #[error("agent run {run_id} output requires a verified artifact reference")]
+    ArtifactReferenceRequired { run_id: String },
+    #[error("agent run {run_id} output has no verified terminal")]
+    OutputTerminalMissing { run_id: String },
+    #[error("agent run {run_id} output is invalid or truncated")]
+    OutputInvalid { run_id: String },
+    #[error("agent run {run_id} has unread output")]
+    OutputUnread { run_id: String },
+    #[error("agent run output retention capacity is exhausted")]
+    OutputRetentionCapacity,
     #[error("agent run {run_id} runner stop is unconfirmed")]
     StopUnconfirmed { run_id: String },
     #[error("agent run persistence failed")]

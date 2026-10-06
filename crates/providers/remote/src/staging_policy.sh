@@ -62,7 +62,7 @@ inspect_host() {
         Darwin) os=macos; checksum_tool=shasum; temporary=/private/tmp ;;
         *) fail ;;
     esac
-    for tool in stat "$checksum_tool" wc cat chmod mkdir rmdir rm id uname; do
+    for tool in stat "$checksum_tool" wc cat chmod mkdir rmdir rm ln id uname; do
         command -v "$tool" >/dev/null 2>&1 || fail
     done
     arch=$(uname -m)

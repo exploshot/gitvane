@@ -23,8 +23,31 @@ const RECOVERY_LIMIT: usize = 64;
 const RECOVERY_SCAN_LIMIT: usize = 2 * RECOVERY_LIMIT;
 const COMPLETED_EXTENSION: &str = "completed";
 const REGISTRATION_EXTENSION: &str = "json";
+const INVALID_REGISTRATION_DETAIL: &str = "invalid or unregistered rebase recovery journal entry";
 const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase/";
 const RECOVERY_REF_SUFFIXES: [&str; 2] = ["original", "result"];
+#[cfg(unix)]
+const REBASE_SOURCE: &str = include_str!("../src/rebase.rs");
+#[cfg(unix)]
+const SEQUENCER_CREATION_TOKEN: &str = ".git/.ngg-creation-token";
+
+#[cfg(unix)]
+#[test]
+fn sequencer_is_populated_and_synced_before_directory_publication() {
+    let (_, creation) = REBASE_SOURCE.split_once("fn create_sequencer_directory(").unwrap();
+    let (creation, _) = creation.split_once("fn publish_sequencer_directory(").unwrap();
+    let populate = creation.find("populate_sequencer(source, &staged_path").unwrap();
+    let verify = creation.find("read_sequencer_token(&directory)").unwrap();
+    let sync = creation.find(".sync_all()").unwrap();
+    let publish = creation.find("publish_sequencer_directory(&parent").unwrap();
+    assert!(populate < verify && verify < sync && sync < publish);
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let root = Path::new(&pause.sequencer_path);
+    assert!(root.join(SEQUENCER_MARKER).is_file());
+    assert!(root.join(SESSION).is_file());
+    assert!(root.join(SEQUENCER_CREATION_TOKEN).is_file());
+}
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -1466,6 +1489,36 @@ fn malformed_and_temporary_registrations_do_not_hide_or_block_a_valid_session() 
     assert_eq!(fs::read(malformed).unwrap(), b"{broken");
     assert_eq!(fs::read(temporary).unwrap(), b"partial");
     assert_eq!(recovery_entries(fixture.path()).len(), 2);
+}
+
+#[test]
+fn recovery_registration_without_creation_identity_is_unavailable() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let journal = journal_files(&fixture);
+    assert_eq!(journal.len(), 1);
+    let registration = &journal[0];
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&fs::read(registration).unwrap()).unwrap();
+    assert_eq!(value["version"], 3);
+    assert!(value["sequencer_identity"].is_string());
+    assert!(value["sequencer_token"].is_string());
+    value["version"] = 1.into();
+    value.as_object_mut().unwrap().remove("sequencer_identity");
+    value.as_object_mut().unwrap().remove("sequencer_token");
+    fs::write(registration, serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let unavailable = unavailable_recoveries(fixture.path());
+    assert_eq!(unavailable.len(), 1);
+    assert_eq!(
+        unavailable[0].reason,
+        shared_types::RebaseRecoveryUnavailableReason::RegistrationInvalid
+    );
+    assert!(available_recoveries(fixture.path()).unwrap().is_empty());
+    assert!(matches!(
+        git_engine::abort_rebase(fixture.path(), pause),
+        Err(shared_errors::Error::Rebase { detail, .. }) if detail == INVALID_REGISTRATION_DETAIL
+    ));
 }
 
 #[test]

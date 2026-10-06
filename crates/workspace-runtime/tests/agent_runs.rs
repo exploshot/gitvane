@@ -1,27 +1,62 @@
 #![cfg(unix)]
 
+use agents::guest_mcp::effective_configuration_digest;
+use agents::microvm::session::McpHostChannel;
 use agents::{
-    AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, RepositoryLeaseFence,
+    AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, ApiKeyLane, DirectProcessRunner,
+    LaneDispatcher, LaneLaunch, LeaseService, MAX_LIMIT_ATTEMPTS, MAX_POOL_BACKOFF_MS,
+    MicroVmBackendHandle, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
     RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
-    RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
+    RunnerStopVerdict, SubscriptionLane, SystemLeaseClock, apply_run_transition,
 };
-use git_engine::{AgentWorktreeIdentity, create_agent_worktree, remove_clean_agent_worktree};
-use shared_errors::{AgentRunError, Error};
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Binary, Text};
+use git_engine::{
+    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, create_agent_worktree,
+    remove_clean_agent_worktree,
+};
+use shared_errors::{AgentRunError, AgentToolingRejection, Error, MicroVmSessionId};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+};
+use shared_types::agent_bus::{
+    BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, SendBusMessageRequest,
+};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwnershipSnapshot,
-    IsolationClass, RunFailure, RunKind, RunState, WorktreeDisposition, WorktreeId,
+    AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
+    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunFailure, RunKind, RunState,
+    WorktreeDisposition, WorktreeId,
 };
+use shared_types::agent_tooling::{
+    AgentRole, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, ModelField,
+    PositiveTimestamp, ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
+};
+use shared_types::microvm::{SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
+use shared_types::repository_configuration::{
+    ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
+    McpServerDefinition, McpServerTransport, RepositoryConfiguration, ResolutionContext,
+    SCOPE_KEY_SEPARATOR, resolve_configuration,
+};
 use std::ffi::OsString;
+use std::future::Future;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::open_app_sql_store;
+use tokio::sync::{mpsc, watch};
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
-    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RUN_WORKTREE_DIRECTORY, RunProvenance,
-    RunServices, classify_run_replay, require_isolation,
+    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunGate, RunMcpHost, RunProvenance,
+    RunServices, classify_run_replay, require_isolation, validate_active_server_definitions,
+};
+use workspace_runtime::agent_tooling::{
+    AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
 };
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::repository_lease_admin::hold_repository_lease;
@@ -30,6 +65,22 @@ use workspace_runtime::repository_scope::{
 };
 
 const AGENT_WORKERS: usize = 4;
+const ACTIVATED_SERVER_ID: &str = "activated-server";
+const ACTIVATION_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ACTIVATION_TIMESTAMP_MS: i64 = 1;
+const EXPECTED_ADMITTED_SERVERS: usize = 1;
+const CONFIGURATION_ENCODING_VERSION: u8 = 2;
+const ACTIVATED_SERVER_EXECUTABLE: &str = "gitvane-mcp-server";
+const GUEST_PROGRAM: &str = "codex";
+const REPOSITORY_STATUS_TOOL: &str = "repository_status";
+const DEFINITION_REPOSITORY_IDENTITY: &str = "directory:1:2";
+const COMMIT_PROPOSAL_TOOL: &str = "commit_proposal";
+const INSERT_CONFIGURATION: &str =
+    "INSERT INTO durable_repository_configuration (record_key, payload) VALUES (?, ?)";
+const DELETE_CONFIGURATION: &str =
+    "DELETE FROM durable_repository_configuration WHERE record_key = ?";
+const PRIVATE_ARGUMENT: &str = "private-payload";
+const SECRET_REFERENCE: &str = "keychain:mcp_token";
 const FIRST_EVENT_SEQUENCE: u64 = 0;
 const PAGE_LIMIT: u32 = 10;
 const TASK_REF: &str = "fixture-task";
@@ -50,17 +101,386 @@ const SHORT_PROCESS_ARGUMENT: &str = "read -r task || :; exit 0";
 const DIRTY_PROCESS_ARGUMENT: &str = "read -r task || :; touch dirty-artifact; exit 0";
 const THIRD_PARTY_TASK_REF: &str = "provider-pr-review-123";
 const DIRTY_ARTIFACT: &str = "dirty-artifact";
+const AGENT_CHECKOUT_DIRECTORY: &str = "checkout";
 const PATH_VARIABLE: &str = "PATH";
 const LIVE_STATE_DEADLINE: Duration = Duration::from_secs(5);
+const TEST_OPERATION_DEADLINE: Duration = Duration::from_secs(30);
 const TEST_RUN_CAPACITY: usize = 2;
+const SUCCESS_EXIT_CODE: u8 = 0;
 const FAILED_EXIT_CODE: u8 = 1;
+const DEFINITION_EXECUTABLE: &str = "./server";
+const DEFINITION_FILE: &str = "server";
+const DEFINITION_CALLER: &str = "caller";
+const DEFINITION_RUN: &str = "run";
+const DEFINITION_ORIGINAL_BYTES: &[u8] = b"original";
+const DEFINITION_CHANGED_BYTES: &[u8] = b"changed";
+const DEFINITION_EXECUTABLE_MODE: u32 = 0o755;
 const CRASH_PROCESS_ARGUMENT: &str = "read -r task || :; sleep 2";
 const CRASH_PROCESS_EXIT_WAIT: Duration = Duration::from_secs(3);
+const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
+const FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000096";
+const LAST_FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000097";
+const MODEL_FAMILY: &str = "codex";
+const API_MODEL_ID: &str = "gpt-4.1-mini";
+const MODEL_ACCOUNT_CAP: usize = 1;
+const ACCOUNT_TIMESTAMP: i64 = 1;
+const FAILED_PROCESS_ARGUMENT: &str = "read -r task || :; exit 1";
+const FAKE_VENDOR: &str = "fake_vendor";
+const API_KEY_HANDLE: &str = "keychain:api-account";
+const EXPECTED_LANE_DISPATCHES: usize = 1;
+const LIMIT_RETRY_ATTEMPTS: u64 = 1;
+const FAILED_TERMINAL_TRANSITIONS: usize = 6;
+const LIMIT_RECORD: &str = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
+const TERMINAL_LIMIT_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
+const UNRELATED_FAILURE_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
+const LIMIT_MARKER: &str = ".limit-marker";
+const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
+
+struct FailingPoolClock {
+    fail_next: AtomicBool,
+    failed: AtomicBool,
+}
+
+impl AccountPoolClock for FailingPoolClock {
+    fn now_ms(&self) -> shared_errors::Result<i64> {
+        if self.fail_next.swap(false, Ordering::AcqRel) {
+            self.failed.store(true, Ordering::Release);
+            return Err(Error::AgentRun { reason: AgentRunError::Persistence });
+        }
+        agents::SystemAccountPoolClock.now_ms()
+    }
+}
+const INBOX_TEST_BODY: &str = "untrusted guest inbox body";
+const INBOX_TEST_THREAD: &str = "run-doorbell-thread";
+const INBOX_TEST_SENDER: &str = "run-doorbell-human";
+const INBOX_TEST_KEY: &str = "run-doorbell-send";
+const INBOX_TEST_PAGE_LIMIT: u32 = 1;
+const INBOX_TEST_EXPECTED_ROWS: usize = 1;
+const INBOX_TEST_SIGNAL_CAPACITY: usize = 4;
+const INBOX_TEST_CREATED_AT_MS: i64 = 1;
+
+fn model_account_pool() -> Arc<AccountPool> {
+    model_account_pool_for(&[MODEL_ACCOUNT_ID])
+}
+
+fn model_account_pool_for(ids: &[&str]) -> Arc<AccountPool> {
+    model_account_pool_for_clock(ids, Arc::new(agents::SystemAccountPoolClock))
+}
+
+fn model_account_pool_for_clock(
+    ids: &[&str],
+    clock: Arc<dyn AccountPoolClock>,
+) -> Arc<AccountPool> {
+    assert!(!ids.is_empty());
+    let accounts = ids
+        .iter()
+        .map(|id| AccountId::try_from((*id).to_owned()).expect("account ID"))
+        .collect::<Vec<_>>();
+    let registry = AccountRegistry::new(
+        accounts
+            .iter()
+            .map(|id| AccountProfile {
+                id: id.clone(),
+                tool: AccountToolKind::Codex,
+                label: MODEL_FAMILY.to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+                updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            })
+            .collect(),
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("registry");
+    Arc::new(
+        AccountPool::new(
+            &registry,
+            accounts
+                .into_iter()
+                .map(|id| ModelAccount {
+                    id: id.clone(),
+                    credential_id: id,
+                    tool: AccountToolKind::Codex,
+                    enabled: true,
+                    concurrency_cap: MODEL_ACCOUNT_CAP,
+                    model_families: vec![MODEL_FAMILY.to_owned()],
+                })
+                .collect(),
+            clock,
+        )
+        .expect("pool"),
+    )
+}
+
+fn pool_package(run_id: AgentRunId) -> PoolPackage {
+    PoolPackage::new(run_id, MODEL_FAMILY.to_owned(), None, true).expect("package")
+}
+
+fn assert_account_available(pool: &AccountPool) {
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admission = pool.acquire(&pool_package(run_id)).expect("available account");
+    let PoolAdmission::Leased(lease) = admission else {
+        panic!("account remained occupied");
+    };
+    pool.release(&lease).expect("release probe");
+}
+
+async fn wait_for_account_available(pool: &AccountPool) {
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let run_id = AgentRunId::generate().expect("probe ID");
+            match pool.acquire(&pool_package(run_id)).expect("probe account") {
+                PoolAdmission::Leased(lease) => {
+                    pool.release(&lease).expect("release probe");
+                    break;
+                }
+                PoolAdmission::Queued => tokio::time::sleep(QUEUED_RETRY_WAIT).await,
+            }
+        }
+    })
+    .await
+    .expect("account release deadline");
+}
 
 struct ProvenDeadRunner {
     direct: DirectProcessRunner,
     run_id: AgentRunId,
     attempt: shared_types::agent_runtime::RunAttempt,
+}
+
+struct DoorbellGuest {
+    run_id: AgentRunId,
+    fence: RepositoryLeaseFence,
+    status: watch::Sender<RunnerLiveness>,
+    events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
+    _event_sender: mpsc::Sender<SessionEvent>,
+    revisions: mpsc::Sender<u64>,
+    first_send_failure: Option<Arc<AtomicUsize>>,
+}
+
+impl MicroVmBackendHandle for DoorbellGuest {
+    fn session_id(&self) -> MicroVmSessionId {
+        MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session id")
+    }
+
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.status.subscribe()
+    }
+
+    fn take_events(&self) -> shared_errors::Result<mpsc::Receiver<SessionEvent>> {
+        self.events
+            .lock()
+            .expect("guest events")
+            .take()
+            .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    }
+
+    fn cancel(&self) {}
+
+    fn stop(&self) -> AgentRunFuture<TeardownReport> {
+        let session_id = self.session_id();
+        Box::pin(async move {
+            Ok(TeardownReport {
+                session_id,
+                guest_stopped: true,
+                sidecars_reaped: true,
+                mounts_released: true,
+                overlay_removed: true,
+                residue: Vec::new(),
+            })
+        })
+    }
+
+    fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        let accepted = run_id == self.run_id && fence == self.fence;
+        let revisions = self.revisions.clone();
+        let fail_first = self
+            .first_send_failure
+            .as_ref()
+            .is_some_and(|attempts| attempts.fetch_add(1, Ordering::AcqRel) == 0);
+        Box::pin(async move {
+            if !accepted {
+                return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
+            }
+            if fail_first {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ProtocolRejected,
+                });
+            }
+            revisions.send(revision).await.map_err(|_| Error::AgentTooling {
+                reason: AgentToolingRejection::ProtocolRejected,
+            })
+        })
+    }
+}
+
+struct DoorbellRunner {
+    revisions: mpsc::Sender<u64>,
+    first_send_failure: Option<Arc<AtomicUsize>>,
+}
+
+impl AgentRunner for DoorbellRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let revisions = self.revisions.clone();
+        let first_send_failure = self.first_send_failure.clone();
+        Box::pin(async move {
+            assert!(context.guest_mcp.is_some());
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (event_sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let guest = DoorbellGuest {
+                run_id: context.run_id,
+                fence: context.lease_fence,
+                status,
+                events: Mutex::new(Some(events)),
+                _event_sender: event_sender,
+                revisions,
+                first_send_failure,
+            };
+            RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
+struct AdmissionProbeRunner {
+    isolation: IsolationClass,
+    expected_tools: Vec<GitVaneTool>,
+}
+
+struct RecordingLaneRunner {
+    dispatches: Arc<Mutex<Vec<bool>>>,
+}
+
+#[derive(Default)]
+struct RecordingMcpHost(Mutex<Vec<(RunToolGrant, AgentRole, String)>>);
+
+impl RunMcpHost for RecordingMcpHost {
+    fn register<'a>(
+        &'a self,
+        grant: RunToolGrant,
+        role: AgentRole,
+        repository_identity: String,
+        _effective: shared_types::repository_configuration::EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.0.lock().expect("MCP registrations").push((grant, role, repository_identity));
+            Ok(())
+        })
+    }
+
+    fn serve<'a>(
+        &'a self,
+        _channel: McpHostChannel,
+        _grant: RunToolGrant,
+        _effective: shared_types::repository_configuration::EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async {
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
+        })
+    }
+}
+
+impl AgentRunner for AdmissionProbeRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.isolation
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let expected_tools = self.expected_tools.clone();
+        Box::pin(async move {
+            let admission = context.guest_mcp.expect("activated guest server admitted");
+            assert_eq!(admission.activations.len(), EXPECTED_ADMITTED_SERVERS);
+            assert_eq!(admission.activations[0].server_id(), ACTIVATED_SERVER_ID);
+            assert_eq!(admission.grant.approved_tools(), expected_tools.as_slice());
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
+        })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async {
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
+        })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async {
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
+        })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
+impl AgentRunner for RecordingLaneRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let dispatches = Arc::clone(&self.dispatches);
+        Box::pin(async move {
+            let is_api_lane = matches!(context.lane_launch, Some(LaneLaunch::ApiKey { .. }));
+            dispatches
+                .lock()
+                .map_err(|_| Error::AgentTooling {
+                    reason: AgentToolingRejection::ProtocolRejected,
+                })?
+                .push(is_api_lane);
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+        })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Ok(RunnerLiveness::Unknown) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
 }
 
 impl AgentRunner for ProvenDeadRunner {
@@ -166,7 +586,6 @@ async fn fixture_with_launch(launch: RunLaunchConfig) -> Fixture {
         scheduler.clone(),
         leases,
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         launch,
     )
     .expect("run services");
@@ -191,6 +610,15 @@ fn add_repository(fixture: &Fixture, name: &str) -> PathBuf {
         )
         .expect("repository grant");
     path
+}
+
+fn agent_root(repository_path: &std::path::Path) -> PathBuf {
+    git2::Repository::open(repository_path)
+        .expect("repository")
+        .commondir()
+        .canonicalize()
+        .expect("common directory")
+        .join(AGENT_WORKTREE_DIRECTORY)
 }
 
 async fn wait_for_state(
@@ -235,6 +663,8 @@ fn request(path: &std::path::Path) -> AgentRunRequest {
         RunKind::LocalTask,
         TASK_REF.to_owned(),
         IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).expect("instructions"), vec![])
+            .expect("run input"),
     )
     .expect("valid run request")
 }
@@ -272,7 +702,7 @@ fn restart_with_proof(
     let Fixture { _scratch: scratch, path, scope, services, scheduler, store } = fixture;
     drop(services);
     drop(store);
-    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let leases = Arc::new(
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("restart lease service"),
@@ -288,12 +718,1226 @@ fn restart_with_proof(
         scheduler,
         leases,
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services")
     .with_runner_for_test(runner);
     (scratch, path, restarted, reopened)
+}
+
+#[tokio::test]
+async fn activated_server_without_resolvable_configuration_refuses_run_start() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let activation: McpServerActivation = serde_json::from_value(serde_json::json!({
+        "repositoryIdentity": identity.as_str(),
+        "serverId": ACTIVATED_SERVER_ID,
+        "definitionDigest": ACTIVATION_DIGEST,
+        "active": true,
+        "updatedAtMs": ACTIVATION_TIMESTAMP_MS,
+    }))
+    .expect("activation");
+    store::set_server_activation(fixture.store.as_ref(), &activation)
+        .await
+        .expect("store activation");
+    let services = fixture.services.with_runner_for_test(Arc::new(AdmissionProbeRunner {
+        isolation: IsolationClass::MicroVm,
+        expected_tools: Vec::new(),
+    }));
+    let mut reviewer_request = request(&fixture.path);
+    reviewer_request.kind = RunKind::Reviewer;
+    reviewer_request.required_isolation = IsolationClass::MicroVm;
+    let result = services.submit(reviewer_request).await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
+}
+
+#[test]
+fn launch_rejects_definition_from_another_worktree_or_changed_executable() {
+    let scratch = tempfile::tempdir().expect("temporary directory");
+    let caller = scratch.path().join(DEFINITION_CALLER);
+    let run = scratch.path().join(DEFINITION_RUN);
+    std::fs::create_dir(&caller).expect("caller directory");
+    std::fs::create_dir(&run).expect("run directory");
+    for (path, bytes) in [(&caller, DEFINITION_ORIGINAL_BYTES), (&run, DEFINITION_CHANGED_BYTES)] {
+        let executable = path.join(DEFINITION_FILE);
+        std::fs::write(&executable, bytes).expect("executable bytes");
+        std::fs::set_permissions(
+            &executable,
+            std::fs::Permissions::from_mode(DEFINITION_EXECUTABLE_MODE),
+        )
+        .expect("executable permissions");
+    }
+    let definition = McpServerDefinition {
+        id: ACTIVATED_SERVER_ID.to_owned(),
+        transport: McpServerTransport::GuestStdio,
+        executable: DEFINITION_EXECUTABLE.to_owned(),
+        args: Vec::new(),
+        env_refs: Vec::new(),
+        workdir: None,
+    };
+    let configuration = RepositoryConfiguration::new_with_servers(
+        ConfigurationScope::Repository,
+        Vec::new(),
+        Vec::new(),
+        McpPolicy::default(),
+        vec![definition.clone()],
+    )
+    .expect("repository configuration");
+    let effective = resolve_configuration(&[configuration], &ResolutionContext::default())
+        .expect("effective configuration");
+    let activation = McpServerActivation::new(
+        DEFINITION_REPOSITORY_IDENTITY.to_owned(),
+        ACTIVATED_SERVER_ID.to_owned(),
+        definition.definition_digest(&caller).expect("caller definition digest"),
+        true,
+        ACTIVATION_TIMESTAMP_MS,
+    )
+    .expect("activation");
+    assert!(
+        validate_active_server_definitions(&effective, std::slice::from_ref(&activation), &caller)
+            .is_ok()
+    );
+    assert!(matches!(
+        validate_active_server_definitions(&effective, std::slice::from_ref(&activation), &run),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
+    std::fs::write(caller.join(DEFINITION_FILE), DEFINITION_CHANGED_BYTES)
+        .expect("changed executable");
+    assert!(matches!(
+        validate_active_server_definitions(&effective, &[activation], &caller),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
+}
+
+async fn store_guest_mcp_configuration(
+    fixture: &Fixture,
+    policy: McpPolicy,
+    approved_tools: &[GitVaneTool],
+) -> String {
+    let definition = McpServerDefinition {
+        id: ACTIVATED_SERVER_ID.to_owned(),
+        transport: McpServerTransport::GuestStdio,
+        executable: ACTIVATED_SERVER_EXECUTABLE.to_owned(),
+        args: Vec::new(),
+        env_refs: Vec::new(),
+        workdir: None,
+    };
+    store_guest_mcp_configuration_with_definition(fixture, policy, approved_tools, definition).await
+}
+
+async fn store_guest_mcp_configuration_with_definition(
+    fixture: &Fixture,
+    policy: McpPolicy,
+    approved_tools: &[GitVaneTool],
+    definition: McpServerDefinition,
+) -> String {
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let repository_identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let configuration = RepositoryConfiguration::new_with_servers(
+        ConfigurationScope::Repository,
+        Vec::new(),
+        Vec::new(),
+        policy,
+        vec![definition.clone()],
+    )
+    .expect("repository configuration");
+    let mut payload = vec![CONFIGURATION_ENCODING_VERSION];
+    payload.extend(serde_json::to_vec(&configuration).expect("configuration payload"));
+    let key = repository_configuration_key(repository_identity.as_str());
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query(INSERT_CONFIGURATION)
+        .bind::<Text, _>(key)
+        .bind::<Binary, _>(payload)
+        .execute(&mut connection)
+        .expect("stored configuration");
+    drop(connection);
+    let definition_digest = definition.definition_digest(&fixture.path).expect("definition digest");
+    let activation: McpServerActivation = serde_json::from_value(serde_json::json!({
+        "repositoryIdentity": repository_identity.as_str(),
+        "serverId": ACTIVATED_SERVER_ID,
+        "definitionDigest": definition_digest,
+        "active": true,
+        "updatedAtMs": ACTIVATION_TIMESTAMP_MS,
+    }))
+    .expect("activation");
+    store::set_server_activation(fixture.store.as_ref(), &activation)
+        .await
+        .expect("stored activation");
+    let effective = resolve_configuration(&[configuration], &ResolutionContext::default())
+        .expect("effective configuration");
+    let configuration_digest =
+        effective_configuration_digest(&effective).expect("configuration digest");
+    store::set_tool_approval_policy_digest(
+        fixture.store.as_ref(),
+        repository_identity.as_str(),
+        &configuration_digest,
+    )
+    .await
+    .expect("policy digest");
+    assert!(!approved_tools.is_empty());
+    for tool in approved_tools {
+        let approval = ToolApproval::new(
+            ToolApprovalScope::Global,
+            None,
+            None,
+            configuration_digest.clone(),
+            *tool,
+        )
+        .expect("approval");
+        store::put_tool_approval(fixture.store.as_ref(), repository_identity.as_str(), &approval)
+            .await
+            .expect("stored approval");
+    }
+    configuration_digest
+}
+
+fn repository_configuration_key(repository_identity: &str) -> String {
+    format!(
+        "{repository_identity}{SCOPE_KEY_SEPARATOR}{}",
+        ConfigurationScope::Repository.scope_key()
+    )
+}
+
+#[tokio::test]
+async fn launch_uses_created_worktree_bytes_after_source_executable_changes() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let source_executable = fixture.path.join(DEFINITION_FILE);
+    std::fs::write(&source_executable, DEFINITION_ORIGINAL_BYTES).expect("source executable");
+    std::fs::set_permissions(
+        &source_executable,
+        std::fs::Permissions::from_mode(DEFINITION_EXECUTABLE_MODE),
+    )
+    .expect("source permissions");
+    let run_path = fixture._scratch.path().join(DEFINITION_RUN);
+    std::fs::create_dir(&run_path).expect("run directory");
+    let run_executable = run_path.join(DEFINITION_FILE);
+    std::fs::copy(&source_executable, &run_executable).expect("run executable");
+    std::fs::set_permissions(
+        &run_executable,
+        std::fs::Permissions::from_mode(DEFINITION_EXECUTABLE_MODE),
+    )
+    .expect("run permissions");
+    let definition = McpServerDefinition {
+        id: ACTIVATED_SERVER_ID.to_owned(),
+        transport: McpServerTransport::GuestStdio,
+        executable: DEFINITION_EXECUTABLE.to_owned(),
+        args: Vec::new(),
+        env_refs: Vec::new(),
+        workdir: None,
+    };
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![McpPolicyEntry {
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: REPOSITORY_STATUS_TOOL.to_owned(),
+            decision: McpDecision::Allow,
+        }],
+    };
+    store_guest_mcp_configuration_with_definition(
+        &fixture,
+        policy,
+        &[GitVaneTool::RepositoryStatus],
+        definition,
+    )
+    .await;
+    std::fs::write(&source_executable, DEFINITION_CHANGED_BYTES).expect("source changed");
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let source_path = fixture.path.to_str().expect("source path");
+    let admission = fixture
+        .services
+        .guest_mcp_admission_for_test(
+            AgentRunId::generate().expect("run ID"),
+            RunKind::Reviewer,
+            identity.as_str(),
+            source_path,
+            &run_path,
+            FIRST_FENCE,
+            LIVE_STATE_DEADLINE,
+        )
+        .await
+        .expect("admission");
+    assert!(admission.is_some());
+}
+
+#[tokio::test]
+async fn inbox_only_launch_registers_a_host_grant_without_optional_servers() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let source_path = fixture.path.to_str().expect("source path");
+    let host = Arc::new(RecordingMcpHost::default());
+    let host_service: Arc<dyn RunMcpHost> = host.clone();
+    let services = fixture.services.with_mcp_host(host_service);
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admitted = services
+        .guest_mcp_admission_for_test(
+            run_id,
+            RunKind::Reviewer,
+            identity.as_str(),
+            source_path,
+            &fixture.path,
+            FIRST_FENCE,
+            LIVE_STATE_DEADLINE,
+        )
+        .await
+        .expect("admission")
+        .expect("inbox host");
+    assert!(admitted.activations.is_empty());
+    assert!(admitted.grant.approved_tools().is_empty());
+    let registrations = host.0.lock().expect("MCP registrations");
+    assert_eq!(registrations.len(), EXPECTED_ADMITTED_SERVERS);
+    assert_eq!(registrations[0].0.run_id(), run_id);
+    assert_eq!(registrations[0].1, AgentRole::Reviewer);
+}
+
+#[tokio::test]
+async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure: None }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let stored = fixture.store.get_agent_run(running.run_id).await.expect("stored run");
+    let fence = stored.lease_fence.expect("run fence");
+    let binding = bus.bind_run(running.run_id, fence).await.expect("run principal");
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query(
+        "INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', ?)",
+    )
+    .bind::<Text, _>(INBOX_TEST_SENDER)
+    .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+    .execute(&mut connection)
+    .expect("human principal");
+    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
+        .bind::<Text, _>(INBOX_TEST_THREAD)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("inbox thread");
+    let recipient = BusPrincipalId(running.run_id.to_hex());
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        while !bus.has_subscriber_for_test(&recipient).expect("subscriber state") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("subscription readiness");
+    bus.set_mailbox_mode_by_human(
+        BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+        recipient.clone(),
+        shared_types::agent_bus::MailboxMode::Accept,
+    )
+    .await
+    .expect("accept inbox");
+    let mode_revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("mailbox mode deadline")
+        .expect("mailbox mode doorbell");
+    assert!(mode_revision > 0);
+    let outbound = SendBusMessageRequest {
+        thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+        recipients: vec![recipient.clone()],
+        kind: BusMessageKind::Note,
+        body: INBOX_TEST_BODY.to_owned(),
+        idempotency_key: INBOX_TEST_KEY.to_owned(),
+        parent_message_id: None,
+    };
+    bus.send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
+        .await
+        .expect("send inbox message");
+    let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("delivery deadline")
+        .expect("delivery doorbell");
+    assert!(revision > mode_revision);
+    let page = bus
+        .page(
+            recipient.clone(),
+            BusPageRequest { recipient, after_seq: 0, limit: INBOX_TEST_PAGE_LIMIT },
+        )
+        .await
+        .expect("durable inbox page");
+    assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
+    assert!(!serde_json::to_string(&page).expect("page JSON").contains(INBOX_TEST_BODY));
+    let fetched = bus
+        .claim(
+            BusPrincipalId(running.run_id.to_hex()),
+            binding.owner_instance,
+            fence,
+            Some(page.rows[0].id.clone()),
+        )
+        .await
+        .expect("inbox read")
+        .expect("delivery body");
+    assert_eq!(fetched.body, INBOX_TEST_BODY);
+    assert!(!format!("{revision}").contains(INBOX_TEST_BODY));
+}
+
+#[tokio::test]
+async fn queued_guest_mail_wakes_after_subscription_starts() {
+    queued_guest_mail_reaches_guest(None).await;
+}
+
+#[tokio::test]
+async fn queued_guest_mail_retries_first_doorbell_and_delivers() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(Some(Arc::clone(&attempts))).await;
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+}
+
+async fn queued_guest_mail_reaches_guest(first_send_failure: Option<Arc<AtomicUsize>>) {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let queued = services.admit_queued_for_test(reviewer.clone()).await.expect("queued guest");
+    let recipient = BusPrincipalId(queued.run_id.to_hex());
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, ?), (?, 'human', NULL, ?)")
+        .bind::<Text, _>(&recipient.0)
+        .bind::<Text, _>(&recipient.0)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .bind::<Text, _>(INBOX_TEST_SENDER)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("bus principals");
+    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
+        .bind::<Text, _>(INBOX_TEST_THREAD)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("inbox thread");
+    bus.set_mailbox_mode_by_human(
+        BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+        recipient.clone(),
+        shared_types::agent_bus::MailboxMode::Accept,
+    )
+    .await
+    .expect("accept inbox");
+    let outbound = SendBusMessageRequest {
+        thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+        recipients: vec![recipient.clone()],
+        kind: BusMessageKind::Note,
+        body: INBOX_TEST_BODY.to_owned(),
+        idempotency_key: INBOX_TEST_KEY.to_owned(),
+        parent_message_id: None,
+    };
+    bus.send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
+        .await
+        .expect("queue inbox message");
+    assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("initial delivery deadline")
+        .expect("initial delivery doorbell");
+    assert!(revision > 0);
+    assert!(bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
+    let page = bus
+        .page(
+            recipient.clone(),
+            BusPageRequest { recipient, after_seq: 0, limit: INBOX_TEST_PAGE_LIMIT },
+        )
+        .await
+        .expect("durable inbox page");
+    assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
+}
+
+#[tokio::test]
+async fn activated_launch_registers_its_grant_with_the_host() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![McpPolicyEntry {
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: REPOSITORY_STATUS_TOOL.to_owned(),
+            decision: McpDecision::Allow,
+        }],
+    };
+    let digest =
+        store_guest_mcp_configuration(&fixture, policy, &[GitVaneTool::RepositoryStatus]).await;
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let source_path = fixture.path.to_str().expect("source path");
+    let host = Arc::new(RecordingMcpHost::default());
+    let host_service: Arc<dyn RunMcpHost> = host.clone();
+    let services = fixture.services.with_mcp_host(host_service);
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admission = services
+        .guest_mcp_admission_for_test(
+            run_id,
+            RunKind::Reviewer,
+            identity.as_str(),
+            source_path,
+            &fixture.path,
+            FIRST_FENCE,
+            LIVE_STATE_DEADLINE,
+        )
+        .await
+        .expect("admission")
+        .expect("active server");
+    let registrations = host.0.lock().expect("MCP registrations");
+    assert_eq!(registrations.len(), EXPECTED_ADMITTED_SERVERS);
+    assert_eq!(registrations[0].0, admission.grant);
+    assert_eq!(registrations[0].0.configuration_digest(), digest);
+    assert_eq!(registrations[0].1, AgentRole::Reviewer);
+    assert_eq!(registrations[0].2, identity.as_str());
+}
+
+#[tokio::test]
+async fn tooling_status_reads_effective_digest_activation_and_approval() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![McpPolicyEntry {
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: REPOSITORY_STATUS_TOOL.to_owned(),
+            decision: McpDecision::Allow,
+        }],
+    };
+    store_guest_mcp_configuration(&fixture, policy, &[GitVaneTool::RepositoryStatus]).await;
+    let mut run_request = request(&fixture.path);
+    run_request.kind = RunKind::Reviewer;
+    run_request.required_isolation = IsolationClass::MicroVm;
+    let queued = fixture.services.admit_queued_for_test(run_request).await.expect("queued run");
+    let source = WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        Arc::new(StoreToolConfiguration::new(Arc::clone(&fixture.store))),
+    );
+    let tooling =
+        AgentToolingService::new(Arc::clone(&fixture.scope), Arc::clone(&fixture.store), source);
+    let path = fixture.path.to_str().expect("repository path");
+    let status = tooling
+        .get_tooling_configuration_status(path, Some(queued.run_id))
+        .await
+        .expect("tooling status");
+    assert_eq!(status.servers.len(), EXPECTED_ADMITTED_SERVERS);
+    assert_eq!(status.servers[0].server_id, ACTIVATED_SERVER_ID);
+    let activation = status.servers[0].activation.as_ref().expect("stored activation");
+    assert!(activation.active());
+    assert_eq!(status.servers[0].effective_digest, activation.definition_digest());
+    assert_eq!(status.approval_scope, ToolApprovalScope::Global);
+    assert_eq!(status.approved_tools, Some(vec![GitVaneTool::RepositoryStatus]));
+}
+
+#[tokio::test]
+async fn tooling_status_exposes_only_display_safe_definition_fields() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let definition = McpServerDefinition {
+        id: ACTIVATED_SERVER_ID.to_owned(),
+        transport: McpServerTransport::GuestStdio,
+        executable: ACTIVATED_SERVER_EXECUTABLE.to_owned(),
+        args: vec![PRIVATE_ARGUMENT.to_owned()],
+        env_refs: vec![
+            McpSecretReference::try_from(SECRET_REFERENCE.to_owned()).expect("secret reference"),
+        ],
+        workdir: None,
+    };
+    store_guest_mcp_configuration_with_definition(
+        &fixture,
+        McpPolicy { default_decision: McpDecision::Deny, entries: Vec::new() },
+        &[GitVaneTool::RepositoryStatus],
+        definition,
+    )
+    .await;
+    let source = WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        Arc::new(StoreToolConfiguration::new(Arc::clone(&fixture.store))),
+    );
+    let tooling =
+        AgentToolingService::new(Arc::clone(&fixture.scope), Arc::clone(&fixture.store), source);
+    let path = fixture.path.to_str().expect("repository path");
+    let status = tooling.get_tooling_configuration_status(path, None).await.expect("status");
+    assert_eq!(status.servers.len(), EXPECTED_ADMITTED_SERVERS);
+    let display = status.servers[0].definition.as_ref().expect("display definition");
+    assert_eq!(display.id, ACTIVATED_SERVER_ID);
+    assert_eq!(display.transport, McpServerTransport::GuestStdio);
+    assert_eq!(display.executable, ACTIVATED_SERVER_EXECUTABLE);
+    let serialized = serde_json::to_string(&status).expect("serialized status");
+    assert!(!serialized.contains(PRIVATE_ARGUMENT));
+    assert!(!serialized.contains(SECRET_REFERENCE));
+}
+
+#[tokio::test]
+async fn orphan_activation_remains_listed_and_can_be_deactivated() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    store_guest_mcp_configuration(
+        &fixture,
+        McpPolicy { default_decision: McpDecision::Deny, entries: Vec::new() },
+        &[GitVaneTool::RepositoryStatus],
+    )
+    .await;
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    let removed = diesel::sql_query(DELETE_CONFIGURATION)
+        .bind::<Text, _>(repository_configuration_key(identity.as_str()))
+        .execute(&mut connection)
+        .expect("removed configuration");
+    assert_eq!(removed, EXPECTED_ADMITTED_SERVERS);
+    drop(connection);
+    let source = WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        Arc::new(StoreToolConfiguration::new(Arc::clone(&fixture.store))),
+    );
+    let tooling =
+        AgentToolingService::new(Arc::clone(&fixture.scope), Arc::clone(&fixture.store), source);
+    let path = fixture.path.to_str().expect("repository path");
+    let before = tooling.get_tooling_configuration_status(path, None).await.expect("orphan status");
+    assert_eq!(before.servers.len(), EXPECTED_ADMITTED_SERVERS);
+    let orphan = &before.servers[0];
+    assert_eq!(orphan.server_id, ACTIVATED_SERVER_ID);
+    assert!(orphan.definition.is_none());
+    let prior = orphan.activation.as_ref().expect("stored activation");
+    assert!(prior.active());
+    assert_eq!(orphan.effective_digest, prior.definition_digest());
+    assert!(matches!(
+        tooling
+            .set_mcp_server_activation(
+                path,
+                ACTIVATED_SERVER_ID.to_owned(),
+                ACTIVATION_DIGEST.to_owned(),
+                false
+            )
+            .await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
+    assert!(matches!(
+        tooling
+            .set_mcp_server_activation(
+                path,
+                ACTIVATED_SERVER_ID.to_owned(),
+                orphan.effective_digest.clone(),
+                true
+            )
+            .await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
+    let inactive = tooling
+        .set_mcp_server_activation(
+            path,
+            ACTIVATED_SERVER_ID.to_owned(),
+            orphan.effective_digest.clone(),
+            false,
+        )
+        .await
+        .expect("orphan deactivated");
+    assert!(!inactive.active());
+    let after =
+        tooling.get_tooling_configuration_status(path, None).await.expect("inactive status");
+    assert_eq!(after.servers.len(), EXPECTED_ADMITTED_SERVERS);
+    assert!(!after.servers[0].activation.as_ref().expect("inactive activation").active());
+}
+
+#[tokio::test]
+async fn activated_run_waits_for_queued_approval_then_dispatches() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![McpPolicyEntry {
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: REPOSITORY_STATUS_TOOL.to_owned(),
+            decision: McpDecision::Allow,
+        }],
+    };
+    let configuration_digest =
+        store_guest_mcp_configuration(&fixture, policy, &[GitVaneTool::RepositoryStatus]).await;
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let repository_identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let original = ToolApproval::new(
+        ToolApprovalScope::Global,
+        None,
+        None,
+        configuration_digest,
+        GitVaneTool::RepositoryStatus,
+    )
+    .expect("original approval");
+    store::revoke_tool_approval(fixture.store.as_ref(), repository_identity.as_str(), &original)
+        .await
+        .expect("revoked approval");
+    let services = fixture.services.with_runner_for_test(Arc::new(AdmissionProbeRunner {
+        isolation: IsolationClass::MicroVm,
+        expected_tools: vec![GitVaneTool::RepositoryStatus],
+    }));
+    let mut reviewer_request = request(&fixture.path);
+    reviewer_request.kind = RunKind::Reviewer;
+    reviewer_request.required_isolation = IsolationClass::MicroVm;
+    let queued = services.submit(reviewer_request).await.expect("queued for approval");
+    assert_eq!(queued.state, RunState::Queued);
+    let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&fixture.store)));
+    let source = WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        configuration,
+    );
+    let tooling =
+        AgentToolingService::new(Arc::clone(&fixture.scope), Arc::clone(&fixture.store), source);
+    let path = fixture.path.to_str().expect("repository path");
+    let grant = tooling
+        .approve_run_tool_grant(path, queued.run_id, &[GitVaneTool::RepositoryStatus])
+        .await
+        .expect("queued approval");
+    assert_eq!(grant.approved_tools(), &[GitVaneTool::RepositoryStatus]);
+    let failed = wait_for_state(&services, queued.run_id, RunState::Failed).await;
+    assert!(failed.revision > queued.revision);
+}
+
+#[tokio::test]
+async fn local_task_with_stored_approval_is_denied_guest_mcp_admission() {
+    let fixture = live_fixture().await;
+    store_guest_mcp_configuration(
+        &fixture,
+        McpPolicy::default(),
+        &[GitVaneTool::RepositoryStatus, GitVaneTool::CommitProposal],
+    )
+    .await;
+    let services = fixture.services.with_runner_for_test(Arc::new(AdmissionProbeRunner {
+        isolation: IsolationClass::DirectProcess,
+        expected_tools: vec![GitVaneTool::RepositoryStatus],
+    }));
+    let result = services.submit(request(&fixture.path)).await;
+    assert!(matches!(result, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
+}
+
+#[tokio::test]
+async fn reviewer_run_grant_excludes_stored_author_approval() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![
+            McpPolicyEntry {
+                server: ACTIVATED_SERVER_ID.to_owned(),
+                tool: REPOSITORY_STATUS_TOOL.to_owned(),
+                decision: McpDecision::Allow,
+            },
+            McpPolicyEntry {
+                server: ACTIVATED_SERVER_ID.to_owned(),
+                tool: COMMIT_PROPOSAL_TOOL.to_owned(),
+                decision: McpDecision::Allow,
+            },
+        ],
+    };
+    assert!(policy.permits(ACTIVATED_SERVER_ID, REPOSITORY_STATUS_TOOL));
+    assert!(policy.permits(ACTIVATED_SERVER_ID, COMMIT_PROPOSAL_TOOL));
+    store_guest_mcp_configuration(
+        &fixture,
+        policy,
+        &[GitVaneTool::RepositoryStatus, GitVaneTool::CommitProposal],
+    )
+    .await;
+    let pool = model_account_pool();
+    let services = fixture
+        .services
+        .with_runner_for_test(Arc::new(AdmissionProbeRunner {
+            isolation: IsolationClass::MicroVm,
+            expected_tools: vec![GitVaneTool::RepositoryStatus],
+        }))
+        .with_account_pool(Arc::clone(&pool));
+    let mut reviewer_request = request(&fixture.path);
+    reviewer_request.kind = RunKind::Reviewer;
+    reviewer_request.required_isolation = IsolationClass::MicroVm;
+    let result = services.submit(reviewer_request).await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
+    ));
+    assert_account_available(&pool);
+}
+
+#[tokio::test]
+async fn model_account_lease_releases_on_pause_resume_and_cancel() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut fixture = live_fixture().await;
+        let pool = model_account_pool();
+        fixture.services = fixture.services.with_model_account_policy(
+            Arc::clone(&pool),
+            MODEL_FAMILY.to_owned(),
+            true,
+        );
+        let mut pinned = request(&fixture.path);
+        pinned.input = pinned.input.with_account_pin(
+            AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID"),
+        );
+        let started = fixture.services.submit(pinned).await.expect("start");
+        assert_eq!(started.state, RunState::Running);
+        let stored = fixture.store.get_agent_run(started.run_id).await.expect("stored run");
+        assert_eq!(
+            stored.input.as_ref().and_then(|input| input.account_pin()).map(AccountId::as_str),
+            Some(MODEL_ACCOUNT_ID)
+        );
+        assert_eq!(
+            pool.acquire(&pool_package(AgentRunId::generate().expect("probe ID")))
+                .expect("occupied"),
+            PoolAdmission::Queued
+        );
+        let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+        assert_account_available(&pool);
+        fixture.services.read_validated_output(started.run_id).await.expect("paused output");
+        let resumed =
+            fixture.services.resume(paused.run_id, paused.revision).await.expect("resume");
+        assert_eq!(resumed.state, RunState::Running);
+        assert_eq!(
+            pool.acquire(&pool_package(AgentRunId::generate().expect("probe ID")))
+                .expect("occupied"),
+            PoolAdmission::Queued
+        );
+        let cancelled =
+            fixture.services.cancel(resumed.run_id, resumed.revision).await.expect("cancel");
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        assert_account_available(&pool);
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
+    let mut fixture = live_fixture().await;
+    let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let profile = AccountProfile {
+        id: account_id.clone(),
+        tool: AccountToolKind::Codex,
+        label: MODEL_FAMILY.to_owned(),
+        credential: AccountCredentialReference::ApiKey { handle: API_KEY_HANDLE.to_owned() },
+        enabled: true,
+        concurrency_cap: MODEL_ACCOUNT_CAP,
+        created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+    };
+    let registry = AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("registry");
+    let pool = Arc::new(
+        AccountPool::new(
+            &registry,
+            vec![ModelAccount {
+                id: account_id.clone(),
+                credential_id: account_id,
+                tool: AccountToolKind::Codex,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![MODEL_FAMILY.to_owned()],
+            }],
+            Arc::new(agents::SystemAccountPoolClock),
+        )
+        .expect("account pool"),
+    );
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry,
+            vec![
+                Box::new(SubscriptionLane) as Box<dyn agents::ModelLaneAdapter>,
+                Box::new(ApiKeyLane::for_account_tools().expect("API lane")),
+            ],
+            fixture._scratch.path().to_path_buf(),
+        )
+        .expect("lane dispatcher"),
+    );
+    let dispatches = Arc::new(Mutex::new(Vec::new()));
+    fixture.services = fixture
+        .services
+        .with_runner_for_test(Arc::new(RecordingLaneRunner { dispatches: Arc::clone(&dispatches) }))
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_lane_dispatcher(dispatcher);
+    let mut request = request(&fixture.path);
+    request.required_isolation = IsolationClass::MicroVm;
+    request.input = request
+        .input
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"));
+    let result = fixture.services.submit(request).await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let dispatches = dispatches.lock().expect("recorded lane dispatches");
+    assert!(!dispatches.is_empty());
+    assert_eq!(dispatches.len(), EXPECTED_LANE_DISPATCHES);
+    assert!(dispatches[0]);
+    assert_account_available(&pool);
+}
+
+#[tokio::test]
+async fn model_account_lease_releases_on_completed_and_failed_processes() {
+    let cases = [
+        (SHORT_PROCESS_ARGUMENT, RunState::Completed),
+        (FAILED_PROCESS_ARGUMENT, RunState::Failed),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (argument, expected) in cases {
+        let mut fixture = fixture_with_launch(process_config(argument)).await;
+        let pool = model_account_pool();
+        fixture.services = fixture.services.with_model_account_policy(
+            Arc::clone(&pool),
+            MODEL_FAMILY.to_owned(),
+            true,
+        );
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+        let settled = wait_for_state(&fixture.services, started.run_id, expected).await;
+        assert_eq!(settled.state, expected);
+        wait_for_account_available(&pool).await;
+    }
+}
+
+#[tokio::test]
+async fn rate_limit_immediately_before_exit_cools_the_leased_account() {
+    let argument =
+        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.attempt, started.attempt);
+    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert!(pool.cooling_until(&account).expect("cooling state").is_some());
+}
+
+#[tokio::test]
+async fn successful_exit_after_retry_signal_completes_without_requeue() {
+    let argument =
+        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {SUCCESS_EXIT_CODE}");
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    assert_eq!(completed.attempt, started.attempt);
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert!(pool.cooling_until(&account).expect("cooling state").is_some());
+}
+
+#[tokio::test]
+async fn historical_retry_before_unrelated_failure_does_not_requeue() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{LIMIT_RECORD}' '{UNRELATED_FAILURE_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.attempt, started.attempt);
+    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert!(pool.cooling_until(&account).expect("cooling state").is_some());
+}
+
+#[tokio::test]
+async fn cooling_failure_after_process_exit_settles_and_releases_the_run() {
+    let argument = format!(
+        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; printf '%s\\n' '{LIMIT_RECORD}'; exit {SUCCESS_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let clock = Arc::new(FailingPoolClock {
+        fail_next: AtomicBool::new(false),
+        failed: AtomicBool::new(false),
+    });
+    let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    clock.fail_next.store(true, Ordering::Release);
+    let worktree = started.worktree_path.as_deref().expect("worktree path");
+    std::fs::write(PathBuf::from(worktree).join(LIMIT_MARKER), b"").expect("release process");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert!(clock.failed.load(Ordering::Acquire));
+    assert_eq!(failed.failure, Some(RunFailure::Persistence));
+    assert_eq!(failed.attempt, started.attempt);
+    wait_for_account_available(&pool).await;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            if let Ok(lease) = hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                break lease;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
+}
+
+#[tokio::test]
+async fn repeated_limit_failures_settle_at_attempt_cap() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool =
+        model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID, LAST_FALLBACK_ACCOUNT_ID]);
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.attempt.value(), MAX_LIMIT_ATTEMPTS);
+    assert_eq!(failed.failure, Some(RunFailure::LimitAttemptsExhausted));
+}
+
+#[tokio::test]
+async fn failed_limit_and_retirement_writes_recover_without_losing_the_live_run() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID]);
+    let failures = Arc::new(AtomicUsize::new(FAILED_TERMINAL_TRANSITIONS));
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_terminal_transition_failures_for_test(Arc::clone(&failures));
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::Persistence));
+    assert_eq!(failed.attempt, started.attempt);
+    assert_eq!(failures.load(Ordering::Acquire), 0);
+    wait_for_account_available(&pool).await;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            if let Ok(lease) = hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                break lease;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
+}
+
+#[tokio::test]
+async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
+    let argument = format!(
+        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let clock = Arc::new(FailingPoolClock {
+        fail_next: AtomicBool::new(false),
+        failed: AtomicBool::new(false),
+    });
+    let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    clock.fail_next.store(true, Ordering::Release);
+    let worktree = started.worktree_path.as_deref().expect("worktree path");
+    std::fs::write(PathBuf::from(worktree).join(LIMIT_MARKER), b"").expect("release process");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        while !clock.failed.load(Ordering::Acquire) {
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("pool failure deadline");
+    wait_for_account_available(&pool).await;
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::Admission));
+    assert_eq!(failed.attempt, started.attempt);
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            if let Ok(lease) = hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                break lease;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
+}
+
+#[tokio::test]
+async fn rate_limit_fallback_lease_relaunches_the_same_run() {
+    let argument = format!(
+        "read -r task || :; if test -e {LIMIT_MARKER}; then rm {LIMIT_MARKER}; exit 0; else printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; touch {LIMIT_MARKER}; exit {FAILED_EXIT_CODE}; fi"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID]);
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    assert_eq!(completed.run_id, started.run_id);
+    assert_eq!(completed.attempt.value(), started.attempt.value() + LIMIT_RETRY_ATTEMPTS);
+    let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
+    let second = AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("second account");
+    let first_cooled = pool.cooling_until(&first).expect("first cooling").is_some();
+    let second_cooled = pool.cooling_until(&second).expect("second cooling").is_some();
+    assert_ne!(first_cooled, second_cooled);
+}
+
+#[tokio::test]
+async fn queued_pool_answer_keeps_the_run_queued() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    let queued = wait_for_state(&fixture.services, started.run_id, RunState::Queued).await;
+    assert_eq!(queued.run_id, started.run_id);
+    assert_eq!(queued.attempt.value(), started.attempt.value() + LIMIT_RETRY_ATTEMPTS);
+    assert_eq!(queued.failure, None);
+    let stored = fixture.store.get_agent_run(started.run_id).await.expect("queued record");
+    assert!(stored.owner_instance_id.is_none());
+}
+
+#[tokio::test]
+async fn all_cooling_model_accounts_refuse_dispatch_with_typed_state() {
+    let mut fixture = live_fixture().await;
+    let pool = model_account_pool();
+    let cooling_package = pool_package(AgentRunId::generate().expect("cooling run ID"));
+    let PoolAdmission::Leased(lease) = pool.acquire(&cooling_package).expect("initial lease")
+    else {
+        panic!("initial account unavailable");
+    };
+    let reset = agents::SystemAccountPoolClock.now_ms().expect("clock") + MAX_POOL_BACKOFF_MS;
+    let signal = LimitSignal::new(
+        LimitKind::Rate,
+        ResetTime::Stated { at_ms: PositiveTimestamp::new(reset).expect("reset") },
+        FAKE_VENDOR.to_owned(),
+    )
+    .expect("limit signal");
+    assert_eq!(
+        pool.limited(&lease, &cooling_package, &signal).expect("cooling"),
+        PoolAdmission::Queued
+    );
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        false,
+    );
+    let result = fixture.services.submit(request(&fixture.path)).await;
+    assert!(matches!(result, Err(Error::AgentRun { reason: AgentRunError::PoolCooling })));
 }
 
 #[tokio::test]
@@ -306,6 +1950,7 @@ async fn trusted_profile_dispatches_and_live_handle_pauses_resumes_and_cancels()
     let paused =
         fixture.services.pause(started.run_id, started.revision).await.expect("pause process");
     assert_eq!(paused.state, RunState::Paused);
+    fixture.services.read_validated_output(started.run_id).await.expect("paused output");
     let resumed =
         fixture.services.resume(paused.run_id, paused.revision).await.expect("resume process");
     assert_eq!(resumed.state, RunState::Running);
@@ -353,7 +1998,7 @@ async fn spoofed_local_task_with_third_party_provenance_is_refused_before_persis
         fixture.store.get_agent_run(run_id).await,
         Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
     ));
-    assert!(!fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY).join(run_id.to_hex()).exists());
+    assert!(!agent_root(&fixture.path).join(run_id.to_hex()).exists());
 }
 
 #[tokio::test]
@@ -383,14 +2028,7 @@ async fn pr_review_and_conflict_direct_process_requests_are_refused_before_admis
                 fixture.store.get_agent_run(run_id).await,
                 Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
             ));
-            assert!(
-                !fixture
-                    ._scratch
-                    .path()
-                    .join(RUN_WORKTREE_DIRECTORY)
-                    .join(run_id.to_hex())
-                    .exists()
-            );
+            assert!(!agent_root(&fixture.path).join(run_id.to_hex()).exists());
             refused += 1;
         }
     }
@@ -440,13 +2078,18 @@ async fn dirty_process_exit_retains_worktree_with_typed_disposition() {
 
 #[tokio::test]
 async fn paused_run_cancel_cleans_its_worktree() {
-    let fixture = live_fixture().await;
-    let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
-    let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
-    let cancelled = fixture.services.cancel(paused.run_id, paused.revision).await.expect("cancel");
-    assert_eq!(cancelled.state, RunState::Cancelled);
-    assert_eq!(cancelled.disposition, WorktreeDisposition::Removed);
-    assert!(!PathBuf::from(cancelled.worktree_path.expect("worktree path")).exists());
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
+        let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+        let cancelled =
+            fixture.services.cancel(paused.run_id, paused.revision).await.expect("cancel");
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        assert_eq!(cancelled.disposition, WorktreeDisposition::Removed);
+        assert!(!PathBuf::from(cancelled.worktree_path.expect("worktree path")).exists());
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
@@ -502,7 +2145,7 @@ async fn retry_with_same_admission_id_returns_existing_run() {
         .list(fixture.path.to_str().expect("UTF-8 path").to_owned(), None, PAGE_LIMIT)
         .await
         .expect("runs");
-    assert_eq!(rows.rows.len(), 1);
+    assert_eq!(rows.rows().len(), 1);
     let mut changed = request;
     changed.task_ref = DIFFERENT_TASK_REF.to_owned();
     assert!(matches!(
@@ -695,8 +2338,8 @@ async fn admitted_run_start_get_list_cancel_and_revision_conflict() {
         .list(fixture.path.to_str().expect("UTF-8 path").to_owned(), None, PAGE_LIMIT)
         .await
         .expect("list runs");
-    assert_eq!(page.rows.len(), 1);
-    assert_eq!(page.rows[0].run_id, run.run_id);
+    assert_eq!(page.rows().len(), 1);
+    assert_eq!(page.rows()[0].run_id, run.run_id);
     assert!(matches!(
         fixture.services.cancel(run.run_id, run.revision + 1).await,
         Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
@@ -748,7 +2391,12 @@ async fn replay_pages_events_beyond_the_capacity() {
     let fixture = fixture().await;
     let path = fixture.path.to_str().expect("UTF-8 path").to_owned();
     for _ in 0..=AGENT_RUN_REPLAY_CAPACITY {
-        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+        let queued = fixture
+            .services
+            .admit_queued_for_test(request(&fixture.path))
+            .await
+            .expect("queued run");
+        fixture.services.cancel(queued.run_id, queued.revision).await.expect("cancel queued run");
     }
     let first = fixture
         .services
@@ -820,15 +2468,19 @@ async fn invalid_ids_paths_and_pause_refuse() {
 
 #[tokio::test]
 async fn occupied_repository_lease_queues_until_release() {
-    let fixture = live_fixture().await;
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
-    let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
-        .expect("incumbent lease");
-    let queued = fixture.services.submit(request(&fixture.path)).await.expect("queue run");
-    assert_eq!(queued.state, RunState::Queued);
-    hold.release().expect("release lease");
-    let running = wait_for_state(&fixture.services, queued.run_id, RunState::Running).await;
-    fixture.services.cancel(running.run_id, running.revision).await.expect("cancel run");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+        let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+            .expect("incumbent lease");
+        let queued = fixture.services.submit(request(&fixture.path)).await.expect("queue run");
+        assert_eq!(queued.state, RunState::Queued);
+        hold.release().expect("release lease");
+        let running = wait_for_state(&fixture.services, queued.run_id, RunState::Running).await;
+        fixture.services.cancel(running.run_id, running.revision).await.expect("cancel run");
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
@@ -849,49 +2501,56 @@ async fn independent_repositories_reach_terminal_states() {
 
 #[tokio::test]
 async fn same_repository_runs_serially() {
-    let fixture = live_fixture().await;
-    let first = fixture.services.submit(request(&fixture.path)).await.expect("first run");
-    assert_eq!(first.state, RunState::Running);
-    let second = fixture.services.submit(request(&fixture.path)).await.expect("second run");
-    assert_eq!(second.state, RunState::Queued);
-    assert_eq!(
-        fixture.services.get(second.run_id).await.expect("queued row").state,
-        RunState::Queued
-    );
-    fixture.services.cancel(first.run_id, first.revision).await.expect("release first run");
-    let running = wait_for_state(&fixture.services, second.run_id, RunState::Running).await;
-    fixture.services.cancel(running.run_id, running.revision).await.expect("cancel second run");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let first = fixture.services.submit(request(&fixture.path)).await.expect("first run");
+        assert_eq!(first.state, RunState::Running);
+        let second = fixture.services.submit(request(&fixture.path)).await.expect("second run");
+        assert_eq!(second.state, RunState::Queued);
+        assert_eq!(
+            fixture.services.get(second.run_id).await.expect("queued row").state,
+            RunState::Queued
+        );
+        fixture.services.cancel(first.run_id, first.revision).await.expect("release first run");
+        let running = wait_for_state(&fixture.services, second.run_id, RunState::Running).await;
+        fixture.services.cancel(running.run_id, running.revision).await.expect("cancel second run");
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
 async fn concurrency_cap_queues_the_next_repository() {
-    let fixture = live_fixture().await;
-    let second_path = add_repository(&fixture, "second-repository");
-    let third_path = add_repository(&fixture, "third-repository");
-    let services = RunServices::new(
-        Arc::clone(&fixture.scope),
-        Arc::clone(&fixture.store),
-        fixture.scheduler.clone(),
-        Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
-        ),
-        TEST_RUN_CAPACITY,
-        fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY),
-        process_config(PROCESS_ARGUMENT),
-    )
-    .expect("bounded services");
-    services.reconcile().await.expect("bounded startup");
-    let first = services.submit(request(&fixture.path)).await.expect("first run");
-    let second = services.submit(request(&second_path)).await.expect("second run");
-    let third = services.submit(request(&third_path)).await.expect("third run");
-    assert_eq!(first.state, RunState::Running);
-    assert_eq!(second.state, RunState::Running);
-    assert_eq!(third.state, RunState::Queued);
-    services.cancel(first.run_id, first.revision).await.expect("release capacity");
-    let running = wait_for_state(&services, third.run_id, RunState::Running).await;
-    services.cancel(second.run_id, second.revision).await.expect("cancel second run");
-    services.cancel(running.run_id, running.revision).await.expect("cancel third run");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let second_path = add_repository(&fixture, "second-repository");
+        let third_path = add_repository(&fixture, "third-repository");
+        let services = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("lease service"),
+            ),
+            TEST_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("bounded services");
+        services.reconcile().await.expect("bounded startup");
+        let first = services.submit(request(&fixture.path)).await.expect("first run");
+        let second = services.submit(request(&second_path)).await.expect("second run");
+        let third = services.submit(request(&third_path)).await.expect("third run");
+        assert_eq!(first.state, RunState::Running);
+        assert_eq!(second.state, RunState::Running);
+        assert_eq!(third.state, RunState::Queued);
+        services.cancel(first.run_id, first.revision).await.expect("release capacity");
+        let running = wait_for_state(&services, third.run_id, RunState::Running).await;
+        services.cancel(second.run_id, second.revision).await.expect("cancel second run");
+        services.cancel(running.run_id, running.revision).await.expect("cancel third run");
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
@@ -908,7 +2567,7 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
     } = fixture;
     drop(original);
     drop(previous);
-    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let restarted = RunServices::new(
         scope,
         reopened,
@@ -918,7 +2577,6 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
                 .expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services");
@@ -926,6 +2584,35 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
     assert_eq!(report.examined, 1);
     let completed = wait_for_removed_completion(&restarted, queued.run_id).await;
     assert_eq!(completed.disposition, WorktreeDisposition::Removed);
+}
+
+#[tokio::test]
+async fn cancelled_submit_after_insert_keeps_queue_worker_alive() {
+    let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let run = request(&fixture.path);
+    let run_id = run.run_id;
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture.services.clone().with_submit_gate_for_test(Arc::clone(&gate));
+    let submit = tokio::spawn(async move { services.submit(run).await });
+    gate.reached.notified().await;
+    assert_eq!(
+        fixture.store.get_agent_run(run_id).await.expect("queued row").run.state,
+        RunState::Queued
+    );
+    submit.abort();
+    assert!(submit.await.expect_err("cancelled submit").is_cancelled());
+    let completed = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let current = fixture.services.get(run_id).await.expect("run state");
+            if current.state == RunState::Completed {
+                break current;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("queue dispatch deadline");
+    assert_eq!(completed.state, RunState::Completed);
 }
 
 #[tokio::test]
@@ -945,7 +2632,7 @@ async fn unavailable_queued_task_does_not_block_later_run() {
     } = fixture;
     drop(original);
     drop(previous);
-    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let restarted = RunServices::new(
         scope,
         reopened,
@@ -955,7 +2642,6 @@ async fn unavailable_queued_task_does_not_block_later_run() {
                 .expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services");
@@ -980,7 +2666,7 @@ async fn missing_launch_profile_fails_persisted_queue() {
     } = fixture;
     drop(original);
     drop(previous);
-    let reopened = Arc::new(open_app_sql_store(scratch.path()).expect("reopened store"));
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let mut launch = RunLaunchConfig::default();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
     let restarted = RunServices::new(
@@ -992,7 +2678,6 @@ async fn missing_launch_profile_fails_persisted_queue() {
                 .expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
-        scratch.path().join(RUN_WORKTREE_DIRECTORY),
         launch,
     )
     .expect("restarted services");
@@ -1045,7 +2730,7 @@ async fn startup_reconciliation_retains_vanished_worktree_as_typed_unavailable()
         .expect("persist prepare");
     let worktree_id = WorktreeId::generate().expect("worktree ID");
     let vanished =
-        fixture.path.parent().expect("repository parent").join("runs").join(run.run_id.to_hex());
+        agent_root(&fixture.path).join(run.run_id.to_hex()).join(AGENT_CHECKOUT_DIRECTORY);
     let (created, step) = apply_run_transition(
         &prepared,
         &RunTransition::WorktreeCreated(AgentWorktreeIdentity {
@@ -1085,7 +2770,7 @@ async fn killed_runner_host_settles_after_restart() {
                 GrantSource::UserDialog,
             )
             .expect("repository grant");
-        let store = Arc::new(open_app_sql_store(scratch).expect("child SQL store"));
+        let store = Arc::new(store::open_peer_sql_store(scratch).expect("child SQL store"));
         let leases = Arc::new(
             LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
                 .expect("child lease service"),
@@ -1096,7 +2781,6 @@ async fn killed_runner_host_settles_after_restart() {
             GitScheduler::default(),
             leases,
             DEFAULT_RUN_CAPACITY,
-            scratch.join(RUN_WORKTREE_DIRECTORY),
             process_config(CRASH_PROCESS_ARGUMENT),
         )
         .expect("child services");
@@ -1178,11 +2862,8 @@ async fn missing_repository_blocks_recovery_with_typed_unavailable_state() {
 async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let identity = create_agent_worktree(
         fixture.path.to_str().expect("repository path"),
-        &root,
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1203,48 +2884,12 @@ async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
 }
 
 #[tokio::test]
-async fn ambiguous_orphan_administrative_identity_is_refused() {
-    let fixture = fixture().await;
-    let prepared = prepare_for_restart(&fixture).await;
-    let first_root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    let second_root = fixture._scratch.path().join("other-agent-runs");
-    std::fs::create_dir_all(&first_root).expect("first root");
-    std::fs::create_dir_all(&second_root).expect("second root");
-    let repository_path = fixture.path.to_str().expect("repository path");
-    create_agent_worktree(
-        repository_path,
-        &first_root,
-        prepared.run.run_id,
-        WorktreeId::generate().expect("first worktree ID"),
-    )
-    .expect("first orphan");
-    create_agent_worktree(
-        repository_path,
-        &second_root,
-        prepared.run.run_id,
-        WorktreeId::generate().expect("second worktree ID"),
-    )
-    .expect("second orphan");
-    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &prepared);
-    let report = restarted.reconcile().await.expect("refuse ambiguous orphan");
-    assert_eq!(report.examined, 1);
-    assert_eq!(report.blocked, 1);
-    let blocked = store.get_agent_run(prepared.run.run_id).await.expect("blocked row");
-    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
-    assert_eq!(blocked.run.failure, Some(RunFailure::WorktreeChanged));
-    assert!(blocked.run.worktree_id.is_none());
-}
-
-#[tokio::test]
 async fn reused_worktree_path_never_reattaches_old_run() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path");
     let old = create_agent_worktree(
         repository_path,
-        &root,
         prepared.run.run_id,
         WorktreeId::generate().expect("old worktree ID"),
     )
@@ -1260,10 +2905,9 @@ async fn reused_worktree_path_never_reattaches_old_run() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded.clone(), step)
         .await
         .expect("persist old identity");
-    remove_clean_agent_worktree(repository_path, &root, &old).expect("remove old worktree");
+    remove_clean_agent_worktree(repository_path, &old).expect("remove old worktree");
     let replacement = create_agent_worktree(
         repository_path,
-        &root,
         prepared.run.run_id,
         WorktreeId::generate().expect("replacement worktree ID"),
     )
@@ -1285,12 +2929,9 @@ async fn reused_worktree_path_never_reattaches_old_run() {
 async fn restored_exact_worktree_settles_previously_blocked_attempt() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path");
     let identity = create_agent_worktree(
         repository_path,
-        &root,
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1306,7 +2947,7 @@ async fn restored_exact_worktree_settles_previously_blocked_attempt() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded.clone(), step)
         .await
         .expect("persist identity");
-    let displaced = root.join("temporarily-displaced");
+    let displaced = agent_root(&fixture.path).join("temporarily-displaced");
     std::fs::rename(&identity.canonical_path, &displaced).expect("displace worktree");
     let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &recorded);
     let first = restarted.reconcile().await.expect("blocked reconciliation");
@@ -1330,7 +2971,7 @@ async fn restored_exact_worktree_settles_previously_blocked_attempt() {
 async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
+    let root = agent_root(&fixture.path);
     let orphan_path = root.join(prepared.run.run_id.to_hex());
     std::fs::create_dir_all(&orphan_path).expect("unmatched orphan directory");
     let (_scratch, path, restarted, store) = restart_with_proof(fixture, &prepared);
@@ -1344,7 +2985,6 @@ async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
     std::fs::remove_dir(&orphan_path).expect("remove unmatched directory");
     let identity = create_agent_worktree(
         path.to_str().expect("repository path"),
-        &root,
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1367,12 +3007,9 @@ async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
 async fn ownership_lists_verified_run_and_unowned_repository_worktree() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path");
     let identity = create_agent_worktree(
         repository_path,
-        &root,
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1415,12 +3052,9 @@ async fn ownership_lists_verified_run_and_unowned_repository_worktree() {
 async fn ownership_rejects_reused_path_with_old_run_record() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path");
     let old = create_agent_worktree(
         repository_path,
-        &root,
         prepared.run.run_id,
         WorktreeId::generate().expect("old worktree ID"),
     )
@@ -1436,10 +3070,9 @@ async fn ownership_rejects_reused_path_with_old_run_record() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded, step)
         .await
         .expect("persist old identity");
-    remove_clean_agent_worktree(repository_path, &root, &old).expect("remove old worktree");
+    remove_clean_agent_worktree(repository_path, &old).expect("remove old worktree");
     let replacement = create_agent_worktree(
         repository_path,
-        &root,
         prepared.run.run_id,
         WorktreeId::generate().expect("replacement worktree ID"),
     )
@@ -1467,12 +3100,9 @@ async fn ownership_rejects_reused_path_with_old_run_record() {
 async fn ownership_reports_vanished_worktree_and_repository() {
     let fixture = fixture().await;
     let prepared = prepare_for_restart(&fixture).await;
-    let root = fixture._scratch.path().join(RUN_WORKTREE_DIRECTORY);
-    std::fs::create_dir_all(&root).expect("worktree root");
     let repository_path = fixture.path.to_str().expect("repository path").to_owned();
     let identity = create_agent_worktree(
         &repository_path,
-        &root,
         prepared.run.run_id,
         WorktreeId::generate().expect("worktree ID"),
     )
@@ -1488,7 +3118,7 @@ async fn ownership_reports_vanished_worktree_and_repository() {
         .transition_agent_run(prepared.run.run_id, prepared.run.revision, recorded, step)
         .await
         .expect("persist identity");
-    let displaced = root.join("displaced");
+    let displaced = agent_root(&fixture.path).join("displaced");
     std::fs::rename(&identity.canonical_path, &displaced).expect("displace worktree");
     let snapshot = fixture
         .services

@@ -55,7 +55,7 @@ const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
-const EXPECTED_ERROR_VARIANT_COUNT: usize = 162;
+const EXPECTED_ERROR_VARIANT_COUNT: usize = 167;
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
 const CAUSE_SPLIT_ERROR_VARIANT: &str = "Transport";
 const TRANSPORT_CAUSE_ENUM: &str = "TransportCause";
@@ -186,11 +186,28 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let agent_run_source = include_str!("../../crates/shared-errors/src/agent_run.rs");
     let agent_run_reason_count = enum_variants(agent_run_source, "AgentRunError").len();
     assert!(agent_run_reason_count > 1, "AgentRunError splits the agent run code");
+    let agent_tooling_source = include_str!("../../crates/shared-errors/src/agent_tooling.rs");
+    let agent_tooling_reason_count =
+        enum_variants(agent_tooling_source, "AgentToolingRejection").len();
+    assert!(agent_tooling_reason_count > 1, "AgentToolingRejection splits the tooling code");
+    let agent_bus_source = include_str!("../../crates/shared-errors/src/agent_bus.rs");
+    let agent_bus_reason_count = enum_variants(agent_bus_source, "AgentBusRejection").len();
+    assert!(agent_bus_reason_count > 1, "AgentBusRejection splits the agent bus code");
+    let agent_history_source = include_str!("../../crates/shared-errors/src/agent_history.rs");
+    let agent_history_reason_count =
+        enum_variants(agent_history_source, "AgentHistoryRejection").len();
+    assert_eq!(agent_history_reason_count, 4);
     assert_eq!(
         ERROR_CODES.len(),
-        error_variant_count - 2 + transport_cause_count + agent_run_reason_count
+        error_variant_count - 5
+            + transport_cause_count
+            + agent_run_reason_count
+            + agent_tooling_reason_count
+            + agent_bus_reason_count
+            + agent_history_reason_count
     );
     assert!(!ERROR_CODES.is_empty());
+    assert!(ERROR_CODES.contains(&"agent_run_pool_no_accounts"));
     let mut seen = HashSet::new();
     for code in ERROR_CODES {
         assert!(code.len() <= MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, "{code}");

@@ -15,7 +15,8 @@ use shared_types::daemon_probe::{
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId};
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
@@ -36,12 +37,64 @@ const VERSION_ARGUMENT: &str = "--version";
 const MAX_AGENT_WORKERS: usize = 4;
 const MAX_CONNECTIONS: usize = 32;
 const SOCKET_MODE: u32 = 0o600;
+const APP_DATA_MODE: u32 = 0o700;
+const APP_DATA_MODE_BITS: u32 = 0o7777;
 const READY: &str = "GitVane daemon ready";
 const FAILED: &str = "GitVane daemon refused startup or shutdown";
 const CONNECTION_FAILED: &str = "GitVane daemon connection failed";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
+const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+const APP_DATA_DIRECTORY: &str = "gitvane-data";
+const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
+const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
+
+fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBackend> {
+    let configured = worker_bundle(config_directory).and_then(|bundle| bundle.worker_backend());
+    match configured {
+        Ok(backend) => backend,
+        Err(error) => Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable(error)),
+    }
+}
+
+fn worker_bundle(
+    config_directory: &Path,
+) -> shared_errors::Result<workspace_runtime::agent_run_microvm::MicroVmBundle> {
+    let resources =
+        std::env::var_os(RESOURCE_DIRECTORY_ENV).ok_or(shared_errors::Error::MicroVmRefused {
+            stage: shared_errors::MicroVmStage::Artifact,
+            reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
+        })?;
+    let parent = config_directory.parent().ok_or(shared_errors::Error::MicroVmRefused {
+        stage: shared_errors::MicroVmStage::Artifact,
+        reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
+    })?;
+    let data = parent.join(APP_DATA_DIRECTORY);
+    match std::fs::DirBuilder::new().mode(APP_DATA_MODE).create(&data) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => {
+            return Err(shared_errors::Error::Ipc {
+                detail: format!("{APP_DATA_CREATE_FAILED} {}: {error}", data.display()),
+            });
+        }
+    }
+    let metadata = std::fs::symlink_metadata(&data).map_err(|error| shared_errors::Error::Ipc {
+        detail: format!("{APP_DATA_METADATA_FAILED} {}: {error}", data.display()),
+    })?;
+    if !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & APP_DATA_MODE_BITS != APP_DATA_MODE
+    {
+        return Err(shared_errors::Error::MicroVmRefused {
+            stage: shared_errors::MicroVmStage::Artifact,
+            reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
+        });
+    }
+    workspace_runtime::agent_run_microvm::MicroVmBundle::locate(Path::new(&resources), &data)
+}
 
 fn main() {
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
@@ -115,7 +168,8 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
     let startup = (|| -> owned_runtime::Result<_> {
         let credentials = Arc::new(host_transport::prepare()?);
-        let workers = worker_catalog::host()?;
+        let workers =
+            worker_catalog::host()?.with_contained_backend(worker_backend(&runtime.config.path));
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

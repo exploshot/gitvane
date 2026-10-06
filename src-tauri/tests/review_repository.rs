@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{FnArg, Item, Path, Token, Type, parse::Parser, punctuated::Punctuated};
 
-const EXPECTED_COMMAND_COUNT: usize = 268;
+const EXPECTED_COMMAND_COUNT: usize = 294;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
@@ -57,10 +57,28 @@ fn ipc_inventory_matches_registered_commands() {
         "preview_stack_submission",
         "confirm_stack_submission",
         "stack_revision",
+        "get_worktree_overlaps",
         "read_stack_branch_summaries",
         "update_stack",
         "load_recent_repositories",
         "replace_recent_repositories",
+        "get_model_provider_snapshot",
+        "add_model_provider_account",
+        "remove_model_provider_account",
+        "reorder_model_provider_accounts",
+        "set_model_provider_account_enabled",
+        "set_model_provider_account_concurrency",
+        "send_bus_message",
+        "get_gui_bus_principal",
+        "get_bus_mailbox_mode",
+        "bridge_review_bus_comment",
+        "list_bus_inbox",
+        "read_bus_message",
+        "acknowledge_bus_delivery",
+        "set_bus_mailbox_mode",
+        "release_held_bus_delivery",
+        "subscribe_bus_changes",
+        "unsubscribe_bus_changes",
     ] {
         assert!(unique.contains(&command.to_owned()));
     }

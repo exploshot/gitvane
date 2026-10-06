@@ -26,6 +26,7 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
   if (outcome.status === 'error') return { kind: 'error', message: outcome.error.message }
   const resolution = outcome.data.resolution
   switch (resolution.kind) {
+    case 'unavailable': return { kind: 'notLinked', reason: 'unavailable' }
     case 'noRemote': return { kind: 'notLinked', reason: 'noRemote' }
     case 'unrecognizedRemotes': return { kind: 'notLinked', reason: 'unrecognizedRemotes' }
     case 'unconnectedHost': return { kind: 'notLinked', reason: 'unconnectedHost' }

@@ -24,6 +24,7 @@ shared-errors = { workspace = true }
 
 [dependencies]
 agents = { workspace = true }
+agent-mcp = { workspace = true }
 notify = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-clipboard-manager = { workspace = true }
@@ -60,6 +61,7 @@ providers-remote = { workspace = true }
 gtk = { workspace = true }
 
 [dev-dependencies]
+tauri = { workspace = true, features = ["test"] }
 store = { workspace = true, features = ["test-support", "test-fixtures"] }
 tempfile = { workspace = true }
 sha2 = { workspace = true }

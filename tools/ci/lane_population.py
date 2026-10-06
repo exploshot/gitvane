@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib
+import importlib.util
 import json
 import re
 import subprocess
@@ -14,21 +15,35 @@ NAMED_SELECTORS = ('--test', '--bin', '--bench', '--example')
 AMBIGUOUS_SELECTORS = ('--tests', '--bins', '--benches', '--examples', '--all-targets')
 HARNESS_HEADER = re.compile(r'^\s*Running (.+)$')
 POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
-DECLARED_TEST = re.compile(r'^\s*#\[(?:[a-z_][\w:]*::)?test(?:\([^)]*\))?\]\s*$', re.MULTILINE)
 COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1943),
+    'agent-mcp': ('agent_mcp_integration', 76),
+    'git-engine': ('git_engine_integration', 1979),
+    'agents': ('agents_integration', 195),
     'gitvane-core': ('issue_tracker_origin', 22),
-    'store': ('store_integration', 682),
-    'ngg': ('ngg_integration', 424),
-    'providers': ('providers_integration', 733),
-    'shared-types': ('shared_types_integration', 315),
-    'workspace-runtime': ('workspace_runtime_integration', 397),
-    'gitvane-cli': ('gitvane_cli_integration', 595),
+    'store': ('store_integration', 775),
+    'ngg': ('ngg_integration', 462),
+    'providers': ('providers_integration', 785),
+    'shared-errors': ('shared_errors_integration', 21),
+    'shared-types': ('shared_types_integration', 382),
+    'workspace-runtime': ('workspace_runtime_integration', 524),
+    'gitvane-cli': ('gitvane_cli_integration', 610),
 }
-ADDITIONAL_TESTS = (('gitvane-core', 'stack_land', 22),)
+ADDITIONAL_TESTS = (
+    ('gitvane-core', 'stack_land', 27),
+    ('gitvane-core', 'stack_import_binding', 23),
+    ('agents', 'process', 33),
+    ('agents', 'cli_driver', 28),
+    ('agents', 'run_output', 8),
+    ('agents', 'run_lifecycle', 18),
+    ('daemon-binding', 'worker_binding', 30),
+    ('gitvane-daemon', 'daemon_unit', 29),
+    ('gitvane-daemon', 'owned_process', 18),
+)
+TOOLS_CI_TEST_COUNT = 216
+TOOLS_CI_TEST_DIGEST = 'b041de405b60c8c24ee8b6ea60452bc49a1a53807fc21bd07f3ec20251970a91'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -46,22 +61,33 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 415)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 542)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': 'b8868b06fee1b8481f868caa297eed89099c55e799bdbb546b8cb743f1850a1a',
+    'agent-mcp': 'f8338b2d5dccdffdca234c48eb4c52f63e360eb8aa1df6ae70024b056f7f0301',
+    'git-engine': '1d0959edac6dc0c3cdca87184a6ded9d1698d53c6c26401470d04d15416cc00a',
+    'agents': 'dbc46667ecabd8fe1b243d51042ca4d9d8f8e277e20c5eaf390eb25dc353bf93',
+    'ngg': '793b44dc626e308ea13b54845d7e392d87cb9f62e4fd3999e4846ccd7cdc5bf6',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
-    'gitvane-core/stack_land': 'd9469aa8b1c687acb81ba59913d2e464a1891a9c2031317b44f33f91782457d9',
-    'store': '47a875964ab130a130df04f58cad00eda714a24ef5786aafeb0fd1f24a3c20f0',
-    'ngg': '814f4a09e8e9717490b012f3548296549df2618276c234a44be3469649f93a1f',
-    'providers': 'a405c26b22c89df096546bb5a6102d21e3e5de5a061a2ebc3987608fcb54defa',
-    'shared-types': 'f805851e73829c48e78a5b27280b5a4c356cca2aba24c0a7dcad5e2f0528784c',
-    'workspace-runtime': '1226d1e9ca4c3bdddcafaa9d198dbf517c39f5edcb49292621a201ee0914d890',
-    'workspace-runtime+lease-test-support': 'fe4992e60d928d0bd471b4e1f93404bdeec3d60a22167200976410a3a01c8bd6',
-    'gitvane-cli': '9113fd829cb79ecc872f2896e90342b3ed2f62e02b5b3aca19cca2e575c57e2b',
+    'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
+    'gitvane-core/stack_import_binding': '022ab0248f38d144ca8cd56b20ac07af84194c498726d6c03ff2082182678a05',
+    'agents/process': '0b3defbb1cef5fb453833d134ff3fe9649283067e3a14d7affe42a12b94732aa',
+    'agents/cli_driver': '66e79d371d4451788469bc8fe58845ced46fd3275bd77c2904d8de5d8bee04b9',
+    'agents/run_output': '1ecd2f12ff2eab8e91645e38d544ef9073385d2052eecdcafc829ed21fb2738c',
+    'agents/run_lifecycle': 'd11ec45871e84270b5f218d3c6874e0cfcd774d8158e2d30e01be2553b43d6fe',
+    'daemon-binding/worker_binding': '3a54256b466997cd52ec417c8005435d340c4ecf24cb9f0fd188e1540b8f82cb',
+    'gitvane-daemon/daemon_unit': '4f682ad7b013016918ca03c331ea6faaa192b7faa6043a26d6653cf1a4416c6c',
+    'gitvane-daemon/owned_process': 'd787b40373df2d83d1ee78774f37a10d3ea5f716ad4205bfdc8a737445fb43e5',
+    'store': '6c68580f9ea0bf5c85aa4e81d97f3892e41e338d1efdaf19890099efde4cf86a',
+    'providers': '91725f6c1586e240597b1726f244bacc4ce4ce0765b933342fe6cd31278c094f',
+    'shared-errors': '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093',
+    'shared-types': 'f9433ee82359dec8b7dd50ff82575beda8d3ece814b8403d169a8df4e6158070',
+    'workspace-runtime': '4917d0d5e2fcbe38b445ecff50729a73a600c4c99527519255359edb94e0babb',
+    'workspace-runtime+lease-test-support': 'f39d9ab05122cfd96e6c60d6ac856a9d1c7d983c0f7773cdb2abe359e8f865a9',
+    'gitvane-cli': '334fb1f17fad88e4934dfe86ef9df23f30ca40b95b9444e3c21488c6c5cba2a7',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1942),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 681),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1978),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 774),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -159,8 +185,16 @@ def clippy_compiler_artifact_paths(arguments, launcher=None):
     return paths
 
 
+def declared_test_names(source, features=None):
+    parser_path = Path(__file__).with_name('repin.py')
+    spec = importlib.util.spec_from_file_location('repin', parser_path)
+    parser = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(parser)
+    return parser.source_tests(Path(source), features)
+
+
 def gated(source, arguments, launcher=None):
-    declared = len(DECLARED_TEST.findall(Path(source).read_text()))
+    declared = len(declared_test_names(source))
     if declared == 0:
         raise ValueError(f'{source} declares no test attributes for this lane to compile')
     target = Path(source).as_posix()
@@ -204,7 +238,12 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     if package == 'git-engine':
         assert_restored_commit_row_tests(names)
     if skip is None:
-        identity = package if target == CONSOLIDATED_TESTS[package][0] else f'{package}/{target}'
+        consolidated_target = CONSOLIDATED_TESTS.get(package)
+        identity = (
+            package
+            if consolidated_target is not None and target == consolidated_target[0]
+            else f'{package}/{target}'
+        )
         if features is not None:
             identity = f'{identity}+{features}'
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)

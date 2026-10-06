@@ -245,10 +245,12 @@ fn tooling_errors_and_bindings_expose_only_safe_metadata() {
         "getToolApprovalScope",
         "setToolApprovalScope",
     ];
-    assert!(!command_names.is_empty());
+    let mut bound = 0;
     for name in command_names {
         assert!(bindings.contains(&format!("async {name}(")));
+        bound += 1;
     }
+    assert_eq!(bound, command_names.len());
     let tool_call_type = bindings
         .lines()
         .find(|line| line.starts_with("export type ToolCallRecord ="))

@@ -470,9 +470,12 @@ fn launch_rejects_definition_from_another_worktree_or_changed_executable() {
         ACTIVATION_TIMESTAMP_MS,
     )
     .expect("activation");
-    assert!(validate_active_server_definitions(&effective, &[activation.clone()], &caller).is_ok());
+    assert!(
+        validate_active_server_definitions(&effective, std::slice::from_ref(&activation), &caller)
+            .is_ok()
+    );
     assert!(matches!(
-        validate_active_server_definitions(&effective, &[activation.clone()], &run),
+        validate_active_server_definitions(&effective, std::slice::from_ref(&activation), &run),
         Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
     ));
     std::fs::write(caller.join(DEFINITION_FILE), DEFINITION_CHANGED_BYTES)

@@ -157,7 +157,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(
             module.ADDITIONAL_TESTS,
             (
-                ('gitvane-core', 'stack_land', 26),
+                ('gitvane-core', 'stack_land', 27),
                 ('gitvane-core', 'stack_import_binding', 23),
                 ('agents', 'process', 33),
                 ('agents', 'cli_driver', 25),
@@ -172,7 +172,7 @@ class LanePopulationTests(unittest.TestCase):
             r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
             source.read_text(),
         )
-        self.assertEqual(len(names), 26)
+        self.assertEqual(len(names), 27)
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_land'],
@@ -194,8 +194,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 747))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '7ea487fe15ecda1452648fb21d01612c83ffe6308a7ecedde56ebaf83c2fdf34')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 748))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '807b73ca1c9f1d9f0028d636ed6fbcc1697a1e681bb46817d3b0e43b1e8e6942')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 441))

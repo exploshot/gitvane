@@ -33,6 +33,7 @@ const LIVE_STACK_ORDER: [u64; 3] = [15, 12, 5];
 const LIVE_STACK_MEMBERS: [&[u64]; 3] = [&[13, 14], &[6, 7, 8, 9, 10, 11], &[2, 3, 4]];
 const REQUESTED_NUMBER: u64 = 7;
 const DIFFERENT_NUMBER: u64 = 8;
+const VALIDATION_FAILED: &str = "Validation Failed";
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -382,6 +383,38 @@ async fn github_retarget_base_conflict_is_a_definite_error_without_a_retry_loop(
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     assert!(adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.is_err());
+    transport.assert_exhausted(4);
+}
+
+#[tokio::test]
+async fn github_retarget_validation_failure_is_a_typed_provider_refusal() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let body = json!({
+        "message": VALIDATION_FAILED,
+        "errors": [{"resource": "PullRequest", "code": "custom", "message": "No commits between main and topic"}]
+    });
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "topic", true)),
+        response(github_repository(scope.instance())),
+        Ok(HttpResponse {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            headers: HeaderMap::new(),
+            body: serde_json::to_vec(&body).unwrap(),
+        }),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error =
+        adapter.retarget_base(&identity(&scope), REQUESTED_NUMBER, HEAD, "main").await.unwrap_err();
+    assert_eq!(error.code(), "provider_refused");
+    assert!(matches!(
+        error,
+        Error::Dispatch { phase: DispatchPhase::PostSend, source }
+            if matches!(*source, Error::ProviderRefused { provider, status_code, detail }
+                if provider == "github"
+                    && status_code == StatusCode::UNPROCESSABLE_ENTITY.as_u16()
+                    && detail == VALIDATION_FAILED)
+    ));
     transport.assert_exhausted(4);
 }
 

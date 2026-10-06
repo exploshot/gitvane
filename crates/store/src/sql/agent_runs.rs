@@ -837,14 +837,17 @@ impl AgentRunRepository {
     pub fn steps_since(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
-        after_sequence: u64,
+        after_sequence: Option<u64>,
         limit: u32,
     ) -> Result<Vec<AgentRunStep>> {
         Self::get(connection, run_id)?;
         let query_limit = page_limit(limit)? - i64::from(PAGE_PROBE);
-        let rows: Vec<DbAgentRunStep> = agent_run_steps::table
-            .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
-            .filter(agent_run_steps::sequence.gt(positive_i64(after_sequence)?))
+        let mut query =
+            agent_run_steps::table.filter(agent_run_steps::run_id.eq(run_id.to_hex())).into_boxed();
+        if let Some(after) = after_sequence {
+            query = query.filter(agent_run_steps::sequence.gt(positive_i64(after)?));
+        }
+        let rows: Vec<DbAgentRunStep> = query
             .order(agent_run_steps::sequence.asc())
             .limit(query_limit)
             .load(connection)
@@ -1009,7 +1012,7 @@ impl SqlStore {
         limit: u32,
     ) -> Result<Vec<AgentRunStep>> {
         self.call(move |connection| {
-            AgentRunRepository::steps_since(connection, run_id, after_sequence, limit)
+            AgentRunRepository::steps_since(connection, run_id, Some(after_sequence), limit)
         })
         .await
         .map_err(typed_store_error)

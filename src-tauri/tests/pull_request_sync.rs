@@ -55,7 +55,7 @@ const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
-const EXPECTED_ERROR_VARIANT_COUNT: usize = 166;
+const EXPECTED_ERROR_VARIANT_COUNT: usize = 167;
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
 const CAUSE_SPLIT_ERROR_VARIANT: &str = "Transport";
 const TRANSPORT_CAUSE_ENUM: &str = "TransportCause";
@@ -193,13 +193,18 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let agent_bus_source = include_str!("../../crates/shared-errors/src/agent_bus.rs");
     let agent_bus_reason_count = enum_variants(agent_bus_source, "AgentBusRejection").len();
     assert!(agent_bus_reason_count > 1, "AgentBusRejection splits the agent bus code");
+    let agent_history_source = include_str!("../../crates/shared-errors/src/agent_history.rs");
+    let agent_history_reason_count =
+        enum_variants(agent_history_source, "AgentHistoryRejection").len();
+    assert_eq!(agent_history_reason_count, 4);
     assert_eq!(
         ERROR_CODES.len(),
-        error_variant_count - 4
+        error_variant_count - 5
             + transport_cause_count
             + agent_run_reason_count
             + agent_tooling_reason_count
             + agent_bus_reason_count
+            + agent_history_reason_count
     );
     assert!(!ERROR_CODES.is_empty());
     assert!(ERROR_CODES.contains(&"agent_run_pool_no_accounts"));

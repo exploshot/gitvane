@@ -10,6 +10,7 @@ use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use gitvane_core::model_providers::ModelProviderSnapshot;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind};
+use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeOwnershipSnapshot,
@@ -22,6 +23,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
@@ -35,6 +37,37 @@ const CODEX_MODEL_FAMILY: &str = "codex";
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
+const AGENT_HISTORY_RETENTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+
+pub struct AgentHistoryRetentionTask {
+    handle: tauri::async_runtime::JoinHandle<()>,
+    stop: tokio::sync::watch::Sender<bool>,
+}
+
+impl AgentHistoryRetentionTask {
+    pub fn new(
+        handle: tauri::async_runtime::JoinHandle<()>,
+        stop: tokio::sync::watch::Sender<bool>,
+    ) -> Self {
+        Self { handle, stop }
+    }
+
+    pub async fn stop(mut self) {
+        if let Err(error) = self.stop.send(true) {
+            eprintln!("agent history retention cancellation failed: {error}");
+        }
+        match tokio::time::timeout(AGENT_HISTORY_RETENTION_SHUTDOWN_DEADLINE, &mut self.handle)
+            .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => eprintln!("agent history retention task failed: {error}"),
+            Err(error) => {
+                eprintln!("agent history retention shutdown timed out: {error}");
+                self.handle.abort();
+            }
+        }
+    }
+}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
@@ -103,7 +136,8 @@ pub fn initialize(
         )?
     }
     .with_mcp_host(mcp_host)
-    .with_bus(bus);
+    .with_bus(bus)
+    .with_history_root(app_data_dir.to_path_buf());
     if let Some(pool) = pool {
         let dispatcher = LaneDispatcher::new(
             Arc::clone(&pool),
@@ -150,6 +184,47 @@ pub async fn get_agent_run(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRun, IpcError> {
     services.get(run_id).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_agent_run_detail(
+    run_id: AgentRunId,
+    after_step_sequence: Option<u64>,
+    after_artifact_id: Option<String>,
+    limit: u32,
+    app: AppHandle,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<AgentRunDetail, IpcError> {
+    let root = app.path().app_data_dir().map_err(|_| {
+        IpcError::from(Error::AgentHistory {
+            reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
+        })
+    })?;
+    AgentHistoryService::new(Arc::clone(store.inner()), root)
+        .detail(run_id, after_step_sequence, after_artifact_id, limit)
+        .await
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_agent_artifact_chunk(
+    artifact_id: String,
+    offset: u64,
+    max_bytes: u32,
+    app: AppHandle,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<AgentArtifactChunk, IpcError> {
+    let root = app.path().app_data_dir().map_err(|_| {
+        IpcError::from(Error::AgentHistory {
+            reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
+        })
+    })?;
+    AgentHistoryService::new(Arc::clone(store.inner()), root)
+        .artifact_chunk(artifact_id, offset, max_bytes)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

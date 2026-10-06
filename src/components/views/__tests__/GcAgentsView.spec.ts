@@ -6,10 +6,12 @@ import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 import { AGENT_TEST_REPOSITORY, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
+  getAgentRunDetail: vi.fn(), readAgentArtifactChunk: vi.fn(),
   listAgentWorktreeOwners: vi.fn(), subscribeAgentRuns: vi.fn(),
   pauseAgentRun: vi.fn(), resumeAgentRun: vi.fn(), cancelAgentRun: vi.fn(),
 }))
@@ -21,6 +23,7 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset()
   mocks.listAgentRuns.mockResolvedValue({ rows: [agentRun()], nextCursor: null })
   mocks.getAgentRunReplay.mockResolvedValue(agentReplay())
+  mocks.getAgentRunDetail.mockResolvedValue({ run: agentRun(), worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
   mocks.listAgentWorktreeOwners.mockResolvedValue(agentOwners())
   mocks.subscribeAgentRuns.mockResolvedValue(vi.fn())
   mocks.pauseAgentRun.mockResolvedValue(agentRun({ state: 'paused', revision: 5 }))
@@ -28,10 +31,11 @@ beforeEach(() => {
   mocks.cancelAgentRun.mockResolvedValue(agentRun({ state: 'cancelled', revision: 7 }))
 })
 
-function mountView(path: string | null = AGENT_TEST_REPOSITORY) {
+function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: string | null = null) {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   repository.repoPath = path
+  if (targetRunId !== null) useShellStore(pinia).openAgentRun(targetRunId)
   const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
   return { wrapper, repository }
 }
@@ -85,5 +89,32 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.findAll('[data-run-id]')).toHaveLength(1)
     expect(wrapper.get('[data-ui="agent-runs.worktrees"]').text()).toContain(AGENT_RUN_COPY.worktreeUnavailable)
+  })
+
+  it('opens the exact owned run from the worktree chip', async () => {
+    mocks.listAgentWorktreeOwners.mockResolvedValueOnce({ state: 'available', value: { rows: [{
+      worktree: { path: '/work/agent', branchName: null, headOid: null, locked: false, lockReason: null, prunable: false },
+      owner: { repositoryId: AGENT_TEST_REPOSITORY, worktreeId: '00000000000000000000000000000002',
+        worktreePath: '/work/agent', runId: agentRun().runId, state: 'running' },
+      availability: 'available',
+    }] } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-runs.owner.${agentRun().runId}"]`).trigger('click')
+    await flushPromises()
+    expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, null)
+    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
+  })
+
+  it('opens a historical run directly even when the repository is unavailable', async () => {
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run: agentRun({ disposition: 'removed' }), worktreeAvailability: 'removed', steps: [], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null,
+    })
+    const { wrapper } = mountView(null, agentRun().runId)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').exists()).toBe(true)
+    expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, null)
+    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
   })
 })

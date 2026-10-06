@@ -7,6 +7,7 @@ import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import { useShellStore } from '@/stores/shell'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
@@ -30,6 +31,7 @@ const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   remoteHostSpecs: vi.fn(),
+  listAgentWorktreeOwners: vi.fn(),
   listRemotes: vi.fn(), fetchRemote: vi.fn(), previewBranchIntegration: vi.fn(),
   resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), listSavedPrViews: vi.fn(), previewSavedPrViewMatches: vi.fn(),
 }))
@@ -128,6 +130,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   navigation.openWorktree.mockResolvedValue(null)
   seedWorktrees(worktrees)
+  commands.listAgentWorktreeOwners.mockResolvedValue({ status: 'ok', data: { state: 'available', value: { rows: [] } } })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: { ...linkedStatus, entries: [] } } })
   commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
   commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
@@ -493,6 +496,50 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(store.status).toEqual(status)
     expect(wrapper.find('[data-ui="explorer-agent-chip"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Claude')
+  })
+
+  it('opens the backend owned agent run and preserves repository navigation', async () => {
+    const runId = '00000000000000000000000000000001'
+    commands.listAgentWorktreeOwners.mockResolvedValue({ status: 'ok', data: {
+      state: 'available', value: { rows: [{
+        worktree: worktrees[1],
+        owner: { repositoryId: REPO_PATH, worktreeId: '00000000000000000000000000000002',
+          worktreePath: LINKED_PATH, runId, state: 'running' },
+        availability: 'available',
+      }] },
+    } })
+    const { pinia, wrapper } = mountSidebar(true)
+    const shell = useShellStore(pinia)
+    shell.registerTab('repository-tab')
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    await flushPromises()
+    await wrapper.get(ui('explorer-worktrees.toggle')).trigger('click')
+    await flushPromises()
+    await wrapper.get(`[data-ui="explorer-agent-run.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(shell.agentRunTarget).toBe(runId)
+    expect(shell.activeView).toBe('agents')
+    shell.goBack()
+    expect(shell.activeView).toBe('repository')
+  })
+
+  it('refuses a stale agent run chip when backend ownership changes', async () => {
+    const runId = '00000000000000000000000000000001'
+    const owned = { status: 'ok', data: { state: 'available', value: { rows: [{
+      worktree: worktrees[1], availability: 'available',
+      owner: { repositoryId: REPO_PATH, worktreeId: '00000000000000000000000000000002',
+        worktreePath: LINKED_PATH, runId, state: 'running' },
+    }] } } }
+    commands.listAgentWorktreeOwners.mockResolvedValueOnce(owned)
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', value: { rows: [] } } })
+    const { pinia, wrapper } = mountSidebar(true)
+    await flushPromises()
+    await wrapper.get(ui('explorer-worktrees.toggle')).trigger('click')
+    await flushPromises()
+    await wrapper.get(`[data-ui="explorer-agent-run.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(useShellStore(pinia).agentRunTarget).toBeNull()
+    expect(wrapper.find(`[data-ui="explorer-agent-run.${runId}"]`).exists()).toBe(false)
   })
 
   it('escapes bidi controls in worktree path text and titles while inspecting the original path', async () => {

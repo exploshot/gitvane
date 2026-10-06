@@ -11,6 +11,8 @@ import type {
   AdvisoryCorpusStatus,
   AdvisoryProvenance,
   AgentRun,
+  AgentRunDetail,
+  AgentArtifactChunk,
   AgentRunPage,
   AgentRunReplay,
   AgentWorktreeLease,
@@ -184,6 +186,7 @@ const AGENT_RUN: AgentRun = {
 }
 const AGENT_RUN_PAGE: AgentRunPage = { rows: [AGENT_RUN], nextCursor: null }
 const AGENT_RUN_REPLAY: AgentRunReplay = { events: [], nextSequence: 0, gapAfterSequence: null }
+const AGENT_RUN_DETAIL: AgentRunDetail = { run: AGENT_RUN, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null }
 const AGENT_WORKTREE_OWNERS: AgentWorktreeOwnershipSnapshot = { state: 'available', value: { rows: [] } }
 const AGENT_GUEST_MANIFEST_SHA256 = '0'.repeat(64)
 const AGENT_SESSION_DESCRIPTION: SessionDescription = {
@@ -734,6 +737,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   set_model_provider_account_concurrency: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   start_agent_run: (): AgentRun => AGENT_RUN,
   get_agent_run: (): AgentRun => AGENT_RUN,
+  get_agent_run_detail: (): AgentRunDetail => AGENT_RUN_DETAIL,
+  read_agent_artifact_chunk: (args): AgentArtifactChunk => ({ artifactId: args?.artifactId as string, offset: args?.offset as number, bytes: [], eof: true }),
   list_agent_runs: (): AgentRunPage => AGENT_RUN_PAGE,
   get_agent_run_replay: (): AgentRunReplay => AGENT_RUN_REPLAY,
   list_agent_worktree_owners: (): AgentWorktreeOwnershipSnapshot => AGENT_WORKTREE_OWNERS,

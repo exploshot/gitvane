@@ -95,6 +95,8 @@ const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown fail
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
 const ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 const BUS_RETENTION_ALREADY_MANAGED: &str = "agent bus retention task is already managed";
+const AGENT_HISTORY_RETENTION_ALREADY_MANAGED: &str =
+    "agent history retention task is already managed";
 const ADVISORY_SCHEDULER_ALREADY_MANAGED: &str = "advisory scheduler is already managed";
 const ADVISORY_SCHEDULER_STATUS_ALREADY_MANAGED: &str =
     "advisory scheduler status is already managed";
@@ -447,6 +449,31 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let reconciliation = Arc::clone(&run_services);
     let bus_reconciliation = bus_service.clone();
     let (bus_stop, bus_stopped) = tokio::sync::watch::channel(false);
+    let history_service = workspace_runtime::agent_history::AgentHistoryService::new(
+        Arc::clone(&sql_store),
+        app_data_dir.clone(),
+    );
+    let (history_stop, history_stopped) = tokio::sync::watch::channel(false);
+    let history_retention = tauri::async_runtime::spawn(async move {
+        if let Err(error) = history_service
+            .run_retention_sweeps(
+                workspace_runtime::agent_history::DEFAULT_AGENT_RETENTION_POLICY,
+                workspace_runtime::agent_history::AGENT_HISTORY_RETENTION_INTERVAL,
+                history_stopped,
+            )
+            .await
+        {
+            eprintln!("agent history retention sweep unavailable: {error}");
+        }
+    });
+    manage_once(
+        app,
+        std::sync::Mutex::new(Some(ngg::agent_run_commands::AgentHistoryRetentionTask::new(
+            history_retention,
+            history_stop,
+        ))),
+        AGENT_HISTORY_RETENTION_ALREADY_MANAGED,
+    )?;
     let bus_retention = tauri::async_runtime::spawn(async move {
         if let Err(error) = bus_service
             .run_retention_sweeps(
@@ -708,6 +735,18 @@ fn handle_run_event(
             release_remote_window(app.clone(), label);
         }
         tauri::RunEvent::Exit => {
+            if let Some(task) = app
+                .try_state::<std::sync::Mutex<Option<ngg::agent_run_commands::AgentHistoryRetentionTask>>>()
+            {
+                match task.lock() {
+                    Ok(mut handle) => {
+                        if let Some(handle) = handle.take() {
+                            tauri::async_runtime::block_on(handle.stop());
+                        }
+                    }
+                    Err(error) => eprintln!("agent history retention shutdown failed: {error}"),
+                }
+            }
             if let Some(task) = app
                 .try_state::<std::sync::Mutex<Option<ngg::agent_bus_commands::BusRetentionTask>>>()
             {

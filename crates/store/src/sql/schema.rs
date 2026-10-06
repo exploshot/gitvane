@@ -156,6 +156,20 @@ diesel::table! {
 }
 
 diesel::table! {
+    agent_artifacts (id) {
+        id -> Text,
+        run_id -> Text,
+        step_sequence -> Nullable<BigInt>,
+        kind -> Text,
+        relative_path -> Text,
+        sha256_hex -> Text,
+        size_bytes -> BigInt,
+        created_at_ms -> BigInt,
+        expires_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
     agent_run_unread_output (run_id) {
         run_id -> Text,
         state -> Text,
@@ -955,6 +969,7 @@ diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id)
 diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
+diesel::joinable!(agent_artifacts -> agent_runs (run_id));
 diesel::joinable!(agent_run_provenance -> agent_runs (run_id));
 diesel::joinable!(agent_tool_calls -> agent_runs (run_id));
 diesel::joinable!(agent_run_unread_output -> agent_runs (run_id));
@@ -977,6 +992,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     agent_runs,
     model_account_pool_state,
     agent_run_steps,
+    agent_artifacts,
     agent_run_provenance,
     agent_tool_calls,
     mcp_server_activations,

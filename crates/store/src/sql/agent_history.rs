@@ -1,0 +1,528 @@
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+#[cfg(unix)]
+use std::{
+    ffi::CStr,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+};
+
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
+use sha2::{Digest, Sha256};
+use shared_errors::{AgentHistoryRejection, Error, Result};
+use shared_types::agent_history::{
+    AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRetentionPolicy,
+    AgentRetentionSweep, AgentRunDetail,
+};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, WorktreeDisposition};
+
+use crate::secure_fs::{create_private_directory, create_private_staging_file};
+use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRepository};
+use crate::sql::error::{sql_err, write_transaction};
+use crate::sql::schema::{agent_artifacts, agent_runs, bus_principals, microvm_sessions};
+use crate::sql::worker::SqlStore;
+
+pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const AGENT_ARTIFACT_CHUNK_MAX_BYTES: u32 = 64 * 1024;
+pub const AGENT_ARTIFACTS_PER_RUN_MAX: i64 = 100;
+pub const AGENT_RETENTION_BATCH_MAX: u32 = 100;
+pub const AGENT_ARTIFACT_ORPHAN_GRACE_MS: i64 = 60 * 60 * 1000;
+const ARTIFACT_DIRECTORY: &str = "agent-artifacts";
+const STAGING_SUFFIX: &str = ".stage";
+const ORPHAN_CURSOR_FILE: &str = ".agent-artifact-orphan-scan-cursor";
+const ARTIFACT_ID_BYTES: usize = 16;
+const ARTIFACT_KIND_MAX_BYTES: usize = 128;
+const HISTORY_OPERATION: &str = "agent_history";
+const HISTORY_TABLE: &str = "agent_artifacts";
+const TERMINAL_COMPLETED: &str = "completed";
+const TERMINAL_FAILED: &str = "failed";
+const TERMINAL_CANCELLED: &str = "cancelled";
+const MICROVM_STOPPED: &str = "stopped";
+const MICROVM_FAILED: &str = "failed";
+
+#[derive(Queryable, Insertable)]
+#[diesel(table_name = agent_artifacts)]
+struct ArtifactRow {
+    id: String,
+    run_id: String,
+    step_sequence: Option<i64>,
+    kind: String,
+    relative_path: String,
+    sha256_hex: String,
+    size_bytes: i64,
+    created_at_ms: i64,
+    expires_at_ms: Option<i64>,
+}
+
+#[derive(QueryableByName)]
+struct RetainedRun {
+    #[diesel(sql_type = Text)]
+    run_id: String,
+}
+
+#[cfg(unix)]
+struct ArtifactDirectory(*mut libc::DIR);
+
+#[cfg(unix)]
+struct ArtifactScan {
+    names: Vec<String>,
+    next_offset: libc::c_long,
+    more: bool,
+}
+
+#[cfg(unix)]
+impl ArtifactDirectory {
+    fn open(root: &Path, offset: libc::c_long) -> Result<Self> {
+        let path =
+            std::ffi::CString::new(root.as_os_str().as_bytes()).map_err(|_| unavailable())?;
+        let directory = unsafe { libc::opendir(path.as_ptr()) };
+        if directory.is_null() {
+            return Err(unavailable());
+        }
+        if offset > 0 {
+            unsafe { libc::seekdir(directory, offset) };
+        }
+        Ok(Self(directory))
+    }
+
+    fn next(&mut self) -> Option<(std::ffi::OsString, libc::c_long)> {
+        let entry = unsafe { libc::readdir(self.0) };
+        if entry.is_null() {
+            return None;
+        }
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+        let offset = unsafe { libc::telldir(self.0) };
+        Some((std::ffi::OsString::from_vec(name.to_bytes().to_vec()), offset))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ArtifactDirectory {
+    fn drop(&mut self) {
+        unsafe { libc::closedir(self.0) };
+    }
+}
+
+#[cfg(unix)]
+fn scan_artifact_names(
+    root: &Path,
+    offset: libc::c_long,
+    batch_limit: u32,
+) -> Result<ArtifactScan> {
+    let mut directory = ArtifactDirectory::open(root, offset)?;
+    let mut next_offset = offset;
+    let mut names = Vec::new();
+    for _ in 0..batch_limit {
+        let Some((filename, position)) = directory.next() else {
+            return Ok(ArtifactScan { names, next_offset: 0, more: false });
+        };
+        next_offset = position;
+        names.push(filename.into_string().map_err(|_| unavailable())?);
+    }
+    Ok(ArtifactScan { names, next_offset, more: true })
+}
+
+fn history_error(reason: AgentHistoryRejection) -> Error {
+    Error::AgentHistory { reason }
+}
+
+fn invalid() -> Error {
+    history_error(AgentHistoryRejection::InvalidRequest)
+}
+
+fn unavailable() -> Error {
+    history_error(AgentHistoryRejection::StorageUnavailable)
+}
+
+fn missing(id: &str) -> Error {
+    history_error(AgentHistoryRejection::ArtifactMissing { artifact_id: id.to_owned() })
+}
+
+fn digest_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn artifact_root(app_data_dir: &Path) -> Result<PathBuf> {
+    if !app_data_dir.is_absolute() {
+        return Err(invalid());
+    }
+    let root = app_data_dir.join(ARTIFACT_DIRECTORY);
+    create_private_directory(&root).map_err(|_| unavailable())?;
+    Ok(root)
+}
+
+fn artifact_id() -> Result<String> {
+    let mut bytes = [0_u8; ARTIFACT_ID_BYTES];
+    getrandom::fill(&mut bytes).map_err(|_| unavailable())?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn valid_artifact_id(value: &str) -> bool {
+    value.len() == ARTIFACT_ID_BYTES * 2
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+fn to_artifact(row: ArtifactRow) -> Result<AgentArtifact> {
+    Ok(AgentArtifact {
+        id: row.id,
+        run_id: AgentRunId::try_from(row.run_id).map_err(|_| unavailable())?,
+        step_sequence: row
+            .step_sequence
+            .map(|value| u64::try_from(value).map_err(|_| unavailable()))
+            .transpose()?,
+        kind: row.kind,
+        sha256_hex: row.sha256_hex,
+        size_bytes: u64::try_from(row.size_bytes).map_err(|_| unavailable())?,
+        created_at_ms: row.created_at_ms,
+        expires_at_ms: row.expires_at_ms,
+    })
+}
+
+fn worktree_availability(run: &AgentRun) -> AgentHistoryWorktreeAvailability {
+    if run.disposition == WorktreeDisposition::Removed {
+        return AgentHistoryWorktreeAvailability::Removed;
+    }
+    let Some(path) = &run.worktree_path else {
+        return AgentHistoryWorktreeAvailability::None;
+    };
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => AgentHistoryWorktreeAvailability::Available,
+        Ok(_) => AgentHistoryWorktreeAvailability::Unavailable,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            AgentHistoryWorktreeAvailability::Missing
+        }
+        Err(_) => AgentHistoryWorktreeAvailability::Unavailable,
+    }
+}
+
+impl SqlStore {
+    async fn prune_orphan_artifacts(
+        &self,
+        root: &Path,
+        now_ms: i64,
+        batch_limit: u32,
+    ) -> Result<bool> {
+        let cutoff = now_ms.checked_sub(AGENT_ARTIFACT_ORPHAN_GRACE_MS).ok_or_else(invalid)?;
+        let cursor_root = root.parent().ok_or_else(unavailable)?;
+        let cursor_path = cursor_root.join(ORPHAN_CURSOR_FILE);
+        let offset = match fs::read_to_string(&cursor_path) {
+            Ok(value) => value.parse::<libc::c_long>().map_err(|_| unavailable())?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(_) => return Err(unavailable()),
+        };
+        let ArtifactScan { names, next_offset, more } =
+            scan_artifact_names(root, offset, batch_limit)?;
+        let staging = cursor_root.join(format!("{ORPHAN_CURSOR_FILE}{STAGING_SUFFIX}"));
+        match fs::remove_file(&staging) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(unavailable()),
+        }
+        let mut file = create_private_staging_file(&staging).map_err(|_| unavailable())?;
+        write!(file.file_mut(), "{next_offset}").map_err(|_| unavailable())?;
+        file.file_mut().sync_all().map_err(|_| unavailable())?;
+        file.validate().map_err(|_| unavailable())?;
+        fs::rename(&staging, &cursor_path).map_err(|_| unavailable())?;
+        drop(file);
+        for name in names {
+            let is_staged = name.strip_suffix(STAGING_SUFFIX).is_some_and(valid_artifact_id);
+            if !valid_artifact_id(&name) && !is_staged {
+                continue;
+            }
+            let path = root.join(&name);
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(unavailable()),
+            };
+            let modified = metadata
+                .modified()
+                .map_err(|_| unavailable())?
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| unavailable())?;
+            let modified_ms = i64::try_from(modified.as_millis()).map_err(|_| unavailable())?;
+            if modified_ms >= cutoff {
+                continue;
+            }
+            let referenced = if is_staged {
+                false
+            } else {
+                self.call({
+                    let id = name.clone();
+                    move |connection| {
+                        agent_artifacts::table
+                            .find(id)
+                            .select(agent_artifacts::id)
+                            .first::<String>(connection)
+                            .optional()
+                            .map(|row| row.is_some())
+                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))
+                    }
+                })
+                .await?
+            };
+            if referenced {
+                continue;
+            }
+            match fs::remove_file(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(unavailable()),
+            }
+        }
+        Ok(more)
+    }
+
+    pub async fn get_agent_run_detail(
+        &self,
+        run_id: AgentRunId,
+        after_step_sequence: Option<u64>,
+        after_artifact_id: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunDetail> {
+        if limit == 0
+            || limit > AGENT_RUN_PAGE_LIMIT
+            || after_artifact_id.as_ref().is_some_and(|id| !valid_artifact_id(id))
+        {
+            return Err(invalid());
+        }
+        self.call(move |connection| {
+            let run = AgentRunRepository::get(connection, run_id)?.run;
+            let steps =
+                AgentRunRepository::steps_since(connection, run_id, after_step_sequence, limit)?;
+            let next_step_sequence = if steps.len() == limit as usize {
+                steps.last().map(|step| step.sequence)
+            } else {
+                None
+            };
+            let mut query = agent_artifacts::table
+                .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
+                .into_boxed();
+            if let Some(after) = after_artifact_id {
+                query = query.filter(agent_artifacts::id.gt(after));
+            }
+            let mut rows: Vec<ArtifactRow> = query
+                .order(agent_artifacts::id.asc())
+                .limit(i64::from(limit) + 1)
+                .load(connection)
+                .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+            let next_artifact_id = if rows.len() > limit as usize {
+                rows.truncate(limit as usize);
+                rows.last().map(|row| row.id.clone())
+            } else {
+                None
+            };
+            Ok(AgentRunDetail {
+                worktree_availability: worktree_availability(&run),
+                run,
+                steps,
+                artifacts: rows.into_iter().map(to_artifact).collect::<Result<Vec<_>>>()?,
+                next_step_sequence,
+                next_artifact_id,
+            })
+        })
+        .await
+    }
+
+    pub async fn write_agent_artifact(
+        &self,
+        app_data_dir: &Path,
+        run_id: AgentRunId,
+        step_sequence: Option<u64>,
+        kind: String,
+        bytes: Vec<u8>,
+        created_at_ms: i64,
+    ) -> Result<AgentArtifact> {
+        if bytes.len() > AGENT_ARTIFACT_MAX_BYTES
+            || kind.is_empty()
+            || kind.len() > ARTIFACT_KIND_MAX_BYTES
+            || kind.chars().any(char::is_control)
+            || created_at_ms < 0
+        {
+            return Err(invalid());
+        }
+        let root = artifact_root(app_data_dir)?;
+        let id = artifact_id()?;
+        let staged = root.join(format!("{id}{STAGING_SUFFIX}"));
+        let destination = root.join(&id);
+        let mut file = create_private_staging_file(&staged).map_err(|_| unavailable())?;
+        file.file_mut().write_all(&bytes).map_err(|_| unavailable())?;
+        file.file_mut().sync_all().map_err(|_| unavailable())?;
+        file.publish_as(&destination).map_err(|_| unavailable())?;
+        let row = ArtifactRow {
+            id: id.clone(),
+            run_id: run_id.to_hex(),
+            step_sequence: step_sequence
+                .map(|value| i64::try_from(value).map_err(|_| invalid()))
+                .transpose()?,
+            kind,
+            relative_path: id,
+            sha256_hex: digest_hex(&bytes),
+            size_bytes: i64::try_from(bytes.len()).map_err(|_| invalid())?,
+            created_at_ms,
+            expires_at_ms: None,
+        };
+        let result = self
+            .call(move |connection| {
+                write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
+                    AgentRunRepository::get(connection, run_id)?;
+                    let count: i64 = agent_artifacts::table
+                        .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
+                        .count()
+                        .get_result(connection)
+                        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                    if count >= AGENT_ARTIFACTS_PER_RUN_MAX {
+                        return Err(invalid());
+                    }
+                    diesel::insert_into(agent_artifacts::table)
+                        .values(&row)
+                        .execute(connection)
+                        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                    to_artifact(row)
+                })
+            })
+            .await;
+        match result {
+            Ok(artifact) => Ok(artifact),
+            Err(error) => {
+                fs::remove_file(&destination).map_err(|_| unavailable())?;
+                Err(error)
+            }
+        }
+    }
+
+    pub async fn read_agent_artifact_chunk(
+        &self,
+        app_data_dir: &Path,
+        artifact_id: String,
+        offset: u64,
+        max_bytes: u32,
+    ) -> Result<AgentArtifactChunk> {
+        if !valid_artifact_id(&artifact_id)
+            || max_bytes == 0
+            || max_bytes > AGENT_ARTIFACT_CHUNK_MAX_BYTES
+        {
+            return Err(invalid());
+        }
+        let root = artifact_root(app_data_dir)?;
+        let lookup = artifact_id.clone();
+        let row: ArtifactRow = self
+            .call(move |connection| {
+                agent_artifacts::table
+                    .find(lookup.clone())
+                    .first(connection)
+                    .optional()
+                    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
+                    .ok_or_else(|| missing(&lookup))
+            })
+            .await?;
+        if row.relative_path != artifact_id {
+            return Err(unavailable());
+        }
+        let path = root.join(&row.relative_path);
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        let file = options.open(&path).map_err(|_| missing(&artifact_id))?;
+        let size = file.metadata().map_err(|_| unavailable())?.len();
+        if size > AGENT_ARTIFACT_MAX_BYTES as u64
+            || size != u64::try_from(row.size_bytes).map_err(|_| unavailable())?
+        {
+            return Err(history_error(AgentHistoryRejection::ArtifactDigestMismatch {
+                artifact_id,
+            }));
+        }
+        let mut verified = Vec::with_capacity(size as usize);
+        file.take(AGENT_ARTIFACT_MAX_BYTES as u64 + 1)
+            .read_to_end(&mut verified)
+            .map_err(|_| unavailable())?;
+        let actual = digest_hex(&verified);
+        if verified.len() as u64 != size || actual != row.sha256_hex {
+            return Err(history_error(AgentHistoryRejection::ArtifactDigestMismatch {
+                artifact_id,
+            }));
+        }
+        if offset > size {
+            return Err(invalid());
+        }
+        let start = usize::try_from(offset).map_err(|_| invalid())?;
+        let end = start.saturating_add(max_bytes as usize).min(verified.len());
+        let bytes = verified[start..end].to_vec();
+        Ok(AgentArtifactChunk { artifact_id, offset, eof: end == verified.len(), bytes })
+    }
+
+    pub async fn sweep_agent_retention(
+        &self,
+        app_data_dir: &Path,
+        policy: AgentRetentionPolicy,
+        now_ms: i64,
+        batch_limit: u32,
+    ) -> Result<AgentRetentionSweep> {
+        if policy.terminal_run_age_ms <= 0
+            || policy.max_terminal_runs == 0
+            || now_ms < 0
+            || batch_limit == 0
+            || batch_limit > AGENT_RETENTION_BATCH_MAX
+        {
+            return Err(invalid());
+        }
+        let root = artifact_root(app_data_dir)?;
+        let (removed, paths, more) = self.call(move |connection| {
+            write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
+                let cutoff = now_ms.checked_sub(policy.terminal_run_age_ms).ok_or_else(invalid)?;
+                let candidates: Vec<String> = diesel::sql_query(
+                    "SELECT run_id FROM (SELECT run_id, updated_at_ms, ROW_NUMBER() OVER (ORDER BY updated_at_ms DESC, run_id DESC) AS rank FROM agent_runs WHERE state IN (?, ?, ?)) AS candidates WHERE (updated_at_ms < ? OR rank > ?) AND NOT EXISTS (SELECT 1 FROM microvm_sessions WHERE microvm_sessions.run_id = candidates.run_id AND (microvm_sessions.state NOT IN (?, ?) OR EXISTS (SELECT 1 FROM microvm_residue WHERE microvm_residue.session_id = microvm_sessions.session_id))) ORDER BY updated_at_ms ASC, run_id ASC LIMIT ?"
+                )
+                    .bind::<Text, _>(TERMINAL_COMPLETED)
+                    .bind::<Text, _>(TERMINAL_FAILED)
+                    .bind::<Text, _>(TERMINAL_CANCELLED)
+                    .bind::<BigInt, _>(cutoff)
+                    .bind::<BigInt, _>(i64::from(policy.max_terminal_runs))
+                    .bind::<Text, _>(MICROVM_STOPPED)
+                    .bind::<Text, _>(MICROVM_FAILED)
+                    .bind::<BigInt, _>(i64::from(batch_limit) + 1)
+                    .load::<RetainedRun>(connection)
+                    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
+                    .into_iter().map(|row| row.run_id).collect();
+                let more = candidates.len() > batch_limit as usize;
+                let selected: Vec<String> = candidates.into_iter().take(batch_limit as usize).collect();
+                let paths: Vec<String> = agent_artifacts::table
+                    .filter(agent_artifacts::run_id.eq_any(&selected))
+                    .select(agent_artifacts::relative_path)
+                    .load(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                diesel::update(bus_principals::table.filter(bus_principals::run_id.eq_any(&selected)))
+                    .set((
+                        bus_principals::run_id.eq::<Option<String>>(None),
+                        bus_principals::retired_at_ms.eq(Some(now_ms)),
+                    ))
+                    .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                diesel::delete(microvm_sessions::table.filter(microvm_sessions::run_id.eq_any(&selected)))
+                    .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                let removed = diesel::delete(agent_runs::table.filter(agent_runs::run_id.eq_any(&selected)))
+                    .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                Ok((removed, paths, more))
+            })
+        }).await?;
+        for path in paths {
+            if !valid_artifact_id(&path) {
+                return Err(unavailable());
+            }
+            match fs::remove_file(root.join(path)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(unavailable()),
+            }
+        }
+        let orphan_more = self.prune_orphan_artifacts(&root, now_ms, batch_limit).await?;
+        Ok(AgentRetentionSweep {
+            removed_runs: u32::try_from(removed).map_err(|_| unavailable())?,
+            has_more: more || orphan_more,
+        })
+    }
+}

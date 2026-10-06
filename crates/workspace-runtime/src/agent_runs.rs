@@ -71,13 +71,10 @@ pub fn validate_active_server_definitions(
     repository_path: &Path,
 ) -> Result<()> {
     for activation in activations.iter().filter(|activation| activation.active()) {
-        let definition = effective
-            .mcp_servers
-            .iter()
-            .find(|server| server.id == activation.server_id())
-            .ok_or_else(|| Error::AgentTooling {
-                reason: AgentToolingRejection::ServerActivationRejected,
-            })?;
+        let definition =
+            effective.mcp_servers.iter().find(|server| server.id == activation.server_id()).ok_or(
+                Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected },
+            )?;
         let digest = definition.definition_digest(repository_path).map_err(|_| {
             Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected }
         })?;
@@ -766,6 +763,7 @@ impl RunServices {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "guest admission states the full run envelope")]
     async fn guest_mcp_admission(
         &self,
         run_id: AgentRunId,
@@ -834,6 +832,7 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
+    #[expect(clippy::too_many_arguments, reason = "guest admission states the full run envelope")]
     pub async fn guest_mcp_admission_for_test(
         &self,
         run_id: AgentRunId,

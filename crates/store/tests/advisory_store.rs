@@ -1097,9 +1097,9 @@ fn rejected_marker_migration_from_schema_two_round_trips() {
     for table in ["advisories", "affected_packages", "affected_ranges"] {
         let count: i64 = diesel::sql_query(format!("SELECT count(*) AS value FROM {table}"))
             .get_result::<MarkerCount>(&mut connection)
-            .expect("preserved rows")
+            .expect("cleared rows")
             .value;
-        assert_eq!(count, 1);
+        assert_eq!(count, 0);
     }
 }
 
@@ -1152,6 +1152,132 @@ INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES 
         .rejected_identifiers(&mut state, Ecosystem::CratesIo, NORMALIZED_NAME, FETCHED_AT)
         .expect("migrated marker lookup");
     assert_eq!(markers, vec![MARKER_IDENTIFIER.to_owned()]);
+}
+
+fn schema_three_corpus() -> (TempDir, SqliteConnection) {
+    use diesel::connection::SimpleConnection;
+    const SCHEMA_THREE_HISTORY: &str = "CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO __diesel_schema_migrations (version) VALUES ('00000000000001'), ('00000000000002'), ('00000000000003');";
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join(ADVISORY_DATABASE_FILE_NAME);
+    let mut connection =
+        SqliteConnection::establish(path.to_str().expect("path")).expect("database");
+    connection
+        .batch_execute(include_str!("../migrations_advisory/00000000000001_corpus/up.sql"))
+        .expect("schema one");
+    connection
+        .batch_execute(include_str!("../migrations_advisory/00000000000002_osv_ranges/up.sql"))
+        .expect("schema two");
+    connection
+        .batch_execute(include_str!(
+            "../migrations_advisory/00000000000003_rejected_packages/up.sql"
+        ))
+        .expect("schema three");
+    connection.batch_execute(SCHEMA_THREE_HISTORY).expect("history");
+    (dir, connection)
+}
+
+#[test]
+fn normalized_name_migration_deduplicates_full_range_payload() {
+    use diesel::connection::SimpleConnection;
+    const ROWS: &str = r#"INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES ('cratesIo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1000000);
+INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES ('cratesIo', 'GHSA-duplicate', 'duplicate', '{"kind":"unavailable"}', '[]', 'CC0-1.0', 0);
+INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES ('cratesIo', 'GHSA-duplicate', 'mixed_name', '[]', '[]'), ('cratesIo', 'GHSA-duplicate', 'mixed-name', '[]', '[]');
+INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES ('cratesIo', 'GHSA-duplicate', 'mixed_name', 0, '0', '1.0.0', '"semver"', NULL, NULL), ('cratesIo', 'GHSA-duplicate', 'mixed-name', 0, '0', '1.0.0', '"semver"', NULL, NULL), ('cratesIo', 'GHSA-duplicate', 'mixed-name', 1, '0', '2.0.0', '"semver"', NULL, NULL);"#;
+    let (dir, mut connection) = schema_three_corpus();
+    connection.batch_execute(ROWS).expect("schema three rows");
+    drop(connection);
+    let mut corpus_store = AdvisoryStore::open(dir.path()).expect("migrate schema three");
+    let mut state =
+        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
+    corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
+    let findings = corpus_store
+        .lookup(&mut state, Ecosystem::CratesIo, "mixed-name", FETCHED_AT)
+        .expect("deduplicated lookup");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].affected_ranges.len(), 2);
+    assert_eq!(findings[0].affected_ranges[0].fixed.as_deref(), Some("1.0.0"));
+    assert_eq!(findings[0].affected_ranges[1].fixed.as_deref(), Some("2.0.0"));
+}
+
+#[test]
+fn normalized_name_migration_invalidates_over_limit_ecosystem_for_refetch() {
+    use diesel::connection::SimpleConnection;
+    const RANGES_PER_SPELLING: usize = 130;
+    const ROWS: &str = r#"INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES ('cratesIo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1000000);
+INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES ('cratesIo', 'GHSA-over-limit', 'over limit', '{"kind":"unavailable"}', '[]', 'CC0-1.0', 0);
+INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES ('cratesIo', 'GHSA-over-limit', 'mixed_name', '[]', '[]'), ('cratesIo', 'GHSA-over-limit', 'mixed-name', '[]', '[]');
+INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES ('cratesIo', 'mixed_name', 'GHSA-over-limit', 'advisoryRecordInvalid');"#;
+    let (dir, mut connection) = schema_three_corpus();
+    connection.batch_execute(ROWS).expect("schema three rows");
+    for (name, offset) in [("mixed_name", 0), ("mixed-name", RANGES_PER_SPELLING)] {
+        connection
+            .batch_execute(&format!(
+                "WITH RECURSIVE sequence(ordinal) AS (VALUES (0) UNION ALL SELECT ordinal + 1 FROM sequence WHERE ordinal + 1 < {RANGES_PER_SPELLING}) INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed, kind, last_affected, range_limit) SELECT 'cratesIo', 'GHSA-over-limit', '{name}', ordinal, CAST(ordinal + {offset} AS TEXT), NULL, '\"semver\"', NULL, NULL FROM sequence;"
+            ))
+            .expect("range rows");
+    }
+    drop(connection);
+    let mut corpus_store = AdvisoryStore::open(dir.path()).expect("migrate schema three");
+    assert_eq!(
+        corpus_store.provenance(Ecosystem::CratesIo, FETCHED_AT).expect("provenance").freshness,
+        AdvisoryFreshness::Absent
+    );
+    let path = dir.path().join(ADVISORY_DATABASE_FILE_NAME);
+    let mut connection =
+        SqliteConnection::establish(path.to_str().expect("path")).expect("database");
+    for table in [
+        "sync_provenance",
+        "advisories",
+        "affected_packages",
+        "affected_ranges",
+        "rejected_packages",
+    ] {
+        let count = diesel::sql_query(format!("SELECT count(*) AS value FROM {table}"))
+            .get_result::<MarkerCount>(&mut connection)
+            .expect("cleared ecosystem")
+            .value;
+        assert_eq!(count, 0, "{table}");
+    }
+}
+
+#[test]
+fn normalized_name_migration_down_clears_derived_corpus() {
+    use diesel::connection::SimpleConnection;
+    const ROWS: &str = r#"INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES ('npm', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1000000);
+INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES ('npm', 'GHSA-down', 'down', '{"kind":"unavailable"}', '[]', 'CC0-1.0', 0);
+INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES ('npm', 'GHSA-down', 'PACKAGE', '[]', '[]');
+INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES ('npm', 'GHSA-down', 'PACKAGE', 0, '0', '1.0.0', '"semver"', NULL, NULL);
+INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES ('npm', 'PACKAGE', 'OSV-down', 'advisoryRecordInvalid');"#;
+    let (_dir, mut connection) = schema_three_corpus();
+    connection.batch_execute(ROWS).expect("schema three rows");
+    connection
+        .batch_execute(include_str!(
+            "../migrations_advisory/00000000000004_normalized_package_names/up.sql"
+        ))
+        .expect("up normalized names");
+    connection
+        .batch_execute(include_str!(
+            "../migrations_advisory/00000000000004_normalized_package_names/down.sql"
+        ))
+        .expect("down normalized names");
+    for table in [
+        "sync_provenance",
+        "advisories",
+        "affected_packages",
+        "affected_ranges",
+        "rejected_packages",
+    ] {
+        let count = diesel::sql_query(format!("SELECT count(*) AS value FROM {table}"))
+            .get_result::<MarkerCount>(&mut connection)
+            .expect("cleared corpus")
+            .value;
+        assert_eq!(count, 0, "{table}");
+    }
+    let normalized_columns = diesel::sql_query("SELECT count(*) AS value FROM pragma_table_info('affected_packages') WHERE name = 'normalized_name'")
+        .get_result::<MarkerCount>(&mut connection)
+        .expect("old schema")
+        .value;
+    assert_eq!(normalized_columns, 0);
 }
 
 #[derive(diesel::QueryableByName)]

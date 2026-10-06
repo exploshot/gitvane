@@ -187,9 +187,9 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 751))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '4361e4ab3e71e42ad448e581bc4ebffc752ab7f1fbe196858a0a26adaf5865e2')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 750))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 754))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '08ca9403bf3bbf2ee9ee2fe24c7f2bceff29dae03e0a53db6434e961e3c09b53')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 753))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
@@ -378,6 +378,9 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('rejected_markers_and_advisories_match_normalized_registry_names', names)
         self.assertIn('rejected_marker_bound_refuses_publication_without_replacing_corpus', names)
         self.assertIn('equivalent_raw_marker_names_publish_one_identifier', names)
+        self.assertIn('normalized_name_migration_deduplicates_full_range_payload', names)
+        self.assertIn('normalized_name_migration_invalidates_over_limit_ecosystem_for_refetch', names)
+        self.assertIn('normalized_name_migration_down_clears_derived_corpus', names)
         self.assertIn('corpus_budget_stops_grouping_before_consuming_the_iterator', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])
         self.assertEqual(

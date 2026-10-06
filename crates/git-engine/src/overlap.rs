@@ -79,12 +79,14 @@ pub fn changed_ranges_bounded(
                 } else {
                     hunk.old_start().saturating_sub(RANGE_SPAN)
                 };
+                let mut replacing = false;
                 for line_index in 0..line_count {
                     let line = patch
                         .line_in_hunk(hunk_index, line_index)
                         .map_err(|error| git_err("overlap_line", error))?;
                     let range = match line.origin() {
                         ' ' => {
+                            replacing = false;
                             old_cursor =
                                 old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| Error::Diff {
                                     detail: "WIP line number exceeds the supported range"
@@ -93,6 +95,7 @@ pub fn changed_ranges_bounded(
                             continue;
                         }
                         '-' => {
+                            replacing = true;
                             old_cursor =
                                 old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| Error::Diff {
                                     detail: "WIP line number exceeds the supported range"
@@ -108,6 +111,7 @@ pub fn changed_ranges_bounded(
                                 })?,
                             }
                         }
+                        '+' if replacing => continue,
                         '+' => ChangedLineRange { start: old_cursor, end: old_cursor },
                         _ => continue,
                     };

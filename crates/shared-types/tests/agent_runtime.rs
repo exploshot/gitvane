@@ -290,6 +290,8 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::RevisionConflict { run_id: RUN_HEX.into() },
         AgentRunError::StepConflict { run_id: RUN_HEX.into() },
         AgentRunError::Capacity,
+        AgentRunError::PoolCooling,
+        AgentRunError::PoolNoAccounts,
         AgentRunError::IsolationUnavailable { required: "microVm".into() },
         AgentRunError::SessionUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },

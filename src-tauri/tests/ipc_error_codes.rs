@@ -21,6 +21,8 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         ),
         (AgentRunError::StepConflict { run_id: "run".into() }, IpcErrorCode::AgentRunStepConflict),
         (AgentRunError::Capacity, IpcErrorCode::AgentRunCapacity),
+        (AgentRunError::PoolCooling, IpcErrorCode::AgentRunPoolCooling),
+        (AgentRunError::PoolNoAccounts, IpcErrorCode::AgentRunPoolNoAccounts),
         (
             AgentRunError::IsolationUnavailable { required: "microVm".into() },
             IpcErrorCode::AgentRunIsolationUnavailable,
@@ -69,7 +71,8 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     ];
     let mapped =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
-    assert!(mapped >= 21);
+    assert!(!cases.is_empty());
+    assert!(mapped >= cases.len());
     assert_eq!(cases.len(), mapped);
     for (reason, expected) in cases {
         let error = Error::AgentRun { reason };

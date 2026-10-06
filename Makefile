@@ -68,6 +68,10 @@ endif
 
 .PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases
 
+.PHONY: repin
+repin:
+	python3 tools/ci/repin.py
+
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
 

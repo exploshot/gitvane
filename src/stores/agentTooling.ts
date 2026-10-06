@@ -47,7 +47,7 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     if (preview.value === null || grant.value.runId !== preview.value.runId
       || grant.value.fence !== preview.value.fence
       || grant.value.configurationDigest !== preview.value.configurationDigest) return 'stale'
-    if (grantExpired.value) return 'expired'
+    if (grantExpired.value || Date.now() >= grant.value.expiresAtMs) return 'expired'
     return 'current'
   })
 

@@ -62,7 +62,7 @@ export const AGENT_TOOLING_COPY = {
   attempted: 'Attempted',
   authorizationFailed: 'Authorization failed',
   decisionSources: {
-    role: 'Role', repositoryPolicy: 'Repository policy', userApproval: 'User approval',
+    broker: 'Broker', role: 'Role', repositoryPolicy: 'Repository policy', userApproval: 'User approval',
     runFence: 'Run fence', validation: 'Validation',
   } satisfies Record<ToolDecisionSource, string>,
   activation: 'MCP server activation',

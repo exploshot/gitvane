@@ -290,7 +290,7 @@ async fn diff_content_remains_inert_text() {
 #[tokio::test]
 async fn commit_diff_rejects_non_utf8_and_missing_newline_evidence() {
     let raw_cases: [&[u8]; 2] = [b"change", b"\xff\n"];
-    assert!(!raw_cases.is_empty());
+    let mut rejected = 0;
     for raw in raw_cases {
         let mut file = match diff("file.txt", "change\n") {
             ReadResult::DiffFile(file) => file,
@@ -309,7 +309,9 @@ async fn commit_diff_rejects_non_utf8_and_missing_newline_evidence() {
             result,
             Err(Error::AgentTooling { reason: AgentToolingRejection::RejectedResult })
         ));
+        rejected += 1;
     }
+    assert_eq!(rejected, 2);
 }
 
 #[tokio::test]

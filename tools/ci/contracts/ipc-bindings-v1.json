@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baselineCommit": "546ed90fe35ce80c9dd301d9b12fe7337060a1e2",
+  "baselineCommit": "9714c2c1796608abdabb70948396cbed4c62f414",
   "commandCount": 277,
   "commands": [
     "send_bus_message",
@@ -281,6 +281,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 199812,
-  "sha256": "d50d203c3e1ecaa18da5492ee9c8aea633dc46dd7e4d1677c4126cc7b9fb386d"
+  "byteLength": 200386,
+  "sha256": "78b6e36d9b884b1506c356200ea0b5baa9510f909a4e39642831480cf67f4cf6"
 }

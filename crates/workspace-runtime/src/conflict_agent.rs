@@ -1,10 +1,50 @@
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use shared_errors::{ConflictAgentRefusal, Error, Result};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentProposal, ConflictResolution,
     MergeConflict, StackOperation, StackOperationKind, StackOperationState, StackPauseReason,
 };
+
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+
+pub struct ConflictAgentAdmission {
+    scope: Arc<RepositoryScope>,
+    admission: RepositoryAdmission,
+}
+
+impl ConflictAgentAdmission {
+    pub fn new(scope: Arc<RepositoryScope>, admission: RepositoryAdmission) -> Result<Self> {
+        let admitted = Self { scope, admission };
+        admitted.validate()?;
+        Ok(admitted)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        self.scope
+            .validate_repository_admission(&self.admission)
+            .map_err(|_| refused(ConflictAgentRefusal::Unavailable))
+    }
+
+    pub fn canonical(&self) -> Result<&str> {
+        self.validate()?;
+        self.admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))
+    }
+
+    pub fn common(&self) -> Result<&Path> {
+        self.validate()?;
+        Ok(self.admission.common())
+    }
+
+    pub fn identity_path(&self) -> Result<PathBuf> {
+        Ok(self.common()?.to_path_buf())
+    }
+}
 
 pub fn bundle_for_paused_node(
     repo_path: &str,

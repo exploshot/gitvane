@@ -155,7 +155,7 @@ pub async fn list_local_agent_reviews(
         block_on(local_agent_review::list_admitted_local_agent_reviews(
             store.as_ref(),
             &repository_path,
-            &local_pull_request_id,
+            local_pull_request_id.as_str(),
         ))
     })
     .await

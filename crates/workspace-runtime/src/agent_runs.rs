@@ -9,9 +9,10 @@ use crate::repository_scope::{RepositoryScope, repository_identity_from_director
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
-    AccountLeaseGuard, AgentLaunchRequest, AgentRunFuture, GuestMcpAdmission, LaneDispatcher,
-    LaneLaunch, PoolAdmission, PoolPackage, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
-    RunnerOutputFrame, RunnerOutputStream,
+    AccountLeaseGuard, AgentCliDriver, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture,
+    ClaudeCodeDriver, CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission,
+    PoolPackage, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
+    RunnerOutputStream,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
@@ -24,6 +25,7 @@ use git_engine::{
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
+use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_bus::BusPrincipalId;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay,
@@ -33,8 +35,8 @@ use shared_types::agent_runtime::{
     validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
-use shared_types::agent_tooling::LimitSignal;
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
+use shared_types::agent_tooling::{CliSessionId, LimitSignal};
 use shared_types::microvm::GuestExit;
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerOutcome;
@@ -172,6 +174,7 @@ struct LiveRun {
     repository_path: String,
     account_lease: Option<AccountLeaseGuard>,
     account_package: Option<PoolPackage>,
+    subscription_cli: bool,
 }
 
 struct OutputSlot {
@@ -668,6 +671,7 @@ impl RunServices {
         &self,
         run_id: AgentRunId,
         lease: AccountLeaseGuard,
+        session: Option<CliSessionId>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
         Box::pin(async move {
             let _dispatch = self.dispatch_lock.lock().await;
@@ -676,8 +680,33 @@ impl RunServices {
                 return Ok(());
             }
             let package = self.account_package(&record)?.ok_or_else(persistence)?;
-            let (account_lease, lane_launch) =
+            let (account_lease, mut lane_launch) =
                 self.prepare_account_dispatch(&record, &package, lease)?;
+            if let Some(session) = session {
+                let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
+                    return Err(run_error(AgentRunError::InvalidRequest));
+                };
+                let model = command
+                    .input
+                    .provider_model()
+                    .cloned()
+                    .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
+                let request = AgentLaunchRequest::new(
+                    command.input.clone(),
+                    vec![model.clone()],
+                    command.environment.clone(),
+                )?;
+                let pool = self.current_account_pool()?.ok_or_else(persistence)?;
+                let current = account_lease.as_ref().ok_or_else(persistence)?.lease()?;
+                let tool = pool.leased_account(current)?.tool;
+                let driver: Box<dyn AgentCliDriver> = match tool {
+                    AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
+                    AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
+                };
+                let resumed =
+                    driver.resume_session(&session, &AgentResumeRequest::new(request)).await?;
+                lane_launch = Some(LaneLaunch::Subscription(resumed));
+            }
             let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
             self.dispatch(record.run, launch, account_lease, lane_launch).await?;
             Ok(())
@@ -1021,6 +1050,7 @@ impl RunServices {
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();
         let observe_cli_limits = matches!(&lane_launch, Some(LaneLaunch::Subscription(_)));
+        let subscription_cli = observe_cli_limits;
         #[cfg(feature = "test-support")]
         let observe_cli_limits = observe_cli_limits
             || run.required_isolation == IsolationClass::DirectProcess && account_lease.is_some();
@@ -1196,6 +1226,7 @@ impl RunServices {
                         repository_path,
                         account_lease,
                         account_package,
+                        subscription_cli,
                     },
                 );
                 let live = Arc::clone(&self.live);
@@ -1309,6 +1340,34 @@ impl RunServices {
                             }
                             return;
                         };
+                        let at_cap = current.run.attempt.value() >= MAX_LIMIT_ATTEMPTS;
+                        let resume_session = if entry.subscription_cli && !at_cap {
+                            async {
+                                let pool =
+                                    services.current_account_pool()?.ok_or_else(persistence)?;
+                                let lease = entry.account_lease.as_ref().ok_or_else(persistence)?;
+                                let tool = pool.leased_account(lease.lease()?)?.tool;
+                                let model = current
+                                    .input
+                                    .as_ref()
+                                    .and_then(|input| input.provider_model())
+                                    .ok_or_else(persistence)?;
+                                let output = terminal_slot.value.lock().await;
+                                let output = output
+                                    .as_ref()
+                                    .and_then(|value| value.as_ref().ok())
+                                    .ok_or_else(persistence)?;
+                                agents::limited_session_from_cli_output(
+                                    tool,
+                                    model,
+                                    output.text().as_str().as_bytes(),
+                                )
+                                .map(Some)
+                            }
+                            .await
+                        } else {
+                            Ok(None)
+                        };
                         let Some(lease) = entry.account_lease.as_mut() else {
                             eprintln!("agent run limit lease missing");
                             if let Err(error) = retire_limit_error(
@@ -1348,7 +1407,24 @@ impl RunServices {
                         if matches!(admission, PoolAdmission::Queued) {
                             entry.account_lease = None;
                         }
-                        let at_cap = current.run.attempt.value() >= MAX_LIMIT_ATTEMPTS;
+                        let resume_session = match resume_session {
+                            Ok(session) => session,
+                            Err(error) => {
+                                eprintln!("agent run limit session extraction failed: {error}");
+                                if let Err(retire_error) = retire_limit_error(
+                                    &services,
+                                    &mut entries,
+                                    &current,
+                                    RunFailure::Admission,
+                                )
+                                .await
+                                {
+                                    eprintln!("agent run limit retirement failed: {retire_error}");
+                                    services.hand_off_terminal_recovery(run_id).await;
+                                }
+                                return;
+                            }
+                        };
                         let transition = if at_cap {
                             RunTransition::Failed(RunFailure::LimitAttemptsExhausted)
                         } else {
@@ -1423,7 +1499,8 @@ impl RunServices {
                         entries.remove(&run_id);
                         drop(entries);
                         if let Some(lease) = fallback
-                            && let Err(error) = services.dispatch_fallback(run_id, lease).await
+                            && let Err(error) =
+                                services.dispatch_fallback(run_id, lease, resume_session).await
                         {
                             eprintln!("agent run fallback dispatch failed: {error}");
                         }

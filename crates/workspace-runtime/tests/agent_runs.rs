@@ -132,6 +132,13 @@ const LIMIT_RETRY_ATTEMPTS: u64 = 1;
 const FAILED_TERMINAL_TRANSITIONS: usize = 6;
 const LIMIT_RECORD: &str = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
 const TERMINAL_LIMIT_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
+const CODEX_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+const CODEX_STARTED_RECORD: &str =
+    "{\"type\":\"thread.started\",\"thread_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
+const CODEX_LIMIT_RECORD: &str =
+    "{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
+const CODEX_COMPLETED_RECORD: &str = "{\"type\":\"turn.completed\"}";
+const EXPECTED_SWITCH_DISPATCHES: usize = 2;
 const UNRELATED_FAILURE_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
 const LIMIT_MARKER: &str = ".limit-marker";
 const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
@@ -379,6 +386,121 @@ struct AdmissionProbeRunner {
 
 struct RecordingLaneRunner {
     dispatches: Arc<Mutex<Vec<bool>>>,
+}
+
+struct AccountSwitchRunner {
+    dispatches: Arc<Mutex<Vec<AccountSwitchDispatch>>>,
+}
+
+struct AccountSwitchDispatch {
+    run_id: AgentRunId,
+    worktree: PathBuf,
+    input: AgentRunInput,
+    command_input: AgentRunInput,
+    account_id: AccountId,
+    arguments: Vec<String>,
+    environment: Vec<(String, String)>,
+}
+
+impl AgentRunner for AccountSwitchRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let dispatches = Arc::clone(&self.dispatches);
+        Box::pin(async move {
+            let account_id =
+                context.account_lease.as_ref().expect("account lease").account_id.clone();
+            let Some(LaneLaunch::Subscription(command)) = context.lane_launch else {
+                panic!("subscription command missing");
+            };
+            let first = {
+                let mut calls = dispatches.lock().expect("dispatch records");
+                let first = calls.is_empty();
+                calls.push(AccountSwitchDispatch {
+                    run_id: context.run_id,
+                    worktree: context.worktree.canonical_path,
+                    input: context.input,
+                    command_input: command.input,
+                    account_id,
+                    arguments: command.arguments,
+                    environment: command.environment,
+                });
+                first
+            };
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let guest = DoorbellGuest {
+                run_id: context.run_id,
+                fence: context.lease_fence,
+                status: status.clone(),
+                events: Mutex::new(Some(events)),
+                _event_sender: sender.clone(),
+                revisions,
+                first_send_failure: None,
+            };
+            tokio::spawn(async move {
+                let terminal = if first { CODEX_LIMIT_RECORD } else { CODEX_COMPLETED_RECORD };
+                let code =
+                    if first { i32::from(FAILED_EXIT_CODE) } else { i32::from(SUCCESS_EXIT_CODE) };
+                let started = format!("{CODEX_STARTED_RECORD}\n");
+                let ended = format!("{terminal}\n");
+                assert!(
+                    sender
+                        .send(SessionEvent::Stdout {
+                            sequence: 1,
+                            bytes: started.into_bytes().try_into().expect("started bytes"),
+                        })
+                        .await
+                        .is_ok()
+                );
+                assert!(
+                    sender
+                        .send(SessionEvent::Stdout {
+                            sequence: 2,
+                            bytes: ended.into_bytes().try_into().expect("terminal bytes"),
+                        })
+                        .await
+                        .is_ok()
+                );
+                assert!(
+                    sender
+                        .send(SessionEvent::Exited {
+                            sequence: 3,
+                            outcome: shared_types::microvm::GuestExit::Code { code },
+                        })
+                        .await
+                        .is_ok()
+                );
+                assert!(
+                    status
+                        .send(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                            shared_types::microvm::GuestExit::Code { code },
+                        )))
+                        .is_ok()
+                );
+            });
+            RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
 }
 
 #[derive(Default)]
@@ -1887,6 +2009,88 @@ async fn rate_limit_fallback_lease_relaunches_the_same_run() {
     let first_cooled = pool.cooling_until(&first).expect("first cooling").is_some();
     let second_cooled = pool.cooling_until(&second).expect("second cooling").is_some();
     assert_ne!(first_cooled, second_cooled);
+    {
+        let mut fixture = fixture().await;
+        let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID];
+        assert!(!ids.is_empty());
+        let pool = model_account_pool_for(&ids);
+        let profiles = ids
+            .iter()
+            .map(|id| AccountProfile {
+                id: AccountId::try_from((*id).to_owned()).expect("account ID"),
+                tool: AccountToolKind::Codex,
+                label: MODEL_FAMILY.to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+                updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(profiles.len(), EXPECTED_SWITCH_DISPATCHES);
+        let profile_root = fixture._scratch.path().join("profiles");
+        std::fs::create_dir(&profile_root).expect("profile root");
+        for profile in &profiles {
+            std::fs::create_dir(profile_root.join(profile.directory_name()))
+                .expect("profile directory");
+        }
+        let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new()).expect("registry");
+        let dispatcher = Arc::new(
+            LaneDispatcher::new(
+                Arc::clone(&pool),
+                registry,
+                vec![Box::new(SubscriptionLane)],
+                profile_root,
+            )
+            .expect("dispatcher"),
+        );
+        let dispatches = Arc::new(Mutex::new(Vec::new()));
+        fixture.services = fixture
+            .services
+            .with_runner_for_test(Arc::new(AccountSwitchRunner {
+                dispatches: Arc::clone(&dispatches),
+            }))
+            .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+            .with_lane_dispatcher(dispatcher);
+        let mut submitted = request(&fixture.path);
+        submitted.required_isolation = IsolationClass::MicroVm;
+        submitted.input = submitted
+            .input
+            .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
+        let expected_input = submitted.input.clone();
+        let started = fixture.services.submit(submitted).await.expect("first dispatch");
+        let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+        let calls = dispatches.lock().expect("dispatches");
+        assert!(!calls.is_empty());
+        assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
+        assert_eq!(completed.run_id, started.run_id);
+        assert_eq!(completed.worktree_id, started.worktree_id);
+        assert_eq!(calls[0].run_id, calls[1].run_id);
+        assert_eq!(calls[0].worktree, calls[1].worktree);
+        assert_eq!(calls[0].input, expected_input);
+        assert_eq!(calls[1].input, expected_input);
+        assert_eq!(calls[0].command_input, expected_input);
+        assert_eq!(calls[1].command_input, expected_input);
+        assert_eq!(calls[0].account_id.as_str(), MODEL_ACCOUNT_ID);
+        assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
+        assert_ne!(calls[0].environment, calls[1].environment);
+        assert!(
+            calls[1]
+                .arguments
+                .windows(2)
+                .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
+        );
+        let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
+        assert!(matches!(
+            pool.cooling_until(&first).expect("cooldown"),
+            Some(agents::CoolingUntil::Estimated(_))
+        ));
+        let snapshot = pool.snapshot().expect("pool snapshot");
+        assert!(!snapshot.is_empty());
+        assert!(snapshot.iter().any(|account| {
+            account.id == first && account.running == 0 && account.cooling.is_some()
+        }));
+    }
 }
 
 #[tokio::test]

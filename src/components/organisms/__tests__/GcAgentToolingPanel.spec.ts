@@ -56,8 +56,8 @@ beforeEach(() => {
   ipc.previewRunToolGrant.mockResolvedValue(preview)
   ipc.listRunToolCalls.mockResolvedValue([])
   ipc.setToolApprovalScope.mockImplementation(async scope => scope)
-  ipc.approveRunToolGrant.mockResolvedValue({ runId, fence: 1, configurationDigest: digestA,
-    approvedTools: ['repository_status'], expiresAtMs: Date.now() + futureExpiryMs })
+  ipc.approveRunToolGrant.mockImplementation(async () => ({ runId, fence: 1, configurationDigest: digestA,
+    approvedTools: ['repository_status'], expiresAtMs: Date.now() + futureExpiryMs }))
   ipc.getToolingConfigurationStatus.mockImplementation(async () => ({
     servers: [{ serverId, effectiveDigest, definition: { id: serverId, transport: 'guestStdio', executable: '/bin/server', workdir: null },
       activation: recordedActivation }],

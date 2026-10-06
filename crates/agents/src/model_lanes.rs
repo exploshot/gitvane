@@ -60,7 +60,7 @@ impl LaneLaunch {
             Self::Subscription(_) => Err(rejected(AgentToolingRejection::ProtocolRejected)),
             Self::ApiKey { endpoint, handle, model, input, vendor } => {
                 run_api_key_model(
-                    ApiKeyModelLane { endpoint: endpoint, handle: handle, vendor: *vendor },
+                    ApiKeyModelLane { endpoint, handle, vendor: *vendor },
                     model,
                     input,
                     observed_at_ms,

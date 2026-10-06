@@ -96,7 +96,7 @@ impl MicroVmBackendHandle for CompletedGuest {
             .lock()
             .expect("events")
             .take()
-            .ok_or_else(|| Error::AgentRun { reason: AgentRunError::InvalidRequest })
+            .ok_or(Error::AgentRun { reason: AgentRunError::InvalidRequest })
     }
 
     fn cancel(&self) {}

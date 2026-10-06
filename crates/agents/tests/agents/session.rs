@@ -3090,7 +3090,7 @@ async fn subscription_runner_sends_resume_command_to_fake_guest() {
     let mut guest_reply = guest_frame(GUEST_ACK);
     let mut output_frame = vec![1];
     output_frame.extend_from_slice(CLI_OUTPUT);
-    assert!(CLI_FRAME_BURST > SESSION_EVENT_QUEUE_CAPACITY);
+    const { assert!(CLI_FRAME_BURST > SESSION_EVENT_QUEUE_CAPACITY) };
     for _ in 0..CLI_FRAME_BURST {
         guest_reply.extend_from_slice(&guest_frame(&output_frame));
     }

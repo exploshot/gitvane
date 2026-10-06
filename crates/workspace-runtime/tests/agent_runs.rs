@@ -2448,23 +2448,27 @@ async fn subscription_inbox_wake_reaches_driver(
     })
     .await;
     assert!(duplicated.is_err());
-    let calls = dispatches.lock().expect("wake dispatches");
-    assert_eq!(calls.len(), EXPECTED_WAKE_DISPATCHES);
-    assert!(String::from_utf8_lossy(&calls[1].stdin).contains("inbox_list"));
-    assert!(!String::from_utf8_lossy(&calls[1].stdin).contains(HOSTILE_WAKE_BODY));
-    assert!(!calls[1].arguments.join(" ").contains(HOSTILE_WAKE_BODY));
-    assert_eq!(calls[1].resume_session.as_ref().map(CliSessionId::as_str), Some(CODEX_SESSION_ID));
-    let resume_verb = match tool {
-        AccountToolKind::ClaudeCode => CLAUDE_RESUME_FLAG,
-        AccountToolKind::Codex => CODEX_RESUME_VERB,
-    };
-    assert!(
-        calls[1]
-            .arguments
-            .windows(2)
-            .any(|pair| { pair[0] == resume_verb && pair[1] == CODEX_SESSION_ID })
-    );
-    drop(calls);
+    {
+        let calls = dispatches.lock().expect("wake dispatches");
+        assert_eq!(calls.len(), EXPECTED_WAKE_DISPATCHES);
+        assert!(String::from_utf8_lossy(&calls[1].stdin).contains("inbox_list"));
+        assert!(!String::from_utf8_lossy(&calls[1].stdin).contains(HOSTILE_WAKE_BODY));
+        assert!(!calls[1].arguments.join(" ").contains(HOSTILE_WAKE_BODY));
+        assert_eq!(
+            calls[1].resume_session.as_ref().map(CliSessionId::as_str),
+            Some(CODEX_SESSION_ID)
+        );
+        let resume_verb = match tool {
+            AccountToolKind::ClaudeCode => CLAUDE_RESUME_FLAG,
+            AccountToolKind::Codex => CODEX_RESUME_VERB,
+        };
+        assert!(
+            calls[1]
+                .arguments
+                .windows(2)
+                .any(|pair| { pair[0] == resume_verb && pair[1] == CODEX_SESSION_ID })
+        );
+    }
     if check == WakeCheck::RetainedOutput {
         let output = tokio::time::timeout(
             LIVE_STATE_DEADLINE,

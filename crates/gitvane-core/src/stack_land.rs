@@ -19,6 +19,7 @@ const RECOVER_COMMAND: &str = "recover_stack_land";
 const REQUEST_CHANGED: &str = "stack land pull request changed since its binding was recorded";
 const REQUEST_NOT_OPEN: &str = "stack land pull request is neither open nor merged";
 const NON_UTF8_PATH: &str = "stack land repository path is not UTF-8";
+const CHECK_REPOSITORY_PATH: &str = "check_stack_land_repository_path";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -178,6 +179,19 @@ fn path_string(path: &Path) -> Result<String> {
         .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_owned() })
 }
 
+fn missing_worktree_error(repo_path: &str, error: Error) -> Error {
+    let path = Path::new(repo_path);
+    match path.try_exists() {
+        Ok(false) => Error::RepositoryPathUnavailable { path: path.to_path_buf() },
+        Ok(true) => error,
+        Err(source) => Error::Repo {
+            operation: CHECK_REPOSITORY_PATH,
+            path: Some(path.to_path_buf()),
+            detail: source.to_string(),
+        },
+    }
+}
+
 fn validate_repository_identity(
     stack: &Stack,
     identity: &str,
@@ -191,7 +205,10 @@ fn validate_repository_identity(
             actual: stack.repository_identity.clone(),
         }));
     }
-    let working_identity = path_string(&git_engine::repository_identity(repo_path)?)?;
+    let working_identity = path_string(
+        &git_engine::repository_identity(repo_path)
+            .map_err(|error| missing_worktree_error(repo_path, error))?,
+    )?;
     if working_identity != stack.repository_identity {
         return Err(rejection(StackRejection::RepositoryIdentityMismatch {
             command: command.to_owned(),
@@ -269,7 +286,8 @@ pub fn preview_with_provider(
     provider: &dyn StackLandProvider,
 ) -> Result<StackLandPreview> {
     let repository =
-        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+            .map_err(|error| missing_worktree_error(repo_path, error))?;
     let trunk_tip_oid = repository.land_containment(stack, remote_name)?;
     let ordered = git_engine::validate_stack(stack, &repository)?;
     let mut requests_bottom_to_top = Vec::with_capacity(stack.nodes.len());
@@ -351,6 +369,7 @@ fn write_failure<T>(outcome: Result<WriteOutcome<T>>) -> Option<Error> {
 }
 
 fn ensure_live_trunk(
+    repo_path: &str,
     preview: &StackLandPreview,
     binding: &StackProviderBinding,
     provider: &dyn StackLandProvider,
@@ -361,15 +380,18 @@ fn ensure_live_trunk(
             trunk_branch: preview.trunk_branch.clone(),
         })
     })?;
-    local_containment(preview, &live_tip)?;
+    local_containment(repo_path, preview, &live_tip)?;
     Ok(())
 }
 
-fn local_containment(preview: &StackLandPreview, live_trunk_tip_oid: &str) -> Result<String> {
-    let repository = git_engine::StackRepository::open(
-        &preview.repository_identity,
-        git_engine::STACK_ANCESTRY_MAX_COMMITS,
-    )?;
+fn local_containment(
+    repo_path: &str,
+    preview: &StackLandPreview,
+    live_trunk_tip_oid: &str,
+) -> Result<String> {
+    let repository =
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)
+            .map_err(|error| missing_worktree_error(repo_path, error))?;
     let heads: Vec<_> = preview
         .requests_bottom_to_top
         .iter()
@@ -387,6 +409,7 @@ fn local_containment(preview: &StackLandPreview, live_trunk_tip_oid: &str) -> Re
 }
 
 fn land_step(
+    repo_path: &str,
     preview: &StackLandPreview,
     plan: &StackLandRequest,
     provider: &dyn StackLandProvider,
@@ -427,14 +450,14 @@ fn land_step(
         return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
     }
     if let Some(stack_number) = native_stack_number {
-        ensure_live_trunk(preview, &plan.binding, provider)?;
+        ensure_live_trunk(repo_path, preview, &plan.binding, provider)?;
         if let Some(error) = write_failure(provider.unstack(&plan.binding, stack_number)) {
             return Err(error);
         }
         completed.unstacked = true;
     }
     if request.target.ref_name != preview.trunk_branch {
-        ensure_live_trunk(preview, &plan.binding, provider)?;
+        ensure_live_trunk(repo_path, preview, &plan.binding, provider)?;
         if let Some(error) = write_failure(provider.retarget(
             &plan.binding,
             &plan.binding.last_seen_head_oid,
@@ -452,7 +475,7 @@ fn land_step(
         && request.target.ref_name == preview.trunk_branch
         && request.native_stack.is_none()
     {
-        ensure_live_trunk(preview, &plan.binding, provider)?;
+        ensure_live_trunk(repo_path, preview, &plan.binding, provider)?;
         match provider.close(&plan.binding, &plan.binding.last_seen_head_oid, &preview.trunk_branch)
         {
             Ok(
@@ -474,6 +497,7 @@ fn land_step(
 }
 
 fn run_land(
+    repo_path: &str,
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
     recovering: bool,
@@ -482,7 +506,7 @@ fn run_land(
     let first = preview.requests_bottom_to_top.first().ok_or_else(|| {
         rejection(StackRejection::LandEmpty { stack_id: preview.stack_id.as_str().to_owned() })
     })?;
-    ensure_live_trunk(preview, &first.binding, provider)?;
+    ensure_live_trunk(repo_path, preview, &first.binding, provider)?;
     let mut results_bottom_to_top = Vec::with_capacity(preview.requests_bottom_to_top.len());
     let mut recoverable = false;
     let mut failure = None;
@@ -492,11 +516,12 @@ fn run_land(
             continue;
         }
         let mut completed = result(plan, StackLandState::Uncertain);
-        match land_step(preview, plan, provider, recovering, &mut completed) {
+        match land_step(repo_path, preview, plan, provider, recovering, &mut completed) {
             Ok(()) => {
                 recoverable |= completed.state == StackLandState::NotMerged;
                 results_bottom_to_top.push(completed);
             }
+            Err(error @ Error::RepositoryPathUnavailable { .. }) => return Err(error),
             Err(error) => {
                 results_bottom_to_top.push(completed);
                 recoverable = true;
@@ -517,17 +542,19 @@ fn run_land(
 }
 
 pub fn land_with_provider(
+    repo_path: &str,
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
 ) -> Result<StackLandReceipt> {
-    run_land(preview, provider, false)
+    run_land(repo_path, preview, provider, false)
 }
 
 pub fn recover_with_provider(
+    repo_path: &str,
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
 ) -> Result<StackLandReceipt> {
-    run_land(preview, provider, true)
+    run_land(repo_path, preview, provider, true)
 }
 
 fn persist_landed(
@@ -639,16 +666,18 @@ fn persist_or_receipt(
 }
 
 pub fn confirm_with_provider(
+    repo_path: &str,
     store: &store::SqlStore,
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
 ) -> Result<StackLandReceipt> {
     let expected = landing_store_snapshot(store, preview, true)?;
-    let receipt = land_with_provider(preview, provider)?;
+    let receipt = land_with_provider(repo_path, preview, provider)?;
     Ok(persist_or_receipt(store, preview, receipt, expected))
 }
 
 pub fn recover_with_store(
+    repo_path: &str,
     store: &store::SqlStore,
     preview: &StackLandPreview,
     provider: &dyn StackLandProvider,
@@ -681,7 +710,7 @@ pub fn recover_with_store(
         return Ok(landed_receipt(preview));
     }
     let expected = landing_store_snapshot(store, preview, false)?;
-    let receipt = recover_with_provider(preview, provider)?;
+    let receipt = recover_with_provider(repo_path, preview, provider)?;
     Ok(persist_or_receipt(store, preview, receipt, expected))
 }
 
@@ -785,7 +814,7 @@ pub fn confirm_stack_land_impl(
             stack_id: preview.stack_id.as_str().to_owned(),
         }));
     }
-    confirm_with_provider(&store, &preview, &connected)
+    confirm_with_provider(&repo_path, &store, &preview, &connected)
 }
 
 pub fn recover_stack_land_impl(
@@ -814,6 +843,7 @@ pub fn recover_stack_land_impl(
         });
     if already_landed {
         return recover_with_store(
+            &repo_path,
             &store,
             &preview,
             &ConnectedStackLandProvider::new(BoundRepositories::default()),
@@ -821,5 +851,5 @@ pub fn recover_stack_land_impl(
     }
     validate_recovery_preview(&stack, &preview)?;
     let repositories = block_on(bound_repositories(&store, provider, &stack))?;
-    recover_with_store(&store, &preview, &ConnectedStackLandProvider::new(repositories))
+    recover_with_store(&repo_path, &store, &preview, &ConnectedStackLandProvider::new(repositories))
 }

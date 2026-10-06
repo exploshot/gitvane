@@ -11,7 +11,7 @@ use std::time::Duration;
 use store::{
     BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
     StoredBusDelivery, StoredBusPageRow, StoredBusRecipient, StoredBusSend, StoredBusSendContext,
-    StoredBusSendDecision, StoredBusSendOutcome, SystemBusClock,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use tokio::sync::watch;
 
@@ -102,13 +102,15 @@ impl BusService {
         let outcome = self
             .store
             .send_validated(
-                authenticated_sender.0.clone(),
-                request.thread_id.0.clone(),
-                recipient_ids,
-                request.parent_message_id.as_ref().map(|id| id.0.clone()),
-                request.idempotency_key.clone(),
-                window_start_ms,
-                now_ms,
+                StoredBusSendRequest {
+                    sender_id: authenticated_sender.0.clone(),
+                    thread_id: request.thread_id.0.clone(),
+                    recipient_ids,
+                    parent_id: request.parent_message_id.as_ref().map(|id| id.0.clone()),
+                    idempotency_key: request.idempotency_key.clone(),
+                    window_start_ms,
+                    now_ms,
+                },
                 move |context| prepare_send(context, authenticated_sender, request, now_ms),
             )
             .await?;

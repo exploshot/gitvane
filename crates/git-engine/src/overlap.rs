@@ -142,7 +142,8 @@ pub fn changed_ranges_bounded(
         }
         changed.push(file);
         if delta.status() == Delta::Renamed {
-            if let Some(old_path) = old_path.filter(|old_path| old_path != path) {
+            if let Some(old_path) = old_path.as_ref().filter(|old_path| *old_path != path).cloned()
+            {
                 if changed.len() >= MAX_OVERLAP_FILES {
                     files_truncated = true;
                     break;

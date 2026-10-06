@@ -7,12 +7,12 @@ use shared_types::agent_runtime::{
     WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
-    AgentRole, CommitDiffRequest, GitVaneTool, RepositoryStatusRequest, ToolApproval,
-    ToolApprovalScope, ToolCallInput, ToolDecision, ToolDecisionSource, ToolPath,
+    AgentRole, CommitDiffRequest, GitVaneTool, McpServerActivation, RepositoryStatusRequest,
+    ToolApproval, ToolApprovalScope, ToolCallInput, ToolDecision, ToolDecisionSource, ToolPath,
 };
 use shared_types::repository_configuration::{
-    EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry,
-    REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+    EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
+    McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -41,6 +41,9 @@ const LINKED_DIRECTORY: &str = "z_linked";
 const WORKTREE_NAME: &str = "linked";
 const GROUP_ID: &str = "tooling-test";
 const TASK_REF: &str = "tooling-task";
+const SERVER_EXECUTABLE: &str = "gitvane";
+const WRONG_DEFINITION_DIGEST: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OWNER: &str = "tooling-owner";
 const WORKTREE_SEED: u8 = 43;
 const RUN_CREATED_AT_MS: i64 = 1;
@@ -123,6 +126,7 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
             created_at_ms: RUN_CREATED_AT_MS,
             updated_at_ms: RUN_CREATED_AT_MS,
         },
+        source_worktree_path: Some(linked.to_str().expect("linked path").to_owned()),
         task_ref: TASK_REF.to_owned(),
         input: None,
         worktree_admin_identity: None,
@@ -194,21 +198,37 @@ async fn queued_run_accepts_digest_bound_approval_before_start() {
     store::set_tool_approval_scope(fixture.store.as_ref(), ToolApprovalScope::PerRun)
         .await
         .expect("per run approval scope");
+    let repository_identity =
+        repository_identity_from_directory(&fixture.main).expect("repository identity");
+    let definition_digest = effective(&[DIFF_NAME]).mcp_servers[0]
+        .definition_digest(&fixture.linked)
+        .expect("definition digest");
+    store::set_server_activation(
+        fixture.store.as_ref(),
+        &McpServerActivation::new(
+            repository_identity.as_str().to_owned(),
+            HOST_TOOL_SERVER.to_owned(),
+            definition_digest,
+            true,
+            RUN_CREATED_AT_MS,
+        )
+        .expect("activation"),
+    )
+    .await
+    .expect("persist activation");
     let service = AgentToolingService::new(
         Arc::clone(&fixture.scope),
         Arc::clone(&fixture.store),
         workspace_source(&fixture),
     );
-    let path = fixture.main.to_str().expect("main path");
+    let path = fixture.linked.to_str().expect("linked path");
     let preview = service.preview_run_tool_grant(path, run_id()).await.expect("queued preview");
     let grant = service
-        .approve_run_tool_grant(path, run_id(), &[GitVaneTool::RepositoryStatus])
+        .approve_run_tool_grant(path, run_id(), &[GitVaneTool::CommitDiff])
         .await
         .expect("queued approval");
     assert_eq!(grant.configuration_digest(), preview.configuration_digest());
-    assert_eq!(grant.approved_tools(), &[GitVaneTool::RepositoryStatus]);
-    let repository_identity =
-        repository_identity_from_directory(&fixture.main).expect("repository identity");
+    assert_eq!(grant.approved_tools(), &[GitVaneTool::CommitDiff]);
     let matching = store::matching_tool_approvals(
         fixture.store.as_ref(),
         run_id(),
@@ -217,7 +237,7 @@ async fn queued_run_accepts_digest_bound_approval_before_start() {
     )
     .await
     .expect("queued approval lookup");
-    assert_eq!(matching, vec![GitVaneTool::RepositoryStatus]);
+    assert_eq!(matching, vec![GitVaneTool::CommitDiff]);
     let other_run = store::matching_tool_approvals(
         fixture.store.as_ref(),
         AgentRunId::from_bytes([WORKTREE_SEED; 16]),
@@ -227,6 +247,48 @@ async fn queued_run_accepts_digest_bound_approval_before_start() {
     .await
     .expect("other run approval lookup");
     assert!(other_run.is_empty());
+}
+
+#[tokio::test]
+async fn queued_approval_refuses_another_worktree_in_the_same_repository() {
+    let fixture = workspace_fixture_with_state(false).await;
+    let service = AgentToolingService::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        workspace_source(&fixture),
+    );
+    let wrong_path = fixture.main.to_str().expect("main path");
+    assert!(matches!(
+        service.preview_run_tool_grant(wrong_path, run_id()).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+    ));
+}
+
+#[tokio::test]
+async fn queued_approval_refuses_activation_with_another_definition_digest() {
+    let fixture = workspace_fixture_with_state(false).await;
+    let identity = repository_identity_from_directory(&fixture.main).expect("repository identity");
+    let activation = McpServerActivation::new(
+        identity.as_str().to_owned(),
+        HOST_TOOL_SERVER.to_owned(),
+        WRONG_DEFINITION_DIGEST.to_owned(),
+        true,
+        RUN_CREATED_AT_MS,
+    )
+    .expect("activation");
+    store::set_server_activation(fixture.store.as_ref(), &activation)
+        .await
+        .expect("activation stored");
+    let service = AgentToolingService::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        workspace_source(&fixture),
+    );
+    let path = fixture.linked.to_str().expect("linked path");
+    assert!(matches!(
+        service.approve_run_tool_grant(path, run_id(), &[GitVaneTool::CommitDiff]).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
 }
 
 struct LeaseBreakingSource {
@@ -372,7 +434,14 @@ fn effective(permitted: &[&str]) -> EffectiveConfiguration {
                 })
                 .collect(),
         },
-        mcp_servers: Vec::new(),
+        mcp_servers: vec![McpServerDefinition {
+            id: HOST_TOOL_SERVER.to_owned(),
+            transport: McpServerTransport::GuestStdio,
+            executable: SERVER_EXECUTABLE.to_owned(),
+            args: Vec::new(),
+            env_refs: Vec::new(),
+            workdir: None,
+        }],
     }
 }
 

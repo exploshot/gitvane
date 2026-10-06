@@ -23,7 +23,7 @@ const INVALID_DIGEST: &str = "invalid-digest";
 const SERVER_ID: &str = "example-server";
 const SECRET_MARKER: &str = "example-private-token";
 #[cfg(feature = "mcp-bridge")]
-const BRIDGE_DENIED_COMMAND_COUNT: usize = 6;
+const BRIDGE_DENIED_COMMAND_COUNT: usize = 7;
 
 #[derive(Clone)]
 struct FakeSource {
@@ -209,6 +209,24 @@ async fn global_approval_scope_round_trips() {
     );
 }
 
+#[tokio::test]
+async fn tooling_configuration_status_reads_persisted_scope_and_denies_ungranted_path() {
+    let fixture = fixture();
+    fixture.service.set_tool_approval_scope(ToolApprovalScope::PerRun).await.expect("scope set");
+    let status = fixture
+        .service
+        .get_tooling_configuration_status(&fixture.main, None)
+        .await
+        .expect("status");
+    assert!(status.servers.is_empty());
+    assert_eq!(status.approval_scope, ToolApprovalScope::PerRun);
+    assert!(status.approved_tools.is_none());
+    assert_refused(
+        fixture.service.get_tooling_configuration_status(&fixture.ungranted, None).await,
+        AgentToolingRejection::Denied,
+    );
+}
+
 #[test]
 fn tooling_errors_and_bindings_expose_only_safe_metadata() {
     let error = IpcError::from(Error::AgentTooling { reason: AgentToolingRejection::Denied });
@@ -223,6 +241,7 @@ fn tooling_errors_and_bindings_expose_only_safe_metadata() {
         "approveRunToolGrant",
         "listRunToolCalls",
         "setMcpServerActivation",
+        "getToolingConfigurationStatus",
         "getToolApprovalScope",
         "setToolApprovalScope",
     ];
@@ -276,6 +295,13 @@ async fn bridge_executed_js_cannot_invoke_agent_tooling_commands() {
         )
         .await
         .expect_err("activation denied"),
+        ngg::agent_tooling_commands::get_tooling_configuration_status(
+            String::new(),
+            None,
+            service.clone(),
+        )
+        .await
+        .expect_err("configuration status denied"),
         ngg::agent_tooling_commands::get_tool_approval_scope(service.clone())
             .await
             .expect_err("scope read denied"),

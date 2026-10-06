@@ -59,6 +59,7 @@ fn queued() -> AgentRunRecord {
             created_at_ms: FIRST_TIME,
             updated_at_ms: FIRST_TIME,
         },
+        source_worktree_path: None,
         task_ref: TASK.to_owned(),
         input: None,
         worktree_admin_identity: None,

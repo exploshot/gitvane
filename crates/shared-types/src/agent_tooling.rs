@@ -1083,6 +1083,22 @@ pub struct McpServerActivation {
     updated_at_ms: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpServerStatus {
+    pub server_id: String,
+    pub effective_digest: String,
+    pub activation: Option<McpServerActivation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolingConfigurationStatus {
+    pub servers: Vec<McpServerStatus>,
+    pub approval_scope: ToolApprovalScope,
+    pub approved_tools: Option<Vec<GitVaneTool>>,
+}
+
 impl McpServerActivation {
     pub fn new(
         repository_identity: String,

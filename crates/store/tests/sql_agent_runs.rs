@@ -14,13 +14,14 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000074";
+const LATEST_VERSION: &str = "00000000000075";
 const INPUT_VERSION: &str = "00000000000073";
 const PRE_INPUT_VERSION: &str = "00000000000072";
-const UNREAD_OUTPUT_VERSION: &str = LATEST_VERSION;
+const UNREAD_OUTPUT_VERSION: &str = "00000000000074";
+const SOURCE_WORKTREE: &str = "/tmp/gitvane-agent-source";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 74;
+const MIGRATION_COUNT: usize = 75;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;
@@ -60,6 +61,7 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
             created_at_ms,
             updated_at_ms: created_at_ms,
         },
+        source_worktree_path: None,
         task_ref: format!("task-{seed}"),
         input: None,
         worktree_admin_identity: None,
@@ -68,6 +70,18 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
         owner_instance_id: None,
         ended_at_ms: None,
     }
+}
+
+#[test]
+fn queued_source_worktree_survives_store_round_trip() {
+    let directory = scratch();
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let mut queued = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    queued.source_worktree_path = Some(SOURCE_WORKTREE.to_owned());
+    runtime.block_on(store.insert_agent_run(queued.clone())).expect("insert");
+    let read = runtime.block_on(store.get_agent_run(queued.run.run_id)).expect("read");
+    assert_eq!(read.source_worktree_path.as_deref(), Some(SOURCE_WORKTREE));
 }
 
 fn advance(

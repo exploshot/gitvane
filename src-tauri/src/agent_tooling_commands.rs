@@ -4,7 +4,7 @@ use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
     GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
-    ToolCallRecord,
+    ToolCallRecord, ToolingConfigurationStatus,
 };
 use std::sync::Arc;
 use tauri::State;
@@ -83,6 +83,17 @@ pub async fn set_mcp_server_activation(
         .set_mcp_server_activation(&repository_path, server_id, definition_digest, active)
         .await
         .map_err(safe_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_tooling_configuration_status(
+    repository_path: String,
+    run_id: Option<AgentRunId>,
+    service: State<'_, Arc<DesktopToolingService>>,
+) -> Result<ToolingConfigurationStatus, IpcError> {
+    require_tooling_ipc()?;
+    service.get_tooling_configuration_status(&repository_path, run_id).await.map_err(safe_error)
 }
 
 #[tauri::command]

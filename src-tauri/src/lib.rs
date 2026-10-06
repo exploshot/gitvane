@@ -142,6 +142,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_tooling_commands::approve_run_tool_grant,
             agent_tooling_commands::list_run_tool_calls,
             agent_tooling_commands::set_mcp_server_activation,
+            agent_tooling_commands::get_tooling_configuration_status,
             agent_tooling_commands::get_tool_approval_scope,
             agent_tooling_commands::set_tool_approval_scope,
             recent_repository_commands::load_recent_repositories,

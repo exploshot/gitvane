@@ -484,8 +484,6 @@ async fn store_guest_mcp_configuration(
     policy: McpPolicy,
     approved_tools: &[GitVaneTool],
 ) -> String {
-    let repository_identity =
-        repository_identity_from_directory(&fixture.path).expect("repository identity");
     let definition = McpServerDefinition {
         id: ACTIVATED_SERVER_ID.to_owned(),
         transport: McpServerTransport::GuestStdio,
@@ -494,6 +492,17 @@ async fn store_guest_mcp_configuration(
         env_refs: Vec::new(),
         workdir: None,
     };
+    store_guest_mcp_configuration_with_definition(fixture, policy, approved_tools, definition).await
+}
+
+async fn store_guest_mcp_configuration_with_definition(
+    fixture: &Fixture,
+    policy: McpPolicy,
+    approved_tools: &[GitVaneTool],
+    definition: McpServerDefinition,
+) -> String {
+    let repository_identity =
+        repository_identity_from_directory(&fixture.path).expect("repository identity");
     let configuration = RepositoryConfiguration::new_with_servers(
         ConfigurationScope::Repository,
         Vec::new(),
@@ -555,6 +564,104 @@ async fn store_guest_mcp_configuration(
             .expect("stored approval");
     }
     configuration_digest
+}
+
+#[tokio::test]
+async fn launch_uses_created_worktree_bytes_after_source_executable_changes() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let source_executable = fixture.path.join(DEFINITION_FILE);
+    std::fs::write(&source_executable, DEFINITION_ORIGINAL_BYTES).expect("source executable");
+    std::fs::set_permissions(
+        &source_executable,
+        std::fs::Permissions::from_mode(DEFINITION_EXECUTABLE_MODE),
+    )
+    .expect("source permissions");
+    let run_path = fixture._scratch.path().join(DEFINITION_RUN);
+    std::fs::create_dir(&run_path).expect("run directory");
+    let run_executable = run_path.join(DEFINITION_FILE);
+    std::fs::copy(&source_executable, &run_executable).expect("run executable");
+    std::fs::set_permissions(
+        &run_executable,
+        std::fs::Permissions::from_mode(DEFINITION_EXECUTABLE_MODE),
+    )
+    .expect("run permissions");
+    let definition = McpServerDefinition {
+        id: ACTIVATED_SERVER_ID.to_owned(),
+        transport: McpServerTransport::GuestStdio,
+        executable: DEFINITION_EXECUTABLE.to_owned(),
+        args: Vec::new(),
+        env_refs: Vec::new(),
+        workdir: None,
+    };
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![McpPolicyEntry {
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: REPOSITORY_STATUS_TOOL.to_owned(),
+            decision: McpDecision::Allow,
+        }],
+    };
+    store_guest_mcp_configuration_with_definition(
+        &fixture,
+        policy,
+        &[GitVaneTool::RepositoryStatus],
+        definition,
+    )
+    .await;
+    std::fs::write(&source_executable, DEFINITION_CHANGED_BYTES).expect("source changed");
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    let source_path = fixture.path.to_str().expect("source path");
+    let admission = fixture
+        .services
+        .guest_mcp_admission_for_test(
+            AgentRunId::generate().expect("run ID"),
+            RunKind::Reviewer,
+            identity.as_str(),
+            source_path,
+            &run_path,
+            FIRST_FENCE,
+            LIVE_STATE_DEADLINE,
+        )
+        .await
+        .expect("admission");
+    assert!(admission.is_some());
+}
+
+#[tokio::test]
+async fn tooling_status_reads_effective_digest_activation_and_approval() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![McpPolicyEntry {
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: REPOSITORY_STATUS_TOOL.to_owned(),
+            decision: McpDecision::Allow,
+        }],
+    };
+    store_guest_mcp_configuration(&fixture, policy, &[GitVaneTool::RepositoryStatus]).await;
+    let mut run_request = request(&fixture.path);
+    run_request.kind = RunKind::Reviewer;
+    run_request.required_isolation = IsolationClass::MicroVm;
+    let queued = fixture.services.admit_queued_for_test(run_request).await.expect("queued run");
+    let source = WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        Arc::new(StoreToolConfiguration::new(Arc::clone(&fixture.store))),
+    );
+    let tooling =
+        AgentToolingService::new(Arc::clone(&fixture.scope), Arc::clone(&fixture.store), source);
+    let path = fixture.path.to_str().expect("repository path");
+    let status = tooling
+        .get_tooling_configuration_status(path, Some(queued.run_id))
+        .await
+        .expect("tooling status");
+    assert_eq!(status.servers.len(), EXPECTED_ADMITTED_SERVERS);
+    assert_eq!(status.servers[0].server_id, ACTIVATED_SERVER_ID);
+    let activation = status.servers[0].activation.as_ref().expect("stored activation");
+    assert!(activation.active());
+    assert_eq!(status.servers[0].effective_digest, activation.definition_digest());
+    assert_eq!(status.approval_scope, ToolApprovalScope::Global);
+    assert_eq!(status.approved_tools, Some(vec![GitVaneTool::RepositoryStatus]));
 }
 
 #[tokio::test]

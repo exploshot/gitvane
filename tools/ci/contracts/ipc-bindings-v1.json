@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "9714c2c1796608abdabb70948396cbed4c62f414",
-  "commandCount": 277,
+  "commandCount": 283,
   "commands": [
     "send_bus_message",
     "list_bus_inbox",
@@ -21,6 +21,12 @@
     "pause_agent_run",
     "resume_agent_run",
     "subscribe_agent_runs",
+    "preview_run_tool_grant",
+    "approve_run_tool_grant",
+    "list_run_tool_calls",
+    "set_mcp_server_activation",
+    "get_tool_approval_scope",
+    "set_tool_approval_scope",
     "load_recent_repositories",
     "replace_recent_repositories",
     "list_issue_tracker_connections",

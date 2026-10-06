@@ -3,22 +3,29 @@ use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
 use agents::RepositoryLeaseFence;
+use git_engine::list_worktrees;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::{AgentRunId, RunKind, RunState};
 use shared_types::agent_tooling::{
-    AgentRole, GitVaneTool, MAX_ROLE_TOOLS, RoleToolTemplate, RunToolGrant, RunToolGrantPreview,
-    ToolApproval, ToolApprovalScope, ToolCallInput, ToolDecision, ToolDecisionSource,
-    ToolGrantPreviewDecision,
+    AgentRole, GitVaneTool, MAX_ROLE_TOOLS, McpServerActivation, RoleToolTemplate, RunToolGrant,
+    RunToolGrantPreview, ToolApproval, ToolApprovalScope, ToolCallInput, ToolCallRecord,
+    ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
 };
-use shared_types::repository_configuration::EffectiveConfiguration;
+use shared_types::repository_configuration::{
+    EffectiveConfiguration, ResolutionContext, resolve_configuration,
+};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use store::{SqlStore, get_tool_approval_scope, matching_tool_approvals, put_tool_approval};
+use store::{
+    SqlStore, get_tool_approval_scope, list_tool_calls, matching_tool_approvals, put_tool_approval,
+    set_server_activation, set_tool_approval_scope,
+};
 use tokio::sync::Mutex;
 
 pub const HOST_TOOL_SERVER: &str = "gitvane-mcp-server";
@@ -98,7 +105,50 @@ pub trait ToolingSource: Send + Sync {
 }
 
 pub trait ToolConfigurationSource: Send + Sync {
-    fn resolve(&self, admission: &RepositoryAdmission) -> Result<EffectiveConfiguration>;
+    fn resolve<'a>(
+        &'a self,
+        admission: &'a RepositoryAdmission,
+    ) -> Pin<Box<dyn Future<Output = Result<EffectiveConfiguration>> + Send + 'a>>;
+}
+
+pub struct StoreToolConfiguration {
+    store: Arc<SqlStore>,
+}
+
+impl StoreToolConfiguration {
+    pub fn new(store: Arc<SqlStore>) -> Self {
+        Self { store }
+    }
+}
+
+impl ToolConfigurationSource for StoreToolConfiguration {
+    fn resolve<'a>(
+        &'a self,
+        admission: &'a RepositoryAdmission,
+    ) -> Pin<Box<dyn Future<Output = Result<EffectiveConfiguration>> + Send + 'a>> {
+        Box::pin(async move {
+            let worktree_path = admission
+                .canonical()
+                .to_str()
+                .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+            let worktree = list_worktrees(worktree_path)
+                .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?
+                .into_iter()
+                .find(|worktree| worktree.path == worktree_path)
+                .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+            let identity = repository_identity_from_directory(admission.common())?;
+            let layers = self.store.list_repository_configurations(identity.as_str()).await?;
+            let worktree_identity = repository_identity_from_directory(admission.canonical())?;
+            resolve_configuration(
+                &layers,
+                &ResolutionContext {
+                    branch_name: worktree.branch_name,
+                    worktree_identity: Some(worktree_identity.as_str().to_owned()),
+                },
+            )
+            .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))
+        })
+    }
 }
 
 pub struct WorkspaceToolingSource {
@@ -158,7 +208,7 @@ impl ToolingSource for WorkspaceToolingSource {
         }
         let repository_identity =
             repository_identity_from_directory(admission.common())?.as_str().to_owned();
-        let effective = self.configuration.resolve(&admission)?;
+        let effective = self.configuration.resolve(&admission).await?;
         Ok(ToolingContext {
             run_id,
             fence,
@@ -373,5 +423,130 @@ impl<S: ToolingSource> RunTooling<S> {
             return Err(rejected(AgentToolingRejection::StaleGrant));
         }
         Ok(ToolDecision::Allowed)
+    }
+}
+
+pub struct AgentToolingService<S> {
+    scope: Arc<RepositoryScope>,
+    store: Arc<SqlStore>,
+    tooling: RunTooling<S>,
+}
+
+impl<S: ToolingSource> AgentToolingService<S> {
+    pub fn new(scope: Arc<RepositoryScope>, store: Arc<SqlStore>, source: S) -> Self {
+        Self { scope, store, tooling: RunTooling::new(source) }
+    }
+
+    fn admit_path(&self, repository_path: &str) -> Result<RepositoryAdmission> {
+        self.scope
+            .admit(Path::new(repository_path))
+            .map_err(|_| rejected(AgentToolingRejection::Denied))
+    }
+
+    async fn admit_run_path(
+        &self,
+        repository_path: &str,
+        run_id: AgentRunId,
+    ) -> Result<ToolingContext> {
+        let admission = self.admit_path(repository_path)?;
+        let context = self.tooling.context(run_id).await?;
+        let identity = repository_identity_from_directory(admission.common())
+            .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+        if identity.as_str() != context.repository_identity {
+            return Err(rejected(AgentToolingRejection::Denied));
+        }
+        Ok(context)
+    }
+
+    async fn admit_recorded_run_path(
+        &self,
+        repository_path: &str,
+        run_id: AgentRunId,
+    ) -> Result<()> {
+        let admission = self.admit_path(repository_path)?;
+        let record = self
+            .store
+            .get_agent_run(run_id)
+            .await
+            .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+        if admission.common() != Path::new(&record.run.repository_id) {
+            return Err(rejected(AgentToolingRejection::Denied));
+        }
+        Ok(())
+    }
+
+    pub async fn preview_run_tool_grant(
+        &self,
+        repository_path: &str,
+        run_id: AgentRunId,
+    ) -> Result<RunToolGrantPreview> {
+        self.admit_run_path(repository_path, run_id).await?;
+        self.tooling.preview_run_tool_grant(run_id).await
+    }
+
+    pub async fn approve_run_tool_grant(
+        &self,
+        repository_path: &str,
+        run_id: AgentRunId,
+        tools: &[GitVaneTool],
+    ) -> Result<RunToolGrant> {
+        self.admit_run_path(repository_path, run_id).await?;
+        self.tooling.approve_run_tool_grant(run_id, tools).await
+    }
+
+    pub async fn list_run_tool_calls(
+        &self,
+        repository_path: &str,
+        run_id: AgentRunId,
+    ) -> Result<Vec<ToolCallRecord>> {
+        self.admit_recorded_run_path(repository_path, run_id).await?;
+        list_tool_calls(&self.store, &run_id).await
+    }
+
+    pub async fn set_mcp_server_activation(
+        &self,
+        repository_path: &str,
+        server_id: String,
+        definition_digest: String,
+        active: bool,
+    ) -> Result<McpServerActivation> {
+        let admission = self.admit_path(repository_path)?;
+        let identity = repository_identity_from_directory(admission.common())
+            .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+        let activation = McpServerActivation::new(
+            identity.as_str().to_owned(),
+            server_id,
+            definition_digest,
+            active,
+            now_ms()?,
+        )
+        .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+        let configuration_source = StoreToolConfiguration::new(Arc::clone(&self.store));
+        let configuration = configuration_source.resolve(&admission).await?;
+        let definition = configuration
+            .mcp_servers
+            .iter()
+            .find(|definition| definition.id == activation.server_id())
+            .ok_or_else(|| rejected(AgentToolingRejection::ServerActivationRejected))?;
+        let expected_digest = definition
+            .definition_digest(admission.canonical())
+            .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+        if activation.definition_digest() != expected_digest {
+            return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+        }
+        set_server_activation(&self.store, &activation).await?;
+        Ok(activation)
+    }
+
+    pub async fn get_tool_approval_scope(&self) -> Result<ToolApprovalScope> {
+        get_tool_approval_scope(&self.store).await
+    }
+
+    pub async fn set_tool_approval_scope(
+        &self,
+        scope: ToolApprovalScope,
+    ) -> Result<ToolApprovalScope> {
+        set_tool_approval_scope(&self.store, scope).await?;
+        get_tool_approval_scope(&self.store).await
     }
 }

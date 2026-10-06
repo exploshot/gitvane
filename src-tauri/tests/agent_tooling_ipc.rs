@@ -1,0 +1,239 @@
+use agents::RepositoryLeaseFence;
+use ngg::error::{IpcError, IpcErrorCode};
+use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_tooling::{AgentRole, GitVaneTool, ToolApproval, ToolApprovalScope};
+use shared_types::repository_configuration::{
+    EffectiveConfiguration, McpDecision, McpPolicy, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+use workspace_runtime::agent_tooling::{AgentToolingService, ToolingContext, ToolingSource};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+
+const RUN_SEED: u8 = 71;
+const FOREIGN_RUN_SEED: u8 = 72;
+const FENCE: u64 = 5;
+const MAIN_REPOSITORY: &str = "main";
+const FOREIGN_REPOSITORY: &str = "foreign";
+const UNGRANTED_REPOSITORY: &str = "ungranted";
+const INVALID_DIGEST: &str = "invalid-digest";
+const SERVER_ID: &str = "example-server";
+const SECRET_MARKER: &str = "example-private-token";
+
+#[derive(Clone)]
+struct FakeSource {
+    repository_identity: String,
+    worktree_path: PathBuf,
+}
+
+impl ToolingSource for FakeSource {
+    async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
+        if run_id != AgentRunId::from_bytes([RUN_SEED; 16]) {
+            return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
+        }
+        Ok(ToolingContext {
+            run_id,
+            fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+            role: AgentRole::Author,
+            repository_identity: self.repository_identity.clone(),
+            worktree_path: self.worktree_path.clone(),
+            effective: EffectiveConfiguration {
+                schema_version: REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+                applied_scopes: Vec::new(),
+                rules: Vec::new(),
+                skills: Vec::new(),
+                mcp_policy: McpPolicy { default_decision: McpDecision::Deny, entries: Vec::new() },
+                mcp_servers: Vec::new(),
+            },
+        })
+    }
+
+    async fn approval_scope(&self) -> Result<ToolApprovalScope> {
+        Ok(ToolApprovalScope::Global)
+    }
+
+    async fn put_approval(&self, _: &str, _: &ToolApproval) -> Result<()> {
+        Ok(())
+    }
+
+    async fn matching_approvals(
+        &self,
+        _: AgentRunId,
+        _: &str,
+        _: &str,
+    ) -> Result<Vec<GitVaneTool>> {
+        Ok(Vec::new())
+    }
+}
+
+struct Fixture {
+    _scratch: tempfile::TempDir,
+    main: String,
+    foreign: String,
+    ungranted: String,
+    service: AgentToolingService<FakeSource>,
+}
+
+fn fixture() -> Fixture {
+    let scratch = tempfile::tempdir().expect("temporary root");
+    let main = scratch.path().join(MAIN_REPOSITORY);
+    let foreign = scratch.path().join(FOREIGN_REPOSITORY);
+    let ungranted = scratch.path().join(UNGRANTED_REPOSITORY);
+    for path in [&main, &foreign, &ungranted] {
+        git2::Repository::init(path).expect("repository");
+    }
+    let main = main.canonicalize().expect("canonical main");
+    let foreign = foreign.canonicalize().expect("canonical foreign");
+    let ungranted = ungranted.canonicalize().expect("canonical ungranted");
+    let scope = Arc::new(RepositoryScope::default());
+    for path in [&main, &foreign] {
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(path).expect("identity"),
+                path,
+                GrantSource::UserDialog,
+            )
+            .expect("grant");
+    }
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
+    let source = FakeSource {
+        repository_identity: repository_identity_from_directory(&main)
+            .expect("main identity")
+            .as_str()
+            .to_owned(),
+        worktree_path: main.clone(),
+    };
+    Fixture {
+        _scratch: scratch,
+        main: main.to_str().expect("main path").to_owned(),
+        foreign: foreign.to_str().expect("foreign path").to_owned(),
+        ungranted: ungranted.to_str().expect("ungranted path").to_owned(),
+        service: AgentToolingService::new(scope, store, source),
+    }
+}
+
+fn run_id() -> AgentRunId {
+    AgentRunId::from_bytes([RUN_SEED; 16])
+}
+
+fn assert_refused<T>(result: Result<T>, reason: AgentToolingRejection) {
+    assert!(matches!(result, Err(Error::AgentTooling { reason: actual }) if actual == reason));
+}
+
+#[tokio::test]
+async fn run_tooling_refuses_foreign_run_repository_and_ungranted_path() {
+    let fixture = fixture();
+    let preview = fixture.service.preview_run_tool_grant(&fixture.main, run_id()).await;
+    assert!(preview.is_ok());
+    assert_refused(
+        fixture
+            .service
+            .preview_run_tool_grant(&fixture.main, AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]))
+            .await,
+        AgentToolingRejection::StaleGrant,
+    );
+    assert_refused(
+        fixture.service.preview_run_tool_grant(&fixture.foreign, run_id()).await,
+        AgentToolingRejection::Denied,
+    );
+    assert_refused(
+        fixture.service.list_run_tool_calls(&fixture.ungranted, run_id()).await,
+        AgentToolingRejection::Denied,
+    );
+    assert_refused(
+        fixture.service.approve_run_tool_grant(&fixture.foreign, run_id(), &[]).await,
+        AgentToolingRejection::Denied,
+    );
+}
+
+#[tokio::test]
+async fn activation_refuses_invalid_digest_before_reading_configuration() {
+    let fixture = fixture();
+    assert_refused(
+        fixture
+            .service
+            .set_mcp_server_activation(
+                &fixture.main,
+                SERVER_ID.to_owned(),
+                INVALID_DIGEST.to_owned(),
+                true,
+            )
+            .await,
+        AgentToolingRejection::ServerActivationRejected,
+    );
+    assert_refused(
+        fixture
+            .service
+            .set_mcp_server_activation(
+                &fixture.ungranted,
+                SERVER_ID.to_owned(),
+                INVALID_DIGEST.to_owned(),
+                true,
+            )
+            .await,
+        AgentToolingRejection::Denied,
+    );
+}
+
+#[tokio::test]
+async fn global_approval_scope_round_trips() {
+    let fixture = fixture();
+    assert_eq!(
+        fixture.service.get_tool_approval_scope().await.expect("initial scope"),
+        ToolApprovalScope::Global
+    );
+    assert_eq!(
+        fixture.service.set_tool_approval_scope(ToolApprovalScope::PerRun).await.expect("per run"),
+        ToolApprovalScope::PerRun,
+    );
+    assert_eq!(
+        fixture.service.set_tool_approval_scope(ToolApprovalScope::Global).await.expect("global"),
+        ToolApprovalScope::Global,
+    );
+    assert_eq!(
+        fixture.service.get_tool_approval_scope().await.expect("saved scope"),
+        ToolApprovalScope::Global
+    );
+}
+
+#[test]
+fn tooling_errors_and_bindings_expose_only_safe_metadata() {
+    let error = IpcError::from(Error::AgentTooling { reason: AgentToolingRejection::Denied });
+    assert_eq!(error.code, IpcErrorCode::AgentToolingDenied);
+    let serialized = serde_json::to_string(&error).expect("serialized refusal");
+    assert!(!serialized.contains(SECRET_MARKER));
+    assert!(error.refusal.expect("typed refusal").matches_code("agent_tooling_denied"));
+    let bindings =
+        ngg::specta_builder().export_str(ngg::specta_typescript_config()).expect("typed bindings");
+    let command_names = [
+        "previewRunToolGrant",
+        "approveRunToolGrant",
+        "listRunToolCalls",
+        "setMcpServerActivation",
+        "getToolApprovalScope",
+        "setToolApprovalScope",
+    ];
+    assert!(!command_names.is_empty());
+    for name in command_names {
+        assert!(bindings.contains(&format!("async {name}(")));
+    }
+    let tool_call_type = bindings
+        .lines()
+        .find(|line| line.starts_with("export type ToolCallRecord ="))
+        .expect("tool call metadata type");
+    assert!(!tool_call_type.contains("token"));
+    assert!(!tool_call_type.contains("raw"));
+}
+
+#[test]
+fn debug_bridge_does_not_register_agent_tools() {
+    let source = include_str!("../src/main.rs");
+    let module = source.split("mod mcp {").nth(1).expect("development bridge module");
+    let module = module.split("const NORMAL_EXIT_CODE").next().expect("bridge boundary");
+    assert!(module.contains("tauri_plugin_mcp_bridge::Builder"));
+    assert!(!module.contains("agent_tooling_commands"));
+    assert!(!module.contains("AgentToolingService"));
+}

@@ -391,6 +391,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         }
     });
     manage_once(app, run_services, AGENT_RUN_SERVICES_ALREADY_MANAGED)?;
+    app.manage(ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store)));
     let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
     app.manage(Arc::new(graph_cache));
     app.manage(Arc::new(ngg::history_index::HistoryIndexService::new(

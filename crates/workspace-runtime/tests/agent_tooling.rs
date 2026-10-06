@@ -53,14 +53,21 @@ struct PathConfiguration {
 }
 
 impl ToolConfigurationSource for PathConfiguration {
-    fn resolve(&self, admission: &RepositoryAdmission) -> Result<EffectiveConfiguration> {
-        if admission.canonical() == self.main {
-            Ok(effective(&[STATUS_NAME]))
-        } else if admission.canonical() == self.linked {
-            Ok(effective(&[DIFF_NAME]))
-        } else {
-            Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
-        }
+    fn resolve<'a>(
+        &'a self,
+        admission: &'a RepositoryAdmission,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<EffectiveConfiguration>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            if admission.canonical() == self.main {
+                Ok(effective(&[STATUS_NAME]))
+            } else if admission.canonical() == self.linked {
+                Ok(effective(&[DIFF_NAME]))
+            } else {
+                Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+            }
+        })
     }
 }
 

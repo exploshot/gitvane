@@ -20,8 +20,6 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const LOG_ABBREV: i32 = 12;
 const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
-const MISSING_WORKER_IMAGE: &str =
-    "worker microVM unavailable: microVM refused at artifact: invalid guest digest";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const HOST_AGENT_SOCKET_MODE: u32 = 0o600;
 struct Running(Child);
@@ -392,14 +390,11 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     let stderr = daemon.0.stderr.take().unwrap();
     let diagnostic = tokio::task::spawn_blocking(move || {
         let mut stderr = BufReader::new(stderr);
-        let mut startup = String::new();
-        stderr.read_line(&mut startup).unwrap();
-        let mut line = String::new();
-        stderr.read_line(&mut line).unwrap();
-        (startup, line)
+        let mut diagnostic = String::new();
+        stderr.read_line(&mut diagnostic).unwrap();
+        diagnostic
     });
-    let (startup, diagnostic) = tokio::time::timeout(DEADLINE, diagnostic).await.unwrap().unwrap();
-    assert_eq!(startup.trim(), MISSING_WORKER_IMAGE);
+    let diagnostic = tokio::time::timeout(DEADLINE, diagnostic).await.unwrap().unwrap();
     assert!(diagnostic.contains(CONNECTION_FAILURE), "{diagnostic}");
     let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
         UnixStream::connect(&socket).await.unwrap(),

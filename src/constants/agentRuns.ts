@@ -5,6 +5,12 @@ export const AGENT_AUTHOR_TASK_PREFIX = 'author:'
 export const AGENT_AUTHOR_REVISION_PREFIX = 'local-pr:'
 export const AGENT_AUTHOR_RUN_ID_PATTERN = /-/g
 export const AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES = 65_536
+export const AGENT_AUTHOR_ARTIFACT_OID_PATTERN = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/
+export const AGENT_AUTHOR_ARTIFACT_RUN_ID_PATTERN = /^[0-9a-f]{32}$/
+export const AGENT_AUTHOR_ARTIFACT_CONTROL_PATTERN = /[\x00-\x1f\x7f]/
+export const AGENT_AUTHOR_ARTIFACT_UNAVAILABLE_REASONS = [
+  'WorktreeMissing', 'WorktreeChanged', 'RepositoryUnavailable',
+] as const
 
 export const AGENT_RUN_GROUPS = ['queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
 export type AgentRunGroup = typeof AGENT_RUN_GROUPS[number]
@@ -48,6 +54,8 @@ export const AGENT_RUN_COPY = {
   publish: 'Open local pull request',
   publishTitle: 'Pull request title',
   publishFailed: 'The committed agent result is unavailable or the pull request changed.',
+  publishUnavailable: 'The committed agent result is no longer available.',
+  invalidArtifact: 'The agent result could not be verified.',
   publishSucceeded: 'Local pull request opened or revised.',
   pause: 'Pause',
   resume: 'Resume',

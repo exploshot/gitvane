@@ -26,6 +26,14 @@ pub enum AuthorTask {
 pub enum AuthorArtifact {
     New { id: String, title: String, base_oid: String, head_oid: String },
     Revision { id: String, expected_revision_oid: String, head_oid: String },
+    Unavailable { reason: AuthorArtifactUnavailableReason },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum AuthorArtifactUnavailableReason {
+    WorktreeMissing,
+    WorktreeChanged,
+    RepositoryUnavailable,
 }
 
 pub trait AuthorGit {
@@ -162,15 +170,31 @@ pub fn author_artifact(
         return Err(unavailable());
     }
     let task = parse_author_task(&record.task_ref)?.ok_or_else(unavailable)?;
+    let (Some(worktree_id), Some(path), Some(admin_identity)) = (
+        record.run.worktree_id,
+        record.run.worktree_path.as_deref(),
+        record.worktree_admin_identity.as_deref(),
+    ) else {
+        return Ok(AuthorArtifact::Unavailable {
+            reason: AuthorArtifactUnavailableReason::WorktreeMissing,
+        });
+    };
     let identity = AgentWorktreeIdentity {
         repository_id: record.run.repository_id.clone(),
-        worktree_id: record.run.worktree_id.ok_or_else(unavailable)?,
-        canonical_path: record.run.worktree_path.as_deref().ok_or_else(unavailable)?.into(),
-        admin_identity: record.worktree_admin_identity.clone().ok_or_else(unavailable)?,
+        worktree_id,
+        canonical_path: path.into(),
+        admin_identity: admin_identity.to_owned(),
     };
     match task {
         AuthorTask::New { base_oid, title } => {
-            let head_oid = git.head(repo_path, &identity, &base_oid)?;
+            let head_oid = match git.head(repo_path, &identity, &base_oid) {
+                Ok(head_oid) => head_oid,
+                Err(_) => {
+                    return Ok(AuthorArtifact::Unavailable {
+                        reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+                    });
+                }
+            };
             Ok(AuthorArtifact::New {
                 id: format!("{LOCAL_PR_ID_PREFIX}{}", record.run.run_id),
                 title,
@@ -183,7 +207,14 @@ pub fn author_artifact(
             if pull_request.state != git_engine::LocalPullRequestState::Open {
                 return Err(unavailable());
             }
-            let head_oid = git.head(repo_path, &identity, &base_oid)?;
+            let head_oid = match git.head(repo_path, &identity, &base_oid) {
+                Ok(head_oid) => head_oid,
+                Err(_) => {
+                    return Ok(AuthorArtifact::Unavailable {
+                        reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+                    });
+                }
+            };
             Ok(AuthorArtifact::Revision {
                 id: id.as_str().to_owned(),
                 expected_revision_oid,
@@ -199,6 +230,7 @@ pub fn publish_author(
     git: &impl AuthorGit,
 ) -> Result<LocalPullRequest> {
     match author_artifact(repo_path, record, git)? {
+        AuthorArtifact::Unavailable { .. } => Err(unavailable()),
         AuthorArtifact::New { id, title, base_oid, head_oid } => {
             let request = CreateLocalPullRequestRequest {
                 id: LocalPullRequestId::parse(&id)?,

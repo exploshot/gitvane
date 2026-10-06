@@ -11,7 +11,8 @@ use shared_types::agent_runtime::{
 use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
 use workspace_runtime::agent_author::{
-    AuthorArtifact, AuthorGit, author_artifact, prepare_author_worktree, publish_author,
+    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, author_artifact,
+    prepare_author_worktree, publish_author,
 };
 
 const REPOSITORY: &str = "/repository";
@@ -26,6 +27,7 @@ struct FakeGit {
     pull_request: LocalPullRequest,
     positioned: RefCell<Option<String>>,
     head_reads: Cell<usize>,
+    head_unavailable: Cell<bool>,
     head_base: RefCell<Option<String>>,
     creates: Cell<usize>,
     advances: Cell<usize>,
@@ -46,6 +48,7 @@ impl FakeGit {
             },
             positioned: RefCell::new(None),
             head_reads: Cell::new(0),
+            head_unavailable: Cell::new(false),
             head_base: RefCell::new(None),
             creates: Cell::new(0),
             advances: Cell::new(0),
@@ -65,6 +68,13 @@ impl AuthorGit for FakeGit {
         base: &str,
     ) -> Result<String> {
         self.head_reads.set(self.head_reads.get() + 1);
+        if self.head_unavailable.get() {
+            return Err(Error::AgentRun {
+                reason: shared_errors::AgentRunError::WorktreeChanged {
+                    run_id: "missing".to_owned(),
+                },
+            });
+        }
         *self.head_base.borrow_mut() = Some(base.to_owned());
         Ok(NEXT_REVISION.to_owned())
     }
@@ -207,4 +217,20 @@ fn unfinished_or_malformed_author_run_never_exposes_an_artifact() {
         .is_err()
     );
     assert_eq!(git.head_reads.get(), 0);
+    let mut run = record(format!("author:{BASE}:Review"), RunState::Completed);
+    run.run.worktree_path = None;
+    let artifact = author_artifact(REPOSITORY, &run, &git).expect("typed outcome");
+    assert_eq!(
+        artifact,
+        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeMissing }
+    );
+    assert_eq!(git.head_reads.get(), 0);
+    git.head_unavailable.set(true);
+    let run = record(format!("author:{BASE}:Review"), RunState::Completed);
+    let artifact = author_artifact(REPOSITORY, &run, &git).expect("typed outcome");
+    assert_eq!(
+        artifact,
+        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeChanged }
+    );
+    assert_eq!(git.head_reads.get(), 1);
 }

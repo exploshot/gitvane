@@ -122,6 +122,62 @@ describe('GcAgentsView', () => {
     expect(commands.createLocalPullRequest).not.toHaveBeenCalled()
   })
 
+  it('renders an unavailable author artifact without opening or creating a review', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
+    mocks.getAgentAuthorArtifact.mockResolvedValue({ kind: 'Unavailable', data: { reason: 'WorktreeMissing' } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishUnavailable)
+    expect(commands.openLocalPullRequest).not.toHaveBeenCalled()
+    expect(commands.createLocalPullRequest).not.toHaveBeenCalled()
+  })
+
+  it('reopens and verifies an automatically published pull request after a create race', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
+    mocks.getAgentAuthorArtifact.mockResolvedValue({ kind: 'New', data: {
+      id: 'local-run', title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40),
+    } })
+    const record = { id: 'local-run', title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40) }
+    commands.openLocalPullRequest
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'Missing' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'Found', data: { record } } })
+    commands.createLocalPullRequest.mockResolvedValue({ status: 'ok', data: {
+      kind: 'Refused', data: { reason: { kind: 'AlreadyExists', data: { observedRevisionOid: null } } },
+    } })
+    const { wrapper, pinia } = mountView()
+    const open = vi.spyOn(useWorkspaceStore(pinia), 'openLocalReviewTab').mockReturnValue('local-tab')
+    vi.spyOn(useShellStore(pinia), 'navigate').mockImplementation(() => undefined)
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).trigger('click')
+    await flushPromises()
+    expect(commands.openLocalPullRequest).toHaveBeenCalledTimes(2)
+    expect(open).toHaveBeenCalledWith({ repoPath: AGENT_TEST_REPOSITORY, localPullRequestId: 'local-run' }, 'Agent change')
+    expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishSucceeded)
+  })
+
+  it('rejects a create race when the reopened pull request has another head', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
+    mocks.getAgentAuthorArtifact.mockResolvedValue({ kind: 'New', data: {
+      id: 'local-run', title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40),
+    } })
+    const record = { id: 'local-run', title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'c'.repeat(40) }
+    commands.openLocalPullRequest
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'Missing' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'Found', data: { record } } })
+    commands.createLocalPullRequest.mockResolvedValue({ status: 'ok', data: {
+      kind: 'Refused', data: { reason: { kind: 'AlreadyExists', data: { observedRevisionOid: null } } },
+    } })
+    const { wrapper, pinia } = mountView()
+    const open = vi.spyOn(useWorkspaceStore(pinia), 'openLocalReviewTab').mockReturnValue('local-tab')
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).trigger('click')
+    await flushPromises()
+    expect(open).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishFailed)
+  })
+
   it('passes the current revision to pause, resume and cancel IPC actions', async () => {
     const { wrapper } = mountView()
     await flushPromises()

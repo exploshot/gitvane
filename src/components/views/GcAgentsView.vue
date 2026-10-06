@@ -96,6 +96,10 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
   try {
     const artifact = await getAgentAuthorArtifact(runId)
     if (repository.repoPath !== path) return
+    if (artifact.kind === 'Unavailable') {
+      authorMessage.value = AGENT_RUN_COPY.publishUnavailable
+      return
+    }
     const existing = await commands.openLocalPullRequest({ repository_path: path, id: artifact.data.id })
     if (existing.status === 'error' || existing.data.kind === 'Refused') {
       authorError.value = AGENT_RUN_COPY.publishFailed
@@ -123,6 +127,23 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
         expected_revision_oid: artifact.data.expected_revision_oid,
         head: { kind: 'Commit', data: { oid: artifact.data.head_oid } },
       })
+    if (result.status === 'ok' && result.data.kind === 'Refused'
+      && artifact.kind === 'New' && result.data.data.reason.kind === 'AlreadyExists') {
+      const reopened = await commands.openLocalPullRequest({ repository_path: path, id: artifact.data.id })
+      if (repository.repoPath !== path) return
+      if (reopened.status === 'ok' && reopened.data.kind === 'Found'
+        && reopened.data.data.record.id === artifact.data.id
+        && reopened.data.data.record.base_oid === artifact.data.base_oid
+        && reopened.data.data.record.head_oid === artifact.data.head_oid) {
+        const record = reopened.data.data.record
+        await localPullRequests.load(path)
+        if (repository.repoPath !== path) return
+        workspace.openLocalReviewTab({ repoPath: path, localPullRequestId: record.id }, record.title)
+        shell.navigate({ view: 'review', surface: shell.repositorySurface })
+        authorMessage.value = AGENT_RUN_COPY.publishSucceeded
+        return
+      }
+    }
     if (result.status === 'error' || result.data.kind === 'Refused') {
       authorError.value = AGENT_RUN_COPY.publishFailed
       return

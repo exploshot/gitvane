@@ -1,5 +1,6 @@
 use crate::agent_author::{
-    AuthorArtifact, GitAuthor, author_artifact, prepare_author_worktree, publish_author,
+    AuthorArtifact, AuthorArtifactUnavailableReason, GitAuthor, author_artifact,
+    prepare_author_worktree, publish_author,
 };
 use crate::agent_bus::BusService;
 use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
@@ -1743,13 +1744,22 @@ impl RunServices {
 
     pub async fn get_author_artifact(&self, run_id: AgentRunId) -> Result<AuthorArtifact> {
         let record = self.store.get_agent_run(run_id).await?;
-        self.admit_record(&record)?;
-        let repository_path = self
+        if self.admit_record(&record).is_err() {
+            return Ok(AuthorArtifact::Unavailable {
+                reason: AuthorArtifactUnavailableReason::RepositoryUnavailable,
+            });
+        }
+        let repository_path = match self
             .scope
-            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?
-            .to_str()
-            .ok_or_else(persistence)?
-            .to_owned();
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))
+        {
+            Ok(path) => path.to_str().ok_or_else(persistence)?.to_owned(),
+            Err(_) => {
+                return Ok(AuthorArtifact::Unavailable {
+                    reason: AuthorArtifactUnavailableReason::RepositoryUnavailable,
+                });
+            }
+        };
         tokio::task::spawn_blocking(move || author_artifact(&repository_path, &record, &GitAuthor))
             .await
             .map_err(|_| persistence())?

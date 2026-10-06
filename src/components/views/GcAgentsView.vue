@@ -5,15 +5,17 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcAgentRunRow from '@/components/molecules/GcAgentRunRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
+import GcAgentBusPanel from '@/components/organisms/GcAgentBusPanel.vue'
 import { AGENT_RUN_COPY, AGENT_RUN_GROUPS } from '@/constants/agentRuns'
 import { AGENT_TOOLING_COPY } from '@/constants/agentTooling'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useRepositoryStore } from '@/stores/repository'
-import type { AgentRunId } from '@/types/generated/bindings'
+import type { AgentRunId, BusPrincipalId } from '@/types/generated/bindings'
 import type { AgentRunAction } from '@/stores/agentRuns'
 
 const repository = useRepositoryStore()
 const agentRuns = useAgentRunsStore()
+defineProps<{ busPrincipalId?: BusPrincipalId | null }>()
 const selectedRunId = ref<AgentRunId | null>(null)
 
 watch(() => repository.repoPath, path => {
@@ -31,6 +33,7 @@ function act(runId: AgentRunId, action: AgentRunAction): void {
 <template>
   <div class="flex h-full min-h-0 flex-col gap-gc-16 overflow-auto" data-ui="agent-runs.view">
     <h1 class="text-gc-16 font-semibold text-tx1">{{ AGENT_RUN_COPY.title }}</h1>
+    <GcAgentBusPanel :principal-id="busPrincipalId ?? null" />
     <GcCard v-if="agentRuns.phase === 'repositoryUnavailable'" data-ui="agent-runs.unavailable">
       <GcEmptyState icon="warning" :line="AGENT_RUN_COPY.unavailable" :detail="AGENT_RUN_COPY.unavailableDetail" />
       <GcButton v-if="repository.repoPath" class="mx-gc-14 mb-gc-12" @click="agentRuns.open(repository.repoPath)">{{ AGENT_RUN_COPY.retry }}</GcButton>

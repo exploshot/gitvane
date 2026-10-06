@@ -9,13 +9,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
-    'crates/agent-mcp': ('agent-mcp', 2),
+    'crates/agent-mcp': ('agent-mcp', 3),
     'crates/git-engine': ('git-engine', 147),
-    'crates/store': ('store', 95),
-    'src-tauri': ('ngg', 76),
-    'crates/providers': ('providers', 48),
+    'crates/store': ('store', 96),
+    'src-tauri': ('ngg', 77),
+    'crates/providers': ('providers', 49),
     'crates/shared-types': ('shared-types', 54),
-    'crates/workspace-runtime': ('workspace-runtime', 47),
+    'crates/workspace-runtime': ('workspace-runtime', 48),
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
@@ -63,12 +63,12 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()
         source = (ROOT / 'crates/agents/tests/account_pool.rs').read_text()
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
-        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), 18)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
-        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 175)
-        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 507)
-        self.assertEqual(population.FEATURE_TESTS[3], 525)
-        self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 758)
+        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 193)
+        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 516)
+        self.assertEqual(population.FEATURE_TESTS[3], 534)
+        self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 767)
         self.assertEqual(len(set(names)), len(names))
 
     def test_self_spawning_workers_use_their_discovered_names(self):

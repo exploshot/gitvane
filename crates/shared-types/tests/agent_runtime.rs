@@ -300,7 +300,6 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },
         AgentRunError::LeaseFenced { run_id: RUN_HEX.into(), attempt: 1 },
         AgentRunError::WorktreeChanged { run_id: RUN_HEX.into() },
-        AgentRunError::FilteredWorktreeUnavailable { driver: "smudge".into(), path_count: 1 },
         AgentRunError::RunnerLost { run_id: RUN_HEX.into() },
         AgentRunError::InputUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::ArtifactReferenceRequired { run_id: RUN_HEX.into() },

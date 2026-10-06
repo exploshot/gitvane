@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
+import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useRepositoryStore } from '@/stores/repository'
 import { AGENT_TEST_REPOSITORY, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
@@ -31,7 +32,7 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY) {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   repository.repoPath = path
-  const wrapper = mount(GcAgentsView, { global: { plugins: [pinia] } })
+  const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
   return { wrapper, repository }
 }
 
@@ -55,6 +56,7 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView(null)
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-bus.unavailable"]').text()).toContain(AGENT_BUS_COPY.unavailable)
     expect(mocks.listAgentRuns).not.toHaveBeenCalled()
   })
 

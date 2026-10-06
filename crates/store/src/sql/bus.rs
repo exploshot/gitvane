@@ -25,6 +25,15 @@ const MAILBOX_OPERATION: &str = "store_set_bus_mailbox_mode";
 const GRANT_OPERATION: &str = "store_grant_bus_thread";
 const BIND_RUN_OPERATION: &str = "store_bind_bus_run";
 const BODY_SIZE_OPERATION: &str = "store_bus_delivery_body_size";
+const GUI_PRINCIPAL_OPERATION: &str = "store_gui_bus_principal";
+const REVIEW_BRIDGE_OPERATION: &str = "store_review_bus_bridge";
+const READ_OPERATION: &str = "store_read_bus_delivery";
+const GUI_ACK_OPERATION: &str = "store_ack_gui_bus_delivery";
+const GUI_PRINCIPAL_ID: &str = "gui-human";
+const REVIEW_REFERENCE_MAX_BYTES: usize = 512;
+const GUI_MAILBOX_PENDING_CAP: i64 = 50;
+const REVIEW_PRINCIPAL_PREFIX: &str = "review-principal-";
+const REVIEW_THREAD_PREFIX: &str = "review-thread-";
 const BOUND_RUN_ROWS: usize = 1;
 const INVALID_TIMESTAMP: &str = "bus timestamp or lease is invalid";
 const ONE: i64 = 1;
@@ -147,6 +156,213 @@ pub struct StoredBusAck {
 pub struct StoredBusRunPrincipal {
     pub principal_id: String,
     pub owner_instance: String,
+}
+
+pub(crate) fn register_gui_human(connection: &mut SqliteConnection, now_ms: i64) -> Result<String> {
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', ?) ON CONFLICT(id) DO NOTHING")
+        .bind::<Text, _>(GUI_PRINCIPAL_ID)
+        .bind::<BigInt, _>(now_ms)
+        .execute(connection)
+        .map_err(sql_err(GUI_PRINCIPAL_OPERATION, SQL_DATABASE_SUBJECT))?;
+    require_human(connection, GUI_PRINCIPAL_ID)?;
+    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', ?, ?) ON CONFLICT(principal_id) DO NOTHING")
+        .bind::<Text, _>(GUI_PRINCIPAL_ID)
+        .bind::<BigInt, _>(GUI_MAILBOX_PENDING_CAP)
+        .bind::<BigInt, _>(now_ms)
+        .execute(connection)
+        .map_err(sql_err(GUI_PRINCIPAL_OPERATION, SQL_DATABASE_SUBJECT))?;
+    Ok(GUI_PRINCIPAL_ID.to_owned())
+}
+
+pub(crate) fn review_bridge(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    review_ref: &str,
+    now_ms: i64,
+) -> Result<(String, String)> {
+    require_human(connection, human_id)?;
+    if review_ref.is_empty()
+        || review_ref.len() > REVIEW_REFERENCE_MAX_BYTES
+        || review_ref.chars().any(char::is_control)
+    {
+        return Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference });
+    }
+    let digest = format!("{:x}", Sha256::digest(review_ref.as_bytes()));
+    let principal_id = format!("{REVIEW_PRINCIPAL_PREFIX}{digest}");
+    let thread_id = format!("{REVIEW_THREAD_PREFIX}{digest}");
+    write_transaction(connection, REVIEW_BRIDGE_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
+        diesel::sql_query("INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'review_thread', ?) ON CONFLICT(id) DO NOTHING")
+            .bind::<Text, _>(&principal_id).bind::<BigInt, _>(now_ms).execute(connection)
+            .map_err(sql_err(REVIEW_BRIDGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', ?, ?) ON CONFLICT(principal_id) DO NOTHING")
+            .bind::<Text, _>(&principal_id).bind::<BigInt, _>(GUI_MAILBOX_PENDING_CAP).bind::<BigInt, _>(now_ms).execute(connection)
+            .map_err(sql_err(REVIEW_BRIDGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        diesel::sql_query("INSERT INTO bus_threads (id, kind, review_ref, created_at_ms) VALUES (?, 'review', ?, ?) ON CONFLICT(id) DO NOTHING")
+            .bind::<Text, _>(&thread_id).bind::<Text, _>(review_ref).bind::<BigInt, _>(now_ms).execute(connection)
+            .map_err(sql_err(REVIEW_BRIDGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        diesel::sql_query("INSERT INTO bus_grants (sender_id, recipient_id, scope_kind, scope_id) VALUES (?, ?, 'thread', ?) ON CONFLICT(sender_id, recipient_id, scope_kind, scope_id) DO NOTHING")
+            .bind::<Text, _>(&principal_id).bind::<Text, _>(human_id).bind::<Text, _>(&thread_id).execute(connection)
+            .map_err(sql_err(REVIEW_BRIDGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        let principal = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals WHERE id = ? AND kind = 'review_thread' AND retired_at_ms IS NULL")
+            .bind::<Text, _>(&principal_id).get_result::<CountRow>(connection)
+            .map_err(sql_err(REVIEW_BRIDGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        let thread = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_threads WHERE id = ? AND kind = 'review' AND review_ref = ? AND closed_at_ms IS NULL")
+            .bind::<Text, _>(&thread_id).bind::<Text, _>(review_ref).get_result::<CountRow>(connection)
+            .map_err(sql_err(REVIEW_BRIDGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        if principal.count != ONE || thread.count != ONE {
+            return Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference });
+        }
+        Ok(())
+    })?;
+    Ok((principal_id, thread_id))
+}
+
+#[derive(QueryableByName)]
+struct MailboxModeRow {
+    #[diesel(sql_type = Text)]
+    mode: String,
+}
+
+pub(crate) fn mailbox_mode(connection: &mut SqliteConnection, human_id: &str) -> Result<String> {
+    require_human(connection, human_id)?;
+    diesel::sql_query("SELECT mode FROM bus_mailboxes WHERE principal_id = ?")
+        .bind::<Text, _>(human_id)
+        .get_result::<MailboxModeRow>(connection)
+        .optional()
+        .map_err(sql_err(MAILBOX_OPERATION, SQL_DATABASE_SUBJECT))?
+        .map(|row| row.mode)
+        .ok_or(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
+}
+
+pub(crate) fn ack_gui_delivery(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    delivery_id: &str,
+    claim_generation: u64,
+    now_ms: i64,
+) -> Result<()> {
+    require_human(connection, human_id)?;
+    let generation = i64::try_from(claim_generation)
+        .map_err(|_| Error::AgentBus { reason: AgentBusRejection::InvalidReference })?;
+    let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'acked', acked_at_ms = ? WHERE id = ? AND recipient_id = ? AND state = 'pending' AND claim_generation = ?")
+        .bind::<BigInt, _>(now_ms).bind::<Text, _>(delivery_id)
+        .bind::<Text, _>(human_id).bind::<BigInt, _>(generation)
+        .execute(connection).map_err(sql_err(GUI_ACK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference })
+    }
+}
+
+#[derive(QueryableByName)]
+struct ReadDeliveryRow {
+    #[diesel(sql_type = Text)]
+    delivery_id: String,
+    #[diesel(sql_type = BigInt)]
+    seq: i64,
+    #[diesel(sql_type = Text)]
+    message_id: String,
+    #[diesel(sql_type = Text)]
+    thread_id: String,
+    #[diesel(sql_type = Text)]
+    sender_id: String,
+    #[diesel(sql_type = Text)]
+    provenance: String,
+    #[diesel(sql_type = Text)]
+    kind: String,
+    #[diesel(sql_type = Text)]
+    body: String,
+    #[diesel(sql_type = BigInt)]
+    sent_at_ms: i64,
+    #[diesel(sql_type = Text)]
+    recipient_id: String,
+    #[diesel(sql_type = Text)]
+    state: String,
+    #[diesel(sql_type = BigInt)]
+    attempts: i64,
+    #[diesel(sql_type = BigInt)]
+    claim_generation: i64,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    leased_until_ms: Option<i64>,
+    #[diesel(sql_type = Nullable<Text>)]
+    refusal_reason: Option<String>,
+}
+
+pub(crate) fn read_bus_delivery(
+    connection: &mut SqliteConnection,
+    recipient_id: &str,
+    delivery_id: &str,
+) -> Result<(StoredBusDelivery, Option<String>)> {
+    let row = diesel::sql_query("SELECT d.id AS delivery_id, m.seq, m.id AS message_id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.state, d.attempts, d.claim_generation, d.leased_until_ms, d.refusal_reason FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.id = ? AND d.recipient_id = ?")
+        .bind::<Text, _>(delivery_id).bind::<Text, _>(recipient_id)
+        .get_result::<ReadDeliveryRow>(connection).optional()
+        .map_err(sql_err(READ_OPERATION, SQL_DATABASE_SUBJECT))?
+        .ok_or(Error::AgentBus { reason: AgentBusRejection::InvalidReference })?;
+    let refusal = row.refusal_reason;
+    Ok((
+        StoredBusDelivery {
+            delivery_id: row.delivery_id,
+            seq: row.seq,
+            message_id: BusMessageId(row.message_id),
+            thread_id: BusThreadId(row.thread_id),
+            sender_id: row.sender_id,
+            provenance: parse_provenance(&row.provenance)?,
+            kind: parse_kind(&row.kind)?,
+            body: row.body,
+            sent_at_ms: row.sent_at_ms,
+            recipient_id: row.recipient_id,
+            state: row.state,
+            attempts: u32::try_from(row.attempts)
+                .map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?,
+            claim_generation: u64::try_from(row.claim_generation)
+                .map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?,
+            leased_until_ms: row.leased_until_ms,
+        },
+        refusal,
+    ))
+}
+
+#[derive(QueryableByName)]
+struct SentMessageRow {
+    #[diesel(sql_type = BigInt)]
+    seq: i64,
+    #[diesel(sql_type = Text)]
+    id: String,
+    #[diesel(sql_type = Text)]
+    thread_id: String,
+    #[diesel(sql_type = Text)]
+    sender_id: String,
+    #[diesel(sql_type = Text)]
+    provenance: String,
+    #[diesel(sql_type = Text)]
+    kind: String,
+    #[diesel(sql_type = Text)]
+    body: String,
+    #[diesel(sql_type = BigInt)]
+    sent_at_ms: i64,
+}
+
+pub(crate) fn sent_bus_message(
+    connection: &mut SqliteConnection,
+    sender_id: &str,
+    message_id: &str,
+) -> Result<shared_types::agent_bus::BusMessage> {
+    let row = diesel::sql_query("SELECT seq, id, thread_id, sender_id, provenance, kind, body, sent_at_ms FROM bus_messages WHERE id = ? AND sender_id = ?")
+        .bind::<Text, _>(message_id).bind::<Text, _>(sender_id)
+        .get_result::<SentMessageRow>(connection).optional()
+        .map_err(sql_err(READ_OPERATION, SQL_DATABASE_SUBJECT))?
+        .ok_or(Error::AgentBus { reason: AgentBusRejection::InvalidReference })?;
+    Ok(shared_types::agent_bus::BusMessage {
+        seq: row.seq,
+        id: BusMessageId(row.id),
+        thread_id: BusThreadId(row.thread_id),
+        sender: shared_types::agent_bus::BusPrincipalId(row.sender_id),
+        provenance: parse_provenance(&row.provenance)?,
+        kind: parse_kind(&row.kind)?,
+        body: row.body,
+        sent_at_ms: row.sent_at_ms,
+    })
 }
 
 #[derive(QueryableByName)]
@@ -916,11 +1132,12 @@ fn load_bus_page(
     limit: u32,
     held_only: bool,
 ) -> Result<Vec<StoredBusPageRow>> {
-    let rows = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.kind, d.state, m.sent_at_ms, m.seq FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND m.seq > ? AND ((? = 1 AND d.state = 'held') OR (? = 0 AND d.state != 'held')) ORDER BY m.seq LIMIT ?")
+    let rows = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.kind, d.state, m.sent_at_ms, m.seq FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND m.seq > ? AND ((? = 1 AND d.state = 'held') OR (? = 0 AND (d.state != 'held' OR d.recipient_id = ?))) ORDER BY m.seq LIMIT ?")
         .bind::<Text, _>(recipient_id)
         .bind::<BigInt, _>(after_seq)
         .bind::<Integer, _>(i32::from(held_only))
         .bind::<Integer, _>(i32::from(held_only))
+        .bind::<Text, _>(GUI_PRINCIPAL_ID)
         .bind::<BigInt, _>(i64::from(limit))
         .load::<PageRow>(connection)
         .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;

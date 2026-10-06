@@ -122,6 +122,9 @@ pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             agent_bus_commands::send_bus_message,
+            agent_bus_commands::get_gui_bus_principal,
+            agent_bus_commands::get_bus_mailbox_mode,
+            agent_bus_commands::bridge_review_bus_comment,
             agent_bus_commands::list_bus_inbox,
             agent_bus_commands::read_bus_message,
             agent_bus_commands::acknowledge_bus_delivery,

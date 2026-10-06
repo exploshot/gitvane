@@ -314,6 +314,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
     let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
     let bus_service = workspace_runtime::agent_bus::BusService::new(sql_store.bus()?);
+    tauri::async_runtime::block_on(bus_service.register_gui_human())?;
     app.manage(bus_service.clone());
     let event_app = app.handle().clone();
     let overlap_store = Arc::clone(&sql_store);

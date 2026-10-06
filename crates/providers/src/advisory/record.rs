@@ -3,7 +3,7 @@ use shared_errors::Result;
 use shared_types::dependency_insights::{
     AdvisoryRangeKind, AdvisoryVersionRange, Ecosystem, MAX_ADVISORY_AFFECTED_VERSIONS,
     MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
-    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES, parse_advisory_version,
 };
 
 use super::invalid;
@@ -275,12 +275,13 @@ const MAX_LICENCE_BYTES: usize = 4_096;
 const MISSING_LICENCE: &str = "record has no explicit licence attribution";
 const GHSA_PREFIX: &str = "GHSA-";
 const RUSTSEC_PREFIX: &str = "RUSTSEC-";
+const MAL_PREFIX: &str = "MAL-";
 const GHSA_LICENCE: &str = "CC-BY-4.0";
 const RUSTSEC_LICENCE: &str = "CC0-1.0";
+const MAL_LICENCE: &str = "Apache-2.0";
 const INVALID_RANGE_EVENTS: &str = "invalid or unsupported advisory range events";
 const OSV_ALL_VERSIONS: &str = "0";
 const OSV_UNBOUNDED_LIMIT: &str = "*";
-const TWO_PART_VERSION_COMPONENTS: usize = 2;
 
 fn validate_licence(name: &str, record: &Record) -> Result<String> {
     let database_licence =
@@ -292,6 +293,7 @@ fn validate_licence(name: &str, record: &Record) -> Result<String> {
         (Some(value), _) | (None, Some(value)) => value.clone(),
         (None, None) if record.id.starts_with(GHSA_PREFIX) => GHSA_LICENCE.to_owned(),
         (None, None) if record.id.starts_with(RUSTSEC_PREFIX) => RUSTSEC_LICENCE.to_owned(),
+        (None, None) if record.id.starts_with(MAL_PREFIX) => MAL_LICENCE.to_owned(),
         (None, None) => return Err(invalid(name, MISSING_LICENCE)),
     };
     text(name, &licence, MAX_LICENCE_BYTES)?;
@@ -439,26 +441,31 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
     let mut events = Vec::new();
     let mut has_fixed = false;
     let mut has_last_affected = false;
-    for event in range.events {
-        if let Some(limit) = &event.limit {
-            if limit != OSV_UNBOUNDED_LIMIT {
-                parse_range_version(name, limit, kind)?;
+    for mut event in range.events {
+        if let Some(limit) = &mut event.limit {
+            if limit.as_str() != OSV_UNBOUNDED_LIMIT {
+                *limit = parse_range_version(name, limit, kind)?.to_string();
+                text(name, limit, MAX_DEPENDENCY_VERSION_BYTES)?;
             }
-            limits.push(Some(limit.clone()));
+            limits.push(event.limit);
             continue;
         }
         has_fixed |= event.fixed.is_some();
         has_last_affected |= event.last_affected.is_some();
+        let all_versions = event.introduced.as_deref() == Some(OSV_ALL_VERSIONS);
         let raw = event
             .introduced
-            .as_ref()
-            .or(event.fixed.as_ref())
-            .or(event.last_affected.as_ref())
+            .as_mut()
+            .or(event.fixed.as_mut())
+            .or(event.last_affected.as_mut())
             .ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
-        let version = if event.introduced.as_deref() == Some(OSV_ALL_VERSIONS) {
+        let version = if all_versions {
             None
         } else {
-            Some(parse_range_version(name, raw, kind)?)
+            let version = parse_range_version(name, raw, kind)?;
+            *raw = version.to_string();
+            text(name, raw, MAX_DEPENDENCY_VERSION_BYTES)?;
+            Some(version)
         };
         events.push((version, event));
     }
@@ -525,16 +532,5 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
 }
 
 fn parse_range_version(name: &str, raw: &str, kind: AdvisoryRangeKind) -> Result<semver::Version> {
-    let parts: Vec<_> = raw.split('.').collect();
-    let version = if kind == AdvisoryRangeKind::Ecosystem
-        && parts.len() == TWO_PART_VERSION_COMPONENTS
-        && parts
-            .iter()
-            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-    {
-        format!("{raw}.0")
-    } else {
-        raw.to_owned()
-    };
-    semver::Version::parse(&version).map_err(|_| invalid(name, INVALID_RANGE_EVENTS))
+    parse_advisory_version(raw, kind).map_err(|_| invalid(name, INVALID_RANGE_EVENTS))
 }

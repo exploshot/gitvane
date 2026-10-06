@@ -299,6 +299,24 @@ pub enum AdvisoryRangeKind {
     Ecosystem,
 }
 
+const TWO_PART_VERSION_COMPONENTS: usize = 2;
+
+pub fn parse_advisory_version(
+    raw: &str,
+    kind: AdvisoryRangeKind,
+) -> std::result::Result<semver::Version, semver::Error> {
+    if kind == AdvisoryRangeKind::Ecosystem
+        && raw.split('.').count() == TWO_PART_VERSION_COMPONENTS
+        && raw
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        semver::Version::parse(&format!("{raw}.0"))
+    } else {
+        semver::Version::parse(raw)
+    }
+}
+
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
 )]

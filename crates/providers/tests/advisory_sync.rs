@@ -569,6 +569,16 @@ async fn rustsec_without_licence_uses_source_attribution() {
 }
 
 #[tokio::test]
+async fn mal_without_licence_uses_openssf_attribution() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["id"] = serde_json::json!("MAL-2026-0001");
+    record.as_object_mut().expect("object").remove("license").expect("license");
+    let packages = normalized_fixture(record, Ecosystem::Npm).await;
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].finding.source_licence, "Apache-2.0");
+}
+
+#[tokio::test]
 async fn duplicate_affected_package_unites_ranges_and_versions() {
     let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
     record["affected"].as_array_mut().expect("affected").push(serde_json::json!({
@@ -632,7 +642,7 @@ fn record_without_matching_ecosystem_is_counted_as_rejected() {
 }
 
 #[tokio::test]
-async fn ecosystem_range_keeps_two_part_version_text() {
+async fn ecosystem_range_normalizes_two_part_version_text() {
     let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
     record["affected"][0]["package"]["ecosystem"] = serde_json::json!("crates.io");
     record["affected"][0]["package"]["name"] = serde_json::json!("gix");
@@ -642,7 +652,24 @@ async fn ecosystem_range_keeps_two_part_version_text() {
     let packages = normalized_fixture(record, Ecosystem::CratesIo).await;
     assert_eq!(packages.len(), 1);
     assert_eq!(packages[0].name, "gix");
-    assert_eq!(packages[0].finding.affected_ranges[0].fixed.as_deref(), Some("0.62"));
+    assert_eq!(packages[0].finding.affected_ranges[0].fixed.as_deref(), Some("0.62.0"));
+}
+
+#[tokio::test]
+async fn ecosystem_range_normalizes_every_bounded_endpoint() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["affected"][0]["ranges"] = serde_json::json!([{
+        "type": "ECOSYSTEM", "events": [
+            {"introduced": "0.61"}, {"last_affected": "0.62"}, {"limit": "0.63"}
+        ]
+    }]);
+    let packages = normalized_fixture(record, Ecosystem::Npm).await;
+    assert_eq!(packages.len(), 1);
+    let ranges = &packages[0].finding.affected_ranges;
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].introduced, "0.61.0");
+    assert_eq!(ranges[0].last_affected.as_deref(), Some("0.62.0"));
+    assert_eq!(ranges[0].limit.as_deref(), Some("0.63.0"));
 }
 
 #[tokio::test]

@@ -254,6 +254,7 @@ async fn diff_content_remains_inert_text() {
 async fn proposal_calls_return_stable_preview_references_without_mutations() {
     let source = FakeSource::new(vec![
         status(BASE_OID),
+        status(BASE_OID),
         diff("file.txt", "change\n"),
         status(BASE_OID),
         ReadResult::MergeConflicts(vec![MergeConflict {
@@ -304,14 +305,77 @@ async fn proposal_calls_return_stable_preview_references_without_mutations() {
     assert!(matches!(ids[0], ToolResult::CommitProposal { .. }));
     assert!(matches!(ids[1], ToolResult::ReviewSuggestionDraft { .. }));
     assert!(matches!(ids[2], ToolResult::ConflictProposal { .. }));
+    match review.content() {
+        ToolResult::ReviewSuggestionDraft { preview, .. } => {
+            assert_eq!(preview.path.as_str(), "file.txt");
+            assert_eq!(preview.expected_base_oid.as_str(), BASE_OID);
+            assert_eq!(preview.body.as_str(), "Consider this");
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+    match commit.content() {
+        ToolResult::CommitProposal { preview, .. } => {
+            assert_eq!(preview.message.as_str(), "Fix");
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+    match resolution.content() {
+        ToolResult::ConflictProposal { preview, .. } => {
+            assert_eq!(preview.path.as_str(), "file.txt");
+            assert_eq!(preview.resolution.as_str(), "ours");
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
     let operations = source.operations.lock().await;
-    assert_eq!(operations.len(), 4);
+    assert_eq!(operations.len(), 5);
     assert!(operations.iter().all(|operation| matches!(
         operation,
         ReadOperation::Status {}
             | ReadOperation::DiffFile { .. }
             | ReadOperation::MergeConflicts {}
     )));
+}
+
+#[tokio::test]
+async fn stale_review_base_refuses_the_preview_before_diff_read() {
+    let source = FakeSource::new(vec![status(OTHER_OID)]);
+    let broker = ToolBroker::new(source.clone(), NORMAL_DEADLINE).unwrap();
+    let result = dispatch_tool_call(
+        &broker,
+        &grant(vec![GitVaneTool::ReviewSuggestionDraft]),
+        input(
+            "review_suggestion_draft",
+            json!({"path": "file.txt", "expectedBaseOid": BASE_OID, "body": "Consider this"}),
+        ),
+    )
+    .await;
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    let operations = source.operations.lock().await;
+    assert_eq!(operations.len(), 1);
+    assert!(matches!(operations[0], ReadOperation::Status {}));
+}
+
+#[tokio::test]
+async fn renamed_diff_is_rejected_instead_of_mislabeling_patch_headers() {
+    let mut renamed = match diff("new.txt", "change\n") {
+        ReadResult::DiffFile(file) => file,
+        other => panic!("unexpected read result: {other:?}"),
+    };
+    renamed.status = DiffFileStatus::Renamed;
+    renamed.old_path = Some("old.txt".to_owned());
+    let source = FakeSource::new(vec![status(BASE_OID), ReadResult::DiffFile(renamed)]);
+    let broker = ToolBroker::new(source.clone(), NORMAL_DEADLINE).unwrap();
+    let result = dispatch_tool_call(
+        &broker,
+        &grant(vec![GitVaneTool::CommitDiff]),
+        input("commit_diff", json!({"path": "new.txt"})),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::RejectedResult })
+    ));
+    assert_eq!(source.operations.lock().await.len(), 2);
 }
 
 #[tokio::test]

@@ -30,7 +30,10 @@ fn add_patch_text(patch: &mut String, text: &str) -> Result<()> {
 }
 
 fn patch_for_file(path: &str, file: DiffFile) -> Result<ToolPatch> {
-    if file.binary || file.hunks.is_empty() {
+    if file.binary
+        || file.hunks.is_empty()
+        || matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied)
+    {
         return Err(rejected(AgentToolingRejection::RejectedResult));
     }
     let mut patch = String::new();
@@ -114,6 +117,8 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
             ToolResult::CommitDiff { patch: patch_for_file(path, file)? }
         }
         ToolCallInput::ReviewSuggestionDraft(request) => {
+            let current = status(source, grant, checkpoint.clone()).await?;
+            check_base(&current, request.expected_base_oid.as_str())?;
             let target =
                 DiffTarget::TreeToWorkdir { sha: request.expected_base_oid.as_str().to_owned() };
             source
@@ -124,12 +129,18 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
                 )
                 .await?
                 .into_diff_file()?;
-            ToolResult::ReviewSuggestionDraft { draft_id: preview_ref(grant, &input)? }
+            ToolResult::ReviewSuggestionDraft {
+                draft_id: preview_ref(grant, &input)?,
+                preview: request.clone(),
+            }
         }
         ToolCallInput::CommitProposal(request) => {
             let current = status(source, grant, checkpoint.clone()).await?;
             check_base(&current, request.expected_base_oid.as_str())?;
-            ToolResult::CommitProposal { proposal_id: preview_ref(grant, &input)? }
+            ToolResult::CommitProposal {
+                proposal_id: preview_ref(grant, &input)?,
+                preview: request.clone(),
+            }
         }
         ToolCallInput::ConflictProposal(request) => {
             let current = status(source, grant, checkpoint.clone()).await?;
@@ -141,7 +152,10 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
             if !conflicts.iter().any(|conflict| conflict.path == request.path.as_str()) {
                 return Err(rejected(AgentToolingRejection::PathRejected));
             }
-            ToolResult::ConflictProposal { proposal_id: preview_ref(grant, &input)? }
+            ToolResult::ConflictProposal {
+                proposal_id: preview_ref(grant, &input)?,
+                preview: request.clone(),
+            }
         }
     };
     checkpoint.check()?;

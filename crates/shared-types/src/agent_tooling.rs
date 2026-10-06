@@ -655,6 +655,7 @@ impl RunToolGrant {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolDecisionSource {
+    Broker,
     Role,
     RepositoryPolicy,
     UserApproval,
@@ -995,14 +996,17 @@ pub enum ToolResult {
     ReviewSuggestionDraft {
         #[serde(rename = "draftId")]
         draft_id: AgentProposalDraftRef,
+        preview: ReviewSuggestionDraftRequest,
     },
     CommitProposal {
         #[serde(rename = "proposalId")]
         proposal_id: AgentProposalDraftRef,
+        preview: CommitProposalRequest,
     },
     ConflictProposal {
         #[serde(rename = "proposalId")]
         proposal_id: AgentProposalDraftRef,
+        preview: ConflictProposalRequest,
     },
     Rejected {
         reason: ToolText,

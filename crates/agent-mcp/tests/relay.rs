@@ -198,6 +198,18 @@ impl ToolExecutor for FailingExecutor {
     }
 }
 
+struct BrokerDeniedExecutor;
+
+impl ToolExecutor for BrokerDeniedExecutor {
+    async fn execute(
+        &self,
+        _grant: &RunToolGrant,
+        _input: ToolCallInput,
+    ) -> Result<ToolCallOutput> {
+        Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+    }
+}
+
 #[derive(Clone, Default)]
 struct FakeExecutor(Arc<Mutex<Vec<ToolCallInput>>>);
 
@@ -1363,6 +1375,32 @@ async fn authorization_error_is_audited_after_persisted_attempt() {
     assert_eq!(records[0].result_sha256(), None);
     assert!(records[1].result_sha256().is_some());
     assert_eq!(records[1].tool(), "repository_status");
+}
+
+#[tokio::test]
+async fn broker_denial_after_server_authorization_is_audited_as_denied() {
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","arguments":{}}}),
+        ]),
+    );
+    let result = GitVaneToolServer::new(
+        FakeAuthority::new(ToolDecision::Allowed),
+        BrokerDeniedExecutor,
+        audit.clone(),
+    )
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+    .await;
+    assert!(matches!(result, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].decision(), ToolDecision::Attempted);
+    assert_eq!(records[1].decision(), ToolDecision::Denied { source: ToolDecisionSource::Broker });
 }
 
 #[tokio::test]

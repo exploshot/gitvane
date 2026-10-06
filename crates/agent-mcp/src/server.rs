@@ -749,7 +749,17 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 }));
                 match input {
                     Ok(input) => {
-                        let output = self.executor.execute(&self.grant, input).await?;
+                        let output =
+                            self.executor.execute(&self.grant, input).await.map_err(|error| {
+                                if matches!(
+                                    error,
+                                    Error::AgentTooling { reason: AgentToolingRejection::Denied }
+                                ) {
+                                    failed_decision =
+                                        ToolDecision::Denied { source: ToolDecisionSource::Broker };
+                                }
+                                error
+                            })?;
                         let encoded = serde_json::to_string(&output)
                             .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
                         let result = if output.is_error() {

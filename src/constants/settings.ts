@@ -235,7 +235,7 @@ export const MODEL_PROVIDER_COPY = {
   laneLocal: 'Local',
   markClaude: 'CC',
   markCodex: 'CX',
-  unavailable: 'Pool status is unavailable.',
+  poolStatusUnavailable: 'Pool status is unavailable.',
   changeFailed: 'Could not change this account. Refresh and try again.',
   invalidChange: 'This change was refused. Refresh accounts and check for active work before retrying.',
   invalidConcurrency: 'Concurrency must be a positive whole number.',
@@ -261,7 +261,7 @@ export const MODEL_PROVIDER_COPY = {
   signedOut: 'Signed out',
   signedIn: 'Signed in',
   unreachable: 'Unreachable',
-  unavailable: 'Unavailable',
+  accountStatusUnavailable: 'Unavailable',
 } as const
 
 export const MODEL_PROVIDER_MIN_CONCURRENCY = 1

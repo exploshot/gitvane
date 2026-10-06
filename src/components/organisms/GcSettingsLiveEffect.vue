@@ -68,7 +68,7 @@ const sessionEffect = computed(() => {
           <p class="gc-settings-effect-value">{{ modelProviders.snapshot.availableCapacity }}</p>
           <p class="gc-settings-description">{{ MODEL_PROVIDER_COPY.coolingCapacity }}: {{ modelProviders.snapshot.coolingCapacity }}</p>
         </template>
-        <p v-else class="gc-settings-description">{{ MODEL_PROVIDER_COPY.unavailable }}</p>
+        <p v-else class="gc-settings-description">{{ MODEL_PROVIDER_COPY.poolStatusUnavailable }}</p>
       </section>
       <section v-else-if="section.id === 'keyboard'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.shortcuts }}</h3>

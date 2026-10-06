@@ -151,7 +151,7 @@ describe('GcSettingsModelProviders', () => {
       copy.signedIn,
       copy.signedOut,
       copy.unreachable,
-      copy.unavailable,
+      copy.accountStatusUnavailable,
     ])
   })
 

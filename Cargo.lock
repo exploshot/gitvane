@@ -51,6 +51,7 @@ dependencies = [
  "agents",
  "base64 0.22.1",
  "block2 0.6.2",
+ "diesel",
  "dispatch2",
  "getrandom 0.3.4",
  "git-engine",

@@ -177,7 +177,7 @@ class Gated(unittest.TestCase):
 
     def test_declared_count_matches_the_musl_gated_daemon_test_file(self):
         text = GATED_SOURCE.read_text()
-        declared = population.DECLARED_TEST.findall(text)
+        declared = population.declared_test_names(GATED_SOURCE)
         self.assertGreater(len(declared), 0)
         self.assertEqual(len(declared), len(re.findall(r'\n#\[(?:tokio::)?test\]\n', text)))
 

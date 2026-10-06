@@ -14,8 +14,8 @@ ATTRIBUTE_START = ('#', '[')
 TEST_ATTRIBUTES = (('test',), ('tokio', ':', ':', 'test'))
 PIN_NAMES = ('CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
 DOC_COUNT_PATTERNS = {
-    'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^\n]*?\b(\d+) registered typed IPC commands\b',
-    'Diesel migrations': r'(?m)^\| `store/` — Diesel/SQLite \|[^\n]*?\b(\d+) Diesel migrations\b',
+    'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
+    'Diesel migrations': r'(?m)^\| `store/` — Diesel/SQLite \|[^|\n]*?\b(\d+) Diesel migrations\b',
     'Pinia stores': r'(?m)^`GcAgentsView`, `GcSettingsView`\) over [^\n]*?\b(\d+) Pinia stores\b',
 }
 

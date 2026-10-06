@@ -10,12 +10,15 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 296
-BASELINE_COMMAND_COUNT = 296
-PRIOR_COMMAND_COUNT = 294
+COMMAND_COUNT = 301
+BASELINE_COMMAND_COUNT = 301
+PRIOR_COMMAND_COUNT = 296
 NEW_COMMANDS = (
-    "getAgentRunDetail",
-    "readAgentArtifactChunk",
+    "getAgentAuthorArtifact",
+    "startLocalAgentReview",
+    "getLocalAgentReviewCapability",
+    "listLocalAgentReviews",
+    "settleLocalAgentSuggestion",
 )
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40

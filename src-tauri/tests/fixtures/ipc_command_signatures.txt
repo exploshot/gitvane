@@ -10,6 +10,7 @@ async releaseHeldBusDelivery(deliveryId: BusDeliveryId) : Promise<Result<null, I
 async subscribeBusChanges(recipient: BusPrincipalId, afterSeq: number, output: TAURI_CHANNEL<BusChanged>) : Promise<Result<BusSubscription, IpcError>> {
 async unsubscribeBusChanges(subscriptionId: number) : Promise<Result<null, IpcError>> {
 async startAgentRun(request: AgentRunRequest) : Promise<Result<AgentRun, IpcError>> {
+async getAgentAuthorArtifact(runId: AgentRunId) : Promise<Result<AuthorArtifact, IpcError>> {
 async getAgentRun(runId: AgentRunId) : Promise<Result<AgentRun, IpcError>> {
 async getAgentRunDetail(runId: AgentRunId, afterStepSequence: number | null, afterArtifactId: string | null, limit: number) : Promise<Result<AgentRunDetail, IpcError>> {
 async readAgentArtifactChunk(artifactId: string, offset: number, maxBytes: number) : Promise<Result<AgentArtifactChunk, IpcError>> {
@@ -111,6 +112,10 @@ async resolveLocalReviewThread(request: ResolveLocalReviewThreadRequest) : Promi
 async listLocalReviewThreads(request: ListLocalReviewThreadsRequest) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {
 async runLocalChecks(request: RunLocalChecksRequest) : Promise<Result<RunLocalChecksOutcome, IpcError>> {
 async getLatestLocalCheckRun(request: GetLatestLocalCheckRunRequest) : Promise<Result<LocalCheckRun | null, IpcError>> {
+async startLocalAgentReview(request: StartLocalAgentReviewRequest) : Promise<Result<LocalAgentReviewOutcome, IpcError>> {
+async getLocalAgentReviewCapability() : Promise<Result<boolean, IpcError>> {
+async listLocalAgentReviews(request: ListLocalAgentReviewsRequest) : Promise<Result<LocalAgentReviewListOutcome, IpcError>> {
+async settleLocalAgentSuggestion(request: SettleLocalAgentSuggestionRequest) : Promise<Result<LocalAgentSuggestionOutcome, IpcError>> {
 async getProviderOauthAvailability() : Promise<Result<ProviderOAuthAvailability, IpcError>> {
 async beginProviderSignIn(request: ProviderSignInRequest) : Promise<Result<ProviderSignInStatus, IpcError>> {
 async pollProviderSignIn(attemptId: string) : Promise<Result<ProviderSignInStatus, IpcError>> {

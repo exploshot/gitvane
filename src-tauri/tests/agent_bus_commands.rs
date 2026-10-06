@@ -244,6 +244,7 @@ async fn agents_view_rehydrates_conversation_and_receipts_after_restart() {
         )
         .await
         .expect("outgoing message");
+        sql_store.close().await.expect("close first bus SQL store");
         (human, bridge, incoming.message.id.clone(), outgoing.id)
     };
     let app = tauri::test::mock_app();

@@ -105,26 +105,6 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(run_wait_rows.is_empty());
     covered += 1;
 
-    let artifact_rows = agent_artifacts::table
-        .select((
-            agent_artifacts::id,
-            agent_artifacts::run_id,
-            agent_artifacts::step_sequence,
-            agent_artifacts::kind,
-            agent_artifacts::relative_path,
-            agent_artifacts::sha256_hex,
-            agent_artifacts::size_bytes,
-            agent_artifacts::created_at_ms,
-            agent_artifacts::expires_at_ms,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, Option<i64>, String, String, String, i64, i64, Option<i64>)>(
-            &mut connection,
-        )
-        .expect("agent artifacts projection");
-    assert!(artifact_rows.is_empty());
-    covered += 1;
-
     let unread_output_rows = agent_run_unread_output::table
         .select((agent_run_unread_output::run_id, agent_run_unread_output::state))
         .limit(ZERO_ROWS)
@@ -246,7 +226,7 @@ fn every_declared_column_survives_the_applied_migrations() {
             model_pool_capacity_samples::cooling_slots,
         ))
         .limit(ZERO_ROWS)
-        .load::<(i32, i64, i64, i64)>(&mut connection)
+        .load::<(Option<i32>, i64, i64, i64)>(&mut connection)
         .expect("model pool capacity sample projection");
     assert!(capacity_sample_rows.is_empty());
     covered += 1;

@@ -72,6 +72,8 @@ mod sql_migration_dependency_insights;
 mod sql_migration_dropped_entity_change;
 #[path = "../sql_migration_local_checks.rs"]
 mod sql_migration_local_checks;
+#[path = "../sql_migration_lock.rs"]
+mod sql_migration_lock;
 #[path = "../sql_migration_login_case.rs"]
 mod sql_migration_login_case;
 #[path = "../sql_migration_page_cap.rs"]

@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 25;
+const EXPECTED_RUN_ERRORS: usize = 26;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -30,6 +30,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
         (AgentRunError::Capacity, "agent_run_capacity", ErrorClass::Busy),
         (AgentRunError::PoolCooling, "agent_run_pool_cooling", ErrorClass::Refused),
         (AgentRunError::PoolNoAccounts, "agent_run_pool_no_accounts", ErrorClass::Refused),
+        (
+            AgentRunError::AccountCredentialUnavailable,
+            "agent_run_account_credential_unavailable",
+            ErrorClass::Refused,
+        ),
         (
             AgentRunError::LimitAttemptsExhausted {
                 run_id: "run".into(),

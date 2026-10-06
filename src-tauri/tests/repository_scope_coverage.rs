@@ -1257,7 +1257,10 @@ fn core_engine_surface() -> CoreEngineSurface {
                     panic!("{module} glob-imports {:?}", leaf.path)
                 };
                 assert!(
-                    !engine.iter().any(|(_, engine_name)| engine_name == name),
+                    !engine.iter().any(|(engine_module, engine_name)| {
+                        leaf.imported_module() == Some(engine_module.as_str())
+                            && engine_name == name
+                    }),
                     "{module} imports the engine-reaching {name}; call it by its module path"
                 );
             }

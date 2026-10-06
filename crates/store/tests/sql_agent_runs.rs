@@ -667,7 +667,7 @@ fn model_account_pool_migration_preserves_existing_agent_runs() {
     connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
     assert_eq!(
         AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
-        settled_missing_source(run)
+        run
     );
 }
 

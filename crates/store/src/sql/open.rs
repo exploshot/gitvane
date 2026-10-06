@@ -1,6 +1,4 @@
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
-use std::sync::Mutex;
 
 use diesel::prelude::*;
 use shared_errors::Result;
@@ -22,12 +20,8 @@ const MIGRATION_LOCK_SUFFIX: &str = "-migration.lock";
 const MIGRATION_LOCK_OPERATION: &str = "sql_migration_lock";
 const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 const GUI_OWNER_LOCK_OPERATION: &str = "sql_gui_owner_lock";
-#[cfg(unix)]
-const MIGRATION_LOCK_POISONED: &str = "in-process migration lock is poisoned";
 #[cfg(not(unix))]
 const MIGRATION_LOCK_UNSUPPORTED: &str = "cross-process migration locking requires unix";
-#[cfg(unix)]
-static MIGRATION_MUTEX: Mutex<()> = Mutex::new(());
 
 #[cfg(unix)]
 pub(crate) type GuiOwnerLock = std::os::fd::OwnedFd;
@@ -78,13 +72,6 @@ pub(crate) fn open_migrated_unlocked(path: &Path) -> Result<SqliteConnection> {
 pub(crate) fn with_migration_lock<T>(path: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
-    let guard = MIGRATION_MUTEX.lock().map_err(|_| {
-        sql_failure(
-            MIGRATION_LOCK_OPERATION,
-            SQL_DATABASE_SUBJECT,
-            MIGRATION_LOCK_POISONED.to_string(),
-        )
-    })?;
     let lock_path = sidecar_path(path, MIGRATION_LOCK_SUFFIX);
     create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
@@ -93,8 +80,12 @@ pub(crate) fn with_migration_lock<T>(path: &Path, work: impl FnOnce() -> Result<
         .map_err(sql_err(MIGRATION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
     let result = work();
     drop(lock);
-    drop(guard);
     result
+}
+
+#[cfg(all(unix, feature = "test-fixtures"))]
+pub fn with_migration_lock_for_test<T>(path: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    with_migration_lock(path, work)
 }
 
 #[cfg(not(unix))]

@@ -91,6 +91,8 @@ pub use model_account_pool::{
     AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
     ModelPoolBindingLane, PoolTransitionContext,
 };
+#[cfg(all(unix, feature = "test-fixtures"))]
+pub use open::with_migration_lock_for_test;
 pub use open::{
     SHM_SIDECAR_SUFFIX, SQL_DATABASE_FILE_NAME, WAL_SIDECAR_SUFFIX, open_migrated, sidecar_path,
     sql_database_path,

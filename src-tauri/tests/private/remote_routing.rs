@@ -1540,6 +1540,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
             "agent_run_account_credential_unavailable",
             IpcErrorCode::AgentRunAccountCredentialUnavailable,
         ),
+        ("conflict_agent_refused", IpcErrorCode::ConflictAgentRefused),
         ("agent_tooling_denied", IpcErrorCode::AgentToolingDenied),
         ("agent_tooling_stale_grant", IpcErrorCode::AgentToolingStaleGrant),
         ("agent_tooling_timed_out", IpcErrorCode::AgentToolingTimedOut),
@@ -1865,6 +1866,10 @@ fn every_agent_tooling_rejection_round_trips_to_its_desktop_code() {
 #[test]
 fn typed_daemon_refusals_round_trip_each_payload_kind() {
     let cases = [
+        (
+            "conflict_agent_refused",
+            serde_json::json!({"kind": "conflictAgent", "reason": "unavailable"}),
+        ),
         (
             "agent_bus_unknown_principal",
             serde_json::json!({"kind": "agentBus", "reason": "unknownPrincipal"}),

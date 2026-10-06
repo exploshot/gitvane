@@ -131,7 +131,7 @@ diesel::table! {
 
 diesel::table! {
     model_pool_capacity_samples (id) {
-        id -> Integer,
+        id -> Nullable<Integer>,
         observed_at_ms -> BigInt,
         eligible_slots -> BigInt,
         cooling_slots -> BigInt,
@@ -305,6 +305,8 @@ diesel::joinable!(bus_principals -> agent_runs (run_id));
 diesel::joinable!(bus_messages -> bus_principals (sender_id));
 diesel::joinable!(bus_messages -> bus_threads (thread_id));
 diesel::joinable!(bus_deliveries -> bus_principals (recipient_id));
+diesel::joinable!(agent_run_inbox_wakes -> agent_runs (run_id));
+diesel::joinable!(agent_run_inbox_wakes -> bus_deliveries (delivery_id));
 
 diesel::table! {
     recent_repository_import (profile) {

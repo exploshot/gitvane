@@ -770,6 +770,7 @@ pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {
         .filter(catalog::sqlite_master::object_type.eq(TABLE_OBJECT_TYPE))
         .filter(catalog::sqlite_master::name.not_like(store::SQLITE_INTERNAL_TABLE_PATTERN))
         .filter(catalog::sqlite_master::name.ne(store::DIESEL_MIGRATION_TABLE))
+        .order(catalog::sqlite_master::name.asc())
         .select(catalog::sqlite_master::name)
         .load::<String>(connection)
         .expect("catalog listing")

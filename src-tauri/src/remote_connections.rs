@@ -1392,6 +1392,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_account_credential_unavailable" => {
             Ok(IpcErrorCode::AgentRunAccountCredentialUnavailable)
         }
+        "conflict_agent_refused" => Ok(IpcErrorCode::ConflictAgentRefused),
         "agent_tooling_denied" => Ok(IpcErrorCode::AgentToolingDenied),
         "agent_tooling_stale_grant" => Ok(IpcErrorCode::AgentToolingStaleGrant),
         "agent_tooling_timed_out" => Ok(IpcErrorCode::AgentToolingTimedOut),

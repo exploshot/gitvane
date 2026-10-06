@@ -29,7 +29,7 @@ fn local_agent_review_migration_82_is_gap_free_and_reversible() {
     let mut connection = open_in(directory.path());
     let applied = applied_migration_versions(&mut connection);
     assert_eq!(applied.len(), crate::sql_support::EMBEDDED_MIGRATION_COUNT);
-    assert_eq!(applied.last().map(String::as_str), Some(REVIEW_MIGRATION_VERSION));
+    assert_eq!(applied, crate::sql_support::expected_migration_versions());
     revert_after(&mut connection, PREVIOUS_MIGRATION_VERSION);
     let before = user_table_names(&mut connection);
     assert!(!before.is_empty());

@@ -24,6 +24,7 @@ use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
+use workspace_runtime::model_providers::ModelProviderSnapshot;
 
 const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
@@ -156,7 +157,7 @@ pub async fn get_agent_run(
 pub async fn get_model_provider_snapshot(
     app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
-) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
+) -> std::result::Result<ModelProviderSnapshot, IpcError> {
     let store = Arc::clone(store.inner());
     let profile_root = model_provider_profile_root(&app)?;
     let snapshot = crate::ipc::blocking_ipc({
@@ -177,8 +178,8 @@ fn model_provider_profile_root(app: &AppHandle) -> std::result::Result<PathBuf, 
 
 async fn probe_availability(
     store: Arc<store::SqlStore>,
-    mut snapshot: workspace_runtime::model_providers::ModelProviderSnapshot,
-) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
+    mut snapshot: ModelProviderSnapshot,
+) -> std::result::Result<ModelProviderSnapshot, IpcError> {
     let registry =
         crate::ipc::blocking_ipc(move || store.load_configured_account_registry()).await?;
     let mut probes = Vec::new();
@@ -269,7 +270,7 @@ async fn mutate_model_provider(
     store: Arc<store::SqlStore>,
     expected_revision: String,
     mutation: store::AccountRegistryMutation,
-) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
+) -> std::result::Result<ModelProviderSnapshot, IpcError> {
     let profile_root = model_provider_profile_root(&app)?;
     let snapshot = crate::ipc::blocking_ipc({
         let store = Arc::clone(&store);
@@ -294,7 +295,7 @@ pub async fn add_model_provider_account(
     expected_revision: String,
     app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
-) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
+) -> std::result::Result<ModelProviderSnapshot, IpcError> {
     mutate_model_provider(
         app,
         Arc::clone(store.inner()),
@@ -311,7 +312,7 @@ pub async fn remove_model_provider_account(
     expected_revision: String,
     app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
-) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
+) -> std::result::Result<ModelProviderSnapshot, IpcError> {
     let account = AccountId::try_from(account_id)
         .map_err(|reason| IpcError::from(Error::AccountRegistry { reason }))?;
     mutate_model_provider(
@@ -330,7 +331,7 @@ pub async fn reorder_model_provider_accounts(
     expected_revision: String,
     app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
-) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
+) -> std::result::Result<ModelProviderSnapshot, IpcError> {
     let accounts = account_ids
         .into_iter()
         .map(AccountId::try_from)
@@ -353,7 +354,7 @@ pub async fn set_model_provider_account_enabled(
     expected_revision: String,
     app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
-) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
+) -> std::result::Result<ModelProviderSnapshot, IpcError> {
     let account = AccountId::try_from(account_id)
         .map_err(|reason| IpcError::from(Error::AccountRegistry { reason }))?;
     mutate_model_provider(
@@ -373,7 +374,7 @@ pub async fn set_model_provider_account_concurrency(
     expected_revision: String,
     app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
-) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
+) -> std::result::Result<ModelProviderSnapshot, IpcError> {
     let account = AccountId::try_from(account_id)
         .map_err(|reason| IpcError::from(Error::AccountRegistry { reason }))?;
     mutate_model_provider(

@@ -269,8 +269,10 @@ export interface AdvisoryConfiguration {
 }
 
 export function advisoryConfigurationState(configuration: AdvisoryConfiguration): AdvisoryConfigurationState {
+  if (configuration.corpusFreshness === 'absent') return 'notConfigured'
+  if ((configuration.corpusFreshness === 'fresh' || configuration.corpusFreshness === null)
+    && (configuration.detailStatus === 'failed' || configuration.detailStatus === 'invalid')) return 'failed'
   if (configuration.corpusFreshness !== 'fresh') return 'notConfigured'
-  if (configuration.detailStatus === 'failed' || configuration.detailStatus === 'invalid') return 'failed'
   return 'configured'
 }
 

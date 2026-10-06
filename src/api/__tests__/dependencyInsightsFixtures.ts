@@ -64,7 +64,8 @@ export function scheduledCorpusSnapshot(
   message = 'scheduled sync failed',
 ): ScheduledCorpusSnapshot {
   return status === null
-    ? { generation, outcome: null, error: { code: 'provider', message, refusal: null } }
+    ? { generation, outcome: null, error: { code: 'dependency_insights_rejected', message,
+      refusal: { kind: 'dependencyInsights', reason: 'corpusSyncFailed' } } }
     : { generation, outcome: corpusSyncOutcome(status), error: null }
 }
 export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {

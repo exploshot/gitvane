@@ -20,7 +20,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 76),
-    'git-engine': ('git_engine_integration', 1972),
+    'git-engine': ('git_engine_integration', 1979),
     'agents': ('agents_integration', 193),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 767),

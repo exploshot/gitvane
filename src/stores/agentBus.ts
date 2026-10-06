@@ -58,6 +58,10 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     return generation === epoch && principalId.value === principal
   }
 
+  function failedPhase(): boolean {
+    return phase.value === 'error' || phase.value === 'unavailable'
+  }
+
   function fail(reason: unknown, principal: BusPrincipalId, epoch: number): void {
     if (!current(principal, epoch)) return
     phase.value = reason instanceof AgentBusApiError && AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)
@@ -136,7 +140,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
         await selectThread(requestedThreadId.value)
         requestedThreadId.value = null
       }
-      if (phase.value === 'error' || phase.value === 'unavailable') return
+      if (failedPhase()) return
       phase.value = 'ready'
     } catch (reason) { fail(reason, principal, epoch) }
   }

@@ -448,7 +448,7 @@ describe('dependencyInsights store', () => {
       syncCadenceOutOfRange: 'failed', unsupportedSchemaVersion: 'failed', privateSourceNotTransmittable: 'unsupported',
       dependencyNameTooLong: 'failed', releasePackageNameInvalid: 'failed', releaseOriginRejected: 'failed',
       releaseResponseOverCap: 'failed', releasePayloadInvalid: 'invalid', releaseRequestFailed: 'failed',
-      releaseHttpStatusRejected: 'failed', releaseRateLimited: 'failed',
+      releaseHttpStatusRejected: 'failed', releaseRateLimited: 'failed', corpusSyncFailed: 'failed',
     } satisfies Record<IpcDependencyInsightsRefusal, string>
     async function check(reason: IpcDependencyInsightsRefusal, status: string): Promise<void> {
       vi.mocked(api.getDependencyInsight).mockRejectedValue(new api.DependencyInsightsApiError({ code: 'dependency_insights_rejected', message: reason, refusal: { kind: 'dependencyInsights', reason } }))

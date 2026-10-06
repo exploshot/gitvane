@@ -11,7 +11,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
 COMMAND_COUNT = 294
-BASELINE_COMMAND_COUNT = 285
+BASELINE_COMMAND_COUNT = 294
+PRIOR_COMMAND_COUNT = 285
 NEW_COMMANDS = (
     "getModelProviderSnapshot",
     "addModelProviderAccount",
@@ -70,11 +71,11 @@ class IpcBindingsContractTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(NEW_COMMANDS), COMMAND_COUNT - BASELINE_COMMAND_COUNT)
+        self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
         for name in NEW_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        self.assertEqual([name for name in names if name not in NEW_COMMANDS], expected)
+        self.assertEqual(names, expected)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

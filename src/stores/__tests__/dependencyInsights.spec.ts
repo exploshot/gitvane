@@ -581,7 +581,7 @@ it('clears partial sync evidence after an independent status read changes the co
   expect(store.corpus.data).toEqual(fresh)
   expect(store.corpusSyncFailures).toEqual([])
   expect(store.corpusEcosystems).toEqual([])
-  expect(store.corpusSyncOutcome).toBeNull()
+  expect(store.corpusSyncOutcome).toEqual({ kind: 'succeeded' })
 })
 
 it('forwards exact selectors and advances a stable detail selection generation', async () => {

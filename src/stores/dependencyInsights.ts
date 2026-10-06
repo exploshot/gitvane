@@ -333,7 +333,6 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
           this.acceptCorpusSync(result as AdvisoryCorpusSyncOutcome)
         } else {
           const data = result as AdvisoryCorpusStatus
-          this.corpusSyncOutcome = null
           this.corpusSyncFailures = []
           this.corpusEcosystems = []
           this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }

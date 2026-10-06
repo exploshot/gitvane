@@ -296,6 +296,10 @@ pub struct RunServices {
     submit_after_admission: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     terminal_transition_failures: Arc<AtomicUsize>,
+    #[cfg(feature = "test-support")]
+    before_limit_pool: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
+    state_notify: Arc<Notify>,
 }
 
 impl RunServices {
@@ -407,6 +411,10 @@ impl RunServices {
             submit_after_admission: None,
             #[cfg(feature = "test-support")]
             terminal_transition_failures: Arc::new(AtomicUsize::new(0)),
+            #[cfg(feature = "test-support")]
+            before_limit_pool: None,
+            #[cfg(feature = "test-support")]
+            state_notify: Arc::new(Notify::new()),
         })
     }
 
@@ -430,6 +438,17 @@ impl RunServices {
         self
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn with_before_limit_pool_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.before_limit_pool = Some(gate);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn state_notifications_for_test(&self) -> Arc<Notify> {
+        Arc::clone(&self.state_notify)
+    }
+
     async fn terminal_transition(
         &self,
         current: &AgentRunRecord,
@@ -443,7 +462,10 @@ impl RunServices {
         {
             return Err(persistence());
         }
-        transition_record_async(self.store.as_ref(), current, transition).await
+        let run = transition_record_async(self.store.as_ref(), current, transition).await?;
+        #[cfg(feature = "test-support")]
+        self.state_notify.notify_waiters();
+        Ok(run)
     }
 
     async fn retry_terminal_transition(
@@ -489,6 +511,8 @@ impl RunServices {
                 entries.remove(&run_id);
                 self.outputs.lock().await.remove(&run_id);
                 self.terminal_recovery.lock().await.remove(&run_id);
+                #[cfg(feature = "test-support")]
+                self.state_notify.notify_waiters();
                 self.queue_notify.notify_one();
                 continue;
             }
@@ -1313,6 +1337,11 @@ impl RunServices {
                             }
                             return;
                         };
+                        #[cfg(feature = "test-support")]
+                        if let Some(gate) = &services.before_limit_pool {
+                            gate.reached.notify_one();
+                            gate.release.notified().await;
+                        }
                         let admission = match lease.limited(package, &signal) {
                             Ok(admission) => admission,
                             Err(Error::AgentRun { reason: AgentRunError::PoolCooling }) => {
@@ -1399,6 +1428,8 @@ impl RunServices {
                                 eprintln!("agent run limit cleanup failed: {error}");
                             }
                             entries.remove(&run_id);
+                            #[cfg(feature = "test-support")]
+                            services.state_notify.notify_waiters();
                             queue_notify.notify_one();
                             return;
                         }
@@ -1473,6 +1504,8 @@ impl RunServices {
                                 RunState::Completed | RunState::Failed | RunState::Cancelled
                             ) =>
                         {
+                            #[cfg(feature = "test-support")]
+                            services.state_notify.notify_waiters();
                             if let Some(lease) = entry.account_lease.as_mut()
                                 && let Err(error) = lease.complete()
                             {
@@ -1484,6 +1517,8 @@ impl RunServices {
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
                                 Ok(_) => {
                                     entries.remove(&run_id);
+                                    #[cfg(feature = "test-support")]
+                                    services.state_notify.notify_waiters();
                                     queue_notify.notify_one();
                                 }
                                 Err(error) => {
@@ -1506,6 +1541,8 @@ impl RunServices {
                         }
                     }
                 });
+                #[cfg(feature = "test-support")]
+                self.state_notify.notify_waiters();
                 Ok(running.run)
             }
             Err(error) => {
@@ -2214,6 +2251,8 @@ impl RunServices {
                         pool.reconcile(&live_agents)?;
                     }
                     self.reconciled.store(true, Ordering::Release);
+                    #[cfg(feature = "test-support")]
+                    self.state_notify.notify_waiters();
                     if queued {
                         self.start_queue_worker();
                         self.queue_notify.notify_one();
@@ -2314,6 +2353,8 @@ impl RunServices {
         if current.run.state == RunState::Queued {
             transition_record_async(self.store.as_ref(), &current, RunTransition::Failed(failure))
                 .await?;
+            #[cfg(feature = "test-support")]
+            self.state_notify.notify_waiters();
         }
         Ok(())
     }
@@ -2735,11 +2776,15 @@ async fn retire_limit_error(
 ) -> Result<()> {
     let run_id = current.run.run_id;
     services.terminal_transition(current, RunTransition::Failed(failure)).await?;
-    let entry = entries
+    let mut entry = entries
         .remove(&run_id)
         .ok_or_else(|| run_error(AgentRunError::NotFound { run_id: run_id.to_hex() }))?;
-    let released = if let Some(mut lease) = entry.account_lease { lease.release() } else { Ok(()) };
+    let released =
+        if let Some(mut lease) = entry.account_lease.take() { lease.release() } else { Ok(()) };
+    drop(entry);
     services.outputs.lock().await.remove(&run_id);
+    #[cfg(feature = "test-support")]
+    services.state_notify.notify_waiters();
     services.queue_notify.notify_one();
     released
 }

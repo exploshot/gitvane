@@ -1927,9 +1927,9 @@ async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
         .expect("limit settlement deadline");
     clock.fail_next.store(true, Ordering::Release);
     gate.release.notify_one();
-    wait_for_account_available(&pool, &fixture.services).await;
     let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
     assert!(clock.failed.load(Ordering::Acquire));
+    wait_for_account_available(&pool, &fixture.services).await;
     assert_eq!(failed.failure, Some(RunFailure::Admission));
     assert_eq!(failed.attempt, started.attempt);
     wait_for_repository_release(&fixture).await;

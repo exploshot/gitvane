@@ -1,4 +1,6 @@
 const EXPECTED_COMMAND_COUNT: usize = 307;
+const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
+const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
 const COMMAND_SIGNATURE_PREFIX: &str = "async ";
 const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT] = [
@@ -6,6 +8,17 @@ const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SI
     "async setReviewNodesExpanded(request: SetReviewNodesExpandedRequest) : Promise<Result<ReviewNodeExpansion[], IpcError>> {",
     "async getReviewNodeExpansions(scope: ReviewAnalysisScope, ordinal: number) : Promise<Result<ReviewNodeId[] | null, IpcError>> {",
 ];
+
+#[test]
+fn list_bus_inbox_fixture_uses_conversation_page() {
+    let signatures: Vec<&str> =
+        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(signatures.len(), EXPECTED_COMMAND_COUNT);
+    let inbox: Vec<&str> =
+        signatures.into_iter().filter(|line| line.starts_with("async listBusInbox(")).collect();
+    assert_eq!(inbox.len(), EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT);
+    assert_eq!(inbox, [LIST_BUS_INBOX_SIGNATURE]);
+}
 
 #[test]
 fn unused_ipc_regression_is_in_the_integration_target() {

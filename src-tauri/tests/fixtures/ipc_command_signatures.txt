@@ -2,7 +2,7 @@ async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage
 async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
 async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {
 async bridgeReviewBusComment(reviewRef: string, commentId: string, body: string) : Promise<Result<BusReviewBridge, IpcError>> {
-async listBusInbox(request: BusPageRequest) : Promise<Result<BusPage, IpcError>> {
+async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {
 async readBusMessage(deliveryId: BusDeliveryId) : Promise<Result<BusDelivery, IpcError>> {
 async acknowledgeBusDelivery(deliveryId: BusDeliveryId, claimGeneration: number) : Promise<Result<BusReceipt, IpcError>> {
 async setBusMailboxMode(principalId: BusPrincipalId, mode: MailboxMode) : Promise<Result<null, IpcError>> {

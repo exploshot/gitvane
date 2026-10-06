@@ -266,8 +266,8 @@ impl BusService {
             .await?;
         if claimed.is_some() {
             self.notify(&recipient.0)?;
-            self.notify_gui_if_registered()?;
         }
+        self.notify_gui_if_registered()?;
         Ok(claimed)
     }
 

@@ -1181,29 +1181,27 @@ impl RunLifecycle {
             &RepositoryLeaseScope { repository_path: &context.repository_path, permit },
         )
         .await?;
-        if current.run.required_isolation == IsolationClass::MicroVm {
-            let worktree_path = context.worktree.canonical_path.clone();
-            let filter_check =
-                tokio::task::spawn_blocking(move || refuse_filtered_agent_worktree(&worktree_path))
-                    .await
-                    .map_err(|_| persistence())?;
-            match filter_check {
-                Err(
-                    error @ Error::AgentRun {
-                        reason: AgentRunError::FilteredWorktreeUnavailable { .. },
-                    },
-                ) => {
-                    self.transition(
-                        run_id,
-                        revision,
-                        RunTransition::Failed(RunFailure::IsolationUnavailable),
-                        now_ms,
-                    )
-                    .await?;
-                    return Err(error);
-                }
-                result => result?,
+        let worktree_path = context.worktree.canonical_path.clone();
+        let filter_check =
+            tokio::task::spawn_blocking(move || refuse_filtered_agent_worktree(&worktree_path))
+                .await
+                .map_err(|_| persistence())?;
+        match filter_check {
+            Err(
+                error @ Error::AgentRun {
+                    reason: AgentRunError::FilteredWorktreeUnavailable { .. },
+                },
+            ) => {
+                self.transition(
+                    run_id,
+                    revision,
+                    RunTransition::Failed(RunFailure::IsolationUnavailable),
+                    now_ms,
+                )
+                .await?;
+                return Err(error);
             }
+            result => result?,
         }
         let handle = self.start_with_fence(&current, permit, context).await?;
         match self

@@ -18,6 +18,15 @@ const IGNORED_FILE: &str = "ignored-output.txt";
 const INITIAL_CONTENT: &str = "initial\n";
 const DIRTY_CONTENT: &str = "dirty\n";
 const FILTERED_FILE: &str = "payload.bin";
+const NESTED_FILTERED_FILE: &str = "nested/payload.bin";
+const NESTED_ATTRIBUTES_FILE: &str = "nested/.gitattributes";
+const INFO_ATTRIBUTES_FILE: &str = "info/attributes";
+const GLOBAL_ATTRIBUTES_FILE: &str = "global-attributes";
+const ROOT_FILTER_ATTRIBUTES: &str = "nested/*.bin filter=fixture\n";
+const NESTED_FILTER_ATTRIBUTES: &str = "*.bin filter=fixture\n";
+const GLOBAL_ATTRIBUTES_CONFIG: &str = "core.attributesFile";
+const FILTER_SMUDGE_COMMAND: &str = "cat";
+const SINGLE_FILTERED_PATH_COUNT: usize = 1;
 const SECOND_FILTERED_FILE: &str = "other.bin";
 const LFS_FILTERED_FILE: &str = "pointer.lfs";
 const FILTERED_CONTENT: &str = "payload\n";
@@ -271,6 +280,71 @@ fn agent_worktree_checkout_never_runs_host_smudge_filter() {
     git_engine::refuse_filtered_agent_worktree(&identity.canonical_path)
         .expect("unconfigured filters must allow launch");
     assert!(!marker.exists(), "smudge filter ran on the host");
+}
+
+fn configured_nested_filter_worktree() -> (Fixture, git_engine::AgentWorktreeIdentity) {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("agent worktree is created");
+    let nested_path = identity.canonical_path.join(NESTED_FILTERED_FILE);
+    std::fs::create_dir_all(nested_path.parent().expect("nested parent"))
+        .expect("nested directory is created");
+    std::fs::write(&nested_path, FILTERED_CONTENT).expect("nested payload is written");
+    let repository = Repository::open(&identity.canonical_path).expect("worktree opens");
+    let mut index = repository.index().expect("index opens");
+    index.add_path(std::path::Path::new(NESTED_FILTERED_FILE)).expect("payload stages");
+    index.write().expect("index writes");
+    repository
+        .config()
+        .expect("config opens")
+        .set_str(FILTER_SMUDGE_CONFIG, FILTER_SMUDGE_COMMAND)
+        .expect("smudge configuration writes");
+    (fixture, identity)
+}
+
+fn assert_nested_filter_refused(identity: &git_engine::AgentWorktreeIdentity) {
+    let error = git_engine::refuse_filtered_agent_worktree(&identity.canonical_path)
+        .expect_err("configured filter must refuse launch");
+    assert!(matches!(
+        error,
+        Error::AgentRun {
+            reason: AgentRunError::FilteredWorktreeUnavailable { driver, path_count }
+        } if driver == FIXTURE_DRIVER && path_count == SINGLE_FILTERED_PATH_COUNT
+    ));
+}
+
+#[test]
+fn nested_gitattributes_refuse_filtered_agent_worktree() {
+    let (_fixture, identity) = configured_nested_filter_worktree();
+    std::fs::write(identity.canonical_path.join(NESTED_ATTRIBUTES_FILE), NESTED_FILTER_ATTRIBUTES)
+        .expect("nested attributes are written");
+    assert_nested_filter_refused(&identity);
+}
+
+#[test]
+fn info_attributes_refuse_filtered_agent_worktree() {
+    let (_fixture, identity) = configured_nested_filter_worktree();
+    let repository = Repository::open(&identity.canonical_path).expect("worktree opens");
+    let attributes_path = repository.commondir().join(INFO_ATTRIBUTES_FILE);
+    std::fs::create_dir_all(attributes_path.parent().expect("info parent"))
+        .expect("info directory is created");
+    std::fs::write(attributes_path, ROOT_FILTER_ATTRIBUTES).expect("info attributes are written");
+    assert_nested_filter_refused(&identity);
+}
+
+#[test]
+fn core_attributes_file_refuses_filtered_agent_worktree() {
+    let (fixture, identity) = configured_nested_filter_worktree();
+    let attributes_path = fixture._root.path().join(GLOBAL_ATTRIBUTES_FILE);
+    std::fs::write(&attributes_path, ROOT_FILTER_ATTRIBUTES)
+        .expect("global attributes are written");
+    let repository = Repository::open(&identity.canonical_path).expect("worktree opens");
+    repository
+        .config()
+        .expect("config opens")
+        .set_str(GLOBAL_ATTRIBUTES_CONFIG, attributes_path.to_str().expect("attributes path"))
+        .expect("global attributes configuration writes");
+    assert_nested_filter_refused(&identity);
 }
 
 #[test]

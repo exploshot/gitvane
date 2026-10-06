@@ -163,6 +163,22 @@ class LanePopulationTests(unittest.TestCase):
             module.EXPECTED_NAME_DIGESTS['agents/run_output'],
         )
 
+    def test_agent_run_lifecycle_inventory_matches_source(self):
+        source = Path(__file__).resolve().parents[3] / 'crates/agents/tests/run_lifecycle.rs'
+        names = re.findall(
+            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+            source.read_text(),
+        )
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn('filtered_worktree_refuses_both_runner_isolation_classes_before_launch', names)
+        self.assertEqual(len(names), 17)
+        self.assertIn(('agents', 'run_lifecycle', 17), module.ADDITIONAL_TESTS)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['agents/run_lifecycle'],
+        )
+
     def test_daemon_worker_binding_inventory_matches_source(self):
         source = Path(__file__).resolve().parents[3] / 'crates/daemon-binding/tests/worker_binding.rs'
         names = re.findall(
@@ -181,8 +197,8 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 68))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1974))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1973)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1977))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1976)
         self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 168))
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -193,6 +209,7 @@ class LanePopulationTests(unittest.TestCase):
                 ('agents', 'process', 33),
                 ('agents', 'cli_driver', 26),
                 ('agents', 'run_output', 8),
+                ('agents', 'run_lifecycle', 17),
                 ('daemon-binding', 'worker_binding', 30),
                 ('gitvane-daemon', 'daemon_unit', 29),
                 ('gitvane-daemon', 'owned_process', 18),
@@ -287,7 +304,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 22)
+        self.assertEqual(discovered.call_count, 23)
         self.assertEqual(
             discovered.call_args_list[0].args,
             ('agent-mcp', 'agent_mcp_integration', 68),

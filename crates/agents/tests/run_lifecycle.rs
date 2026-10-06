@@ -3,16 +3,19 @@ use agents::{
     PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence,
     RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope,
     RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness,
-    RunnerStopReport, RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
+    RunnerStopReport, RunnerStopVerdict, SystemLeaseClock, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
+    apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
-    WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use store::{AgentRunRecord, open_app_sql_store};
 
 const FIRST_TIME: i64 = 100;
@@ -31,6 +34,22 @@ const WORKTREE_PATH: &str = "/repository/runs/00000000000000000000000000000001";
 const WORKTREE_CHECKOUT_PATH: &str = "/repository/runs/00000000000000000000000000000001/checkout";
 const CHECKOUT_DIRECTORY: &str = "checkout";
 const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
+const FILTERED_FILE: &str = "payload.bin";
+const FILTER_ATTRIBUTES: &str = "*.bin filter=fixture\n";
+const FILTER_SMUDGE_CONFIG: &str = "filter.fixture.smudge";
+const FILTER_SMUDGE_COMMAND: &str = "cat";
+const FILTER_DRIVER: &str = "fixture";
+const FILTERED_PATH_COUNT: usize = 1;
+const INITIAL_FILE: &str = "README.md";
+const INITIAL_CONTENT: &str = "initial\n";
+const INITIAL_COMMIT_MESSAGE: &str = "initial";
+const AUTHOR_NAME: &str = "Test Author";
+const AUTHOR_EMAIL: &str = "author@example.test";
+const WORKER_EXECUTABLE: &str = "/bin/sh";
+const WORKER_CAPACITY: usize = 1;
+const OUTPUT_CAPACITY: usize = 4;
+const WORKER_TTL: Duration = Duration::from_secs(10);
+const WORKER_HEARTBEAT: Duration = Duration::from_secs(1);
 
 fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([1; 16])
@@ -246,11 +265,11 @@ fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
     RunLifecycle::new(store, Arc::new(DirectProcessRunner::new(leases)))
 }
 
-struct FencedRunner;
+struct FencedRunner(IsolationClass);
 
 impl AgentRunner for FencedRunner {
     fn isolation(&self) -> IsolationClass {
-        IsolationClass::DirectProcess
+        self.0
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
@@ -285,7 +304,144 @@ impl AgentRunner for FencedRunner {
 }
 
 fn fenced_lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
-    RunLifecycle::new(store, Arc::new(FencedRunner))
+    RunLifecycle::new(store, Arc::new(FencedRunner(IsolationClass::DirectProcess)))
+}
+
+struct TestWorktreeAuthority {
+    path: PathBuf,
+    common: PathBuf,
+}
+
+impl WorktreeAuthority for TestWorktreeAuthority {
+    fn canonical_path(&self) -> &Path {
+        &self.path
+    }
+
+    fn common_repository_path(&self) -> &Path {
+        &self.common
+    }
+
+    fn validate(&self) -> agents::LeaseResult<()> {
+        Ok(())
+    }
+
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(LeaseError::AuthorityRefused)
+        }
+    }
+}
+
+#[tokio::test]
+async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch() {
+    let classes = [IsolationClass::DirectProcess, IsolationClass::MicroVm];
+    assert!(!classes.is_empty());
+    for isolation in classes {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let repository_path = scratch.path().join("repository");
+        let repository = git2::Repository::init(&repository_path).expect("repository");
+        std::fs::write(repository_path.join(INITIAL_FILE), INITIAL_CONTENT).expect("initial file");
+        let mut index = repository.index().expect("index");
+        index.add_path(Path::new(INITIAL_FILE)).expect("initial stage");
+        index.write().expect("index write");
+        let tree = repository.find_tree(index.write_tree().expect("tree id")).expect("tree");
+        let author = git2::Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("author");
+        repository
+            .commit(Some("HEAD"), &author, &author, INITIAL_COMMIT_MESSAGE, &tree, &[])
+            .expect("initial commit");
+        let common = repository.commondir().canonicalize().expect("common directory");
+        let repository_text = repository_path.to_str().expect("repository path");
+        let mut initial = record(RunState::Queued, common.to_str().expect("common path"), None);
+        initial.run.required_isolation = isolation;
+        let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+        store.insert_agent_run(initial).await.expect("insert run");
+        let lease_path = common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id().to_hex());
+        let lease = Arc::new(permit(&common, &lease_path, FIRST_FENCE));
+        let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FencedRunner(isolation)));
+        let prepared =
+            lifecycle.prepare(run_id(), 0, lease.as_ref(), NEXT_TIME).await.expect("prepare");
+        let created = lifecycle
+            .create_worktree(
+                run_id(),
+                prepared.run.revision,
+                RepositoryLeaseScope { repository_path: repository_text, permit: &lease },
+                worktree_id(),
+                NEXT_TIME,
+            )
+            .await
+            .expect("create worktree");
+        let worktree =
+            git_engine::identify_agent_worktree(repository_text, run_id()).expect("identity");
+        std::fs::write(worktree.canonical_path.join(".gitattributes"), FILTER_ATTRIBUTES)
+            .expect("attributes");
+        std::fs::write(worktree.canonical_path.join(FILTERED_FILE), INITIAL_CONTENT)
+            .expect("filtered payload");
+        let checkout = git2::Repository::open(&worktree.canonical_path).expect("checkout");
+        let mut index = checkout.index().expect("checkout index");
+        index.add_path(Path::new(FILTERED_FILE)).expect("filtered stage");
+        index.write().expect("checkout index write");
+        checkout
+            .config()
+            .expect("checkout config")
+            .set_str(FILTER_SMUDGE_CONFIG, FILTER_SMUDGE_COMMAND)
+            .expect("filter config");
+        let service = Arc::new(
+            LeaseService::new(WORKER_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        );
+        let worktree_handle = service
+            .register_worktree(Arc::new(TestWorktreeAuthority {
+                path: worktree.canonical_path.clone(),
+                common: common.clone(),
+            }))
+            .expect("worktree handle");
+        let context = RunContext {
+            run_id: run_id(),
+            attempt: created.run.attempt,
+            worktree,
+            required_isolation: isolation,
+            lease_fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+            repository_path: repository_text.to_owned(),
+            worktree_handle,
+            owner: OWNER.to_owned(),
+            task: TASK.to_owned(),
+            input: AgentRunInput::new(
+                BoundedText::new(TASK.to_owned()).expect("task text"),
+                Vec::new(),
+            )
+            .expect("run input"),
+            timing: WorkerTiming { ttl: WORKER_TTL, heartbeat_interval: WORKER_HEARTBEAT },
+            launch: WorkerProcessLaunch {
+                profile: Arc::new(
+                    WorkerProcessProfile::new(
+                        PathBuf::from(WORKER_EXECUTABLE),
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                    .expect("worker profile"),
+                ),
+                input: None,
+                limits: WorkerProcessLimits {
+                    max_runtime: WORKER_TTL,
+                    termination_grace: WORKER_HEARTBEAT,
+                    drain_deadline: WORKER_HEARTBEAT,
+                    output_updates: OUTPUT_CAPACITY,
+                },
+            },
+            guest_mcp: None,
+        };
+        assert!(matches!(
+            lifecycle.start(run_id(), created.run.revision, &lease, context, NEXT_TIME).await,
+            Err(Error::AgentRun {
+                reason: AgentRunError::FilteredWorktreeUnavailable { driver, path_count }
+            }) if driver == FILTER_DRIVER && path_count == FILTERED_PATH_COUNT
+        ));
+        let failed = store.get_agent_run(run_id()).await.expect("failed run");
+        assert_eq!(failed.run.state, RunState::Failed);
+        assert_eq!(failed.run.failure, Some(RunFailure::IsolationUnavailable));
+    }
 }
 
 async fn fixture_transition(

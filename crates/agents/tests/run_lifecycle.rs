@@ -218,6 +218,21 @@ fn transition_matrix_covers_every_state_and_event() {
     assert_eq!(legal + illegal, population);
 }
 
+#[test]
+fn idle_transition_releases_previous_owner() {
+    let current = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    let (idle, _) = apply_run_transition(
+        &current,
+        &RunTransition::Idle {
+            session_id: CliSessionId::new(CLI_SESSION.to_owned()).expect("session ID"),
+        },
+        NEXT_TIME,
+    )
+    .expect("idle transition");
+    assert_eq!(idle.run.state, RunState::Idle);
+    assert_eq!(idle.owner_instance_id, None);
+}
+
 struct TestPublication;
 
 impl PublicationPermit for TestPublication {

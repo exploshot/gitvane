@@ -955,6 +955,7 @@ pub fn apply_run_transition(
         RunTransition::Idle { session_id } => {
             next.resume_session_id = Some(session_id.clone());
             next.run.actual_isolation = None;
+            next.owner_instance_id = None;
             next.run.failure = None;
         }
         RunTransition::CooldownElapsed => {

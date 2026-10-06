@@ -463,6 +463,8 @@ enum WakeCheck {
     LeaseConflictRetry,
     LimitRetryInput,
     LimitAccountWaitInput,
+    ManualLimitRetryInput,
+    ManualLimitAccountWaitInput,
 }
 
 impl AgentRunner for WakeRunner {
@@ -1488,7 +1490,7 @@ async fn subscription_inbox_wake_reaches_driver(
         concurrency_cap: MODEL_ACCOUNT_CAP,
         model_families: vec![family.to_owned()],
     }];
-    if check == WakeCheck::LimitRetryInput {
+    if matches!(check, WakeCheck::LimitRetryInput | WakeCheck::ManualLimitRetryInput) {
         let fallback =
             AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("fallback account ID");
         let profile = AccountProfile {
@@ -1520,7 +1522,10 @@ async fn subscription_inbox_wake_reaches_driver(
             agents::SystemAccountPoolClock.now_ms().expect("pool clock") - MAX_POOL_BACKOFF_MS,
         ),
     });
-    let pool_clock: Arc<dyn AccountPoolClock> = if check == WakeCheck::LimitAccountWaitInput {
+    let pool_clock: Arc<dyn AccountPoolClock> = if matches!(
+        check,
+        WakeCheck::LimitAccountWaitInput | WakeCheck::ManualLimitAccountWaitInput
+    ) {
         clock.clone()
     } else {
         Arc::new(agents::SystemAccountPoolClock)
@@ -1546,6 +1551,8 @@ async fn subscription_inbox_wake_reaches_driver(
             | WakeCheck::ReleasedOlderHeld
             | WakeCheck::LimitRetryInput
             | WakeCheck::LimitAccountWaitInput
+            | WakeCheck::ManualLimitRetryInput
+            | WakeCheck::ManualLimitAccountWaitInput
     )
     .then(|| Arc::new(Notify::new()));
     let wake_handoff = (check == WakeCheck::FastSecondTurn)
@@ -1568,7 +1575,10 @@ async fn subscription_inbox_wake_reaches_driver(
             missing_session,
             limit_second_turn: matches!(
                 check,
-                WakeCheck::LimitRetryInput | WakeCheck::LimitAccountWaitInput
+                WakeCheck::LimitRetryInput
+                    | WakeCheck::LimitAccountWaitInput
+                    | WakeCheck::ManualLimitRetryInput
+                    | WakeCheck::ManualLimitAccountWaitInput
             ),
             stop_exit_code: if check == WakeCheck::NonzeroStopVerdict {
                 FAILED_EXIT_CODE
@@ -2064,19 +2074,36 @@ async fn subscription_inbox_wake_reaches_driver(
     } else {
         None
     };
-    bus.send(
-        BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
-        SendBusMessageRequest {
-            thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
-            recipients: vec![recipient.clone()],
-            kind: BusMessageKind::Note,
-            body: HOSTILE_WAKE_BODY.to_owned(),
-            idempotency_key: WAKE_MESSAGE_KEY.to_owned(),
-            parent_message_id: None,
-        },
-    )
-    .await
-    .expect("inbox delivery");
+    if matches!(check, WakeCheck::ManualLimitRetryInput | WakeCheck::ManualLimitAccountWaitInput) {
+        let resumed = fixture
+            .services
+            .resume(running.run_id, idle.revision)
+            .await
+            .expect("manual inbox check");
+        assert_eq!(resumed.state, RunState::Running);
+        let reopened = store::open_peer_sql_store(fixture._scratch.path())
+            .expect("reopened manual wake store");
+        assert!(
+            reopened
+                .agent_run_has_active_inbox_wake(running.run_id)
+                .await
+                .expect("durable manual wake intent")
+        );
+    } else {
+        bus.send(
+            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient.clone()],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("inbox delivery");
+    }
     if let Some(gate) = queued_gate.as_ref() {
         tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
             .await
@@ -2127,9 +2154,18 @@ async fn subscription_inbox_wake_reaches_driver(
         return;
     }
     wait_for_state(&fixture.services, running.run_id, RunState::Running).await;
-    if matches!(check, WakeCheck::LimitRetryInput | WakeCheck::LimitAccountWaitInput) {
+    if matches!(
+        check,
+        WakeCheck::LimitRetryInput
+            | WakeCheck::LimitAccountWaitInput
+            | WakeCheck::ManualLimitRetryInput
+            | WakeCheck::ManualLimitAccountWaitInput
+    ) {
         second_release.expect("limited turn release").notify_one();
-        if check == WakeCheck::LimitAccountWaitInput {
+        if matches!(
+            check,
+            WakeCheck::LimitAccountWaitInput | WakeCheck::ManualLimitAccountWaitInput
+        ) {
             let waiting =
                 wait_for_state(&fixture.services, running.run_id, RunState::WaitingForAccount)
                     .await;
@@ -2285,6 +2321,30 @@ async fn inbox_wake_account_wait_preserves_inbox_prompt() {
         false,
         false,
         WakeCheck::LimitAccountWaitInput,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn manual_inbox_check_limit_retry_preserves_inbox_prompt() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::ManualLimitRetryInput,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn manual_inbox_check_account_wait_preserves_inbox_prompt() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::ManualLimitAccountWaitInput,
     )
     .await;
 }
@@ -4342,6 +4402,51 @@ async fn startup_reconciliation_retains_vanished_worktree_as_typed_unavailable()
     let retained = fixture.store.get_agent_run(run.run_id).await.expect("retained row");
     assert_eq!(retained.run.state, RunState::RecoveryBlocked);
     assert_eq!(retained.run.failure, Some(RunFailure::WorktreeChanged));
+}
+
+#[tokio::test]
+async fn startup_reconciliation_fails_idle_run_with_vanished_worktree() {
+    let fixture = fixture().await;
+    let run = fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
+    let worktree_id = WorktreeId::generate().expect("worktree ID");
+    let vanished =
+        agent_root(&fixture.path).join(run.run_id.to_hex()).join(AGENT_CHECKOUT_DIRECTORY);
+    let transitions = [
+        RunTransition::Prepare {
+            lease_id: LEASE_ID.to_owned(),
+            fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+            owner_instance_id: OWNER.to_owned(),
+        },
+        RunTransition::WorktreeCreated(AgentWorktreeIdentity {
+            repository_id: run.repository_id.clone(),
+            worktree_id,
+            canonical_path: vanished,
+            admin_identity: format!("gitvane-agent-{}-{worktree_id}", run.run_id),
+        }),
+        RunTransition::Started(IsolationClass::DirectProcess),
+        RunTransition::Idle {
+            session_id: CliSessionId::new(CODEX_SESSION_ID.to_owned()).expect("session ID"),
+        },
+    ];
+    let mut current = fixture.store.get_agent_run(run.run_id).await.expect("run row");
+    for transition in transitions {
+        let (next, step) =
+            apply_run_transition(&current, &transition, run.updated_at_ms).expect("transition");
+        fixture
+            .store
+            .transition_agent_run(run.run_id, current.run.revision, next.clone(), step)
+            .await
+            .expect("persist transition");
+        current = next;
+    }
+    assert_eq!(current.run.state, RunState::Idle);
+    let report = fixture.services.reconcile().await.expect("reconcile vanished idle worktree");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.blocked, 0);
+    let failed = fixture.store.get_agent_run(run.run_id).await.expect("failed run");
+    assert_eq!(failed.run.state, RunState::Failed);
+    assert_eq!(failed.run.failure, Some(RunFailure::WorktreeChanged));
+    assert_eq!(failed.run.disposition, WorktreeDisposition::RetainedUnknown);
 }
 
 #[tokio::test]

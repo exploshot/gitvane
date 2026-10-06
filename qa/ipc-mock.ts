@@ -5,8 +5,10 @@ import {
   DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
   defaultDependencyInsightSettings,
 } from '@/constants/dependencyInsights'
+import { QA_COMMAND_UNAVAILABLE } from '@/constants/qa'
 import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { REMOTE_CONNECT_FAILURE_SCHEMA_VERSION } from '@/constants/remoteConnect'
+import { STACK_CONFLICT_AGENT_COPY } from '@/constants/stackConflictAgent'
 import type {
   AdvisoryCorpusStatus,
   AdvisoryCorpusSyncOutcome,
@@ -27,7 +29,7 @@ import type {
   BusDelivery,
   BusReviewBridge,
   BusMessage,
-  BusPage,
+  BusConversationPage,
   BusReceipt,
   BusSubscription,
   CheckoutOutcome,
@@ -718,6 +720,14 @@ const MODEL_PROVIDER_SNAPSHOT: ModelProviderSnapshot = {
   revision: 'qa-model-provider-revision', accounts: [], availableCapacity: 0, coolingCapacity: 0,
 }
 
+function unavailableConflictAgent(): never {
+  throw { code: 'ipc', message: STACK_CONFLICT_AGENT_COPY.unavailable } satisfies IpcError
+}
+
+function unavailableQaCommand(): never {
+  throw { code: 'ipc', message: QA_COMMAND_UNAVAILABLE } satisfies IpcError
+}
+
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_gui_bus_principal: (): string => BUS_DELIVERY.recipient,
   get_bus_mailbox_mode: (): string => 'accept',
@@ -727,7 +737,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     reviewRef: typeof args?.reviewRef === 'string' ? args.reviewRef : REVIEW_SCOPE.pullRequestId,
   }),
   send_bus_message: (): BusMessage => BUS_MESSAGE,
-  list_bus_inbox: (): BusPage => ({ rows: [], nextSeq: BUS_INITIAL_SEQUENCE, hasMore: false }),
+  list_bus_inbox: (): BusConversationPage => ({ rows: [], nextSeq: BUS_INITIAL_SEQUENCE, hasMore: false }),
   read_bus_message: (): BusDelivery => BUS_DELIVERY,
   acknowledge_bus_delivery: (): BusReceipt => ({ deliveryId: BUS_DELIVERY.id, state: 'acked', atMs: STACK_TIMESTAMP_MS }),
   set_bus_mailbox_mode: (): null => null,
@@ -735,12 +745,21 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   subscribe_bus_changes: (): BusSubscription => ({ subscriptionId: BUS_SUBSCRIPTION_ID, initialSeq: BUS_INITIAL_SEQUENCE }),
   unsubscribe_bus_changes: (): null => null,
   get_model_provider_snapshot: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  get_model_pool_observability: unavailableQaCommand,
   add_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   remove_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   reorder_model_provider_accounts: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   set_model_provider_account_enabled: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   set_model_provider_account_concurrency: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   start_agent_run: (): AgentRun => AGENT_RUN,
+  get_agent_author_artifact: unavailableQaCommand,
+  conflict_agent_available: (): null => null,
+  get_conflict_agent_bundle: unavailableConflictAgent,
+  dispatch_conflict_agent: unavailableConflictAgent,
+  get_conflict_agent_proposal: unavailableConflictAgent,
+  get_conflict_agent_draft: (): null => null,
+  discard_conflict_agent_proposal: unavailableConflictAgent,
+  accept_conflict_agent_proposal: unavailableConflictAgent,
   get_agent_run: (): AgentRun => AGENT_RUN,
   get_agent_run_detail: (): AgentRunDetail => AGENT_RUN_DETAIL,
   read_agent_artifact_chunk: (args): AgentArtifactChunk => ({ artifactId: args?.artifactId as string, offset: args?.offset as number, bytes: [], eof: true }),
@@ -815,6 +834,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   },
   rank_pull_request_inbox: (): InboxRanking => REVIEW_INBOX_RANKING,
   get_review_file_diff: reviewFileDiff,
+  start_local_agent_review: unavailableQaCommand,
+  get_local_agent_review_capability: unavailableQaCommand,
+  list_local_agent_reviews: unavailableQaCommand,
+  settle_local_agent_suggestion: unavailableQaCommand,
   create_local_pull_request: (): LocalPullRequestCreateOutcome => ({
     kind: 'Created',
     data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },

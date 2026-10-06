@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 307
+COMMAND_COUNT = 309
 BASELINE_COMMAND_COUNT = 307
 PRIOR_COMMAND_COUNT = 301
 NEW_COMMANDS = (
@@ -20,6 +20,10 @@ NEW_COMMANDS = (
     "getConflictAgentProposal",
     "acceptConflictAgentProposal",
     "getModelPoolObservability",
+)
+MERGED_COMMANDS = (
+    "getConflictAgentDraft",
+    "discardConflictAgentProposal",
 )
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
@@ -69,9 +73,14 @@ class IpcBindingsContractTests(unittest.TestCase):
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
+        self.assertEqual(len(MERGED_COMMANDS), COMMAND_COUNT - BASELINE_COMMAND_COUNT)
         for name in NEW_COMMANDS:
             self.assertEqual(names.count(name), 1)
+        for name in MERGED_COMMANDS:
+            self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
+        insertion = expected.index("acceptConflictAgentProposal")
+        expected[insertion:insertion] = MERGED_COMMANDS
         self.assertEqual(names, expected)
 
     def setUp(self):

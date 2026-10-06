@@ -70,11 +70,27 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
         : { subscription: subscription.id, delivered: 0 }
     }
   }
-  const value = await internals.invoke(name, args)
-  return value !== undefined
+  try {
+    const value = await internals.invoke(name, args)
+    return value !== undefined
+  } catch (error) {
+    return isIpcErrorLike(error)
+  }
 }
 
 describe('qa/ipc-mock.ts fixture-table coverage', () => {
+  it('covers bus conversations and conflict agent drafts with empty QA state', async () => {
+    const inbox = await internals.invoke('list_bus_inbox')
+    expect(inbox).toEqual({ rows: [], nextSeq: 0, hasMore: false })
+    expect(await internals.invoke('conflict_agent_available')).toBeNull()
+    expect(await internals.invoke('get_conflict_agent_draft')).toBeNull()
+    await expect(internals.invoke('discard_conflict_agent_proposal')).rejects.toMatchObject({ code: 'ipc' })
+    expect(Object.hasOwn(fixtures, 'get_conflict_agent_bundle')).toBe(true)
+    expect(Object.hasOwn(fixtures, 'dispatch_conflict_agent')).toBe(true)
+    expect(Object.hasOwn(fixtures, 'get_conflict_agent_proposal')).toBe(true)
+    expect(Object.hasOwn(fixtures, 'accept_conflict_agent_proposal')).toBe(true)
+  })
+
   it('returns a typed advisory sync outcome for the requested ecosystem', async () => {
     const outcome = await internals.invoke('sync_advisory_corpus', {
       request: { ecosystems: ['npm'], budgetBytes: 1024, force: false },
@@ -151,7 +167,7 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     for (const key of specificFixtureKeys) expect(registered).toContain(key)
   })
 
-  it('resolves every registered command to a literal, defined fixture entry', async () => {
+  it('provides a defined outcome for every registered command fixture', async () => {
     const registered = registeredCommands()
     const covered: string[] = []
     for (const name of registered) if (await hasLiteralFixture(name)) covered.push(name)

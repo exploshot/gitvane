@@ -1516,10 +1516,6 @@ impl RunServices {
                             Ok(None)
                         };
                         let transition = match (waiting_reset, resume_session.as_ref()) {
-                            (Ok(Some(reset)), Some(session)) => RunTransition::WaitForAccount {
-                                reset_at_ms: reset.at_ms(),
-                                session_id: session.clone(),
-                            },
                             (Err(error), _) => {
                                 eprintln!("agent run wait reset lookup failed: {error}");
                                 RunTransition::Failed(RunFailure::Admission)
@@ -1527,6 +1523,10 @@ impl RunServices {
                             _ if at_cap => {
                                 RunTransition::Failed(RunFailure::LimitAttemptsExhausted)
                             }
+                            (Ok(Some(reset)), Some(session)) => RunTransition::WaitForAccount {
+                                reset_at_ms: reset.at_ms(),
+                                session_id: session.clone(),
+                            },
                             _ => RunTransition::RetryAfterLimit,
                         };
                         let waiting = matches!(transition, RunTransition::WaitForAccount { .. });

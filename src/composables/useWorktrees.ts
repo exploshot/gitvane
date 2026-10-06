@@ -53,7 +53,7 @@ export const IPC_ERROR_CODES = [
   'agent_run_account_credential_unavailable',
   'agent_run_input_unavailable', 'agent_run_artifact_reference_required',
   'agent_run_output_terminal_missing', 'agent_run_output_invalid', 'agent_run_output_unread',
-  'agent_run_output_retention_capacity',
+  'agent_run_output_retention_capacity', 'conflict_agent_refused',
 ] as const satisfies readonly IpcErrorCode[]
 
 // NGG-221: fails typecheck the moment a Rust IpcErrorCode variant

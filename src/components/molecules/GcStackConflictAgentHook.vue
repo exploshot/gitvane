@@ -199,7 +199,7 @@ function mergedPreview(resolution: ConflictResolution): string | null {
     <GcButton v-if="draft === null && !applied" data-stack-conflict-agent-start :disabled="busy" @click="start">
       {{ busy ? copy.running : copy.start }}
     </GcButton>
-    <template v-else>
+    <template v-else-if="draft !== null">
       <h4 class="text-gc-12">{{ copy.draft }}</h4>
       <ul>
         <li v-for="resolution in draft.resolutions" :key="resolution.path" class="border-b border-bd py-gc-4 text-gc-11_5">

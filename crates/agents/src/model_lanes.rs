@@ -460,7 +460,7 @@ impl LaneDispatcher {
         if lease.lease()?.run_id != package.run_id {
             return Err(rejected(AgentToolingRejection::ModelRejected));
         }
-        let account = self.pool.leased_account(lease.lease()?)?;
+        let account = lease.leased_account()?;
         if !account.model_families.iter().any(|family| family == &package.model_family) {
             return Err(rejected(AgentToolingRejection::ModelRejected));
         }

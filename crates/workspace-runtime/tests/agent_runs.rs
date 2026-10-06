@@ -158,6 +158,7 @@ const CODEX_LIMIT_RECORD: &str =
     "{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
 const CODEX_COMPLETED_RECORD: &str = "{\"type\":\"turn.completed\"}";
 const EXPECTED_SWITCH_DISPATCHES: usize = 2;
+const EXPECTED_LEASED_FALLBACK_ACCOUNTS: usize = 1;
 const UNRELATED_FAILURE_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
 const LIMIT_MARKER: &str = ".limit-marker";
 const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
@@ -3822,6 +3823,115 @@ async fn rate_limit_fallback_switch_reuses_run_and_input() {
     assert!(snapshot.iter().any(|account| {
         account.id == first && account.running == 0 && account.cooling.is_some()
     }));
+}
+
+#[tokio::test]
+async fn durable_pool_reload_preserves_leased_fallback_account_for_resume() {
+    let mut fixture = microvm_fixture().await;
+    let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID];
+    assert_eq!(ids.len(), EXPECTED_SWITCH_DISPATCHES);
+    let profiles = ids
+        .iter()
+        .map(|id| AccountProfile {
+            id: AccountId::try_from((*id).to_owned()).expect("account ID"),
+            tool: AccountToolKind::Codex,
+            label: MODEL_FAMILY.to_owned(),
+            credential: AccountCredentialReference::SubscriptionProfile,
+            enabled: true,
+            concurrency_cap: MODEL_ACCOUNT_CAP,
+            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        })
+        .collect::<Vec<_>>();
+    let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new()).expect("registry");
+    let accounts = ids
+        .iter()
+        .map(|id| {
+            let account_id = AccountId::try_from((*id).to_owned()).expect("account ID");
+            ModelAccount {
+                id: account_id.clone(),
+                credential_id: account_id,
+                tool: AccountToolKind::Codex,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![MODEL_FAMILY.to_owned()],
+            }
+        })
+        .collect();
+    let pool = Arc::new(
+        AccountPool::new_durable(
+            &registry,
+            accounts,
+            Arc::new(agents::SystemAccountPoolClock),
+            Arc::clone(&fixture.store),
+        )
+        .expect("durable pool"),
+    );
+    let profile_root = fixture._scratch.path().join(WAITING_PROFILE_DIRECTORY);
+    for profile in registry.accounts() {
+        std::fs::create_dir_all(profile_root.join(profile.directory_name()))
+            .expect("profile directory");
+    }
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry,
+            vec![Box::new(SubscriptionLane)],
+            profile_root,
+        )
+        .expect("lane dispatcher"),
+    );
+    let dispatches = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    fixture.services = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("leases"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        microvm_config(),
+    )
+    .expect("durable services")
+    .with_runner_for_test(Arc::new(AccountSwitchRunner { dispatches: Arc::clone(&dispatches) }))
+    .with_lane_dispatcher(dispatcher)
+    .with_fallback_after_account_acquire_for_test(Arc::clone(&gate));
+    fixture.services.reconcile().await.expect("durable reconciliation");
+    let mut submitted = request(&fixture.path);
+    submitted.required_isolation = IsolationClass::MicroVm;
+    submitted.input = submitted
+        .input
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
+    let started = fixture.services.submit(submitted).await.expect("first dispatch");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
+        .await
+        .expect("fallback lease deadline");
+    let reloaded = AccountPool::load_existing(
+        Arc::clone(&fixture.store),
+        Arc::new(agents::SystemAccountPoolClock),
+    )
+    .expect("reload pool")
+    .expect("durable pool");
+    let fallback = AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("fallback ID");
+    let snapshot = reloaded.snapshot().expect("reloaded snapshot");
+    assert!(snapshot.iter().any(|account| {
+        account.id == fallback && account.running == EXPECTED_LEASED_FALLBACK_ACCOUNTS
+    }));
+    gate.release.notify_one();
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    assert_eq!(completed.state, RunState::Completed);
+    let calls = dispatches.lock().expect("dispatch records");
+    assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
+    assert_eq!(calls[0].account_id.as_str(), MODEL_ACCOUNT_ID);
+    assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
+    assert!(
+        calls[1]
+            .arguments
+            .windows(2)
+            .any(|pair| pair[0] == CODEX_RESUME_VERB && pair[1] == CODEX_SESSION_ID)
+    );
 }
 
 struct WaitingSubscriptionFixture {

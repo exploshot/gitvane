@@ -332,6 +332,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     before_limit_pool: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    fallback_after_account_acquire: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
 }
 
@@ -478,6 +480,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             before_limit_pool: None,
             #[cfg(feature = "test-support")]
+            fallback_after_account_acquire: None,
+            #[cfg(feature = "test-support")]
             state_notify: Arc::new(Notify::new()),
         })
     }
@@ -505,6 +509,12 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_before_limit_pool_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_limit_pool = Some(gate);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_fallback_after_account_acquire_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.fallback_after_account_acquire = Some(gate);
         self
     }
 
@@ -972,6 +982,11 @@ impl RunServices {
         let package = self.account_package(&record)?.ok_or_else(persistence)?;
         let (account_lease, mut lane_launch) =
             self.prepare_account_dispatch(&record, &package, lease)?;
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.fallback_after_account_acquire {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
         if let Some(session) = session.or(record.resume_session_id.clone()) {
             let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
                 return Err(run_error(AgentRunError::InvalidRequest));

@@ -9,6 +9,7 @@ const REGISTRATION_MODULE: &str = "src/lib.rs";
 const REGISTRATION_MACRO: &str = "collect_commands";
 const SOURCE_ROOT: &str = "src";
 const RUNTIME_SOURCE_ROOT: &str = "../crates/workspace-runtime/src";
+const RUNTIME_CRATE: &str = "workspace_runtime";
 const MODULE_FILE_SUFFIX: &str = ".rs";
 const MODULE_DIRECTORY_FILE: &str = "mod.rs";
 const BINARY_ROOT: &str = "src/main.rs";
@@ -2154,7 +2155,7 @@ fn imported_engine_helpers(
                 Some("crate") if leaf.path.len() > 1 => {
                     format!("{SOURCE_ROOT}/{}{MODULE_FILE_SUFFIX}", leaf.path[1..].join("/"))
                 }
-                Some("workspace_runtime") if leaf.path.len() > 1 => format!(
+                Some(RUNTIME_CRATE) if leaf.path.len() > 1 => format!(
                     "{RUNTIME_SOURCE_ROOT}/{}{MODULE_FILE_SUFFIX}",
                     leaf.path[1..].join("/")
                 ),
@@ -2204,6 +2205,9 @@ fn called_engine_helper(
             format!("{SOURCE_ROOT}/{module}{MODULE_FILE_SUFFIX}"),
             format!("{owner}{QUALIFIER_SEPARATOR}{name}"),
         ),
+        [root, module, _] if root == RUNTIME_CRATE => {
+            (format!("{RUNTIME_SOURCE_ROOT}/{module}{MODULE_FILE_SUFFIX}"), name.clone())
+        }
         _ => return None,
     };
     sites.contains(&location).then_some(location.1)
@@ -2887,6 +2891,39 @@ fn verified_admitted_identity_core_commands(universe: &Universe) -> BTreeSet<Str
 }
 
 #[test]
+fn fully_qualified_runtime_helper_bypass_is_detected() {
+    let helper = "configure_for_desktop";
+    let sites = engine_helper_sites();
+    let source: File = syn::parse_quote! {
+        fn command() {
+            workspace_runtime::structural_helper::configure_for_desktop();
+        }
+    };
+    let function = free_functions(&source).remove("command").expect("fixture command");
+    let scan = EngineScan::of_block(&function.block);
+    assert!(!scan.dispatches);
+    assert!(scan.call_paths.iter().any(|call| {
+        called_engine_helper("src/agent_run_commands.rs", call, &BTreeMap::new(), &sites).as_deref()
+            == Some(helper)
+    }));
+}
+
+#[test]
+fn imported_core_helper_bypass_in_command_body_is_detected() {
+    let source: File = syn::parse_quote! {
+        use gitvane_core::stack_commands::restack_workspace as bypass;
+        fn command() {
+            bypass();
+        }
+    };
+    let function = free_functions(&source).remove("command").expect("fixture command");
+    let scan =
+        EngineScan::of_body_with_imports(&function.sig, &function.block, core_imports(&source));
+    assert!(scan.engine_sites > 0);
+    assert!(!scan.dispatches);
+}
+
+#[test]
 fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let imported_helper = "resolve_review_pull_request_id_impl";
     let synthetic_sites =
@@ -2921,6 +2958,8 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
         .iter()
         .map(|file| (file.clone(), imported_engine_helpers(&parse(file), &helpers)))
         .collect();
+    let command_core_imports: BTreeMap<_, _> =
+        universe.files.iter().map(|file| (file.clone(), core_imports(&parse(file)))).collect();
     let ipc = parse(IPC_COMMAND_MODULE);
     let ipc_helpers = free_functions(&ipc);
     for (command, helper, validator, argument) in PRE_GRANT_INPUT_VALIDATORS {
@@ -2987,11 +3026,16 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
         if EngineScan::of_signature(signature).engine_sites > 0 {
             engine_typed.insert(name.clone());
         }
-        let scan = if name.as_str() == LOCAL_AGENT_REVIEW_START {
-            EngineScan::of_block(&local_agent_review_command_block(&universe, name))
+        let command_file = universe.command_files.get(name).expect("registered command module");
+        let core_imports =
+            command_core_imports.get(command_file).expect("registered command core imports");
+        let command_block = if name.as_str() == LOCAL_AGENT_REVIEW_START {
+            local_agent_review_command_block(&universe, name)
         } else {
-            EngineScan::of_block(block)
+            block.clone()
         };
+        let scan =
+            EngineScan::of_body_with_imports(signature, &command_block, core_imports.clone());
         chokepoint_sites += scan.chokepoint_sites;
         if scan.dispatches {
             dispatched.insert(name.clone());
@@ -2999,7 +3043,6 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
         if scan.engine_sites > 0 && !admitted_identity_core.contains(name) {
             escaping.push(format!("{name} names {GIT_ENGINE} outside a chokepoint closure"));
         }
-        let command_file = universe.command_files.get(name).expect("registered command module");
         let imports = helper_imports.get(command_file).expect("registered command imports");
         for helper in scan
             .call_paths

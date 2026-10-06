@@ -5,6 +5,8 @@ use git2::Repository;
 const FILE: &str = "tracked.txt";
 const BASE: &str = "one\ntwo\nthree\n";
 const EDITED: &str = "one\nchanged\nthree\n";
+const RENAMED: &str = "renamed.txt";
+const RANGE_GAP: &str = "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n";
 
 fn stage(repo: &Repository, path: &str) {
     let mut index = repo.index().unwrap();
@@ -13,7 +15,7 @@ fn stage(repo: &Repository, path: &str) {
 }
 
 #[test]
-fn committed_and_uncommitted_lines_are_unioned_in_new_file_coordinates() {
+fn committed_and_uncommitted_lines_are_unioned_in_base_coordinates() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
     crate::common::write_file(directory.path(), FILE, BASE);
@@ -48,4 +50,62 @@ fn file_bound_sets_a_typed_truncation_marker() {
     assert!(!result.files.is_empty());
     assert_eq!(result.files.len(), git_engine::MAX_OVERLAP_FILES);
     assert!(result.files_truncated);
+}
+
+#[test]
+fn deleted_and_binary_files_cover_the_whole_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    crate::common::write_file(directory.path(), FILE, BASE);
+    std::fs::write(directory.path().join("binary.dat"), b"original\0bytes").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(FILE)).unwrap();
+    index.add_path(Path::new("binary.dat")).unwrap();
+    index.write().unwrap();
+    crate::common::commit_all(&repo, "base", None);
+    std::fs::remove_file(directory.path().join(FILE)).unwrap();
+    std::fs::write(directory.path().join("binary.dat"), b"changed\0bytes").unwrap();
+    let result = git_engine::changed_ranges(directory.path().to_str().unwrap(), "HEAD").unwrap();
+    assert_eq!(result.files.len(), 2);
+    assert!(result.files.iter().all(|file| file.whole_file));
+}
+
+#[test]
+fn rename_covers_both_old_and_new_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    crate::common::write_file(directory.path(), FILE, BASE);
+    stage(&repo, FILE);
+    crate::common::commit_all(&repo, "base", None);
+    std::fs::rename(directory.path().join(FILE), directory.path().join(RENAMED)).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(FILE)).unwrap();
+    index.add_path(Path::new(RENAMED)).unwrap();
+    index.write().unwrap();
+    let result = git_engine::changed_ranges(directory.path().to_str().unwrap(), "HEAD").unwrap();
+    assert_eq!(result.files.len(), 2);
+    assert!(result.files.iter().any(|file| file.path == FILE && file.whole_file));
+    assert!(result.files.iter().any(|file| file.path == RENAMED && file.whole_file));
+}
+
+#[test]
+fn range_limit_marks_truncation_during_hunk_traversal() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let mut base = String::new();
+    let mut edited = String::new();
+    for _ in 0..=git_engine::MAX_OVERLAP_RANGES_PER_FILE {
+        base.push_str("before\n");
+        edited.push_str("after\n");
+        base.push_str(RANGE_GAP);
+        edited.push_str(RANGE_GAP);
+    }
+    crate::common::write_file(directory.path(), FILE, &base);
+    stage(&repo, FILE);
+    crate::common::commit_all(&repo, "base", None);
+    crate::common::write_file(directory.path(), FILE, &edited);
+    let result = git_engine::changed_ranges(directory.path().to_str().unwrap(), "HEAD").unwrap();
+    assert_eq!(result.files.len(), 1);
+    assert_eq!(result.files[0].ranges.len(), git_engine::MAX_OVERLAP_RANGES_PER_FILE);
+    assert!(result.files[0].ranges_truncated);
 }

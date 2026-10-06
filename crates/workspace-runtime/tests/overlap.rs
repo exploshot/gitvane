@@ -11,6 +11,9 @@ const FILE: &str = "tracked.txt";
 const BASE: &str = "one\ntwo\nthree\nfour\n";
 const FIRST: &str = "changed\ntwo\nthree\nfour\n";
 const LAST: &str = "one\ntwo\nthree\nchanged\n";
+const SHIFTED: &str = "inserted\none\nchanged\nthree\nfour\n";
+const SECOND: &str = "one\nchanged\nthree\nfour\n";
+const RENAMED: &str = "renamed.txt";
 const BRANCHES: [&str; 3] = ["left", "right", "join"];
 
 struct Fixture {
@@ -141,6 +144,48 @@ fn nonintersecting_lines_produce_no_overlap() {
 }
 
 #[test]
+fn insertion_above_shared_edit_intersects_in_base_coordinates() {
+    let fixture = Fixture::new();
+    fixture.edit("left", SHIFTED);
+    fixture.edit("right", SECOND);
+    let selected: Vec<_> = fixture
+        .worktrees()
+        .into_iter()
+        .filter(|record| record.branch_name.as_deref() != Some("join"))
+        .collect();
+    assert_eq!(selected.len(), 2);
+    let report =
+        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    assert_eq!(report.overlaps.len(), 1);
+    assert!(report.overlaps[0].left_ranges.iter().any(|range| range.start <= 2 && range.end > 2));
+    assert!(report.overlaps[0].right_ranges.iter().any(|range| range.start <= 2 && range.end > 2));
+}
+
+#[test]
+fn rename_matches_peer_editing_the_original_path() {
+    let fixture = Fixture::new();
+    let left = fixture.paths.iter().find(|path| path.file_name().unwrap() == "left").unwrap();
+    std::fs::rename(left.join(FILE), left.join(RENAMED)).unwrap();
+    let repository = Repository::open(left).unwrap();
+    let mut index = repository.index().unwrap();
+    index.remove_path(Path::new(FILE)).unwrap();
+    index.add_path(Path::new(RENAMED)).unwrap();
+    index.write().unwrap();
+    fixture.edit("right", SECOND);
+    let selected: Vec<_> = fixture
+        .worktrees()
+        .into_iter()
+        .filter(|record| record.branch_name.as_deref() != Some("join"))
+        .collect();
+    assert_eq!(selected.len(), 2);
+    let report =
+        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    assert_eq!(report.overlaps.len(), 1);
+    assert_eq!(report.overlaps[0].path, FILE);
+    assert!(report.overlaps[0].whole_file);
+}
+
+#[test]
 fn parent_child_and_join_edges_cover_both_parents() {
     let fixture = Fixture::new();
     for branch in BRANCHES {
@@ -194,6 +239,43 @@ fn vanished_worktree_is_unavailable_while_other_pair_is_evaluated() {
         .unwrap();
     assert_eq!(report.unavailable.len(), 1);
     assert_eq!(report.overlaps.len(), 1);
+}
+
+#[test]
+fn existing_worktree_that_cannot_open_is_unavailable_without_losing_other_pair() {
+    let fixture = Fixture::new();
+    for branch in BRANCHES {
+        fixture.edit(branch, FIRST);
+    }
+    let selected = fixture.worktrees();
+    assert_eq!(selected.len(), 3);
+    let broken = fixture.paths.iter().find(|path| path.file_name().unwrap() == "join").unwrap();
+    std::fs::write(broken.join(".git"), "invalid git directory\n").unwrap();
+    let report =
+        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    assert_eq!(report.unavailable.len(), 1);
+    assert_eq!(report.unavailable[0].owner, broken.to_str().unwrap());
+    assert_eq!(report.overlaps.len(), 1);
+}
+
+#[test]
+fn three_worktree_index_reports_one_bounded_entry_per_owner() {
+    let fixture = Fixture::new();
+    for branch in BRANCHES {
+        fixture.edit(branch, FIRST);
+    }
+    let selected = fixture.worktrees();
+    assert_eq!(selected.len(), 3);
+    let owner = fixture.paths.iter().find(|path| path.file_name().unwrap() == "join").unwrap();
+    for index in 0..=git_engine::MAX_OVERLAP_FILES {
+        std::fs::write(owner.join(format!("z-added-{index}.txt")), "new\n").unwrap();
+    }
+    let report =
+        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    assert_eq!(report.overlaps.len(), 3);
+    assert_eq!(report.truncated.len(), 1);
+    assert_eq!(report.truncated[0].owner, owner.to_str().unwrap());
+    assert!(report.truncated[0].files);
 }
 
 #[test]

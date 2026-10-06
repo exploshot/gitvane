@@ -42,8 +42,9 @@ impl OverlapIndex {
             }
         }
         let mut overlaps = Vec::new();
-        let mut changes = Vec::new();
+        let mut changes = BTreeMap::new();
         let mut unavailable = Vec::new();
+        let mut branch_heads = BTreeMap::new();
         for owner in worktrees {
             let reason = if !Path::new(&owner.path).exists() {
                 Some(OverlapUnavailableReason::Missing)
@@ -56,9 +57,46 @@ impl OverlapIndex {
             };
             if let Some(reason) = reason {
                 unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
+                continue;
+            }
+            let Some(branch) = &owner.branch_name else {
+                continue;
+            };
+            let target = format!("refs/heads/{branch}");
+            match git_engine::resolve_revision(repo_path, &target) {
+                Ok(head) => {
+                    branch_heads.insert(owner.path.clone(), head);
+                }
+                Err(_) => mark_unavailable(owner, &mut unavailable),
+            }
+        }
+        let mut base: Option<String> = None;
+        for owner in worktrees {
+            let Some(head) = branch_heads.get(&owner.path) else {
+                continue;
+            };
+            match &base {
+                None => base = Some(head.clone()),
+                Some(current) => match git_engine::resolve_merge_base(repo_path, current, head) {
+                    Ok(common) => base = Some(common),
+                    Err(_) => mark_unavailable(owner, &mut unavailable),
+                },
             }
         }
         let mut truncated = BTreeMap::<String, OverlapTruncated>::new();
+        if let Some(base) = &base {
+            for owner in worktrees {
+                if !branch_heads.contains_key(&owner.path)
+                    || unavailable.iter().any(|entry| entry.owner == owner.path)
+                {
+                    continue;
+                }
+                if let Some(files) = load(owner, base, &mut unavailable) {
+                    record_truncation(&owner.path, &files, &mut truncated);
+                    changes.insert(owner.path.clone(), files);
+                }
+            }
+        }
         let mut seen = BTreeSet::new();
         for (position, left) in worktrees.iter().enumerate() {
             for right in worktrees.iter().skip(position + 1) {
@@ -70,30 +108,9 @@ impl OverlapIndex {
                     continue;
                 }
                 let relation = relation(pair.0, pair.1, stacks);
-                let (Some(left_branch), Some(right_branch)) =
-                    (&pair.0.branch_name, &pair.1.branch_name)
+                let (Some(left_files), Some(right_files)) =
+                    (changes.get(&pair.0.path), changes.get(&pair.1.path))
                 else {
-                    continue;
-                };
-                let left_files = load(pair.0, right_branch, &mut unavailable)?;
-                let right_files = load(pair.1, left_branch, &mut unavailable)?;
-                if let Some(files) = &left_files {
-                    record_truncation(&pair.0.path, files, &mut truncated);
-                    changes.push((
-                        pair.0.path.clone(),
-                        right_branch.as_str().to_owned(),
-                        files.clone(),
-                    ));
-                }
-                if let Some(files) = &right_files {
-                    record_truncation(&pair.1.path, files, &mut truncated);
-                    changes.push((
-                        pair.1.path.clone(),
-                        left_branch.as_str().to_owned(),
-                        files.clone(),
-                    ));
-                }
-                let (Some(left_files), Some(right_files)) = (left_files, right_files) else {
                     continue;
                 };
                 for left_file in &left_files.files {
@@ -124,7 +141,6 @@ impl OverlapIndex {
         overlaps.sort_by(|a, b| {
             (&a.left_owner, &a.right_owner, &a.path).cmp(&(&b.left_owner, &b.right_owner, &b.path))
         });
-        changes.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         unavailable.sort_by(|a, b| a.owner.cmp(&b.owner));
         unavailable.dedup_by(|a, b| a.owner == b.owner);
         let truncated: Vec<_> = truncated.into_values().collect();
@@ -177,31 +193,35 @@ fn relation(left: &Worktree, right: &Worktree, stacks: &[Stack]) -> OverlapRelat
 
 fn load(
     owner: &Worktree,
-    other_branch: &str,
+    base: &str,
     unavailable: &mut Vec<OverlapUnavailable>,
-) -> Result<Option<shared_types::WorktreeChangedRanges>, Error> {
+) -> Option<shared_types::WorktreeChangedRanges> {
     if owner.unavailable_reason.is_some() {
-        return Ok(None);
+        return None;
     }
     if !Path::new(&owner.path).exists() {
         unavailable.push(OverlapUnavailable {
             owner: owner.path.clone(),
             reason: OverlapUnavailableReason::Missing,
         });
-        return Ok(None);
+        return None;
     }
-    let target = format!("refs/heads/{other_branch}");
-    match git_engine::changed_ranges(&owner.path, &target) {
-        Ok(files) => Ok(Some(files)),
-        Err(Error::Repo { .. } | Error::RepositoryNotFound { .. }) => {
-            unavailable.push(OverlapUnavailable {
-                owner: owner.path.clone(),
-                reason: OverlapUnavailableReason::CannotOpen,
-            });
-            Ok(None)
+    match git_engine::changed_ranges(&owner.path, base) {
+        Ok(files) => Some(files),
+        Err(_) => {
+            mark_unavailable(owner, unavailable);
+            None
         }
-        Err(error) => Err(error),
     }
+}
+
+fn mark_unavailable(owner: &Worktree, unavailable: &mut Vec<OverlapUnavailable>) {
+    let reason = if Path::new(&owner.path).exists() {
+        OverlapUnavailableReason::CannotOpen
+    } else {
+        OverlapUnavailableReason::Missing
+    };
+    unavailable.push(OverlapUnavailable { owner: owner.path.clone(), reason });
 }
 
 fn record_truncation(

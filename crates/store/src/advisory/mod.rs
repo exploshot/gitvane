@@ -1,9 +1,11 @@
 mod pointer;
 mod queries;
 mod records;
+mod schema;
 mod status;
 
 pub use records::{AdvisoryPackage, MAX_CORPUS_PACKAGES, MAX_PACKAGE_RANGES};
+pub use shared_types::MAX_ADVISORY_REJECTED_PACKAGES as MAX_CORPUS_REJECTED_PACKAGES;
 
 use std::path::{Path, PathBuf};
 
@@ -79,6 +81,7 @@ impl AdvisoryStore {
         revision: &str,
         fetched_at_millis: i64,
         packages: I,
+        markers: &[shared_types::RejectedAdvisoryPackage],
     ) -> Result<()>
     where
         I: IntoIterator<Item = Result<AdvisoryPackage>>,
@@ -87,6 +90,7 @@ impl AdvisoryStore {
         if fetched_at_millis < 0 {
             return Err(invalid(INVALID_STATE));
         }
+        records::validate_markers(ecosystem, markers)?;
         let budget = self.budget_bytes;
         write_transaction(
             &mut self.connection,
@@ -109,10 +113,33 @@ impl AdvisoryStore {
                 if population == 0 {
                     return Err(invalid(records::EMPTY_CORPUS));
                 }
+                for marker in markers {
+                    queries::insert_marker(connection, marker)?;
+                    check_budget(queries::occupied_bytes(connection)?, budget)?;
+                }
                 connection.batch_execute(VACUUM).map_err(database_error)?;
                 check_budget(queries::occupied_bytes(connection)?, budget)
             },
         )
+    }
+
+    pub fn rejected_identifiers(
+        &mut self,
+        state: &mut StateConnection,
+        ecosystem: Ecosystem,
+        name: &str,
+        now_millis: i64,
+    ) -> Result<Vec<String>> {
+        records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
+        let path = self.path.to_str().ok_or_else(|| invalid(INVALID_PATH))?;
+        transaction(&mut self.connection, OPERATION, ADVISORY_DATABASE_FILE_NAME, |connection| {
+            pointer::validate_pointer(connection, &mut state.0, path)?;
+            let provenance = read_provenance(connection, ecosystem, now_millis)?;
+            if provenance.freshness != AdvisoryFreshness::Fresh {
+                return Err(invalid(INVALID_STATE));
+            }
+            queries::rejected_identifiers(connection, ecosystem, name)
+        })
     }
 
     pub fn revalidate_ecosystem(

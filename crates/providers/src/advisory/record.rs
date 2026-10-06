@@ -300,6 +300,57 @@ fn validate_licence(name: &str, record: &Record) -> Result<String> {
     Ok(licence)
 }
 
+pub(super) fn rejected_packages(
+    bytes: &[u8],
+    ecosystem: Ecosystem,
+) -> Vec<shared_types::dependency_insights::RejectedAdvisoryPackage> {
+    use shared_types::dependency_insights::{AdvisoryRejectionCode, RejectedAdvisoryPackage};
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    let Some(identifier) = value.get("id").and_then(serde_json::Value::as_str) else {
+        return Vec::new();
+    };
+    if identifier.is_empty()
+        || identifier.len() > MAX_IDENTIFIER_BYTES
+        || identifier.chars().any(char::is_control)
+    {
+        return Vec::new();
+    }
+    let Some(affected) = value.get("affected").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    let expected = match ecosystem {
+        Ecosystem::Npm => "npm",
+        Ecosystem::CratesIo => "crates.io",
+    };
+    let mut names = std::collections::BTreeSet::new();
+    for item in affected {
+        let Some(package) = item.get("package") else { continue };
+        if package.get("ecosystem").and_then(serde_json::Value::as_str) != Some(expected) {
+            continue;
+        }
+        let Some(name) = package.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if !name.is_empty()
+            && name.len() <= MAX_DEPENDENCY_NAME_BYTES
+            && !name.chars().any(char::is_control)
+        {
+            names.insert(name.to_owned());
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| RejectedAdvisoryPackage {
+            ecosystem,
+            name,
+            identifier: identifier.to_owned(),
+            reason_code: AdvisoryRejectionCode::AdvisoryRecordInvalid,
+        })
+        .collect()
+}
+
 pub(super) fn normalize_record(
     name: &str,
     bytes: &[u8],

@@ -72,6 +72,7 @@ fn corpus_refuses_combined_budget_without_evicting_installed_ecosystem() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(LARGE_CORPUS_RECORDS, true),
+            &[],
         )
         .expect("first corpus");
     let before = store.occupied_bytes().expect("bytes");
@@ -82,6 +83,7 @@ fn corpus_refuses_combined_budget_without_evicting_installed_ecosystem() {
             &revision(SECOND_DIGEST_BYTE),
             FETCHED_AT + 1,
             corpus(LARGE_CORPUS_RECORDS, true),
+            &[],
         )
         .expect_err("combined budget refusal");
     assert!(matches!(
@@ -121,6 +123,7 @@ fn corpus_refuses_combined_budget_without_evicting_installed_ecosystem() {
             &revision(THIRD_DIGEST_BYTE),
             FETCHED_AT + 2,
             corpus(OVERSIZED_CORPUS_RECORDS, true),
+            &[],
         )
         .expect_err("budget refusal");
     assert!(matches!(
@@ -147,6 +150,7 @@ fn stale_bundle_past_freshness_horizon_reports_stale() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(1, false),
+            &[],
         )
         .expect("ingest");
     let boundary = FETCHED_AT + i64::from(ADVISORY_FRESHNESS_HORIZON_HOURS) * MILLIS_PER_HOUR;
@@ -178,6 +182,7 @@ fn bundle_revision_identity_is_recorded_per_ecosystem() {
                 &revision(FIRST_DIGEST_BYTE),
                 FETCHED_AT,
                 corpus(1, false),
+                &[],
             )
             .expect("npm");
         store
@@ -186,6 +191,7 @@ fn bundle_revision_identity_is_recorded_per_ecosystem() {
                 &revision(SECOND_DIGEST_BYTE),
                 FETCHED_AT + 1,
                 corpus(1, false),
+                &[],
             )
             .expect("cargo");
     }
@@ -220,6 +226,7 @@ fn failed_ingest_preserves_previous_corpus() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(1, false),
+            &[],
         )
         .expect("original");
     let input = [
@@ -227,7 +234,13 @@ fn failed_ingest_preserves_previous_corpus() {
         Err(Error::DependencyInsights { reason: DependencyInsightsRejection::CorpusAbsent }),
     ];
     store
-        .replace_ecosystem(Ecosystem::Npm, &revision(SECOND_DIGEST_BYTE), FETCHED_AT + 1, input)
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(SECOND_DIGEST_BYTE),
+            FETCHED_AT + 1,
+            input,
+            &[],
+        )
         .expect_err("interrupted");
     let findings = lookup(&mut store, Ecosystem::Npm, &package(0, false).name, FETCHED_AT + 1)
         .expect("preserved");
@@ -252,6 +265,7 @@ fn pointer_records_bytes_and_conservative_coverage() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(1, false),
+            &[],
         )
         .expect("ingest");
     corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
@@ -272,6 +286,7 @@ fn pointer_records_bytes_and_conservative_coverage() {
             &revision(SECOND_DIGEST_BYTE),
             FETCHED_AT,
             corpus(1, false),
+            &[],
         )
         .expect("ingest cargo");
     corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
@@ -305,6 +320,7 @@ fn invalid_budget_and_absent_corpus_are_refused() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             std::iter::empty(),
+            &[],
         )
         .expect_err("empty input cannot establish coverage");
     assert_eq!(
@@ -338,6 +354,7 @@ fn crash_between_corpus_commit_and_pointer_publication_refuses_lookup() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(1, false),
+            &[],
         )
         .expect("initial");
     store
@@ -346,6 +363,7 @@ fn crash_between_corpus_commit_and_pointer_publication_refuses_lookup() {
             &revision(SECOND_DIGEST_BYTE),
             FETCHED_AT,
             corpus(1, false),
+            &[],
         )
         .expect("second ecosystem");
     store.update_pointer(&mut state, FETCHED_AT).expect("publish");
@@ -359,6 +377,7 @@ fn crash_between_corpus_commit_and_pointer_publication_refuses_lookup() {
             &revision(THIRD_DIGEST_BYTE),
             FETCHED_AT + 1,
             corpus(2, false),
+            &[],
         )
         .expect("committed replacement");
     drop(store);
@@ -399,6 +418,7 @@ fn shared_ingestion_records_are_consumed_without_provider_dependency() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             std::iter::once(Ok(record.clone())),
+            &[],
         )
         .expect("shared record sink");
     let found = lookup(&mut store, Ecosystem::Npm, &record.name, FETCHED_AT).expect("lookup");
@@ -448,6 +468,7 @@ fn osv_range_migration_preserves_existing_corpus_and_round_trips_new_evidence() 
             &revision(SECOND_DIGEST_BYTE),
             FETCHED_AT,
             [Ok(next.clone())],
+            &[],
         )
         .expect("new evidence");
     drop(store);
@@ -472,6 +493,7 @@ fn corpus_status_is_coherent_and_missing_ecosystems_never_report_fresh() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(2, false),
+            &[],
         )
         .expect("npm");
     let partial = store.status(FETCHED_AT).expect("partial snapshot");
@@ -483,6 +505,7 @@ fn corpus_status_is_coherent_and_missing_ecosystems_never_report_fresh() {
             &revision(SECOND_DIGEST_BYTE),
             FETCHED_AT + 1,
             corpus(3, false),
+            &[],
         )
         .expect("cargo");
     let complete = store.status(FETCHED_AT + 1).expect("complete snapshot");
@@ -520,6 +543,7 @@ fn corpus_status_uses_only_enabled_ecosystems() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(2, false),
+            &[],
         )
         .expect("npm");
     let status =
@@ -540,6 +564,7 @@ fn corpus_status_accepts_no_enabled_ecosystems() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(2, false),
+            &[],
         )
         .expect("npm");
     let status = store.status_for_ecosystems(FETCHED_AT, &[]).expect("disabled corpus");
@@ -556,7 +581,7 @@ fn conditional_revalidation_requires_the_installed_revision_and_preserves_record
     let mut store = AdvisoryStore::open(dir.path()).expect("open");
     let digest = revision(FIRST_DIGEST_BYTE);
     store
-        .replace_ecosystem(Ecosystem::Npm, &digest, FETCHED_AT, corpus(2, false))
+        .replace_ecosystem(Ecosystem::Npm, &digest, FETCHED_AT, corpus(2, false), &[])
         .expect("install");
     let before = store.status(FETCHED_AT).expect("before");
     assert!(before.record_count >= 2);
@@ -598,6 +623,7 @@ fn failed_replacement_keeps_the_complete_status_snapshot() {
                 &revision(FIRST_DIGEST_BYTE),
                 FETCHED_AT,
                 corpus(2, false),
+                &[],
             )
             .expect("install");
     }
@@ -611,6 +637,7 @@ fn failed_replacement_keeps_the_complete_status_snapshot() {
             &revision(SECOND_DIGEST_BYTE),
             FETCHED_AT,
             [Ok(package(0, false)), Ok(broken)],
+            &[],
         )
         .expect_err("rollback");
     assert!(matches!(
@@ -640,6 +667,7 @@ fn status_snapshot_never_mixes_a_concurrent_replacement_revision_and_count() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(1, false),
+            &[],
         )
         .expect("initial");
     let mut observed = 0;
@@ -655,6 +683,7 @@ fn status_snapshot_never_mixes_a_concurrent_replacement_revision_and_count() {
                         &revision(digest),
                         FETCHED_AT,
                         corpus(count, false),
+                        &[],
                     )
                     .expect("replace");
             }
@@ -695,6 +724,7 @@ fn combined_corpus_revision_is_stable_across_revalidation() {
                 &revision(FIRST_DIGEST_BYTE),
                 FETCHED_AT,
                 corpus(RECORDS_PER_ECOSYSTEM, false),
+                &[],
             )
             .expect("install");
     }
@@ -717,6 +747,7 @@ fn combined_corpus_revision_is_stable_across_revalidation() {
             &revision(SECOND_DIGEST_BYTE),
             later,
             corpus(RECORDS_PER_ECOSYSTEM, false),
+            &[],
         )
         .expect("changed bundle");
     assert_ne!(
@@ -739,6 +770,7 @@ fn replacement_commits_while_another_connection_holds_a_read_snapshot() {
             &revision(FIRST_DIGEST_BYTE),
             FETCHED_AT,
             corpus(INITIAL_RECORDS, false),
+            &[],
         )
         .expect("install");
     let before = store.status(FETCHED_AT).expect("before");
@@ -756,6 +788,7 @@ fn replacement_commits_while_another_connection_holds_a_read_snapshot() {
                     &revision(SECOND_DIGEST_BYTE),
                     FETCHED_AT,
                     corpus(REPLACEMENT_RECORDS, false),
+                    &[],
                 )
                 .expect("writer commits during snapshot");
             Ok(())
@@ -764,4 +797,151 @@ fn replacement_commits_while_another_connection_holds_a_read_snapshot() {
     let after = store.status(FETCHED_AT).expect("after");
     assert_eq!(after.record_count, REPLACEMENT_RECORDS as u64);
     assert_eq!(after.provenance.bundle_revision_sha256, Some(revision(SECOND_DIGEST_BYTE)));
+}
+
+#[test]
+fn rejected_markers_publish_with_records_and_replace_atomically() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut state =
+        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
+    let mut corpus_store = AdvisoryStore::open(dir.path()).expect("corpus");
+    let marker = shared_types::RejectedAdvisoryPackage {
+        ecosystem: Ecosystem::Npm,
+        name: "only-rejected".into(),
+        identifier: "OSV-rejected".into(),
+        reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
+    };
+    corpus_store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(1, false),
+            &[marker],
+        )
+        .expect("publish markers");
+    corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
+    let found = corpus_store
+        .rejected_identifiers(&mut state, Ecosystem::Npm, "only-rejected", FETCHED_AT)
+        .expect("markers");
+    assert_eq!(found, vec!["OSV-rejected".to_owned()]);
+    assert!(
+        corpus_store
+            .rejected_identifiers(&mut state, Ecosystem::Npm, "unrelated", FETCHED_AT)
+            .expect("unrelated")
+            .is_empty()
+    );
+    corpus_store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(SECOND_DIGEST_BYTE),
+            FETCHED_AT + 1,
+            corpus(1, false),
+            &[],
+        )
+        .expect("replace");
+    corpus_store.update_pointer(&mut state, FETCHED_AT + 1).expect("pointer");
+    assert!(
+        corpus_store
+            .rejected_identifiers(&mut state, Ecosystem::Npm, "only-rejected", FETCHED_AT + 1)
+            .expect("cleared markers")
+            .is_empty()
+    );
+}
+
+#[test]
+fn rejected_marker_bound_refuses_publication_without_replacing_corpus() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut corpus_store = AdvisoryStore::open(dir.path()).expect("corpus");
+    corpus_store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(1, false),
+            &[],
+        )
+        .expect("first corpus");
+    let marker = shared_types::RejectedAdvisoryPackage {
+        ecosystem: Ecosystem::Npm,
+        name: "only-rejected".into(),
+        identifier: "OSV-rejected".into(),
+        reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
+    };
+    let markers = vec![marker; store::advisory::MAX_CORPUS_REJECTED_PACKAGES + 1];
+    assert!(markers.len() > store::advisory::MAX_CORPUS_REJECTED_PACKAGES);
+    assert!(
+        corpus_store
+            .replace_ecosystem(
+                Ecosystem::Npm,
+                &revision(SECOND_DIGEST_BYTE),
+                FETCHED_AT + 1,
+                corpus(1, false),
+                &markers,
+            )
+            .is_err()
+    );
+    assert_eq!(
+        corpus_store
+            .provenance(Ecosystem::Npm, FETCHED_AT)
+            .expect("provenance")
+            .bundle_revision_sha256,
+        Some(revision(FIRST_DIGEST_BYTE)),
+    );
+}
+
+#[test]
+fn rejected_marker_migration_from_schema_two_round_trips() {
+    use diesel::connection::SimpleConnection;
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join(ADVISORY_DATABASE_FILE_NAME);
+    let mut connection =
+        SqliteConnection::establish(path.to_str().expect("path")).expect("database");
+    connection
+        .batch_execute(include_str!("../migrations_advisory/00000000000001_corpus/up.sql"))
+        .expect("schema one");
+    connection
+        .batch_execute(include_str!("../migrations_advisory/00000000000002_osv_ranges/up.sql"))
+        .expect("schema two");
+    connection.batch_execute("CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO __diesel_schema_migrations (version) VALUES ('00000000000001'), ('00000000000002');").expect("history");
+    drop(connection);
+    let mut corpus_store = AdvisoryStore::open(dir.path()).expect("migrate schema two");
+    corpus_store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(1, false),
+            &[shared_types::RejectedAdvisoryPackage {
+                ecosystem: Ecosystem::Npm,
+                name: "only-rejected".into(),
+                identifier: "OSV-rejected".into(),
+                reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
+            }],
+        )
+        .expect("publish marker after migration");
+    drop(corpus_store);
+    let mut connection =
+        SqliteConnection::establish(path.to_str().expect("path")).expect("database");
+    connection
+        .batch_execute(include_str!(
+            "../migrations_advisory/00000000000003_rejected_packages/down.sql"
+        ))
+        .expect("down");
+    connection
+        .batch_execute(include_str!(
+            "../migrations_advisory/00000000000003_rejected_packages/up.sql"
+        ))
+        .expect("up");
+    let count: i64 = diesel::sql_query("SELECT count(*) AS value FROM rejected_packages")
+        .get_result::<MarkerCount>(&mut connection)
+        .expect("marker count")
+        .value;
+    assert_eq!(count, 0);
+}
+
+#[derive(diesel::QueryableByName)]
+struct MarkerCount {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    value: i64,
 }

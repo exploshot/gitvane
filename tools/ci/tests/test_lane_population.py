@@ -187,21 +187,21 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 743))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '209a9f30b8169d9ce545b9b1b0022f57c9eea51ddaa0d1ad07b0d2f4f65ff773')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 742))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 746))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'aeb691f00244f0570c61b197e455f053cb44a7e76c8047127fc6aca94f1afba6')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 745))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 758))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '8e4c785004ccdadbd75ebc2ddb1a15e63ec60cc79af07e9878484c35007a2eb9')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 760))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '7a634aff227073dcdb5e2199abd92e7c7e9948438ba0b5f553e90258ea76c36d')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 441))
         self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 459))
-        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
+        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 373))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], '3a6ba7e99459a0d094bc9db349f9b976856d242c8874c9ec3e3f7fa8fd0c4fd4')
 
     def test_daemon_unit_inventory_matches_its_included_tests(self):
         root = Path(__file__).resolve().parents[3]
@@ -275,6 +275,9 @@ class LanePopulationTests(unittest.TestCase):
                     r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
                     source.read_text(),
                 ))
+            if package == 'providers':
+                self.assertIn('rejected_named_record_keeps_a_package_marker', names)
+                self.assertIn('rejection_before_package_identity_has_no_marker', names)
             self.assertEqual(len(names), module.CONSOLIDATED_TESTS[package][1])
             self.assertEqual(len(set(names)), len(names))
             self.assertEqual(
@@ -370,6 +373,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertGreaterEqual(len(names), 598)
         self.assertIn('restored_large_invalid_head_backlog_prunes_in_bounded_batches', names)
         self.assertIn('concurrent_admissions_share_one_durable_output_slot', names)
+        self.assertIn('rejected_marker_migration_from_schema_two_round_trips', names)
+        self.assertIn('rejected_marker_bound_refuses_publication_without_replacing_corpus', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),

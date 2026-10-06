@@ -7,7 +7,7 @@ import {
   ADVISORY_CONFIGURATION_ICONS, advisoryConfigurationState, DEPENDENCY_ACTION_CLASSES,
   DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY, DEPENDENCY_INTEGRATION_COPY,
   DEPENDENCY_SECTION_HEADING_CLASSES, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
-  dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFetchedAt,
+  dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFailureReason, dependencyFetchedAt,
 } from '@/constants/dependencyInsights'
 import type { DefinitionEntry } from '@/constants/definitionList'
 import type { AdvisoryBundleProvenance } from '@/types/generated/bindings'
@@ -30,6 +30,7 @@ const security = computed(() => {
   const data = insight.value
   if (store.detail.status !== 'clear') return store.detail.status
   if (data === null) return 'absent'
+  if (data.status !== 'clear') return data.status
   if (data.provenance.freshness !== 'fresh') return data.provenance.freshness
   if (data.resolutionState !== 'resolved' || data.resolved === null || data.identity.source !== 'registry') return 'unknown'
   if (data.findings.length > 0) return 'invalid'
@@ -160,6 +161,13 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         class="leading-gc-description text-tx3"
       >
         {{ insight.unsupportedReason }}
+      </p>
+      <p
+        v-if="dependencyFailureReason(insight) !== null"
+        data-failure-reason
+        class="leading-gc-description text-tx3"
+      >
+        {{ dependencyFailureReason(insight) }}
       </p>
       <p
         v-if="store.detail.message !== null"

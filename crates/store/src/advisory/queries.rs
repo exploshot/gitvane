@@ -10,6 +10,7 @@ use shared_types::{
 };
 
 use super::records::{self, AdvisoryPackage, MAX_METADATA_BYTES, MAX_PACKAGE_RANGES};
+use super::schema::rejected_packages::dsl as rejected;
 use super::{ADVISORY_MIGRATIONS, INVALID_STATE, database_error, invalid};
 
 const COUNT_ECOSYSTEM_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ?";
@@ -238,6 +239,50 @@ pub(super) fn insert_package(
             .map_err(database_error)?;
     }
     Ok(())
+}
+
+pub(super) fn insert_marker(
+    connection: &mut SqliteConnection,
+    marker: &shared_types::RejectedAdvisoryPackage,
+) -> Result<()> {
+    diesel::insert_into(rejected::rejected_packages)
+        .values((
+            rejected::ecosystem.eq(marker.ecosystem.name()),
+            rejected::name.eq(marker.name.as_str()),
+            rejected::identifier.eq(marker.identifier.as_str()),
+            rejected::reason_code.eq(marker.reason_code.name()),
+        ))
+        .on_conflict_do_nothing()
+        .execute(connection)
+        .map_err(database_error)?;
+    Ok(())
+}
+
+pub(super) fn rejected_identifiers(
+    connection: &mut SqliteConnection,
+    ecosystem: Ecosystem,
+    name: &str,
+) -> Result<Vec<String>> {
+    let rows = rejected::rejected_packages
+        .filter(rejected::ecosystem.eq(ecosystem.name()))
+        .filter(rejected::name.eq(name))
+        .order(rejected::identifier.asc())
+        .select((rejected::identifier, rejected::reason_code))
+        .limit(i64::try_from(MAX_ADVISORY_FINDINGS + 1).map_err(database_error)?)
+        .load::<(String, String)>(connection)
+        .map_err(database_error)?;
+    if rows.len() > MAX_ADVISORY_FINDINGS {
+        return Err(invalid(records::COUNT_EXCEEDED));
+    }
+    let mut identifiers = Vec::with_capacity(rows.len());
+    for (identifier, code) in rows {
+        records::text(&identifier, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
+        if code != shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid.name() {
+            return Err(invalid(INVALID_STATE));
+        }
+        identifiers.push(identifier);
+    }
+    Ok(identifiers)
 }
 
 pub(super) fn lookup(

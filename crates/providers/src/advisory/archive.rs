@@ -46,6 +46,7 @@ pub struct ArchiveInspection {
     pub accepted_records: u64,
     pub rejected_records: u64,
     pub rejection_samples: Vec<DependencyInsightsRejection>,
+    pub rejected_packages: Vec<shared_types::dependency_insights::RejectedAdvisoryPackage>,
     pub uncompressed_bytes: u64,
 }
 
@@ -73,6 +74,7 @@ pub fn inspect_archive<R: Read + Seek>(
         accepted_records: 0,
         rejected_records: 0,
         rejection_samples: Vec::new(),
+        rejected_packages: Vec::new(),
         uncompressed_bytes: 0,
     };
     for index in 0..archive.len() {
@@ -120,6 +122,13 @@ pub fn inspect_archive<R: Read + Seek>(
                 reason: reason @ DependencyInsightsRejection::AdvisoryRecordInvalid { .. },
             }) => {
                 inspection.rejected_records += 1;
+                let markers = super::record::rejected_packages(&bytes, ecosystem);
+                if inspection.rejected_packages.len() + markers.len()
+                    > shared_types::dependency_insights::MAX_ADVISORY_REJECTED_PACKAGES
+                {
+                    return Err(invalid(&name, "rejected package marker count exceeds bound"));
+                }
+                inspection.rejected_packages.extend(markers);
                 if inspection.rejection_samples.len() < MAX_REJECTION_SAMPLES {
                     inspection.rejection_samples.push(reason);
                 }

@@ -18,6 +18,14 @@ export const DEPENDENCY_STATUS_COPY = {
   absent: 'Advisory data is unavailable',
   loading: 'Loading dependency analysis',
 } as const
+export const DEPENDENCY_REJECTED_ADVISORY_COPY = 'Rejected advisory records: '
+
+export function dependencyFailureReason(insight: DependencyInsight | null): string | null {
+  const reason = insight?.failureReason
+  if (reason?.kind !== 'rejectedAdvisoryRecords') return null
+  return `${DEPENDENCY_REJECTED_ADVISORY_COPY}${reason.identifiers.join(', ')}`
+}
+
 export const DEPENDENCY_STATUS_CLASSES: Record<keyof typeof DEPENDENCY_STATUS_COPY, string> = {
   clear: 'text-green', vulnerable: 'text-red', unknown: 'text-tx3', unsupported: 'text-tx3',
   stale: 'text-amber', offline: 'text-tx3', failed: 'text-red', invalid: 'text-red',

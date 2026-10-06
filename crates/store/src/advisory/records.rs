@@ -74,3 +74,33 @@ pub(super) fn validate(package: &AdvisoryPackage) -> Result<()> {
     }
     Ok(())
 }
+
+pub(super) fn validate_marker(
+    ecosystem: shared_types::Ecosystem,
+    marker: &shared_types::RejectedAdvisoryPackage,
+) -> Result<()> {
+    if marker.ecosystem != ecosystem {
+        return Err(invalid(TEXT_INVALID));
+    }
+    text(&marker.name, MAX_DEPENDENCY_NAME_BYTES)?;
+    text(&marker.identifier, MAX_IDENTIFIER_BYTES)
+}
+
+pub(super) fn validate_markers(
+    ecosystem: shared_types::Ecosystem,
+    markers: &[shared_types::RejectedAdvisoryPackage],
+) -> Result<()> {
+    if markers.len() > shared_types::MAX_ADVISORY_REJECTED_PACKAGES {
+        return Err(invalid(COUNT_EXCEEDED));
+    }
+    let mut counts = std::collections::BTreeMap::new();
+    for marker in markers {
+        validate_marker(ecosystem, marker)?;
+        let count = counts.entry(marker.name.as_str()).or_insert(0usize);
+        *count += 1;
+        if *count > shared_types::MAX_ADVISORY_FINDINGS {
+            return Err(invalid(COUNT_EXCEEDED));
+        }
+    }
+    Ok(())
+}

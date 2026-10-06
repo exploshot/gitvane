@@ -84,6 +84,10 @@ function insight(value: unknown): value is DependencyInsight {
       && span(value.resolved.span) && text(value.resolved.lockfilePath, LIMIT.path))
     || !['resolved', 'unresolved', 'unsupportedSource', 'lockfileMissing', 'lockfileMalformed'].includes(String(value.resolutionState))
     || !optionalText(value.unsupportedReason, LIMIT.summary)
+    || !(value.failureReason === null || fields(value.failureReason)
+      && value.failureReason.kind === 'rejectedAdvisoryRecords'
+      && list(value.failureReason.identifiers, LIMIT.findings, (item) => text(item, LIMIT.name))
+      && value.failureReason.identifiers.length > 0)
     || !list(value.findings, LIMIT.findings, finding) || !fields(value.releases)
     || !optionalText(value.releases.latestWithinConstraint, LIMIT.version)
     || !optionalText(value.releases.latestStableOverall, LIMIT.version)
@@ -91,6 +95,7 @@ function insight(value: unknown): value is DependencyInsight {
     || !['known', 'unknown', 'offline', 'unsupported'].includes(String(value.releases.state))
     || !provenance(value.provenance) || !fields(value.provenance)
     || !['clear', 'vulnerable', 'unknown', 'unsupported', 'stale', 'offline', 'failed'].includes(String(value.status))) return false
+  if (value.failureReason !== null && value.status !== 'failed') return false
   if (value.releases.state === 'known') {
     if (value.releases.latestStableOverall === null || value.resolved === null
       || value.identity.source !== 'registry') return false

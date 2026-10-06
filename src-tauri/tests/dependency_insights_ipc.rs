@@ -374,6 +374,7 @@ fn reports_preserve_mixed_bundle_evidence_and_empty_reports_have_no_provenance()
             resolved: None,
             resolution_state: ResolutionState::Unresolved,
             unsupported_reason: None,
+            failure_reason: None,
             findings: Vec::new(),
             releases: ReleaseAvailability::default(),
             provenance: match ecosystem {

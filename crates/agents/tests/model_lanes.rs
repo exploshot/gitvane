@@ -23,7 +23,6 @@ const LOCAL_ID: &str = "00000000-0000-0000-0000-000000000003";
 const CODEX_ID: &str = "00000000-0000-0000-0000-000000000004";
 const MODEL: &str = "test-model";
 const INPUT: &str = "Review the patch";
-const MCP_CONFIG: &str = "/run/gitvane/mcp.json";
 const API_ENDPOINT: &str = "https://api.example.com/";
 const LOCAL_ENDPOINT: &str = "http://127.0.0.1:11434";
 const HANDLE: &str = "keychain:account-two";
@@ -56,12 +55,7 @@ fn profile(
 
 fn request() -> Result<AgentLaunchRequest> {
     let input = AgentRunInput::new(BoundedText::new(INPUT.to_owned())?, Vec::new())?;
-    AgentLaunchRequest::new(
-        input,
-        MCP_CONFIG.to_owned(),
-        vec![ModelField::new(MODEL.to_owned())?],
-        Vec::new(),
-    )
+    AgentLaunchRequest::new(input, vec![ModelField::new(MODEL.to_owned())?], Vec::new())
 }
 
 fn adapters() -> Vec<Box<dyn ModelLaneAdapter>> {
@@ -331,7 +325,6 @@ fn dispatch_refuses_model_outside_package_family_and_releases_lease() {
             .expect("input");
     let launch_request = AgentLaunchRequest::new(
         input,
-        MCP_CONFIG.to_owned(),
         vec![ModelField::new(MODEL.to_owned()).expect("model"), wrong_model.clone()],
         Vec::new(),
     )

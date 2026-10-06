@@ -18,7 +18,9 @@ use agents::microvm::session::{
 };
 use agents::microvm::share::WorktreeShare;
 use serde::Serialize;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result, TeardownResidue};
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
+};
 use shared_types::agent_runtime::RunAttempt;
 use shared_types::microvm::{GuestExit, SessionDescription, SessionEvent, TeardownReport};
 use store::MicroVmRecord;
@@ -384,6 +386,15 @@ impl GuestTransport for MeasuredTransport {
     }
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
         self.inner.open_mcp(backend)
+    }
+    fn start_egress(
+        &self,
+        backend: &BackendHandle,
+        session: &MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        capability: &[u8],
+    ) -> Result<()> {
+        self.inner.start_egress(backend, session, nonce, capability)
     }
 }
 

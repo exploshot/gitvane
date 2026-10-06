@@ -1,10 +1,22 @@
 use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
-use shared_errors::{AgentRunError, Error, Result};
-use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
+use shared_errors::{AccountRegistryRejection, AgentRunError, Error, Result};
+use shared_types::account_registry::{AccountCredentialReference, AccountProfile, AccountToolKind};
 use specta::Type;
+use std::path::Path;
 use std::sync::Arc;
-use store::SqlStore;
+use store::{AccountRegistryMutation, SqlStore};
+
+const CLAUDE_MODEL_FAMILY: &str = "claude";
+const CODEX_MODEL_FAMILY: &str = "codex";
+
+#[derive(Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelProviderAvailability {
+    Ready,
+    SignedOut,
+    Unreachable,
+}
 
 #[derive(Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -33,11 +45,13 @@ pub struct ModelProviderAccount {
     pub model_families: Vec<String>,
     pub running: usize,
     pub cooling: Option<ModelProviderCooling>,
+    pub availability: ModelProviderAvailability,
 }
 
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelProviderSnapshot {
+    pub revision: String,
     pub accounts: Vec<ModelProviderAccount>,
     pub available_capacity: usize,
     pub cooling_capacity: usize,
@@ -47,10 +61,11 @@ fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
 }
 
-pub fn snapshot(store: Arc<SqlStore>) -> Result<ModelProviderSnapshot> {
-    let registry = store.load_configured_account_registry()?;
+pub fn snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<ModelProviderSnapshot> {
+    let (registry, revision) = store.load_configured_account_registry_revision()?;
     if registry.accounts().is_empty() {
         return Ok(ModelProviderSnapshot {
+            revision,
             accounts: Vec::new(),
             available_capacity: 0,
             cooling_capacity: 0,
@@ -73,33 +88,105 @@ pub fn snapshot(store: Arc<SqlStore>) -> Result<ModelProviderSnapshot> {
             AccountCredentialReference::ApiKey { .. } => ModelProviderLane::ApiKey,
             AccountCredentialReference::Endpoint { .. } => ModelProviderLane::Local,
         };
-        if status.enabled {
+        let account = account_view(profile, status, lane, profile_root)?;
+        if status.enabled && matches!(account.availability, ModelProviderAvailability::Ready) {
             if status.cooling.is_some() {
                 cooling_capacity =
                     cooling_capacity.checked_add(status.concurrency_cap).ok_or_else(unavailable)?;
             } else {
                 available_capacity = available_capacity
-                    .checked_add(status.concurrency_cap - status.running)
+                    .checked_add(status.concurrency_cap.saturating_sub(status.running))
                     .ok_or_else(unavailable)?;
             }
         }
-        accounts.push(account_view(profile, status, lane));
+        accounts.push(account);
     }
-    Ok(ModelProviderSnapshot { accounts, available_capacity, cooling_capacity })
+    Ok(ModelProviderSnapshot { revision, accounts, available_capacity, cooling_capacity })
+}
+
+pub fn mutate(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+    expected_revision: String,
+    mutation: AccountRegistryMutation,
+) -> Result<ModelProviderSnapshot> {
+    if let AccountRegistryMutation::Remove(account)
+    | AccountRegistryMutation::SetEnabled { account, enabled: false } = &mutation
+    {
+        if let Some(pool) =
+            AccountPool::load_existing(Arc::clone(&store), Arc::new(SystemAccountPoolClock))?
+        {
+            let status = pool.snapshot()?.into_iter().find(|entry| &entry.id == account);
+            if status.is_some_and(|entry| entry.running > 0) {
+                return Err(Error::AccountRegistry {
+                    reason: AccountRegistryRejection::AccountInUse {
+                        account: account.as_str().to_owned(),
+                    },
+                });
+            }
+        }
+    }
+    store.mutate_configured_account_registry(expected_revision, mutation)?;
+    reconcile_pool(Arc::clone(&store))?;
+    snapshot(store, profile_root)
+}
+
+fn reconcile_pool(store: Arc<SqlStore>) -> Result<()> {
+    let registry = store.load_configured_account_registry()?;
+    if registry.accounts().is_empty() {
+        return Ok(());
+    }
+    let accounts = registry
+        .accounts()
+        .iter()
+        .map(|profile| agents::ModelAccount {
+            id: profile.id.clone(),
+            credential_id: profile.id.clone(),
+            tool: profile.tool,
+            enabled: profile.enabled,
+            concurrency_cap: profile.concurrency_cap,
+            model_families: vec![
+                match profile.tool {
+                    AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,
+                    AccountToolKind::Codex => CODEX_MODEL_FAMILY,
+                }
+                .to_owned(),
+            ],
+        })
+        .collect();
+    AccountPool::new_durable(&registry, accounts, Arc::new(SystemAccountPoolClock), store)?;
+    Ok(())
 }
 
 fn account_view(
-    profile: &shared_types::account_registry::AccountProfile,
+    profile: &AccountProfile,
     status: &PoolAccountStatus,
     lane: ModelProviderLane,
-) -> ModelProviderAccount {
+    profile_root: &Path,
+) -> Result<ModelProviderAccount> {
     let cooling = status.cooling.map(|until| match until {
         CoolingUntil::Stated(at) => ModelProviderCooling { until_ms: at.value(), estimated: false },
         CoolingUntil::Estimated(at) => {
             ModelProviderCooling { until_ms: at.value(), estimated: true }
         }
     });
-    ModelProviderAccount {
+    let availability = match &profile.credential {
+        AccountCredentialReference::SubscriptionProfile => {
+            let directory = profile_root.join(profile.directory_name());
+            match std::fs::symlink_metadata(directory) {
+                Ok(metadata) if metadata.is_dir() => ModelProviderAvailability::Ready,
+                Ok(_) => ModelProviderAvailability::SignedOut,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    ModelProviderAvailability::SignedOut
+                }
+                Err(_) => return Err(unavailable()),
+            }
+        }
+        AccountCredentialReference::ApiKey { .. } | AccountCredentialReference::Endpoint { .. } => {
+            ModelProviderAvailability::Ready
+        }
+    };
+    Ok(ModelProviderAccount {
         id: profile.id.as_str().to_owned(),
         tool: profile.tool,
         label: profile.label.clone(),
@@ -109,5 +196,6 @@ fn account_view(
         model_families: status.model_families.clone(),
         running: status.running,
         cooling,
-    }
+        availability,
+    })
 }

@@ -9,6 +9,11 @@ async unsubscribeBusChanges(subscriptionId: number) : Promise<Result<null, IpcEr
 async startAgentRun(request: AgentRunRequest) : Promise<Result<AgentRun, IpcError>> {
 async getAgentRun(runId: AgentRunId) : Promise<Result<AgentRun, IpcError>> {
 async getModelProviderSnapshot() : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async addModelProviderAccount(profile: AccountProfile, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async removeModelProviderAccount(accountId: string, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async reorderModelProviderAccounts(accountIds: string[], expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async setModelProviderAccountEnabled(accountId: string, enabled: boolean, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async setModelProviderAccountConcurrency(accountId: string, concurrencyCap: number, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async getAgentSessionDescription(runId: AgentRunId) : Promise<Result<SessionDescription, IpcError>> {
 async listAgentRuns(repositoryPath: string, cursor: string | null, limit: number) : Promise<Result<AgentRunPage, IpcError>> {
 async getAgentRunReplay(repositoryPath: string, sinceSequence: number) : Promise<Result<AgentRunReplay, IpcError>> {

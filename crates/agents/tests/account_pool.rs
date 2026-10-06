@@ -71,6 +71,7 @@ fn definitions() -> (AccountRegistry, Vec<ModelAccount>) {
             label: raw.to_owned(),
             credential: AccountCredentialReference::SubscriptionProfile,
             enabled: true,
+            concurrency_cap: CAP,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
         })
@@ -311,6 +312,42 @@ fn durable_pool_applies_changed_account_capacity_and_enabled_state() {
     let restored =
         AccountPool::new_durable(&registry, accounts, clock, store).expect("updated pool");
     assert_eq!(restored.capacity(MODEL_FAMILY).expect("updated capacity"), 1);
+}
+
+#[test]
+fn lowering_cap_below_live_leases_queues_next_admission() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, mut accounts) = definitions();
+    assert_eq!(accounts.len(), ACCOUNT_COUNT);
+    accounts[1].enabled = false;
+    let pool =
+        AccountPool::new_durable(&registry, accounts.clone(), clock.clone(), Arc::clone(&store))
+            .expect("initial pool");
+    let first = lease(
+        pool.acquire(&package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("first lease"),
+    );
+    let second = lease(
+        pool.acquire(&package(SECOND_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("second lease"),
+    );
+    accounts[0].concurrency_cap = 1;
+    let updated = AccountPool::new_durable(&registry, accounts, clock, store).expect("lowered cap");
+    assert_eq!(updated.snapshot().expect("snapshot")[0].running, CAP);
+    assert_eq!(
+        updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("queued"),
+        PoolAdmission::Queued
+    );
+    updated.release(&first).expect("release first");
+    assert_eq!(
+        updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("still queued"),
+        PoolAdmission::Queued
+    );
+    updated.release(&second).expect("release second");
+    assert!(matches!(
+        updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("admitted"),
+        PoolAdmission::Leased(_)
+    ));
 }
 
 #[test]

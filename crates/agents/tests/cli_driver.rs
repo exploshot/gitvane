@@ -60,6 +60,7 @@ fn pool_fixture() -> Result<Arc<AccountPool>> {
                 label: raw.to_owned(),
                 credential: AccountCredentialReference::SubscriptionProfile,
                 enabled: true,
+                concurrency_cap: POOL_ACCOUNT_CAP,
                 created_at_unix_seconds: ACCOUNT_TIMESTAMP,
                 updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
             })

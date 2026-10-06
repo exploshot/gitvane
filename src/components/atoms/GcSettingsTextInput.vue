@@ -1,5 +1,5 @@
 <script setup lang="ts">
-withDefaults(defineProps<{ label: string; type?: 'text' | 'search' | 'email' | 'password'; disabled?: boolean; invalid?: boolean }>(), { type: 'text' })
+withDefaults(defineProps<{ label: string; type?: 'text' | 'search' | 'email' | 'password' | 'number' | 'url'; disabled?: boolean; invalid?: boolean }>(), { type: 'text' })
 const model = defineModel<string>({ required: true })
 </script>
 

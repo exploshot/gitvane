@@ -38,7 +38,7 @@ beforeEach(() => {
   commands.getApplicationIdentity.mockResolvedValue({ status: 'ok', data: { name: 'GitVane Test', version: '2.3.4' } })
   commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [{ id: 'tab-1' }], activeTabId: 'tab-1' } })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [remote] })
-  commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { accounts: [], availableCapacity: 0, coolingCapacity: 0 } })
+  commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { revision: 'revision-1', accounts: [], availableCapacity: 0, coolingCapacity: 0 } })
   retrySessionPersistence.mockResolvedValue(undefined)
 })
 
@@ -69,8 +69,9 @@ describe('GcSettingsView', () => {
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: {
       accounts: [{
         id: 'account-1', tool: 'codex', label: 'Work Codex', lane: 'subscription',
-        enabled: true, concurrencyCap: 3, modelFamilies: ['codex'], running: 1, cooling: null,
+        enabled: true, concurrencyCap: 3, modelFamilies: ['codex'], running: 1, cooling: null, availability: 'ready',
       }],
+      revision: 'revision-1',
       availableCapacity: 2,
       coolingCapacity: 0,
     } })

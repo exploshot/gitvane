@@ -14,14 +14,14 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000075";
+const LATEST_VERSION: &str = "00000000000076";
 const INPUT_VERSION: &str = "00000000000073";
 const PRE_INPUT_VERSION: &str = "00000000000072";
 const UNREAD_OUTPUT_VERSION: &str = "00000000000074";
 const MODEL_POOL_VERSION: &str = "00000000000075";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 75;
+const MIGRATION_COUNT: usize = 76;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;

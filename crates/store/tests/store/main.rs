@@ -128,6 +128,8 @@ mod sql_migration_stack_step_structural_resolution;
 mod sql_migration_stack_submission_actions;
 #[path = "../sql_migrations.rs"]
 mod sql_migrations;
+#[path = "../sql_model_account_registry.rs"]
+mod sql_model_account_registry;
 #[path = "../sql_ngg_1160_regression.rs"]
 mod sql_ngg_1160_regression;
 #[path = "../sql_peer_migrations.rs"]

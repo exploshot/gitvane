@@ -219,7 +219,7 @@ export const MODEL_PROVIDER_COPY = {
   coolingCapacity: 'Capacity cooling down',
   disabled: 'Disabled',
   disabledRunning: (count: number) => `Disabled for new work · ${count} running`,
-  available: 'Available',
+  available: 'Idle',
   running: (count: number) => `${count} running`,
   cooling: (time: string) => `Cooling down until ${time}`,
   coolingEstimated: (time: string) => `Cooling down · estimated reset ${time}`,
@@ -235,7 +235,35 @@ export const MODEL_PROVIDER_COPY = {
   markClaude: 'CC',
   markCodex: 'CX',
   unavailable: 'Pool status is unavailable.',
+  changeFailed: 'Could not change this account. Refresh and try again.',
+  invalidChange: 'This change was refused. Refresh accounts and check for active work before retrying.',
+  invalidConcurrency: 'Concurrency must be a positive whole number.',
+  addToLane: (lane: string) => `Add ${lane} account`,
+  closeAdd: 'Cancel adding account',
+  accountLabel: 'Account label',
+  tool: 'Tool',
+  credentialReference: 'Keychain handle',
+  credentialReferenceHelp: 'Use a keychain reference such as keychain:account-name. No API key is entered here.',
+  endpoint: 'Local endpoint URL',
+  endpointHelp: 'Enter the HTTPS endpoint exposed by your local inference service.',
+  invalidEndpoint: 'Enter an HTTPS endpoint URL.',
+  subscriptionHelp: 'After adding the account, sign in with the vendor CLI for its profile. The account remains signed out until then.',
+  saveAccount: 'Add to pool',
+  enable: 'Enable account',
+  disable: 'Disable account',
+  moveUp: 'Move account up',
+  moveDown: 'Move account down',
+  remove: 'Remove account',
+  confirmRemove: 'Confirm removal',
+  cancelRemove: 'Cancel removal',
+  removalHelp: 'Removing this account deletes its pool registration. Vendor credentials and profile files remain.',
+  signedOut: 'Signed out',
+  unreachable: 'Unreachable',
 } as const
+
+export const MODEL_PROVIDER_MIN_CONCURRENCY = 1
+export const MODEL_PROVIDER_MS_PER_SECOND = 1000
+export const MODEL_PROVIDER_ENDPOINT_PREFIX = 'https://'
 
 export const MODEL_PROVIDER_LANES = [
   { id: 'subscription', label: MODEL_PROVIDER_COPY.laneSubscription },

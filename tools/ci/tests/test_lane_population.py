@@ -154,7 +154,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 155))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 156))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1955)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -190,21 +190,21 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 744))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'f06ca43cdeb452ba5473f411a970637e2cebb2667a590d3e72d53e1fb1195d39')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 743))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 748))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '356181eee166f83b27c64cc0bb28419ed4ef5db3b7fec4883a776625d8eb97e9')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 747))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 447))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '1b3f11bb311a47fe5f9f309428cf40f0469a40caf4439e2a0a804e55b9b5e143')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 448))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '420ce859d440fb51dfe9d94de8fe766b76691c8215d82b86464d68fd8f0ebd91')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 759))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '934a88e0e3ede729c3c76c0cacb86d2e5423385c85d06b92502953802a74f015')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 444))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 462))
-        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 373))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], '5a48d14c20f9c9815cf4b4daa25c6f28aacd2f091dbd2f7a3be66b64ec527c63')
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 445))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 463))
+        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 376))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'a98be077ad618634e21f298c26438310e61d32156019ed112b45476676cefb14')
 
     def test_daemon_unit_inventory_matches_its_included_tests(self):
         root = Path(__file__).resolve().parents[3]

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "e978ac588110b5149cb45663ef87d9f120c71abb",
-  "commandCount": 278,
+  "commandCount": 283,
   "commands": [
     "send_bus_message",
     "list_bus_inbox",
@@ -14,6 +14,11 @@
     "start_agent_run",
     "get_agent_run",
     "get_model_provider_snapshot",
+    "add_model_provider_account",
+    "remove_model_provider_account",
+    "reorder_model_provider_accounts",
+    "set_model_provider_account_enabled",
+    "set_model_provider_account_concurrency",
     "get_agent_session_description",
     "list_agent_runs",
     "get_agent_run_replay",

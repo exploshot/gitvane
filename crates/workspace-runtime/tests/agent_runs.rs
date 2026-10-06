@@ -104,6 +104,7 @@ fn model_account_pool() -> Arc<AccountPool> {
             label: MODEL_FAMILY.to_owned(),
             credential: AccountCredentialReference::SubscriptionProfile,
             enabled: true,
+            concurrency_cap: MODEL_ACCOUNT_CAP,
             created_at_unix_seconds: ACCOUNT_TIMESTAMP,
             updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
         }],

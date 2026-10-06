@@ -277,11 +277,8 @@ impl SqlStore {
         }
         self.call(move |connection| {
             let run = AgentRunRepository::get(connection, run_id)?.run;
-            let after_step = match after_step_sequence {
-                Some(sequence) => sequence,
-                None => 0,
-            };
-            let steps = AgentRunRepository::steps_since(connection, run_id, after_step, limit)?;
+            let steps =
+                AgentRunRepository::steps_since(connection, run_id, after_step_sequence, limit)?;
             let next_step_sequence = if steps.len() == limit as usize {
                 steps.last().map(|step| step.sequence)
             } else {

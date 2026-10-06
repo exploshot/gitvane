@@ -143,9 +143,13 @@ fn history_replay_deduplicates_run_sequence() {
         duplicate,
         Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
     ));
-    let steps =
-        AgentRunRepository::steps_since(&mut connection, initial.run.run_id, 0, HISTORY_PAGE_LIMIT)
-            .expect("durable steps");
+    let steps = AgentRunRepository::steps_since(
+        &mut connection,
+        initial.run.run_id,
+        Some(0),
+        HISTORY_PAGE_LIMIT,
+    )
+    .expect("durable steps");
     assert_eq!(steps.len(), 2);
     assert_eq!(steps.iter().filter(|step| step.sequence == 2).count(), 1);
 }
@@ -626,13 +630,17 @@ fn agent_run_migration_up_down_preserves_rows() {
         AgentRunRepository::list(&mut connection, REPOSITORY, None, MIGRATION_READ_LIMIT)
             .expect("runs read");
     assert_eq!(run_rows.rows().len(), EXPECTED_RUNS);
-    let first_steps =
-        AgentRunRepository::steps_since(&mut connection, first.run.run_id, 0, MIGRATION_READ_LIMIT)
-            .expect("first steps");
+    let first_steps = AgentRunRepository::steps_since(
+        &mut connection,
+        first.run.run_id,
+        Some(0),
+        MIGRATION_READ_LIMIT,
+    )
+    .expect("first steps");
     let second_steps = AgentRunRepository::steps_since(
         &mut connection,
         second.run.run_id,
-        0,
+        Some(0),
         MIGRATION_READ_LIMIT,
     )
     .expect("second steps");
@@ -875,7 +883,7 @@ fn agent_run_cas_rejects_stale_revision() {
     let current =
         AgentRunRepository::get(&mut connection, initial.run.run_id).expect("current run");
     assert_eq!(current.run.revision, 1);
-    let steps = AgentRunRepository::steps_since(&mut connection, initial.run.run_id, 0, 10)
+    let steps = AgentRunRepository::steps_since(&mut connection, initial.run.run_id, Some(0), 10)
         .expect("committed steps");
     assert_eq!(steps.len(), 2);
     assert_eq!(steps[0].sequence, 1);
@@ -1163,7 +1171,7 @@ fn agent_run_rejects_illegal_state_and_terminal_mutation() {
         ),
         Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
     ));
-    let steps = AgentRunRepository::steps_since(&mut connection, initial.run.run_id, 0, 10)
+    let steps = AgentRunRepository::steps_since(&mut connection, initial.run.run_id, Some(0), 10)
         .expect("steps read");
     assert_eq!(steps.len(), 3);
     assert_eq!(steps[2].kind, RunStepKind::Stop);

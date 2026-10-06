@@ -140,14 +140,15 @@ pub fn changed_ranges_bounded(
         }
         changed.push(file);
         if delta.status() == Delta::Renamed
-            && let Some(old_path) = old_path.as_ref().filter(|old_path| *old_path != path).cloned()
+            && let Some(old_path) = old_path.as_ref().filter(|old_path| *old_path != path)
         {
             if changed.len() >= MAX_OVERLAP_FILES {
                 files_truncated = true;
                 break;
             }
-            validated_index_entry_path(&repository, &old_path)?;
-            let file = ChangedFileRanges { path: old_path, ranges, whole_file, ranges_truncated };
+            validated_index_entry_path(&repository, old_path)?;
+            let file =
+                ChangedFileRanges { path: old_path.clone(), ranges, whole_file, ranges_truncated };
             bytes = next_bytes(bytes, &file, !changed.is_empty())?;
             if bytes > max_bytes {
                 return Ok(BoundedChangedRanges::Truncated);

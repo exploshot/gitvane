@@ -20,6 +20,7 @@ pub mod local_pull_request_commands;
 pub mod local_review_thread_commands;
 pub mod oauth_commands;
 pub mod provider_commands;
+pub mod overlap_watch;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
 pub mod recent_repository_commands;

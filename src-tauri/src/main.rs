@@ -16,7 +16,6 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-mod overlap_watch;
 
 #[cfg(all(feature = "mcp-bridge", debug_assertions))]
 mod mcp {
@@ -319,7 +318,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(bus_service.clone());
     let event_app = app.handle().clone();
     let overlap_store = Arc::clone(&sql_store);
-    let overlap_epochs = Arc::new(overlap_watch::OverlapWatchEpochs::default());
+    let overlap_epochs = Arc::new(ngg::overlap_watch::OverlapWatchEpochs::default());
     let overlap_generations = Arc::new(Mutex::new(HashMap::<String, String>::new()));
     app.manage(Arc::new(ngg::repository_watch::RepositoryWatchService::new(move |event| {
         let repo_path = event.repo_path.clone();

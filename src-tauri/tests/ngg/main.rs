@@ -76,6 +76,8 @@ mod jobs;
 mod lease_settlement_error;
 #[path = "../linux_display.rs"]
 mod linux_display;
+#[path = "../local_agent_review_ipc.rs"]
+mod local_agent_review_ipc;
 #[path = "../local_checks_ipc.rs"]
 mod local_checks_ipc;
 #[path = "../local_clone.rs"]

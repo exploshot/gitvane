@@ -12,6 +12,7 @@ pub mod ipc;
 pub mod issue_tracker_commands;
 #[cfg(target_os = "linux")]
 pub mod linux_display;
+pub mod local_agent_review_commands;
 pub mod local_check_commands;
 pub mod local_clone;
 mod local_command_support;
@@ -235,6 +236,10 @@ pub fn specta_builder() -> StableSpectaBuilder {
             local_review_thread_commands::list_local_review_threads,
             local_check_commands::run_local_checks,
             local_check_commands::get_latest_local_check_run,
+            local_agent_review_commands::start_local_agent_review,
+            local_agent_review_commands::get_local_agent_review_capability,
+            local_agent_review_commands::list_local_agent_reviews,
+            local_agent_review_commands::settle_local_agent_suggestion,
             oauth_commands::get_provider_oauth_availability,
             oauth_commands::begin_provider_sign_in,
             oauth_commands::poll_provider_sign_in,

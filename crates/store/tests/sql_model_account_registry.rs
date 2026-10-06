@@ -9,7 +9,7 @@ use shared_types::account_registry::{
 use std::sync::{Arc, Barrier};
 use store::{AccountRegistryMutation, MIGRATIONS, open_app_sql_store, open_peer_sql_store};
 
-use crate::sql_support::{open_in, scratch};
+use crate::sql_support::{open_in, revert_after, scratch};
 
 const FIRST_ID: &str = "0f7a1c2d-3b4e-4f5a-8b9c-0d1e2f3a4b5c";
 const SECOND_ID: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
@@ -307,6 +307,7 @@ fn concurrency_cap_survives_migration_down_up_round_trip() {
         .expect("account added");
     drop(store);
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, CARRY_MIGRATION);
     let carry = connection.revert_last_migration(MIGRATIONS).expect("revert cap carry");
     assert_eq!(carry.to_string(), CARRY_MIGRATION);
     let cap = connection.revert_last_migration(MIGRATIONS).expect("revert cap schema");

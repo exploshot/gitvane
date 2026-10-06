@@ -17,7 +17,7 @@ use crate::sql_support::{
 
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
-const MIGRATION_COUNT: usize = 81;
+const MIGRATION_COUNT: usize = crate::sql_support::EMBEDDED_MIGRATION_COUNT;
 const STACK_ID: &str = "stack-structural-resolution";
 const EXPECTED_LEGACY_RESOLUTIONS: [Option<&str>; 3] =
     [None, Some("cherry_pick"), Some("synthetic_anchor")];
@@ -141,8 +141,7 @@ fn structural_resolution_precedes_the_latest_gap_free_migration_and_reverts_clea
     assert_eq!(embedded.len(), MIGRATION_COUNT);
     let versions: Vec<String> =
         embedded.iter().map(|migration| migration.name().version().to_string()).collect();
-    let expected_versions: Vec<String> =
-        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    let expected_versions: Vec<String> = crate::sql_support::expected_migration_versions();
     assert_eq!(versions, expected_versions);
     assert_eq!(
         versions[migration_number(STACK_BINDING_SOURCE_REPOSITORY_VERSION) - 1],

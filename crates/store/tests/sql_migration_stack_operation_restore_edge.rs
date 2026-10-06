@@ -9,7 +9,7 @@ use crate::sql_support::{
 
 const RESTORE_EDGE_VERSION: &str = "00000000000038";
 const RECORDED_RESOLUTION_VERSION: &str = "00000000000037";
-const MIGRATION_COUNT: usize = 81;
+const MIGRATION_COUNT: usize = crate::sql_support::EMBEDDED_MIGRATION_COUNT;
 const RESTORE_EDGE_TABLE: &str = "stack_operation_restore_edge";
 const UP_SQL: &str =
     include_str!("../migrations/00000000000038_stack_operation_restore_edge/up.sql");
@@ -21,8 +21,7 @@ fn stack_operation_restore_edge_precedes_the_latest_gap_free_migration_and_drops
     assert_eq!(embedded.len(), MIGRATION_COUNT);
     let versions: Vec<String> =
         embedded.iter().map(|migration| migration.name().version().to_string()).collect();
-    let expected_versions: Vec<String> =
-        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    let expected_versions: Vec<String> = crate::sql_support::expected_migration_versions();
     assert_eq!(versions, expected_versions);
     assert_eq!(versions[migration_number(RESTORE_EDGE_VERSION) - 1], RESTORE_EDGE_VERSION);
     assert_eq!(created_table_names(UP_SQL), [RESTORE_EDGE_TABLE]);

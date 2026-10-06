@@ -56,6 +56,8 @@ mod sql_durable_list_overflow;
 mod sql_durable_row_bounds;
 #[path = "../sql_invariants.rs"]
 mod sql_invariants;
+#[path = "../sql_local_agent_reviews.rs"]
+mod sql_local_agent_reviews;
 #[path = "../sql_local_checks.rs"]
 mod sql_local_checks;
 #[path = "../sql_local_pull_request_projection.rs"]

@@ -11,6 +11,7 @@ pub(crate) mod durable_records;
 pub(crate) mod error;
 mod filter;
 mod limits;
+pub mod local_agent_reviews;
 mod local_checks;
 pub mod microvm;
 mod migrate;

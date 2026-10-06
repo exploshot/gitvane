@@ -49,6 +49,8 @@ export const LOCAL_PULL_REQUEST_COPY = {
   revisionStarted: 'Agent revision started.',
   revisionUnavailable: 'This review is unavailable for an agent revision.',
   revisionFailed: 'The agent revision could not start.',
+  humanComment: 'You',
+  agentComment: 'Agent',
   reply: 'Reply',
   replyPlaceholder: 'Write a reply',
   resolve: 'Resolve',

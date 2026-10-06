@@ -447,6 +447,24 @@ pub fn open_local_pull_request(
     }
 }
 
+pub fn open_local_pull_request_revision(
+    repo_path: &str,
+    id: &LocalPullRequestId,
+    revision_oid: &str,
+) -> Result<OpenLocalPullRequestOutcome, Error> {
+    let repository = open_repository(repo_path)?;
+    let oid = canonical_oid(revision_oid, NON_CANONICAL_REVISION_OID)?;
+    match read_metadata_revision(&repository, oid, id, true) {
+        Ok(metadata) => {
+            Ok(OpenLocalPullRequestOutcome::Found(record(&metadata.manifest, metadata.oid)?))
+        }
+        Err(ReadFailure::Corrupt(cause)) => {
+            Ok(OpenLocalPullRequestOutcome::Refused(LocalPullRequestReadRefusal::Corrupt(cause)))
+        }
+        Err(ReadFailure::Unexpected(error)) => Err(error),
+    }
+}
+
 pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequestsOutcome, Error> {
     let repository = open_repository(repo_path)?;
     let references =

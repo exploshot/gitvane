@@ -37,7 +37,8 @@ use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::local_agent_review::{
-    list_local_agent_reviews, settle_local_agent_suggestion, start_local_agent_review,
+    list_admitted_local_agent_reviews, settle_admitted_local_agent_suggestion,
+    start_local_agent_review,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -517,14 +518,15 @@ async fn accepted_round_trip_suggestion_is_persisted_after_reload() {
         accept: true,
     };
     assert!(matches!(
-        settle_local_agent_suggestion(&round_trip.store, repository_path, &request)
+        settle_admitted_local_agent_suggestion(&round_trip.store, repository_path, &request)
             .await
             .expect("accept suggestion"),
         LocalAgentSuggestionOutcome::Accepted
     ));
-    let reports = list_local_agent_reviews(&round_trip.store, repository_path, staged.id.as_str())
-        .await
-        .expect("reload reviews");
+    let reports =
+        list_admitted_local_agent_reviews(&round_trip.store, repository_path, staged.id.as_str())
+            .await
+            .expect("reload reviews");
     let LocalAgentReviewListOutcome::Available { reports } = reports else {
         panic!("saved review unavailable");
     };

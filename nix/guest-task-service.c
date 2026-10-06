@@ -33,11 +33,13 @@
 #define OUTPUT_FRAME_DRAIN_MS 1000
 #define TRUNCATION_FRAME_DRAIN_MS 1000
 #define TERMINAL_FRAME_DRAIN_MS 1000
+#define TERMINAL_EXPIRY_SIGNAL_MS 1000
 #define TIMEOUT_FRAME_KIND 5
 #define MILLISECONDS_PER_SECOND 1000
 #define NANOSECONDS_PER_MILLISECOND 1000000
 #define FRAME_TIMEOUT 1
 #define OUTPUT_TIMEOUT 2
+#define FRAME_PARTIAL_TIMEOUT 3
 #define TASK_ROOT "/worktree"
 
 struct task {
@@ -105,7 +107,9 @@ static int send_frame(int fd, const void *payload, uint32_t length,
     for (size_t offset = 0; offset < total;) {
         uint64_t now_ms;
         if (monotonic_ms(&now_ms) != 0) { return -1; }
-        if (now_ms >= deadline_ms) { return FRAME_TIMEOUT; }
+        if (now_ms >= deadline_ms) {
+            return offset == 0 ? FRAME_TIMEOUT : FRAME_PARTIAL_TIMEOUT;
+        }
         int wait_ms = (int)(deadline_ms - now_ms < POLL_INTERVAL_MS
             ? deadline_ms - now_ms : POLL_INTERVAL_MS);
         struct pollfd stream = { .fd = fd, .events = POLLOUT };
@@ -116,7 +120,9 @@ static int send_frame(int fd, const void *payload, uint32_t length,
         }
         if (ready == 0 || !(stream.revents & POLLOUT)) { continue; }
         if (monotonic_ms(&now_ms) != 0) { return -1; }
-        if (now_ms >= deadline_ms) { return FRAME_TIMEOUT; }
+        if (now_ms >= deadline_ms) {
+            return offset == 0 ? FRAME_TIMEOUT : FRAME_PARTIAL_TIMEOUT;
+        }
         size_t remaining = total - offset;
         size_t chunk = remaining < OUTPUT_WRITE_CHUNK_BYTES
             ? remaining : OUTPUT_WRITE_CHUNK_BYTES;
@@ -462,7 +468,12 @@ static int execute(int channel, const struct task *task)
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     put32(terminal + 1, (uint32_t)code);
-    return send_frame(channel, terminal, sizeof(terminal), terminal_deadline_ms);
+    int result = send_frame(channel, terminal, sizeof(terminal), terminal_deadline_ms);
+    if (result == FRAME_TIMEOUT) {
+        return send_timeout_frame(channel,
+            terminal_deadline_ms + TERMINAL_EXPIRY_SIGNAL_MS);
+    }
+    return result;
 }
 
 int main(void)

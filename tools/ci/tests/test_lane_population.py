@@ -39,6 +39,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('protocol_backend_setsid_descendant_blocks_release_until_vm_stop', names)
         self.assertIn('timeout_terminal_decodes_as_typed_timeout', names)
         self.assertIn('terminal_eof_after_deadline_maps_to_timeout', names)
+        self.assertIn('completed_read_after_deadline_is_runtime_timeout', names)
         self.assertNotIn('native_guest_task_requires_ack_before_execution', names)
         self.assertNotIn('native_guest_setsid_descendant_blocks_release_until_vm_stop', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
@@ -153,7 +154,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 147))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 148))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1955)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(

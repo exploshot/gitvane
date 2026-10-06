@@ -416,7 +416,9 @@ impl ContainedWorkerSession for ProtocolContainedSession {
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
         Box::pin(async move {
             self.executing.store(true, Ordering::Release);
-            let (event, residue) = self.protocol.next(&mut self.channel)?;
+            let deadline =
+                Instant::now() + CONTAINED_RUNTIME + agents::microvm::task_protocol::FRAME_DRAIN;
+            let (event, residue) = self.protocol.next(&mut self.channel, deadline)?;
             assert!(residue);
             Ok(Some(event))
         })

@@ -29,7 +29,11 @@ const TRUNCATED_BYTES: usize = 9;
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const RESERVED_OUTPUT_UPDATES: usize = 2;
 const COMMAND_SET: &str = include_str!("../../../../nix/guest-commands.json");
-pub const FRAME_DRAIN: Duration = Duration::from_millis(3000);
+pub const OUTPUT_FRAME_DRAIN: Duration = Duration::from_secs(1);
+pub const TRUNCATION_FRAME_DRAIN: Duration = Duration::from_secs(1);
+pub const TERMINAL_FRAME_DRAIN: Duration = Duration::from_secs(1);
+pub const FRAME_DRAIN: Duration =
+    OUTPUT_FRAME_DRAIN.saturating_add(TRUNCATION_FRAME_DRAIN).saturating_add(TERMINAL_FRAME_DRAIN);
 
 #[derive(Deserialize)]
 struct GuestCommand {
@@ -294,7 +298,11 @@ fn read_exact_retry(
         if deadline.is_some_and(|end| Instant::now() >= end) {
             return Err(timeout());
         }
-        match stream.read(bytes) {
+        let read = stream.read(bytes);
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(timeout());
+        }
+        match read {
             Ok(0) => return Err(eof_error(deadline)),
             Ok(count) => bytes = &mut bytes[count..],
             Err(error)
@@ -314,7 +322,9 @@ fn read_exact_retry(
 }
 
 fn eof_error(deadline: Option<Instant>) -> Error {
-    if deadline.is_some_and(|end| Instant::now() >= end) {
+    if deadline
+        .is_some_and(|end| end.saturating_duration_since(Instant::now()) <= TERMINAL_FRAME_DRAIN)
+    {
         timeout()
     } else {
         invalid(MicroVmStage::Stream)

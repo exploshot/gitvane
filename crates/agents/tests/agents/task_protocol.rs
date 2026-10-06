@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::io::{self, Cursor, Read};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,7 +22,20 @@ const TEST_ENVIRONMENT: [(&str, &str); 2] = [("LANG", "C"), ("TASK_FLAG", "a=b")
 const REQUEST_PREFIX_BYTES: usize = 4;
 const REQUEST_HEADER_BYTES: usize = 17;
 const TIMEOUT_FRAME: [u8; 1] = [5];
+const COMPLETE_EXIT_FRAME: [u8; 10] = [0, 0, 0, 6, 3, 0, 0, 0, 0, 0];
 const PARTIAL_OUTPUT_FRAME: [u8; 5] = [0, 0, 0, 2, 1];
+
+struct DelayedRead {
+    bytes: Cursor<Vec<u8>>,
+    delay: Duration,
+}
+
+impl Read for DelayedRead {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        std::thread::sleep(self.delay);
+        self.bytes.read(bytes)
+    }
+}
 
 fn task(program: &str, runtime: Duration, updates: usize) -> GuestTask {
     let profile = WorkerProcessProfile::new(
@@ -201,6 +215,18 @@ fn terminal_eof_after_deadline_maps_to_timeout() {
             reason: MicroVmRefusal::InvalidGuestProtocol,
         })
     ));
+    let mut near = GuestTaskProtocol::new();
+    let mut near_eof = Cursor::new(Vec::<u8>::new());
+    assert!(matches!(
+        near.next(
+            &mut near_eof,
+            Instant::now() + agents::microvm::task_protocol::TERMINAL_FRAME_DRAIN,
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        })
+    ));
     let mut after = GuestTaskProtocol::new();
     let mut late_eof = std::io::Cursor::new(Vec::<u8>::new());
     assert!(matches!(
@@ -214,6 +240,23 @@ fn terminal_eof_after_deadline_maps_to_timeout() {
     let mut partial_frame = std::io::Cursor::new(PARTIAL_OUTPUT_FRAME);
     assert!(matches!(
         partial.next(&mut partial_frame, Instant::now() - TEST_WINDOW),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        })
+    ));
+}
+
+#[test]
+fn completed_read_after_deadline_is_runtime_timeout() {
+    let mut protocol = GuestTaskProtocol::new();
+    let mut stream =
+        DelayedRead { bytes: Cursor::new(COMPLETE_EXIT_FRAME.to_vec()), delay: TEST_WINDOW };
+    assert!(matches!(
+        protocol.next(
+            &mut stream,
+            Instant::now() + agents::microvm::task_protocol::TERMINAL_FRAME_DRAIN,
+        ),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
             reason: MicroVmRefusal::GuestTaskTimedOut,

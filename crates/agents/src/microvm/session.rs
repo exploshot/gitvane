@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
-use std::io::Read;
 use std::io::Write;
+use std::io::{self, Read};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -257,13 +257,51 @@ fn read_worker_events(
         }
     };
     forward_worker_events(
-        || lock(&stream, &id).and_then(|mut stream| protocol.next(&mut *stream, deadline)),
+        || {
+            let mut stream = lock(&stream, &id)?;
+            let descriptor = guest_stream_descriptor(&**stream)
+                .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+            let mut reader = DeadlineVmReader { stream: &mut **stream, descriptor, deadline };
+            protocol.next(&mut reader, deadline)
+        },
         || {
             lock(&state, &id)?.guest_residue = true;
             Ok(())
         },
         sender,
     );
+}
+
+struct DeadlineVmReader<'a> {
+    stream: &'a mut dyn VmStream,
+    descriptor: RawFd,
+    deadline: Instant,
+}
+
+impl Read for DeadlineVmReader<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let timeout = libc::timeval {
+            tv_sec: remaining.as_secs() as libc::time_t,
+            tv_usec: remaining.subsec_micros().max(1).into(),
+        };
+        let configured = unsafe {
+            libc::setsockopt(
+                self.descriptor,
+                libc::SOL_SOCKET,
+                libc::SO_RCVTIMEO,
+                (&raw const timeout).cast(),
+                std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+            )
+        };
+        if configured != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        self.stream.read(bytes)
+    }
 }
 
 pub fn forward_worker_events(

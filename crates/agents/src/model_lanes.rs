@@ -464,6 +464,9 @@ impl LaneDispatcher {
         if !account.model_families.iter().any(|family| family == &package.model_family) {
             return Err(rejected(AgentToolingRejection::ModelRejected));
         }
+        if !request.supports_model(model) {
+            return Err(rejected(AgentToolingRejection::ModelRejected));
+        }
         let profile = self
             .registry
             .accounts()

@@ -1913,27 +1913,23 @@ async fn monitor(inner: Arc<SessionInner>) {
                     Some(Err(_)) | None => break Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
                 }
             }
-            frame = inner.services.transport.next() => {
+            frame = inner.services.transport.next(), if requests.len() < MAX_PENDING_EGRESS_REQUESTS => {
                 let result = match frame {
                     Ok(frame) if frame.channel() == GuestChannel::Egress => {
-                        if requests.len() >= MAX_PENDING_EGRESS_REQUESTS {
-                            Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))
-                        } else {
-                            let validation = lock(&inner.event_lock, &inner.description.session_id)
-                                .and_then(|_guard| {
-                                    lock(&inner.validator, &inner.description.session_id)?
-                                        .accept(&frame)
-                                });
-                            if validation.is_ok() {
-                                let request_inner = Arc::clone(&inner);
-                                requests.spawn(async move {
-                                    tokio::time::timeout(EGRESS_REQUEST_TIMEOUT, accept_egress(&request_inner, frame))
-                                        .await
-                                        .map_err(|_| failed(MicroVmStage::Egress, &request_inner.description.session_id))?
-                                });
-                            }
-                            validation
+                        let validation = lock(&inner.event_lock, &inner.description.session_id)
+                            .and_then(|_guard| {
+                                lock(&inner.validator, &inner.description.session_id)?
+                                    .accept(&frame)
+                            });
+                        if validation.is_ok() {
+                            let request_inner = Arc::clone(&inner);
+                            requests.spawn(async move {
+                                tokio::time::timeout(EGRESS_REQUEST_TIMEOUT, accept_egress(&request_inner, frame))
+                                    .await
+                                    .map_err(|_| failed(MicroVmStage::Egress, &request_inner.description.session_id))?
+                            });
                         }
+                        validation
                     }
                     Ok(frame) => accept_output(&inner, frame),
                     Err(error) => Err(error),

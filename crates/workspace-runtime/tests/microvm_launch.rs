@@ -10,8 +10,8 @@ use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt, RunKind,
-    RunState,
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
+    RunFailure, RunKind, RunState,
 };
 use shared_types::microvm::{
     GuestArchitecture, GuestExit, SessionDescription, SessionEvent, TeardownReport,
@@ -451,9 +451,13 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
             .expect("run input"),
     )
     .expect("request");
+    let refused_run_id = request.run_id;
     assert!(matches!(
         services.submit(request).await,
         Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts })
     ));
+    let refused = services.get(refused_run_id).await.expect("settled refusal");
+    assert_eq!(refused.state, RunState::Failed);
+    assert_eq!(refused.failure, Some(RunFailure::Admission));
     assert_eq!(runner.starts.load(Ordering::SeqCst), EXPECTED_STARTS);
 }

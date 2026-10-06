@@ -882,7 +882,14 @@ impl RunServices {
             record = self.store.get_agent_run(run.run_id).await?;
         }
         let run = record.run.clone();
-        let capacity = self.dispatch_capacity(&record)?;
+        let capacity = match self.dispatch_capacity(&record) {
+            Ok(capacity) => capacity,
+            Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
+                self.fail_queued(run.run_id, RunFailure::Admission).await?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         if (capacity > 0 && count_active(self.store.as_ref()).await? >= capacity)
             || has_unresolved_owner(self.store.as_ref(), &run.repository_id, run.run_id).await?
         {
@@ -894,11 +901,24 @@ impl RunServices {
         if self.awaiting_tool_approval(&run).await? {
             return Ok(run);
         }
-        let Some((account_lease, lane_launch)) = self.acquire_account(&record)? else {
+        let account = match self.acquire_account(&record) {
+            Ok(account) => account,
+            Err(error @ Error::AgentTooling { .. })
+            | Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
+                self.fail_queued(run.run_id, RunFailure::Admission).await?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        let Some((account_lease, lane_launch)) = account else {
             return Ok(run);
         };
         match self.dispatch(run.clone(), launch, account_lease, lane_launch).await {
             Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
+            Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
+                self.fail_queued(run.run_id, RunFailure::Admission).await?;
+                Err(error)
+            }
             other => other,
         }
     }
@@ -1012,11 +1032,11 @@ impl RunServices {
         #[cfg(feature = "test-support")]
         let observe_cli_limits = observe_cli_limits
             || run.required_isolation == IsolationClass::DirectProcess && account_lease.is_some();
+        let account_package = self.account_package(&self.store.get_agent_run(run_id).await?)?;
         let prepared = self
             .lifecycle
             .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
             .await?;
-        let account_package = self.account_package(&prepared)?;
         let started = self.start_prepared(prepared.clone(), grant, launch, lane_launch).await;
         match started {
             Ok((running, handle, host_mcp)) => {
@@ -1157,11 +1177,11 @@ impl RunServices {
                 let services = self.clone();
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
+                    let terminal_result = terminal.await;
                     let mut entries = live.lock().await;
                     let Some(entry) = entries.get_mut(&run_id) else {
                         return;
                     };
-                    let terminal_result = terminal.await;
                     let terminal_confirmed = terminal_result.is_ok();
                     let signals = if terminal_result.is_ok() && entry.account_lease.is_some() {
                         loop {

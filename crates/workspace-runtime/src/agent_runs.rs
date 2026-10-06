@@ -652,18 +652,24 @@ impl RunServices {
         Ok((Some(dispatch.lease), Some(dispatch.launch)))
     }
 
-    async fn dispatch_fallback(&self, run_id: AgentRunId, lease: AccountLeaseGuard) -> Result<()> {
-        let _dispatch = self.dispatch_lock.lock().await;
-        let record = self.store.get_agent_run(run_id).await?;
-        if record.run.state != RunState::Queued {
-            return Ok(());
-        }
-        let package = self.account_package(&record)?.ok_or_else(persistence)?;
-        let (account_lease, lane_launch) =
-            self.prepare_account_dispatch(&record, &package, lease)?;
-        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
-        self.dispatch(record.run, launch, account_lease, lane_launch).await?;
-        Ok(())
+    fn dispatch_fallback(
+        &self,
+        run_id: AgentRunId,
+        lease: AccountLeaseGuard,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
+        Box::pin(async move {
+            let _dispatch = self.dispatch_lock.lock().await;
+            let record = self.store.get_agent_run(run_id).await?;
+            if record.run.state != RunState::Queued {
+                return Ok(());
+            }
+            let package = self.account_package(&record)?.ok_or_else(persistence)?;
+            let (account_lease, lane_launch) =
+                self.prepare_account_dispatch(&record, &package, lease)?;
+            let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+            self.dispatch(record.run, launch, account_lease, lane_launch).await?;
+            Ok(())
+        })
     }
 
     fn dispatch_capacity(&self, record: &AgentRunRecord) -> Result<usize> {

@@ -343,7 +343,7 @@ describe('GcWorkspaceTabs', () => {
     const pinia = createPinia()
     const workspace = useWorkspaceStore(pinia)
     const repository = useRepositoryStore(pinia)
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
     const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: { kind: 'local', path: PICKED_REPO } })
     workspace.openRepositoryTab(FIRST_REPO)
     const countBefore = workspace.tabCount
@@ -425,7 +425,7 @@ describe('GcWorkspaceTabs', () => {
     await nextTick()
     expect(workspace.tabCount).toBeGreaterThan(1)
     const countBefore = workspace.tabCount
-    const load = vi.spyOn(useRepositoryStore(pinia), 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(useRepositoryStore(pinia), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const openRepository = vi.spyOn(commands, 'openRepository').mockRejectedValue(new Error('Dialog unavailable'))
     const callsBefore = openRepository.mock.calls.length
 

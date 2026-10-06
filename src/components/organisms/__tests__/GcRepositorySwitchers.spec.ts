@@ -96,7 +96,7 @@ describe('GcRepositorySwitchers', () => {
     }
 
     store.repoPath = '/repos/current'
-    vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     option.click()
     await flushPromises()
     const opened = workspace.repositoryTabFor(path)
@@ -110,7 +110,7 @@ describe('GcRepositorySwitchers', () => {
 
   it('searches recent repositories by full path and opens the exact selected path', async () => {
     const { wrapper, store, workspace } = mountSwitchers()
-    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     await wrapper.get('[data-ui="repo.switch"]').trigger('click')
     expect(document.activeElement).toBe(popup().querySelector('input'))
     expect(popup().querySelectorAll('[data-repository-path]')).toHaveLength(2)
@@ -240,7 +240,7 @@ describe('GcRepositorySwitchers', () => {
         status: { head: feature.name, headSha: feature.targetSha, detached: false, entries: [] },
       },
     })
-    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     const checkout = vi.spyOn(store, 'checkoutBranch')
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
     await search('feature')

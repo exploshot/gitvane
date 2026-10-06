@@ -37,8 +37,9 @@ export function useOpenRepository() {
     let pending = repository.pendingRepositoryLoad(selectedTabId)
     while (pending !== null) {
       let failed = false
+      let loadResult: Awaited<typeof pending> | null = null
       try {
-        await pending
+        loadResult = await pending
       } catch {
         failed = true
       }
@@ -51,6 +52,7 @@ export function useOpenRepository() {
         const tab = repository.resolveTab(selectedTabId)
         return { status: 'unavailable', error: tab?.state.repoPath === repoPath ? tab.state.error : null }
       }
+      if (loadResult?.status === 'unavailable') return loadResult
       const result = settled()
       if (result !== null) return result
       break

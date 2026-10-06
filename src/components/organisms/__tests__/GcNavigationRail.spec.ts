@@ -228,6 +228,7 @@ describe('GcNavigationRail', () => {
         loadState: 'ready',
         status: { head: 'main', headSha: null, detached: false, entries: [] },
       })
+      return { status: 'ready' }
     })
     const wrapper = mount(App, {
       global: {

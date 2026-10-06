@@ -16,12 +16,16 @@ mod agent_run_microvm;
 mod agent_runs;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
+#[path = "../author_round_trip.rs"]
+mod author_round_trip;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
 #[path = "../clone_operation_poison.rs"]
 mod clone_operation_poison;
+#[path = "../conflict_agent.rs"]
+mod conflict_agent;
 #[path = "../credential_settlement.rs"]
 mod credential_settlement;
 #[path = "../dependency_boundary.rs"]
@@ -100,5 +104,3 @@ mod worker_control;
 mod worktree_placement;
 #[path = "../worktree_registry.rs"]
 mod worktree_registry;
-#[path = "../conflict_agent.rs"]
-mod conflict_agent;

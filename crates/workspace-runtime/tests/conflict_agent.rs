@@ -7,8 +7,135 @@ use shared_types::{
 };
 use workspace_runtime::conflict_agent::{
     accept_conflict_agent_proposal, bundle_for_paused_node, proposal_from_output,
-    seal_paused_conflicts, validate_conflict_agent_proposal,
+    seal_paused_conflicts, validate_conflict_agent_proposal, verified_paused_node,
 };
+
+#[cfg(unix)]
+use git2::{Repository, Signature, WorktreeAddOptions};
+#[cfg(unix)]
+use std::path::Path;
+
+#[cfg(unix)]
+const CONFLICT_FILE: &str = "conflict.txt";
+#[cfg(unix)]
+const BASE_CONTENT: &str = "base\n";
+#[cfg(unix)]
+const OURS_CONTENT: &str = "ours\n";
+#[cfg(unix)]
+const THEIRS_CONTENT: &str = "theirs\n";
+#[cfg(unix)]
+const FOREIGN_CONTENT: &str = "foreign\n";
+#[cfg(unix)]
+const WORKTREE_NAME: &str = "paused";
+#[cfg(unix)]
+const SIGNATURE_EMAIL: &str = "fixture@example.test";
+
+#[cfg(unix)]
+fn commit_file(repo: &Repository, path: &Path, content: &str, ref_name: &str) -> git2::Oid {
+    std::fs::write(path, content).expect("fixture file");
+    let mut index = repo.index().expect("fixture index");
+    index.add_path(Path::new(CONFLICT_FILE)).expect("fixture staging");
+    let tree_oid = index.write_tree().expect("fixture tree");
+    index.write().expect("fixture index write");
+    let tree = repo.find_tree(tree_oid).expect("fixture tree lookup");
+    let signature = Signature::now("fixture", SIGNATURE_EMAIL).expect("fixture signature");
+    let parent =
+        repo.find_reference(ref_name).ok().and_then(|reference| reference.peel_to_commit().ok());
+    let parents = parent.iter().collect::<Vec<_>>();
+    repo.commit(Some(ref_name), &signature, &signature, "fixture", &tree, &parents)
+        .expect("fixture commit")
+}
+
+#[cfg(unix)]
+fn linked_conflict_fixture()
+-> (tempfile::TempDir, StackOperation, std::path::PathBuf, std::path::PathBuf) {
+    let root = tempfile::tempdir().expect("fixture root");
+    let source_path = root.path().join("source");
+    let worktree_path = root.path().join("paused-worktree");
+    let alias = root.path().join("paused-alias");
+    let source = Repository::init(&source_path).expect("source repository");
+    let base = commit_file(&source, &source_path.join(CONFLICT_FILE), BASE_CONTENT, "HEAD");
+    let base_commit = source.find_commit(base).expect("base commit");
+    source.branch("paused", &base_commit, false).expect("paused branch");
+    let branch = source.find_reference("refs/heads/paused").expect("paused reference");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(&branch));
+    let worktree =
+        source.worktree(WORKTREE_NAME, &worktree_path, Some(&options)).expect("linked worktree");
+    let paused = Repository::open_from_worktree(&worktree).expect("paused repository");
+    commit_file(&paused, &worktree_path.join(CONFLICT_FILE), OURS_CONTENT, "HEAD");
+    let theirs = commit_file(&source, &source_path.join(CONFLICT_FILE), THEIRS_CONTENT, "HEAD");
+    let annotated = paused.find_annotated_commit(theirs).expect("theirs commit");
+    paused.merge(&[&annotated], None, None).expect("conflicting merge");
+    assert!(paused.index().expect("paused index").has_conflicts());
+    std::os::unix::fs::symlink(&worktree_path, &alias).expect("paused alias");
+    let mut operation = paused_operation();
+    let StackOperationState::Paused { pauses } = &mut operation.state else {
+        panic!("paused fixture")
+    };
+    pauses[0].worktree_path = alias.to_string_lossy().into_owned();
+    pauses[0].conflicted_paths = vec![CONFLICT_FILE.to_owned()];
+    (root, operation, source_path, alias)
+}
+
+#[cfg(unix)]
+fn repoint_to_foreign(root: &Path, alias: &Path) -> std::path::PathBuf {
+    let foreign_path = root.join("foreign");
+    let foreign = Repository::init(&foreign_path).expect("foreign repository");
+    commit_file(&foreign, &foreign_path.join(CONFLICT_FILE), FOREIGN_CONTENT, "HEAD");
+    std::fs::remove_file(alias).expect("remove original alias");
+    std::os::unix::fs::symlink(&foreign_path, alias).expect("repoint alias");
+    foreign_path
+}
+
+#[cfg(unix)]
+#[test]
+fn repoint_during_bundle_read_refuses_to_return_previous_worktree_data() {
+    let (root, operation, source_path, alias) = linked_conflict_fixture();
+    let source = source_path.to_str().expect("source path");
+    let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
+    let result = verified.bundle_with(|path| {
+        let conflicts = git_engine::get_merge_conflicts(path)?;
+        assert_eq!(conflicts.len(), 1);
+        repoint_to_foreign(root.path(), &alias);
+        Ok(conflicts)
+    });
+    assert!(matches!(
+        result,
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn repoint_during_accept_cannot_resolve_a_foreign_repository() {
+    let (root, operation, source_path, alias) = linked_conflict_fixture();
+    let source = source_path.to_str().expect("source path");
+    let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
+    let bundle = verified.bundle().expect("paused bundle");
+    let proposal = ConflictAgentProposal {
+        node: bundle.node().clone(),
+        resolutions: vec![ConflictResolution {
+            path: CONFLICT_FILE.to_owned(),
+            choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
+        }],
+    };
+    let result = verified.accept_with(&bundle, proposal, true, |path, resolutions| {
+        repoint_to_foreign(root.path(), &alias);
+        git_engine::resolve_merge_conflicts(path, resolutions)
+    });
+    assert!(result.is_ok(), "verified worktree remains the resolution target: {result:?}");
+    let foreign = root.path().join("foreign");
+    assert_eq!(
+        std::fs::read_to_string(foreign.join(CONFLICT_FILE)).expect("foreign content"),
+        FOREIGN_CONTENT
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("paused-worktree").join(CONFLICT_FILE))
+            .expect("paused content"),
+        "resolved\n"
+    );
+}
 
 fn node() -> ConflictAgentNodeIdentity {
     ConflictAgentNodeIdentity {

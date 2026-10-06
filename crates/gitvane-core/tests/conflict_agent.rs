@@ -1,9 +1,12 @@
-use gitvane_core::conflict_agent::{eligible_conflict_lane, validate_dispatch_bundle_size};
+use gitvane_core::conflict_agent::{
+    eligible_conflict_lane, reconcile_dispatched_draft, validate_dispatch_bundle_size,
+};
 use gitvane_core::model_providers::{
     ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
 };
 use shared_errors::{ConflictAgentRefusal, Error};
 use shared_types::account_registry::AccountToolKind;
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::SHA1_OID_HEX_BYTES;
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -13,6 +16,9 @@ use shared_types::{
 const OVERSIZED_CONTENT_BYTES: usize = 13 * 1024;
 const GUEST_FAMILY: &str = "claude";
 const OTHER_FAMILY: &str = "codex";
+const REPOSITORY_ID: &str = "repository-a";
+const CONFLICT_PATH: &str = "src/lib.rs";
+const TEST_RUN_ID: [u8; 16] = [9; 16];
 
 fn account(id: &str, family: &str) -> ModelProviderAccount {
     ModelProviderAccount {
@@ -82,4 +88,53 @@ fn dispatch_refuses_conflict_input_larger_than_guest_prompt_budget() {
         validate_dispatch_bundle_size(&bundle),
         Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::InvalidBundle })
     ));
+}
+
+#[tokio::test]
+async fn late_unavailable_reconciles_dispatched_run_before_discarding_draft() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let run_id = AgentRunId::from_bytes(TEST_RUN_ID);
+    let bundle = ConflictAgentBundle::seal(
+        ConflictAgentNodeIdentity {
+            stack_id: StackId::new("stack-a".to_owned()),
+            operation_id: StackOperationId::new("operation-a".to_owned()),
+            branch_name: "feature/a".to_owned(),
+        },
+        vec![ConflictAgentPath {
+            path: CONFLICT_PATH.to_owned(),
+            stages: ConflictAgentStages {
+                ancestor: None,
+                ours: Some(ConflictBlob {
+                    oid: "a".repeat(SHA1_OID_HEX_BYTES),
+                    mode: 0o100644,
+                    content: b"ours".to_vec(),
+                }),
+                theirs: None,
+            },
+        }],
+    )
+    .expect("sealed bundle");
+    store::record_conflict_agent_run(&store, REPOSITORY_ID.to_owned(), run_id, bundle)
+        .await
+        .expect("pending draft");
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let store_ref = &store;
+    let cancelled_ref = &cancelled;
+    reconcile_dispatched_draft(&store, run_id, |_| async move {
+        assert!(
+            store::get_conflict_agent_draft(store_ref, run_id)
+                .await
+                .expect("draft before cancellation")
+                .is_some()
+        );
+        cancelled_ref.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    })
+    .await
+    .expect("reconciled run");
+    assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        store::get_conflict_agent_draft(&store, run_id).await.expect("settled draft").is_none()
+    );
 }

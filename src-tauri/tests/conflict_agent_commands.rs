@@ -92,6 +92,18 @@ async fn conflict_agent_settlement_refuses_a_repointed_path() {
     std::fs::remove_file(&alias).expect("remove original alias");
     std::os::unix::fs::symlink(&repository_b, &alias).expect("repoint alias");
 
+    let former_bundle = store::get_conflict_agent_draft(&store, run_id)
+        .await
+        .expect("bundle read")
+        .expect("pending bundle")
+        .bundle;
+    let bundle_error = gitvane_core::conflict_agent::finish_bundle_read(&admission, former_bundle)
+        .expect_err("repointed repository cannot receive former bundle");
+    assert!(matches!(
+        bundle_error,
+        Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable }
+    ));
+
     let error = gitvane_core::conflict_agent::discard_draft(
         &store,
         &admission,
@@ -106,4 +118,18 @@ async fn conflict_agent_settlement_refuses_a_repointed_path() {
         Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable }
     ));
     assert!(store::get_conflict_agent_draft(&store, run_id).await.expect("draft read").is_some());
+
+    let error = gitvane_core::conflict_agent::settle_accepted_draft(&store, &admission, run_id)
+        .await
+        .expect_err("late admission loss must report unavailable after settlement");
+    assert!(matches!(
+        error,
+        Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable }
+    ));
+    assert!(
+        store::get_conflict_agent_draft(&store, run_id)
+            .await
+            .expect("settled draft read")
+            .is_none()
+    );
 }

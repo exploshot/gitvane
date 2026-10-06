@@ -2640,9 +2640,9 @@ struct IdentityShadow<'a> {
 }
 
 impl<'ast> Visit<'ast> for IdentityShadow<'_> {
-    fn visit_local(&mut self, local: &'ast syn::Local) {
-        self.found |= bound_variable_name(&local.pat).as_deref() == Some(self.binding);
-        syn::visit::visit_local(self, local);
+    fn visit_pat_ident(&mut self, pattern: &'ast syn::PatIdent) {
+        self.found |= pattern.ident == self.binding;
+        syn::visit::visit_pat_ident(self, pattern);
     }
 }
 
@@ -2831,6 +2831,33 @@ fn verify_admitted_identity_core_command(
         return Err(format!("{name} has an additional engine call site"));
     }
     Ok(())
+}
+
+#[test]
+fn admitted_identity_rejects_closure_parameter_shadowing_core_call() {
+    let shadowed: Block = syn::parse_quote!({
+        let repository =
+            dispatch::admit_conflict_agent_repository(repo_path).await.map_err(map_unavailable)?;
+        (|repository| async {
+            gitvane_core::conflict_agent::bundle(
+                store.inner().as_ref(),
+                &repository,
+                operation_id,
+                &branch_name,
+            )
+            .await
+            .map_err(map_core_error)
+        })(other_repository)
+        .await
+    });
+    let error = verify_admitted_identity_core_command(
+        &shadowed,
+        "get_conflict_agent_bundle",
+        "bundle",
+        IdentityArgument::Direct(1),
+    )
+    .expect_err("closure parameter must not shadow the admission");
+    assert!(error.contains("shadows the admitted identity"), "{error}");
 }
 
 fn verified_admitted_identity_core_commands(universe: &Universe) -> BTreeSet<String> {

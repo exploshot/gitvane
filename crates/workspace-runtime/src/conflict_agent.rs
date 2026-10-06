@@ -51,6 +51,84 @@ pub fn bundle_for_paused_node(
     operation: &StackOperation,
     branch_name: &str,
 ) -> Result<ConflictAgentBundle> {
+    verified_paused_node(repo_path, operation, branch_name)?.bundle()
+}
+
+pub struct VerifiedPausedConflict<'a> {
+    operation: &'a StackOperation,
+    branch_name: &'a str,
+    worktree_alias: &'a str,
+    worktree_path: PathBuf,
+    metadata: git_engine::RepositoryMetadata,
+}
+
+impl VerifiedPausedConflict<'_> {
+    fn validate_alias(&self) -> Result<()> {
+        let current = std::fs::canonicalize(self.worktree_alias)
+            .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+        if current != self.worktree_path {
+            return Err(refused(ConflictAgentRefusal::Unavailable));
+        }
+        Ok(())
+    }
+
+    pub fn bundle(&self) -> Result<ConflictAgentBundle> {
+        self.bundle_with(git_engine::get_merge_conflicts)
+    }
+
+    pub fn bundle_with(
+        &self,
+        read: impl FnOnce(&str) -> Result<Vec<MergeConflict>>,
+    ) -> Result<ConflictAgentBundle> {
+        let path = self
+            .worktree_path
+            .to_str()
+            .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
+        let conflicts =
+            git_engine::with_repository_binding(&self.worktree_path, &self.metadata, || {
+                read(path).map_err(|_| refused(ConflictAgentRefusal::Unavailable))
+            })?;
+        let bundle = seal_paused_conflicts(self.operation, self.branch_name, conflicts)?;
+        self.validate_alias()?;
+        Ok(bundle)
+    }
+
+    pub fn accept(
+        &self,
+        bundle: &ConflictAgentBundle,
+        proposal: ConflictAgentProposal,
+        accepted: bool,
+    ) -> Result<()> {
+        self.accept_with(bundle, proposal, accepted, git_engine::resolve_merge_conflicts)
+    }
+
+    pub fn accept_with(
+        &self,
+        bundle: &ConflictAgentBundle,
+        proposal: ConflictAgentProposal,
+        accepted: bool,
+        resolve: impl FnOnce(&str, &[ConflictResolution]) -> Result<()>,
+    ) -> Result<()> {
+        if self.bundle()? != *bundle {
+            return Err(refused(ConflictAgentRefusal::NodeMismatch));
+        }
+        let resolutions = accept_conflict_agent_proposal(bundle, proposal, accepted)?;
+        self.validate_alias()?;
+        let path = self
+            .worktree_path
+            .to_str()
+            .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
+        git_engine::with_repository_binding(&self.worktree_path, &self.metadata, || {
+            resolve(path, &resolutions)
+        })
+    }
+}
+
+pub fn verified_paused_node<'a>(
+    repo_path: &str,
+    operation: &'a StackOperation,
+    branch_name: &'a str,
+) -> Result<VerifiedPausedConflict<'a>> {
     if operation.kind != StackOperationKind::Restack {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
@@ -87,9 +165,17 @@ pub fn bundle_for_paused_node(
     {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
-    let conflicts = git_engine::get_merge_conflicts(&pause.worktree_path)
-        .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
-    seal_paused_conflicts(operation, branch_name, conflicts)
+    let metadata = git_engine::repository_metadata(
+        paused_checkout.to_str().ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?,
+    )
+    .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+    Ok(VerifiedPausedConflict {
+        operation,
+        branch_name,
+        worktree_alias: &pause.worktree_path,
+        worktree_path: paused_checkout,
+        metadata,
+    })
 }
 
 pub fn seal_paused_conflicts(

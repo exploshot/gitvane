@@ -12,6 +12,7 @@ let
     busybox = busybox;
     claude-code = claudeCode;
     codex = codex;
+    gitvane-egress = egressClient;
     git = git;
     nodejs = nodejs;
     python3 = python3;
@@ -46,6 +47,9 @@ let
       cp gitvane-task-service "$out/bin/"
     '';
   };
+  egressClient = pkgs.writeShellScriptBin "gitvane-egress" ''
+    exec /bin/python3 /etc/gitvane/egress.py request "$@"
+  '';
   kernel = pkgs.linux.override {
     structuredExtraConfig = with lib.kernel; {
       DEVTMPFS = yes;
@@ -83,6 +87,7 @@ let
     { name = "codex"; package = codex; }
     { name = "gitvane-mcp-relay"; package = mcpRelay; }
     { name = "gitvane-task-service"; package = taskService; }
+    { name = "gitvane-egress"; package = egressClient; version = "1"; }
   ];
   manifest = pkgs.writeText "guest-manifest.json" (builtins.toJSON {
     arch = system;
@@ -93,7 +98,7 @@ let
     nixpkgsRevision = nixpkgsRevision;
     packages = map (runtime: {
       inherit (runtime) name;
-      version = runtime.package.version;
+      version = runtime.version or runtime.package.version;
       storePath = toString runtime.package;
     }) runtimes;
   });
@@ -143,9 +148,10 @@ PY
         cp -a --no-preserve=ownership "$storePath" root/nix/store/
       done
       cp guest-manifest.json root/etc/gitvane/guest-manifest.json
+      cp ${./guest-egress.py} root/etc/gitvane/egress.py
       cp ${init} root/init
       chmod 0555 root/init
-      printf '::once:/bin/gitvane-task-service\n' > root/etc/inittab
+      printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n' > root/etc/inittab
       ln -s /init root/sbin/init
       ln -s ${busybox}/bin/busybox root/bin/true
       ${lib.concatMapStringsSep "\n      " (command:

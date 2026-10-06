@@ -38,9 +38,9 @@ use crate::{
 use shared_errors::{WorkerError, WorkerResult};
 
 use super::backend::{
-    BackendHandle, BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MAX_MEMORY_BYTES,
-    MAX_SCRATCH_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, SHA256_BYTES,
-    ShareBinding, VmStream,
+    BackendHandle, BackendSpec, DevicePlan, EGRESS_PORT, GuestArtifacts, GuestResources,
+    MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT,
+    SHA256_BYTES, ShareBinding, VmStream,
 };
 use super::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use super::protocol::{
@@ -85,6 +85,8 @@ const CONTROL_PROFILE_REVOKED: &[u8] = b"oauth-revoked:";
 const MAX_CLI_ID_BYTES: usize = 64;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
+const EGRESS_STATUS_BYTES: usize = 2;
+const EGRESS_DENIED_STATUS: u16 = 403;
 const CLEAN_CANCELLATION_RESIDUE_COUNT: usize = 1;
 const GATEWAY_RESIDUE: &str = "gateway";
 const STDIN_RESIDUE: &str = "stdin";
@@ -103,6 +105,7 @@ struct PersistedRecoveryIdentity {
 }
 
 const OUTPUT_READER_NAME: &str = "gitvane-vm-output";
+const EGRESS_READER_NAME: &str = "gitvane-vm-egress";
 const TASK_READER_NAME: &str = "gitvane-vm-task-output";
 const TASK_CONNECT_WAIT: Duration = Duration::from_secs(10);
 const TASK_CONNECT_POLL: Duration = Duration::from_millis(50);
@@ -869,6 +872,52 @@ impl SessionRecords for SqlSessionRecords {
 pub trait SessionGateway: Send + Sync {
     fn issue(&self, session: &MicroVmSessionId, nonce: &[u8], revision: u64) -> Result<Vec<u8>>;
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()>;
+    fn request(
+        &self,
+        session: MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        revision: u64,
+        request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_>;
+}
+
+pub type GatewayFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<GatewayEgressOutcome>> + Send + 'a>>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum GatewayEgressMethod {
+    Get,
+    Post,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewayEgressRequest {
+    pub capability: Vec<u8>,
+    pub url: String,
+    pub method: GatewayEgressMethod,
+    pub body: Vec<u8>,
+}
+
+pub struct GatewayEgressResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+pub enum GatewayEgressVerdict {
+    Allowed,
+    Denied(EgressDenyReason),
+}
+
+pub struct GatewayEgressDecision {
+    pub host: EgressHost,
+    pub verdict: GatewayEgressVerdict,
+}
+
+pub struct GatewayEgressOutcome {
+    pub decisions: Vec<GatewayEgressDecision>,
+    pub response: Result<GatewayEgressResponse>,
 }
 
 pub trait SessionClock: Send + Sync {
@@ -899,6 +948,13 @@ pub trait GuestTransport: Send + Sync {
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>>;
     fn close_stdin(&self, sequence: u64) -> Result<()>;
     fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>>;
+    fn start_egress(
+        &self,
+        backend: &BackendHandle,
+        session: &MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        capability: &[u8],
+    ) -> Result<()>;
 }
 
 #[derive(Clone)]
@@ -1009,6 +1065,7 @@ struct SessionInner {
     services: SessionServices,
     runtime: tokio::runtime::Handle,
     nonce: [u8; HOST_NONCE_BYTES],
+    egress_revision: u64,
     validator: Mutex<GuestFrameValidator>,
     event_tx: mpsc::Sender<SessionEvent>,
     sequence: AtomicU64,
@@ -1388,6 +1445,18 @@ impl MicroVmSession {
         if let Err(error) = installed {
             return guard.abort(error).await;
         }
+        let egress_transport = Arc::clone(&services.transport);
+        let egress_backend = Arc::clone(&backend);
+        let egress_id = spec.description.session_id.clone();
+        let egress_started = tokio::task::spawn_blocking(move || {
+            egress_transport.start_egress(&egress_backend, &egress_id, nonce, &capability)
+        })
+        .await
+        .map_err(|_| failed(MicroVmStage::Egress, &spec.description.session_id))
+        .and_then(|result| result);
+        if let Err(error) = egress_started {
+            return guard.abort(error).await;
+        }
         if let Some(profile) = &spec.selected_cli_profile {
             let frame = match GuestFrame::new(
                 GuestChannel::Control,
@@ -1455,6 +1524,7 @@ impl MicroVmSession {
             services,
             runtime,
             nonce,
+            egress_revision: spec.egress_revision,
             validator: Mutex::new(validator),
             event_tx,
             sequence: AtomicU64::new(if profile_cli.is_some() {
@@ -1721,6 +1791,29 @@ impl SessionInner {
             .map_err(|_| failed(MicroVmStage::Stream, &self.description.session_id))
     }
 
+    async fn emit_egress(&self, decision: GatewayEgressDecision) -> Result<()> {
+        let permit = self
+            .event_tx
+            .reserve()
+            .await
+            .map_err(|_| failed(MicroVmStage::Egress, &self.description.session_id))?;
+        let _guard = lock(&self.event_lock, &self.description.session_id)?;
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(failed(MicroVmStage::Egress, &self.description.session_id));
+        }
+        let sequence = self.next_sequence()?;
+        let event = match decision.verdict {
+            GatewayEgressVerdict::Allowed => {
+                SessionEvent::EgressAllowed { sequence, host: decision.host }
+            }
+            GatewayEgressVerdict::Denied(reason) => {
+                SessionEvent::EgressDenied { sequence, host: decision.host, reason }
+            }
+        };
+        permit.send(event);
+        Ok(())
+    }
+
     fn emit_exit(&self, outcome: GuestExit) -> Result<()> {
         let _event_guard = lock(&self.event_lock, &self.description.session_id)?;
         if !self.terminal_event.swap(true, Ordering::AcqRel) {
@@ -1750,7 +1843,12 @@ async fn monitor(inner: Arc<SessionInner>) {
         tokio::select! {
             exit = inner.backend.wait() => break exit,
             frame = inner.services.transport.next() => {
-                match frame.and_then(|frame| accept_output(&inner, frame)) {
+                let result = match frame {
+                    Ok(frame) if frame.channel() == GuestChannel::Egress => accept_egress(&inner, frame).await,
+                    Ok(frame) => accept_output(&inner, frame),
+                    Err(error) => Err(error),
+                };
+                match result {
                     Ok(()) => {}
                     Err(error) => break Err(error),
                 }
@@ -1784,6 +1882,57 @@ async fn monitor(inner: Arc<SessionInner>) {
         Err(_) => true,
     };
     let _ = stop_inner_with_failure(&inner, DEFAULT_STOP_GRACE, failure).await;
+}
+
+async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<()> {
+    {
+        let _guard = lock(&inner.event_lock, &inner.description.session_id)?;
+        lock(&inner.validator, &inner.description.session_id)?.accept(&frame)?;
+    }
+    let outcome = match serde_json::from_slice::<GatewayEgressRequest>(frame.payload()) {
+        Ok(request) => {
+            inner
+                .services
+                .gateway
+                .request(
+                    inner.description.session_id.clone(),
+                    inner.nonce,
+                    inner.egress_revision,
+                    request,
+                )
+                .await?
+        }
+        Err(_) => GatewayEgressOutcome {
+            decisions: vec![GatewayEgressDecision {
+                host: EgressHost::try_from("<invalid>".to_owned())?,
+                verdict: GatewayEgressVerdict::Denied(EgressDenyReason::InvalidRequest),
+            }],
+            response: Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)),
+        },
+    };
+    for decision in outcome.decisions {
+        inner.emit_egress(decision).await?;
+    }
+    let (status, body) = match outcome.response {
+        Ok(response) => (response.status, response.body),
+        Err(_) => (EGRESS_DENIED_STATUS, Vec::new()),
+    };
+    let mut payload = Vec::with_capacity(EGRESS_STATUS_BYTES + body.len());
+    payload.extend_from_slice(&status.to_be_bytes());
+    payload.extend_from_slice(&body);
+    let reply = GuestFrame::new(
+        GuestChannel::Egress,
+        inner.description.session_id.clone(),
+        inner.nonce,
+        inner.next_sequence()?,
+        payload,
+        FrameLimits::default(),
+    )?;
+    let transport = Arc::clone(&inner.services.transport);
+    let id = inner.description.session_id.clone();
+    tokio::task::spawn_blocking(move || transport.send(reply))
+        .await
+        .map_err(|_| failed(MicroVmStage::Egress, &id))?
 }
 
 fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
@@ -2608,6 +2757,7 @@ fn valid_artifact_metadata(metadata: &std::fs::Metadata, max_bytes: u64) -> bool
 
 pub struct NativeGuestTransport {
     control: Mutex<Option<Box<dyn VmStream>>>,
+    egress: Mutex<Option<Box<dyn VmStream>>>,
     control_abort: Mutex<Option<OwnedFd>>,
     peer: Mutex<Option<(MicroVmSessionId, [u8; HOST_NONCE_BYTES])>>,
     output_tx: mpsc::Sender<Result<GuestFrame>>,
@@ -2620,6 +2770,7 @@ impl NativeGuestTransport {
         let (output_tx, output_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
         Self {
             control: Mutex::new(None),
+            egress: Mutex::new(None),
             control_abort: Mutex::new(None),
             peer: Mutex::new(None),
             output_tx,
@@ -3027,6 +3178,14 @@ impl GuestTransport for NativeGuestTransport {
         }
         self.outbound_sequence.fetch_max(frame.sequence(), Ordering::AcqRel);
         let bytes = frame.encode(FrameLimits::default())?;
+        if frame.channel() == GuestChannel::Egress {
+            let mut egress = self.egress.lock().map_err(|_| failed(MicroVmStage::Egress, &id))?;
+            return egress
+                .as_mut()
+                .ok_or_else(|| failed(MicroVmStage::Egress, &id))?
+                .write_all(&bytes)
+                .map_err(|_| failed(MicroVmStage::Egress, &id));
+        }
         let mut control = self.control.lock().map_err(|_| failed(MicroVmStage::Stream, &id))?;
         control
             .as_mut()
@@ -3143,6 +3302,55 @@ impl GuestTransport for NativeGuestTransport {
             .write_all(&frame.encode(FrameLimits::default())?)
             .map_err(|_| failed(MicroVmStage::Stream, &id))?;
         Ok(stream)
+    }
+
+    fn start_egress(
+        &self,
+        backend: &BackendHandle,
+        session: &MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        capability: &[u8],
+    ) -> Result<()> {
+        let started = Instant::now();
+        let mut stream = loop {
+            match backend.connect_vsock(EGRESS_PORT) {
+                Ok(stream) => break stream,
+                Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
+                    if started.elapsed() < TASK_CONNECT_WAIT =>
+                {
+                    std::thread::sleep(TASK_CONNECT_POLL);
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        let bootstrap = GuestFrame::new(
+            GuestChannel::Control,
+            session.clone(),
+            nonce,
+            OUTPUT_SEQUENCE_STEP,
+            capability.to_vec(),
+            FrameLimits::default(),
+        )?;
+        stream
+            .write_all(&bootstrap.encode(FrameLimits::default())?)
+            .map_err(|_| failed(MicroVmStage::Egress, session))?;
+        let mut reader =
+            stream.try_clone_stream().map_err(|_| failed(MicroVmStage::Egress, session))?;
+        *self.egress.lock().map_err(|_| failed(MicroVmStage::Egress, session))? = Some(stream);
+        let sender = self.output_tx.clone();
+        std::thread::Builder::new()
+            .name(EGRESS_READER_NAME.to_owned())
+            .spawn(move || {
+                loop {
+                    let frame = GuestFrame::read_from(&mut reader, FrameLimits::default());
+                    let failed = frame.is_err();
+                    if sender.blocking_send(frame).is_err() || failed {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| failed(MicroVmStage::Egress, session))?;
+        Ok(())
     }
 }
 

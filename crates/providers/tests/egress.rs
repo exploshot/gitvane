@@ -1,9 +1,16 @@
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Mutex;
 
 use providers::egress::{
-    AllowedHost, Connector, EgressDecision, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal,
-    EgressRequest, Gateway, MAX_EGRESS_EVENTS, PinnedDestination, Resolver,
+    AllowedHost, Connector, CredentialAttachment, EgressDecision, EgressMethod, EgressPolicy,
+    EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture, HttpResponse,
+    HttpTransport, MAX_EGRESS_EVENTS, PinnedDestination, Resolver,
+};
+use reqwest::{
+    Url,
+    header::{AUTHORIZATION, HeaderName, HeaderValue},
 };
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 
@@ -93,6 +100,116 @@ fn assert_denied<T>(result: Result<T>) {
             reason: MicroVmRefusal::EgressDenied
         })
     ));
+}
+
+struct FakeHttpTransport {
+    replies: Mutex<VecDeque<HttpResponse>>,
+    calls: Mutex<Vec<(SocketAddr, String, Option<HeaderValue>)>>,
+}
+
+impl FakeHttpTransport {
+    fn new(replies: Vec<HttpResponse>) -> Self {
+        Self { replies: Mutex::new(replies.into()), calls: Mutex::new(Vec::new()) }
+    }
+}
+
+impl HttpTransport for FakeHttpTransport {
+    fn exchange<'a>(
+        &'a self,
+        destination: &'a PinnedDestination,
+        _request: &'a EgressRequest,
+        _body: &'a [u8],
+        authorization: Option<(HeaderName, HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        if let Some((name, _)) = &authorization {
+            assert_eq!(name, &AUTHORIZATION);
+        }
+        self.calls.lock().expect("calls").push((
+            destination.address(),
+            destination.tls_host().to_owned(),
+            authorization.map(|(_, value)| value),
+        ));
+        let reply = self.replies.lock().expect("replies").pop_front().expect("reply");
+        Box::pin(async move { Ok(reply) })
+    }
+}
+
+struct FakeCredentials {
+    hosts: Mutex<Vec<String>>,
+}
+
+impl CredentialAttachment for FakeCredentials {
+    fn authorization(&self, host: &str, _url: &Url) -> Result<Option<(HeaderName, HeaderValue)>> {
+        self.hosts.lock().expect("hosts").push(host.to_owned());
+        Ok(Some((AUTHORIZATION, HeaderValue::from_static("Bearer host-only-secret"))))
+    }
+}
+
+fn reply(status: u16, location: Option<&str>) -> HttpResponse {
+    HttpResponse { status, location: location.map(str::to_owned), body: b"ok".to_vec() }
+}
+
+#[tokio::test]
+async fn live_egress_uses_pinned_address_and_tls_authority() {
+    let id = session('a');
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let credentials = FakeCredentials { hosts: Mutex::new(Vec::new()) };
+    let exchange = EgressService::new(policy())
+        .execute(id, request(ALLOWED_HOST), &[], &resolver, &transport, &credentials)
+        .await
+        .expect("exchange");
+    assert_eq!(exchange.response.expect("response").status, 200);
+    assert_eq!(exchange.decisions.len(), 1);
+    assert_eq!(exchange.decisions[0].decision, EgressDecision::Allowed);
+    let calls = transport.calls.lock().expect("calls");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0.ip(), PUBLIC_V4.parse::<IpAddr>().expect("address"));
+    assert_eq!(calls[0].1, ALLOWED_HOST);
+    assert_eq!(calls[0].2, Some(HeaderValue::from_static("Bearer host-only-secret")));
+    assert_eq!(credentials.hosts.lock().expect("hosts").as_slice(), &[ALLOWED_HOST.to_owned()]);
+}
+
+#[tokio::test]
+async fn live_egress_denied_host_never_receives_credentials_or_transport() {
+    let id = session('a');
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(Vec::new());
+    let credentials = FakeCredentials { hosts: Mutex::new(Vec::new()) };
+    let exchange = EgressService::new(policy())
+        .execute(id, request(OTHER_HOST), &[], &resolver, &transport, &credentials)
+        .await
+        .expect("exchange");
+    assert_denied(exchange.response);
+    assert_eq!(exchange.decisions.len(), 1);
+    assert_eq!(
+        exchange.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::HostNotAllowed)
+    );
+    assert!(transport.calls.lock().expect("calls").is_empty());
+    assert!(credentials.hosts.lock().expect("hosts").is_empty());
+}
+
+#[tokio::test]
+async fn live_egress_redirect_to_unlisted_host_is_denied_before_attachment() {
+    let id = session('a');
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport =
+        FakeHttpTransport::new(vec![reply(302, Some("https://elsewhere.example.test/private"))]);
+    let credentials = FakeCredentials { hosts: Mutex::new(Vec::new()) };
+    let exchange = EgressService::new(policy())
+        .execute(id, request(ALLOWED_HOST), &[], &resolver, &transport, &credentials)
+        .await
+        .expect("exchange");
+    assert_denied(exchange.response);
+    assert_eq!(exchange.decisions.len(), 2);
+    assert_eq!(exchange.decisions[0].decision, EgressDecision::Allowed);
+    assert_eq!(
+        exchange.decisions[1].decision,
+        EgressDecision::Refused(EgressRefusal::RedirectNotAllowed)
+    );
+    assert_eq!(transport.calls.lock().expect("calls").len(), 1);
+    assert_eq!(credentials.hosts.lock().expect("hosts").as_slice(), &[ALLOWED_HOST.to_owned()]);
 }
 
 #[test]

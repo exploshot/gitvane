@@ -1888,6 +1888,7 @@ pub async fn validate_runner_output(
                 invalid = true
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { .. }) => invalid = true,
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { .. }) => {}
             RunnerOutputFrame::Terminal(status) => break status,
         }
     };

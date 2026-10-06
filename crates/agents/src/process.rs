@@ -508,6 +508,7 @@ fn contained_events(
             | SessionEvent::OutputTruncated { sequence, .. }
             | SessionEvent::OutputFrameLimitExceeded { sequence }
             | SessionEvent::EgressDenied { sequence, .. }
+            | SessionEvent::EgressAllowed { sequence, .. }
             | SessionEvent::Exited { sequence, .. } => *sequence,
         };
         if sequence == 0 || last_sequence.is_some_and(|previous| sequence <= previous) {
@@ -561,6 +562,7 @@ fn contained_events(
             }
             SessionEvent::Exited { outcome, .. } => return contained_outcome(outcome),
             SessionEvent::EgressDenied { .. } => {}
+            SessionEvent::EgressAllowed { .. } => {}
         }
     }
 }

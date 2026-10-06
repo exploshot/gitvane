@@ -24,7 +24,7 @@ class LanePopulationTests(unittest.TestCase):
         files = [(tests / module).resolve() for module in modules]
         self.assertIn('mod linux_backend;', main)
         files.append(tests / 'linux_backend.rs')
-        self.assertEqual(len(files), 10)
+        self.assertEqual(len(files), 11)
         declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
         names = []
         for file in files:
@@ -154,7 +154,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 156))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 160))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1955)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -198,7 +198,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 449))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'cd5b613d448ebb90141e4e6a7b6f7b454f058022f0be0bd4655a17ed9da42bdd')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 764))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '23b8eaadc5d80c46ad5947c13695596de416cb9e1c069a5d420d151c92ccac58')
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'd6ed64b8cebf9530a557e98852f3d7e313b3312aa4a7c6951ff47dd85ce8ae88')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 446))

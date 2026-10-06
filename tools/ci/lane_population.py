@@ -20,7 +20,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1956),
-    'agents': ('agents_integration', 156),
+    'agents': ('agents_integration', 160),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 752),
     'ngg': ('ngg_integration', 449),
@@ -62,7 +62,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 464)
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '6a19c1bae1787b1637869c17e1570ea70745ca17e19b002413e07762fabb3ec4',
-    'agents': '4f4c69f1e9b183ffd1edf368e6f4554a9b81b8d9ad4f977345aceef9eb3fb33d',
+    'agents': '9dc485678ea927d1bf8784ad692664901c6ccbfad55b8612da55ef5d00b22f69',
     'ngg': 'cd5b613d448ebb90141e4e6a7b6f7b454f058022f0be0bd4655a17ed9da42bdd',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
@@ -74,7 +74,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': '4f682ad7b013016918ca03c331ea6faaa192b7faa6043a26d6653cf1a4416c6c',
     'gitvane-daemon/owned_process': '6de7abf104108415b8a2c14115d2095900353cccae96269e733541439212d8d1',
     'store': '3fa7345b2ff00c81fbf202683c1e3e48737b998176edcbdc4ee3a35b4b569f4f',
-    'providers': '23b8eaadc5d80c46ad5947c13695596de416cb9e1c069a5d420d151c92ccac58',
+    'providers': 'd6ed64b8cebf9530a557e98852f3d7e313b3312aa4a7c6951ff47dd85ce8ae88',
     'shared-errors': '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093',
     'shared-types': 'a98be077ad618634e21f298c26438310e61d32156019ed112b45476676cefb14',
     'workspace-runtime': 'f83a92409c83113d2f56acc67440db69c72bb02d2b5a551726b3d4e60a910f7f',

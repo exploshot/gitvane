@@ -18,3 +18,5 @@ mod protocol;
 mod session;
 #[path = "share.rs"]
 mod share;
+#[path = "../vendor_auth_probe.rs"]
+mod vendor_auth_probe;

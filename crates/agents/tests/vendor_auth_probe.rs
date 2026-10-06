@@ -1,0 +1,74 @@
+use agents::vendor_auth_probe;
+use shared_types::account_registry::AccountToolKind;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+fn executable(directory: &Path) -> PathBuf {
+    let path = directory.join("fake-codex");
+    std::fs::write(
+        &path,
+        b"#!/bin/sh\n[ \"$CODEX_HOME\" = \"$HOME\" ] && [ \"$CODEX_HOME\" = \"$XDG_CONFIG_HOME\" ] && [ \"$1\" = login ] && [ \"$2\" = status ]\n",
+    )
+    .expect("fake cli");
+    let mut permissions = std::fs::metadata(&path).expect("cli metadata").permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&path, permissions).expect("cli permissions");
+    path
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn vendor_auth_process_runs_through_the_agents_boundary() {
+    let root = tempfile::tempdir().expect("profile root");
+    let profile = root.path().join("account");
+    std::fs::create_dir(&profile).expect("profile");
+    let cli_dir = tempfile::tempdir().expect("cli directory");
+    let cli = executable(cli_dir.path());
+    let result = vendor_auth_probe(AccountToolKind::Codex, root.path(), &profile, &cli).await;
+    assert!(result.expect("probe result"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn vendor_auth_probe_rejects_symlinked_profile_directory() {
+    let root = tempfile::tempdir().expect("profile root");
+    let outside = tempfile::tempdir().expect("external profile");
+    let profile = root.path().join("account");
+    std::os::unix::fs::symlink(outside.path(), &profile).expect("profile symlink");
+    let cli_dir = tempfile::tempdir().expect("cli directory");
+    let cli = executable(cli_dir.path());
+    let result = vendor_auth_probe(AccountToolKind::Codex, root.path(), &profile, &cli).await;
+    assert!(result.is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn vendor_auth_probe_rejects_noncanonical_profile_directory() {
+    let root = tempfile::tempdir().expect("profile root");
+    let profile = root.path().join("account");
+    std::fs::create_dir(&profile).expect("profile");
+    std::fs::create_dir(root.path().join("intermediate")).expect("intermediate directory");
+    let noncanonical = root.path().join("intermediate/../account");
+    let cli_dir = tempfile::tempdir().expect("cli directory");
+    let cli = executable(cli_dir.path());
+    let result = vendor_auth_probe(AccountToolKind::Codex, root.path(), &noncanonical, &cli).await;
+    assert!(result.is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn vendor_auth_probe_reports_spawn_failure_without_process_output() {
+    let root = tempfile::tempdir().expect("profile root");
+    let profile = root.path().join("account");
+    std::fs::create_dir(&profile).expect("profile");
+    let result = vendor_auth_probe(
+        AccountToolKind::Codex,
+        root.path(),
+        &profile,
+        Path::new("/missing/vendor-cli"),
+    )
+    .await;
+    assert!(result.is_err());
+}

@@ -1,10 +1,8 @@
 use providers::model_provider_status::{
-    endpoint_allowed, next_probe_result, subscription_authenticated, terminal_login_command,
+    endpoint_allowed, next_probe_result, terminal_login_command,
 };
 use shared_errors::Error;
 use shared_types::account_registry::AccountToolKind;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -31,41 +29,29 @@ fn endpoint_probe_only_accepts_https_loopback_authorities() {
 #[test]
 fn terminal_login_commands_use_the_selected_profile() {
     let profile = Path::new("/tmp/model provider's profile");
+    let claude = Path::new("/opt/vendor/claude");
+    let codex = Path::new("/opt/vendor/codex");
     assert_eq!(
-        terminal_login_command(AccountToolKind::ClaudeCode, profile).expect("terminal command"),
-        "env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CLAUDE_CONFIG_DIR='/tmp/model provider'\\''s profile' claude auth login"
+        terminal_login_command(AccountToolKind::ClaudeCode, profile, claude)
+            .expect("terminal command"),
+        "env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CLAUDE_CONFIG_DIR='/tmp/model provider'\\''s profile' '/opt/vendor/claude' auth login"
     );
     assert_eq!(
-        terminal_login_command(AccountToolKind::Codex, profile).expect("terminal command"),
-        "env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CODEX_HOME='/tmp/model provider'\\''s profile' codex login"
+        terminal_login_command(AccountToolKind::Codex, profile, codex).expect("terminal command"),
+        "env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CODEX_HOME='/tmp/model provider'\\''s profile' '/opt/vendor/codex' login"
     );
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn subscription_probe_uses_cli_exit_status_without_reading_profile_files() {
-    let directory = tempfile::tempdir().expect("temporary profile");
-    let program = directory.path().join("fake-codex");
-    std::fs::write(
-        &program,
-        b"#!/bin/sh\n[ \"$CODEX_HOME\" = \"$HOME\" ] && [ \"$CODEX_HOME\" = \"$XDG_CONFIG_HOME\" ] && [ -d \"$CODEX_HOME\" ] && [ \"$1\" = login ] && [ \"$2\" = status ]\n",
-    )
-    .expect("fake executable");
-    let mut permissions = std::fs::metadata(&program).expect("program metadata").permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&program, permissions).expect("program permissions");
-    let ready = subscription_authenticated(AccountToolKind::Codex, directory.path(), &program)
-        .await
-        .expect("ready status");
-    let signed_out = subscription_authenticated(
-        AccountToolKind::Codex,
-        directory.path(),
-        Path::new("/usr/bin/false"),
-    )
-    .await
-    .expect("signed out status");
-    assert!(ready);
-    assert!(!signed_out);
+#[test]
+fn terminal_login_command_rejects_non_absolute_executable() {
+    assert!(
+        terminal_login_command(
+            AccountToolKind::Codex,
+            Path::new("/tmp/profile"),
+            Path::new("codex"),
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -77,14 +63,21 @@ async fn completed_probe_is_available_before_a_later_probe_times_out() {
         (1, Ok(true))
     });
     let deadline = Instant::now() + PROBE_DEADLINE;
-    assert_eq!(next_probe_result(&mut tasks, deadline).await.expect("completed"), Some((0, true)));
+    assert_eq!(
+        next_probe_result(&mut tasks, deadline).await.expect("completed"),
+        Some((0, Ok(true)))
+    );
     assert_eq!(next_probe_result(&mut tasks, deadline).await.expect("timeout"), None);
 }
 
 #[tokio::test]
-async fn failed_probe_task_returns_a_typed_error() {
+async fn failed_account_probe_keeps_its_index_and_error() {
     let mut tasks: JoinSet<(usize, shared_errors::Result<bool>)> = JoinSet::new();
-    tasks.spawn(async { panic!("probe task failure") });
-    let result = next_probe_result(&mut tasks, Instant::now() + PROBE_DEADLINE).await;
-    assert!(matches!(result, Err(Error::Ipc { .. })));
+    tasks.spawn(async {
+        (4, Err(Error::AgentRun { reason: shared_errors::AgentRunError::Persistence }))
+    });
+    let result = next_probe_result(&mut tasks, Instant::now() + PROBE_DEADLINE)
+        .await
+        .expect("snapshot continues");
+    assert!(matches!(result, Some((4, Err(Error::AgentRun { .. })))));
 }

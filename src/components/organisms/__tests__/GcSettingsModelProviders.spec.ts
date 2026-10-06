@@ -94,18 +94,23 @@ describe('GcSettingsModelProviders', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
-  it('shows typed signed-out and unreachable states', async () => {
+  it('shows typed signed-out, unreachable, and unavailable states', async () => {
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: { ...snapshot,
       accounts: [
         { ...account, availability: 'signedOut' },
         { ...account, id: 'account-2', lane: 'local', availability: 'unreachable' },
+        { ...account, id: 'account-3', availability: 'unavailable' },
       ],
     } })
     const wrapper = panel()
     await flushPromises()
     const statuses = wrapper.findAll('[data-model-provider-status]')
-    expect(statuses).toHaveLength(2)
-    expect(statuses.map(status => status.text())).toEqual([copy.signedOut, copy.unreachable])
+    expect(statuses).toHaveLength(3)
+    expect(statuses.map(status => status.text())).toEqual([
+      copy.signedOut,
+      copy.unreachable,
+      copy.unavailable,
+    ])
   })
 
   it('shows the isolated terminal login command for a subscription account', async () => {

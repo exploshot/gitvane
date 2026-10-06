@@ -260,6 +260,7 @@ export const MODEL_PROVIDER_COPY = {
   signedOut: 'Signed out',
   loginRequiredInTerminal: 'Login required in terminal',
   unreachable: 'Unreachable',
+  unavailable: 'Unavailable',
 } as const
 
 export const MODEL_PROVIDER_MIN_CONCURRENCY = 1

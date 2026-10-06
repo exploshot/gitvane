@@ -31,6 +31,8 @@ pub use process::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, start_owned_contained_worker,
     start_owned_process, start_owned_process_raw,
 };
+mod vendor_auth_probe;
+pub use vendor_auth_probe::{resolve_vendor_cli, vendor_auth_probe};
 
 mod advisory;
 mod cli_driver;

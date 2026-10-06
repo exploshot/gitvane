@@ -33,7 +33,7 @@ const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 
 enum AvailabilityProbe {
     Endpoint(String),
-    Subscription { tool: AccountToolKind, profile: PathBuf },
+    Subscription { tool: AccountToolKind, root: PathBuf, profile: PathBuf, executable: PathBuf },
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
@@ -183,11 +183,37 @@ async fn probe_availability(
             &profile.credential,
             shared_types::account_registry::AccountCredentialReference::SubscriptionProfile
         ) {
+            let executable = match agents::resolve_vendor_cli(profile.tool) {
+                Ok(executable) => executable,
+                Err(_) => {
+                    account.availability =
+                        workspace_runtime::model_providers::ModelProviderAvailability::Unavailable;
+                    account.login_command = None;
+                    continue;
+                }
+            };
+            account.availability =
+                workspace_runtime::model_providers::ModelProviderAvailability::Unavailable;
+            let profile_path = profile_root.join(profile.directory_name());
+            let login_command = providers::model_provider_status::terminal_login_command(
+                profile.tool,
+                &profile_path,
+                &executable,
+            );
+            let Ok(login_command) = login_command else {
+                account.availability =
+                    workspace_runtime::model_providers::ModelProviderAvailability::Unavailable;
+                account.login_command = None;
+                continue;
+            };
+            account.login_command = Some(login_command);
             probes.push((
                 index,
                 AvailabilityProbe::Subscription {
                     tool: profile.tool,
-                    profile: profile_root.join(profile.directory_name()),
+                    root: profile_root.clone(),
+                    profile: profile_path,
+                    executable,
                 },
             ));
         }
@@ -203,25 +229,25 @@ async fn probe_availability(
                     AvailabilityProbe::Endpoint(url) => {
                         Ok(providers::model_provider_status::endpoint_reachable(&url).await)
                     }
-                    AvailabilityProbe::Subscription { tool, profile } => {
-                        let program = providers::model_provider_status::subscription_program(tool);
-                        providers::model_provider_status::subscription_authenticated(
-                            tool,
-                            &profile,
-                            std::path::Path::new(program),
-                        )
-                        .await
+                    AvailabilityProbe::Subscription { tool, root, profile, executable } => {
+                        agents::vendor_auth_probe(tool, &root, &profile, &executable).await
                     }
                 };
                 (index, ready)
             });
         }
         match providers::model_provider_status::next_probe_result(&mut tasks, deadline).await? {
-            Some((index, true)) => {
+            Some((index, Ok(true))) => {
                 snapshot.accounts[index].availability =
                     workspace_runtime::model_providers::ModelProviderAvailability::Ready;
             }
-            Some((_, false)) => {}
+            Some((index, Err(_))) => {
+                snapshot.accounts[index].availability =
+                    workspace_runtime::model_providers::ModelProviderAvailability::Unavailable;
+            }
+            Some((index, Ok(false))) => {
+                snapshot.accounts[index].availability = workspace_runtime::model_providers::ModelProviderAvailability::LoginRequiredInTerminal;
+            }
             None => break,
         }
     }

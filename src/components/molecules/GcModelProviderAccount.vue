@@ -21,6 +21,7 @@ const status = computed(() => {
   if (account.availability === 'signedOut') return copy.signedOut
   if (account.availability === 'loginRequiredInTerminal') return copy.loginRequiredInTerminal
   if (account.availability === 'unreachable') return copy.unreachable
+  if (account.availability === 'unavailable') return copy.unavailable
   if (account.cooling) {
     const time = new Date(account.cooling.untilMs).toLocaleTimeString(undefined, MODEL_PROVIDER_TIME_OPTIONS)
     return account.cooling.estimated ? copy.coolingEstimated(time) : copy.cooling(time)

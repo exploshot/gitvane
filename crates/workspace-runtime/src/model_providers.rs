@@ -17,6 +17,7 @@ pub enum ModelProviderAvailability {
     SignedOut,
     LoginRequiredInTerminal,
     Unreachable,
+    Unavailable,
 }
 
 #[derive(Clone, Copy, Serialize, Type)]

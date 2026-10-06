@@ -5,6 +5,9 @@ use shared_errors::{AgentRunError, Error};
 use shared_types::{AgentRunId, WorktreeId, WorktreeLockRequest};
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use crate::common::script_fixture;
+
 const RUN_ID_BYTES: [u8; 16] = [11; 16];
 const OTHER_RUN_ID_BYTES: [u8; 16] = [44; 16];
 const FIRST_WORKTREE_ID_BYTES: [u8; 16] = [22; 16];
@@ -14,6 +17,12 @@ const DIRTY_FILE: &str = "agent-output.txt";
 const IGNORED_FILE: &str = "ignored-output.txt";
 const INITIAL_CONTENT: &str = "initial\n";
 const DIRTY_CONTENT: &str = "dirty\n";
+const FILTERED_FILE: &str = "payload.bin";
+const FILTERED_CONTENT: &str = "payload\n";
+const FILTER_ATTRIBUTES: &str = "payload.bin filter=fixture\n";
+const FILTER_SMUDGE_CONFIG: &str = "filter.fixture.smudge";
+const FILTER_SCRIPT: &str = "smudge.sh";
+const OUTSIDE_MARKER: &str = "outside-marker";
 const GITLINK_FILE: &str = ".git";
 const HIDDEN_GITLINK_FILE: &str = "gitlink-hidden";
 const ADMIN_WORKTREES_DIRECTORY: &str = "worktrees";
@@ -176,6 +185,46 @@ fn agent_worktree_create_identify_inspect_and_remove() {
         git_engine::identify_agent_worktree(fixture.repo(), run_id())
             .expect_err("removed run worktree must be unavailable"),
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_worktree_checkout_never_runs_host_smudge_filter() {
+    let fixture = Fixture::new();
+    let repository = Repository::open(&fixture.repo_path).expect("repository opens");
+    std::fs::write(fixture.repo_path.join(".gitattributes"), FILTER_ATTRIBUTES)
+        .expect("attributes are writable");
+    std::fs::write(fixture.repo_path.join(FILTERED_FILE), FILTERED_CONTENT)
+        .expect("payload is writable");
+    let mut index = repository.index().expect("index opens");
+    index.add_path(std::path::Path::new(".gitattributes")).expect("attributes stage");
+    index.add_path(std::path::Path::new(FILTERED_FILE)).expect("payload stages");
+    index.write().expect("index writes");
+    let tree = repository.find_tree(index.write_tree().expect("tree writes")).expect("tree opens");
+    let signature = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature");
+    let previous = repository.head().expect("head exists").peel_to_commit().expect("commit");
+    repository
+        .commit(Some("HEAD"), &signature, &signature, INITIAL_COMMIT_MESSAGE, &tree, &[&previous])
+        .expect("filtered commit writes");
+    let marker = fixture.repo_path.join(OUTSIDE_MARKER);
+    let script = fixture.repo_path.join(FILTER_SCRIPT);
+    script_fixture::write_executable(
+        &script,
+        &format!("#!/bin/sh\nprintf ran > '{}'\ncat\n", marker.display()),
+    );
+    repository
+        .config()
+        .expect("config opens")
+        .set_str(FILTER_SMUDGE_CONFIG, script.to_str().expect("script path"))
+        .expect("smudge config writes");
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("agent worktree is created");
+    assert_eq!(
+        std::fs::read_to_string(identity.canonical_path.join(FILTERED_FILE))
+            .expect("payload is checked out"),
+        FILTERED_CONTENT,
+    );
+    assert!(!marker.exists(), "smudge filter ran on the host");
 }
 
 #[test]

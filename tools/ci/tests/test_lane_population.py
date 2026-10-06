@@ -181,8 +181,8 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 68))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1975))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1974)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1974))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1973)
         self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 168))
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(

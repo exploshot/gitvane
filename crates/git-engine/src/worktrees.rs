@@ -373,8 +373,10 @@ fn add_worktree_with_placement_internal(
         }
     };
     let git_dir = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
-    if let Err(original) = checkout_worktree_with_git(&target_path, &git_dir, environment) {
-        return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
+    if !matches!(placement, AddPlacement::Agent(_)) {
+        if let Err(original) = checkout_worktree_with_git(&target_path, &git_dir, environment) {
+            return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
+        }
     }
     if run_hook {
         run_post_checkout_hook(&target_path, &git_dir, Oid::ZERO_SHA1, new_oid, environment)?;

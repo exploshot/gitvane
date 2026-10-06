@@ -24,6 +24,9 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  getGuiBusPrincipal: notFixtured('getGuiBusPrincipal'),
+  getBusMailboxMode: notFixtured('getBusMailboxMode'),
+  bridgeReviewBusComment: notFixtured('bridgeReviewBusComment'),
   sendBusMessage: notFixtured('sendBusMessage'),
   listBusInbox: notFixtured('listBusInbox'),
   readBusMessage: notFixtured('readBusMessage'),
@@ -32,6 +35,12 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   releaseHeldBusDelivery: notFixtured('releaseHeldBusDelivery'),
   subscribeBusChanges: notFixtured('subscribeBusChanges'),
   unsubscribeBusChanges: notFixtured('unsubscribeBusChanges'),
+  getModelProviderSnapshot: notFixtured('getModelProviderSnapshot'),
+  addModelProviderAccount: notFixtured('addModelProviderAccount'),
+  removeModelProviderAccount: notFixtured('removeModelProviderAccount'),
+  reorderModelProviderAccounts: notFixtured('reorderModelProviderAccounts'),
+  setModelProviderAccountEnabled: notFixtured('setModelProviderAccountEnabled'),
+  setModelProviderAccountConcurrency: notFixtured('setModelProviderAccountConcurrency'),
   startAgentRun: notFixtured('startAgentRun'),
   getAgentRun: notFixtured('getAgentRun'),
   listAgentRuns: notFixtured('listAgentRuns'),

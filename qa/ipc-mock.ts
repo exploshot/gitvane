@@ -22,6 +22,7 @@ import type {
   BranchIntegrationPreview,
   BranchIntegrationSession,
   BusDelivery,
+  BusReviewBridge,
   BusMessage,
   BusPage,
   BusReceipt,
@@ -67,6 +68,7 @@ import type {
   LocalReviewThreadMutationOutcome,
   MergeLocalPullRequestOutcome,
   MergeConflict,
+  ModelProviderSnapshot,
   McpServerActivation,
   OperationConsequence,
   PatchApplyOutcome,
@@ -704,7 +706,18 @@ const BUS_DELIVERY: BusDelivery = {
   refusalReason: null,
 }
 
+const MODEL_PROVIDER_SNAPSHOT: ModelProviderSnapshot = {
+  revision: 'qa-model-provider-revision', accounts: [], availableCapacity: 0, coolingCapacity: 0,
+}
+
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  get_gui_bus_principal: (): string => BUS_DELIVERY.recipient,
+  get_bus_mailbox_mode: (): string => 'accept',
+  bridge_review_bus_comment: (args): BusReviewBridge => ({
+    principalId: BUS_DELIVERY.recipient,
+    threadId: BUS_MESSAGE.threadId,
+    reviewRef: typeof args?.reviewRef === 'string' ? args.reviewRef : REVIEW_SCOPE.pullRequestId,
+  }),
   send_bus_message: (): BusMessage => BUS_MESSAGE,
   list_bus_inbox: (): BusPage => ({ rows: [], nextSeq: BUS_INITIAL_SEQUENCE, hasMore: false }),
   read_bus_message: (): BusDelivery => BUS_DELIVERY,
@@ -713,6 +726,12 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   release_held_bus_delivery: (): null => null,
   subscribe_bus_changes: (): BusSubscription => ({ subscriptionId: BUS_SUBSCRIPTION_ID, initialSeq: BUS_INITIAL_SEQUENCE }),
   unsubscribe_bus_changes: (): null => null,
+  get_model_provider_snapshot: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  add_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  remove_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  reorder_model_provider_accounts: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  set_model_provider_account_enabled: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  set_model_provider_account_concurrency: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   start_agent_run: (): AgentRun => AGENT_RUN,
   get_agent_run: (): AgentRun => AGENT_RUN,
   list_agent_runs: (): AgentRunPage => AGENT_RUN_PAGE,

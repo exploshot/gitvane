@@ -150,8 +150,8 @@ describe('GcSettingsModelProviders', () => {
     expect(statuses.map(status => status.text())).toEqual([
       copy.signedIn,
       copy.signedOut,
-      copy.unreachable,
       copy.accountStatusUnavailable,
+      copy.unreachable,
     ])
   })
 
@@ -198,7 +198,10 @@ describe('GcSettingsModelProviders', () => {
 
   it('sends enable, concurrency and reorder edits with the snapshot revision', async () => {
     const second = { ...account, id: 'account-2', label: 'Second' }
-    commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: { ...snapshot, accounts: [account, second] } })
+    const twoAccounts = { ...snapshot, accounts: [account, second] }
+    commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: twoAccounts })
+    commands.setModelProviderAccountEnabled.mockResolvedValueOnce({ status: 'ok', data: twoAccounts })
+    commands.setModelProviderAccountConcurrency.mockResolvedValueOnce({ status: 'ok', data: twoAccounts })
     const wrapper = panel()
     await flushPromises()
     await wrapper.get('[data-model-provider-enabled]').setValue(false)

@@ -26,17 +26,17 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_manifest_contains_every_runtime_and_required_field(self):
         source = DEFINITION.read_text()
-        package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9]+; \}', source)
+        package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9]+; (?:version = "[0-9]+"; )?\}', source)
         self.assertGreater(len(package_names), 0)
-        self.assertEqual(len(package_names), 8)
+        self.assertEqual(len(package_names), 9)
         self.assertEqual(set(package_names),
                          {'busybox', 'git', 'nodejs', 'python3', 'claude-code',
-                          'codex', 'gitvane-mcp-relay', 'gitvane-task-service'})
+                          'codex', 'gitvane-mcp-relay', 'gitvane-task-service', 'gitvane-egress'})
         manifest = source.split('manifest = pkgs.writeText', 1)[1].split('closure =', 1)[0]
         self.assertGreater(len(manifest), 0)
         for field in ('arch = system;', 'kernel = {', 'version = kernel.version;',
                       'storePath = toString kernel;', 'nixpkgsRevision = nixpkgsRevision;',
-                      'packages = map', 'version = runtime.package.version;',
+                      'packages = map', 'version = runtime.version or runtime.package.version;',
                       'storePath = toString runtime.package;'):
             with self.subTest(field=field):
                 self.assertIn(field, manifest)

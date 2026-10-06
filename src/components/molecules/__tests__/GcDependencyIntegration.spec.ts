@@ -120,8 +120,8 @@ describe('dependency integration', () => {
       for (const onlineScanEnabled of toggles) {
         const configuration = { detailStatus: 'unknown' as const, corpusFreshness, onlineScanEnabled }
         expect(advisoryConfigurationState(configuration)).toBe(corpusFreshness === 'fresh' ? 'configured' : 'notConfigured')
-        expect(advisoryConfigurationState({ ...configuration, detailStatus: 'failed' })).toBe(corpusFreshness === 'fresh' ? 'failed' : 'notConfigured')
-        expect(advisoryConfigurationState({ ...configuration, detailStatus: 'invalid' })).toBe(corpusFreshness === 'fresh' ? 'failed' : 'notConfigured')
+        expect(advisoryConfigurationState({ ...configuration, detailStatus: 'failed' })).toBe(corpusFreshness === 'fresh' || corpusFreshness === null ? 'failed' : 'notConfigured')
+        expect(advisoryConfigurationState({ ...configuration, detailStatus: 'invalid' })).toBe(corpusFreshness === 'fresh' || corpusFreshness === null ? 'failed' : 'notConfigured')
         checked.push(`${corpusFreshness}:${onlineScanEnabled}`)
       }
     }

@@ -99,6 +99,7 @@ def stop_app(process):
 
 
 def run_started(repository_path, app_binary):
+    repository_path = canonical_repository_path(repository_path)
     token = rotate_private_token()
     bridge = load_bridge()
     environment = dict(os.environ, GITVANE_MCP_ENABLED='1', GITVANE_MCP_TOKEN=token,
@@ -150,6 +151,12 @@ def execute(driver, script):
     return driver.request('execute_js', {'script': script, 'windowLabel': 'main'})
 
 
+def canonical_repository_path(path):
+    if not path:
+        raise ValueError('repository path is required')
+    return str(Path(path).resolve())
+
+
 def wait_for_open(driver, path):
     deadline = time.monotonic() + INDEXING_TIMEOUT_SECONDS
     script = 'return window.gitvaneScaleBenchmark.openStatus()'
@@ -174,6 +181,7 @@ def run(repository_path, profile):
         raise ValueError('repository path and profile are required')
     if profile != SUPPORTED_PROFILE:
         raise ValueError('scale UI probe requires a debug build')
+    repository_path = canonical_repository_path(repository_path)
     if not BENCHMARK_PATH.is_file():
         raise RuntimeError('indexed history browser benchmark is unavailable')
     bridge = load_bridge()

@@ -1,5 +1,8 @@
 import importlib.util
+import json
+import os
 import re
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -8,13 +11,32 @@ from unittest.mock import Mock, patch
 SOURCE = Path(__file__).resolve().parents[1] / 'auto_scale_ui.py'
 BENCHMARK = Path(__file__).resolve().parents[2] / 'benchmarks' / 'indexed_history_scale.js'
 RUST_IPC = Path(__file__).resolve().parents[3] / 'src-tauri' / 'src' / 'ipc' / 'mod.rs'
-REPOSITORY = '/tmp/large.git'
+REPOSITORY = str(Path('/tmp/large.git').resolve())
 SPEC = importlib.util.spec_from_file_location('auto_scale_ui', SOURCE)
 auto_scale_ui = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(auto_scale_ui)
 
 
 class AutoScaleUiTests(unittest.TestCase):
+    def test_started_probe_passes_canonical_fixture_to_app_and_benchmark(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / 'repository'
+            repository.mkdir()
+            link = Path(temporary) / 'link'
+            link.symlink_to(repository, target_is_directory=True)
+            fixture = os.path.relpath(link, Path.cwd()) + '/'
+            process = Mock()
+            process.pid = 42
+            process.poll.return_value = None
+            with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                with patch.object(auto_scale_ui, 'load_bridge', return_value=Mock()):
+                    with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process) as launch:
+                        with patch.object(auto_scale_ui, 'run') as probe:
+                            with patch.object(auto_scale_ui.os, 'killpg'):
+                                auto_scale_ui.run_started(fixture, Path('/tmp/ngg'))
+            self.assertEqual(launch.call_args.kwargs['env']['GITVANE_E2E_REPOSITORY_PATH'], str(repository.resolve()))
+            probe.assert_called_once_with(str(repository.resolve()), 'debug')
+
     def test_started_probe_launches_qa_app_and_stops_its_process_group(self):
         process = Mock()
         process.pid = 42
@@ -30,7 +52,7 @@ class AutoScaleUiTests(unittest.TestCase):
         self.assertEqual(launch.call_args.kwargs['env']['GITVANE_MCP_ENABLED'], '1')
         self.assertEqual(launch.call_args.kwargs['env']['GITVANE_E2E_REPOSITORY_PATH'], REPOSITORY)
         self.assertEqual(len(launch.call_args.kwargs['env']['GITVANE_MCP_TOKEN']), 64)
-        probe.assert_called_once_with('/tmp/large.git', 'debug')
+        probe.assert_called_once_with(REPOSITORY, 'debug')
         kill.assert_called_once_with(42, auto_scale_ui.signal.SIGTERM)
 
     def test_qa_mcp_picker_accepts_only_debug_fixture_path(self):
@@ -115,6 +137,34 @@ class AutoScaleUiTests(unittest.TestCase):
                 self.assertIsNone(re.search(r'/src/|@/|node_modules|/@vite/|/\.vite/', script))
         driver.verify_repository.assert_called_once()
         bridge.connect.return_value.close.assert_called_once_with()
+
+    def test_run_uses_canonical_path_for_open_and_seek(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / 'repository'
+            repository.mkdir()
+            link = Path(temporary) / 'link'
+            link.symlink_to(repository, target_is_directory=True)
+            fixture = os.path.relpath(link, Path.cwd()) + '/'
+            path = str(repository.resolve())
+            driver = Mock()
+            driver.request.side_effect = [
+                {'ready': True},
+                {'kind': 'pending'},
+                {'kind': 'open', 'path': path, 'profile': 'debug', 'trackHeight': 100,
+                 'indexedCommits': auto_scale_ui.MINIMUM_COMMITS},
+                {'kind': 'seek', 'path': path, 'indexedCommits': auto_scale_ui.MINIMUM_COMMITS,
+                 'target': 900_000, 'milliseconds': 1, 'mounted': 1, 'maximumMounted': 2,
+                 'focused': True, 'visible': True},
+            ]
+            bridge = Mock()
+            bridge.Driver.return_value = driver
+            with patch.object(auto_scale_ui, 'load_bridge', return_value=bridge):
+                with patch.object(auto_scale_ui.time, 'sleep'):
+                    with patch('builtins.print'):
+                        auto_scale_ui.run(fixture, 'debug')
+            scripts = [call.args[1]['script'] for call in driver.request.call_args_list]
+            self.assertIn(json.dumps([path, 'debug']), scripts[1])
+            self.assertIn(json.dumps(path), scripts[3])
 
     def test_deep_seek_requires_million_commit_population(self):
         result = {

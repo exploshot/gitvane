@@ -15,7 +15,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 
-const { openRepository, opening, error } = useOpenRepository()
+const { openRepository, opening, error, openResult } = useOpenRepository()
 const openButton = ref<InstanceType<typeof GcButton> | null>(null)
 const remoteConnectDialog = ref<InstanceType<typeof GcRemoteConnectDialog> | null>(null)
 const cloneModal = ref<InstanceType<typeof GcCloneModal> | null>(null)
@@ -43,7 +43,7 @@ function reopenCloneOnRemoteTab(): void {
     <GcGlobalSearch class="shrink-0" />
     <span v-if="error" role="alert" class="text-gc-12 text-red">{{ error }}</span>
     <div role="group" :aria-label="SHELL_COPY.openRepositoryGroup" data-ui="repo-source.group" class="inline-flex h-gc-32 shrink-0 divide-x divide-bd overflow-hidden rounded-gc-7 border border-bd bg-elev">
-      <GcButton ref="openButton" data-ui="repo-source.open" class="!h-full !rounded-none !border-0 !px-gc-12 !font-medium !text-tx hover:bg-elev2" :disabled="opening" @click="() => openRepository()">
+      <GcButton ref="openButton" data-ui="repo-source.open" :data-open-result="openResult" class="!h-full !rounded-none !border-0 !px-gc-12 !font-medium !text-tx hover:bg-elev2" :disabled="opening" @click="() => openRepository()">
         <GcIcon name="folder" size="control" />
         {{ SHELL_COPY.open }}
       </GcButton>

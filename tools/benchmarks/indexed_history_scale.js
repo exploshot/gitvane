@@ -1,10 +1,12 @@
 (() => {
   const minimumCommits = 1_000_000
   const seekBudgetMs = 500
+  const seekPreparationTimeoutMs = 5_000
   const indexingTimeoutMs = 300_000
   const appStartupTimeoutMs = 120_000
   const indexPollMs = 250
   const seekFraction = 0.9
+  const seekStartScrollTop = 0
   const seekToleranceRows = 100
   const trackLimitPx = 4_000_000
   const visibleRowPadding = 18
@@ -47,6 +49,7 @@
       if (performance.now() - started >= appStartupTimeoutMs) throw Error('Repository picker did not settle')
       await pause()
     }
+    if (selection.getAttribute('data-open-result') !== 'opened') throw Error('Repository Open did not succeed')
   }
 
   async function waitForIndex(path) {
@@ -113,6 +116,22 @@
       if (typeof rowHeight !== 'number' || !Number.isFinite(rowHeight) || rowHeight <= 0) throw Error('Indexed history row height is unavailable')
       const target = Math.floor(count * seekFraction)
       const scrollTop = Math.max(0, track.getBoundingClientRect().height - container.clientHeight) * seekFraction
+      container.scrollTop = seekStartScrollTop
+      container.dispatchEvent(new Event('scroll'))
+      const preparationStarted = performance.now()
+      let startedAway = false
+      while (performance.now() - preparationStarted < seekPreparationTimeoutMs) {
+        await frame()
+        if (targetViewport(path)?.container !== container) throw Error('The benchmark repository is not the active tab')
+        const startingRows = [...container.querySelectorAll(hydratedRowSelector)]
+        if (container.scrollTop === seekStartScrollTop
+          && startingRows.some(row => Number(row.getAttribute('data-index-row')) <= seekToleranceRows)
+          && !startingRows.some(row => Math.abs(Number(row.getAttribute('data-index-row')) - target) <= seekToleranceRows)) {
+          startedAway = true
+          break
+        }
+      }
+      if (!startedAway) throw Error('History viewport did not move away from the seek target')
       const started = performance.now()
       container.scrollTop = scrollTop
       container.dispatchEvent(new Event('scroll'))

@@ -26,18 +26,20 @@ function harness(indexStatus = { indexedCount: COUNT, totalCount: COUNT, isCompl
   let controlChecks = 0
   const calls = []
   const events = []
+  const targetScrollTop = (TRACK_HEIGHT - VIEWPORT_HEIGHT) * SEEK_FRACTION
+  let renderedAtTarget = options.startAtTarget ?? false
   const row = {
     getAttribute(name) {
       assert.equal(name, 'data-index-row')
-      return String(TARGET)
+      return String(renderedAtTarget ? TARGET : 0)
     },
     getBoundingClientRect: () => ({ height: ROW_HEIGHT }),
   }
   const track = { getBoundingClientRect: () => ({ height: TRACK_HEIGHT }) }
   const container = {
     clientHeight: VIEWPORT_HEIGHT,
-    scrollTop: 0,
-    dispatchEvent() { scrolled = true },
+    scrollTop: options.startAtTarget ? targetScrollTop : 0,
+    dispatchEvent() { scrolled = true; events.push(`scroll:${this.scrollTop}`) },
     getAttribute(name) {
       if (name === 'data-repo-path') return activePath
       if (name === 'data-index-complete') return uiReady ? 'true' : 'false'
@@ -58,12 +60,17 @@ function harness(indexStatus = { indexedCount: COUNT, totalCount: COUNT, isCompl
   const selection = {
     disabled: false,
     click() { this.disabled = true; events.push('click') },
+    getAttribute(name) {
+      assert.equal(name, 'data-open-result')
+      return this.openResult ?? 'idle'
+    },
   }
   function advance() {
     if (selection.disabled) {
       openFrames += 1
       if (openFrames >= (options.openFrames ?? 1)) {
         selection.disabled = false
+        selection.openResult = options.openResult ?? 'opened'
         activePath = options.openPath ?? PATH
         events.push('settled')
       }
@@ -96,6 +103,7 @@ function harness(indexStatus = { indexedCount: COUNT, totalCount: COUNT, isCompl
     requestAnimationFrame: callback => {
       frames += 1
       advance()
+      renderedAtTarget = options.stuckAtTarget ? true : container.scrollTop > 0
       if (frames === options.switchAtFrame) activePath = '/other'
       callback()
     },
@@ -129,6 +137,18 @@ test('restored history waits for Open to settle and the requested repository to 
   assert.equal(opened.path, PATH)
   assert.equal(calls.length, 1)
   assert.ok(events.indexOf('settled') < events.indexOf('status'))
+})
+
+test('a failed Open cannot reuse an already restored viewport for the same repository', async () => {
+  const { context, calls } = harness(undefined, 1, 1, 0, { restoredPath: PATH, openResult: 'failed' })
+  await assert.rejects(context.window.gitvaneScaleBenchmark.open(PATH, PROFILE), /Repository Open did not succeed/)
+  assert.equal(calls.length, 0)
+})
+
+test('a cancelled Open cannot reuse an already restored viewport for the same repository', async () => {
+  const { context, calls } = harness(undefined, 1, 1, 0, { restoredPath: PATH, openResult: 'cancelled' })
+  await assert.rejects(context.window.gitvaneScaleBenchmark.open(PATH, PROFILE), /Repository Open did not succeed/)
+  assert.equal(calls.length, 0)
 })
 
 test('a restored viewport for another repository cannot satisfy Open or seek', async () => {
@@ -171,6 +191,24 @@ test('deep seek accepts a hydrated indexed commit row in a bounded window', asyn
   assert.equal(result.mounted, 1)
   assert.ok(result.milliseconds < 500)
   assert.equal(container.scrollTop, (TRACK_HEIGHT - VIEWPORT_HEIGHT) * SEEK_FRACTION)
+})
+
+test('deep seek moves away from a restored target before timing the target seek', async () => {
+  const { context, events } = harness(undefined, 1, 1, 0, { restoredPath: PATH, startAtTarget: true })
+  const benchmark = context.window.gitvaneScaleBenchmark
+  benchmark.startOpen(PATH, PROFILE)
+  while (benchmark.openStatus().kind === 'pending') await Promise.resolve()
+  const result = await benchmark.seek(PATH)
+  assert.equal(result.kind, 'seek')
+  assert.deepEqual(events.filter(event => event.startsWith('scroll:')), [`scroll:0`, `scroll:${(TRACK_HEIGHT - VIEWPORT_HEIGHT) * SEEK_FRACTION}`])
+})
+
+test('deep seek rejects a viewport that still renders the target after resetting scroll', async () => {
+  const { context } = harness(undefined, 1_000, 1, 0, { restoredPath: PATH, startAtTarget: true, stuckAtTarget: true })
+  const benchmark = context.window.gitvaneScaleBenchmark
+  benchmark.startOpen(PATH, PROFILE)
+  while (benchmark.openStatus().kind === 'pending') await Promise.resolve()
+  await assert.rejects(benchmark.seek(PATH), /History viewport did not move away from the seek target/)
 })
 
 test('an incomplete index cannot report an open result', async () => {

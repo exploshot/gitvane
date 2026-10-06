@@ -1,3 +1,4 @@
+use crate::repository_configuration::{McpServerDefinition, McpServerTransport};
 use crate::{AccountId, AccountToolKind, AgentRunId};
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -1085,9 +1086,30 @@ pub struct McpServerActivation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpServerDisplayDefinition {
+    pub id: String,
+    pub transport: McpServerTransport,
+    pub executable: String,
+    pub workdir: Option<String>,
+}
+
+impl From<&McpServerDefinition> for McpServerDisplayDefinition {
+    fn from(definition: &McpServerDefinition) -> Self {
+        Self {
+            id: definition.id.clone(),
+            transport: definition.transport,
+            executable: definition.executable.clone(),
+            workdir: definition.workdir.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpServerStatus {
     pub server_id: String,
     pub effective_digest: String,
+    pub definition: Option<McpServerDisplayDefinition>,
     pub activation: Option<McpServerActivation>,
 }
 

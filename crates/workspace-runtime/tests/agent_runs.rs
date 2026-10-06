@@ -23,9 +23,9 @@ use shared_types::agent_tooling::{
 };
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
-    ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
-    McpServerTransport, RepositoryConfiguration, ResolutionContext, SCOPE_KEY_SEPARATOR,
-    resolve_configuration,
+    ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
+    McpServerDefinition, McpServerTransport, RepositoryConfiguration, ResolutionContext,
+    SCOPE_KEY_SEPARATOR, resolve_configuration,
 };
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -61,6 +61,10 @@ const DEFINITION_REPOSITORY_IDENTITY: &str = "directory:1:2";
 const COMMIT_PROPOSAL_TOOL: &str = "commit_proposal";
 const INSERT_CONFIGURATION: &str =
     "INSERT INTO durable_repository_configuration (record_key, payload) VALUES (?, ?)";
+const DELETE_CONFIGURATION: &str =
+    "DELETE FROM durable_repository_configuration WHERE record_key = ?";
+const PRIVATE_ARGUMENT: &str = "private-payload";
+const SECRET_REFERENCE: &str = "keychain:mcp_token";
 const FIRST_EVENT_SEQUENCE: u64 = 0;
 const PAGE_LIMIT: u32 = 10;
 const TASK_REF: &str = "fixture-task";
@@ -513,11 +517,7 @@ async fn store_guest_mcp_configuration_with_definition(
     .expect("repository configuration");
     let mut payload = vec![CONFIGURATION_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&configuration).expect("configuration payload"));
-    let key = format!(
-        "{}{SCOPE_KEY_SEPARATOR}{}",
-        repository_identity.as_str(),
-        ConfigurationScope::Repository.scope_key()
-    );
+    let key = repository_configuration_key(repository_identity.as_str());
     let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
         .expect("SQL connection");
     diesel::sql_query(INSERT_CONFIGURATION)
@@ -564,6 +564,14 @@ async fn store_guest_mcp_configuration_with_definition(
             .expect("stored approval");
     }
     configuration_digest
+}
+
+fn repository_configuration_key(repository_identity: &str) -> String {
+    format!(
+        "{}{SCOPE_KEY_SEPARATOR}{}",
+        repository_identity,
+        ConfigurationScope::Repository.scope_key()
+    )
 }
 
 #[tokio::test]
@@ -662,6 +670,117 @@ async fn tooling_status_reads_effective_digest_activation_and_approval() {
     assert_eq!(status.servers[0].effective_digest, activation.definition_digest());
     assert_eq!(status.approval_scope, ToolApprovalScope::Global);
     assert_eq!(status.approved_tools, Some(vec![GitVaneTool::RepositoryStatus]));
+}
+
+#[tokio::test]
+async fn tooling_status_exposes_only_display_safe_definition_fields() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let definition = McpServerDefinition {
+        id: ACTIVATED_SERVER_ID.to_owned(),
+        transport: McpServerTransport::GuestStdio,
+        executable: ACTIVATED_SERVER_EXECUTABLE.to_owned(),
+        args: vec![PRIVATE_ARGUMENT.to_owned()],
+        env_refs: vec![
+            McpSecretReference::try_from(SECRET_REFERENCE.to_owned()).expect("secret reference"),
+        ],
+        workdir: None,
+    };
+    store_guest_mcp_configuration_with_definition(
+        &fixture,
+        McpPolicy { default_decision: McpDecision::Deny, entries: Vec::new() },
+        &[GitVaneTool::RepositoryStatus],
+        definition,
+    )
+    .await;
+    let source = WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        Arc::new(StoreToolConfiguration::new(Arc::clone(&fixture.store))),
+    );
+    let tooling =
+        AgentToolingService::new(Arc::clone(&fixture.scope), Arc::clone(&fixture.store), source);
+    let path = fixture.path.to_str().expect("repository path");
+    let status = tooling.get_tooling_configuration_status(path, None).await.expect("status");
+    assert_eq!(status.servers.len(), EXPECTED_ADMITTED_SERVERS);
+    let display = status.servers[0].definition.as_ref().expect("display definition");
+    assert_eq!(display.id, ACTIVATED_SERVER_ID);
+    assert_eq!(display.transport, McpServerTransport::GuestStdio);
+    assert_eq!(display.executable, ACTIVATED_SERVER_EXECUTABLE);
+    let serialized = serde_json::to_string(&status).expect("serialized status");
+    assert!(!serialized.contains(PRIVATE_ARGUMENT));
+    assert!(!serialized.contains(SECRET_REFERENCE));
+}
+
+#[tokio::test]
+async fn orphan_activation_remains_listed_and_can_be_deactivated() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    store_guest_mcp_configuration(
+        &fixture,
+        McpPolicy { default_decision: McpDecision::Deny, entries: Vec::new() },
+        &[GitVaneTool::RepositoryStatus],
+    )
+    .await;
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    let removed = diesel::sql_query(DELETE_CONFIGURATION)
+        .bind::<Text, _>(repository_configuration_key(identity.as_str()))
+        .execute(&mut connection)
+        .expect("removed configuration");
+    assert_eq!(removed, EXPECTED_ADMITTED_SERVERS);
+    drop(connection);
+    let source = WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        Arc::new(StoreToolConfiguration::new(Arc::clone(&fixture.store))),
+    );
+    let tooling =
+        AgentToolingService::new(Arc::clone(&fixture.scope), Arc::clone(&fixture.store), source);
+    let path = fixture.path.to_str().expect("repository path");
+    let before = tooling.get_tooling_configuration_status(path, None).await.expect("orphan status");
+    assert_eq!(before.servers.len(), EXPECTED_ADMITTED_SERVERS);
+    let orphan = &before.servers[0];
+    assert_eq!(orphan.server_id, ACTIVATED_SERVER_ID);
+    assert!(orphan.definition.is_none());
+    let prior = orphan.activation.as_ref().expect("stored activation");
+    assert!(prior.active());
+    assert_eq!(orphan.effective_digest, prior.definition_digest());
+    assert!(matches!(
+        tooling
+            .set_mcp_server_activation(
+                path,
+                ACTIVATED_SERVER_ID.to_owned(),
+                ACTIVATION_DIGEST.to_owned(),
+                false
+            )
+            .await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
+    assert!(matches!(
+        tooling
+            .set_mcp_server_activation(
+                path,
+                ACTIVATED_SERVER_ID.to_owned(),
+                orphan.effective_digest.clone(),
+                true
+            )
+            .await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
+    ));
+    let inactive = tooling
+        .set_mcp_server_activation(
+            path,
+            ACTIVATED_SERVER_ID.to_owned(),
+            orphan.effective_digest.clone(),
+            false,
+        )
+        .await
+        .expect("orphan deactivated");
+    assert!(!inactive.active());
+    let after =
+        tooling.get_tooling_configuration_status(path, None).await.expect("inactive status");
+    assert_eq!(after.servers.len(), EXPECTED_ADMITTED_SERVERS);
+    assert!(!after.servers[0].activation.as_ref().expect("inactive activation").active());
 }
 
 #[tokio::test]

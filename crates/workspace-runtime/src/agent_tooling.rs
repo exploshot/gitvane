@@ -9,10 +9,10 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::{AgentRunId, RunKind, RunState};
 use shared_types::agent_tooling::{
-    AgentRole, GitVaneTool, MAX_ROLE_TOOLS, McpServerActivation, McpServerStatus, RoleToolTemplate,
-    RunToolGrant, RunToolGrantPreview, ToolApproval, ToolApprovalScope, ToolCallInput,
-    ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
-    ToolingConfigurationStatus,
+    AgentRole, GitVaneTool, MAX_ROLE_TOOLS, McpServerActivation, McpServerDisplayDefinition,
+    McpServerStatus, RoleToolTemplate, RunToolGrant, RunToolGrantPreview, ToolApproval,
+    ToolApprovalScope, ToolCallInput, ToolCallRecord, ToolDecision, ToolDecisionSource,
+    ToolGrantPreviewDecision, ToolingConfigurationStatus,
 };
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
@@ -533,7 +533,7 @@ impl<S: ToolingSource> AgentToolingService<S> {
         let configuration =
             StoreToolConfiguration::new(Arc::clone(&self.store)).resolve(&admission).await?;
         let activations = list_server_activations(&self.store, identity.as_str()).await?;
-        let mut servers = Vec::with_capacity(configuration.mcp_servers.len());
+        let mut servers = Vec::with_capacity(configuration.mcp_servers.len() + activations.len());
         for definition in &configuration.mcp_servers {
             let effective_digest = definition
                 .definition_digest(admission.canonical())
@@ -543,8 +543,23 @@ impl<S: ToolingSource> AgentToolingService<S> {
             servers.push(McpServerStatus {
                 server_id: definition.id.clone(),
                 effective_digest,
+                definition: Some(McpServerDisplayDefinition::from(definition)),
                 activation,
             });
+        }
+        for activation in &activations {
+            if configuration
+                .mcp_servers
+                .iter()
+                .all(|definition| definition.id != activation.server_id())
+            {
+                servers.push(McpServerStatus {
+                    server_id: activation.server_id().to_owned(),
+                    effective_digest: activation.definition_digest().to_owned(),
+                    definition: None,
+                    activation: Some(activation.clone()),
+                });
+            }
         }
         let approval_scope = get_tool_approval_scope(&self.store).await?;
         let approved_tools = match run_id {
@@ -656,16 +671,26 @@ impl<S: ToolingSource> AgentToolingService<S> {
         .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
         let configuration_source = StoreToolConfiguration::new(Arc::clone(&self.store));
         let configuration = configuration_source.resolve(&admission).await?;
-        let definition = configuration
-            .mcp_servers
-            .iter()
-            .find(|definition| definition.id == activation.server_id())
-            .ok_or_else(|| rejected(AgentToolingRejection::ServerActivationRejected))?;
-        let expected_digest = definition
-            .definition_digest(admission.canonical())
-            .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
-        if activation.definition_digest() != expected_digest {
-            return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+        if active {
+            let definition = configuration
+                .mcp_servers
+                .iter()
+                .find(|definition| definition.id == activation.server_id())
+                .ok_or_else(|| rejected(AgentToolingRejection::ServerActivationRejected))?;
+            let expected_digest = definition
+                .definition_digest(admission.canonical())
+                .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+            if activation.definition_digest() != expected_digest {
+                return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+            }
+        } else {
+            let activations = list_server_activations(&self.store, identity.as_str()).await?;
+            if !activations.iter().any(|stored| {
+                stored.server_id() == activation.server_id()
+                    && stored.definition_digest() == activation.definition_digest()
+            }) {
+                return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+            }
         }
         set_server_activation(&self.store, &activation).await?;
         Ok(activation)

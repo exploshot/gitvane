@@ -95,7 +95,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
     assert!(!full_tables.is_empty());
     revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let run = agent_run(8);
-    crate::sql_agent_runs::seed_run_before_input(&mut connection, &run);
+    crate::sql_agent_runs::seed_run_without_source_worktree(&mut connection, &run);
     let new = NewMicroVmRecord {
         session: SessionDescription::new(
             run.run.run_id,

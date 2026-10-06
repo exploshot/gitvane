@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import type { AdvisoryCorpusSyncOutcome, JobId, Stack, StashEntry, StashListing } from '@/types/generated/bindings'
+import type { AdvisoryCorpusSyncOutcome, JobId, Stack, StashEntry, StashListing, SyncAdvisoryCorpusRequest } from '@/types/generated/bindings'
 
 import { registeredCommandNames } from '@/tests/support/rustSource'
 import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
@@ -20,6 +20,7 @@ const QA_STACK_REPO = '/qa/gitvane'
 const STASH_REPO = '/qa/stash-fixture'
 const STASH_JOB = { queryKey: 'qa-stash-list', sequence: 1 } satisfies JobId
 const STASH_SAVE = { message: 'Review fixture', includeUntracked: false, keepIndex: false }
+const QA_ADVISORY_SYNC_REQUEST = { ecosystems: ['npm'], budgetBytes: 1024, force: false } satisfies SyncAdvisoryCorpusRequest
 
 async function saveStash(repoPath = STASH_REPO): Promise<StashEntry> {
   return await internals.invoke('save_stash', { repoPath, request: STASH_SAVE }) as StashEntry
@@ -56,6 +57,7 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
   if (name === 'set_tool_approval_scope') args = { scope: 'global' }
   if (name === 'update_stack') args = { repoPath: QA_STACK_REPO, stack: await internals.invoke('get_stack') }
   if (name === 'set_review_nodes_expanded') args = { request: { nodeIds: [{ kind: 'file', fileId: 'qa-file' }], expanded: true } }
+  if (name === 'sync_advisory_corpus') args = { request: QA_ADVISORY_SYNC_REQUEST }
   if (name === 'apply_stash' || name === 'pop_stash' || name === 'drop_stash') {
     const entry = await saveStash()
     args = { repoPath: STASH_REPO, request: { index: entry.index, oid: entry.oid, reinstateIndex: false } }
@@ -91,14 +93,26 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     expect(Object.hasOwn(fixtures, 'accept_conflict_agent_proposal')).toBe(true)
   })
 
+  it('returns typed unavailable local agent review fixtures', async () => {
+    await expect(internals.invoke('get_local_agent_review_capability')).resolves.toBe(false)
+    await expect(internals.invoke('start_local_agent_review')).resolves.toEqual({ kind: 'unavailable', data: 'repositoryUnavailable' })
+    await expect(internals.invoke('list_local_agent_reviews')).resolves.toEqual({ kind: 'unavailable', data: 'repositoryUnavailable' })
+    await expect(internals.invoke('settle_local_agent_suggestion')).resolves.toEqual({ kind: 'unavailable', data: 'repositoryUnavailable' })
+    await expect(internals.invoke('get_agent_author_artifact')).resolves.toEqual({ kind: 'Unavailable', data: { reason: 'WorktreeMissing' } })
+  })
+
   it('returns a typed advisory sync outcome for the requested ecosystem', async () => {
     const outcome = await internals.invoke('sync_advisory_corpus', {
-      request: { ecosystems: ['npm'], budgetBytes: 1024, force: false },
+      request: QA_ADVISORY_SYNC_REQUEST,
     }) as AdvisoryCorpusSyncOutcome
     expect(outcome.imported).toEqual(['npm'])
     expect(outcome.failures).toEqual([])
     expect(outcome.ecosystems).toHaveLength(1)
     expect(outcome.ecosystems[0]?.status.provenance.freshness).toBe('fresh')
+  })
+
+  it('probes the advisory sync fixture with a valid request', async () => {
+    await expect(hasLiteralFixture('sync_advisory_corpus')).resolves.toBe(true)
   })
 
   it('reconciles every branch in the QA stack with a typed in-sync outcome', async () => {

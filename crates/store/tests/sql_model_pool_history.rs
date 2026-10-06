@@ -32,7 +32,7 @@ const SECRET: &str = "keychain:private-profile-secret";
 const EXPECTED_BINDINGS: usize = 3;
 const EXPECTED_REQUEUES: usize = 2;
 const PREVIOUS_MIGRATION: &str = "00000000000083";
-const MODEL_POOL_MIGRATION: &str = "00000000000086";
+const MODEL_POOL_MIGRATION: &str = "00000000000084";
 const NEW_TABLES: usize = 2;
 const INVALID_POOL_CASES: usize = 7;
 const PAGED_BINDING_COUNT: usize = 257;
@@ -95,7 +95,7 @@ fn seed_run(connection: &mut diesel::SqliteConnection, run: AgentRunId) {
 }
 
 #[test]
-fn migration_86_adds_pool_history_without_changing_existing_runs() {
+fn migration_84_adds_pool_history_without_changing_existing_runs() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, PREVIOUS_MIGRATION);
@@ -133,7 +133,7 @@ fn migration_86_adds_pool_history_without_changing_existing_runs() {
 }
 
 #[test]
-fn migration_86_rejects_invalid_pool_json_and_lease_fields() {
+fn migration_84_rejects_invalid_pool_json_and_lease_fields() {
     let invalid_states = [
         "not json",
         r#"{"accounts":[],"leases":null}"#,

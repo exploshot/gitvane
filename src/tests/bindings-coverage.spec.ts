@@ -132,11 +132,15 @@ function rustCommands(source: string): Signature[] {
     const name = tokens[++index]
     if (typeof name !== 'string' || !IDENTIFIER.test(name)) throw new Error('Invalid Rust function name')
     const parameters = splitArguments(group(tokens[++index], '(')).flatMap((parameter) => {
-      if (typeof parameter[0] !== 'string' || parameter[1] !== ':') throw new Error('Unsupported Rust parameter')
-      const type = parameter.slice(2)
+      const bindingIndex = parameter[0] === 'mut' ? 1 : 0
+      const binding = parameter[bindingIndex]
+      if (typeof binding !== 'string' || !IDENTIFIER.test(binding) || parameter[bindingIndex + 1] !== ':') {
+        throw new Error('Unsupported Rust parameter')
+      }
+      const type = parameter.slice(bindingIndex + 2)
       if (type[0] === 'State' && type[1] === '<' && type[type.length - 1] === '>') return []
       if (isTauriInjectedParameter(type)) return []
-      return [{ name: camelCase(parameter[0]), type: rustType(type) }]
+      return [{ name: camelCase(binding), type: rustType(type) }]
     })
     if (tokens[++index] !== '->') throw new Error(`Missing return type for ${name}`)
     const result: Token[] = []
@@ -293,6 +297,14 @@ describe('NGG-32 generated IPC coverage', () => {
     expect(rust).toHaveLength(1)
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
     expect(() => rustCommands(source.replace('tauri::WebviewWindow', 'custom::WebviewWindow'))).toThrow('Unsupported Rust type')
+  })
+
+  it('parses mutable Rust parameter bindings without changing the client signature', () => {
+    const { registered, generated } = fixtureSurface()
+    const rust = rustCommands(FIXTURE_RUST.replace('repo_path: String', 'mut repo_path: String'))
+    expect(rust).toHaveLength(1)
+    expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
+    expect(() => rustCommands(FIXTURE_RUST.replace('repo_path: String', 'mut: String'))).toThrow('Unsupported Rust parameter')
   })
 
   it('reports exactly the command deliberately omitted from registration', () => {

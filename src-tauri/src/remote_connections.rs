@@ -1382,6 +1382,12 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_output_retention_capacity" => Ok(IpcErrorCode::AgentRunOutputRetentionCapacity),
         "agent_run_stop_unconfirmed" => Ok(IpcErrorCode::AgentRunStopUnconfirmed),
         "agent_run_persistence" => Ok(IpcErrorCode::AgentRunPersistence),
+        "agent_history_invalid_request" => Ok(IpcErrorCode::AgentHistoryInvalidRequest),
+        "agent_history_artifact_missing" => Ok(IpcErrorCode::AgentHistoryArtifactMissing),
+        "agent_history_artifact_digest_mismatch" => {
+            Ok(IpcErrorCode::AgentHistoryArtifactDigestMismatch)
+        }
+        "agent_history_storage_unavailable" => Ok(IpcErrorCode::AgentHistoryStorageUnavailable),
         "agent_run_random_unavailable" => Ok(IpcErrorCode::AgentRunRandomUnavailable),
         "agent_run_account_credential_unavailable" => {
             Ok(IpcErrorCode::AgentRunAccountCredentialUnavailable)

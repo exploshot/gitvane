@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{FnArg, Item, Path, Token, Type, parse::Parser, punctuated::Punctuated};
 
-const EXPECTED_COMMAND_COUNT: usize = 296;
+const EXPECTED_COMMAND_COUNT: usize = 309;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
@@ -79,6 +79,10 @@ fn ipc_inventory_matches_registered_commands() {
         "release_held_bus_delivery",
         "subscribe_bus_changes",
         "unsubscribe_bus_changes",
+        "start_local_agent_review",
+        "get_local_agent_review_capability",
+        "list_local_agent_reviews",
+        "settle_local_agent_suggestion",
     ] {
         assert!(unique.contains(&command.to_owned()));
     }

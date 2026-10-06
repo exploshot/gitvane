@@ -15,7 +15,12 @@ export const AGENT_AUTHOR_RUN_ID_PATTERN = /-/g
 export const AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES = 65_536
 export const AGENT_AUTHOR_ARTIFACT_OID_PATTERN = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/
 export const AGENT_AUTHOR_ARTIFACT_RUN_ID_PATTERN = /^[0-9a-f]{32}$/
-export const AGENT_AUTHOR_ARTIFACT_CONTROL_PATTERN = /[\x00-\x1f\x7f]/
+export function hasAgentAuthorArtifactControl(value: string): boolean {
+  return [...value].some(character => {
+    const code = character.charCodeAt(0)
+    return code <= 31 || code === 127
+  })
+}
 export const AGENT_AUTHOR_ARTIFACT_UNAVAILABLE_REASONS = [
   'WorktreeMissing', 'WorktreeChanged', 'RepositoryUnavailable',
 ] as const

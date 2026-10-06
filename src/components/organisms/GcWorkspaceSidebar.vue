@@ -169,14 +169,18 @@ watch(() => [repoPath.value, worktreeLoadState.value, JSON.stringify(worktreeRow
     if (generation === ownerGeneration) agentRunOwners.value = {}
   }
 }, { immediate: true })
-async function openOwnerRun(worktreePath: string): Promise<void> {
+async function openOwnerRun(worktreePath: string, expectedRunId: AgentRunId | undefined): Promise<void> {
   const path = repoPath.value
-  if (path === null) return
+  if (path === null || expectedRunId === undefined) return
   try {
     const snapshot = await listAgentWorktreeOwners(path)
-    if (repoPath.value !== path || snapshot.state !== 'available') return
+    if (repoPath.value !== path) return
+    if (snapshot.state !== 'available') {
+      agentRunOwners.value = {}
+      return
+    }
     const row = snapshot.value.rows.find(candidate => candidate.worktree.path === worktreePath)
-    if (row === undefined || row.availability !== 'available' || row.owner === null || row.owner.worktreePath !== worktreePath) {
+    if (row === undefined || row.availability !== 'available' || row.owner === null || row.owner.worktreePath !== worktreePath || row.owner.runId !== expectedRunId) {
       agentRunOwners.value = Object.fromEntries(Object.entries(agentRunOwners.value).filter(([candidate]) => candidate !== worktreePath))
       return
     }
@@ -806,7 +810,7 @@ watch(repoPath, (path) => {
                   :unloaded="row.tree.row.state === null && row.tree.row.error === null" @inspect="emit('inspectWorktree', $event)" />
                 <GcButton v-if="agentRunOwners[row.tree.row.worktree.path]" size="row"
                   :data-ui="`explorer-agent-run.${agentRunOwners[row.tree.row.worktree.path]}`"
-                  @click.stop="openOwnerRun(row.tree.row.worktree.path)">{{ AGENT_RUN_COPY.openRun }}</GcButton>
+                  @click.stop="openOwnerRun(row.tree.row.worktree.path, agentRunOwners[row.tree.row.worktree.path])">{{ AGENT_RUN_COPY.openRun }}</GcButton>
               </div>
             </GcContextMenu>
 

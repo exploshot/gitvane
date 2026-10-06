@@ -33,6 +33,17 @@ use crate::sql_support::{open_in, scratch, user_table_names};
 const ZERO_ROWS: i64 = 0;
 
 #[test]
+fn artifact_table_is_in_the_complete_sql_catalog() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let catalogued = user_table_names(&mut connection);
+    assert!(!catalogued.is_empty());
+    assert!(catalogued.iter().any(|name| name == "agent_artifacts"));
+    assert!(SQL_TABLE_NAMES.contains(&"agent_artifacts"));
+    assert_eq!(catalogued.len(), SQL_TABLE_NAMES.len());
+}
+
+#[test]
 fn every_declared_column_survives_the_applied_migrations() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
@@ -92,6 +103,26 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(Option<i64>, Option<String>)>(&mut connection)
         .expect("agent run wait projection");
     assert!(run_wait_rows.is_empty());
+    covered += 1;
+
+    let artifact_rows = agent_artifacts::table
+        .select((
+            agent_artifacts::id,
+            agent_artifacts::run_id,
+            agent_artifacts::step_sequence,
+            agent_artifacts::kind,
+            agent_artifacts::relative_path,
+            agent_artifacts::sha256_hex,
+            agent_artifacts::size_bytes,
+            agent_artifacts::created_at_ms,
+            agent_artifacts::expires_at_ms,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, Option<i64>, String, String, String, i64, i64, Option<i64>)>(
+            &mut connection,
+        )
+        .expect("agent artifacts projection");
+    assert!(artifact_rows.is_empty());
     covered += 1;
 
     let unread_output_rows = agent_run_unread_output::table

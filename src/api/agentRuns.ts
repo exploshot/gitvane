@@ -2,7 +2,7 @@ import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import {
-  AGENT_AUTHOR_ARTIFACT_CONTROL_PATTERN, AGENT_AUTHOR_ARTIFACT_OID_PATTERN,
+  hasAgentAuthorArtifactControl, AGENT_AUTHOR_ARTIFACT_OID_PATTERN,
   AGENT_AUTHOR_ARTIFACT_RUN_ID_PATTERN, AGENT_AUTHOR_ARTIFACT_UNAVAILABLE_REASONS,
   AGENT_RUN_COPY, AGENT_RUN_PAGE_LIMIT,
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_INVALID_ARTIFACT,
@@ -45,7 +45,7 @@ function validateAuthorArtifact(value: unknown, runId: AgentRunId): AuthorArtifa
   if (artifact?.kind === 'New' && data.id === `local-${runId}`
     && typeof data.title === 'string' && data.title.trim().length > 0
     && new TextEncoder().encode(data.title).length <= LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH
-    && !AGENT_AUTHOR_ARTIFACT_CONTROL_PATTERN.test(data.title)
+    && !hasAgentAuthorArtifactControl(data.title)
     && validOid(data.base_oid)) {
     return value as AuthorArtifact
   }

@@ -20,7 +20,7 @@ CREATE TABLE local_agent_review_suggestions (
     line INTEGER NOT NULL CHECK (line > 0),
     body TEXT NOT NULL,
     replacement TEXT,
-    state TEXT NOT NULL CHECK (state IN ('pending', 'accepted', 'rejected'))
+    state TEXT NOT NULL CHECK (state IN ('pending', 'accepted', 'rejected', 'stale'))
 ) STRICT;
 
 CREATE INDEX local_agent_review_suggestions_run

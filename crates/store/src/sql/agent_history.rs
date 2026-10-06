@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 #[cfg(unix)]
 use std::{
-    ffi::CStr,
+    ffi::{CStr, OsStr},
     os::unix::ffi::{OsStrExt, OsStringExt},
 };
 
@@ -116,11 +116,14 @@ fn scan_artifact_names(
     let mut directory = ArtifactDirectory::open(root, offset)?;
     let mut next_offset = offset;
     let mut names = Vec::new();
-    for _ in 0..batch_limit {
+    while names.len() < batch_limit as usize {
         let Some((filename, position)) = directory.next() else {
             return Ok(ArtifactScan { names, next_offset: 0, more: false });
         };
         next_offset = position;
+        if filename.as_os_str() == OsStr::new(".") || filename.as_os_str() == OsStr::new("..") {
+            continue;
+        }
         names.push(filename.into_string().map_err(|_| unavailable())?);
     }
     Ok(ArtifactScan { names, next_offset, more: true })

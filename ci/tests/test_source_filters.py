@@ -133,6 +133,7 @@ class SourceFilters(unittest.TestCase):
         self.assertIn("LANE_POPULATION, LANE_POPULATION_HEADERS", source)
         includes = self.ci_array('CI_TEST_SOURCE')
         self.assertIn('ci/tests/**', includes)
+        self.assertIn('src/stores/**', includes)
         self.assertIn('ci/src/index.ts', includes)
         self.assertIn('eslint.config.js', includes)
         self.assertIn('Makefile', includes)

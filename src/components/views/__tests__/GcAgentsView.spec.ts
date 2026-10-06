@@ -209,7 +209,7 @@ describe('GcAgentsView', () => {
     finishLoad?.(true)
     await flushPromises()
     expect(open).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="agent-runs.unavailable"]').exists()).toBe(true)
   })
 
   it('shows an idle subscription agent waiting for inbox with a manual check action', async () => {
@@ -316,7 +316,7 @@ describe('GcAgentsView', () => {
     })
     const { wrapper } = mountView(null, agentRun().runId)
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="agent-runs.unavailable"]').exists()).toBe(true)
     expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, null)
     expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
   })
@@ -326,6 +326,6 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView(AGENT_TEST_REPOSITORY, agentRun().runId)
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
-    expect(wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[data-ui="agent-author.publish.${agentRun().runId}"]`).exists()).toBe(true)
   })
 })

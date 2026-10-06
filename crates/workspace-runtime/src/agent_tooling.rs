@@ -1,5 +1,5 @@
 use crate::agent_runs::validate_active_server_definitions;
-use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
+use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_run_repository_lease};
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
@@ -261,14 +261,20 @@ impl ToolingSource for WorkspaceToolingSource {
         {
             return Err(rejected(AgentToolingRejection::StaleGrant));
         }
-        let lease = inspect_live_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))
-            .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?
-            .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+        let lease = inspect_live_run_repository_lease(
+            Arc::clone(&self.scope),
+            Arc::clone(&admission),
+            run_id,
+        )
+        .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?
+        .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+        let run_lease_path =
+            admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
         if lease.state != RepositoryLeaseState::Active
             || record.lease_id.as_deref() != Some(lease.lease_id.as_str())
             || record.owner_instance_id.as_deref() != Some(lease.owner.as_str())
             || lease.fence != fence.get()
-            || lease.worktree_path != admission.canonical()
+            || lease.worktree_path != run_lease_path
         {
             return Err(rejected(AgentToolingRejection::StaleGrant));
         }

@@ -9,6 +9,7 @@ use agents::{
 };
 use serde::Serialize;
 use shared_errors::Error;
+use shared_types::agent_runtime::AgentRunId;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -82,6 +83,22 @@ pub fn inspect_live_repository_lease(
     Ok(record.as_ref().map(view))
 }
 
+pub fn inspect_live_run_repository_lease(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    run_id: AgentRunId,
+) -> Result<Option<RepositoryLeaseView>, Error> {
+    let worktree_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
+    let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+        scope,
+        Arc::clone(&admission),
+        &worktree_path,
+    )?;
+    let record = backend.live_record().map_err(|error| map_lease_error(&admission, error))?;
+    Ok(record.as_ref().map(view))
+}
+
 pub fn hold_repository_lease(
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
@@ -102,6 +119,22 @@ pub fn break_repository_lease(
     lease_id: &str,
 ) -> Result<RepositoryLeaseView, Error> {
     let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
+    break_lease_after(&backend, &admission, lease_id, || ()).map(|(view, ())| view)
+}
+
+pub fn break_run_repository_lease(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    run_id: AgentRunId,
+    lease_id: &str,
+) -> Result<RepositoryLeaseView, Error> {
+    let worktree_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id.to_hex());
+    let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+        scope,
+        Arc::clone(&admission),
+        &worktree_path,
+    )?;
     break_lease_after(&backend, &admission, lease_id, || ()).map(|(view, ())| view)
 }
 

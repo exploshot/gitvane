@@ -13,9 +13,9 @@ use agents::{
     RunnerOutputFrame, RunnerOutputStream,
 };
 use agents::{
-    AgentRunner, LeaseError, LeaseService, RepositoryLeaseFence, RepositoryLeasePermit,
-    RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopReport,
-    RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
+    AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
+    RepositoryLeasePermit, RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle,
+    RunTransition, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree,
@@ -970,7 +970,36 @@ impl RunServices {
                             return;
                         }
                     };
-                    if let Some(signal) = signal {
+                    let limit_failure = if signal.is_some() && terminal_result.is_ok() {
+                        match services.runner.inspect(entry.handle.as_ref()).await {
+                            Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(
+                                WorkerOutcome::Exited { code },
+                            ))) => code != SUCCESS_PROCESS_EXIT_CODE,
+                            Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                                GuestExit::Code { code },
+                            ))) => code != SUCCESS_GUEST_EXIT_CODE,
+                            Ok(_) => false,
+                            Err(error) => {
+                                eprintln!("agent run limit outcome inspection failed: {error}");
+                                if let Err(block_error) = lifecycle
+                                    .block_terminal_observation(
+                                        run_id,
+                                        current.run.revision,
+                                        entry.permit.as_ref(),
+                                        entry.handle.as_ref(),
+                                        now,
+                                    )
+                                    .await
+                                {
+                                    eprintln!("agent run terminal block failed: {block_error}");
+                                }
+                                return;
+                            }
+                        }
+                    } else {
+                        false
+                    };
+                    if let Some(signal) = signal.filter(|_| limit_failure) {
                         match lifecycle
                             .stop(
                                 run_id,
@@ -992,10 +1021,20 @@ impl RunServices {
                         };
                         let Some(package) = entry.account_package.as_ref() else {
                             eprintln!("agent run limit package missing");
+                            if let Err(error) =
+                                retire_limit_error(&services, &mut entries, run_id).await
+                            {
+                                eprintln!("agent run limit lease release failed: {error}");
+                            }
                             return;
                         };
                         let Some(lease) = entry.account_lease.as_mut() else {
                             eprintln!("agent run limit lease missing");
+                            if let Err(error) =
+                                retire_limit_error(&services, &mut entries, run_id).await
+                            {
+                                eprintln!("agent run limit lease release failed: {error}");
+                            }
                             return;
                         };
                         let admission = match lease.limited(package, &signal) {
@@ -1005,20 +1044,62 @@ impl RunServices {
                             }
                             Err(error) => {
                                 eprintln!("model account limit settlement failed: {error}");
+                                if let Err(release_error) =
+                                    retire_limit_error(&services, &mut entries, run_id).await
+                                {
+                                    eprintln!(
+                                        "agent run limit lease release failed: {release_error}"
+                                    );
+                                }
                                 return;
                             }
                         };
-                        if let Err(error) = transition_record_async(
-                            store.as_ref(),
-                            &current,
-                            RunTransition::RetryAfterLimit,
-                        )
-                        .await
+                        if matches!(admission, PoolAdmission::Queued) {
+                            entry.account_lease = None;
+                        }
+                        let at_cap = current.run.attempt.value() >= MAX_LIMIT_ATTEMPTS;
+                        let transition = if at_cap {
+                            RunTransition::Failed(RunFailure::LimitAttemptsExhausted)
+                        } else {
+                            RunTransition::RetryAfterLimit
+                        };
+                        if let Err(error) =
+                            transition_record_async(store.as_ref(), &current, transition).await
                         {
-                            eprintln!("agent run limit requeue failed: {error}");
+                            eprintln!("agent run limit transition failed: {error}");
+                            if let Err(release_error) =
+                                retire_limit_error(&services, &mut entries, run_id).await
+                            {
+                                eprintln!("agent run limit lease release failed: {release_error}");
+                            }
                             return;
                         }
                         services.outputs.lock().await.remove(&run_id);
+                        if at_cap {
+                            if let Some(lease) = entry.account_lease.as_mut()
+                                && let Err(error) = lease.release()
+                            {
+                                eprintln!("model account limit lease release failed: {error}");
+                            }
+                            entry.account_lease = None;
+                            let record = match store.get_agent_run(run_id).await {
+                                Ok(record) => record,
+                                Err(error) => {
+                                    eprintln!("agent run limit failure read failed: {error}");
+                                    entries.remove(&run_id);
+                                    queue_notify.notify_one();
+                                    return;
+                                }
+                            };
+                            if let Err(error) =
+                                cleanup_live(lifecycle.as_ref(), entry, &record).await
+                            {
+                                eprintln!("agent run limit cleanup failed: {error}");
+                            }
+                            entries.remove(&run_id);
+                            queue_notify.notify_one();
+                            return;
+                        }
                         let fallback = match admission {
                             PoolAdmission::Leased(_) => entry.account_lease.take(),
                             PoolAdmission::Queued => {
@@ -2290,6 +2371,20 @@ async fn cleanup_live(
             now_ms()?.max(settled.run.updated_at_ms),
         )
         .await
+}
+
+async fn retire_limit_error(
+    services: &RunServices,
+    entries: &mut HashMap<AgentRunId, LiveRun>,
+    run_id: AgentRunId,
+) -> Result<()> {
+    let entry = entries
+        .remove(&run_id)
+        .ok_or_else(|| run_error(AgentRunError::NotFound { run_id: run_id.to_hex() }))?;
+    let released = if let Some(mut lease) = entry.account_lease { lease.release() } else { Ok(()) };
+    services.outputs.lock().await.remove(&run_id);
+    services.queue_notify.notify_one();
+    released
 }
 
 fn apply_control(

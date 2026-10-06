@@ -259,6 +259,7 @@ pub enum RunFailure {
     WorktreeChanged,
     RunnerLost,
     RunnerFailed,
+    LimitAttemptsExhausted,
     StopUnconfirmed,
     Persistence,
 }

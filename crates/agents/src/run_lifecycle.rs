@@ -755,6 +755,8 @@ pub enum RunTransition {
     Cleanup(WorktreeDisposition),
 }
 
+pub const MAX_LIMIT_ATTEMPTS: u64 = 3;
+
 pub fn apply_run_transition(
     current: &AgentRunRecord,
     transition: &RunTransition,
@@ -880,6 +882,12 @@ pub fn apply_run_transition(
             }
         }
         RunTransition::RetryAfterLimit => {
+            if next.run.attempt.value() >= MAX_LIMIT_ATTEMPTS {
+                return Err(run_error(AgentRunError::LimitAttemptsExhausted {
+                    run_id: next.run.run_id.to_hex(),
+                    attempts: next.run.attempt.value(),
+                }));
+            }
             next.run.attempt = increment_attempt(next.run.attempt)?;
             next.run.actual_isolation = None;
             next.lease_id = None;

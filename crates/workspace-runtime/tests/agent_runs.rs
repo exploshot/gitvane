@@ -4,10 +4,10 @@ use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
     AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, ApiKeyLane, DirectProcessRunner,
-    LaneDispatcher, LaneLaunch, LeaseService, MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission,
-    PoolPackage, RepositoryLeaseFence, RunContext, RunHandle, RunTransition, RunnerExitEvidence,
-    RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SubscriptionLane, SystemLeaseClock,
-    apply_run_transition,
+    LaneDispatcher, LaneLaunch, LeaseService, MAX_LIMIT_ATTEMPTS, MAX_POOL_BACKOFF_MS,
+    ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence, RunContext, RunHandle,
+    RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
+    SubscriptionLane, SystemLeaseClock, apply_run_transition,
 };
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
@@ -40,6 +40,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::open_app_sql_store;
@@ -98,6 +99,7 @@ const AGENT_CHECKOUT_DIRECTORY: &str = "checkout";
 const PATH_VARIABLE: &str = "PATH";
 const LIVE_STATE_DEADLINE: Duration = Duration::from_secs(5);
 const TEST_RUN_CAPACITY: usize = 2;
+const SUCCESS_EXIT_CODE: u8 = 0;
 const FAILED_EXIT_CODE: u8 = 1;
 const DEFINITION_EXECUTABLE: &str = "./server";
 const DEFINITION_FILE: &str = "server";
@@ -110,6 +112,7 @@ const CRASH_PROCESS_ARGUMENT: &str = "read -r task || :; sleep 2";
 const CRASH_PROCESS_EXIT_WAIT: Duration = Duration::from_secs(3);
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
 const FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000096";
+const LAST_FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000097";
 const MODEL_FAMILY: &str = "codex";
 const API_MODEL_ID: &str = "gpt-4.1-mini";
 const MODEL_ACCOUNT_CAP: usize = 1;
@@ -121,12 +124,35 @@ const EXPECTED_LANE_DISPATCHES: usize = 1;
 const LIMIT_RETRY_ATTEMPTS: u64 = 1;
 const LIMIT_RECORD: &str = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
 const LIMIT_MARKER: &str = ".limit-marker";
+const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
+
+struct FailingPoolClock {
+    fail_next: AtomicBool,
+    failed: AtomicBool,
+}
+
+impl AccountPoolClock for FailingPoolClock {
+    fn now_ms(&self) -> shared_errors::Result<i64> {
+        if self.fail_next.swap(false, Ordering::AcqRel) {
+            self.failed.store(true, Ordering::Release);
+            return Err(Error::AgentRun { reason: AgentRunError::Persistence });
+        }
+        agents::SystemAccountPoolClock.now_ms()
+    }
+}
 
 fn model_account_pool() -> Arc<AccountPool> {
     model_account_pool_for(&[MODEL_ACCOUNT_ID])
 }
 
 fn model_account_pool_for(ids: &[&str]) -> Arc<AccountPool> {
+    model_account_pool_for_clock(ids, Arc::new(agents::SystemAccountPoolClock))
+}
+
+fn model_account_pool_for_clock(
+    ids: &[&str],
+    clock: Arc<dyn AccountPoolClock>,
+) -> Arc<AccountPool> {
     assert!(!ids.is_empty());
     let accounts = ids
         .iter()
@@ -163,7 +189,7 @@ fn model_account_pool_for(ids: &[&str]) -> Arc<AccountPool> {
                     model_families: vec![MODEL_FAMILY.to_owned()],
                 })
                 .collect(),
-            Arc::new(agents::SystemAccountPoolClock),
+            clock,
         )
         .expect("pool"),
     )
@@ -1278,6 +1304,88 @@ async fn rate_limit_immediately_before_exit_cools_the_leased_account() {
     assert_eq!(queued.run_id, started.run_id);
     let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
     assert!(pool.cooling_until(&account).expect("cooling state").is_some());
+}
+
+#[tokio::test]
+async fn successful_exit_after_retry_signal_completes_without_requeue() {
+    let argument =
+        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {SUCCESS_EXIT_CODE}");
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    assert_eq!(completed.attempt, started.attempt);
+    wait_for_account_available(&pool).await;
+}
+
+#[tokio::test]
+async fn repeated_limit_failures_settle_at_attempt_cap() {
+    let argument =
+        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool =
+        model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID, LAST_FALLBACK_ACCOUNT_ID]);
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.attempt.value(), MAX_LIMIT_ATTEMPTS);
+    assert_eq!(failed.failure, Some(RunFailure::LimitAttemptsExhausted));
+}
+
+#[tokio::test]
+async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
+    let argument = format!(
+        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let clock = Arc::new(FailingPoolClock {
+        fail_next: AtomicBool::new(false),
+        failed: AtomicBool::new(false),
+    });
+    let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    clock.fail_next.store(true, Ordering::Release);
+    let worktree = started.worktree_path.as_deref().expect("worktree path");
+    std::fs::write(PathBuf::from(worktree).join(LIMIT_MARKER), b"").expect("release process");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        while !clock.failed.load(Ordering::Acquire) {
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("pool failure deadline");
+    wait_for_account_available(&pool).await;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            if let Ok(lease) = hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                break lease;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
 }
 
 #[tokio::test]

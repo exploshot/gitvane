@@ -6,6 +6,8 @@ use shared_errors::{
     SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
 };
 
+const LIMIT_ATTEMPTS: u64 = 3;
+
 #[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
@@ -21,6 +23,15 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         ),
         (AgentRunError::StepConflict { run_id: "run".into() }, IpcErrorCode::AgentRunStepConflict),
         (AgentRunError::Capacity, IpcErrorCode::AgentRunCapacity),
+        (AgentRunError::PoolCooling, IpcErrorCode::AgentRunPoolCooling),
+        (AgentRunError::PoolNoAccounts, IpcErrorCode::AgentRunPoolNoAccounts),
+        (
+            AgentRunError::LimitAttemptsExhausted {
+                run_id: "run".into(),
+                attempts: LIMIT_ATTEMPTS,
+            },
+            IpcErrorCode::AgentRunLimitAttemptsExhausted,
+        ),
         (
             AgentRunError::IsolationUnavailable { required: "microVm".into() },
             IpcErrorCode::AgentRunIsolationUnavailable,
@@ -69,7 +80,7 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     ];
     let mapped =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
-    assert!(mapped >= 21);
+    assert!(mapped >= 24);
     assert_eq!(cases.len(), mapped);
     for (reason, expected) in cases {
         let error = Error::AgentRun { reason };

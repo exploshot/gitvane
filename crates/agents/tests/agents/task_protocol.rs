@@ -96,7 +96,6 @@ fn declared_guest_commands_accept_and_other_programs_refuse() {
         })
     )));
     let aliases = ["git", "/bin//git", "/bin/git/", "/bin/./git"];
-    assert!(!aliases.is_empty());
     assert!(aliases.iter().all(|path| matches!(
         supported_executable(std::path::Path::new(path)),
         Err(Error::MicroVmRefused {

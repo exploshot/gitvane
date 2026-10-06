@@ -75,7 +75,7 @@ const FIRST_ATTEMPT: u64 = 0;
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
-const CLI_SESSION_FIELD: &str = "session_id";
+const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -3549,7 +3549,7 @@ fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
     let mut redacted = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let record = line.trim_end_matches('\n');
-        if !record.contains(CLI_SESSION_FIELD) {
+        if CLI_SESSION_FIELDS.iter().all(|field| !record.contains(*field)) {
             redacted.push_str(line);
             continue;
         }
@@ -3558,7 +3558,11 @@ fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
         let object = value
             .as_object_mut()
             .ok_or_else(|| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
-        if object.remove(CLI_SESSION_FIELD).is_some() {
+        let mut removed = false;
+        for field in CLI_SESSION_FIELDS {
+            removed |= object.remove(field).is_some();
+        }
+        if removed {
             redacted.push_str(&serde_json::to_string(&value).map_err(|_| {
                 run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() })
             })?);

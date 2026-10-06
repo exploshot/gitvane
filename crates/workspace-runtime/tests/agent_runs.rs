@@ -57,6 +57,7 @@ use store::open_app_sql_store;
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunGate, RunMcpHost, RunProvenance,
@@ -152,6 +153,7 @@ const TERMINAL_LIMIT_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_du
 const CODEX_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const CODEX_STARTED_RECORD: &str =
     "{\"type\":\"thread.started\",\"thread_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
+const CODEX_REDACTED_STARTED_RECORD: &str = "{\"type\":\"thread.started\"}";
 const CODEX_LIMIT_RECORD: &str =
     "{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
 const CODEX_COMPLETED_RECORD: &str = "{\"type\":\"turn.completed\"}";
@@ -582,6 +584,7 @@ enum WakeCheck {
     ManualResumeBeforeListenerRecords,
     NonzeroStopVerdict,
     RetainedOutput,
+    ArtifactRedaction,
     QueuedIntent,
     ReadBeforeSettlement,
     ReadDuringWake,
@@ -1816,6 +1819,10 @@ async fn subscription_inbox_wake_reaches_driver(
         .with_bus(bus.clone())
         .with_resume_gates_for_test(None, queued_gate.clone())
         .with_output_gates_for_test(terminal_gate.clone(), read_gate.clone());
+    if check == WakeCheck::ArtifactRedaction {
+        fixture.services =
+            fixture.services.with_history_root(fixture._scratch.path().to_path_buf());
+    }
     if let (Some(handoff), Some(duplicate)) = (wake_handoff.clone(), duplicate_wake.clone()) {
         fixture.services = fixture.services.with_idle_wake_gates_for_test(handoff, duplicate);
     }
@@ -1932,12 +1939,37 @@ async fn subscription_inbox_wake_reaches_driver(
         return;
     }
     let idle = wait_for_state(&fixture.services, running.run_id, RunState::Idle).await;
-    if tool == AccountToolKind::ClaudeCode && !missing_worktree {
+    if tool == AccountToolKind::ClaudeCode
+        && !missing_worktree
+        && check != WakeCheck::ArtifactRedaction
+    {
         let output =
             fixture.services.read_validated_output(running.run_id).await.expect("idle turn output");
         assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Completed);
         assert!(!output.text().as_str().contains(CODEX_SESSION_ID));
         assert!(!output.text().as_str().contains("session_id"));
+    }
+    if check == WakeCheck::ArtifactRedaction {
+        let record = fixture.store.get_agent_run(running.run_id).await.expect("idle run record");
+        assert_eq!(
+            record.resume_session_id.as_ref().map(CliSessionId::as_str),
+            Some(CODEX_SESSION_ID)
+        );
+        let output =
+            fixture.services.read_validated_output(running.run_id).await.expect("redacted output");
+        assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Completed);
+        let text = output.text().as_str();
+        assert!(!text.is_empty());
+        assert!(!text.contains(CODEX_SESSION_ID));
+        assert!(!text.contains("session_id"));
+        assert!(!text.contains("thread_id"));
+        let history = AgentHistoryService::new(
+            Arc::clone(&fixture.store),
+            fixture._scratch.path().to_path_buf(),
+        );
+        let artifact = history.run_output_text(running.run_id).await.expect("run output artifact");
+        assert_eq!(artifact, text);
+        return;
     }
     tokio::time::timeout(LIVE_STATE_DEADLINE, async {
         while !bus.has_subscriber_for_test(&recipient).expect("subscriber state") {
@@ -2411,7 +2443,7 @@ async fn subscription_inbox_wake_reaches_driver(
                 .expect("retained read deadline")
                 .expect("read task")
                 .expect("retained output");
-            assert!(output.text().as_str().contains(CODEX_STARTED_RECORD));
+            assert!(output.text().as_str().contains(CODEX_REDACTED_STARTED_RECORD));
         }
     }
     if missing_worktree {
@@ -2496,7 +2528,7 @@ async fn subscription_inbox_wake_reaches_driver(
         .await
         .expect("retained output deadline")
         .expect("retained output");
-        assert!(output.text().as_str().contains(CODEX_STARTED_RECORD));
+        assert!(output.text().as_str().contains(CODEX_REDACTED_STARTED_RECORD));
     }
 }
 
@@ -2520,6 +2552,30 @@ async fn codex_idle_inbox_delivery_resumes_once_with_inbox_prompt() {
         false,
         false,
         WakeCheck::None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn codex_thread_id_is_redacted_from_run_output_artifact() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::ArtifactRedaction,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn claude_session_id_is_redacted_from_run_output_artifact() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::ClaudeCode,
+        false,
+        false,
+        false,
+        WakeCheck::ArtifactRedaction,
     )
     .await;
 }

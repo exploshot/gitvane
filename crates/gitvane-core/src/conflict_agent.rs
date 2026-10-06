@@ -112,16 +112,21 @@ pub async fn bundle(
     bundle_for_paused_node(repository_path, &operation, branch_name)
 }
 
+pub struct PausedNodeTarget<'a> {
+    pub identity_path: PathBuf,
+    pub repository_path: &'a str,
+    pub operation_id: String,
+    pub branch_name: &'a str,
+}
+
 pub async fn dispatch(
     store: &SqlStore,
     services: &RunServices,
-    identity_path: PathBuf,
-    repository_path: &str,
-    operation_id: String,
-    branch_name: &str,
+    target: PausedNodeTarget<'_>,
     account_id: String,
     model_id: String,
 ) -> Result<AgentRun> {
+    let PausedNodeTarget { identity_path, repository_path, operation_id, branch_name } = target;
     if !services.conflict_available() {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
@@ -160,12 +165,10 @@ pub async fn proposal(
     store: Arc<SqlStore>,
     services: &RunServices,
     history_root: &Path,
-    identity_path: PathBuf,
-    repository_path: &str,
-    operation_id: String,
-    branch_name: &str,
+    target: PausedNodeTarget<'_>,
     run_id: AgentRunId,
 ) -> Result<ConflictAgentProposal> {
+    let PausedNodeTarget { identity_path, repository_path, operation_id, branch_name } = target;
     let operation =
         get_stack_operation_impl(&STACK_SERVICES, store.as_ref(), identity_path, operation_id)
             .await

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gitvane_core::conflict_agent::PausedNodeTarget;
 use shared_errors::{ConflictAgentRefusal, Error};
 use shared_types::agent_runtime::{AgentRun, AgentRunId};
 use shared_types::{
@@ -100,6 +101,7 @@ pub async fn get_conflict_agent_bundle(
 
 #[tauri::command]
 #[specta::specta]
+#[expect(clippy::too_many_arguments, reason = "Tauri injects native window and services")]
 pub async fn dispatch_conflict_agent(
     repo_path: String,
     operation_id: String,
@@ -118,10 +120,12 @@ pub async fn dispatch_conflict_agent(
     gitvane_core::conflict_agent::dispatch(
         store.inner().as_ref(),
         services.inner().as_ref(),
-        identity,
-        &repo_path,
-        operation_id,
-        &branch_name,
+        PausedNodeTarget {
+            identity_path: identity,
+            repository_path: &repo_path,
+            operation_id,
+            branch_name: &branch_name,
+        },
         account_id,
         model_id,
     )
@@ -131,6 +135,7 @@ pub async fn dispatch_conflict_agent(
 
 #[tauri::command]
 #[specta::specta]
+#[expect(clippy::too_many_arguments, reason = "Tauri injects native window and services")]
 pub async fn get_conflict_agent_proposal(
     repo_path: String,
     operation_id: String,
@@ -151,10 +156,12 @@ pub async fn get_conflict_agent_proposal(
         Arc::clone(store.inner()),
         services.inner().as_ref(),
         &root,
-        identity,
-        &repo_path,
-        operation_id,
-        &branch_name,
+        PausedNodeTarget {
+            identity_path: identity,
+            repository_path: &repo_path,
+            operation_id,
+            branch_name: &branch_name,
+        },
         run_id,
     )
     .await
@@ -214,6 +221,7 @@ pub async fn discard_conflict_agent_proposal(
 
 #[tauri::command]
 #[specta::specta]
+#[expect(clippy::too_many_arguments, reason = "Tauri injects native window and store")]
 pub async fn accept_conflict_agent_proposal(
     repo_path: String,
     operation_id: String,

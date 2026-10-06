@@ -100,6 +100,7 @@ fn record(task_ref: String, state: RunState) -> AgentRunRecord {
             revision: 1,
             disposition: WorktreeDisposition::CleanRemovable,
             failure: None,
+            waiting_reset_at_ms: None,
             created_at_ms: 1,
             updated_at_ms: 2,
         },
@@ -110,6 +111,7 @@ fn record(task_ref: String, state: RunState) -> AgentRunRecord {
         lease_id: None,
         lease_fence: None,
         owner_instance_id: None,
+        resume_session_id: None,
         ended_at_ms: Some(2),
     }
 }

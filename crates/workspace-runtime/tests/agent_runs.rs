@@ -3661,88 +3661,88 @@ async fn rate_limit_fallback_lease_relaunches_the_same_run() {
     let first_cooled = pool.cooling_until(&first).expect("first cooling").is_some();
     let second_cooled = pool.cooling_until(&second).expect("second cooling").is_some();
     assert_ne!(first_cooled, second_cooled);
-    {
-        let mut fixture = fixture().await;
-        let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID];
-        assert!(!ids.is_empty());
-        let pool = model_account_pool_for(&ids);
-        let profiles = ids
-            .iter()
-            .map(|id| AccountProfile {
-                id: AccountId::try_from((*id).to_owned()).expect("account ID"),
-                tool: AccountToolKind::Codex,
-                label: MODEL_FAMILY.to_owned(),
-                credential: AccountCredentialReference::SubscriptionProfile,
-                enabled: true,
-                concurrency_cap: MODEL_ACCOUNT_CAP,
-                created_at_unix_seconds: ACCOUNT_TIMESTAMP,
-                updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(profiles.len(), EXPECTED_SWITCH_DISPATCHES);
-        let profile_root = fixture._scratch.path().join("profiles");
-        std::fs::create_dir(&profile_root).expect("profile root");
-        for profile in &profiles {
-            std::fs::create_dir(profile_root.join(profile.directory_name()))
-                .expect("profile directory");
-        }
-        let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new()).expect("registry");
-        let dispatcher = Arc::new(
-            LaneDispatcher::new(
-                Arc::clone(&pool),
-                registry,
-                vec![Box::new(SubscriptionLane)],
-                profile_root,
-            )
-            .expect("dispatcher"),
-        );
-        let dispatches = Arc::new(Mutex::new(Vec::new()));
-        fixture.services = fixture
-            .services
-            .with_runner_for_test(Arc::new(AccountSwitchRunner {
-                dispatches: Arc::clone(&dispatches),
-            }))
-            .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
-            .with_lane_dispatcher(dispatcher);
-        let mut submitted = request(&fixture.path);
-        submitted.required_isolation = IsolationClass::MicroVm;
-        submitted.input = submitted
-            .input
-            .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
-        let expected_input = submitted.input.clone();
-        let started = fixture.services.submit(submitted).await.expect("first dispatch");
-        let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
-        let calls = dispatches.lock().expect("dispatches");
-        assert!(!calls.is_empty());
-        assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
-        assert_eq!(completed.run_id, started.run_id);
-        assert_eq!(completed.worktree_id, started.worktree_id);
-        assert_eq!(calls[0].run_id, calls[1].run_id);
-        assert_eq!(calls[0].worktree, calls[1].worktree);
-        assert_eq!(calls[0].input, expected_input);
-        assert_eq!(calls[1].input, expected_input);
-        assert_eq!(calls[0].command_input, expected_input);
-        assert_eq!(calls[1].command_input, expected_input);
-        assert_eq!(calls[0].account_id.as_str(), MODEL_ACCOUNT_ID);
-        assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
-        assert_ne!(calls[0].environment, calls[1].environment);
-        assert!(
-            calls[1]
-                .arguments
-                .windows(2)
-                .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
-        );
-        let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
-        assert!(matches!(
-            pool.cooling_until(&first).expect("cooldown"),
-            Some(agents::CoolingUntil::Estimated(_))
-        ));
-        let snapshot = pool.snapshot().expect("pool snapshot");
-        assert!(!snapshot.is_empty());
-        assert!(snapshot.iter().any(|account| {
-            account.id == first && account.running == 0 && account.cooling.is_some()
-        }));
+}
+
+#[tokio::test]
+async fn rate_limit_fallback_switch_reuses_run_and_input() {
+    let mut fixture = fixture().await;
+    let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID];
+    assert!(!ids.is_empty());
+    let pool = model_account_pool_for(&ids);
+    let profiles = ids
+        .iter()
+        .map(|id| AccountProfile {
+            id: AccountId::try_from((*id).to_owned()).expect("account ID"),
+            tool: AccountToolKind::Codex,
+            label: MODEL_FAMILY.to_owned(),
+            credential: AccountCredentialReference::SubscriptionProfile,
+            enabled: true,
+            concurrency_cap: MODEL_ACCOUNT_CAP,
+            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(profiles.len(), EXPECTED_SWITCH_DISPATCHES);
+    let profile_root = fixture._scratch.path().join("profiles");
+    std::fs::create_dir(&profile_root).expect("profile root");
+    for profile in &profiles {
+        std::fs::create_dir(profile_root.join(profile.directory_name()))
+            .expect("profile directory");
     }
+    let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new()).expect("registry");
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry,
+            vec![Box::new(SubscriptionLane)],
+            profile_root,
+        )
+        .expect("dispatcher"),
+    );
+    let dispatches = Arc::new(Mutex::new(Vec::new()));
+    fixture.services = fixture
+        .services
+        .with_runner_for_test(Arc::new(AccountSwitchRunner { dispatches: Arc::clone(&dispatches) }))
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_lane_dispatcher(dispatcher);
+    let mut submitted = request(&fixture.path);
+    submitted.required_isolation = IsolationClass::MicroVm;
+    submitted.input = submitted
+        .input
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
+    let expected_input = submitted.input.clone();
+    let started = fixture.services.submit(submitted).await.expect("first dispatch");
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    let calls = dispatches.lock().expect("dispatches");
+    assert!(!calls.is_empty());
+    assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
+    assert_eq!(completed.run_id, started.run_id);
+    assert_eq!(completed.worktree_id, started.worktree_id);
+    assert_eq!(calls[0].run_id, calls[1].run_id);
+    assert_eq!(calls[0].worktree, calls[1].worktree);
+    assert_eq!(calls[0].input, expected_input);
+    assert_eq!(calls[1].input, expected_input);
+    assert_eq!(calls[0].command_input, expected_input);
+    assert_eq!(calls[1].command_input, expected_input);
+    assert_eq!(calls[0].account_id.as_str(), MODEL_ACCOUNT_ID);
+    assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
+    assert_ne!(calls[0].environment, calls[1].environment);
+    assert!(
+        calls[1]
+            .arguments
+            .windows(2)
+            .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
+    );
+    let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
+    assert!(matches!(
+        pool.cooling_until(&first).expect("cooldown"),
+        Some(agents::CoolingUntil::Estimated(_))
+    ));
+    let snapshot = pool.snapshot().expect("pool snapshot");
+    assert!(!snapshot.is_empty());
+    assert!(snapshot.iter().any(|account| {
+        account.id == first && account.running == 0 && account.cooling.is_some()
+    }));
 }
 
 struct WaitingSubscriptionFixture {
@@ -5246,8 +5246,8 @@ async fn two_same_repository_runs_and_one_other_settle_independently_after_host_
     tokio::time::sleep(CONCURRENT_CRASH_PROCESS_EXIT_WAIT).await;
     let (_scratch, _path, restarted, store) = restart_with_proofs(fixture, &records);
     let report = restarted.reconcile().await.expect("crash restart reconciliation");
-    assert_eq!(report.examined, CONCURRENT_CRASH_RUNS);
-    assert_eq!(report.settled, CONCURRENT_CRASH_RUNS * 2);
+    assert_eq!(report.examined, CONCURRENT_CRASH_RUNS as u64);
+    assert_eq!(report.settled, (CONCURRENT_CRASH_RUNS * 2) as u64);
     for run_id in run_ids {
         let settled = store.get_agent_run(run_id).await.expect("settled row");
         assert_eq!(settled.run.state, RunState::Failed);

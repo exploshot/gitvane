@@ -5,10 +5,12 @@ use agents::{
     RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
 };
 use git_engine::{
-    CreateLocalReviewThreadRequest, GitEnvironmentPolicy, ListLocalReviewThreadsOutcome,
-    LocalPullRequest, LocalPullRequestState, LocalReviewAuthor, LocalReviewThread,
-    LocalReviewThreadMutationOutcome, OpenLocalPullRequestOutcome, create_local_review_thread,
-    list_local_review_threads, open_local_pull_request,
+    AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
+    CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, CreateLocalReviewThreadRequest,
+    GitEnvironmentPolicy, ListLocalReviewThreadsOutcome, LocalPullRequest, LocalPullRequestId,
+    LocalPullRequestState, LocalReviewAuthor, LocalReviewThread, LocalReviewThreadMutationOutcome,
+    OpenLocalPullRequestOutcome, advance_local_pull_request_head, create_local_pull_request,
+    create_local_review_thread, list_local_review_threads, open_local_pull_request,
 };
 use git2::{Repository, Signature};
 use shared_errors::{AgentRunError, Error, MicroVmSessionId, Result};
@@ -30,9 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
-use workspace_runtime::agent_author::{
-    GitAuthor, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX, publish_author,
-};
+use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
@@ -328,7 +328,25 @@ async fn reviewed_round_trip() -> RoundTrip {
     let first_worktree = author.run.worktree_path.as_ref().expect("author worktree");
     assert_ne!(first_worktree, repository_path);
     assert!(Path::new(first_worktree).is_dir());
-    let staged = publish_author(repository_path, &author, &GitAuthor).expect("publish local PR");
+    let artifact = services.get_author_artifact(author.run.run_id).await.expect("author artifact");
+    let AuthorArtifact::New { id, title, base_oid, head_oid } = artifact else {
+        panic!("new author artifact");
+    };
+    let id = LocalPullRequestId::parse(&id).expect("local pull request ID");
+    assert!(matches!(
+        open_local_pull_request(repository_path, &id).expect("review before publish"),
+        OpenLocalPullRequestOutcome::Missing
+    ));
+    assert_eq!(repository.head().expect("HEAD").target(), Some(base));
+    let created = create_local_pull_request(
+        repository_path,
+        &CreateLocalPullRequestRequest { id, title, base: base_oid, head: head_oid },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("publish local PR");
+    let CreateLocalPullRequestOutcome::Created(staged) = created else {
+        panic!("new local pull request");
+    };
     assert_eq!(staged.state, LocalPullRequestState::Open);
     assert_eq!(staged.base_oid, base.to_string());
     assert_ne!(staged.head_oid, staged.base_oid);
@@ -378,8 +396,33 @@ async fn reviewed_round_trip() -> RoundTrip {
     )
     .await;
     assert_ne!(revision.run.worktree_path, author.run.worktree_path);
-    let revised =
-        publish_author(repository_path, &revision, &GitAuthor).expect("publish author revision");
+    let artifact =
+        services.get_author_artifact(revision.run.run_id).await.expect("revision artifact");
+    let AuthorArtifact::Revision { id, expected_revision_oid, head_oid } = artifact else {
+        panic!("revision author artifact");
+    };
+    let before_publish =
+        open_local_pull_request(repository_path, &with_feedback.id).expect("review before publish");
+    assert!(matches!(
+        before_publish,
+        OpenLocalPullRequestOutcome::Found(ref record)
+            if record.revision_oid == with_feedback.revision_oid
+                && record.head_oid == with_feedback.head_oid
+    ));
+    assert_eq!(repository.head().expect("HEAD").target(), Some(base));
+    let advanced = advance_local_pull_request_head(
+        repository_path,
+        &AdvanceLocalPullRequestHeadRequest {
+            id: LocalPullRequestId::parse(&id).expect("revision pull request ID"),
+            expected_revision_oid,
+            head: head_oid,
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("publish author revision");
+    let AdvanceLocalPullRequestHeadOutcome::Advanced(revised) = advanced else {
+        panic!("author revision not published");
+    };
     assert_eq!(revised.id, staged.id);
     assert_ne!(revised.head_oid, staged.head_oid);
     assert_ne!(revised.revision_oid, with_feedback.revision_oid);

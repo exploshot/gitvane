@@ -1177,10 +1177,9 @@ impl RunServices {
                     } else {
                         None
                     };
-                    let (observed_signal, terminal_signal) = match signals {
-                        Some(signals) => signals,
-                        None => (None, None),
-                    };
+                    let (observed_signal, terminal_signal) = signals.unzip();
+                    let (observed_signal, terminal_signal) =
+                        (observed_signal.flatten(), terminal_signal.flatten());
                     let current = match store.get_agent_run(run_id).await {
                         Ok(current) => current,
                         Err(error) => {
@@ -1383,28 +1382,27 @@ impl RunServices {
                         queue_notify.notify_one();
                         return;
                     }
-                    if let Some(signal) = observed_signal {
-                        if let (Some(package), Some(lease)) =
+                    if let Some(signal) = observed_signal
+                        && let (Some(package), Some(lease)) =
                             (entry.account_package.as_ref(), entry.account_lease.as_mut())
-                        {
-                            match lease.limited(package, &signal) {
-                                Ok(PoolAdmission::Leased(_)) => {
-                                    if let Err(error) = lease.release() {
-                                        eprintln!("model account cooling release failed: {error}");
-                                        services.hand_off_terminal_recovery(run_id).await;
-                                        return;
-                                    }
-                                }
-                                Ok(PoolAdmission::Queued)
-                                | Err(Error::AgentRun { reason: AgentRunError::PoolCooling }) => {}
-                                Err(error) => {
-                                    eprintln!("model account cooling failed: {error}");
+                    {
+                        match lease.limited(package, &signal) {
+                            Ok(PoolAdmission::Leased(_)) => {
+                                if let Err(error) = lease.release() {
+                                    eprintln!("model account cooling release failed: {error}");
                                     services.hand_off_terminal_recovery(run_id).await;
                                     return;
                                 }
                             }
-                            entry.account_lease = None;
+                            Ok(PoolAdmission::Queued)
+                            | Err(Error::AgentRun { reason: AgentRunError::PoolCooling }) => {}
+                            Err(error) => {
+                                eprintln!("model account cooling failed: {error}");
+                                services.hand_off_terminal_recovery(run_id).await;
+                                return;
+                            }
                         }
+                        entry.account_lease = None;
                     }
                     let settled = match terminal_result {
                         Ok(()) => {

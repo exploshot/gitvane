@@ -185,6 +185,7 @@ struct LiveRun {
 
 struct OutputSlot {
     value: AsyncMutex<Option<Result<AgentRunOutput>>>,
+    session: AsyncMutex<Option<Result<Option<CliSessionId>>>>,
     artifact_root: Option<PathBuf>,
     artifact_kind: String,
     artifact_persisted: AtomicBool,
@@ -312,6 +313,10 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     submit_after_admission: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    terminal_before_session: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
+    read_after_selection: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
     terminal_transition_failures: Arc<AtomicUsize>,
 }
 
@@ -426,6 +431,10 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             submit_after_admission: None,
             #[cfg(feature = "test-support")]
+            terminal_before_session: None,
+            #[cfg(feature = "test-support")]
+            read_after_selection: None,
+            #[cfg(feature = "test-support")]
             terminal_transition_failures: Arc::new(AtomicUsize::new(0)),
         })
     }
@@ -538,6 +547,17 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_submit_gate_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.submit_after_admission = Some(gate);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_output_gates_for_test(
+        mut self,
+        terminal: Option<Arc<RunGate>>,
+        read: Option<Arc<RunGate>>,
+    ) -> Self {
+        self.terminal_before_session = terminal;
+        self.read_after_selection = read;
         self
     }
 
@@ -1205,6 +1225,18 @@ impl RunServices {
         match started {
             Ok((running, handle, host_mcp)) => {
                 let handle = Arc::new(handle);
+                let cli_session_context = subscription_cli.then(|| {
+                    let pool = self.current_account_pool()?.ok_or_else(persistence)?;
+                    let lease = account_lease.as_ref().ok_or_else(persistence)?;
+                    let tool = pool.leased_account(lease.lease()?)?.tool;
+                    let model = prepared
+                        .input
+                        .as_ref()
+                        .and_then(AgentRunInput::provider_model)
+                        .cloned()
+                        .ok_or_else(persistence)?;
+                    Ok::<_, Error>((tool, model))
+                });
                 if let (Some(bus), Some((mcp_grant, _))) = (&self.bus, &host_mcp) {
                     let bus = bus.clone();
                     let inbox_handle = Arc::clone(&handle);
@@ -1298,6 +1330,7 @@ impl RunServices {
                 }
                 let slot = Arc::new(OutputSlot {
                     value: AsyncMutex::new(None),
+                    session: AsyncMutex::new(None),
                     artifact_root: self.history_root.clone(),
                     artifact_kind: format!(
                         "{RUN_OUTPUT_ARTIFACT_KIND}-{}",
@@ -1320,6 +1353,7 @@ impl RunServices {
                             .await
                     }
                     .await;
+                    let terminal_limit = matches!(&result, Ok((_, _, Some(_))));
                     let output = match result {
                         Ok((output, observed, terminal)) => {
                             *slot.limit_signals.lock().await = Some((observed, terminal));
@@ -1348,6 +1382,22 @@ impl RunServices {
                         }
                         Err(error) => Err(error),
                     };
+                    if let Some(context) = cli_session_context {
+                        let session = context.and_then(|(tool, model)| {
+                            let output = output.as_ref().map_err(|_| persistence())?;
+                            let bytes = output.text().as_str().as_bytes();
+                            if terminal_limit {
+                                agents::limited_session_from_cli_output(tool, &model, bytes)
+                                    .map(Some)
+                            } else if output.terminal() == RunTerminal::Completed {
+                                agents::completed_session_from_cli_output(tool, &model, bytes)
+                                    .map(Some)
+                            } else {
+                                Ok(None)
+                            }
+                        });
+                        *slot.session.lock().await = Some(session);
+                    }
                     *slot.value.lock().await = Some(output);
                     slot.finished.store(true, Ordering::Release);
                     slot.notify.notify_waiters();
@@ -1478,29 +1528,16 @@ impl RunServices {
                         };
                         let at_cap = current.run.attempt.value() >= MAX_LIMIT_ATTEMPTS;
                         let resume_session = if entry.subscription_cli {
-                            async {
-                                let pool =
-                                    services.current_account_pool()?.ok_or_else(persistence)?;
-                                let lease = entry.account_lease.as_ref().ok_or_else(persistence)?;
-                                let tool = pool.leased_account(lease.lease()?)?.tool;
-                                let model = current
-                                    .input
-                                    .as_ref()
-                                    .and_then(|input| input.provider_model())
-                                    .ok_or_else(persistence)?;
-                                let output = terminal_slot.value.lock().await;
-                                let output = output
-                                    .as_ref()
-                                    .and_then(|value| value.as_ref().ok())
-                                    .ok_or_else(persistence)?;
-                                agents::limited_session_from_cli_output(
-                                    tool,
-                                    model,
-                                    output.text().as_str().as_bytes(),
-                                )
+                            terminal_slot
+                                .session
+                                .lock()
+                                .await
+                                .take()
+                                .ok_or_else(persistence)
+                                .and_then(|session| {
+                                    session.and_then(|session| session.ok_or_else(persistence))
+                                })
                                 .map(Some)
-                            }
-                            .await
                         } else {
                             Ok(None)
                         };
@@ -1665,18 +1702,6 @@ impl RunServices {
                         queue_notify.notify_one();
                         return;
                     }
-                    let cli_tool = if entry.subscription_cli && services.bus.is_some() {
-                        async {
-                            let pool = services.current_account_pool()?.ok_or_else(persistence)?;
-                            let lease = entry.account_lease.as_ref().ok_or_else(persistence)?;
-                            pool.leased_account(lease.lease()?).map(|account| account.tool)
-                        }
-                        .await
-                    } else {
-                        Err(run_error(AgentRunError::SessionUnavailable {
-                            run_id: run_id.to_hex(),
-                        }))
-                    };
                     if let Some(signal) = observed_signal
                         && let (Some(package), Some(lease)) =
                             (entry.account_package.as_ref(), entry.account_lease.as_mut())
@@ -1704,29 +1729,18 @@ impl RunServices {
                         && terminal_result.is_ok()
                         && terminal_signal.is_none()
                     {
-                        async {
-                            let tool = cli_tool?;
-                            let model = current
-                                .input
-                                .as_ref()
-                                .and_then(AgentRunInput::provider_model)
-                                .ok_or_else(persistence)?;
-                            let output = terminal_slot.value.lock().await;
-                            let output = output
-                                .as_ref()
-                                .and_then(|value| value.as_ref().ok())
-                                .ok_or_else(persistence)?;
-                            if output.terminal() != RunTerminal::Completed {
-                                return Ok(None);
-                            }
-                            agents::completed_session_from_cli_output(
-                                tool,
-                                model,
-                                output.text().as_str().as_bytes(),
-                            )
-                            .map(Some)
+                        #[cfg(feature = "test-support")]
+                        if let Some(gate) = &services.terminal_before_session {
+                            gate.reached.notify_one();
+                            gate.release.notified().await;
                         }
-                        .await
+                        terminal_slot
+                            .session
+                            .lock()
+                            .await
+                            .take()
+                            .ok_or_else(persistence)
+                            .and_then(|session| session)
                     } else {
                         Ok(None)
                     };
@@ -2103,23 +2117,71 @@ impl RunServices {
     pub async fn read_validated_output(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
-        let retained = self
-            .retained_outputs
-            .lock()
-            .await
-            .get(&run_id)
-            .and_then(|slots| slots.front().cloned());
-        let slot = match retained.as_ref() {
-            Some(slot) => Arc::clone(slot),
-            None => self.outputs.lock().await.get(&run_id).cloned().ok_or_else(|| {
-                run_error(AgentRunError::ArtifactReferenceRequired { run_id: run_id.to_hex() })
-            })?,
+        let slot = {
+            let _dispatch = self.dispatch_lock.lock().await;
+            let retained = self
+                .retained_outputs
+                .lock()
+                .await
+                .get(&run_id)
+                .and_then(|slots| slots.front().cloned());
+            match retained {
+                Some(slot) => slot,
+                None => self.outputs.lock().await.get(&run_id).cloned().ok_or_else(|| {
+                    run_error(AgentRunError::ArtifactReferenceRequired { run_id: run_id.to_hex() })
+                })?,
+            }
         };
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.read_after_selection {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
         loop {
             let notified = slot.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
+            let value = slot.value.lock().await;
+            if value.is_none() {
+                if slot.consumed.load(Ordering::Acquire) {
+                    return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                        run_id: run_id.to_hex(),
+                    }));
+                }
+                drop(value);
+                notified.await;
+                continue;
+            }
+            drop(value);
+            let _dispatch = self.dispatch_lock.lock().await;
             let mut value = slot.value.lock().await;
+            if value.is_none() {
+                if slot.consumed.load(Ordering::Acquire) {
+                    return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                        run_id: run_id.to_hex(),
+                    }));
+                }
+                continue;
+            }
+            let retained = self
+                .retained_outputs
+                .lock()
+                .await
+                .get(&run_id)
+                .and_then(|slots| slots.front())
+                .is_some_and(|front| Arc::ptr_eq(front, &slot));
+            if !retained
+                && !self
+                    .outputs
+                    .lock()
+                    .await
+                    .get(&run_id)
+                    .is_some_and(|current| Arc::ptr_eq(current, &slot))
+            {
+                return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                    run_id: run_id.to_hex(),
+                }));
+            }
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
                 && !slot.artifact_persisted.load(Ordering::Acquire)
@@ -2138,38 +2200,29 @@ impl RunServices {
                 .await?;
                 slot.artifact_persisted.store(true, Ordering::Release);
             }
-            if value.is_some() {
-                if retained.is_none() {
-                    self.store.consume_agent_run_unread_output(run_id).await?;
-                }
-                let result = value.take().ok_or_else(persistence)?;
-                slot.consumed.store(true, Ordering::Release);
-                if retained.is_some() {
-                    let mut outputs = self.retained_outputs.lock().await;
-                    if let Some(slots) = outputs.get_mut(&run_id) {
-                        if slots.front().is_some_and(|front| Arc::ptr_eq(front, &slot)) {
-                            slots.pop_front();
-                        }
-                        if slots.is_empty() {
-                            outputs.remove(&run_id);
-                        }
+            if !retained {
+                self.store.consume_agent_run_unread_output(run_id).await?;
+            }
+            let result = value.take().ok_or_else(persistence)?;
+            slot.consumed.store(true, Ordering::Release);
+            if retained {
+                let mut outputs = self.retained_outputs.lock().await;
+                if let Some(slots) = outputs.get_mut(&run_id) {
+                    if slots.front().is_some_and(|front| Arc::ptr_eq(front, &slot)) {
+                        slots.pop_front();
                     }
-                } else {
-                    let mut outputs = self.outputs.lock().await;
-                    if outputs.get(&run_id).is_some_and(|current| Arc::ptr_eq(current, &slot)) {
+                    if slots.is_empty() {
                         outputs.remove(&run_id);
                     }
                 }
-                self.queue_notify.notify_one();
-                return result;
+            } else {
+                let mut outputs = self.outputs.lock().await;
+                if outputs.get(&run_id).is_some_and(|current| Arc::ptr_eq(current, &slot)) {
+                    outputs.remove(&run_id);
+                }
             }
-            if slot.consumed.load(Ordering::Acquire) {
-                return Err(run_error(AgentRunError::ArtifactReferenceRequired {
-                    run_id: run_id.to_hex(),
-                }));
-            }
-            drop(value);
-            notified.await;
+            self.queue_notify.notify_one();
+            return result;
         }
     }
 

@@ -445,6 +445,8 @@ enum WakeCheck {
     None,
     RetainedOutput,
     QueuedIntent,
+    ReadBeforeSettlement,
+    ReadDuringWake,
 }
 
 impl AgentRunner for WakeRunner {
@@ -1473,7 +1475,11 @@ async fn subscription_inbox_wake_reaches_driver(
     );
     let dispatches = Arc::new(Mutex::new(Vec::new()));
     let first_release = Arc::new(Notify::new());
-    let queued_gate = (check == WakeCheck::QueuedIntent)
+    let queued_gate = matches!(check, WakeCheck::QueuedIntent | WakeCheck::ReadDuringWake)
+        .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
+    let terminal_gate = (check == WakeCheck::ReadBeforeSettlement)
+        .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
+    let read_gate = (check == WakeCheck::ReadDuringWake)
         .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
     fixture.services = fixture
         .services
@@ -1486,7 +1492,8 @@ async fn subscription_inbox_wake_reaches_driver(
         .with_model_account_policy(pool, family.to_owned(), true)
         .with_lane_dispatcher(dispatcher)
         .with_bus(bus.clone())
-        .with_resume_gates_for_test(None, queued_gate.clone());
+        .with_resume_gates_for_test(None, queued_gate.clone())
+        .with_output_gates_for_test(terminal_gate.clone(), read_gate.clone());
     let mut submitted = request(&fixture.path);
     submitted.kind = RunKind::Reviewer;
     submitted.required_isolation = IsolationClass::MicroVm;
@@ -1547,6 +1554,18 @@ async fn subscription_inbox_wake_reaches_driver(
         assert!(resumed_early.is_err());
     }
     first_release.notify_one();
+    if let Some(gate) = terminal_gate.as_ref() {
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("terminal session gate");
+        let output = fixture
+            .services
+            .read_validated_output(running.run_id)
+            .await
+            .expect("output before settlement");
+        assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Completed);
+        gate.release.notify_one();
+    }
     if send_during_turn {
         tokio::time::timeout(LIVE_STATE_DEADLINE, async {
             loop {
@@ -1590,6 +1609,17 @@ async fn subscription_inbox_wake_reaches_driver(
         std::fs::remove_dir_all(idle.worktree_path.expect("worktree path"))
             .expect("remove worktree");
     }
+    let mut selected_read = if let Some(gate) = read_gate.as_ref() {
+        let services = fixture.services.clone();
+        let run_id = running.run_id;
+        let read = tokio::spawn(async move { services.read_validated_output(run_id).await });
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("read selection gate");
+        Some(read)
+    } else {
+        None
+    };
     for key in [WAKE_MESSAGE_KEY, SECOND_WAKE_MESSAGE_KEY] {
         bus.send(
             BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
@@ -1611,23 +1641,42 @@ async fn subscription_inbox_wake_reaches_driver(
                     .expect("queued wake");
                 let queued = fixture.store.get_agent_run(running.run_id).await.expect("queued run");
                 assert_eq!(queued.run.state, RunState::Queued);
-                assert!(
-                    fixture
-                        .store
-                        .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
-                        .await
-                        .expect("queued wake intent")
-                );
-                assert_eq!(queued.input, stored.input);
-                let reopened = store::open_peer_sql_store(fixture._scratch.path())
-                    .expect("reopened queued store");
-                assert!(
-                    reopened
-                        .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
-                        .await
-                        .expect("durable wake intent")
-                );
+                if check == WakeCheck::QueuedIntent {
+                    assert!(
+                        fixture
+                            .store
+                            .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
+                            .await
+                            .expect("queued wake intent")
+                    );
+                    assert_eq!(queued.input, stored.input);
+                    let reopened = store::open_peer_sql_store(fixture._scratch.path())
+                        .expect("reopened queued store");
+                    assert!(
+                        reopened
+                            .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
+                            .await
+                            .expect("durable wake intent")
+                    );
+                }
+                if let Some(read_gate) = read_gate.as_ref() {
+                    read_gate.release.notify_one();
+                    let early = tokio::time::timeout(
+                        NO_DUPLICATE_WAKE_WINDOW,
+                        selected_read.as_mut().expect("selected read"),
+                    )
+                    .await;
+                    assert!(early.is_err());
+                }
                 gate.release.notify_one();
+                if let Some(read) = selected_read.take() {
+                    let output = tokio::time::timeout(LIVE_STATE_DEADLINE, read)
+                        .await
+                        .expect("retained read deadline")
+                        .expect("read task")
+                        .expect("retained output");
+                    assert!(output.text().as_str().contains(CODEX_STARTED_RECORD));
+                }
             }
         }
         if missing_worktree {
@@ -1711,6 +1760,30 @@ async fn idle_inbox_wake_retains_unread_prior_turn_output() {
         false,
         false,
         WakeCheck::RetainedOutput,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn consumed_output_before_terminal_settlement_preserves_cli_session() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::ReadBeforeSettlement,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn selected_output_read_survives_idle_wake_marker_transfer() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::ReadDuringWake,
     )
     .await;
 }

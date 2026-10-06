@@ -6,8 +6,9 @@ use agents::{
     AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, ApiKeyLane, DirectProcessRunner,
     LaneDispatcher, LaneLaunch, LeaseService, MAX_LIMIT_ATTEMPTS, MAX_POOL_BACKOFF_MS,
     MicroVmBackendHandle, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
-    RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
-    RunnerStopVerdict, SubscriptionLane, SystemLeaseClock, apply_run_transition,
+    RepositoryLeasePermit, RunContext, RunHandle, RunTransition, RunnerExitEvidence,
+    RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SubscriptionLane, SystemLeaseClock,
+    apply_run_transition,
 };
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Text};
@@ -15,8 +16,9 @@ use git_engine::{
     AGENT_WORKTREE_DIRECTORY, AdvanceLocalPullRequestHeadOutcome,
     AdvanceLocalPullRequestHeadRequest, AgentWorktreeIdentity, CreateLocalPullRequestOutcome,
     CreateLocalPullRequestRequest, GitEnvironmentPolicy, LocalPullRequestId,
-    OpenLocalPullRequestOutcome, advance_local_pull_request_head, create_agent_worktree,
-    create_local_pull_request, open_local_pull_request, remove_clean_agent_worktree,
+    OpenLocalPullRequestOutcome, advance_local_pull_request_head, agent_worktree_path,
+    create_agent_worktree, create_local_pull_request, open_local_pull_request,
+    remove_clean_agent_worktree,
 };
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, MicroVmSessionId};
 use shared_types::account_registry::{
@@ -64,7 +66,9 @@ use workspace_runtime::agent_tooling::{
     AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
 };
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_lease_admin::hold_repository_lease;
+use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -98,7 +102,10 @@ const FIRST_FENCE: u64 = 1;
 const STALE_LEASE_TEST: &str = "agent_runs::stale_active_frame_does_not_prove_owner_liveness";
 const STALE_LEASE_PATH_ENV: &str = "NGG_STALE_LEASE_PATH";
 const STALE_LEASE_MARKER_ENV: &str = "NGG_STALE_LEASE_MARKER";
+const STALE_LEASE_RUN_ID_ENV: &str = "NGG_STALE_LEASE_RUN_ID";
 const CRASH_RESTART_TEST: &str = "agent_runs::killed_runner_host_settles_after_restart";
+const CONCURRENT_CRASH_RESTART_TEST: &str =
+    "agent_runs::two_same_repository_runs_and_one_other_settle_independently_after_host_kill";
 const CRASH_RESTART_PATH_ENV: &str = "NGG_CRASH_RESTART_PATH";
 const CRASH_RESTART_MARKER_ENV: &str = "NGG_CRASH_RESTART_MARKER";
 const QUEUED_RETRY_WAIT: Duration = Duration::from_millis(30);
@@ -124,6 +131,9 @@ const DEFINITION_CHANGED_BYTES: &[u8] = b"changed";
 const DEFINITION_EXECUTABLE_MODE: u32 = 0o755;
 const CRASH_PROCESS_ARGUMENT: &str = "read -r task || :; sleep 2";
 const CRASH_PROCESS_EXIT_WAIT: Duration = Duration::from_secs(3);
+const CONCURRENT_CRASH_PROCESS_ARGUMENT: &str = "read -r task || :; sleep 4";
+const CONCURRENT_CRASH_PROCESS_EXIT_WAIT: Duration = Duration::from_secs(5);
+const CONCURRENT_CRASH_RUNS: usize = 3;
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
 const FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000096";
 const LAST_FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000097";
@@ -292,8 +302,7 @@ async fn wait_for_account_available(pool: &AccountPool) {
 
 struct ProvenDeadRunner {
     direct: DirectProcessRunner,
-    run_id: AgentRunId,
-    attempt: shared_types::agent_runtime::RunAttempt,
+    proofs: Vec<(AgentRunId, shared_types::agent_runtime::RunAttempt)>,
 }
 
 struct DoorbellGuest {
@@ -538,6 +547,7 @@ enum WakeCheck {
     RestartUnclaimed,
     ReleasedOlderHeld,
     LeaseConflictRetry,
+    ForeignLeaseDoesNotBlockCancel,
     LimitRetryInput,
     LimitAccountWaitInput,
     ManualLimitRetryInput,
@@ -913,7 +923,7 @@ impl AgentRunner for ProvenDeadRunner {
         run_id: AgentRunId,
         attempt: shared_types::agent_runtime::RunAttempt,
     ) -> AgentRunFuture<RunnerStopVerdict> {
-        let proven = run_id == self.run_id && attempt == self.attempt;
+        let proven = self.proofs.contains(&(run_id, attempt));
         Box::pin(async move {
             if proven {
                 Ok(RunnerStopVerdict::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {
@@ -1095,21 +1105,56 @@ fn request(path: &std::path::Path) -> AgentRunRequest {
     .expect("valid run request")
 }
 
+fn hold_run_lease(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLeasePermit {
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+    let path = agent_worktree_path(fixture.path.to_str().expect("repository path"), run_id)
+        .expect("run worktree path");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    LeaseMutationAdmission::new(Arc::clone(&fixture.scope), leases)
+        .acquire_run_lease(admission, OWNER, TASK_REF, &path)
+        .expect("run lease")
+}
+
+async fn wait_for_run_lease_release(fixture: &Fixture, run_id: AgentRunId) {
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+    let path = agent_worktree_path(fixture.path.to_str().expect("repository path"), run_id)
+        .expect("run worktree path");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    let gate = LeaseMutationAdmission::new(Arc::clone(&fixture.scope), leases);
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            match gate.acquire_run_lease(Arc::clone(&admission), OWNER, TASK_REF, &path) {
+                Ok(lease) => break lease,
+                Err(Error::WorktreeOccupiedByAgent { .. }) => {
+                    tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+                }
+                Err(error) => panic!("run lease probe failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("run lease release deadline");
+    lease.release().expect("release probe");
+}
+
 async fn prepare_for_restart(fixture: &Fixture) -> store::AgentRunRecord {
     let queued = fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
     let current = fixture.store.get_agent_run(queued.run_id).await.expect("queued row");
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
-    let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
-        .expect("old owner lease");
-    let view = hold.view().clone();
+    let hold = hold_run_lease(fixture, queued.run_id);
+    let record = hold.grant().record();
+    let lease_id = record.holder().lease_id().to_hex();
+    let fence = record.fence();
+    let owner = record.holder().owner().to_owned();
     hold.release().expect("old owner release");
     let (prepared, step) = apply_run_transition(
         &current,
-        &RunTransition::Prepare {
-            lease_id: view.lease_id,
-            fence: RepositoryLeaseFence::new(view.fence).expect("fence"),
-            owner_instance_id: view.owner,
-        },
+        &RunTransition::Prepare { lease_id, fence, owner_instance_id: owner },
         queued.updated_at_ms,
     )
     .expect("prepare transition");
@@ -1125,6 +1170,14 @@ fn restart_with_proof(
     fixture: Fixture,
     run: &store::AgentRunRecord,
 ) -> (tempfile::TempDir, PathBuf, RunServices, Arc<store::SqlStore>) {
+    restart_with_proofs(fixture, std::slice::from_ref(run))
+}
+
+fn restart_with_proofs(
+    fixture: Fixture,
+    runs: &[store::AgentRunRecord],
+) -> (tempfile::TempDir, PathBuf, RunServices, Arc<store::SqlStore>) {
+    assert!(!runs.is_empty());
     let Fixture { _scratch: scratch, path, scope, services, scheduler, store } = fixture;
     drop(services);
     drop(store);
@@ -1135,8 +1188,7 @@ fn restart_with_proof(
     );
     let runner: Arc<dyn AgentRunner> = Arc::new(ProvenDeadRunner {
         direct: DirectProcessRunner::new(Arc::clone(&leases)),
-        run_id: run.run.run_id,
-        attempt: run.run.attempt,
+        proofs: runs.iter().map(|run| (run.run.run_id, run.run.attempt)).collect(),
     });
     let restarted = RunServices::new(
         scope,
@@ -1825,10 +1877,17 @@ async fn subscription_inbox_wake_reaches_driver(
     })
     .await
     .expect("idle subscription");
+    if check == WakeCheck::ForeignLeaseDoesNotBlockCancel {
+        let other_run_id = AgentRunId::generate().expect("other run ID");
+        let other_lease = hold_run_lease(&fixture, other_run_id);
+        let cancelled =
+            fixture.services.cancel(idle.run_id, idle.revision).await.expect("cancel idle");
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        other_lease.release().expect("release other run lease");
+        return;
+    }
     if check == WakeCheck::LeaseConflictRetry {
-        let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
-        let lease = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
-            .expect("competing repository lease");
+        let lease = hold_run_lease(&fixture, running.run_id);
         bus.send(
             BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
             SendBusMessageRequest {
@@ -1849,7 +1908,7 @@ async fn subscription_inbox_wake_reaches_driver(
         })
         .await;
         assert!(early.is_err());
-        lease.release().expect("release competing lease");
+        lease.release().expect("release competing run lease");
         wait_for_state(&fixture.services, running.run_id, RunState::Running).await;
         assert_eq!(dispatches.lock().expect("wake dispatches").len(), EXPECTED_WAKE_DISPATCHES);
         return;
@@ -2429,13 +2488,25 @@ async fn releasing_older_held_delivery_wakes_after_newer_delivery() {
 }
 
 #[tokio::test]
-async fn idle_listener_retries_transient_repository_lease_conflict() {
+async fn idle_listener_retries_transient_worktree_lease_conflict() {
     subscription_inbox_wake_reaches_driver(
         AccountToolKind::Codex,
         false,
         false,
         false,
         WakeCheck::LeaseConflictRetry,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn idle_run_cancellation_ignores_another_worktree_lease() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::ForeignLeaseDoesNotBlockCancel,
     )
     .await;
 }
@@ -3428,23 +3499,7 @@ async fn cooling_failure_after_process_exit_settles_and_releases_the_run() {
     assert_eq!(failed.failure, Some(RunFailure::Persistence));
     assert_eq!(failed.attempt, started.attempt);
     wait_for_account_available(&pool).await;
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
-    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-        loop {
-            if let Ok(lease) = hold_repository_lease(
-                Arc::clone(&fixture.scope),
-                Arc::clone(&admission),
-                OWNER,
-                TASK_REF,
-            ) {
-                break lease;
-            }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await
-    .expect("repository lease release deadline");
-    lease.release().expect("release probe");
+    wait_for_run_lease_release(&fixture, started.run_id).await;
 }
 
 #[tokio::test]
@@ -3484,23 +3539,7 @@ async fn failed_limit_and_retirement_writes_recover_without_losing_the_live_run(
     assert_eq!(failed.attempt, started.attempt);
     assert_eq!(failures.load(Ordering::Acquire), 0);
     wait_for_account_available(&pool).await;
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
-    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-        loop {
-            if let Ok(lease) = hold_repository_lease(
-                Arc::clone(&fixture.scope),
-                Arc::clone(&admission),
-                OWNER,
-                TASK_REF,
-            ) {
-                break lease;
-            }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await
-    .expect("repository lease release deadline");
-    lease.release().expect("release probe");
+    wait_for_run_lease_release(&fixture, started.run_id).await;
 }
 
 #[tokio::test]
@@ -3534,23 +3573,7 @@ async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
     let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(RunFailure::Admission));
     assert_eq!(failed.attempt, started.attempt);
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
-    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-        loop {
-            if let Ok(lease) = hold_repository_lease(
-                Arc::clone(&fixture.scope),
-                Arc::clone(&admission),
-                OWNER,
-                TASK_REF,
-            ) {
-                break lease;
-            }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await
-    .expect("repository lease release deadline");
-    lease.release().expect("release probe");
+    wait_for_run_lease_release(&fixture, started.run_id).await;
 }
 
 #[tokio::test]
@@ -4015,10 +4038,27 @@ async fn cancel_while_waiting_releases_account_and_repository_ownership() {
             .running,
         0
     );
-    let admission = Arc::new(setup.fixture.scope.admit(&setup.fixture.path).expect("admission"));
-    let lease = hold_repository_lease(Arc::clone(&setup.fixture.scope), admission, OWNER, TASK_REF)
-        .expect("repository lease released");
-    lease.release().expect("release probe");
+    wait_for_run_lease_release(&setup.fixture, run_id).await;
+}
+
+#[tokio::test]
+async fn waiting_run_cancellation_respects_its_worktree_lease() {
+    let setup = waiting_subscription_fixture().await;
+    let run_id = start_waiting_subscription(&setup).await;
+    let waiting = setup.fixture.services.get(run_id).await.expect("waiting run");
+    wait_for_run_lease_release(&setup.fixture, run_id).await;
+    let hold = hold_run_lease(&setup.fixture, run_id);
+    assert!(matches!(
+        setup.fixture.services.cancel(run_id, waiting.revision).await,
+        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
+    ));
+    assert_eq!(
+        setup.fixture.store.get_agent_run(run_id).await.expect("unchanged run").run,
+        waiting
+    );
+    hold.release().expect("release worktree lease");
+    let cancelled = setup.fixture.services.cancel(run_id, waiting.revision).await.expect("cancel");
+    assert_eq!(cancelled.state, RunState::Cancelled);
 }
 
 #[tokio::test]
@@ -4330,6 +4370,10 @@ async fn stale_active_frame_does_not_prove_owner_liveness() {
     if let Some(path) = std::env::var_os(STALE_LEASE_PATH_ENV) {
         let path = PathBuf::from(path);
         let marker = PathBuf::from(std::env::var_os(STALE_LEASE_MARKER_ENV).expect("marker path"));
+        let run_id = AgentRunId::try_from(
+            std::env::var(STALE_LEASE_RUN_ID_ENV).expect("run ID environment"),
+        )
+        .expect("run ID");
         let scope = Arc::new(RepositoryScope::default());
         scope
             .grant_repository_identity(
@@ -4339,10 +4383,26 @@ async fn stale_active_frame_does_not_prove_owner_liveness() {
             )
             .expect("grant");
         let admission = Arc::new(scope.admit(&path).expect("admission"));
-        let hold = hold_repository_lease(scope, admission, OWNER, TASK_REF).expect("lease");
-        let view = hold.view();
-        std::fs::write(&marker, format!("{}\n{}\n{}", view.lease_id, view.fence, view.owner))
-            .expect("write lease identity");
+        let worktree = agent_worktree_path(path.to_str().expect("repository path"), run_id)
+            .expect("run worktree path");
+        let leases = Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        );
+        let hold = LeaseMutationAdmission::new(scope, leases)
+            .acquire_run_lease(admission, OWNER, TASK_REF, &worktree)
+            .expect("run lease");
+        let record = hold.grant().record();
+        std::fs::write(
+            &marker,
+            format!(
+                "{}\n{}\n{}",
+                record.holder().lease_id().to_hex(),
+                record.fence().get(),
+                record.holder().owner()
+            ),
+        )
+        .expect("write lease identity");
         std::process::exit(0);
     }
     let fixture = fixture().await;
@@ -4353,6 +4413,7 @@ async fn stale_active_frame_does_not_prove_owner_liveness() {
         .arg(STALE_LEASE_TEST)
         .env(STALE_LEASE_PATH_ENV, &fixture.path)
         .env(STALE_LEASE_MARKER_ENV, &marker)
+        .env(STALE_LEASE_RUN_ID_ENV, run.run_id.to_hex())
         .output()
         .expect("child process");
     assert!(result.status.success());
@@ -4386,20 +4447,18 @@ async fn stale_active_frame_does_not_prove_owner_liveness() {
 }
 
 #[tokio::test]
-async fn live_owner_survives_reconciliation_and_excludes_new_admission() {
+async fn live_owner_survives_reconciliation_without_blocking_other_worktree() {
     let fixture = fixture().await;
     let run = fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
-    let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
-        .expect("owner lease");
-    let view = hold.view();
+    let hold = hold_run_lease(&fixture, run.run_id);
+    let lease = hold.grant().record();
     let current = fixture.store.get_agent_run(run.run_id).await.expect("run row");
     let (prepared, step) = apply_run_transition(
         &current,
         &RunTransition::Prepare {
-            lease_id: view.lease_id.clone(),
-            fence: RepositoryLeaseFence::new(view.fence).expect("fence"),
-            owner_instance_id: view.owner.clone(),
+            lease_id: lease.holder().lease_id().to_hex(),
+            fence: lease.fence(),
+            owner_instance_id: lease.holder().owner().to_owned(),
         },
         run.updated_at_ms,
     )
@@ -4642,20 +4701,28 @@ async fn independent_repositories_reach_terminal_states() {
 }
 
 #[tokio::test]
-async fn same_repository_runs_serially() {
+async fn same_repository_runs_use_distinct_worktree_leases() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = live_fixture().await;
         let first = fixture.services.submit(request(&fixture.path)).await.expect("first run");
         assert_eq!(first.state, RunState::Running);
         let second = fixture.services.submit(request(&fixture.path)).await.expect("second run");
-        assert_eq!(second.state, RunState::Queued);
+        assert_eq!(second.state, RunState::Running);
+        assert_ne!(first.worktree_path, second.worktree_path);
+        let first_record = fixture.store.get_agent_run(first.run_id).await.expect("first record");
+        let second_record =
+            fixture.store.get_agent_run(second.run_id).await.expect("second record");
+        assert_ne!(first_record.lease_id, second_record.lease_id);
         assert_eq!(
-            fixture.services.get(second.run_id).await.expect("queued row").state,
-            RunState::Queued
+            fixture.services.get(first.run_id).await.expect("first row").state,
+            RunState::Running
         );
         fixture.services.cancel(first.run_id, first.revision).await.expect("release first run");
-        let running = wait_for_state(&fixture.services, second.run_id, RunState::Running).await;
-        fixture.services.cancel(running.run_id, running.revision).await.expect("cancel second run");
+        assert_eq!(
+            fixture.services.get(second.run_id).await.expect("second row").state,
+            RunState::Running
+        );
+        fixture.services.cancel(second.run_id, second.revision).await.expect("cancel second run");
     })
     .await
     .expect("test operation deadline");
@@ -5022,6 +5089,108 @@ async fn killed_runner_host_settles_after_restart() {
     assert_eq!(settled.run.state, RunState::Failed);
     assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
     assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
+}
+
+#[tokio::test]
+async fn two_same_repository_runs_and_one_other_settle_independently_after_host_kill() {
+    if let Some(path) = std::env::var_os(CRASH_RESTART_PATH_ENV) {
+        let path = PathBuf::from(path);
+        let scratch = path.parent().expect("scratch parent");
+        let other = scratch.join("second-repository");
+        let marker =
+            PathBuf::from(std::env::var_os(CRASH_RESTART_MARKER_ENV).expect("crash marker path"));
+        let scope = Arc::new(RepositoryScope::default());
+        for repository in [&path, &other] {
+            scope
+                .grant_repository_identity(
+                    repository_identity_from_directory(repository).expect("repository identity"),
+                    repository,
+                    GrantSource::UserDialog,
+                )
+                .expect("repository grant");
+        }
+        let store = Arc::new(store::open_peer_sql_store(scratch).expect("child SQL store"));
+        let leases = Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("child lease service"),
+        );
+        let services = RunServices::new(
+            scope,
+            store,
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            process_config(CONCURRENT_CRASH_PROCESS_ARGUMENT),
+        )
+        .expect("child services");
+        services.reconcile().await.expect("child startup");
+        let first = services.submit(request(&path)).await.expect("first run");
+        let second = services.submit(request(&path)).await.expect("second run");
+        let third = services.submit(request(&other)).await.expect("third run");
+        let runs = [first, second, third];
+        assert!(runs.iter().all(|run| run.state == RunState::Running));
+        assert_ne!(runs[0].worktree_path, runs[1].worktree_path);
+        let marker_body = runs.iter().map(|run| run.run_id.to_hex()).collect::<Vec<_>>().join("\n");
+        std::fs::write(marker, marker_body).expect("write running run IDs");
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        return;
+    }
+    let fixture = fixture().await;
+    let other = add_repository(&fixture, "second-repository");
+    let marker = fixture._scratch.path().join("concurrent-running-run-ids");
+    let mut child = Command::new(std::env::current_exe().expect("test binary"))
+        .arg("--exact")
+        .arg(CONCURRENT_CRASH_RESTART_TEST)
+        .env(CRASH_RESTART_PATH_ENV, &fixture.path)
+        .env(CRASH_RESTART_MARKER_ENV, &marker)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("runner host child");
+    let run_ids = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            match std::fs::read_to_string(&marker) {
+                Ok(value) => {
+                    let ids = value
+                        .lines()
+                        .map(|line| AgentRunId::try_from(line.to_owned()).expect("running run ID"))
+                        .collect::<Vec<_>>();
+                    assert_eq!(ids.len(), CONCURRENT_CRASH_RUNS);
+                    break ids;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    assert!(child.try_wait().expect("child status").is_none());
+                    tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+                }
+                Err(error) => panic!("marker read failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("running marker deadline");
+    let mut records = Vec::with_capacity(CONCURRENT_CRASH_RUNS);
+    for run_id in &run_ids {
+        let record = fixture.store.get_agent_run(*run_id).await.expect("running row");
+        assert_eq!(record.run.state, RunState::Running);
+        records.push(record);
+    }
+    assert_eq!(records[0].run.repository_id, records[1].run.repository_id);
+    assert_ne!(records[0].run.repository_id, records[2].run.repository_id);
+    assert_ne!(records[0].lease_id, records[1].lease_id);
+    assert_eq!(other, PathBuf::from(records[2].source_worktree_path.as_deref().expect("source")));
+    child.kill().expect("kill runner host");
+    child.wait().expect("reap runner host");
+    tokio::time::sleep(CONCURRENT_CRASH_PROCESS_EXIT_WAIT).await;
+    let (_scratch, _path, restarted, store) = restart_with_proofs(fixture, &records);
+    let report = restarted.reconcile().await.expect("crash restart reconciliation");
+    assert_eq!(report.examined, CONCURRENT_CRASH_RUNS);
+    assert_eq!(report.settled, CONCURRENT_CRASH_RUNS * 2);
+    for run_id in run_ids {
+        let settled = store.get_agent_run(run_id).await.expect("settled row");
+        assert_eq!(settled.run.state, RunState::Failed);
+        assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+        assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
+    }
 }
 
 #[tokio::test]

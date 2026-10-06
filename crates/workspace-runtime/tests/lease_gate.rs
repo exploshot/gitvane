@@ -1,7 +1,7 @@
 #![cfg(unix)]
 use agents::{
     LeaseError, LeaseId, LeaseService, RepositoryLeaseAcquire, RepositoryLeaseBackend,
-    RepositoryLeaseHolder, RepositoryLeaseStatus, SystemLeaseClock,
+    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseStatus, SystemLeaseClock,
 };
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
@@ -15,6 +15,7 @@ use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
     MutationAdmission, MutationOperation, execute_guarded_mutation, guarded_mutation_path,
 };
+use workspace_runtime::repository_lease_admin::{break_repository_lease, hold_repository_lease};
 use workspace_runtime::repository_leases::{
     HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLocalLeaseBackend,
 };
@@ -31,6 +32,109 @@ const HANDOFF_PARSE_TEST_CHILD: &str = "GITVANE_HANDOFF_PARSE_TEST_CHILD";
 const HANDOFF_PARSE_TEST_NAME: &str =
     "lease_gate::handoff_numeric_values_propagate_parse_failures_as_typed_refusals";
 const HANDOFF_PARSE_TEST_MARKER: &str = "handoff parse refusal checked";
+const SECOND_RUN_ID: &str = "0123456789abcdef0123456789abcdee";
+
+#[test]
+fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let _repository = git2::Repository::init(root.path()).expect("repository initialized");
+    let path = root.path().canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let admission = Arc::new(scope.admit(&path).expect("repository admission"));
+    let leases = Arc::new(
+        LeaseService::new(2, Arc::new(SystemLeaseClock::default())).expect("lease service"),
+    );
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let agent_root = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    let first_path = agent_root.join(INCUMBENT_LEASE_ID);
+    let second_path = agent_root.join(SECOND_RUN_ID);
+    let first = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &first_path)
+        .expect("first run lease");
+    let second = gate
+        .acquire_run_lease(Arc::clone(&admission), REQUESTER_OWNER, INCUMBENT_TASK, &second_path)
+        .expect("second run lease");
+    assert_ne!(first.grant().record().worktree_path(), second.grant().record().worktree_path());
+    assert!(matches!(
+        gate.acquire_run_lease(
+            Arc::clone(&admission),
+            REQUESTER_OWNER,
+            INCUMBENT_TASK,
+            &first_path
+        ),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    assert!(matches!(
+        hold_repository_lease(
+            Arc::clone(&scope),
+            Arc::clone(&admission),
+            REQUESTER_OWNER,
+            INCUMBENT_TASK,
+        ),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    first.release().expect("release first run");
+    second.release().expect("release second run");
+    let checkout = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("checkout lease");
+    assert!(matches!(
+        gate.acquire_run_lease(
+            Arc::clone(&admission),
+            INCUMBENT_OWNER,
+            INCUMBENT_TASK,
+            &first_path
+        ),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    checkout.release().expect("release checkout");
+
+    let incumbent = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        INCUMBENT_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("incumbent checkout lease");
+    let broken = break_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        &incumbent.view().lease_id,
+    )
+    .expect("break root lease");
+    assert_eq!(
+        broken.state,
+        workspace_runtime::repository_lease_admin::RepositoryLeaseState::Broken
+    );
+    assert!(incumbent.release().is_err());
+    let run = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &first_path)
+        .expect("run lease after broken root");
+    assert!(matches!(
+        hold_repository_lease(
+            Arc::clone(&scope),
+            Arc::clone(&admission),
+            REQUESTER_OWNER,
+            INCUMBENT_TASK,
+        ),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    run.release().expect("release run");
+    let checkout = hold_repository_lease(scope, admission, REQUESTER_OWNER, INCUMBENT_TASK)
+        .expect("checkout after run");
+    checkout.release().expect("release checkout");
+}
 
 fn assert_handoff_parse_child_refuses(executable: &Path, descriptor: &str, fence: &str) {
     let output = Command::new(executable)

@@ -3647,8 +3647,13 @@ fn engine_scan_attributes_generic_bounds_and_where_clauses_to_the_enclosing_fn()
     };
     let file = "inline_fixture.rs";
     let mut library = LibraryScan::default();
-    ModuleScan { file: file.to_owned(), enclosing: Vec::new(), library: &mut library }
-        .visit_file(&source);
+    ModuleScan {
+        file: file.to_owned(),
+        enclosing: Vec::new(),
+        core_imports: core_imports(&source),
+        library: &mut library,
+    }
+    .visit_file(&source);
 
     assert_eq!(library.definitions.len(), 6, "the scanner must visit every fixture function");
     let expected: BTreeSet<(String, String)> =

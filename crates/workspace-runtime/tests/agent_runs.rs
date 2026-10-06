@@ -20,7 +20,8 @@ use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
 use shared_types::agent_bus::{
-    BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, SendBusMessageRequest,
+    BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId,
+    SendBusMessageRequest,
 };
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
@@ -431,6 +432,7 @@ struct AccountSwitchDispatch {
 struct WakeRunner {
     tool: AccountToolKind,
     missing_session: bool,
+    stop_exit_code: u8,
     first_release: Arc<Notify>,
     second_release: Option<Arc<Notify>>,
     dispatches: Arc<Mutex<Vec<WakeDispatch>>>,
@@ -446,6 +448,8 @@ struct WakeDispatch {
 enum WakeCheck {
     None,
     FastSecondTurn,
+    ConcurrentManualResume,
+    NonzeroStopVerdict,
     RetainedOutput,
     QueuedIntent,
     ReadBeforeSettlement,
@@ -460,6 +464,7 @@ impl AgentRunner for WakeRunner {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let tool = self.tool;
         let missing_session = self.missing_session;
+        let stop_exit_code = self.stop_exit_code;
         let first_release = Arc::clone(&self.first_release);
         let second_release = self.second_release.clone();
         let dispatches = Arc::clone(&self.dispatches);
@@ -555,7 +560,7 @@ impl AgentRunner for WakeRunner {
                     status
                         .send(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
                             shared_types::microvm::GuestExit::Code {
-                                code: i32::from(SUCCESS_EXIT_CODE),
+                                code: i32::from(stop_exit_code),
                             },
                         )))
                         .expect("exit status");
@@ -1480,10 +1485,16 @@ async fn subscription_inbox_wake_reaches_driver(
     );
     let dispatches = Arc::new(Mutex::new(Vec::new()));
     let first_release = Arc::new(Notify::new());
-    let second_release = (check == WakeCheck::FastSecondTurn).then(|| Arc::new(Notify::new()));
+    let second_release =
+        matches!(check, WakeCheck::FastSecondTurn | WakeCheck::ConcurrentManualResume)
+            .then(|| Arc::new(Notify::new()));
     let wake_handoff = (check == WakeCheck::FastSecondTurn)
         .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
-    let duplicate_wake = (check == WakeCheck::FastSecondTurn).then(|| Arc::new(Notify::new()));
+    let manual_wake = (check == WakeCheck::ConcurrentManualResume)
+        .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
+    let duplicate_wake =
+        matches!(check, WakeCheck::FastSecondTurn | WakeCheck::ConcurrentManualResume)
+            .then(|| Arc::new(Notify::new()));
     let queued_gate = matches!(check, WakeCheck::QueuedIntent | WakeCheck::ReadDuringWake)
         .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
     let terminal_gate = (check == WakeCheck::ReadBeforeSettlement)
@@ -1495,6 +1506,11 @@ async fn subscription_inbox_wake_reaches_driver(
         .with_runner_for_test(Arc::new(WakeRunner {
             tool,
             missing_session,
+            stop_exit_code: if check == WakeCheck::NonzeroStopVerdict {
+                FAILED_EXIT_CODE
+            } else {
+                SUCCESS_EXIT_CODE
+            },
             first_release: Arc::clone(&first_release),
             second_release: second_release.clone(),
             dispatches: Arc::clone(&dispatches),
@@ -1506,6 +1522,9 @@ async fn subscription_inbox_wake_reaches_driver(
         .with_output_gates_for_test(terminal_gate.clone(), read_gate.clone());
     if let (Some(handoff), Some(duplicate)) = (wake_handoff.clone(), duplicate_wake.clone()) {
         fixture.services = fixture.services.with_idle_wake_gates_for_test(handoff, duplicate);
+    }
+    if let (Some(gate), Some(duplicate)) = (manual_wake.clone(), duplicate_wake.clone()) {
+        fixture.services = fixture.services.with_idle_wake_before_resume_for_test(gate, duplicate);
     }
     let mut submitted = request(&fixture.path);
     submitted.kind = RunKind::Reviewer;
@@ -1567,6 +1586,17 @@ async fn subscription_inbox_wake_reaches_driver(
         assert!(resumed_early.is_err());
     }
     first_release.notify_one();
+    if check == WakeCheck::NonzeroStopVerdict {
+        let failed = wait_for_state(&fixture.services, running.run_id, RunState::Failed).await;
+        assert_eq!(failed.failure, Some(RunFailure::RunnerFailed));
+        let output = fixture
+            .services
+            .read_validated_output(running.run_id)
+            .await
+            .expect("successful CLI output");
+        assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Completed);
+        return;
+    }
     if let Some(gate) = terminal_gate.as_ref() {
         tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
             .await
@@ -1618,6 +1648,77 @@ async fn subscription_inbox_wake_reaches_driver(
     })
     .await
     .expect("idle subscription");
+    if let (Some(gate), Some(duplicate), Some(second_release)) =
+        (manual_wake, duplicate_wake.clone(), second_release.clone())
+    {
+        bus.send(
+            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient.clone()],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("first inbox delivery");
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("wake observed idle delivery");
+        let resumed =
+            fixture.services.resume(running.run_id, idle.revision).await.expect("manual resume");
+        assert_eq!(resumed.state, RunState::Running);
+        let current = fixture.store.get_agent_run(running.run_id).await.expect("resumed run");
+        let fence = current.lease_fence.expect("resumed fence");
+        let binding = bus.bind_run(running.run_id, fence).await.expect("resumed principal");
+        let delivery = bus
+            .claim(recipient.clone(), binding.owner_instance.clone(), fence, None)
+            .await
+            .expect("claim first delivery")
+            .expect("first delivery");
+        bus.ack(
+            recipient.clone(),
+            binding.owner_instance,
+            fence,
+            BusDeliveryId(delivery.delivery_id),
+            delivery.claim_generation,
+        )
+        .await
+        .expect("ack first delivery");
+        second_release.notify_one();
+        wait_for_state(&fixture.services, running.run_id, RunState::Idle).await;
+        tokio::time::timeout(LIVE_STATE_DEADLINE, duplicate.notified())
+            .await
+            .expect("overlapping idle listener");
+        gate.release.notify_one();
+        bus.send(
+            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: SECOND_WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("later inbox delivery");
+        tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+            loop {
+                if dispatches.lock().expect("wake dispatches").len() == EXPECTED_HANDOFF_DISPATCHES
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("wake after concurrent manual resume");
+        return;
+    }
     if missing_worktree {
         std::fs::remove_dir_all(idle.worktree_path.expect("worktree path"))
             .expect("remove worktree");
@@ -1824,6 +1925,30 @@ async fn fast_resumed_turn_keeps_idle_inbox_listener_for_later_delivery() {
         false,
         false,
         WakeCheck::FastSecondTurn,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn concurrent_manual_resume_keeps_idle_inbox_listener_for_later_delivery() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::ConcurrentManualResume,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn successful_cli_output_with_nonzero_stop_verdict_fails_run() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::NonzeroStopVerdict,
     )
     .await;
 }

@@ -319,6 +319,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     idle_wake_after_resume: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    idle_wake_before_resume: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
+    #[cfg(feature = "test-support")]
     idle_wake_duplicate: Option<Arc<Notify>>,
     #[cfg(feature = "test-support")]
     terminal_transition_failures: Arc<AtomicUsize>,
@@ -440,6 +442,8 @@ impl RunServices {
             read_after_selection: None,
             #[cfg(feature = "test-support")]
             idle_wake_after_resume: None,
+            #[cfg(feature = "test-support")]
+            idle_wake_before_resume: None,
             #[cfg(feature = "test-support")]
             idle_wake_duplicate: None,
             #[cfg(feature = "test-support")]
@@ -580,6 +584,17 @@ impl RunServices {
         self
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn with_idle_wake_before_resume_for_test(
+        mut self,
+        gate: Arc<RunGate>,
+        duplicate: Arc<Notify>,
+    ) -> Self {
+        self.idle_wake_before_resume = Some(Arc::new(AsyncMutex::new(Some(gate))));
+        self.idle_wake_duplicate = Some(duplicate);
+        self
+    }
+
     pub fn with_micro_vm_runner(
         mut self,
         runner: Arc<agents::microvm::session::MicroVmRunner>,
@@ -645,12 +660,28 @@ impl RunServices {
                     && bus.has_pending_delivery(recipient.clone()).await?
                 {
                     if self.worktree_changed(&record) || self.admit_record(&record).is_err() {
-                        self.terminal_transition(
+                        match self.terminal_transition(
                             &record,
                             RunTransition::Failed(RunFailure::WorktreeChanged),
                         )
-                        .await?;
-                        return Ok(());
+                        .await
+                        {
+                            Ok(_) => return Ok(()),
+                            Err(error) => {
+                                let current = self.store.get_agent_run(run_id).await?;
+                                if current.run.revision != record.run.revision {
+                                    continue;
+                                }
+                                return Err(error);
+                            }
+                        }
+                    }
+                    #[cfg(feature = "test-support")]
+                    if let Some(gates) = &self.idle_wake_before_resume
+                        && let Some(gate) = gates.lock().await.take()
+                    {
+                        gate.reached.notify_one();
+                        gate.release.notified().await;
                     }
                     match self.resume(run_id, record.run.revision).await {
                         Ok(_) => {
@@ -678,8 +709,9 @@ impl RunServices {
                                     RunTransition::Failed(RunFailure::WorktreeChanged),
                                 )
                                 .await?;
+                                return Ok(());
                             }
-                            return Ok(());
+                            continue;
                         }
                         Err(Error::AgentRun {
                             reason: AgentRunError::SessionUnavailable { .. },
@@ -691,10 +723,17 @@ impl RunServices {
                                     RunTransition::Failed(RunFailure::SessionUnavailable),
                                 )
                                 .await?;
+                                return Ok(());
                             }
-                            return Ok(());
+                            continue;
                         }
-                        Err(error) => return Err(error),
+                        Err(error) => {
+                            let current = self.store.get_agent_run(run_id).await?;
+                            if current.run.revision != record.run.revision {
+                                continue;
+                            }
+                            return Err(error);
+                        }
                     }
                 }
                 tokio::select! {
@@ -1795,11 +1834,37 @@ impl RunServices {
                                 )
                                 .await
                             {
-                                Ok(report) if report.confirmed() => {
+                                Ok(report)
+                                    if report.confirmed()
+                                        && matches!(
+                                            report.verdict(),
+                                            RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(
+                                                GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
+                                            ))
+                                        ) =>
+                                {
                                     match services
                                         .terminal_transition(
                                             &current,
                                             RunTransition::Idle { session_id },
+                                        )
+                                        .await
+                                    {
+                                        Ok(_) => store.get_agent_run(run_id).await,
+                                        Err(error) => Err(error),
+                                    }
+                                }
+                                Ok(report)
+                                    if report.confirmed()
+                                        && matches!(
+                                            report.verdict(),
+                                            RunnerStopVerdict::Exited(_)
+                                        ) =>
+                                {
+                                    match services
+                                        .terminal_transition(
+                                            &current,
+                                            RunTransition::Failed(RunFailure::RunnerFailed),
                                         )
                                         .await
                                     {

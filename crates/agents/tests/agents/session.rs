@@ -770,8 +770,10 @@ async fn guest_output_and_exit_map_without_loss() {
     assert!(matches!(&updates[4], WorkerOutputUpdate::Finished {
         outcome: WorkerOutcome::Exited { code }
     } if i32::from(*code) == TEST_EXIT_CODE));
+    let completion = worker.wait().await;
+    assert!(completion.teardown_confirmed);
     assert_eq!(
-        worker.wait().await.expect("wait"),
+        completion.outcome.expect("wait"),
         WorkerOutcome::Exited { code: TEST_EXIT_CODE as u8 }
     );
 }
@@ -806,7 +808,7 @@ async fn empty_frame_limit_evidence_reaches_contained_worker_output() {
     assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::FrameLimitExceeded {})));
     assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::Finished { .. })));
     assert_eq!(
-        worker.wait().await.expect("wait"),
+        worker.wait().await.outcome.expect("wait"),
         WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE as u8 }
     );
 }
@@ -870,7 +872,7 @@ async fn fake_setsid_descendant_blocks_release_until_vm_stop() {
     assert!(output.try_recv().is_err());
     gate.notify_one();
     assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::Finished { .. })));
-    assert_eq!(worker.wait().await.expect("wait"), WorkerOutcome::Exited { code: 0 });
+    assert_eq!(worker.wait().await.outcome.expect("wait"), WorkerOutcome::Exited { code: 0 });
     assert!(!descendant.running());
 }
 
@@ -900,7 +902,9 @@ async fn fake_teardown_residue_quarantines() {
         backend,
     )
     .expect("start");
-    let error = worker.wait().await.expect_err("teardown refused");
+    let completion = worker.wait().await;
+    assert!(!completion.teardown_confirmed);
+    let error = completion.outcome.expect_err("teardown refused");
     assert!(matches!(error.error, WorkerError::Operation(Error::MicroVmTeardown { .. })));
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
@@ -937,7 +941,10 @@ async fn protocol_backend_requires_ack_before_execution() {
     assert_eq!(leases[0].status, LeaseStatus::Active);
     gate.notify_one();
     worker.wait_started(CONTAINED_WAIT).expect("guest acknowledgement");
-    assert_eq!(worker.wait().await.expect("protocol worker"), WorkerOutcome::Exited { code: 0 });
+    assert_eq!(
+        worker.wait().await.outcome.expect("protocol worker"),
+        WorkerOutcome::Exited { code: 0 }
+    );
     assert!(executing.load(Ordering::Acquire));
     let mut invalid = Cursor::new(guest_frame(b"NOPE"));
     assert!(matches!(
@@ -991,7 +998,10 @@ async fn protocol_backend_setsid_descendant_blocks_release_until_vm_stop() {
     assert_eq!(leases[0].status, LeaseStatus::Active);
     assert!(descendant.running());
     gate.notify_one();
-    assert_eq!(worker.wait().await.expect("protocol worker"), WorkerOutcome::Exited { code: 0 });
+    assert_eq!(
+        worker.wait().await.outcome.expect("protocol worker"),
+        WorkerOutcome::Exited { code: 0 }
+    );
     assert!(!descendant.running());
 }
 
@@ -1016,7 +1026,7 @@ async fn uncertain_native_stop_quarantines_lease() {
         backend,
     )
     .expect("start protocol task");
-    let error = worker.wait().await.expect_err("uncertain stop");
+    let error = worker.wait().await.outcome.expect_err("uncertain stop");
     assert!(matches!(error.error, WorkerError::Operation(Error::MicroVmTeardown { .. })));
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
@@ -1039,7 +1049,7 @@ async fn session_panic_quarantines_before_permit_drop() {
         backend,
     )
     .expect("start");
-    let error = worker.wait().await.expect_err("session panic");
+    let error = worker.wait().await.outcome.expect_err("session panic");
     assert!(matches!(error.error, WorkerError::JoinFailed));
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
@@ -1079,7 +1089,7 @@ async fn egress_denial_does_not_abort_guest_task() {
     .expect("start");
     assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::Finished { .. })));
     assert_eq!(
-        worker.wait().await.expect("wait"),
+        worker.wait().await.outcome.expect("wait"),
         WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE as u8 }
     );
 }
@@ -1119,7 +1129,7 @@ async fn non_utf8_guest_output_is_lossy() {
             if text.as_str() == TEST_LOSSY_OUTPUT));
     assert!(matches!(output.recv().await, Some(WorkerOutputUpdate::Finished { .. })));
     assert_eq!(
-        worker.wait().await.expect("wait"),
+        worker.wait().await.outcome.expect("wait"),
         WorkerOutcome::Exited { code: SUCCESS_EXIT_CODE as u8 }
     );
 }

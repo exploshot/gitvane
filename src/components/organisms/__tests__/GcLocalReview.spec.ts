@@ -233,6 +233,34 @@ describe('GcLocalReview', () => {
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).not.toBe(LOCAL_PULL_REQUEST_COPY.checksGreen)
   })
 
+  it('shows VM unavailability as a local-check refusal', async () => {
+    commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
+    commands.runLocalChecks.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Refused', data: { reason: { kind: 'VmUnavailable' } } },
+    })
+    const wrapper = mountReview(reactive(review('checks')))
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.checks-refusal"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checkVmUnavailable)
+    expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
+  })
+
+  it('shows unsupported guest commands as a local-check refusal', async () => {
+    commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
+    commands.runLocalChecks.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Refused', data: { reason: { kind: 'GuestTaskUnsupported' } } },
+    })
+    const wrapper = mountReview(reactive(review('checks')))
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.checks-refusal"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checkGuestTaskUnsupported)
+    expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
+  })
+
   it('confirms merge and renders a typed refusal without success', async () => {
     commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
     const refusal = { kind: 'UnresolvedThreads', data: { count: 1 } } as const

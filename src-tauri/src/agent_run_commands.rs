@@ -1,6 +1,7 @@
 use crate::desktop_workers;
 use crate::error::IpcError;
 use crate::ipc::dispatch;
+use agents::microvm::session::MicroVmRunner;
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
@@ -33,7 +34,7 @@ pub fn initialize(
     store: Arc<store::SqlStore>,
     app_data_dir: &std::path::Path,
     resource_dir: Option<&std::path::Path>,
-) -> Result<Arc<RunServices>> {
+) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let mut services = RunServices::new_isolated(
         dispatch::repository_scope_handle(),
         Arc::clone(&store),
@@ -42,15 +43,19 @@ pub fn initialize(
         DEFAULT_RUN_CAPACITY,
         RunLaunchConfig::from_host_environment(),
     )?;
+    let mut local_check_vm = None;
     if let Some(resource_dir) = resource_dir {
         match MicroVmBundle::locate(resource_dir, app_data_dir)
             .and_then(|bundle| bundle.runner(store, Arc::new(ProviderSessionGateway::new())))
         {
-            Ok(runner) => services = services.with_micro_vm_runner(runner),
+            Ok(runner) => {
+                services = services.with_micro_vm_runner(Arc::clone(&runner));
+                local_check_vm = Some(runner);
+            }
             Err(error) => eprintln!("agent run isolation unavailable: {error}"),
         }
     }
-    Ok(Arc::new(services))
+    Ok((Arc::new(services), local_check_vm))
 }
 
 #[tauri::command]

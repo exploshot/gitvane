@@ -294,7 +294,7 @@ impl WorkerExecution {
         shared_errors::WorkerProcessWaitError<shared_types::remote_workers::WorkerOutcome>,
     > {
         match self {
-            Self::Contained(worker) => worker.wait().await,
+            Self::Contained(worker) => worker.wait().await.outcome,
             #[cfg(feature = "test-support")]
             Self::Direct(worker) => worker.wait().await,
         }

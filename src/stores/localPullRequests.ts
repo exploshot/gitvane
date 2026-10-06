@@ -525,7 +525,12 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           return false
         }
         if (result.data.kind === 'Refused') {
-          review.checksError = JSON.stringify(result.data.data.reason)
+          const reason = result.data.data.reason
+          review.checksError = reason.kind === 'VmUnavailable'
+            ? LOCAL_PULL_REQUEST_COPY.checkVmUnavailable
+            : reason.kind === 'GuestTaskUnsupported'
+              ? LOCAL_PULL_REQUEST_COPY.checkGuestTaskUnsupported
+              : JSON.stringify(reason)
           return false
         }
         review.checkRun = markRaw(result.data.data.run)

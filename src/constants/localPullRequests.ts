@@ -58,6 +58,8 @@ export const LOCAL_PULL_REQUEST_COPY = {
   checkFailed: 'Failed',
   checkTimedOut: 'Timed out',
   checkLaunchFailed: 'Could not start',
+  checkVmUnavailable: 'Local checks are unavailable because the VM is not configured.',
+  checkGuestTaskUnsupported: 'Local checks are unavailable until guest commands are supported.',
   merge: 'Merge',
   squash: 'Squash',
   targetBranch: 'Target branch',

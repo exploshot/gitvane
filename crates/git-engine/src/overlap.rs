@@ -70,63 +70,57 @@ pub fn changed_ranges_bounded(
         let whole_file = matches!(delta.status(), Delta::Deleted | Delta::Renamed) || binary;
         let mut ranges = Vec::new();
         let mut ranges_truncated = false;
-        if !whole_file {
-            if let Some(patch) = patch {
-                'hunks: for hunk_index in 0..patch.num_hunks() {
-                    let (hunk, line_count) =
-                        patch.hunk(hunk_index).map_err(|error| git_err("overlap_hunk", error))?;
-                    let mut old_cursor = if hunk.old_lines() == 0 {
-                        hunk.old_start()
-                    } else {
-                        hunk.old_start().saturating_sub(RANGE_SPAN)
-                    };
-                    for line_index in 0..line_count {
-                        let line = patch
-                            .line_in_hunk(hunk_index, line_index)
-                            .map_err(|error| git_err("overlap_line", error))?;
-                        let range = match line.origin() {
-                            ' ' => {
-                                old_cursor =
-                                    old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| {
-                                        Error::Diff {
-                                            detail: "WIP line number exceeds the supported range"
-                                                .to_owned(),
-                                        }
-                                    })?;
-                                continue;
-                            }
-                            '-' => {
-                                old_cursor =
-                                    old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| {
-                                        Error::Diff {
-                                            detail: "WIP line number exceeds the supported range"
-                                                .to_owned(),
-                                        }
-                                    })?;
-                                ChangedLineRange {
-                                    start: old_cursor,
-                                    end: old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| {
-                                        Error::Diff {
-                                            detail: "WIP line number exceeds the supported range"
-                                                .to_owned(),
-                                        }
-                                    })?,
-                                }
-                            }
-                            '+' => ChangedLineRange { start: old_cursor, end: old_cursor },
-                            _ => continue,
-                        };
-                        if ranges.last().is_some_and(|previous: &ChangedLineRange| {
-                            previous.start == range.start && previous.end == range.end
-                        }) {
+        if !whole_file && let Some(patch) = patch {
+            'hunks: for hunk_index in 0..patch.num_hunks() {
+                let (hunk, line_count) =
+                    patch.hunk(hunk_index).map_err(|error| git_err("overlap_hunk", error))?;
+                let mut old_cursor = if hunk.old_lines() == 0 {
+                    hunk.old_start()
+                } else {
+                    hunk.old_start().saturating_sub(RANGE_SPAN)
+                };
+                for line_index in 0..line_count {
+                    let line = patch
+                        .line_in_hunk(hunk_index, line_index)
+                        .map_err(|error| git_err("overlap_line", error))?;
+                    let range = match line.origin() {
+                        ' ' => {
+                            old_cursor =
+                                old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| Error::Diff {
+                                    detail: "WIP line number exceeds the supported range"
+                                        .to_owned(),
+                                })?;
                             continue;
                         }
-                        if ranges.len() >= MAX_OVERLAP_RANGES_PER_FILE {
-                            ranges_truncated = true;
-                            break 'hunks;
+                        '-' => {
+                            old_cursor =
+                                old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| Error::Diff {
+                                    detail: "WIP line number exceeds the supported range"
+                                        .to_owned(),
+                                })?;
+                            ChangedLineRange {
+                                start: old_cursor,
+                                end: old_cursor.checked_add(RANGE_SPAN).ok_or_else(|| {
+                                    Error::Diff {
+                                        detail: "WIP line number exceeds the supported range"
+                                            .to_owned(),
+                                    }
+                                })?,
+                            }
                         }
-                        ranges.push(range);
+                        '+' => ChangedLineRange { start: old_cursor, end: old_cursor },
+                        _ => continue,
+                    };
+                    if ranges.last().is_some_and(|previous: &ChangedLineRange| {
+                        previous.start == range.start && previous.end == range.end
+                    }) {
+                        continue;
                     }
+                    if ranges.len() >= MAX_OVERLAP_RANGES_PER_FILE {
+                        ranges_truncated = true;
+                        break 'hunks;
+                    }
+                    ranges.push(range);
                 }
             }
         }
@@ -141,22 +135,20 @@ pub fn changed_ranges_bounded(
             return Ok(BoundedChangedRanges::Truncated);
         }
         changed.push(file);
-        if delta.status() == Delta::Renamed {
-            if let Some(old_path) = old_path.as_ref().filter(|old_path| *old_path != path).cloned()
-            {
-                if changed.len() >= MAX_OVERLAP_FILES {
-                    files_truncated = true;
-                    break;
-                }
-                validated_index_entry_path(&repository, &old_path)?;
-                let file =
-                    ChangedFileRanges { path: old_path, ranges, whole_file, ranges_truncated };
-                bytes = next_bytes(bytes, &file, !changed.is_empty())?;
-                if bytes > max_bytes {
-                    return Ok(BoundedChangedRanges::Truncated);
-                }
-                changed.push(file);
+        if delta.status() == Delta::Renamed
+            && let Some(old_path) = old_path.as_ref().filter(|old_path| *old_path != path).cloned()
+        {
+            if changed.len() >= MAX_OVERLAP_FILES {
+                files_truncated = true;
+                break;
             }
+            validated_index_entry_path(&repository, &old_path)?;
+            let file = ChangedFileRanges { path: old_path, ranges, whole_file, ranges_truncated };
+            bytes = next_bytes(bytes, &file, !changed.is_empty())?;
+            if bytes > max_bytes {
+                return Ok(BoundedChangedRanges::Truncated);
+            }
+            changed.push(file);
         }
     }
     Ok(BoundedChangedRanges::Complete {

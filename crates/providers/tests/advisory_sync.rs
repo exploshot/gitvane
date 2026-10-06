@@ -68,23 +68,31 @@ fn october_2026_osv_exports_fit_every_archive_and_default_corpus_envelope() {
 
 #[test]
 fn zip64_directory_with_classic_entry_counts_at_the_sentinel_is_accepted() {
+    for sentinel_offsets in [false, true] {
+        let inspection =
+            inspect_archive(Cursor::new(zip64_bundle(sentinel_offsets)), Ecosystem::Npm)
+                .expect("ZIP64 inspection");
+        assert!(inspection.accepted_records >= MIN_FIXTURE_RECORDS);
+    }
+}
+
+fn zip64_bundle(sentinel_offsets: bool) -> Vec<u8> {
     const END_BYTES: usize = 22;
     const COUNT_OFFSET: usize = 8;
     const CENTRAL_SIZE_OFFSET: usize = 12;
     const CENTRAL_START_OFFSET: usize = 16;
+    const CENTRAL_END_OFFSET: usize = 20;
     const ZIP64_RECORD_SIZE: u64 = 44;
     const ZIP64_VERSION: u16 = 45;
     const SINGLE_DISK: u32 = 1;
     let mut bytes = valid_bundle();
     let end = bytes.len() - END_BYTES;
-    let footer = bytes.split_off(end);
+    let mut footer = bytes.split_off(end);
     let central_size = u32::from_le_bytes(
         footer[CENTRAL_SIZE_OFFSET..CENTRAL_START_OFFSET].try_into().expect("central size"),
     );
     let central_start = u32::from_le_bytes(
-        footer[CENTRAL_START_OFFSET..CENTRAL_START_OFFSET + size_of::<u32>()]
-            .try_into()
-            .expect("central start"),
+        footer[CENTRAL_START_OFFSET..CENTRAL_END_OFFSET].try_into().expect("central start"),
     );
     let record_offset = bytes.len() as u64;
     bytes.extend_from_slice(b"PK\x06\x06");
@@ -101,11 +109,12 @@ fn zip64_directory_with_classic_entry_counts_at_the_sentinel_is_accepted() {
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend_from_slice(&record_offset.to_le_bytes());
     bytes.extend_from_slice(&SINGLE_DISK.to_le_bytes());
-    let mut footer = footer;
-    footer[COUNT_OFFSET..COUNT_OFFSET + size_of::<u32>()].copy_from_slice(&u32::MAX.to_le_bytes());
+    footer[COUNT_OFFSET..CENTRAL_SIZE_OFFSET].copy_from_slice(&u32::MAX.to_le_bytes());
+    if sentinel_offsets {
+        footer[CENTRAL_SIZE_OFFSET..CENTRAL_END_OFFSET].copy_from_slice(&u64::MAX.to_le_bytes());
+    }
     bytes.extend_from_slice(&footer);
-    let inspection = inspect_archive(Cursor::new(bytes), Ecosystem::Npm).expect("ZIP64 inspection");
-    assert!(inspection.accepted_records >= MIN_FIXTURE_RECORDS);
+    bytes
 }
 
 struct Body {

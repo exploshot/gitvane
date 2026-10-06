@@ -129,7 +129,7 @@ impl AdvisoryCorpusSync {
             let download = match download {
                 Ok(download) => download,
                 Err(error) => {
-                    failures.push(format!("{}: {error}", ecosystem.name()));
+                    failures.push(format!("{}: {}", ecosystem.name(), error.message));
                     continue;
                 }
             };

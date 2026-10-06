@@ -207,6 +207,10 @@ fn validate_name(raw: &[u8]) -> Result<String> {
     Ok(name.to_owned())
 }
 
+fn classic_matches(classic: u64, sentinel: u64, zip64: u64) -> bool {
+    classic == sentinel || classic == zip64
+}
+
 fn preflight<R: Read + Seek>(reader: &mut R) -> Result<usize> {
     let length = reader.seek(SeekFrom::End(0)).map_err(|error| invalid(ZIP_IDENTIFIER, error))?;
     if length > MAX_ADVISORY_BUNDLE_BYTES {
@@ -215,7 +219,8 @@ fn preflight<R: Read + Seek>(reader: &mut R) -> Result<usize> {
             limit: MAX_ADVISORY_BUNDLE_BYTES,
         }));
     }
-    let tail_size = length.min((ZIP_END_BYTES + ZIP_MAX_COMMENT_BYTES) as u64) as usize;
+    let tail_size =
+        length.min((ZIP64_LOCATOR_BYTES + ZIP_END_BYTES + ZIP_MAX_COMMENT_BYTES) as u64) as usize;
     reader
         .seek(SeekFrom::End(-(tail_size as i64)))
         .map_err(|error| invalid(ZIP_IDENTIFIER, error))?;
@@ -291,10 +296,18 @@ fn preflight<R: Read + Seek>(reader: &mut R) -> Result<usize> {
             || disk != 0
             || central_disk != 0
             || entries_on_disk != entries
-            || word(ZIP_DISK_ENTRIES_OFFSET) != u16::MAX
-            || word(ZIP_TOTAL_ENTRIES_OFFSET) != u16::MAX
-            || dword(ZIP_CENTRAL_SIZE_OFFSET) != long(ZIP64_END_CENTRAL_SIZE_OFFSET)?
-            || dword(ZIP_CENTRAL_START_OFFSET) != long(ZIP64_END_CENTRAL_START_OFFSET)?
+            || !classic_matches(u64::from(word(ZIP_DISK_ENTRIES_OFFSET)), u16::MAX.into(), entries)
+            || !classic_matches(u64::from(word(ZIP_TOTAL_ENTRIES_OFFSET)), u16::MAX.into(), entries)
+            || !classic_matches(
+                dword(ZIP_CENTRAL_SIZE_OFFSET),
+                u32::MAX.into(),
+                long(ZIP64_END_CENTRAL_SIZE_OFFSET)?,
+            )
+            || !classic_matches(
+                dword(ZIP_CENTRAL_START_OFFSET),
+                u32::MAX.into(),
+                long(ZIP64_END_CENTRAL_START_OFFSET)?,
+            )
         {
             return Err(invalid(ZIP_IDENTIFIER, "invalid ZIP64 directory"));
         }

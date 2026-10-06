@@ -514,7 +514,7 @@ pub fn emit_scheduled_sync_result(
                 .join(" ");
             eprintln!("advisory corpus synced: {ecosystems}");
         }
-        Err(error) => eprintln!("advisory corpus sync failed: {error}"),
+        Err(error) => eprintln!("advisory corpus sync failed: {}", error.message),
     }
     match status.record(&result) {
         Ok(snapshot) => events(&snapshot),

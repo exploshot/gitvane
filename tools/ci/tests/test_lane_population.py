@@ -16,6 +16,7 @@ assert SPEC is not None
 assert SPEC.loader is not None
 module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
+MIN_WORKSPACE_RUNTIME_TESTS = 500
 
 
 def additional_count(package, target):
@@ -483,11 +484,12 @@ pub(crate) fn conditional() {}
         self.assertIn('insertion_after_second_line_does_not_overlap_second_line_edit', names)
         self.assertIn('insertion_overlaps_edit_across_both_anchor_sides', names)
         self.assertIn('insertions_at_the_same_anchor_overlap', names)
-        self.assertGreater(len(names), 0)
+        self.assertGreaterEqual(len(names), MIN_WORKSPACE_RUNTIME_TESTS)
         self.assertIn('model_account_lease_releases_on_pause_resume_and_cancel', names)
         self.assertIn('model_account_lease_releases_on_completed_and_failed_processes', names)
         self.assertIn('all_cooling_model_accounts_refuse_dispatch_with_typed_state', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
+        self.assertGreaterEqual(len(feature_names), len(names))
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),

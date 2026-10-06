@@ -4,6 +4,7 @@ import ast
 import hashlib
 import importlib.util
 import re
+import tempfile
 import unittest
 
 
@@ -18,14 +19,42 @@ EXPECTED_MODULES = {
     'crates/workspace-runtime': ('workspace-runtime', 51),
     'crates/cli': ('cli', 37),
 }
+MIN_CONSOLIDATED_CRATES = 8
+MIN_MODULE_FILES = 500
+MIN_ACCOUNT_POOL_TESTS = 15
+ACCOUNT_POOL_TEST_COUNT = 18
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
 population = importlib.util.module_from_spec(POPULATION_SPEC)
 POPULATION_SPEC.loader.exec_module(population)
+REPIN_SPEC = importlib.util.spec_from_file_location('repin', ROOT / 'tools/ci/repin.py')
+repin = importlib.util.module_from_spec(REPIN_SPEC)
+REPIN_SPEC.loader.exec_module(repin)
 
 
 class ConsolidatedIntegrationTargets(unittest.TestCase):
+    def test_new_rust_test_file_updates_ci_module_pin_without_manual_count_edit(self):
+        self.assertIn(repin.CI_TARGETS_PATH, repin.updated_files(population))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / 'crates/sample/tests'
+            tests.mkdir(parents=True)
+            (tests / 'first.rs').write_text('#[test]\nfn first() {}\n')
+            account_pool = root / 'crates/agents/tests/account_pool.rs'
+            account_pool.parent.mkdir(parents=True)
+            account_pool.write_text('#[test]\nfn account() {}\n')
+            source = "EXPECTED_MODULES = {'crates/sample': ('sample', 1)}\nACCOUNT_POOL_TEST_COUNT = 1\n"
+            with patch.object(repin, 'ROOT', root):
+                self.assertEqual(repin.ci_target_pins(source), source)
+                (tests / 'second.rs').write_text('#[test]\nfn second() {}\n')
+                updated = repin.ci_target_pins(source)
+                account_pool.write_text('#[test]\nfn account() {}\n#[test]\nfn another() {}\n')
+                updated_account_pool = repin.ci_target_pins(source)
+            self.assertIn("'crates/sample': ('sample', 2)", updated)
+            self.assertNotEqual(source, updated)
+            self.assertIn('ACCOUNT_POOL_TEST_COUNT = 2', updated_account_pool)
+
     def test_ci_mount_contains_every_consolidated_target_input(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         declaration = re.findall(r'^const CI_TEST_SOURCE = (\[[^\]]+\])$', source, re.MULTILINE)
@@ -36,7 +65,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('Cargo.lock', includes)
         self.assertIn('tools/tauri-wdio/README.md', includes)
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
-        self.assertEqual(len(EXPECTED_MODULES), 8)
+        self.assertGreaterEqual(len(EXPECTED_MODULES), MIN_CONSOLIDATED_CRATES)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 self.assertIn(f'{crate}/Cargo.toml', includes)
@@ -44,11 +73,13 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 self.assertIn(f'{crate}/tests/{directory}/main.rs', includes)
 
     def test_every_former_crate_root_is_in_the_single_target(self):
-        self.assertEqual(len(EXPECTED_MODULES), 8)
+        self.assertGreaterEqual(len(EXPECTED_MODULES), MIN_CONSOLIDATED_CRATES)
+        self.assertGreaterEqual(sum(count for _, count in EXPECTED_MODULES.values()), MIN_MODULE_FILES)
         for crate, (directory, expected) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 tests = ROOT / crate / 'tests'
                 sources = {path.stem for path in tests.glob('*.rs')}
+                self.assertGreater(len(sources), 0)
                 self.assertEqual(len(sources), expected)
                 manifest = (ROOT / crate / 'Cargo.toml').read_text()
                 self.assertRegex(manifest, r'(?m)^autotests = false$')
@@ -63,7 +94,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()
         source = (ROOT / 'crates/agents/tests/account_pool.rs').read_text()
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
-        self.assertEqual(len(names), 18)
+        self.assertGreaterEqual(len(names), MIN_ACCOUNT_POOL_TESTS)
+        self.assertEqual(len(names), ACCOUNT_POOL_TEST_COUNT)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
         self.assertEqual(len(set(names)), len(names))
 

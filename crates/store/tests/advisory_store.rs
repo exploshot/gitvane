@@ -1203,6 +1203,13 @@ INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, f
 fn normalized_name_migration_invalidates_over_limit_ecosystem_for_refetch() {
     use diesel::connection::SimpleConnection;
     const RANGES_PER_SPELLING: usize = 130;
+    const SEEDED_COUNTS: [(&str, i64); 5] = [
+        ("sync_provenance", 1),
+        ("advisories", 1),
+        ("affected_packages", 2),
+        ("affected_ranges", (RANGES_PER_SPELLING * 2) as i64),
+        ("rejected_packages", 1),
+    ];
     const ROWS: &str = r#"INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES ('cratesIo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1000000);
 INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES ('cratesIo', 'GHSA-over-limit', 'over limit', '{"kind":"unavailable"}', '[]', 'CC0-1.0', 0);
 INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES ('cratesIo', 'GHSA-over-limit', 'mixed_name', '[]', '[]'), ('cratesIo', 'GHSA-over-limit', 'mixed-name', '[]', '[]');
@@ -1216,6 +1223,13 @@ INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES 
             ))
             .expect("range rows");
     }
+    for (table, expected) in SEEDED_COUNTS {
+        let count = diesel::sql_query(format!("SELECT count(*) AS value FROM {table}"))
+            .get_result::<MarkerCount>(&mut connection)
+            .expect("seeded ecosystem")
+            .value;
+        assert_eq!(count, expected, "{table}");
+    }
     drop(connection);
     let mut corpus_store = AdvisoryStore::open(dir.path()).expect("migrate schema three");
     assert_eq!(
@@ -1225,13 +1239,7 @@ INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES 
     let path = dir.path().join(ADVISORY_DATABASE_FILE_NAME);
     let mut connection =
         SqliteConnection::establish(path.to_str().expect("path")).expect("database");
-    for table in [
-        "sync_provenance",
-        "advisories",
-        "affected_packages",
-        "affected_ranges",
-        "rejected_packages",
-    ] {
+    for (table, _) in SEEDED_COUNTS {
         let count = diesel::sql_query(format!("SELECT count(*) AS value FROM {table}"))
             .get_result::<MarkerCount>(&mut connection)
             .expect("cleared ecosystem")
@@ -1243,6 +1251,14 @@ INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES 
 #[test]
 fn normalized_name_migration_down_clears_derived_corpus() {
     use diesel::connection::SimpleConnection;
+    const SEEDED_TABLES: [&str; 5] = [
+        "sync_provenance",
+        "advisories",
+        "affected_packages",
+        "affected_ranges",
+        "rejected_packages",
+    ];
+    const SEEDED_ROWS_PER_TABLE: i64 = 1;
     const ROWS: &str = r#"INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES ('npm', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1000000);
 INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES ('npm', 'GHSA-down', 'down', '{"kind":"unavailable"}', '[]', 'CC0-1.0', 0);
 INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES ('npm', 'GHSA-down', 'PACKAGE', '[]', '[]');
@@ -1255,18 +1271,19 @@ INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES 
             "../migrations_advisory/00000000000004_normalized_package_names/up.sql"
         ))
         .expect("up normalized names");
+    for table in SEEDED_TABLES {
+        let count = diesel::sql_query(format!("SELECT count(*) AS value FROM {table}"))
+            .get_result::<MarkerCount>(&mut connection)
+            .expect("seeded corpus")
+            .value;
+        assert_eq!(count, SEEDED_ROWS_PER_TABLE, "{table}");
+    }
     connection
         .batch_execute(include_str!(
             "../migrations_advisory/00000000000004_normalized_package_names/down.sql"
         ))
         .expect("down normalized names");
-    for table in [
-        "sync_provenance",
-        "advisories",
-        "affected_packages",
-        "affected_ranges",
-        "rejected_packages",
-    ] {
+    for table in SEEDED_TABLES {
         let count = diesel::sql_query(format!("SELECT count(*) AS value FROM {table}"))
             .get_result::<MarkerCount>(&mut connection)
             .expect("cleared corpus")

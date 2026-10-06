@@ -86,13 +86,17 @@ pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
 pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
-pub const SQL_TABLE_NAMES: [&str; 85] = [
+pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
+pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
+pub const SQL_TABLE_NAMES: [&str; 87] = [
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,
     MCP_TOOL_APPROVALS_TABLE,
     AGENT_RUNS_TABLE,
     MODEL_ACCOUNT_POOL_TABLE,
+    MODEL_POOL_BINDINGS_TABLE,
+    MODEL_POOL_CAPACITY_SAMPLES_TABLE,
     AGENT_RUN_STEPS_TABLE,
     AGENT_RUN_PROVENANCE_TABLE,
     AGENT_TOOL_CALLS_TABLE,

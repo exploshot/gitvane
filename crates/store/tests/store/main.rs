@@ -132,6 +132,8 @@ mod sql_migration_stack_submission_actions;
 mod sql_migrations;
 #[path = "../sql_model_account_registry.rs"]
 mod sql_model_account_registry;
+#[path = "../sql_model_pool_history.rs"]
+mod sql_model_pool_history;
 #[path = "../sql_ngg_1160_regression.rs"]
 mod sql_ngg_1160_regression;
 #[path = "../sql_peer_migrations.rs"]

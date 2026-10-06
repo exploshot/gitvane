@@ -36,6 +36,7 @@ tempfile = { workspace = true }
 
 [dev-dependencies]
 agents = { path = ".", features = ["test-support"] }
+diesel = { workspace = true }
 git2 = { workspace = true }
 tokio = { workspace = true, features = ["time", "macros"] }
 tempfile = { workspace = true }

@@ -1,0 +1,399 @@
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
+use diesel_migrations::MigrationHarness;
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+};
+use shared_types::agent_history::AgentRetentionPolicy;
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_tooling::{
+    LimitKind, LimitSignal, ModelLane, PositiveTimestamp, ResetTime,
+};
+use shared_types::model_pool_history::ModelPoolObservability;
+use store::{
+    AccountRegistryMutation, MAX_POOL_CAPACITY_SAMPLE_LIMIT, MIGRATIONS, PoolTransitionContext,
+    open_app_sql_store,
+};
+
+use crate::sql_support::{open_in, revert_after, scratch, user_table_names};
+
+const ACCOUNT_IDS: [&str; 3] = [
+    "00000000-0000-0000-0000-000000000001",
+    "00000000-0000-0000-0000-000000000002",
+    "00000000-0000-0000-0000-000000000003",
+];
+const RUN_SEED: u8 = 61;
+const OBSERVED_AT_MS: i64 = 10_000;
+const RESET_AT_MS: i64 = 20_000;
+const SAMPLE_LIMIT: u32 = 2;
+const MODEL: &str = "claude-sonnet";
+const VERSION: &str = "2.1";
+const SECRET: &str = "keychain:private-profile-secret";
+const EXPECTED_BINDINGS: usize = 3;
+const EXPECTED_REQUEUES: usize = 2;
+const PREVIOUS_MIGRATION: &str = "00000000000083";
+const MODEL_POOL_MIGRATION: &str = "00000000000086";
+const NEW_TABLES: usize = 2;
+const INVALID_POOL_CASES: usize = 7;
+const PAGED_BINDING_COUNT: usize = 257;
+
+#[derive(QueryableByName)]
+struct CountRow {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+#[derive(QueryableByName)]
+struct TextRow {
+    #[diesel(sql_type = Text)]
+    text: String,
+}
+
+fn account(raw: &str) -> AccountId {
+    AccountId::try_from(raw.to_owned()).expect("account id")
+}
+
+fn state(active: Option<(usize, u64)>, cooling: &[usize], run: AgentRunId) -> String {
+    let accounts: Vec<_> = ACCOUNT_IDS.iter().enumerate().map(|(index, id)| {
+        serde_json::json!({
+            "account": { "id": id, "concurrency_cap": 1 },
+            "held": usize::from(active.is_some_and(|(selected, _)| selected == index)),
+            "enabled": true,
+            "cooling": cooling.contains(&index).then_some(serde_json::json!({"Stated": RESET_AT_MS}))
+        })
+    }).collect();
+    let mut leases = serde_json::Map::new();
+    if let Some((index, generation)) = active {
+        leases.insert(
+            run.to_hex(),
+            serde_json::json!({
+                "account_id": ACCOUNT_IDS[index], "generation": generation
+            }),
+        );
+    }
+    serde_json::json!({ "accounts": accounts, "leases": leases }).to_string()
+}
+
+fn context(at_ms: i64, signal: Option<LimitSignal>, model: Option<&str>) -> PoolTransitionContext {
+    PoolTransitionContext {
+        observed_at_ms: at_ms,
+        model: model.map(str::to_owned),
+        signal,
+        max_capacity_samples: SAMPLE_LIMIT,
+    }
+}
+
+fn seed_run(connection: &mut diesel::SqliteConnection, run: AgentRunId) {
+    diesel::sql_query(
+        "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', 'repository', 'local_task', 'task', 'queued', 'direct_process', 0, 0, 'none', ?, ?)",
+    )
+    .bind::<Text, _>(run.to_hex())
+    .bind::<BigInt, _>(OBSERVED_AT_MS)
+    .bind::<BigInt, _>(OBSERVED_AT_MS)
+    .execute(connection)
+    .expect("seed run");
+}
+
+#[test]
+fn migration_86_adds_pool_history_without_changing_existing_runs() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, PREVIOUS_MIGRATION);
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    seed_run(&mut connection, run);
+    let legacy = state(Some((0, 1)), &[], run);
+    diesel::sql_query(
+        "INSERT INTO model_account_pool_state (record_key, state_json) VALUES (1, ?)",
+    )
+    .bind::<Text, _>(legacy)
+    .execute(&mut connection)
+    .expect("existing pool lease");
+    let before = user_table_names(&mut connection);
+    assert!(!before.is_empty());
+    let applied = connection.run_next_migration(MIGRATIONS).expect("migration");
+    assert_eq!(applied.to_string(), MODEL_POOL_MIGRATION);
+    let after = user_table_names(&mut connection);
+    assert_eq!(after.len(), before.len() + NEW_TABLES);
+    let backfilled: CountRow = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ? AND taken_at_ms IS NULL AND model IS NULL",
+    )
+    .bind::<Text, _>(run.to_hex())
+    .get_result(&mut connection)
+    .expect("backfilled lease");
+    assert_eq!(backfilled.count, 1);
+    let count: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("existing run");
+    assert_eq!(count.count, 1);
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert");
+    assert_eq!(reverted.to_string(), MODEL_POOL_MIGRATION);
+    assert_eq!(user_table_names(&mut connection), before);
+}
+
+#[test]
+fn migration_86_rejects_invalid_pool_json_and_lease_fields() {
+    let invalid_states = [
+        "not json",
+        r#"{"accounts":[],"leases":null}"#,
+        r#"{"accounts":[],"leases":{"run":{"generation":1,"account_id":"00000000-0000-0000-0000-000000000001"}}}"#,
+        r#"{"accounts":[],"leases":{"00000000000000000000000000000001":{"generation":"1","account_id":"00000000-0000-0000-0000-000000000001"}}}"#,
+        r#"{"accounts":[],"leases":{"00000000000000000000000000000001":{"generation":0,"account_id":"00000000-0000-0000-0000-000000000001"}}}"#,
+        r#"{"accounts":[],"leases":{"00000000000000000000000000000001":{"generation":1,"account_id":123}}}"#,
+        r#"{"accounts":[],"leases":{"00000000000000000000000000000001":{"generation":1,"account_id":"invalid"}}}"#,
+    ];
+    assert_eq!(invalid_states.len(), INVALID_POOL_CASES);
+    for state_json in invalid_states {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        revert_after(&mut connection, PREVIOUS_MIGRATION);
+        diesel::sql_query(
+            "INSERT INTO model_account_pool_state (record_key, state_json) VALUES (1, ?)",
+        )
+        .bind::<Text, _>(state_json)
+        .execute(&mut connection)
+        .expect("legacy state");
+        assert!(connection.run_next_migration(MIGRATIONS).is_err(), "accepted {state_json}");
+    }
+}
+
+#[test]
+fn observability_reads_bindings_beyond_one_batch() {
+    let directory = scratch();
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    for generation in 1..=PAGED_BINDING_COUNT {
+        diesel::sql_query(
+            "INSERT INTO model_pool_bindings (run_id, generation, account_id) VALUES (?, ?, ?)",
+        )
+        .bind::<Text, _>(run.to_hex())
+        .bind::<BigInt, _>(generation as i64)
+        .bind::<Text, _>(ACCOUNT_IDS[0])
+        .execute(&mut connection)
+        .expect("binding");
+    }
+    drop(connection);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let view = runtime
+        .block_on(store.get_model_pool_observability(run, OBSERVED_AT_MS))
+        .expect("observability");
+    let ModelPoolObservability::Available { bindings, accounts, .. } = view else {
+        panic!("history unavailable");
+    };
+    assert_eq!(bindings.len(), PAGED_BINDING_COUNT);
+    assert_eq!(bindings.first().map(|binding| binding.generation), Some(1));
+    assert_eq!(bindings.last().map(|binding| binding.generation), Some(PAGED_BINDING_COUNT as u64));
+    assert_eq!(accounts.len(), 1);
+}
+
+#[test]
+fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
+    let directory = scratch();
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let (_, mut revision) = store.load_configured_account_registry_revision().expect("registry");
+    for (index, id) in ACCOUNT_IDS.iter().enumerate() {
+        let credential = if index == 0 {
+            AccountCredentialReference::ApiKey { handle: SECRET.to_owned() }
+        } else {
+            AccountCredentialReference::SubscriptionProfile
+        };
+        revision = store
+            .mutate_configured_account_registry(
+                revision,
+                AccountRegistryMutation::Add(AccountProfile {
+                    id: account(id),
+                    tool: AccountToolKind::ClaudeCode,
+                    label: format!("account {index}"),
+                    credential,
+                    enabled: true,
+                    concurrency_cap: 1,
+                    created_at_unix_seconds: 1,
+                    updated_at_unix_seconds: 1,
+                }),
+            )
+            .expect("add account");
+    }
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    drop(connection);
+    let mut previous = state(None, &[], run);
+    assert!(store.compare_model_account_pool_state(None, previous.clone()).expect("initial state"));
+    let signals = [LimitKind::Rate, LimitKind::SpendCap];
+    for index in 0..EXPECTED_BINDINGS {
+        let next = state(Some((index, (index + 1) as u64)), &(0..index).collect::<Vec<_>>(), run);
+        let signal = if index == 0 {
+            None
+        } else {
+            Some(
+                LimitSignal::new(
+                    signals[index - 1],
+                    ResetTime::Stated {
+                        at_ms: PositiveTimestamp::new(RESET_AT_MS).expect("reset"),
+                    },
+                    "vendor_limit".to_owned(),
+                )
+                .expect("signal"),
+            )
+        };
+        assert!(
+            store
+                .compare_model_account_pool_state_observed(
+                    Some(previous),
+                    next.clone(),
+                    Some(context(OBSERVED_AT_MS + index as i64, signal, Some(MODEL))),
+                )
+                .expect("transition")
+        );
+        store
+            .annotate_model_pool_binding(
+                run,
+                (index + 1) as u64,
+                account(ACCOUNT_IDS[index]),
+                ModelLane::SubscriptionCli,
+                "anthropic".to_owned(),
+                MODEL.to_owned(),
+                VERSION.to_owned(),
+            )
+            .expect("lane");
+        previous = next;
+    }
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopened store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let view = runtime
+        .block_on(reopened.get_model_pool_observability(run, OBSERVED_AT_MS + 3))
+        .expect("read history");
+    let ModelPoolObservability::Available { bindings, accounts, capacity } = view else {
+        panic!("history unavailable");
+    };
+    assert_eq!(bindings.len(), EXPECTED_BINDINGS);
+    assert_eq!(
+        bindings.iter().filter(|binding| binding.limit_signal.is_some()).count(),
+        EXPECTED_REQUEUES
+    );
+    assert_eq!(bindings[0].limit_signal.as_ref().map(LimitSignal::kind), Some(LimitKind::Rate));
+    assert_eq!(bindings[1].limit_signal.as_ref().map(LimitSignal::source), Some("vendor_limit"));
+    assert_eq!(
+        bindings
+            .iter()
+            .map(|binding| binding.account_id.clone())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        EXPECTED_BINDINGS
+    );
+    assert_eq!(accounts.len(), EXPECTED_BINDINGS);
+    assert!(accounts.iter().all(|account| account.lease_count == 1));
+    assert_eq!(accounts[0].rate_failures, 1);
+    assert_eq!(accounts[1].spend_cap_failures, 1);
+    assert_eq!(accounts[0].observed_reset_at_ms, Some(RESET_AT_MS));
+    assert_eq!(capacity.len(), SAMPLE_LIMIT as usize);
+    assert_eq!(capacity[0].eligible_slots, 0);
+    assert_eq!(capacity[0].cooling_slots, SAMPLE_LIMIT);
+    let mut connection = open_in(directory.path());
+    let rows: Vec<TextRow> = diesel::sql_query(
+        "SELECT COALESCE(vendor, '') || model || COALESCE(version, '') || COALESCE(limit_source, '') AS text FROM model_pool_bindings",
+    ).load(&mut connection).expect("persisted fields");
+    assert_eq!(rows.len(), EXPECTED_BINDINGS);
+    assert!(rows.iter().all(|row| !row.text.contains(SECRET)));
+    let columns: Vec<TextRow> =
+        diesel::sql_query("SELECT name AS text FROM pragma_table_info('model_pool_bindings')")
+            .load(&mut connection)
+            .expect("columns");
+    assert_eq!(columns.len(), 13);
+    let expected = [
+        "run_id",
+        "generation",
+        "account_id",
+        "model",
+        "lane",
+        "vendor",
+        "version",
+        "taken_at_ms",
+        "released_at_ms",
+        "limit_kind",
+        "limit_source",
+        "reset_kind",
+        "reset_at_ms",
+    ];
+    assert_eq!(columns.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(), expected);
+    diesel::sql_query(
+        "UPDATE agent_runs SET state = 'completed', updated_at_ms = ? WHERE run_id = ?",
+    )
+    .bind::<BigInt, _>(OBSERVED_AT_MS)
+    .bind::<Text, _>(run.to_hex())
+    .execute(&mut connection)
+    .expect("terminal run");
+    drop(connection);
+    let swept = runtime
+        .block_on(reopened.sweep_agent_retention(
+            directory.path(),
+            AgentRetentionPolicy { terminal_run_age_ms: 1, max_terminal_runs: 1 },
+            RESET_AT_MS,
+            10,
+        ))
+        .expect("history retention");
+    assert_eq!(swept.removed_runs, 1);
+    let mut connection = open_in(directory.path());
+    let remaining: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("remaining bindings");
+    assert_eq!(remaining.count, 0);
+}
+
+#[test]
+fn capacity_retention_bound_is_enforced_at_write() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let mut previous = state(None, &[], run);
+    assert!(store.compare_model_account_pool_state(None, previous.clone()).expect("initial state"));
+    for index in 0..EXPECTED_BINDINGS {
+        let next = state(None, &[index], run);
+        assert!(
+            store
+                .compare_model_account_pool_state_observed(
+                    Some(previous),
+                    next.clone(),
+                    Some(context(OBSERVED_AT_MS + index as i64, None, None)),
+                )
+                .expect("sample")
+        );
+        previous = next;
+    }
+    let mut connection = open_in(directory.path());
+    let count: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .expect("sample count");
+    assert_eq!(count.count, i64::from(SAMPLE_LIMIT));
+    drop(connection);
+    let mut invalid = context(OBSERVED_AT_MS + EXPECTED_BINDINGS as i64, None, None);
+    invalid.max_capacity_samples = MAX_POOL_CAPACITY_SAMPLE_LIMIT + 1;
+    assert!(
+        store
+            .compare_model_account_pool_state_observed(
+                Some(previous.clone()),
+                previous,
+                Some(invalid)
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn absent_run_returns_typed_unavailable_state() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let view = runtime
+        .block_on(store.get_model_pool_observability(run, OBSERVED_AT_MS))
+        .expect("typed read");
+    assert_eq!(view, ModelPoolObservability::Unavailable);
+}

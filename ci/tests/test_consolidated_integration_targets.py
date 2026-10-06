@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 3),
     'crates/git-engine': ('git-engine', 147),
-    'crates/store': ('store', 97),
+    'crates/store': ('store', 98),
     'src-tauri': ('ngg', 79),
     'crates/providers': ('providers', 49),
     'crates/shared-types': ('shared-types', 56),
@@ -22,7 +22,7 @@ EXPECTED_MODULES = {
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
-ACCOUNT_POOL_TEST_COUNT = 18
+ACCOUNT_POOL_TEST_COUNT = 20
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')

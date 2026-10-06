@@ -22,13 +22,14 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 81;
-const LAST_CONTIGUOUS_MIGRATION: usize = 80;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 83;
+const LAST_CONTIGUOUS_MIGRATION: usize = 81;
 const LOCAL_AGENT_REVIEW_MIGRATION: usize = 83;
+const MODEL_POOL_HISTORY_MIGRATION: usize = 86;
 
 pub fn expected_migration_versions() -> Vec<String> {
     (1..=LAST_CONTIGUOUS_MIGRATION)
-        .chain(std::iter::once(LOCAL_AGENT_REVIEW_MIGRATION))
+        .chain([LOCAL_AGENT_REVIEW_MIGRATION, MODEL_POOL_HISTORY_MIGRATION])
         .map(|version| format!("{version:014}"))
         .collect()
 }

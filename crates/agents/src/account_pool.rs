@@ -2,11 +2,15 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::{AccountId, AccountRegistry, AccountToolKind, MAX_ACCOUNTS};
 use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_tooling::ModelLane;
 use shared_types::agent_tooling::{LimitSignal, ModelField, PositiveTimestamp, ResetTime};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use store::SqlStore;
+use store::{
+    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT, PoolTransitionContext,
+    SqlStore,
+};
 
 pub const MIN_POOL_BACKOFF_MS: i64 = 1_000;
 pub const MAX_POOL_BACKOFF_MS: i64 = 300_000;
@@ -110,7 +114,7 @@ pub enum PoolAdmission {
     Queued,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct AccountState {
     account: ModelAccount,
     enabled: bool,
@@ -120,7 +124,7 @@ struct AccountState {
     held: usize,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PoolState {
     version: u16,
     accounts: Vec<AccountState>,
@@ -134,6 +138,7 @@ pub struct AccountPool {
     clock: Arc<dyn AccountPoolClock>,
     state: Mutex<PoolState>,
     store: Option<Arc<SqlStore>>,
+    capacity_sample_limit: u32,
 }
 
 pub struct AccountLeaseGuard {
@@ -201,6 +206,28 @@ impl Drop for AccountLeaseGuard {
 }
 
 impl AccountPool {
+    pub fn record_lane(
+        &self,
+        lease: &AccountLease,
+        lane: ModelLane,
+        vendor: &str,
+        model: &str,
+        version: &str,
+    ) -> Result<()> {
+        if let Some(store) = &self.store {
+            store.annotate_model_pool_binding(
+                lease.run_id,
+                lease.generation,
+                lease.account_id.clone(),
+                lane,
+                vendor.to_owned(),
+                model.to_owned(),
+                version.to_owned(),
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn snapshot(&self) -> Result<Vec<PoolAccountStatus>> {
         let now = self.clock.now_ms()?;
         self.change(|state| {
@@ -273,6 +300,7 @@ impl AccountPool {
                 next_generation: 0,
             }),
             store: None,
+            capacity_sample_limit: DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT,
         })
     }
 
@@ -310,20 +338,54 @@ impl AccountPool {
         };
         let state: PoolState = serde_json::from_str(&encoded).map_err(|_| unavailable())?;
         state.validate_structure()?;
-        Ok(Some(Self { clock, state: Mutex::new(state), store: Some(store) }))
+        Ok(Some(Self {
+            clock,
+            state: Mutex::new(state),
+            store: Some(store),
+            capacity_sample_limit: DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT,
+        }))
     }
 
     fn change<T>(&self, mut update: impl FnMut(&mut PoolState) -> Result<T>) -> Result<T> {
+        self.change_observed(None, None, &mut update)
+    }
+
+    pub fn with_capacity_sample_limit(mut self, limit: u32) -> Result<Self> {
+        if limit == 0 || limit > MAX_POOL_CAPACITY_SAMPLE_LIMIT {
+            return Err(invalid());
+        }
+        self.capacity_sample_limit = limit;
+        Ok(self)
+    }
+
+    fn change_observed<T>(
+        &self,
+        model: Option<String>,
+        signal: Option<LimitSignal>,
+        mut update: impl FnMut(&mut PoolState) -> Result<T>,
+    ) -> Result<T> {
+        let observed_at_ms = self.clock.now_ms()?;
         let mut guard = self.state.lock().map_err(|_| unavailable())?;
         if let Some(store) = &self.store {
             for _ in 0..MAX_POOL_CAS_RETRIES {
                 let previous = store.load_model_account_pool_state()?.ok_or_else(unavailable)?;
-                let mut next: PoolState =
+                let current: PoolState =
                     serde_json::from_str(&previous).map_err(|_| unavailable())?;
-                next.validate_structure()?;
+                current.validate_structure()?;
+                let mut next = current.clone();
                 let result = update(&mut next)?;
                 let encoded = serde_json::to_string(&next).map_err(|_| unavailable())?;
-                if store.compare_model_account_pool_state(Some(previous), encoded)? {
+                let observation = (next != current).then(|| PoolTransitionContext {
+                    observed_at_ms,
+                    model: model.clone(),
+                    signal: signal.clone(),
+                    max_capacity_samples: self.capacity_sample_limit,
+                });
+                if store.compare_model_account_pool_state_observed(
+                    Some(previous),
+                    encoded,
+                    observation,
+                )? {
                     *guard = next;
                     return Ok(result);
                 }
@@ -369,7 +431,7 @@ impl AccountPool {
 
     pub fn acquire(&self, package: &PoolPackage) -> Result<PoolAdmission> {
         let now = self.clock.now_ms()?;
-        self.change(|state| {
+        self.change_observed(Some(package.model_family.clone()), None, |state| {
             state.refresh(now);
             state.acquire(package)
         })
@@ -396,7 +458,7 @@ impl AccountPool {
             return Err(invalid());
         }
         let now = self.clock.now_ms()?;
-        self.change(|state| {
+        self.change_observed(Some(package.model_family.clone()), Some(signal.clone()), |state| {
             state.refresh(now);
             state.check_lease(lease)?;
             let entry = state

@@ -16,6 +16,7 @@ mod local_checks;
 pub mod microvm;
 mod migrate;
 mod model_account_pool;
+mod model_pool_history;
 pub mod network_mount;
 mod open;
 mod presets;
@@ -84,7 +85,10 @@ pub use local_checks::{
     remove_local_check_definition, validate_local_check_definition,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
-pub use model_account_pool::AccountRegistryMutation;
+pub use model_account_pool::{
+    AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
+    PoolTransitionContext,
+};
 pub use open::{
     SHM_SIDECAR_SUFFIX, SQL_DATABASE_FILE_NAME, WAL_SIDECAR_SUFFIX, open_migrated, sidecar_path,
     sql_database_path,

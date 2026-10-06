@@ -5,6 +5,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import {
   ADVISORY_CONFIGURATION_ACTIONS_LABEL, ADVISORY_CONFIGURATION_CLASSES, ADVISORY_CONFIGURATION_COPY,
   ADVISORY_CONFIGURATION_ICONS, advisoryConfigurationState, DEPENDENCY_ACTION_CLASSES,
+  DEPENDENCY_CORPUS_FAILURE_COPY,
   DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY, DEPENDENCY_INTEGRATION_COPY,
   DEPENDENCY_SECTION_HEADING_CLASSES, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
   dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFailureReason, dependencyFetchedAt,
@@ -42,7 +43,8 @@ const sections = computed(() => {
 })
 const advisoryState = computed(() => advisoryConfigurationState({
   detailStatus: syncRefusal.value ?? store.detail.status,
-  corpusFreshness: store.corpus.data?.provenance.freshness ?? null,
+  corpusFreshness: store.corpusEcosystems.find(row => row.ecosystem === identity.value?.ecosystem)?.status.provenance.freshness
+    ?? store.corpus.data?.provenance.freshness ?? null,
   onlineScanEnabled: onlineEnabled.value,
 }))
 const advisoryCopy = computed(() => ADVISORY_CONFIGURATION_COPY[advisoryState.value])
@@ -73,12 +75,21 @@ const corpusEntries = computed<DefinitionEntry[]>(() => {
   const data = store.corpus.data
   if (data === null) return []
   return [
-    { id: 'corpusFreshness', label: COPY.freshness, value: COPY[data.provenance.freshness] },
+    { id: 'corpusFreshness', label: COPY.freshness,
+      value: store.corpusSyncFailures.length > 0 ? COPY.partial : COPY[data.provenance.freshness] },
     { id: 'corpusRecords', label: COPY.records, value: `${data.recordCount}` },
     { id: 'corpusBytes', label: COPY.corpusBytes, value: `${data.occupiedBytes} / ${data.budgetBytes}` },
     { id: 'corpusRevision', label: COPY.revision, value: data.provenance.bundleRevisionSha256 ?? COPY.unknown, monospace: true },
     { id: 'corpusFetched', label: COPY.fetched, value: dependencyFetchedAt(data.provenance.fetchedAtMillis) },
-    ...data.countsByEcosystem.map((row) => ({ id: `corpus-${row.ecosystem}`, label: row.ecosystem, value: `${row.count}` })),
+    ...(store.corpusEcosystems.length > 0
+      ? store.corpusEcosystems.map((row) => {
+        const failure = store.corpusSyncFailures.find(item => item.ecosystem === row.ecosystem)
+        return { id: `corpus-${row.ecosystem}`, label: row.ecosystem,
+          value: failure === undefined
+            ? `${COPY[row.status.provenance.freshness]} · ${row.status.recordCount} ${COPY.records}`
+            : `${DEPENDENCY_CORPUS_FAILURE_COPY[failure.reason]}: ${failure.message}` }
+      })
+      : data.countsByEcosystem.map((row) => ({ id: `corpus-${row.ecosystem}`, label: row.ecosystem, value: `${row.count}` }))),
   ]
 })
 function evidenceEntries(bundle: AdvisoryBundleProvenance): DefinitionEntry[] {

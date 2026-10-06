@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { dependencyInsightReport, fixtures } from '../../../qa/ipc-mock'
 import * as api from '@/api/dependencyInsights'
-import { dependencyComparison, dependencyInsight, dependencyScope, deferred } from './dependencyInsightsFixtures'
+import { corpusSyncOutcome, partialCorpusSyncOutcome, dependencyComparison, dependencyInsight, dependencyScope, deferred } from './dependencyInsightsFixtures'
 import { DEPENDENCY_ONLINE_SCAN_ROW_LIMIT, DEPENDENCY_PAYLOAD_LIMITS } from '@/constants/dependencyInsights'
-import type { AdvisoryFreshness, DependencyInsight, DependencyInsightReport, IpcError, SyncAdvisoryCorpusRequest } from '@/types/generated/bindings'
+import type { AdvisoryCorpusStatus, AdvisoryFreshness, DependencyInsight, DependencyInsightReport, IpcError, SyncAdvisoryCorpusRequest } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({
   getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), analyzeDependencies: vi.fn(),
@@ -86,13 +86,13 @@ describe('dependencyInsights API', () => {
 })
 
 it('accepts coherent corpus snapshots and rejects incomplete fresh coverage or contradictory counts', async () => {
-  const data = { provenance: dependencyInsight().provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: 1048576,
+  const data: AdvisoryCorpusStatus = { provenance: dependencyInsight().provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: 1048576,
     countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 2 }] }
   mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data })
   await expect(api.getAdvisoryCorpusStatus()).resolves.toEqual(data)
   const request = { ecosystems: ['npm' as const, 'cratesIo' as const], budgetBytes: data.budgetBytes, force: false }
-  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data })
-  await expect(api.syncAdvisoryCorpus(request)).resolves.toEqual(data)
+  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusSyncOutcome(data) })
+  await expect(api.syncAdvisoryCorpus(request)).resolves.toEqual(corpusSyncOutcome(data))
   expect(mocks.syncAdvisoryCorpus).toHaveBeenCalledWith(request)
   for (const countsByEcosystem of [[],
     [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'npm', count: 2 }],
@@ -107,16 +107,25 @@ it('accepts coherent corpus snapshots and rejects incomplete fresh coverage or c
   await expect(api.getAdvisoryCorpusStatus()).resolves.toMatchObject({ provenance: { freshness: 'absent' } })
 })
 
+it('accepts a partial sync outcome and rejects missing ecosystem failure evidence', async () => {
+  const outcome = partialCorpusSyncOutcome()
+  const request = { ecosystems: ['npm' as const, 'cratesIo' as const], budgetBytes: outcome.status.budgetBytes, force: false }
+  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: outcome })
+  await expect(api.syncAdvisoryCorpus(request)).resolves.toEqual(outcome)
+  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: { ...outcome, failures: [] } })
+  await expect(api.syncAdvisoryCorpus(request)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+})
+
 it('Accepts exactly the reported enabled ecosystem subset and rejects unknown or duplicate ecosystems', async () => {
   const provenance = dependencyInsight().provenance
   const data = { provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: 1048576,
     countsByEcosystem: [{ ecosystem: 'npm' as const, count: 3 }] }
   mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data })
-  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data })
+  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusSyncOutcome(data) })
   await expect(api.getAdvisoryCorpusStatus()).resolves.toEqual(data)
-  await expect(api.syncAdvisoryCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false })).resolves.toEqual(data)
-  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: { ...data,
-    countsByEcosystem: [{ ecosystem: 'cratesIo', count: 3 }] } })
+  await expect(api.syncAdvisoryCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false })).resolves.toEqual(corpusSyncOutcome(data))
+  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: { ...corpusSyncOutcome(data), status: { ...data,
+    countsByEcosystem: [{ ecosystem: 'cratesIo', count: 3 }] } } })
   await expect(api.syncAdvisoryCorpus({ ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false }))
     .rejects.toMatchObject({ ipcError: { code: 'validation' } })
   const disabled = { ...data, recordCount: 0, countsByEcosystem: [],
@@ -136,13 +145,13 @@ it('Accepts exactly the reported enabled ecosystem subset and rejects unknown or
 it('Snapshots the requested sync ecosystems before validating the response', async () => {
   const data = { provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 4096,
     budgetBytes: 1048576, countsByEcosystem: [{ ecosystem: 'npm' as const, count: 1 }] }
-  const pending = deferred<{ status: 'ok'; data: typeof data }>()
+  const pending = deferred<{ status: 'ok'; data: ReturnType<typeof corpusSyncOutcome> }>()
   mocks.syncAdvisoryCorpus.mockReturnValue(pending.promise)
   const request: SyncAdvisoryCorpusRequest = { ecosystems: ['npm'], budgetBytes: data.budgetBytes, force: false }
   const syncing = api.syncAdvisoryCorpus(request)
   request.ecosystems.push('cratesIo')
-  pending.resolve({ status: 'ok', data })
-  await expect(syncing).resolves.toEqual(data)
+  pending.resolve({ status: 'ok', data: corpusSyncOutcome(data) })
+  await expect(syncing).resolves.toEqual(corpusSyncOutcome(data))
   expect(mocks.syncAdvisoryCorpus).toHaveBeenCalledWith({ ...request, ecosystems: ['npm'] })
 })
 

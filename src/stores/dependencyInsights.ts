@@ -10,7 +10,7 @@ import {
 } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
 import type {
-  AdvisoryCorpusStatus, ScheduledCorpusSnapshot, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+  AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, CorpusSyncFailure, EcosystemCorpusStatus, ScheduledCorpusSnapshot, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
   DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, IpcError, SyncAdvisoryCorpusRequest,
 } from '@/types/generated/bindings'
 
@@ -54,6 +54,8 @@ interface DependencyState {
   corpusSyncInFlight: boolean
   corpusSyncGeneration: number
   corpusSyncOutcome: CorpusSyncOutcome | null
+  corpusSyncFailures: CorpusSyncFailure[]
+  corpusEcosystems: EcosystemCorpusStatus[]
   detail: DependencyLoad<DependencyInsight>
   comparison: DependencyLoad<DependencyComparison>
   report: DependencyLoad<DependencyInsightReport>
@@ -134,6 +136,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     corpusSyncInFlight: false,
     corpusSyncGeneration: DEPENDENCY_GENERATION_INITIAL,
     corpusSyncOutcome: null,
+    corpusSyncFailures: [], corpusEcosystems: [],
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
   }),
   actions: {
@@ -195,10 +198,13 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.schedulerFailed = snapshot.error !== null
       this.completeCorpusSync(snapshot.error === null
         ? { kind: 'succeeded' } : { kind: 'refused', status: failed(snapshot.error).status })
-      this.corpus = snapshot.error === null
-        ? { status: snapshot.status?.provenance.freshness === 'fresh' ? 'unknown' : snapshot.status?.provenance.freshness ?? 'invalid',
-          data: snapshot.status, message: null, refusal: null }
-        : failed(snapshot.error)
+      if (snapshot.outcome !== null) {
+        this.acceptCorpusSync(snapshot.outcome)
+      } else {
+        this.corpusSyncFailures = []
+        this.corpusEcosystems = []
+        this.corpus = failed(snapshot.error)
+      }
     },
     clearSelection(): void {
       this.requestGeneration += DEPENDENCY_GENERATION_STEP
@@ -316,13 +322,16 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.corpusGeneration = generation
       this.corpus = empty('loading')
       try {
-        const data = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
+        const result = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
         if (generation !== this.corpusGeneration) return
         this.schedulerFailed = false
         if (request !== null) {
           this.completeCorpusSync()
+          this.acceptCorpusSync(result as AdvisoryCorpusSyncOutcome)
+        } else {
+          const data = result as AdvisoryCorpusStatus
+          this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
         }
-        this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
       } catch (reason: unknown) {
         if (request === null && generation === this.corpusGeneration) {
           this.corpus = failed(reason)
@@ -330,6 +339,8 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
           if (generation === this.corpusGeneration) {
             const failure = failed<AdvisoryCorpusStatus>(reason)
             this.completeCorpusSync({ kind: 'refused', status: failure.status })
+            this.corpusSyncFailures = []
+            this.corpusEcosystems = []
             this.corpus = failure
           }
         }
@@ -339,6 +350,8 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       const runtime = this as typeof this & CorpusRuntime
       const failure = failed<AdvisoryCorpusStatus>(reason)
       this.completeCorpusSync({ kind: 'refused', status: failure.status })
+      this.corpusSyncFailures = []
+      this.corpusEcosystems = []
       runtime[corpusStatusRequestKey] = undefined
       this.corpus = failure
     },
@@ -346,6 +359,13 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.corpusGeneration += DEPENDENCY_GENERATION_STEP
       this.corpusSyncGeneration += DEPENDENCY_GENERATION_STEP
       this.corpusSyncOutcome = outcome
+    },
+    acceptCorpusSync(outcome: AdvisoryCorpusSyncOutcome): void {
+      this.corpusSyncFailures = outcome.failures
+      this.corpusEcosystems = outcome.ecosystems
+      const data = outcome.status
+      this.corpus = { status: outcome.failures.length > 0 || data.provenance.freshness === 'fresh'
+        ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
     },
   },
 })

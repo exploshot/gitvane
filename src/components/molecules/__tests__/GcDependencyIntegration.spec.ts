@@ -17,7 +17,7 @@ import {
 } from '@/constants/dependencyInsights'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import * as dependencyInsightsApi from '@/api/dependencyInsights'
-import { advisoryCorpusStatus, FIRST_SCHEDULER_GENERATION, scheduledCorpusSnapshot } from '@/api/__tests__/dependencyInsightsFixtures'
+import { advisoryCorpusStatus, corpusSyncOutcome, FIRST_SCHEDULER_GENERATION, scheduledCorpusSnapshot } from '@/api/__tests__/dependencyInsightsFixtures'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
@@ -136,7 +136,7 @@ describe('dependency integration', () => {
     const initialAnalyses = commands.analyzeDependencies.mock.calls.length
     expect(initialAnalyses).toBeGreaterThanOrEqual(1)
     const store = useDependencyInsightsStore()
-    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusStatus() })
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusSyncOutcome(corpusStatus()) })
     await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
@@ -160,7 +160,7 @@ describe('dependency integration', () => {
     expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('failed')
     expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('failed')
 
-    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusStatus() })
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusSyncOutcome(corpusStatus()) })
     await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
     await flushPromises()
     expect(store.corpus.status).toBe('unknown')
@@ -185,7 +185,7 @@ describe('dependency integration', () => {
     wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
     await flushPromises()
     expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('invalid')
-    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusStatus() })
+    commands.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: corpusSyncOutcome(corpusStatus()) })
     await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
     await flushPromises()
     expect(wrapper.get('[data-dependency-token]').attributes('data-dependency-state')).toBe('clear')
@@ -255,7 +255,7 @@ describe('dependency integration', () => {
     await flushPromises()
     const initialAnalyses = commands.analyzeDependencies.mock.calls.length
     expect(initialAnalyses).toBeGreaterThanOrEqual(1)
-    const response = deferred<{ status: 'ok'; data: AdvisoryCorpusStatus }>()
+    const response = deferred<{ status: 'ok'; data: ReturnType<typeof corpusSyncOutcome> }>()
     commands.syncAdvisoryCorpus.mockReturnValue(response.promise)
     const store = useDependencyInsightsStore()
     const pending = store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: CORPUS_BUDGET_BYTES, force: false })
@@ -264,7 +264,7 @@ describe('dependency integration', () => {
     errorHandler({ payload: snapshot })
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)
-    response.resolve({ status: 'ok', data: corpusStatus() })
+    response.resolve({ status: 'ok', data: corpusSyncOutcome(corpusStatus()) })
     await pending
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(initialAnalyses + 1)

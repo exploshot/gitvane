@@ -174,12 +174,14 @@ async fn sync_installs_both_corpora_and_explicit_failure_emits_no_background_eve
     ]);
     let installed =
         sync.sync(directory.path().to_owned(), request(false), &transport).await.expect("install");
-    assert!(installed.record_count >= MIN_RECORDS);
-    assert!(installed.counts_by_ecosystem.len() >= 2);
-    assert_eq!(installed.provenance.freshness, AdvisoryFreshness::Fresh);
+    assert!(installed.status.record_count >= MIN_RECORDS);
+    assert!(installed.status.counts_by_ecosystem.len() >= 2);
+    assert_eq!(installed.status.provenance.freshness, AdvisoryFreshness::Fresh);
+    assert_eq!(installed.imported.len(), shared_types::DEPENDENCY_ECOSYSTEMS.len());
+    assert!(installed.failures.is_empty());
     assert_eq!(
-        installed.record_count,
-        installed.counts_by_ecosystem.iter().map(|row| row.count).sum::<u64>()
+        installed.status.record_count,
+        installed.status.counts_by_ecosystem.iter().map(|row| row.count).sum::<u64>()
     );
     let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
     let mut state = store::advisory::StateConnection::open(
@@ -202,7 +204,7 @@ async fn sync_installs_both_corpora_and_explicit_failure_emits_no_background_eve
         }),
     )
     .expect("initialize");
-    assert_eq!(get_advisory_corpus_status_impl().await.expect("status command"), installed);
+    assert_eq!(get_advisory_corpus_status_impl().await.expect("status command"), installed.status);
     sync_advisory_corpus_impl(SyncAdvisoryCorpusRequest {
         ecosystems: Vec::new(),
         budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
@@ -238,17 +240,31 @@ async fn failed_npm_sync_still_publishes_crates_io_and_returns_typed_failure() {
         response(&[], StatusCode::INTERNAL_SERVER_ERROR, false),
         response(CARGO_ARCHIVE, StatusCode::OK, false),
     ]);
-    let error = sync
+    let outcome = sync
         .sync(directory.path().to_owned(), request(false), &transport)
         .await
-        .expect_err("npm failure reported");
-    assert!(matches!(
-        error.into_shared_error(),
-        Error::DependencyInsights {
-            reason: DependencyInsightsRejection::CorpusSyncFailed { failures },
-        } if failures.contains(Ecosystem::Npm.name())
-            && failures.contains("unexpected HTTP status")
-    ));
+        .expect("partial sync reported");
+    assert_eq!(outcome.imported, vec![Ecosystem::CratesIo]);
+    assert_eq!(outcome.failures.len(), 1);
+    assert_eq!(outcome.failures[0].ecosystem, Ecosystem::Npm);
+    assert_eq!(outcome.failures[0].reason, shared_types::CorpusSyncFailureReason::Download);
+    assert!(outcome.failures[0].message.contains("unexpected HTTP status"));
+    assert_eq!(outcome.ecosystems.len(), shared_types::DEPENDENCY_ECOSYSTEMS.len());
+    assert_eq!(outcome.ecosystems[0].ecosystem, Ecosystem::Npm);
+    assert_eq!(outcome.ecosystems[0].status.provenance.freshness, AdvisoryFreshness::Absent);
+    assert_eq!(outcome.ecosystems[1].ecosystem, Ecosystem::CratesIo);
+    assert_eq!(outcome.ecosystems[1].status.provenance.freshness, AdvisoryFreshness::Fresh);
+    let lines =
+        ngg::dependency_insights_commands::implementation::advisory_corpus_sync_log_lines(&outcome);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], "advisory corpus synced: cratesIo=fresh");
+    assert!(lines[1].starts_with("advisory corpus sync failed: npm: "));
+    assert!(lines[1].contains("unexpected HTTP status"));
+    let scheduler =
+        ngg::dependency_insights_commands::implementation::AdvisorySchedulerStatus::default();
+    let snapshot = scheduler.record(&Ok(outcome.clone())).expect("record partial sync");
+    assert_eq!(snapshot.outcome, Some(outcome));
+    assert!(snapshot.error.is_none());
     let requests = transport.requests.lock().expect("requests");
     assert_eq!(requests.len(), shared_types::DEPENDENCY_ECOSYSTEMS.len());
     assert!(requests[1].0.as_str().contains("crates.io"));
@@ -280,7 +296,7 @@ async fn interrupted_or_invalid_sync_preserves_installed_status_and_lookup() {
     ]);
     let before =
         sync.sync(directory.path().to_owned(), request(false), &initial).await.expect("initial");
-    assert!(before.record_count >= MIN_RECORDS);
+    assert!(before.status.record_count >= MIN_RECORDS);
     let mut npm_only = request(true);
     npm_only.ecosystems = vec![Ecosystem::Npm];
     for failed in [
@@ -292,7 +308,7 @@ async fn interrupted_or_invalid_sync_preserves_installed_status_and_lookup() {
             .await
             .expect_err("refuse");
         let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
-        assert_eq!(corpus.status(now()).expect("snapshot"), before);
+        assert_eq!(corpus.status(now()).expect("snapshot"), before.status);
         let mut state = store::advisory::StateConnection::open(
             &directory.path().join(store::SQL_DATABASE_FILE_NAME),
         )
@@ -313,7 +329,7 @@ async fn conditional_sync_revalidates_installed_revision_and_force_bypasses_vali
     ]);
     let before =
         sync.sync(directory.path().to_owned(), request(false), &initial).await.expect("initial");
-    assert!(before.record_count >= MIN_RECORDS);
+    assert!(before.status.record_count >= MIN_RECORDS);
     let mut corpus = AdvisoryStore::open(directory.path()).expect("corpus");
     for (ecosystem, archive) in
         [(Ecosystem::Npm, NPM_ARCHIVE), (Ecosystem::CratesIo, CARGO_ARCHIVE)]
@@ -352,11 +368,14 @@ async fn conditional_sync_revalidates_installed_revision_and_force_bypasses_vali
         .sync(directory.path().to_owned(), request(false), &transport)
         .await
         .expect("conditional");
-    assert_eq!(after.record_count, before.record_count);
-    assert_eq!(after.provenance.bundle_revision_sha256, before.provenance.bundle_revision_sha256);
-    assert_eq!(after.counts_by_ecosystem, before.counts_by_ecosystem);
+    assert_eq!(after.record_count, before.status.record_count);
+    assert_eq!(
+        after.provenance.bundle_revision_sha256,
+        before.status.provenance.bundle_revision_sha256
+    );
+    assert_eq!(after.counts_by_ecosystem, before.status.counts_by_ecosystem);
     assert_eq!(after.provenance.freshness, AdvisoryFreshness::Fresh);
-    assert!(after.provenance.fetched_at_millis >= before.provenance.fetched_at_millis);
+    assert!(after.provenance.fetched_at_millis >= before.status.provenance.fetched_at_millis);
     {
         let requests = transport.requests.lock().expect("requests");
         assert!(requests.len() >= 2);
@@ -395,7 +414,7 @@ async fn invalid_sync_requests_never_contact_the_transport() {
         .sync(directory.path().to_owned(), request(false), &populated)
         .await
         .expect("valid control");
-    assert!(result.record_count >= MIN_RECORDS);
+    assert!(result.status.record_count >= MIN_RECORDS);
     assert!(populated.requests.lock().expect("control requests").len() >= 2);
 }
 
@@ -409,7 +428,7 @@ async fn changed_installed_revision_cannot_reuse_an_older_http_validator() {
     ]);
     let before =
         sync.sync(directory.path().to_owned(), request(false), &initial).await.expect("initial");
-    assert!(before.record_count >= MIN_RECORDS);
+    assert!(before.status.record_count >= MIN_RECORDS);
     let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
     let mut state = store::advisory::StateConnection::open(
         &directory.path().join(store::SQL_DATABASE_FILE_NAME),
@@ -489,7 +508,7 @@ async fn concurrent_sync_is_refused_and_cancellation_releases_the_download_lease
         .sync(directory.path().to_owned(), request(false), &populated)
         .await
         .expect("lease released");
-    assert!(installed.record_count >= MIN_RECORDS);
+    assert!(installed.status.record_count >= MIN_RECORDS);
     assert!(populated.requests.lock().expect("control requests").len() >= 2);
     assert!(unused.requests.lock().expect("unused requests").is_empty());
 }

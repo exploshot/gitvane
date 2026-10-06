@@ -2,22 +2,23 @@ use serde_json::json;
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
     ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS, AdvisoryBundleProvenance,
-    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
-    AdvisoryProvenance, AdvisorySeverity, AdvisorySeverityScale, AdvisorySourceKind,
-    AdvisoryVersionRange, AppSettings, ConstraintKind, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
+    AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, AdvisoryFinding, AdvisoryFreshness,
+    AdvisoryIdentifier, AdvisoryProvenance, AdvisorySeverity, AdvisorySeverityScale,
+    AdvisorySourceKind, AdvisoryVersionRange, AppSettings, ConstraintKind, CorpusSyncFailure,
+    CorpusSyncFailureReason, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
     DEFAULT_ADVISORY_SYNC_CADENCE_HOURS, DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEM_COUNT,
     DEPENDENCY_ECOSYSTEMS, DEPENDENCY_INSIGHT_STATUS_COUNT, DEPENDENCY_INSIGHT_STATUSES,
     DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint, DependencyAnalysisScope,
     DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
     DependencyInsightSettings, DependencyInsightStatus, Ecosystem, EcosystemAdvisoryCount,
-    MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES,
-    MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS, MAX_ADVISORY_LINKS,
-    MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS,
-    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
-    MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS, OSV_BULK_EXPORT_SOURCE_NAME,
-    PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource, ReleaseAvailability, ReleaseState,
-    ResolutionState, ResolvedVersion, SourceSpan, SurfaceDensity, SyncAdvisoryCorpusRequest,
-    TransmittablePackageName,
+    EcosystemCorpusStatus, MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES,
+    MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS,
+    MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS,
+    MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES,
+    MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS,
+    OSV_BULK_EXPORT_SOURCE_NAME, PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource,
+    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, SourceSpan,
+    SurfaceDensity, SyncAdvisoryCorpusRequest, TransmittablePackageName,
 };
 
 const DEPENDENCY_INSIGHTS_SOURCE: &str = include_str!("../src/dependency_insights.rs");
@@ -518,6 +519,38 @@ fn corpus_status_and_sync_request_carry_the_bundle_digest_and_per_ecosystem_coun
     assert_eq!(
         serde_json::from_value::<AdvisoryCorpusStatus>(encoded).expect("decode corpus status"),
         status
+    );
+
+    let outcome = AdvisoryCorpusSyncOutcome {
+        status: status.clone(),
+        ecosystems: DEPENDENCY_ECOSYSTEMS
+            .into_iter()
+            .map(|ecosystem| EcosystemCorpusStatus {
+                ecosystem,
+                status: AdvisoryCorpusStatus {
+                    counts_by_ecosystem: vec![EcosystemAdvisoryCount { ecosystem, count: 1 }],
+                    record_count: 1,
+                    ..status.clone()
+                },
+            })
+            .collect(),
+        imported: vec![Ecosystem::CratesIo],
+        failures: vec![CorpusSyncFailure {
+            ecosystem: Ecosystem::Npm,
+            reason: CorpusSyncFailureReason::Download,
+            message: "unexpected HTTP status".into(),
+        }],
+    };
+    let encoded = serde_json::to_value(&outcome).expect("serialize sync outcome");
+    assert_eq!(encoded["imported"], json!(["cratesIo"]));
+    assert_eq!(encoded["failures"][0]["reason"], json!("download"));
+    assert_eq!(
+        encoded["ecosystems"].as_array().expect("ecosystem statuses").len(),
+        DEPENDENCY_ECOSYSTEM_COUNT
+    );
+    assert_eq!(
+        serde_json::from_value::<AdvisoryCorpusSyncOutcome>(encoded).expect("decode sync outcome"),
+        outcome
     );
 
     let request = SyncAdvisoryCorpusRequest {

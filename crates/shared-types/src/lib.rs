@@ -173,9 +173,10 @@ pub use review_repository::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRe
 
 pub use dependency_insights::{
     ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS, AdvisoryBundleProvenance,
-    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
-    AdvisoryProvenance, AdvisoryRangeKind, AdvisoryRejectionCode, AdvisorySeverity,
-    AdvisorySeverityScale, AdvisorySourceKind, AdvisoryVersionRange, ConstraintKind,
+    AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, AdvisoryFinding, AdvisoryFreshness,
+    AdvisoryIdentifier, AdvisoryProvenance, AdvisoryRangeKind, AdvisoryRejectionCode,
+    AdvisorySeverity, AdvisorySeverityScale, AdvisorySourceKind, AdvisoryVersionRange,
+    ConstraintKind, CorpusSyncFailure, CorpusSyncFailureReason,
     DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
     DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEM_COUNT, DEPENDENCY_ECOSYSTEMS,
     DEPENDENCY_INSIGHT_STATUS_COUNT, DEPENDENCY_INSIGHT_STATUSES,
@@ -183,15 +184,15 @@ pub use dependency_insights::{
     DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightFailureReason,
     DependencyInsightReport, DependencyInsightSelector, DependencyInsightSettings,
     DependencyInsightStatus, DependencyRepositoryTarget, Ecosystem, EcosystemAdvisoryCount,
-    MAX_ADVISORY_AFFECTED_VERSIONS, MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES,
-    MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS,
-    MAX_ADVISORY_LINKS, MAX_ADVISORY_REJECTED_PACKAGES, MAX_ADVISORY_SUMMARY_BYTES,
-    MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES,
-    MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_SELECTION_ID_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
-    MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS, OSV_BULK_EXPORT_SOURCE_NAME,
-    PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource, RejectedAdvisoryPackage,
-    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, SourceSpan,
-    SyncAdvisoryCorpusRequest, TransmittablePackageName, default_enabled_ecosystems,
+    EcosystemCorpusStatus, MAX_ADVISORY_AFFECTED_VERSIONS, MAX_ADVISORY_ALIASES,
+    MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES,
+    MAX_ADVISORY_FINDINGS, MAX_ADVISORY_LINKS, MAX_ADVISORY_REJECTED_PACKAGES,
+    MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS,
+    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_SELECTION_ID_BYTES,
+    MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS,
+    OSV_BULK_EXPORT_SOURCE_NAME, PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource,
+    RejectedAdvisoryPackage, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
+    SourceSpan, SyncAdvisoryCorpusRequest, TransmittablePackageName, default_enabled_ecosystems,
 };
 
 pub use review_analysis::{

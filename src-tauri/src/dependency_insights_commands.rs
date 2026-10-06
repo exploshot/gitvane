@@ -3,9 +3,9 @@ use crate::ipc::dispatch::{self, GitOperationKind};
 use crate::provider_commands::ProviderService;
 use crate::review_repository::ReviewRepositoryService;
 use shared_types::{
-    AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyInsight,
-    DependencyInsightReport, DependencyInsightSelector, DependencyRepositoryTarget,
-    SyncAdvisoryCorpusRequest,
+    AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, DependencyAnalysisScope, DependencyComparison,
+    DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
+    DependencyRepositoryTarget, SyncAdvisoryCorpusRequest,
 };
 use std::sync::Arc;
 use tauri::State;
@@ -138,7 +138,7 @@ pub fn get_scheduled_advisory_corpus_status(
 #[specta::specta]
 pub async fn sync_advisory_corpus(
     request: SyncAdvisoryCorpusRequest,
-) -> Result<AdvisoryCorpusStatus, IpcError> {
+) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
     sync_advisory_corpus_impl(request).await
 }
 

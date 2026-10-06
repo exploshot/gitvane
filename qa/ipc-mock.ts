@@ -9,6 +9,7 @@ import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/cons
 import { REMOTE_CONNECT_FAILURE_SCHEMA_VERSION } from '@/constants/remoteConnect'
 import type {
   AdvisoryCorpusStatus,
+  AdvisoryCorpusSyncOutcome,
   AdvisoryProvenance,
   AgentRun,
   AgentRunPage,
@@ -508,6 +509,10 @@ const DEPENDENCY_SELECTION_GENERATION = 1
 const DEPENDENCY_INSIGHTS_PROVENANCE: AdvisoryProvenance = {
   source: 'osvBulkExport', bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent',
 }
+const QA_CORPUS_RECORDS_PER_ECOSYSTEM = 1
+const QA_CORPUS_DIGEST_HEX_LENGTH = 64
+const QA_CORPUS_REVISION = 'a'.repeat(QA_CORPUS_DIGEST_HEX_LENGTH)
+const QA_CORPUS_REQUEST_INVALID = 'Invalid QA advisory corpus request'
 function dependencyInsight(): DependencyInsight {
   return {
     identity: {
@@ -1158,7 +1163,28 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   get_advisory_corpus_status: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
   get_scheduled_advisory_corpus_status: (): null => null,
-  sync_advisory_corpus: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
+  sync_advisory_corpus: (args): AdvisoryCorpusSyncOutcome => {
+    const request = args?.request
+    const selected = typeof request === 'object' && request !== null && 'ecosystems' in request
+      ? request.ecosystems : null
+    if (!Array.isArray(selected) || selected.length === 0
+      || selected.length > DEPENDENCY_INSIGHTS_DEFAULT_ENABLED_ECOSYSTEMS.length
+      || new Set(selected).size !== selected.length
+      || !selected.every(ecosystem => ecosystem === 'npm' || ecosystem === 'cratesIo')) {
+      throw { code: 'validation', message: QA_CORPUS_REQUEST_INVALID } satisfies IpcError
+    }
+    const ecosystems = selected as Ecosystem[]
+    const status: AdvisoryCorpusStatus = { ...advisoryCorpusStatus(),
+      provenance: { source: 'osvBulkExport', bundleRevisionSha256: QA_CORPUS_REVISION,
+        fetchedAtMillis: Date.now(), freshness: 'fresh' },
+      recordCount: ecosystems.length * QA_CORPUS_RECORDS_PER_ECOSYSTEM,
+      occupiedBytes: QA_CORPUS_RECORDS_PER_ECOSYSTEM,
+      countsByEcosystem: ecosystems.map(ecosystem => ({ ecosystem, count: QA_CORPUS_RECORDS_PER_ECOSYSTEM })),
+    }
+    return { status, ecosystems: status.countsByEcosystem.map(row => ({ ecosystem: row.ecosystem,
+      status: { ...status, recordCount: row.count, countsByEcosystem: [row] } })),
+      imported: status.countsByEcosystem.map(row => row.ecosystem), failures: [] }
+  },
   scan_dependencies_online: (args): DependencyInsightReport => dependencyInsightReport(args),
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,

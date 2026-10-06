@@ -179,8 +179,11 @@ export const DEPENDENCY_DETAIL_COPY = {
   records: 'Advisory records', corpusBytes: 'Corpus bytes / budget',
   syncLocal: 'Download OSV advisory bundles for local matching. No package names are sent.',
   corpusStatus: 'Check corpus status', sync: 'Sync advisory corpus', loading: 'Loading',
-  fresh: 'Fresh', stale: 'Stale', absent: 'Absent', invalid: 'Invalid', osvBulkExport: 'OSV bulk export',
+  fresh: 'Fresh', stale: 'Stale', absent: 'Absent', invalid: 'Invalid', partial: 'Partial', osvBulkExport: 'OSV bulk export',
   noFindings: 'No advisory records returned', noComparison: 'Comparison has not been requested',
+} as const
+export const DEPENDENCY_CORPUS_FAILURE_COPY = {
+  download: 'Download failed', install: 'Install failed', worker: 'Installation worker failed',
 } as const
 export const DEPENDENCY_RELEASE_COPY = {
   known: 'Release metadata available', unknown: 'Release availability unknown',

@@ -110,6 +110,7 @@ const CRASH_PROCESS_ARGUMENT: &str = "read -r task || :; sleep 2";
 const CRASH_PROCESS_EXIT_WAIT: Duration = Duration::from_secs(3);
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
 const MODEL_FAMILY: &str = "codex";
+const API_MODEL_ID: &str = "gpt-4.1-mini";
 const MODEL_ACCOUNT_CAP: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const FAILED_PROCESS_ARGUMENT: &str = "read -r task || :; exit 1";
@@ -1207,7 +1208,7 @@ async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
     request.required_isolation = IsolationClass::MicroVm;
     request.input = request
         .input
-        .with_provider_model(ModelField::new("gpt-4.1-mini".to_owned()).expect("selected model"));
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"));
     let result = fixture.services.submit(request).await;
     assert!(matches!(
         result,

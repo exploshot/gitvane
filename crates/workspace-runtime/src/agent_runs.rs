@@ -128,7 +128,6 @@ struct LiveRun {
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_path: String,
     account_lease: Option<AccountLeaseGuard>,
-    account_package: Option<PoolPackage>,
 }
 
 struct OutputSlot {
@@ -834,7 +833,6 @@ impl RunServices {
         let started = self.start_prepared(prepared.clone(), grant, launch, lane_launch).await;
         match started {
             Ok((running, handle, host_mcp)) => {
-                let account_package = self.account_package(&running)?;
                 let handle = Arc::new(handle);
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
@@ -880,13 +878,7 @@ impl RunServices {
                 });
                 self.live.lock().await.insert(
                     run_id,
-                    LiveRun {
-                        handle: Arc::clone(&handle),
-                        permit,
-                        repository_path,
-                        account_lease,
-                        account_package,
-                    },
+                    LiveRun { handle: Arc::clone(&handle), permit, repository_path, account_lease },
                 );
                 let live = Arc::clone(&self.live);
                 let lifecycle = Arc::clone(&self.lifecycle);
@@ -898,23 +890,7 @@ impl RunServices {
                     let Some(entry) = entries.get_mut(&run_id) else {
                         return;
                     };
-                    let terminal_result = match entry.handle.take_provider_limit_signal().await {
-                        Some(signal) => {
-                            match (entry.account_lease.as_mut(), entry.account_package.as_ref()) {
-                                (Some(lease), Some(package)) => {
-                                    match lease.limited(package, &signal) {
-                                        Ok(PoolAdmission::Leased(_)) => terminal.await,
-                                        Ok(PoolAdmission::Queued) => Err(Error::AgentRun {
-                                            reason: AgentRunError::PoolCooling,
-                                        }),
-                                        Err(error) => Err(error),
-                                    }
-                                }
-                                _ => Err(Error::AgentRun { reason: AgentRunError::InvalidRequest }),
-                            }
-                        }
-                        None => terminal.await,
-                    };
+                    let terminal_result = terminal.await;
                     let current = match store.get_agent_run(run_id).await {
                         Ok(current) => current,
                         Err(error) => {

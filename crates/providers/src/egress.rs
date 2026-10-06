@@ -430,7 +430,7 @@ impl EgressService {
         transport: &(impl HttpTransport + ?Sized),
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressResponse> {
-        let session = &proxy.session().clone();
+        let session = &proxy.session.clone();
         if body.len() > MAX_REQUEST_BODY_BYTES
             || (request.method == EgressMethod::Get && !body.is_empty())
         {

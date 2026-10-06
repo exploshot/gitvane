@@ -1,7 +1,5 @@
 use git_engine::{
-    AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest, AgentWorktreeIdentity,
-    CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, LocalPullRequest,
-    LocalPullRequestId, LocalPullRequestState,
+    AgentWorktreeIdentity, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
 };
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
@@ -12,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
 use workspace_runtime::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, author_artifact,
-    prepare_author_worktree, publish_author,
+    prepare_author_worktree,
 };
 
 const REPOSITORY: &str = "/repository";
@@ -29,8 +27,6 @@ struct FakeGit {
     head_reads: Cell<usize>,
     head_unavailable: Cell<bool>,
     head_base: RefCell<Option<String>>,
-    creates: Cell<usize>,
-    advances: Cell<usize>,
 }
 
 impl FakeGit {
@@ -50,8 +46,6 @@ impl FakeGit {
             head_reads: Cell::new(0),
             head_unavailable: Cell::new(false),
             head_base: RefCell::new(None),
-            creates: Cell::new(0),
-            advances: Cell::new(0),
         }
     }
 }
@@ -87,31 +81,6 @@ impl AuthorGit for FakeGit {
     ) -> Result<()> {
         *self.positioned.borrow_mut() = Some(base.to_owned());
         Ok(())
-    }
-
-    fn create(
-        &self,
-        _repo_path: &str,
-        request: &CreateLocalPullRequestRequest,
-    ) -> Result<CreateLocalPullRequestOutcome> {
-        self.creates.set(self.creates.get() + 1);
-        let mut value = self.pull_request.clone();
-        value.id = request.id.clone();
-        value.title = request.title.clone();
-        value.base_oid = request.base.clone();
-        value.head_oid = request.head.clone();
-        Ok(CreateLocalPullRequestOutcome::Created(value))
-    }
-
-    fn advance(
-        &self,
-        _repo_path: &str,
-        request: &AdvanceLocalPullRequestHeadRequest,
-    ) -> Result<AdvanceLocalPullRequestHeadOutcome> {
-        self.advances.set(self.advances.get() + 1);
-        let mut value = self.pull_request.clone();
-        value.head_oid = request.head.clone();
-        Ok(AdvanceLocalPullRequestHeadOutcome::Advanced(value))
     }
 }
 
@@ -165,10 +134,6 @@ fn new_author_run_positions_from_chosen_base_and_exposes_committed_head() {
             .expect("completed run yields artifact");
     assert!(matches!(artifact, AuthorArtifact::New { base_oid, head_oid, .. }
         if base_oid == BASE && head_oid == NEXT_REVISION));
-    let published = publish_author(REPOSITORY, &record(task_ref, RunState::Completed), &git)
-        .expect("new pull request publishes");
-    assert_eq!(published.head_oid, NEXT_REVISION);
-    assert_eq!(git.creates.get(), 1);
 }
 
 #[test]
@@ -182,9 +147,6 @@ fn revision_run_starts_at_review_head_and_rejects_stale_feedback() {
             .expect("revision yields artifact");
     assert!(matches!(artifact, AuthorArtifact::Revision { id, expected_revision_oid, head_oid }
         if id == ID && expected_revision_oid == REVISION && head_oid == NEXT_REVISION));
-    publish_author(REPOSITORY, &record(task_ref.clone(), RunState::Completed), &git)
-        .expect("revision publishes");
-    assert_eq!(git.advances.get(), 1);
     git.pull_request.revision_oid = NEXT_REVISION.to_owned();
     git.pull_request.head_oid = NEXT_REVISION.to_owned();
     assert!(author_artifact(REPOSITORY, &record(task_ref, RunState::Completed), &git).is_ok());

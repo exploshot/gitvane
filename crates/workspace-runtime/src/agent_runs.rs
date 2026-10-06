@@ -1,6 +1,6 @@
 use crate::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, GitAuthor, author_artifact,
-    prepare_author_worktree, publish_author,
+    prepare_author_worktree,
 };
 use crate::agent_bus::BusService;
 use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
@@ -1674,25 +1674,6 @@ impl RunServices {
                                 return;
                             }
                             entry.account_lease = None;
-                            if settled.run.kind == RunKind::Author
-                                && settled.run.state == RunState::Completed
-                            {
-                                let repository_path = entry.repository_path.clone();
-                                let record = settled.clone();
-                                match tokio::task::spawn_blocking(move || {
-                                    publish_author(&repository_path, &record, &GitAuthor)
-                                })
-                                .await
-                                {
-                                    Ok(Ok(_)) => {}
-                                    Ok(Err(error)) => {
-                                        eprintln!("agent author publication unavailable: {error}");
-                                    }
-                                    Err(error) => {
-                                        eprintln!("agent author publication stopped: {error}");
-                                    }
-                                }
-                            }
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
                                 Ok(_) => {
                                     entries.remove(&run_id);

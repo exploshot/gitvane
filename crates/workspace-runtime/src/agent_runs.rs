@@ -5,10 +5,9 @@ use crate::agent_author::{
 use crate::agent_bus::BusService;
 use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use crate::jobs::{GitScheduler, MutationInterruption};
-use crate::lease_gate::LeaseMutationAdmission;
+use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::mutations::MutationAdmission;
-use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
@@ -20,8 +19,9 @@ use agents::{
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
-    RepositoryLeasePermit, RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle,
-    RunTransition, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
+    RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle,
+    RunLifecycle, RunTransition, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority,
+    apply_run_transition,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree,
@@ -65,7 +65,7 @@ use store::{
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
-use crate::repository_leases::RepositoryLocalLeasePermit;
+use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
 use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
@@ -980,9 +980,7 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        if (capacity > 0 && count_active(self.store.as_ref()).await? >= capacity)
-            || has_unresolved_owner(self.store.as_ref(), &run.repository_id, run.run_id).await?
-        {
+        if capacity > 0 && count_active(self.store.as_ref()).await? >= capacity {
             return Ok(run);
         }
         if self.store.agent_run_has_unread_output(run.run_id).await? {
@@ -2750,12 +2748,19 @@ impl RunServices {
             .scope
             .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
         let admission = Arc::new(self.scope.admit(&path)?);
-        let lease = inspect_live_repository_lease(Arc::clone(&self.scope), admission)?;
+        let repository_path = path.to_str().ok_or_else(persistence)?;
+        let worktree_path = agent_worktree_path(repository_path, record.run.run_id)?;
+        let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+            Arc::clone(&self.scope),
+            Arc::clone(&admission),
+            &worktree_path,
+        )?;
+        let lease = backend.live_record().map_err(|error| map_lease_error(&admission, error))?;
         Ok(lease.is_some_and(|lease| {
-            lease.lease_id == lease_id
-                && lease.fence == fence
-                && lease.owner == owner
-                && lease.state == RepositoryLeaseState::Active
+            lease.holder().lease_id().to_hex() == lease_id
+                && lease.fence().get() == fence
+                && lease.holder().owner() == owner
+                && lease.status() == RepositoryLeaseStatus::Active
         }))
     }
 
@@ -3221,29 +3226,6 @@ async fn count_active(store: &SqlStore) -> Result<usize> {
         match page.next_cursor {
             Some(next) => cursor = Some(next),
             None => return Ok(count),
-        }
-    }
-}
-
-async fn has_unresolved_owner(
-    store: &SqlStore,
-    repository_id: &str,
-    run_id: AgentRunId,
-) -> Result<bool> {
-    let mut cursor = None;
-    loop {
-        let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
-        if page.rows.iter().any(|record| {
-            record.run.repository_id == repository_id
-                && record.run.run_id != run_id
-                && record.run.state != RunState::Paused
-                && record.owner_instance_id.is_some()
-        }) {
-            return Ok(true);
-        }
-        match page.next_cursor {
-            Some(next) => cursor = Some(next),
-            None => return Ok(false),
         }
     }
 }

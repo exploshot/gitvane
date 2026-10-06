@@ -10,6 +10,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use shared_types::agent_runtime::AgentRunId;
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::FileExt;
@@ -22,6 +23,7 @@ const ARBITER_ATTEMPTS: usize = 50;
 const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
 const CONTROL: &str = "gitvane-lease-control";
+const RUN_LOCK: &str = "gitvane-lease-run";
 const DROP_UNLOCK_FAILURE: &str = "repository lease drop unlock failed";
 #[cfg(feature = "lease-test-support")]
 const CONTENDED_MARKER_ENV: &str = "GITVANE_TEST_LEASE_CONTENDED_MARKER";
@@ -154,6 +156,10 @@ pub struct RepositoryLocalLeaseBackend {
     common: PathBuf,
     directory: Arc<File>,
     directory_id: Id,
+    lock_name: String,
+    control_name: String,
+    rotating_lock_prefix: String,
+    run_worktree: bool,
     #[cfg(feature = "lease-test-support")]
     hook: Option<Arc<dyn RepositoryLeaseTestHook>>,
 }
@@ -200,6 +206,10 @@ impl RepositoryLocalLeaseBackend {
             admission,
             directory: Arc::new(directory),
             directory_id,
+            lock_name: LOCK.to_owned(),
+            control_name: CONTROL.to_owned(),
+            rotating_lock_prefix: ROTATING_LOCK.to_owned(),
+            run_worktree: false,
             #[cfg(feature = "lease-test-support")]
             hook: None,
         })
@@ -210,17 +220,24 @@ impl RepositoryLocalLeaseBackend {
         admission: Arc<RepositoryAdmission>,
         worktree_path: &Path,
     ) -> shared_errors::Result<Self> {
+        let invalid = || shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::InvalidRequest,
+        };
         if !worktree_path.is_absolute()
-            || !worktree_path.components().all(|component| {
-                matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
-            })
+            || worktree_path.parent()
+                != Some(admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).as_path())
         {
-            return Err(shared_errors::Error::AgentRun {
-                reason: shared_errors::AgentRunError::InvalidRequest,
-            });
+            return Err(invalid());
         }
+        let name = worktree_path.file_name().and_then(|name| name.to_str()).ok_or_else(invalid)?;
+        let run_id = AgentRunId::try_from(name.to_owned()).map_err(|_| invalid())?;
         let mut backend = Self::new(scope, admission)?;
         backend.canonical = worktree_path.to_path_buf();
+        let prefix = format!("{RUN_LOCK}-{}", run_id.to_hex());
+        backend.lock_name = format!("{prefix}.lock");
+        backend.control_name = format!("{prefix}-control");
+        backend.rotating_lock_prefix = format!("{prefix}-rotating");
+        backend.run_worktree = true;
         Ok(backend)
     }
     #[cfg(feature = "lease-test-support")]
@@ -308,6 +325,10 @@ impl RepositoryLocalLeaseBackend {
             common: self.common.clone(),
             directory: self.directory.clone(),
             directory_id: self.directory_id,
+            lock_name: self.lock_name.clone(),
+            control_name: self.control_name.clone(),
+            rotating_lock_prefix: self.rotating_lock_prefix.clone(),
+            run_worktree: self.run_worktree,
             #[cfg(feature = "lease-test-support")]
             hook: self.hook.clone(),
         }
@@ -331,6 +352,7 @@ pub struct RepositoryLocalLeasePermit {
     backend: RepositoryLocalLeaseBackend,
     grant: RepositoryLeaseGrant,
     lock: File,
+    _checkout_guard: Option<File>,
     control: File,
     instance: String,
     lock_id: Id,
@@ -528,6 +550,18 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
     fn try_acquire(&self, request: RepositoryLeaseAcquire) -> LeaseResult<Self::Permit> {
         self.check_request(&request)?;
         let _arbiter = arbiter(self)?;
+        let checkout_guard = if self.run_worktree {
+            let mut checkout = self.copy();
+            checkout.lock_name = LOCK.to_owned();
+            let (lock, _) = lock_state(&checkout, request.holder().lease_id().to_hex())?;
+            match flock(&lock, FlockOperation::NonBlockingLockShared) {
+                Ok(()) => Some(lock),
+                Err(error) if error == Errno::WOULDBLOCK => return Err(LeaseError::Occupied),
+                Err(error) => return Err(io(error)),
+            }
+        } else {
+            None
+        };
         let (mut lock, state) = lock_state(self, request.holder().lease_id().to_hex())?;
         match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {
@@ -561,7 +595,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                     let (replacement, replacement_state) = existing_lock(self)?;
                     lock = replacement;
                     flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(io)?;
-                    return self.acquire_held(request, lock, replacement_state);
+                    return self.acquire_held(request, lock, replacement_state, checkout_guard);
                 }
                 return Err(LeaseError::RepositoryLeaseOccupied {
                     owner: incumbent.record.holder().owner().to_owned(),
@@ -570,7 +604,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             }
             Err(error) => return Err(io(error)),
         }
-        self.acquire_held(request, lock, state)
+        self.acquire_held(request, lock, state, checkout_guard)
     }
     fn inspect(&self, common: &Path) -> LeaseResult<RepositoryLeaseControlRecord> {
         self.validate()?;
@@ -624,9 +658,10 @@ impl RepositoryLocalLeaseBackend {
         request: RepositoryLeaseAcquire,
         lock: File,
         state: LockState,
+        checkout_guard: Option<File>,
     ) -> LeaseResult<RepositoryLocalLeasePermit> {
         let held = lock.try_clone().map_err(|_| LeaseError::StateUnavailable)?;
-        match self.acquire_locked(request, lock, state) {
+        match self.acquire_locked(request, lock, state, checkout_guard) {
             Ok(permit) => Ok(permit),
             Err(error) => {
                 flock(&held, FlockOperation::Unlock).map_err(io)?;
@@ -639,6 +674,7 @@ impl RepositoryLocalLeaseBackend {
         request: RepositoryLeaseAcquire,
         mut lock: File,
         state: LockState,
+        checkout_guard: Option<File>,
     ) -> LeaseResult<RepositoryLocalLeasePermit> {
         let (mut control, initialized, state) = control_state(self, &mut lock, state)?;
         if initialized {
@@ -680,6 +716,7 @@ impl RepositoryLocalLeaseBackend {
             backend: self.copy(),
             grant: RepositoryLeaseGrant::new(self.common.clone(), record)?,
             lock,
+            _checkout_guard: checkout_guard,
             control,
             instance: state.instance,
             lock_id: state.lock,
@@ -729,6 +766,7 @@ impl RepositoryLocalLeaseBackend {
             backend: self.copy(),
             grant,
             lock,
+            _checkout_guard: None,
             control,
             instance: state.instance,
             lock_id: state.lock,
@@ -802,7 +840,7 @@ fn rotate_broken_lock(
     let mut random = [0u8; 16];
     getrandom::fill(&mut random).map_err(|_| LeaseError::RandomUnavailable)?;
     let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let temporary = format!("{ROTATING_LOCK}-{suffix}");
+    let temporary = format!("{}-{suffix}", backend.rotating_lock_prefix);
     let file: File = openat(
         &*backend.directory,
         temporary.as_str(),
@@ -838,7 +876,13 @@ fn rotate_broken_lock(
         replacement.sync_all().map_err(state)?;
         #[cfg(feature = "lease-test-support")]
         backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationRename)?;
-        renameat(&*backend.directory, temporary.as_str(), &*backend.directory, LOCK).map_err(io)?;
+        renameat(
+            &*backend.directory,
+            temporary.as_str(),
+            &*backend.directory,
+            backend.lock_name.as_str(),
+        )
+        .map_err(io)?;
         Ok(replacement_id)
     })();
     let replacement_id = match prepared {
@@ -868,7 +912,7 @@ fn lock_state(
 ) -> LeaseResult<(File, LockState)> {
     match openat(
         &*backend.directory,
-        LOCK,
+        backend.lock_name.as_str(),
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         mode(),
     ) {
@@ -886,7 +930,7 @@ fn lock_state(
             backend.phase(RepositoryLeaseTestPhase::BeforeLockCreate);
             let file = openat(
                 &*backend.directory,
-                LOCK,
+                backend.lock_name.as_str(),
                 OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
                 mode(),
             )
@@ -923,7 +967,7 @@ fn existing_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<(File, Lo
 fn optional_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<Option<(File, LockState)>> {
     let file = match openat(
         &*backend.directory,
-        LOCK,
+        backend.lock_name.as_str(),
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         mode(),
     ) {
@@ -949,7 +993,7 @@ fn control_state(
         Stage::NoControl => {
             let file = openat(
                 &*backend.directory,
-                CONTROL,
+                backend.control_name.as_str(),
                 OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
                 mode(),
             )
@@ -986,7 +1030,7 @@ fn control_state(
 fn existing_control(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> {
     let file = openat(
         &*backend.directory,
-        CONTROL,
+        backend.control_name.as_str(),
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         mode(),
     )

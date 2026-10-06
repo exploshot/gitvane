@@ -86,12 +86,9 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
             for path in glob.glob(str(ROOT / pattern), recursive=True)
             if Path(path).is_file()
         }
-        sources = list((ROOT / 'crates').glob('**/tests/**/*.rs'))
-        sources.extend((ROOT / 'src-tauri/tests').rglob('*.rs'))
+        sources = [path for path in mounted if path.suffix == '.rs' and 'tests' in path.parts]
         targets = set()
         for source_path in sources:
-            if source_path.resolve() not in mounted:
-                continue
             items = repin.tokens(source_path.read_text())
             for index in range(len(items) - 8):
                 if items[index:index + 4] != ['#', '[', 'path', '=']:

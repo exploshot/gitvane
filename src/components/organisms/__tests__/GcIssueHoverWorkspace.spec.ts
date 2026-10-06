@@ -306,7 +306,7 @@ describe('workspace issue integration', () => {
     const selected = vi.fn()
     const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcCommitGraphRow, { commit: { ...childCommit, summary: 'Fix NGG-1' }, refs: [], selected: false, now: FIXTURE_NOW_MS, onSelect: selected }) } })
     await flushPromises()
-    const pill = wrapper.get('.issue-pill')
+    const pill = wrapper.get<HTMLElement>('.issue-pill')
     expect(pill.element.parentElement?.closest('button')).toBeNull()
     await pill.trigger('keydown', { key: 'Enter' }); expect(selected).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()

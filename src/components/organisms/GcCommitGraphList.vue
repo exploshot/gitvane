@@ -145,7 +145,9 @@ function onDragEnd(): void {
   window.removeEventListener('drop', onDragEnd)
 }
 onBeforeUnmount(onDragEnd)
-watch(() => props.commits, () => commitHover.value?.dismiss())
+watch(() => props.commits, (commits, previous) => {
+  if (commits.length !== previous.length || commits.some((commit, index) => commit.sha !== previous[index]?.sha)) commitHover.value?.dismiss()
+})
 const layoutMatchesCommits = computed(() => graphLayoutMatches(props.commits, props.layout))
 const hoverNodes = computed(() => layoutMatchesCommits.value ? displayRows.value.slice(firstVisibleRow.value, firstVisibleRow.value + GRAPH_HOVER_NODE_LIMIT).map(row => row.kind === 'commit' ? row.commit : { sha: row.key, parents: [row.worktree.headOid] }) : [])
 const hover = useGraphHover(hoverNodes, computed(() => JSON.stringify([props.repositoryKey, props.contextKey, props.query])))

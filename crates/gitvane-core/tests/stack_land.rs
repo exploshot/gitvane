@@ -80,12 +80,12 @@ fn fixture() -> Fixture {
             StackNode {
                 branch_name: FIRST.to_owned(),
                 tip_oid: first_oid.to_string(),
-                provider_binding: Some(binding(FIRST_NUMBER, first_oid)),
+                provider_binding: Some(binding(FIRST_NUMBER, first_oid, FIRST_BASE)),
             },
             StackNode {
                 branch_name: SECOND.to_owned(),
                 tip_oid: second_oid.to_string(),
-                provider_binding: Some(binding(SECOND_NUMBER, second_oid)),
+                provider_binding: Some(binding(SECOND_NUMBER, second_oid, FIRST)),
             },
         ],
         edges: vec![
@@ -111,7 +111,7 @@ fn fixture() -> Fixture {
     Fixture { directory, repository, stack, first_oid }
 }
 
-fn binding(number: u64, oid: git2::Oid) -> StackProviderBinding {
+fn binding(number: u64, oid: git2::Oid, target_branch: &str) -> StackProviderBinding {
     StackProviderBinding {
         provider: ProviderKind::GitHub,
         account_id: "account-1".to_owned(),
@@ -119,7 +119,7 @@ fn binding(number: u64, oid: git2::Oid) -> StackProviderBinding {
         source_repository_id: None,
         change_request_number: number,
         last_seen_head_oid: oid.to_string(),
-        target_branch: TRUNK.to_owned(),
+        target_branch: target_branch.to_owned(),
         state: ProviderRequestState::Open,
     }
 }

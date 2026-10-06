@@ -1062,9 +1062,9 @@ async fn remote_worker_revocation_retains_lease_until_clean_vm_stop() -> TestRes
     .await?;
     let held = daemon.leases.snapshot()?;
     assert_eq!(held.len(), 1);
-    assert!(revocation.await??);
-    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    assert!(!revocation.is_finished());
     gate.notify_one();
+    assert!(timeout(WAIT, revocation).await???);
     let frames = daemon.until_terminal(&lease).await?;
     assert_eq!(frames.len(), 1);
     assert!(daemon.leases.snapshot()?.is_empty());

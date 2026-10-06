@@ -36,9 +36,10 @@ ADDITIONAL_TESTS = (
     ('agents', 'process', 33),
     ('agents', 'cli_driver', 25),
     ('agents', 'run_output', 8),
+    ('daemon-binding', 'worker_binding', 30),
 )
-TOOLS_CI_TEST_COUNT = 193
-TOOLS_CI_TEST_DIGEST = 'acb5bc1762bb54659fa7f57aca02297753ac1dc8428df6a36c48a9a94b66b21c'
+TOOLS_CI_TEST_COUNT = 194
+TOOLS_CI_TEST_DIGEST = 'a19860042b758a8f6a015706cd16d75ecbeb3dccfe7b5caac0965df18962e6bf'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -67,6 +68,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents/process': '0b3defbb1cef5fb453833d134ff3fe9649283067e3a14d7affe42a12b94732aa',
     'agents/cli_driver': '5f634963873442841444c3c89a37f859af3d57b37b18ccbbcd853476673adaa2',
     'agents/run_output': '1ecd2f12ff2eab8e91645e38d544ef9073385d2052eecdcafc829ed21fb2738c',
+    'daemon-binding/worker_binding': '3a54256b466997cd52ec417c8005435d340c4ecf24cb9f0fd188e1540b8f82cb',
     'store': '209a9f30b8169d9ce545b9b1b0022f57c9eea51ddaa0d1ad07b0d2f4f65ff773',
     'providers': '7ea487fe15ecda1452648fb21d01612c83ffe6308a7ecedde56ebaf83c2fdf34',
     'shared-errors': '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093',

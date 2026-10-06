@@ -34,6 +34,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('Cargo.toml', includes)
         self.assertIn('Cargo.lock', includes)
         self.assertIn('tools/tauri-wdio/README.md', includes)
+        self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
         self.assertEqual(len(EXPECTED_MODULES), 7)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):

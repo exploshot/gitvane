@@ -31,6 +31,7 @@ use shared_types::agent_runtime::{
     validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
+use shared_types::agent_tooling::LimitSignal;
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::microvm::GuestExit;
 use shared_types::microvm::SessionDescription;
@@ -128,12 +129,15 @@ struct LiveRun {
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_path: String,
     account_lease: Option<AccountLeaseGuard>,
+    account_package: Option<PoolPackage>,
 }
 
 struct OutputSlot {
     value: AsyncMutex<Option<Result<AgentRunOutput>>>,
+    limit_signal: AsyncMutex<Option<LimitSignal>>,
     notify: Notify,
     consumed: AtomicBool,
+    finished: AtomicBool,
 }
 
 #[cfg(feature = "test-support")]
@@ -466,29 +470,49 @@ impl RunServices {
             PoolAdmission::Queued => Ok(None),
             PoolAdmission::Leased(lease) => {
                 let lease = AccountLeaseGuard::new(Arc::clone(pool), lease);
-                if let Some(dispatcher) = &self.lane_dispatcher {
-                    let input = record.input.clone().ok_or_else(|| {
-                        run_error(AgentRunError::InputUnavailable {
-                            run_id: record.run.run_id.to_hex(),
-                        })
-                    })?;
-                    let model = input
-                        .provider_model()
-                        .cloned()
-                        .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
-                    let request = AgentLaunchRequest::new(
-                        input,
-                        LANE_MCP_CONFIG_PATH.to_owned(),
-                        vec![model.clone()],
-                        Vec::new(),
-                    )?;
-                    let dispatch = dispatcher.prepare_leased(&package, &model, &request, lease)?;
-                    Ok(Some((Some(dispatch.lease), Some(dispatch.launch))))
-                } else {
-                    Ok(Some((Some(lease), None)))
-                }
+                self.prepare_account_dispatch(record, &package, lease).map(Some)
             }
         }
+    }
+
+    fn prepare_account_dispatch(
+        &self,
+        record: &AgentRunRecord,
+        package: &PoolPackage,
+        lease: AccountLeaseGuard,
+    ) -> Result<(Option<AccountLeaseGuard>, Option<LaneLaunch>)> {
+        let Some(dispatcher) = &self.lane_dispatcher else {
+            return Ok((Some(lease), None));
+        };
+        let input = record.input.clone().ok_or_else(|| {
+            run_error(AgentRunError::InputUnavailable { run_id: record.run.run_id.to_hex() })
+        })?;
+        let model = input
+            .provider_model()
+            .cloned()
+            .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
+        let request = AgentLaunchRequest::new(
+            input,
+            LANE_MCP_CONFIG_PATH.to_owned(),
+            vec![model.clone()],
+            Vec::new(),
+        )?;
+        let dispatch = dispatcher.prepare_leased(package, &model, &request, lease)?;
+        Ok((Some(dispatch.lease), Some(dispatch.launch)))
+    }
+
+    async fn dispatch_fallback(&self, run_id: AgentRunId, lease: AccountLeaseGuard) -> Result<()> {
+        let _dispatch = self.dispatch_lock.lock().await;
+        let record = self.store.get_agent_run(run_id).await?;
+        if record.run.state != RunState::Queued {
+            return Ok(());
+        }
+        let package = self.account_package(&record)?.ok_or_else(persistence)?;
+        let (account_lease, lane_launch) =
+            self.prepare_account_dispatch(&record, &package, lease)?;
+        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
+        self.dispatch(record.run, launch, account_lease, lane_launch).await?;
+        Ok(())
     }
 
     fn dispatch_capacity(&self, record: &AgentRunRecord) -> Result<usize> {
@@ -826,10 +850,15 @@ impl RunServices {
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();
+        let observe_cli_limits = matches!(&lane_launch, Some(LaneLaunch::Subscription(_)));
+        #[cfg(feature = "test-support")]
+        let observe_cli_limits = observe_cli_limits
+            || run.required_isolation == IsolationClass::DirectProcess && account_lease.is_some();
         let prepared = self
             .lifecycle
             .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
             .await?;
+        let account_package = self.account_package(&prepared)?;
         let started = self.start_prepared(prepared.clone(), grant, launch, lane_launch).await;
         match started {
             Ok((running, handle, host_mcp)) => {
@@ -862,28 +891,47 @@ impl RunServices {
                 }
                 let slot = Arc::new(OutputSlot {
                     value: AsyncMutex::new(None),
+                    limit_signal: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
+                    finished: AtomicBool::new(false),
                 });
                 self.outputs.lock().await.insert(run_id, Arc::clone(&slot));
                 let output_handle = Arc::clone(&handle);
+                let terminal_slot = Arc::clone(&slot);
                 tokio::spawn(async move {
                     let result = async {
                         let mut stream = output_handle.take_output().await?;
-                        validate_runner_output(run_id, &mut stream).await
+                        validate_runner_output_with_limit(run_id, &mut stream, observe_cli_limits)
+                            .await
                     }
                     .await;
-                    *slot.value.lock().await = Some(result);
+                    let output = match result {
+                        Ok((output, signal)) => {
+                            *slot.limit_signal.lock().await = signal;
+                            Ok(output)
+                        }
+                        Err(error) => Err(error),
+                    };
+                    *slot.value.lock().await = Some(output);
+                    slot.finished.store(true, Ordering::Release);
                     slot.notify.notify_waiters();
                 });
                 self.live.lock().await.insert(
                     run_id,
-                    LiveRun { handle: Arc::clone(&handle), permit, repository_path, account_lease },
+                    LiveRun {
+                        handle: Arc::clone(&handle),
+                        permit,
+                        repository_path,
+                        account_lease,
+                        account_package,
+                    },
                 );
                 let live = Arc::clone(&self.live);
                 let lifecycle = Arc::clone(&self.lifecycle);
                 let store = Arc::clone(&self.store);
                 let queue_notify = Arc::clone(&self.queue_notify);
+                let services = self.clone();
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
                     let mut entries = live.lock().await;
@@ -891,6 +939,20 @@ impl RunServices {
                         return;
                     };
                     let terminal_result = terminal.await;
+                    let signal = if terminal_result.is_ok() && entry.account_lease.is_some() {
+                        loop {
+                            let notified = terminal_slot.notify.notified();
+                            tokio::pin!(notified);
+                            notified.as_mut().enable();
+                            if terminal_slot.finished.load(Ordering::Acquire) {
+                                break;
+                            }
+                            notified.await;
+                        }
+                        terminal_slot.limit_signal.lock().await.take()
+                    } else {
+                        None
+                    };
                     let current = match store.get_agent_run(run_id).await {
                         Ok(current) => current,
                         Err(error) => {
@@ -908,6 +970,72 @@ impl RunServices {
                             return;
                         }
                     };
+                    if let Some(signal) = signal {
+                        match lifecycle
+                            .stop(
+                                run_id,
+                                current.run.revision,
+                                entry.permit.as_ref(),
+                                entry.handle.as_ref(),
+                            )
+                            .await
+                        {
+                            Ok(stop) if stop.confirmed() => {}
+                            Ok(_) => {
+                                eprintln!("agent run limit stop unconfirmed");
+                                return;
+                            }
+                            Err(error) => {
+                                eprintln!("agent run limit stop failed: {error}");
+                                return;
+                            }
+                        };
+                        let Some(package) = entry.account_package.as_ref() else {
+                            eprintln!("agent run limit package missing");
+                            return;
+                        };
+                        let Some(lease) = entry.account_lease.as_mut() else {
+                            eprintln!("agent run limit lease missing");
+                            return;
+                        };
+                        let admission = match lease.limited(package, &signal) {
+                            Ok(admission) => admission,
+                            Err(Error::AgentRun { reason: AgentRunError::PoolCooling }) => {
+                                PoolAdmission::Queued
+                            }
+                            Err(error) => {
+                                eprintln!("model account limit settlement failed: {error}");
+                                return;
+                            }
+                        };
+                        if let Err(error) = transition_record_async(
+                            store.as_ref(),
+                            &current,
+                            RunTransition::RetryAfterLimit,
+                        )
+                        .await
+                        {
+                            eprintln!("agent run limit requeue failed: {error}");
+                            return;
+                        }
+                        services.outputs.lock().await.remove(&run_id);
+                        let fallback = match admission {
+                            PoolAdmission::Leased(_) => entry.account_lease.take(),
+                            PoolAdmission::Queued => {
+                                entry.account_lease = None;
+                                None
+                            }
+                        };
+                        entries.remove(&run_id);
+                        drop(entries);
+                        if let Some(lease) = fallback
+                            && let Err(error) = services.dispatch_fallback(run_id, lease).await
+                        {
+                            eprintln!("agent run fallback dispatch failed: {error}");
+                        }
+                        queue_notify.notify_one();
+                        return;
+                    }
                     let settled = match terminal_result {
                         Ok(()) => {
                             lifecycle
@@ -2064,6 +2192,14 @@ pub async fn validate_runner_output(
     run_id: AgentRunId,
     stream: &mut RunnerOutputStream,
 ) -> Result<AgentRunOutput> {
+    validate_runner_output_with_limit(run_id, stream, false).await.map(|(output, _)| output)
+}
+
+async fn validate_runner_output_with_limit(
+    run_id: AgentRunId,
+    stream: &mut RunnerOutputStream,
+    observe_cli_limits: bool,
+) -> Result<(AgentRunOutput, Option<LimitSignal>)> {
     let mut bytes = Vec::new();
     let mut invalid = false;
     let terminal = loop {
@@ -2116,12 +2252,18 @@ pub async fn validate_runner_output(
     };
     let text = String::from_utf8(bytes)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
-    AgentRunOutput::new(
+    let signal = if observe_cli_limits {
+        agents::limit_signal_from_cli_output(text.as_bytes())?
+    } else {
+        None
+    };
+    let output = AgentRunOutput::new(
         BoundedText::new(text)
             .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?,
         Vec::new(),
         terminal,
-    )
+    )?;
+    Ok((output, signal))
 }
 
 #[derive(Clone, Copy)]

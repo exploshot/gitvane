@@ -751,6 +751,7 @@ pub enum RunTransition {
     Failed(RunFailure),
     RecoveryBlocked(RunFailure),
     Requeued,
+    RetryAfterLimit,
     Cleanup(WorktreeDisposition),
 }
 
@@ -792,6 +793,7 @@ pub fn apply_run_transition(
             (RecoveryBlocked, RunStepKind::Reconcile)
         }
         (Queued | RecoveryBlocked, RunTransition::Requeued) => (Queued, RunStepKind::Reconcile),
+        (Running, RunTransition::RetryAfterLimit) => (Queued, RunStepKind::Reconcile),
         (Completed | Failed | Cancelled, RunTransition::Cleanup(_)) => {
             (from, RunStepKind::WorktreeCleanup)
         }
@@ -876,6 +878,14 @@ pub fn apply_run_transition(
             if next.run.worktree_id.is_some() {
                 next.run.disposition = WorktreeDisposition::Active;
             }
+        }
+        RunTransition::RetryAfterLimit => {
+            next.run.attempt = increment_attempt(next.run.attempt)?;
+            next.run.actual_isolation = None;
+            next.lease_id = None;
+            next.lease_fence = None;
+            next.owner_instance_id = None;
+            next.run.failure = None;
         }
         RunTransition::Paused | RunTransition::Cancelled | RunTransition::Completed => {
             next.run.failure = None;
@@ -1689,6 +1699,7 @@ impl RunLifecycle {
         if !matches!(
             current.run.state,
             RunState::Pausing
+                | RunState::Running
                 | RunState::Paused
                 | RunState::Cancelling
                 | RunState::Completed

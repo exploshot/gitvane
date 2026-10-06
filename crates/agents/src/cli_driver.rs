@@ -7,7 +7,7 @@ use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_tooling::{
-    AgentStreamEvent, CliSessionId, LimitSignal, ModelField, ToolIdentifier,
+    AgentStreamEvent, CliSessionId, LimitKind, LimitSignal, ModelField, ResetTime, ToolIdentifier,
 };
 
 pub const CLAUDE_CODE_CLI_VERSION: &str = "2.1.286";
@@ -26,6 +26,7 @@ const CLAUDE_SOURCE: &str = "claude_code";
 const CLAUDE_BUILTIN_SERVER: &str = "claude";
 const CODEX_BUILTIN_SERVER: &str = "codex";
 const RATE_LIMIT_STATUS: u64 = 429;
+const CLAUDE_API_RETRY_MARKER: &[u8] = b"\"api_retry\"";
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const CODEX_ENV_KEY: &str = "OPENAI_API_KEY";
 pub const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
@@ -56,6 +57,34 @@ fn event_value(bytes: &[u8]) -> Result<Value> {
         return Err(stream_rejected());
     }
     serde_json::from_slice(bytes).map_err(|_| stream_rejected())
+}
+
+fn claude_api_retry_signal(status: u64) -> Result<Option<LimitSignal>> {
+    if status == RATE_LIMIT_STATUS {
+        Ok(Some(LimitSignal::new(LimitKind::Rate, ResetTime::Absent, CLAUDE_SOURCE.to_owned())?))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>> {
+    let mut signal = None;
+    for line in bytes.split(|byte| *byte == b'\n') {
+        if !line.windows(CLAUDE_API_RETRY_MARKER.len()).any(|part| part == CLAUDE_API_RETRY_MARKER)
+        {
+            continue;
+        }
+        let value = event_value(line)?;
+        if field(&value, "type")? != "system" || field(&value, "subtype")? != "api_retry" {
+            return Err(stream_rejected());
+        }
+        let status =
+            value.get("error_status").and_then(Value::as_u64).ok_or_else(stream_rejected)?;
+        if let Some(limited) = claude_api_retry_signal(status)? {
+            signal = Some(limited);
+        }
+    }
+    Ok(signal)
 }
 
 fn started(model_id: &ModelField, version: &str, session_id: &str) -> Result<AgentStreamEvent> {
@@ -104,17 +133,10 @@ fn claude_record(
                     .get("error_status")
                     .and_then(Value::as_u64)
                     .ok_or_else(stream_rejected)?;
-                if status == RATE_LIMIT_STATUS {
-                    let signal: LimitSignal = serde_json::from_value(serde_json::json!({
-                        "kind": "rate",
-                        "reset": "absent",
-                        "source": CLAUDE_SOURCE,
-                    }))
-                    .map_err(|_| stream_rejected())?;
-                    Ok(vec![AgentStreamEvent::Limit(signal)])
-                } else {
-                    Ok(Vec::new())
-                }
+                Ok(claude_api_retry_signal(status)?
+                    .map(AgentStreamEvent::Limit)
+                    .into_iter()
+                    .collect())
             }
             _ => Err(unknown_event(bytes)),
         },

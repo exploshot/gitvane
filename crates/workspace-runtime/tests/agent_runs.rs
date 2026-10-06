@@ -109,6 +109,7 @@ const DEFINITION_EXECUTABLE_MODE: u32 = 0o755;
 const CRASH_PROCESS_ARGUMENT: &str = "read -r task || :; sleep 2";
 const CRASH_PROCESS_EXIT_WAIT: Duration = Duration::from_secs(3);
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
+const FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000096";
 const MODEL_FAMILY: &str = "codex";
 const API_MODEL_ID: &str = "gpt-4.1-mini";
 const MODEL_ACCOUNT_CAP: usize = 1;
@@ -117,19 +118,33 @@ const FAILED_PROCESS_ARGUMENT: &str = "read -r task || :; exit 1";
 const FAKE_VENDOR: &str = "fake_vendor";
 const API_KEY_HANDLE: &str = "keychain:api-account";
 const EXPECTED_LANE_DISPATCHES: usize = 1;
+const LIMIT_RETRY_ATTEMPTS: u64 = 1;
+const LIMIT_RECORD: &str = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
+const LIMIT_MARKER: &str = ".limit-marker";
 
 fn model_account_pool() -> Arc<AccountPool> {
-    let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    model_account_pool_for(&[MODEL_ACCOUNT_ID])
+}
+
+fn model_account_pool_for(ids: &[&str]) -> Arc<AccountPool> {
+    assert!(!ids.is_empty());
+    let accounts = ids
+        .iter()
+        .map(|id| AccountId::try_from((*id).to_owned()).expect("account ID"))
+        .collect::<Vec<_>>();
     let registry = AccountRegistry::new(
-        vec![AccountProfile {
-            id: id.clone(),
-            tool: AccountToolKind::Codex,
-            label: MODEL_FAMILY.to_owned(),
-            credential: AccountCredentialReference::SubscriptionProfile,
-            enabled: true,
-            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
-            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
-        }],
+        accounts
+            .iter()
+            .map(|id| AccountProfile {
+                id: id.clone(),
+                tool: AccountToolKind::Codex,
+                label: MODEL_FAMILY.to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+                updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            })
+            .collect(),
         Vec::new(),
         Vec::new(),
     )
@@ -137,14 +152,17 @@ fn model_account_pool() -> Arc<AccountPool> {
     Arc::new(
         AccountPool::new(
             &registry,
-            vec![ModelAccount {
-                id: id.clone(),
-                credential_id: id,
-                tool: AccountToolKind::Codex,
-                enabled: true,
-                concurrency_cap: MODEL_ACCOUNT_CAP,
-                model_families: vec![MODEL_FAMILY.to_owned()],
-            }],
+            accounts
+                .into_iter()
+                .map(|id| ModelAccount {
+                    id: id.clone(),
+                    credential_id: id,
+                    tool: AccountToolKind::Codex,
+                    enabled: true,
+                    concurrency_cap: MODEL_ACCOUNT_CAP,
+                    model_families: vec![MODEL_FAMILY.to_owned()],
+                })
+                .collect(),
             Arc::new(agents::SystemAccountPoolClock),
         )
         .expect("pool"),
@@ -1241,6 +1259,70 @@ async fn model_account_lease_releases_on_completed_and_failed_processes() {
         assert_eq!(settled.state, expected);
         wait_for_account_available(&pool).await;
     }
+}
+
+#[tokio::test]
+async fn rate_limit_immediately_before_exit_cools_the_leased_account() {
+    let argument =
+        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    let queued = wait_for_state(&fixture.services, started.run_id, RunState::Queued).await;
+    assert_eq!(queued.run_id, started.run_id);
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert!(pool.cooling_until(&account).expect("cooling state").is_some());
+}
+
+#[tokio::test]
+async fn rate_limit_fallback_lease_relaunches_the_same_run() {
+    let argument = format!(
+        "read -r task || :; if test -e {LIMIT_MARKER}; then rm {LIMIT_MARKER}; exit 0; else printf '%s\\n' '{LIMIT_RECORD}'; touch {LIMIT_MARKER}; exit {FAILED_EXIT_CODE}; fi"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID]);
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    assert_eq!(completed.run_id, started.run_id);
+    assert_eq!(completed.attempt.value(), started.attempt.value() + LIMIT_RETRY_ATTEMPTS);
+    let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
+    let second = AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("second account");
+    let first_cooled = pool.cooling_until(&first).expect("first cooling").is_some();
+    let second_cooled = pool.cooling_until(&second).expect("second cooling").is_some();
+    assert_ne!(first_cooled, second_cooled);
+}
+
+#[tokio::test]
+async fn queued_pool_answer_keeps_the_run_queued() {
+    let argument =
+        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    let queued = wait_for_state(&fixture.services, started.run_id, RunState::Queued).await;
+    assert_eq!(queued.run_id, started.run_id);
+    assert_eq!(queued.attempt.value(), started.attempt.value() + LIMIT_RETRY_ATTEMPTS);
+    assert_eq!(queued.failure, None);
+    let stored = fixture.store.get_agent_run(started.run_id).await.expect("queued record");
+    assert!(stored.owner_instance_id.is_none());
 }
 
 #[tokio::test]

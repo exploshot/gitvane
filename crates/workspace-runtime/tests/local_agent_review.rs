@@ -410,12 +410,13 @@ async fn fake_reviewer_pins_revision_and_accepts_only_validated_suggestion() {
     };
     let outcome = start_local_agent_review(&fake, &store, request.clone()).await.expect("review");
     let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
-    let requests = fake.requests.lock().expect("requests");
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].kind, RunKind::Reviewer);
-    assert_eq!(requests[0].required_isolation, IsolationClass::MicroVm);
-    assert!(requests[0].input.instructions().as_str().contains("\"newPath\":\"fixture.txt\""));
-    drop(requests);
+    {
+        let requests = fake.requests.lock().expect("requests");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].kind, RunKind::Reviewer);
+        assert_eq!(requests[0].required_isolation, IsolationClass::MicroVm);
+        assert!(requests[0].input.instructions().as_str().contains("\"newPath\":\"fixture.txt\""));
+    }
     assert_eq!(report.suggestions.len(), 1);
     assert!(matches!(&report.suggestions[0].state, LocalAgentSuggestionState::Pending));
     let saved = list_local_agent_reviews(&store, &path, ID).await.expect("saved reviews");

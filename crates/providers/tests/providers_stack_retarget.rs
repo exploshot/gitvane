@@ -410,9 +410,9 @@ async fn github_retarget_validation_failure_is_a_typed_provider_refusal() {
     assert!(matches!(
         error,
         Error::Dispatch { phase: DispatchPhase::PostSend, source }
-            if matches!(*source, Error::ProviderRefused { provider, status_code, detail }
+            if matches!(source.as_ref(), Error::ProviderRefused { provider, status_code, detail }
                 if provider == "github"
-                    && status_code == StatusCode::UNPROCESSABLE_ENTITY.as_u16()
+                    && *status_code == StatusCode::UNPROCESSABLE_ENTITY.as_u16()
                     && detail == VALIDATION_FAILED)
     ));
     transport.assert_exhausted(4);

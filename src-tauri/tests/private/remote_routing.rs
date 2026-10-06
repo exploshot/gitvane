@@ -1487,6 +1487,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_bus_mailbox_refused", IpcErrorCode::AgentBusMailboxRefused),
         ("agent_bus_mailbox_held", IpcErrorCode::AgentBusMailboxHeld),
         ("agent_bus_queue_full", IpcErrorCode::AgentBusQueueFull),
+        ("agent_bus_subscription_capacity", IpcErrorCode::AgentBusSubscriptionCapacity),
         ("agent_bus_duplicate_key_conflict", IpcErrorCode::AgentBusDuplicateKeyConflict),
         ("agent_bus_body_too_large", IpcErrorCode::AgentBusBodyTooLarge),
         ("agent_bus_invalid_body", IpcErrorCode::AgentBusInvalidBody),

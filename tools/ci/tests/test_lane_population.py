@@ -198,8 +198,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '8e4c785004ccdadbd75ebc2ddb1a15e63ec60cc79af07e9878484c35007a2eb9')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 466))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 484))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 467))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 485))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
 
@@ -441,6 +441,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('role_policy_and_user_choice_intersect_with_populated_fixture', names)
         self.assertIn('policy_change_and_revoked_approval_deny', names)
         self.assertIn('global_approval_does_not_expand_the_run_catalog', names)
+        self.assertIn('signal_capacity_refuses_repeated_subscriptions_to_one_recipient', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

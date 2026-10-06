@@ -15,6 +15,7 @@ use tokio::sync::watch;
 
 pub const BUS_MAX_RECIPIENTS: usize = 16;
 pub const BUS_MAX_SIGNAL_RECIPIENTS: usize = 1_024;
+pub const BUS_MAX_LIVE_SUBSCRIPTIONS: usize = 2_048;
 pub const BUS_DEFAULT_PENDING_CAP: u32 = 50;
 pub const BUS_MAX_HOPS_PER_THREAD: u32 = 16;
 pub const BUS_MAX_SENDS_PER_WINDOW: u32 = 30;
@@ -261,6 +262,9 @@ impl BusService {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        if signals.subscriptions.len() >= BUS_MAX_LIVE_SUBSCRIPTIONS {
+            return Err(reject(AgentBusRejection::SubscriptionCapacity));
+        }
         if !signals.recipients.contains_key(&recipient.0)
             && signals.recipients.len() >= BUS_MAX_SIGNAL_RECIPIENTS
         {

@@ -7,6 +7,7 @@ import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, Repo
 export const IPC_ERROR_CODES = [
   'agent_bus_unknown_principal', 'agent_bus_unknown_thread', 'agent_bus_grant_denied',
   'agent_bus_mailbox_refused', 'agent_bus_mailbox_held', 'agent_bus_queue_full',
+  'agent_bus_subscription_capacity',
   'agent_bus_duplicate_key_conflict', 'agent_bus_body_too_large', 'agent_bus_invalid_body',
   'agent_bus_invalid_reference', 'agent_bus_rate_limited', 'agent_bus_hop_limit',
   'agent_bus_lease_lost', 'agent_bus_claim_expired', 'agent_bus_clock_regression', 'agent_bus_cursor_expired',

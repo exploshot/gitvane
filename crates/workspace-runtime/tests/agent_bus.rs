@@ -14,8 +14,8 @@ use store::{
 };
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
-    BUS_LEASE_MS, BUS_MAX_HOPS_PER_THREAD, BUS_MAX_SENDS_PER_WINDOW, BUS_MAX_SIGNAL_RECIPIENTS,
-    BUS_RETENTION_MS, BusService,
+    BUS_LEASE_MS, BUS_MAX_HOPS_PER_THREAD, BUS_MAX_LIVE_SUBSCRIPTIONS, BUS_MAX_SENDS_PER_WINDOW,
+    BUS_MAX_SIGNAL_RECIPIENTS, BUS_RETENTION_MS, BusService,
 };
 
 const BASE_TIME: i64 = 1_700_000_000_000;
@@ -335,6 +335,31 @@ fn signal_capacity_reclaims_last_subscription_and_refuses_new_recipient() {
     let (again, _, _) =
         fixture.service.subscribe(principal("again"), 0).expect("capacity restored");
     fixture.service.unsubscribe(again.subscription_id).expect("cleanup");
+}
+
+#[test]
+fn signal_capacity_refuses_repeated_subscriptions_to_one_recipient() {
+    let fixture = fixture();
+    let mut subscriptions = Vec::new();
+    for _ in 0..BUS_MAX_LIVE_SUBSCRIPTIONS {
+        let (subscription, _, _) =
+            fixture.service.subscribe(principal(RECIPIENT), 0).expect("admit subscription");
+        subscriptions.push(subscription.subscription_id);
+    }
+    assert_eq!(subscriptions.len(), BUS_MAX_LIVE_SUBSCRIPTIONS);
+    let rejected = fixture.service.subscribe(principal(RECIPIENT), 0);
+    assert!(matches!(
+        rejected,
+        Err(Error::AgentBus { reason: AgentBusRejection::SubscriptionCapacity })
+    ));
+    let first = subscriptions.remove(0);
+    fixture.service.unsubscribe(first).expect("release capacity");
+    let (replacement, _, _) =
+        fixture.service.subscribe(principal(RECIPIENT), 0).expect("replacement");
+    fixture.service.finish_subscription(replacement.subscription_id).expect("finish replacement");
+    for id in subscriptions {
+        fixture.service.finish_subscription(id).expect("finish");
+    }
 }
 
 #[tokio::test]

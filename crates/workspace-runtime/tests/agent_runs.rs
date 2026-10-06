@@ -151,6 +151,7 @@ const WAKE_MESSAGE_KEY: &str = "wake-message";
 const SECOND_WAKE_MESSAGE_KEY: &str = "second-wake-message";
 const EXPECTED_WAKE_DISPATCHES: usize = 2;
 const EXPECTED_HANDOFF_DISPATCHES: usize = 3;
+const FALLBACK_WAKE_DISPATCH_INDEX: usize = 2;
 const WAKE_STARTED_SEQUENCE: u64 = 1;
 const WAKE_COMPLETED_SEQUENCE: u64 = 2;
 const WAKE_EXIT_SEQUENCE: u64 = 3;
@@ -433,6 +434,7 @@ struct AccountSwitchDispatch {
 struct WakeRunner {
     tool: AccountToolKind,
     missing_session: bool,
+    limit_second_turn: bool,
     stop_exit_code: u8,
     first_release: Arc<Notify>,
     second_release: Option<Arc<Notify>>,
@@ -456,6 +458,11 @@ enum WakeCheck {
     ReadBeforeSettlement,
     ReadDuringWake,
     UnclaimedDelivery,
+    RestartUnclaimed,
+    ReleasedOlderHeld,
+    LeaseConflictRetry,
+    LimitRetryInput,
+    LimitAccountWaitInput,
 }
 
 impl AgentRunner for WakeRunner {
@@ -466,6 +473,7 @@ impl AgentRunner for WakeRunner {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let tool = self.tool;
         let missing_session = self.missing_session;
+        let limit_second_turn = self.limit_second_turn;
         let stop_exit_code = self.stop_exit_code;
         let first_release = Arc::clone(&self.first_release);
         let second_release = self.second_release.clone();
@@ -491,15 +499,16 @@ impl AgentRunner for WakeRunner {
                     }
                 }
             }
-            let first = {
+            let (first, limited) = {
                 let mut calls = dispatches.lock().expect("wake dispatches");
                 let first = calls.is_empty();
+                let limited = limit_second_turn && calls.len() == EXPECTED_LANE_DISPATCHES;
                 calls.push(WakeDispatch {
                     arguments,
                     stdin: command.stdin,
                     resume_session: command.resume_session,
                 });
-                first
+                (first, limited)
             };
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             let (sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
@@ -533,7 +542,10 @@ impl AgentRunner for WakeRunner {
                             } else {
                                 format!("{CODEX_STARTED_RECORD}\n")
                             },
-                            format!("{CODEX_COMPLETED_RECORD}\n"),
+                            format!(
+                                "{}\n",
+                                if limited { CODEX_LIMIT_RECORD } else { CODEX_COMPLETED_RECORD }
+                            ),
                         ),
                     };
                     sender
@@ -554,7 +566,11 @@ impl AgentRunner for WakeRunner {
                         .send(SessionEvent::Exited {
                             sequence: WAKE_EXIT_SEQUENCE,
                             outcome: shared_types::microvm::GuestExit::Code {
-                                code: i32::from(SUCCESS_EXIT_CODE),
+                                code: i32::from(if limited {
+                                    FAILED_EXIT_CODE
+                                } else {
+                                    SUCCESS_EXIT_CODE
+                                }),
                             },
                         })
                         .await
@@ -562,7 +578,11 @@ impl AgentRunner for WakeRunner {
                     status
                         .send(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
                             shared_types::microvm::GuestExit::Code {
-                                code: i32::from(stop_exit_code),
+                                code: i32::from(if limited {
+                                    FAILED_EXIT_CODE
+                                } else {
+                                    stop_exit_code
+                                }),
                             },
                         )))
                         .expect("exit status");
@@ -1459,23 +1479,53 @@ async fn subscription_inbox_wake_reaches_driver(
     let profile_root = fixture._scratch.path().join(WAKE_PROFILE_DIRECTORY);
     std::fs::create_dir_all(profile_root.join(profile.directory_name()))
         .expect("profile directory");
+    let mut profiles = vec![profile];
+    let mut accounts = vec![ModelAccount {
+        id: account_id.clone(),
+        credential_id: account_id,
+        tool,
+        enabled: true,
+        concurrency_cap: MODEL_ACCOUNT_CAP,
+        model_families: vec![family.to_owned()],
+    }];
+    if check == WakeCheck::LimitRetryInput {
+        let fallback =
+            AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("fallback account ID");
+        let profile = AccountProfile {
+            id: fallback.clone(),
+            tool,
+            label: family.to_owned(),
+            credential: AccountCredentialReference::SubscriptionProfile,
+            enabled: true,
+            concurrency_cap: MODEL_ACCOUNT_CAP,
+            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        };
+        std::fs::create_dir_all(profile_root.join(profile.directory_name()))
+            .expect("fallback profile directory");
+        profiles.push(profile);
+        accounts.push(ModelAccount {
+            id: fallback.clone(),
+            credential_id: fallback,
+            tool,
+            enabled: true,
+            concurrency_cap: MODEL_ACCOUNT_CAP,
+            model_families: vec![family.to_owned()],
+        });
+    }
     let registry =
-        AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("account registry");
-    let pool = Arc::new(
-        AccountPool::new(
-            &registry,
-            vec![ModelAccount {
-                id: account_id.clone(),
-                credential_id: account_id,
-                tool,
-                enabled: true,
-                concurrency_cap: MODEL_ACCOUNT_CAP,
-                model_families: vec![family.to_owned()],
-            }],
-            Arc::new(agents::SystemAccountPoolClock),
-        )
-        .expect("account pool"),
-    );
+        AccountRegistry::new(profiles, Vec::new(), Vec::new()).expect("account registry");
+    let clock = Arc::new(ManualPoolClock {
+        now: AtomicI64::new(
+            agents::SystemAccountPoolClock.now_ms().expect("pool clock") - MAX_POOL_BACKOFF_MS,
+        ),
+    });
+    let pool_clock: Arc<dyn AccountPoolClock> = if check == WakeCheck::LimitAccountWaitInput {
+        clock.clone()
+    } else {
+        Arc::new(agents::SystemAccountPoolClock)
+    };
+    let pool = Arc::new(AccountPool::new(&registry, accounts, pool_clock).expect("account pool"));
     let dispatcher = Arc::new(
         LaneDispatcher::new(
             Arc::clone(&pool),
@@ -1492,6 +1542,10 @@ async fn subscription_inbox_wake_reaches_driver(
         WakeCheck::FastSecondTurn
             | WakeCheck::ConcurrentManualResume
             | WakeCheck::UnclaimedDelivery
+            | WakeCheck::RestartUnclaimed
+            | WakeCheck::ReleasedOlderHeld
+            | WakeCheck::LimitRetryInput
+            | WakeCheck::LimitAccountWaitInput
     )
     .then(|| Arc::new(Notify::new()));
     let wake_handoff = (check == WakeCheck::FastSecondTurn)
@@ -1512,6 +1566,10 @@ async fn subscription_inbox_wake_reaches_driver(
         .with_runner_for_test(Arc::new(WakeRunner {
             tool,
             missing_session,
+            limit_second_turn: matches!(
+                check,
+                WakeCheck::LimitRetryInput | WakeCheck::LimitAccountWaitInput
+            ),
             stop_exit_code: if check == WakeCheck::NonzeroStopVerdict {
                 FAILED_EXIT_CODE
             } else {
@@ -1521,8 +1579,8 @@ async fn subscription_inbox_wake_reaches_driver(
             second_release: second_release.clone(),
             dispatches: Arc::clone(&dispatches),
         }))
-        .with_model_account_policy(pool, family.to_owned(), true)
-        .with_lane_dispatcher(dispatcher)
+        .with_model_account_policy(Arc::clone(&pool), family.to_owned(), true)
+        .with_lane_dispatcher(Arc::clone(&dispatcher))
         .with_bus(bus.clone())
         .with_resume_gates_for_test(None, queued_gate.clone())
         .with_output_gates_for_test(terminal_gate.clone(), read_gate.clone());
@@ -1654,6 +1712,106 @@ async fn subscription_inbox_wake_reaches_driver(
     })
     .await
     .expect("idle subscription");
+    if check == WakeCheck::LeaseConflictRetry {
+        let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+        let lease = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+            .expect("competing repository lease");
+        bus.send(
+            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("delivery during lease conflict");
+        let early = tokio::time::timeout(NO_DUPLICATE_WAKE_WINDOW, async {
+            while dispatches.lock().expect("wake dispatches").len() == EXPECTED_LANE_DISPATCHES {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(early.is_err());
+        lease.release().expect("release competing lease");
+        wait_for_state(&fixture.services, running.run_id, RunState::Running).await;
+        assert_eq!(dispatches.lock().expect("wake dispatches").len(), EXPECTED_WAKE_DISPATCHES);
+        return;
+    }
+    if check == WakeCheck::ReleasedOlderHeld {
+        let human = BusPrincipalId(INBOX_TEST_SENDER.to_owned());
+        bus.set_mailbox_mode_by_human(
+            human.clone(),
+            recipient.clone(),
+            shared_types::agent_bus::MailboxMode::Hold,
+        )
+        .await
+        .expect("hold inbox");
+        bus.send(
+            human.clone(),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient.clone()],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("older held delivery");
+        let held = bus
+            .held_page_by_human(
+                human.clone(),
+                BusPageRequest {
+                    recipient: recipient.clone(),
+                    after_seq: INBOX_TEST_START_SEQUENCE,
+                    limit: INBOX_TEST_PAGE_LIMIT,
+                },
+            )
+            .await
+            .expect("held inbox page");
+        assert_eq!(held.rows.len(), EXPECTED_LANE_DISPATCHES);
+        bus.set_mailbox_mode_by_human(
+            human.clone(),
+            recipient.clone(),
+            shared_types::agent_bus::MailboxMode::Accept,
+        )
+        .await
+        .expect("accept new inbox messages");
+        bus.send(
+            human.clone(),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: SECOND_WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("newer pending delivery");
+        wait_for_state(&fixture.services, running.run_id, RunState::Running).await;
+        second_release.expect("second turn release").notify_one();
+        wait_for_state(&fixture.services, running.run_id, RunState::Idle).await;
+        assert!(
+            bus.release_held_by_human(human, held.rows[0].id.clone())
+                .await
+                .expect("release older delivery")
+        );
+        tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+            while dispatches.lock().expect("wake dispatches").len() < EXPECTED_HANDOFF_DISPATCHES {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("older delivery wakes idle run");
+        return;
+    }
     if let (Some(gate), Some(duplicate), Some(second_release)) =
         (manual_wake, duplicate_wake.clone(), second_release.clone())
     {
@@ -1729,7 +1887,7 @@ async fn subscription_inbox_wake_reaches_driver(
         std::fs::remove_dir_all(idle.worktree_path.expect("worktree path"))
             .expect("remove worktree");
     }
-    if check == WakeCheck::UnclaimedDelivery {
+    if matches!(check, WakeCheck::UnclaimedDelivery | WakeCheck::RestartUnclaimed) {
         bus.send(
             BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
             SendBusMessageRequest {
@@ -1769,6 +1927,55 @@ async fn subscription_inbox_wake_reaches_driver(
             .expect("pending inbox page");
         assert_eq!(page.rows.len(), EXPECTED_LANE_DISPATCHES);
         assert_eq!(page.rows[0].state, shared_types::agent_bus::DeliveryState::Pending);
+        if check == WakeCheck::RestartUnclaimed {
+            let reopened = Arc::new(
+                store::open_peer_sql_store(fixture._scratch.path()).expect("reopened wake store"),
+            );
+            let leases = Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("restart leases"),
+            );
+            let mut launch = process_config(PROCESS_ARGUMENT);
+            launch
+                .insert_guest(
+                    workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+                    family.to_owned(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .expect("restart guest profile");
+            let restarted = RunServices::new(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&reopened),
+                fixture.scheduler.clone(),
+                leases,
+                DEFAULT_RUN_CAPACITY,
+                launch,
+            )
+            .expect("restart services")
+            .with_runner_for_test(Arc::new(WakeRunner {
+                tool,
+                missing_session: false,
+                limit_second_turn: false,
+                stop_exit_code: SUCCESS_EXIT_CODE,
+                first_release: Arc::new(Notify::new()),
+                second_release: None,
+                dispatches: Arc::clone(&dispatches),
+            }))
+            .with_model_account_policy(Arc::clone(&pool), family.to_owned(), true)
+            .with_lane_dispatcher(Arc::clone(&dispatcher))
+            .with_bus(BusService::new(reopened.bus().expect("restarted bus")));
+            restarted.reconcile().await.expect("restart reconciliation");
+            let duplicate = tokio::time::timeout(NO_DUPLICATE_WAKE_WINDOW, async {
+                while dispatches.lock().expect("wake dispatches").len() == EXPECTED_WAKE_DISPATCHES
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(duplicate.is_err());
+            return;
+        }
         bus.send(
             BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
             SendBusMessageRequest {
@@ -1796,7 +2003,7 @@ async fn subscription_inbox_wake_reaches_driver(
         return;
     }
     if let (Some(handoff), Some(duplicate), Some(second_release)) =
-        (wake_handoff, duplicate_wake, second_release)
+        (wake_handoff, duplicate_wake, second_release.clone())
     {
         bus.send(
             BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
@@ -1880,7 +2087,7 @@ async fn subscription_inbox_wake_reaches_driver(
             assert!(
                 fixture
                     .store
-                    .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
+                    .agent_run_has_active_inbox_wake(running.run_id)
                     .await
                     .expect("queued wake intent")
             );
@@ -1889,7 +2096,7 @@ async fn subscription_inbox_wake_reaches_driver(
                 store::open_peer_sql_store(fixture._scratch.path()).expect("reopened queued store");
             assert!(
                 reopened
-                    .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
+                    .agent_run_has_active_inbox_wake(running.run_id)
                     .await
                     .expect("durable wake intent")
             );
@@ -1920,6 +2127,33 @@ async fn subscription_inbox_wake_reaches_driver(
         return;
     }
     wait_for_state(&fixture.services, running.run_id, RunState::Running).await;
+    if matches!(check, WakeCheck::LimitRetryInput | WakeCheck::LimitAccountWaitInput) {
+        second_release.expect("limited turn release").notify_one();
+        if check == WakeCheck::LimitAccountWaitInput {
+            let waiting =
+                wait_for_state(&fixture.services, running.run_id, RunState::WaitingForAccount)
+                    .await;
+            clock.now.store(waiting.waiting_reset_at_ms.expect("account reset"), Ordering::Release);
+        }
+        tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+            while dispatches.lock().expect("wake dispatches").len() < EXPECTED_HANDOFF_DISPATCHES {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("account limit fallback dispatch");
+        let calls = dispatches.lock().expect("wake dispatches");
+        assert_eq!(calls.len(), EXPECTED_HANDOFF_DISPATCHES);
+        assert!(
+            String::from_utf8_lossy(&calls[FALLBACK_WAKE_DISPATCH_INDEX].stdin)
+                .contains("inbox_list")
+        );
+        assert!(
+            !String::from_utf8_lossy(&calls[FALLBACK_WAKE_DISPATCH_INDEX].stdin)
+                .contains(HOSTILE_WAKE_BODY)
+        );
+        return;
+    }
     let duplicated = tokio::time::timeout(NO_DUPLICATE_WAKE_WINDOW, async {
         loop {
             if dispatches.lock().expect("wake dispatches").len() > EXPECTED_WAKE_DISPATCHES {
@@ -1991,6 +2225,66 @@ async fn unclaimed_delivery_wakes_once_until_new_delivery_arrives() {
         false,
         false,
         WakeCheck::UnclaimedDelivery,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn unclaimed_delivery_does_not_wake_again_after_listener_restart() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::RestartUnclaimed,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn releasing_older_held_delivery_wakes_after_newer_delivery() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::ReleasedOlderHeld,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn idle_listener_retries_transient_repository_lease_conflict() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::LeaseConflictRetry,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn inbox_wake_limit_retry_preserves_inbox_prompt() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::LimitRetryInput,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn inbox_wake_account_wait_preserves_inbox_prompt() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::LimitAccountWaitInput,
     )
     .await;
 }

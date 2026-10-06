@@ -1,6 +1,7 @@
 use diesel::dsl::max;
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
+use diesel::sql_types::{BigInt, Integer, Text};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, Error, Result};
@@ -31,6 +32,21 @@ const TRANSITION_OPERATION: &str = "agent_run_transition";
 const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
 const OUTPUT_PENDING: &str = "pending";
 const OUTPUT_UNREAD: &str = "unread";
+const PENDING_INBOX_WAKE: &str = "SELECT d.id AS delivery_id FROM bus_deliveries d LEFT JOIN agent_run_inbox_wakes w ON w.run_id = ? AND w.delivery_id = d.id WHERE d.recipient_id = ? AND d.state = 'pending' AND (w.delivery_id IS NULL OR w.wake_revision = ?) ORDER BY d.message_seq DESC LIMIT 1";
+const RECORD_INBOX_WAKE: &str = "INSERT INTO agent_run_inbox_wakes (run_id, delivery_id, wake_revision) VALUES (?, ?, ?) ON CONFLICT (run_id, delivery_id) DO UPDATE SET wake_revision = excluded.wake_revision";
+const ACTIVE_INBOX_WAKE: &str = "SELECT EXISTS(SELECT 1 FROM agent_run_inbox_wakes w WHERE w.run_id = ? AND w.wake_revision = (SELECT MAX(revision) FROM agent_run_steps WHERE run_id = ? AND run_state = 'idle')) AS active";
+
+#[derive(QueryableByName)]
+struct InboxWakeRow {
+    #[diesel(sql_type = Text)]
+    delivery_id: String,
+}
+
+#[derive(QueryableByName)]
+struct ActiveInboxWakeRow {
+    #[diesel(sql_type = Integer)]
+    active: i32,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRunRecord {
@@ -460,35 +476,6 @@ impl AgentRunRepository {
             .optional()
             .map_err(|_| persistence())?;
         Ok(found.is_some())
-    }
-
-    pub fn queued_from_resume(
-        connection: &mut SqliteConnection,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-    ) -> Result<bool> {
-        let first: Option<(i64, String, String)> = agent_run_steps::table
-            .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
-            .filter(agent_run_steps::attempt.eq(positive_i64(attempt.value())?))
-            .order(agent_run_steps::sequence.asc())
-            .select((agent_run_steps::sequence, agent_run_steps::kind, agent_run_steps::run_state))
-            .first(connection)
-            .optional()
-            .map_err(|_| persistence())?;
-        let (sequence, kind, state) = first.ok_or_else(persistence)?;
-        if decode::<RunStepKind>(kind)? != RunStepKind::Reconcile
-            || decode::<RunState>(state)? != RunState::Queued
-        {
-            return Ok(false);
-        }
-        let previous: String = agent_run_steps::table
-            .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
-            .filter(agent_run_steps::sequence.lt(sequence))
-            .order(agent_run_steps::sequence.desc())
-            .select(agent_run_steps::run_state)
-            .first(connection)
-            .map_err(|_| persistence())?;
-        Ok(matches!(decode::<RunState>(previous)?, RunState::Idle | RunState::Paused))
     }
 
     fn reserved_output_count(connection: &mut SqliteConnection) -> Result<usize> {
@@ -968,13 +955,55 @@ impl AgentRunRepository {
 }
 
 impl SqlStore {
-    pub async fn agent_run_queued_from_resume(
+    pub async fn pending_agent_run_inbox_wake(
         &self,
         run_id: AgentRunId,
-        attempt: RunAttempt,
-    ) -> Result<bool> {
+        revision: u64,
+    ) -> Result<Option<String>> {
+        let revision = positive_i64(revision)?;
+        let run_id = run_id.to_hex();
         self.call(move |connection| {
-            AgentRunRepository::queued_from_resume(connection, run_id, attempt)
+            diesel::sql_query(PENDING_INBOX_WAKE)
+                .bind::<Text, _>(&run_id)
+                .bind::<Text, _>(&run_id)
+                .bind::<BigInt, _>(revision)
+                .get_result::<InboxWakeRow>(connection)
+                .optional()
+                .map(|row| row.map(|row| row.delivery_id))
+                .map_err(|_| persistence())
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn record_agent_run_inbox_wake(
+        &self,
+        run_id: AgentRunId,
+        delivery_id: String,
+        revision: u64,
+    ) -> Result<()> {
+        let revision = positive_i64(revision)?;
+        self.call(move |connection| {
+            diesel::sql_query(RECORD_INBOX_WAKE)
+                .bind::<Text, _>(run_id.to_hex())
+                .bind::<Text, _>(delivery_id)
+                .bind::<BigInt, _>(revision)
+                .execute(connection)
+                .map(|_| ())
+                .map_err(|_| persistence())
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn agent_run_has_active_inbox_wake(&self, run_id: AgentRunId) -> Result<bool> {
+        self.call(move |connection| {
+            diesel::sql_query(ACTIVE_INBOX_WAKE)
+                .bind::<Text, _>(run_id.to_hex())
+                .bind::<Text, _>(run_id.to_hex())
+                .get_result::<ActiveInboxWakeRow>(connection)
+                .map(|row| row.active != 0)
+                .map_err(|_| persistence())
         })
         .await
         .map_err(typed_store_error)

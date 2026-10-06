@@ -10,6 +10,7 @@ pub const MCP_APPROVAL_POLICY_DIGESTS_TABLE: &str = "mcp_approval_policy_digests
 pub const MCP_APPROVAL_BOUNDARIES_TABLE: &str = "mcp_approval_boundaries";
 pub const MCP_TOOL_APPROVALS_TABLE: &str = "mcp_tool_approvals";
 pub const AGENT_RUN_UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
+pub const AGENT_RUN_INBOX_WAKES_TABLE: &str = "agent_run_inbox_wakes";
 pub const BUS_PRINCIPALS_TABLE: &str = "bus_principals";
 pub const BUS_MAILBOXES_TABLE: &str = "bus_mailboxes";
 pub const BUS_GRANTS_TABLE: &str = "bus_grants";
@@ -84,7 +85,7 @@ pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
 pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
-pub const SQL_TABLE_NAMES: [&str; 83] = [
+pub const SQL_TABLE_NAMES: [&str; 84] = [
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,
@@ -96,6 +97,7 @@ pub const SQL_TABLE_NAMES: [&str; 83] = [
     AGENT_TOOL_CALLS_TABLE,
     MCP_SERVER_ACTIVATIONS_TABLE,
     AGENT_RUN_UNREAD_OUTPUT_TABLE,
+    AGENT_RUN_INBOX_WAKES_TABLE,
     BUS_PRINCIPALS_TABLE,
     BUS_MAILBOXES_TABLE,
     BUS_GRANTS_TABLE,

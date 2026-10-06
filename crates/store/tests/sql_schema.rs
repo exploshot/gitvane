@@ -1,23 +1,24 @@
 use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
-    advisory_corpus_pointer, agent_run_provenance, agent_run_steps, agent_run_unread_output,
-    agent_runs, agent_tool_calls, bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes,
-    bus_messages, bus_principals, bus_threads, conditional_request_validator,
-    dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
-    durable_app_settings, durable_authorized_repositories, durable_import_completion,
-    durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
-    durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
-    durable_worktree_view_state, local_check_definitions, local_check_runs,
-    local_pull_request_projection, mcp_approval_boundaries, mcp_approval_policy_digests,
-    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
-    microvm_sessions, model_account_pool_state, pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
-    pull_request_sync_state, recent_repository, recent_repository_import, repository,
-    repository_configuration_legacy_keys, repository_provider_link, review_analysis,
-    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_file_index,
+    advisory_corpus_pointer, agent_run_inbox_wakes, agent_run_provenance, agent_run_steps,
+    agent_run_unread_output, agent_runs, agent_tool_calls, bus_clock_state, bus_deliveries,
+    bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_threads,
+    conditional_request_validator, dependency_analysis_provenance, draft_comment,
+    dropped_entity_change, durable_account_registry, durable_app_settings,
+    durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
+    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
+    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
+    local_check_definitions, local_check_runs, local_pull_request_projection,
+    mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
+    mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
+    model_account_pool_state, pr_inbox_last_used_filter, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
+    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
+    recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
+    repository_provider_link, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
     review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
     review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
     saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
@@ -92,6 +93,18 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String)>(&mut connection)
         .expect("agent run unread output projection");
     assert!(unread_output_rows.is_empty());
+    covered += 1;
+
+    let inbox_wake_rows = agent_run_inbox_wakes::table
+        .select((
+            agent_run_inbox_wakes::run_id,
+            agent_run_inbox_wakes::delivery_id,
+            agent_run_inbox_wakes::wake_revision,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, i64)>(&mut connection)
+        .expect("agent run inbox wake projection");
+    assert!(inbox_wake_rows.is_empty());
     covered += 1;
 
     let step_identity_rows = agent_run_steps::table

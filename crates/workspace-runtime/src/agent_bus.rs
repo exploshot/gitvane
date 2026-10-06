@@ -445,13 +445,6 @@ impl BusService {
         Ok(())
     }
 
-    pub(crate) async fn newest_pending_delivery(
-        &self,
-        recipient: BusPrincipalId,
-    ) -> Result<Option<i64>> {
-        self.store.newest_pending_bus_delivery(recipient.0).await
-    }
-
     #[cfg(feature = "test-support")]
     pub fn has_subscriber_for_test(&self, recipient: &BusPrincipalId) -> Result<bool> {
         let signals = self.signals.lock().map_err(|_| storage_error())?;

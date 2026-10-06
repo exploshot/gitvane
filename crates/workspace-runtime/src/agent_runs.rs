@@ -79,6 +79,7 @@ const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
 const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
@@ -642,7 +643,7 @@ impl RunServices {
         let (subscription, mut changes, mut stopped) =
             bus.subscribe_recipient(recipient.clone(), INBOX_START_SEQUENCE)?;
         let result = async {
-            let mut last_wake_sequence = INBOX_START_SEQUENCE;
+            let mut lease_conflicts = 0;
             bus.wake_pending_delivery(recipient.clone()).await?;
             loop {
                 let record = self.store.get_agent_run(run_id).await?;
@@ -657,18 +658,19 @@ impl RunServices {
                 {
                     return Ok(());
                 }
-                let pending_sequence = if record.run.state == RunState::Idle {
-                    bus.newest_pending_delivery(recipient.clone()).await?
+                let pending_delivery = if record.run.state == RunState::Idle {
+                    self.store.pending_agent_run_inbox_wake(run_id, record.run.revision).await?
                 } else {
                     None
                 };
-                if let Some(sequence) = pending_sequence.filter(|seq| *seq > last_wake_sequence) {
+                if let Some(delivery_id) = pending_delivery {
                     if self.worktree_changed(&record) || self.admit_record(&record).is_err() {
-                        match self.terminal_transition(
-                            &record,
-                            RunTransition::Failed(RunFailure::WorktreeChanged),
-                        )
-                        .await
+                        match self
+                            .terminal_transition(
+                                &record,
+                                RunTransition::Failed(RunFailure::WorktreeChanged),
+                            )
+                            .await
                         {
                             Ok(_) => return Ok(()),
                             Err(error) => {
@@ -680,6 +682,9 @@ impl RunServices {
                             }
                         }
                     }
+                    self.store
+                        .record_agent_run_inbox_wake(run_id, delivery_id, record.run.revision)
+                        .await?;
                     #[cfg(feature = "test-support")]
                     if let Some(gates) = &self.idle_wake_before_resume
                         && let Some(gate) = gates.lock().await.take()
@@ -689,7 +694,7 @@ impl RunServices {
                     }
                     match self.resume(run_id, record.run.revision).await {
                         Ok(_) => {
-                            last_wake_sequence = sequence;
+                            lease_conflicts = 0;
                             #[cfg(feature = "test-support")]
                             if let Some(gate) = &self.idle_wake_after_resume {
                                 gate.reached.notify_one();
@@ -698,12 +703,27 @@ impl RunServices {
                             continue;
                         }
                         Err(Error::AgentRun {
-                            reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
+                            reason:
+                                AgentRunError::Capacity
+                                | AgentRunError::OutputRetentionCapacity,
                         }) => {
+                            lease_conflicts = 0;
                             tokio::select! {
                                 () = self.queue_notify.notified() => {}
                                 () = tokio::time::sleep(QUEUE_RETRY_INTERVAL) => {}
                             }
+                            continue;
+                        }
+                        Err(Error::AgentRun {
+                            reason: AgentRunError::LeaseOccupied { .. },
+                        }) => {
+                            let delay = if lease_conflicts < INBOX_LEASE_FAST_RETRIES {
+                                lease_conflicts += 1;
+                                QUEUE_RETRY_INTERVAL
+                            } else {
+                                QUEUE_IDLE_INTERVAL
+                            };
+                            tokio::time::sleep(delay).await;
                             continue;
                         }
                         Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
@@ -735,7 +755,6 @@ impl RunServices {
                         Err(error) => {
                             let current = self.store.get_agent_run(run_id).await?;
                             if current.run.revision != record.run.revision {
-                                last_wake_sequence = sequence;
                                 continue;
                             }
                             return Err(error);
@@ -913,12 +932,11 @@ impl RunServices {
                 .provider_model()
                 .cloned()
                 .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
-            let input =
-                if self.store.agent_run_queued_from_resume(run_id, record.run.attempt).await? {
-                    inbox_wake_input(model.clone())?
-                } else {
-                    command.input.clone()
-                };
+            let input = if self.store.agent_run_has_active_inbox_wake(run_id).await? {
+                inbox_wake_input(model.clone())?
+            } else {
+                command.input.clone()
+            };
             let request =
                 AgentLaunchRequest::new(input, vec![model.clone()], command.environment.clone())?;
             let pool = self.current_account_pool()?.ok_or_else(persistence)?;

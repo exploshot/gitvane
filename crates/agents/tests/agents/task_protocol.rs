@@ -13,7 +13,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::microvm::{GuestExit, SessionEvent};
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
-const DECLARED_COMMAND_COUNT: usize = 7;
+const DECLARED_COMMAND_COUNT: usize = 8;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
 const TEST_WINDOW: Duration = Duration::from_secs(2);
 const TEST_OUTPUT_UPDATES: usize = 3;

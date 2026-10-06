@@ -96,9 +96,10 @@ pub fn initialize(
 
     let mut local_check_vm = None;
     if let Some(resource_dir) = resource_dir {
-        match MicroVmBundle::locate(resource_dir, app_data_dir)
-            .and_then(|bundle| bundle.runner(store, Arc::new(ProviderSessionGateway::new())))
-        {
+        match MicroVmBundle::locate(resource_dir, app_data_dir).and_then(|bundle| {
+            let gateway = ProviderSessionGateway::configured(Arc::clone(&store));
+            bundle.runner(store, Arc::new(gateway))
+        }) {
             Ok(runner) => {
                 services = services.with_micro_vm_runner(Arc::clone(&runner));
                 local_check_vm = Some(runner);

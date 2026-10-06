@@ -19,6 +19,7 @@ pub const MIN_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub const GUEST_CID: u32 = 3;
 pub const RELAY_PORT: u32 = 1024;
+pub const EGRESS_PORT: u32 = 1026;
 pub const SHARE_TAG: &str = "gitvane-worktree";
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
@@ -377,7 +378,7 @@ impl BackendHandle {
         self.inner.wait().await
     }
     pub fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
-        if port != RELAY_PORT {
+        if port != RELAY_PORT && port != EGRESS_PORT {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         self.inner.connect_vsock(port)

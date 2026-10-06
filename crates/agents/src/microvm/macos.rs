@@ -26,8 +26,8 @@ use shared_types::microvm::GuestExit;
 use tempfile::TempDir;
 
 use super::backend::{
-    BackendDriver, BackendHandle, Device, DevicePlan, GuestExitFuture, RELAY_PORT, SHA256_BYTES,
-    ShareBinding, VmStream, verify_digest,
+    BackendDriver, BackendHandle, Device, DevicePlan, EGRESS_PORT, GuestExitFuture, RELAY_PORT,
+    SHA256_BYTES, ShareBinding, VmStream, verify_digest,
 };
 
 const QUEUE_LABEL: &str = "com.gitvane.microvm";
@@ -193,7 +193,7 @@ impl BackendDriver for VzActor {
     }
 
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
-        if port != RELAY_PORT {
+        if port != RELAY_PORT && port != EGRESS_PORT {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let (tx, rx) = mpsc::sync_channel(1);

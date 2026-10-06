@@ -1,9 +1,9 @@
 use std::{io::Cursor, sync::Mutex, time::Duration};
 
 use agents::microvm::backend::{
-    BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, GuestArtifacts, GuestExitFuture,
-    GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS,
-    RELAY_PORT, VmStream,
+    BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, EGRESS_PORT, GuestArtifacts,
+    GuestExitFuture, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
+    MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, VmStream,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
@@ -415,6 +415,7 @@ async fn handle_is_send_static_and_fake_stop_wait_round_trips() {
     assert_eq!(handle.stop(Duration::from_secs(1)).expect("stop"), GuestExit::Code { code: 0 });
     assert_eq!(handle.wait().await.expect("wait"), GuestExit::Code { code: 0 });
     let _: Box<dyn VmStream> = handle.connect_vsock(RELAY_PORT).expect("stream");
+    let _: Box<dyn VmStream> = handle.connect_vsock(EGRESS_PORT).expect("egress stream");
     refusal(
         handle.connect_vsock(RELAY_PORT + 1).err().expect("unapproved port"),
         MicroVmStage::Stream,

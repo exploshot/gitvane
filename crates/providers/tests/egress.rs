@@ -1,17 +1,29 @@
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Mutex;
 
 use providers::egress::{
-    AllowedHost, Connector, EgressDecision, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal,
-    EgressRequest, Gateway, MAX_EGRESS_EVENTS, PinnedDestination, Resolver,
+    AllowedHost, Connector, CredentialAttachment, EgressDecision, EgressMethod, EgressPolicy,
+    EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture, HttpResponse,
+    HttpTransport, MAX_EGRESS_EVENTS, PinnedDestination, ProfileCredentials, Resolver,
+};
+use reqwest::{
+    Url,
+    header::{AUTHORIZATION, HeaderName, HeaderValue},
 };
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
 
 const ALLOWED_HOST: &str = "api.example.test";
 const OTHER_HOST: &str = "elsewhere.example.test";
 const PUBLIC_V4: &str = "8.8.8.8";
 const PUBLIC_V6: &str = "2606:4700:4700::1111";
 const OTHER_PUBLIC_V4: &str = "9.9.9.9";
+const FIRST_ACCOUNT: &str = "101";
+const SECOND_ACCOUNT: &str = "202";
 
 struct FakeResolver {
     answers: RefCell<Vec<IpAddr>>,
@@ -82,7 +94,43 @@ fn policy() -> EgressPolicy {
 }
 
 fn request(host: &str) -> EgressRequest {
-    EgressRequest { url: format!("https://{host}/path"), method: EgressMethod::Get }
+    EgressRequest {
+        url: format!("https://{host}/path"),
+        method: EgressMethod::Get,
+        account_id: FIRST_ACCOUNT.to_owned(),
+    }
+}
+
+fn profile(account_id: &str) -> ProviderProfile {
+    let api_origin = format!("https://{ALLOWED_HOST}:443");
+    ProviderProfile {
+        account: ProviderAccount {
+            connection_id: format!("github|{api_origin}|{account_id}"),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: account_id.to_owned(),
+            login: account_id.to_owned(),
+            api_origin,
+            web_origin: "https://example.test:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    }
+}
+
+#[test]
+fn profiles_share_api_host_but_require_a_distinct_account_selector() {
+    let profiles = [profile(FIRST_ACCOUNT), profile(SECOND_ACCOUNT)];
+    assert_eq!(profiles.len(), 2);
+    let (policy, credentials) = ProfileCredentials::from_profiles(&profiles).expect("profiles");
+    assert_eq!(policy.hosts().len(), 1);
+    assert_eq!(policy.hosts()[0].host(), ALLOWED_HOST);
+    let url = Url::parse(&request(ALLOWED_HOST).url).expect("url");
+    assert_denied(credentials.authorization(ALLOWED_HOST, "missing", &url));
+    assert_denied(ProfileCredentials::from_profiles(&[profiles[0].clone(), profiles[0].clone()]));
 }
 
 fn assert_denied<T>(result: Result<T>) {
@@ -93,6 +141,127 @@ fn assert_denied<T>(result: Result<T>) {
             reason: MicroVmRefusal::EgressDenied
         })
     ));
+}
+
+struct FakeHttpTransport {
+    replies: Mutex<VecDeque<HttpResponse>>,
+    calls: Mutex<Vec<(SocketAddr, String, Option<HeaderValue>)>>,
+}
+
+impl FakeHttpTransport {
+    fn new(replies: Vec<HttpResponse>) -> Self {
+        Self { replies: Mutex::new(replies.into()), calls: Mutex::new(Vec::new()) }
+    }
+}
+
+impl HttpTransport for FakeHttpTransport {
+    fn exchange<'a>(
+        &'a self,
+        destination: &'a PinnedDestination,
+        _request: &'a EgressRequest,
+        _body: &'a [u8],
+        authorization: Option<(HeaderName, HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        if let Some((name, _)) = &authorization {
+            assert_eq!(name, &AUTHORIZATION);
+        }
+        self.calls.lock().expect("calls").push((
+            destination.address(),
+            destination.tls_host().to_owned(),
+            authorization.map(|(_, value)| value),
+        ));
+        let reply = self.replies.lock().expect("replies").pop_front().expect("reply");
+        Box::pin(async move { Ok(reply) })
+    }
+}
+
+struct FakeCredentials {
+    hosts: Mutex<Vec<String>>,
+}
+
+impl CredentialAttachment for FakeCredentials {
+    fn authorization(
+        &self,
+        host: &str,
+        account_id: &str,
+        _url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        self.hosts.lock().expect("hosts").push(format!("{host}|{account_id}"));
+        Ok(Some((AUTHORIZATION, HeaderValue::from_static("Bearer host-only-secret"))))
+    }
+}
+
+fn reply(status: u16, location: Option<&str>) -> HttpResponse {
+    HttpResponse { status, location: location.map(str::to_owned), body: b"ok".to_vec() }
+}
+
+#[tokio::test]
+async fn live_egress_uses_pinned_address_and_tls_authority() {
+    let id = session('a');
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let credentials = FakeCredentials { hosts: Mutex::new(Vec::new()) };
+    let exchange = EgressService::new(policy())
+        .execute(id, request(ALLOWED_HOST), &[], &resolver, &transport, &credentials)
+        .await
+        .expect("exchange");
+    assert_eq!(exchange.response.expect("response").status, 200);
+    assert_eq!(exchange.decisions.len(), 1);
+    assert_eq!(exchange.decisions[0].decision, EgressDecision::Allowed);
+    let calls = transport.calls.lock().expect("calls");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0.ip(), PUBLIC_V4.parse::<IpAddr>().expect("address"));
+    assert_eq!(calls[0].1, ALLOWED_HOST);
+    assert_eq!(calls[0].2, Some(HeaderValue::from_static("Bearer host-only-secret")));
+    assert_eq!(
+        credentials.hosts.lock().expect("hosts").as_slice(),
+        &[format!("{ALLOWED_HOST}|{FIRST_ACCOUNT}")]
+    );
+}
+
+#[tokio::test]
+async fn live_egress_denied_host_never_receives_credentials_or_transport() {
+    let id = session('a');
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(Vec::new());
+    let credentials = FakeCredentials { hosts: Mutex::new(Vec::new()) };
+    let exchange = EgressService::new(policy())
+        .execute(id, request(OTHER_HOST), &[], &resolver, &transport, &credentials)
+        .await
+        .expect("exchange");
+    assert_denied(exchange.response);
+    assert_eq!(exchange.decisions.len(), 1);
+    assert_eq!(
+        exchange.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::HostNotAllowed)
+    );
+    assert!(transport.calls.lock().expect("calls").is_empty());
+    assert!(credentials.hosts.lock().expect("hosts").is_empty());
+}
+
+#[tokio::test]
+async fn live_egress_redirect_to_unlisted_host_is_denied_before_attachment() {
+    let id = session('a');
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport =
+        FakeHttpTransport::new(vec![reply(302, Some("https://elsewhere.example.test/private"))]);
+    let credentials = FakeCredentials { hosts: Mutex::new(Vec::new()) };
+    let exchange = EgressService::new(policy())
+        .execute(id, request(ALLOWED_HOST), &[], &resolver, &transport, &credentials)
+        .await
+        .expect("exchange");
+    assert_denied(exchange.response);
+    assert_eq!(exchange.decisions.len(), 2);
+    assert_eq!(exchange.decisions[0].decision, EgressDecision::Allowed);
+    assert_eq!(
+        exchange.decisions[1].decision,
+        EgressDecision::Refused(EgressRefusal::RedirectNotAllowed)
+    );
+    assert_eq!(transport.calls.lock().expect("calls").len(), 1);
+    assert_eq!(
+        credentials.hosts.lock().expect("hosts").as_slice(),
+        &[format!("{ALLOWED_HOST}|{FIRST_ACCOUNT}")]
+    );
 }
 
 #[test]
@@ -191,7 +360,11 @@ fn arbitrary_host_and_method_are_refused_without_dns() {
     assert_denied(proxy.authorize(
         &id,
         &nonce,
-        &EgressRequest { url: request(ALLOWED_HOST).url, method: EgressMethod::Post },
+        &EgressRequest {
+            url: request(ALLOWED_HOST).url,
+            method: EgressMethod::Post,
+            account_id: FIRST_ACCOUNT.to_owned(),
+        },
         &resolver,
     ));
     assert_eq!(proxy.events().len(), 2);
@@ -347,7 +520,11 @@ fn invalid_authorities_are_refused_and_events_exclude_request_data() {
         assert_denied(proxy.authorize(
             &id,
             &nonce,
-            &EgressRequest { url: url.to_owned(), method: EgressMethod::Get },
+            &EgressRequest {
+                url: url.to_owned(),
+                method: EgressMethod::Get,
+                account_id: FIRST_ACCOUNT.to_owned(),
+            },
             &resolver,
         ));
     }

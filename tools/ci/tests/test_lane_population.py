@@ -143,8 +143,8 @@ class LanePopulationTests(unittest.TestCase):
         )
         self.assertGreater(len(names), 0)
         self.assertIn('cli_limit_resumes_the_same_session_on_another_account', names)
-        self.assertEqual(len(names), 26)
-        self.assertIn(('agents', 'cli_driver', 26), module.ADDITIONAL_TESTS)
+        self.assertEqual(len(names), 27)
+        self.assertIn(('agents', 'cli_driver', 27), module.ADDITIONAL_TESTS)
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents/cli_driver'],
@@ -192,7 +192,7 @@ class LanePopulationTests(unittest.TestCase):
                 ('gitvane-core', 'stack_land', 27),
                 ('gitvane-core', 'stack_import_binding', 23),
                 ('agents', 'process', 33),
-                ('agents', 'cli_driver', 26),
+                ('agents', 'cli_driver', 27),
                 ('agents', 'run_output', 8),
                 ('daemon-binding', 'worker_binding', 30),
                 ('gitvane-daemon', 'daemon_unit', 29),
@@ -236,14 +236,14 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '11ce9d73ae1b65966f7a393fd0ec2583a6a3390a2e7f95cf5c671b568223dd28')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 505))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 523))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 506))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 524))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 374))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'f1318253a3fefca137dbf58bf66ab694568411356941d8df836cb1d4025027af')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 505))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 523))
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 505))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 523))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 506))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 524))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 506))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 524))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'f1318253a3fefca137dbf58bf66ab694568411356941d8df836cb1d4025027af')
 
     def test_daemon_unit_inventory_matches_its_included_tests(self):
@@ -517,6 +517,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('repeated_limit_failures_settle_at_attempt_cap', names)
         self.assertIn('pool_error_after_limit_stop_releases_account_and_repository_leases', names)
         self.assertIn('queued_pool_answer_keeps_the_run_queued', names)
+        self.assertIn('failed_limit_and_retirement_writes_recover_without_losing_the_live_run', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

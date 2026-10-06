@@ -4,6 +4,7 @@ use agents::{
     AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION,
     ClaudeCodeDriver, CodexDriver, CodexLocalProvider, GuestCommandSpec, MAX_CLI_STREAM_BYTES,
     MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, ModelAccount, PoolAdmission, PoolPackage,
+    terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -44,6 +45,10 @@ const POOL_ACCOUNT_COUNT: usize = 2;
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const CLAUDE_RATE_LIMIT: &[u8] =
     b"{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
+const CLAUDE_TERMINAL_RATE_LIMIT: &[u8] =
+    b"{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
+const CODEX_TERMINAL_USAGE_LIMIT: &[u8] =
+    b"{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 
 fn pool_account(raw: &str) -> Result<AccountId> {
@@ -654,5 +659,20 @@ fn claude_retry_requires_numeric_error_status() -> Result<()> {
         driver.parse_record(record.as_bytes()),
         Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })
     ));
+    Ok(())
+}
+
+#[test]
+fn only_terminal_error_records_classify_a_limit_failure() -> Result<()> {
+    let cases = [
+        (CLAUDE_RATE_LIMIT, None),
+        (CLAUDE_TERMINAL_RATE_LIMIT, Some(LimitKind::Rate)),
+        (CODEX_TERMINAL_USAGE_LIMIT, Some(LimitKind::Quota)),
+    ];
+    assert!(!cases.is_empty());
+    for (record, expected) in cases {
+        let actual = terminal_limit_signal_from_cli_output(record)?.map(|signal| signal.kind());
+        assert_eq!(actual, expected);
+    }
     Ok(())
 }

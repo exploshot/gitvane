@@ -23,6 +23,7 @@ const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const GUEST_MCP_RELAY: &str = "/bin/gitvane-mcp-relay";
 const CLAUDE_SOURCE: &str = "claude_code";
+const CODEX_SOURCE: &str = "codex";
 const CLAUDE_BUILTIN_SERVER: &str = "claude";
 const CODEX_BUILTIN_SERVER: &str = "codex";
 const RATE_LIMIT_STATUS: u64 = 429;
@@ -85,6 +86,59 @@ pub fn limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>>
         }
     }
     Ok(signal)
+}
+
+pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>> {
+    let value = match serde_json::from_slice::<Value>(bytes) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    let (kind, source) = match value.get("type").and_then(Value::as_str) {
+        Some("result") if !claude_result(&value, bytes)?.0 => {
+            match value.get("error_status").and_then(Value::as_u64) {
+                Some(RATE_LIMIT_STATUS) => (Some(LimitKind::Rate), CLAUDE_SOURCE),
+                _ => (None, CLAUDE_SOURCE),
+            }
+        }
+        Some("turn.failed" | "error") => {
+            let model = ModelField::new(CODEX_SOURCE.to_owned())?;
+            if !matches!(
+                codex_record(&model, bytes)?,
+                Some(AgentStreamEvent::Completed { success: false })
+            ) {
+                return Ok(None);
+            }
+            match value.get("error").and_then(|error| error.get("code")).and_then(Value::as_str) {
+                Some("rate_limit_exceeded") => (Some(LimitKind::Rate), CODEX_SOURCE),
+                Some("usage_limit_exceeded") => (Some(LimitKind::Quota), CODEX_SOURCE),
+                _ => (None, CODEX_SOURCE),
+            }
+        }
+        _ => (None, CLAUDE_SOURCE),
+    };
+    kind.map(|kind| LimitSignal::new(kind, ResetTime::Absent, source.to_owned())).transpose()
+}
+
+fn claude_result(value: &Value, bytes: &[u8]) -> Result<(bool, CliSessionId)> {
+    let is_error = value.get("is_error").and_then(Value::as_bool).ok_or_else(stream_rejected)?;
+    let session = CliSessionId::new(field(value, "session_id")?.to_owned())?;
+    let success = match field(value, "subtype")? {
+        "success" => !is_error,
+        "error_during_execution"
+        | "error_max_turns"
+        | "error_max_budget_usd"
+        | "error_max_structured_output_retries"
+            if is_error =>
+        {
+            false
+        }
+        "error_during_execution"
+        | "error_max_turns"
+        | "error_max_budget_usd"
+        | "error_max_structured_output_retries" => return Err(stream_rejected()),
+        _ => return Err(unknown_event(bytes)),
+    };
+    Ok((success, session))
 }
 
 fn started(model_id: &ModelField, version: &str, session_id: &str) -> Result<AgentStreamEvent> {
@@ -173,25 +227,8 @@ fn claude_record(
             Ok(Vec::new())
         }
         "result" => {
-            let is_error =
-                value.get("is_error").and_then(Value::as_bool).ok_or_else(stream_rejected)?;
-            terminal_session = Some(CliSessionId::new(field(&value, "session_id")?.to_owned())?);
-            let success = match field(&value, "subtype")? {
-                "success" => !is_error,
-                "error_during_execution"
-                | "error_max_turns"
-                | "error_max_budget_usd"
-                | "error_max_structured_output_retries"
-                    if is_error =>
-                {
-                    false
-                }
-                "error_during_execution"
-                | "error_max_turns"
-                | "error_max_budget_usd"
-                | "error_max_structured_output_retries" => return Err(stream_rejected()),
-                _ => return Err(unknown_event(bytes)),
-            };
+            let (success, session) = claude_result(&value, bytes)?;
+            terminal_session = Some(session);
             Ok(vec![AgentStreamEvent::Completed { success }])
         }
         _ => Err(unknown_event(bytes)),

@@ -45,6 +45,8 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+#[cfg(feature = "test-support")]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -67,6 +69,8 @@ const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+const TERMINAL_TRANSITION_RETRIES: usize = 3;
+const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 const LANE_MCP_CONFIG_PATH: &str = "/run/gitvane/mcp.json";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
@@ -134,7 +138,7 @@ struct LiveRun {
 
 struct OutputSlot {
     value: AsyncMutex<Option<Result<AgentRunOutput>>>,
-    limit_signal: AsyncMutex<Option<LimitSignal>>,
+    limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,
     finished: AtomicBool,
@@ -243,6 +247,7 @@ pub struct RunServices {
     runner_configured: bool,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
+    terminal_recovery: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
     #[cfg(feature = "test-support")]
@@ -251,6 +256,8 @@ pub struct RunServices {
     resume_after_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     submit_after_admission: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
+    terminal_transition_failures: Arc<AtomicUsize>,
 }
 
 impl RunServices {
@@ -349,6 +356,7 @@ impl RunServices {
             runner_configured: cfg!(feature = "test-support"),
             mcp_host: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
+            terminal_recovery: Arc::new(AsyncMutex::new(HashSet::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             #[cfg(feature = "test-support")]
@@ -357,6 +365,8 @@ impl RunServices {
             resume_after_transition: None,
             #[cfg(feature = "test-support")]
             submit_after_admission: None,
+            #[cfg(feature = "test-support")]
+            terminal_transition_failures: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -366,6 +376,74 @@ impl RunServices {
         self.runner = runner;
         self.runner_configured = true;
         self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_terminal_transition_failures_for_test(
+        mut self,
+        failures: Arc<AtomicUsize>,
+    ) -> Self {
+        self.terminal_transition_failures = failures;
+        self
+    }
+
+    async fn terminal_transition(
+        &self,
+        current: &AgentRunRecord,
+        transition: RunTransition,
+    ) -> Result<AgentRun> {
+        #[cfg(feature = "test-support")]
+        if self
+            .terminal_transition_failures
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_sub(1))
+            .is_ok()
+        {
+            return Err(persistence());
+        }
+        transition_record_async(self.store.as_ref(), current, transition).await
+    }
+
+    async fn retry_terminal_transition(
+        &self,
+        current: &AgentRunRecord,
+        transition: RunTransition,
+    ) -> Result<AgentRun> {
+        for attempt in 0..TERMINAL_TRANSITION_RETRIES {
+            match self.terminal_transition(current, transition.clone()).await {
+                Ok(run) => return Ok(run),
+                Err(error) if attempt + 1 == TERMINAL_TRANSITION_RETRIES => return Err(error),
+                Err(error) => {
+                    eprintln!("agent run terminal transition retry: {error}");
+                    tokio::time::sleep(TERMINAL_TRANSITION_BACKOFF).await;
+                }
+            }
+        }
+        Err(persistence())
+    }
+
+    async fn reconcile_terminal_recovery(&self) {
+        let pending = self.terminal_recovery.lock().await.iter().copied().collect::<Vec<_>>();
+        for run_id in pending {
+            let mut entries = self.live.lock().await;
+            let current = match self.store.get_agent_run(run_id).await {
+                Ok(current) => current,
+                Err(error) => {
+                    eprintln!("agent run terminal recovery read failed: {error}");
+                    continue;
+                }
+            };
+            if current.run.state != RunState::Running {
+                self.terminal_recovery.lock().await.remove(&run_id);
+                continue;
+            }
+            match retire_limit_error(self, &mut entries, &current, RunFailure::Persistence).await {
+                Ok(()) => {
+                    self.terminal_recovery.lock().await.remove(&run_id);
+                    self.queue_notify.notify_one();
+                }
+                Err(error) => eprintln!("agent run terminal recovery failed: {error}"),
+            }
+        }
     }
 
     #[cfg(feature = "test-support")]
@@ -891,7 +969,7 @@ impl RunServices {
                 }
                 let slot = Arc::new(OutputSlot {
                     value: AsyncMutex::new(None),
-                    limit_signal: AsyncMutex::new(None),
+                    limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
                     finished: AtomicBool::new(false),
@@ -907,8 +985,8 @@ impl RunServices {
                     }
                     .await;
                     let output = match result {
-                        Ok((output, signal)) => {
-                            *slot.limit_signal.lock().await = signal;
+                        Ok((output, observed, terminal)) => {
+                            *slot.limit_signals.lock().await = Some((observed, terminal));
                             Ok(output)
                         }
                         Err(error) => Err(error),
@@ -939,7 +1017,7 @@ impl RunServices {
                         return;
                     };
                     let terminal_result = terminal.await;
-                    let signal = if terminal_result.is_ok() && entry.account_lease.is_some() {
+                    let signals = if terminal_result.is_ok() && entry.account_lease.is_some() {
                         loop {
                             let notified = terminal_slot.notify.notified();
                             tokio::pin!(notified);
@@ -949,9 +1027,13 @@ impl RunServices {
                             }
                             notified.await;
                         }
-                        terminal_slot.limit_signal.lock().await.take()
+                        terminal_slot.limit_signals.lock().await.take()
                     } else {
                         None
+                    };
+                    let (observed_signal, terminal_signal) = match signals {
+                        Some(signals) => signals,
+                        None => (None, None),
                     };
                     let current = match store.get_agent_run(run_id).await {
                         Ok(current) => current,
@@ -970,7 +1052,7 @@ impl RunServices {
                             return;
                         }
                     };
-                    let limit_failure = if signal.is_some() && terminal_result.is_ok() {
+                    let limit_failure = if terminal_signal.is_some() && terminal_result.is_ok() {
                         match services.runner.inspect(entry.handle.as_ref()).await {
                             Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(
                                 WorkerOutcome::Exited { code },
@@ -999,7 +1081,7 @@ impl RunServices {
                     } else {
                         false
                     };
-                    if let Some(signal) = signal.filter(|_| limit_failure) {
+                    if let Some(signal) = terminal_signal.filter(|_| limit_failure) {
                         match lifecycle
                             .stop(
                                 run_id,
@@ -1077,18 +1159,36 @@ impl RunServices {
                             RunTransition::RetryAfterLimit
                         };
                         if let Err(error) =
-                            transition_record_async(store.as_ref(), &current, transition).await
+                            services.retry_terminal_transition(&current, transition).await
                         {
                             eprintln!("agent run limit transition failed: {error}");
-                            if let Err(retire_error) = retire_limit_error(
-                                &services,
-                                &mut entries,
-                                &current,
-                                RunFailure::Persistence,
-                            )
-                            .await
-                            {
-                                eprintln!("agent run limit retirement failed: {retire_error}");
+                            let mut retired = false;
+                            for attempt in 0..TERMINAL_TRANSITION_RETRIES {
+                                match retire_limit_error(
+                                    &services,
+                                    &mut entries,
+                                    &current,
+                                    RunFailure::Persistence,
+                                )
+                                .await
+                                {
+                                    Ok(()) => {
+                                        retired = true;
+                                        break;
+                                    }
+                                    Err(retire_error) => {
+                                        eprintln!(
+                                            "agent run limit retirement failed: {retire_error}"
+                                        );
+                                        if attempt + 1 < TERMINAL_TRANSITION_RETRIES {
+                                            tokio::time::sleep(TERMINAL_TRANSITION_BACKOFF).await;
+                                        }
+                                    }
+                                }
+                            }
+                            if !retired {
+                                services.terminal_recovery.lock().await.insert(run_id);
+                                queue_notify.notify_one();
                             }
                             return;
                         }
@@ -1134,6 +1234,27 @@ impl RunServices {
                         }
                         queue_notify.notify_one();
                         return;
+                    }
+                    if let Some(signal) = observed_signal {
+                        if let (Some(package), Some(lease)) =
+                            (entry.account_package.as_ref(), entry.account_lease.as_mut())
+                        {
+                            match lease.limited(package, &signal) {
+                                Ok(PoolAdmission::Leased(_)) => {
+                                    if let Err(error) = lease.release() {
+                                        eprintln!("model account cooling release failed: {error}");
+                                        return;
+                                    }
+                                }
+                                Ok(PoolAdmission::Queued)
+                                | Err(Error::AgentRun { reason: AgentRunError::PoolCooling }) => {}
+                                Err(error) => {
+                                    eprintln!("model account cooling failed: {error}");
+                                    return;
+                                }
+                            }
+                            entry.account_lease = None;
+                        }
                     }
                     let settled = match terminal_result {
                         Ok(()) => {
@@ -1739,6 +1860,9 @@ impl RunServices {
     }
 
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
+        if self.reconciled.load(Ordering::Acquire) {
+            self.reconcile_terminal_recovery().await;
+        }
         let mut cursor = None;
         let mut report = agents::ReconcileReport::default();
         let mut queued = false;
@@ -1913,6 +2037,7 @@ impl RunServices {
                 if Arc::strong_count(&services.queue_lifetime) == 1 {
                     break;
                 }
+                services.reconcile_terminal_recovery().await;
                 let interval = match services.drain_queue().await {
                     Ok(true) => QUEUE_RETRY_INTERVAL,
                     Ok(false) => QUEUE_IDLE_INTERVAL,
@@ -2298,7 +2423,7 @@ async fn validate_runner_output_with_limit(
     run_id: AgentRunId,
     stream: &mut RunnerOutputStream,
     observe_cli_limits: bool,
-) -> Result<(AgentRunOutput, Option<LimitSignal>)> {
+) -> Result<(AgentRunOutput, Option<LimitSignal>, Option<LimitSignal>)> {
     let mut bytes = Vec::new();
     let mut invalid = false;
     let terminal = loop {
@@ -2351,13 +2476,17 @@ async fn validate_runner_output_with_limit(
     };
     let text = String::from_utf8(bytes)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
-    let signal = if observe_cli_limits {
-        match text.lines().rev().find(|line| !line.trim().is_empty()) {
-            Some(last_record) => agents::limit_signal_from_cli_output(last_record.as_bytes())?,
+    let (observed, terminal_signal) = if observe_cli_limits {
+        let observed = agents::limit_signal_from_cli_output(text.as_bytes())?;
+        let terminal = match text.lines().rev().find(|line| !line.trim().is_empty()) {
+            Some(last_record) => {
+                agents::terminal_limit_signal_from_cli_output(last_record.as_bytes())?
+            }
             None => None,
-        }
+        };
+        (observed, terminal)
     } else {
-        None
+        (None, None)
     };
     let output = AgentRunOutput::new(
         BoundedText::new(text)
@@ -2365,7 +2494,7 @@ async fn validate_runner_output_with_limit(
         Vec::new(),
         terminal,
     )?;
-    Ok((output, signal))
+    Ok((output, observed, terminal_signal))
 }
 
 #[derive(Clone, Copy)]
@@ -2401,8 +2530,7 @@ async fn retire_limit_error(
     failure: RunFailure,
 ) -> Result<()> {
     let run_id = current.run.run_id;
-    transition_record_async(services.store.as_ref(), current, RunTransition::Failed(failure))
-        .await?;
+    services.terminal_transition(current, RunTransition::Failed(failure)).await?;
     let entry = entries
         .remove(&run_id)
         .ok_or_else(|| run_error(AgentRunError::NotFound { run_id: run_id.to_hex() }))?;

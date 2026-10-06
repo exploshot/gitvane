@@ -40,7 +40,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::open_app_sql_store;
@@ -122,9 +122,10 @@ const FAKE_VENDOR: &str = "fake_vendor";
 const API_KEY_HANDLE: &str = "keychain:api-account";
 const EXPECTED_LANE_DISPATCHES: usize = 1;
 const LIMIT_RETRY_ATTEMPTS: u64 = 1;
+const FAILED_TERMINAL_TRANSITIONS: usize = 6;
 const LIMIT_RECORD: &str = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
-const UNRELATED_FAILURE_RECORD: &str =
-    "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true}";
+const TERMINAL_LIMIT_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
+const UNRELATED_FAILURE_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
 const LIMIT_MARKER: &str = ".limit-marker";
 const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
 
@@ -1302,8 +1303,9 @@ async fn rate_limit_immediately_before_exit_cools_the_leased_account() {
     );
     let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
     assert_eq!(started.state, RunState::Running);
-    let queued = wait_for_state(&fixture.services, started.run_id, RunState::Queued).await;
-    assert_eq!(queued.run_id, started.run_id);
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.attempt, started.attempt);
+    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
     let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
     assert!(pool.cooling_until(&account).expect("cooling state").is_some());
 }
@@ -1322,7 +1324,8 @@ async fn successful_exit_after_retry_signal_completes_without_requeue() {
     let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
     let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
     assert_eq!(completed.attempt, started.attempt);
-    wait_for_account_available(&pool).await;
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert!(pool.cooling_until(&account).expect("cooling state").is_some());
 }
 
 #[tokio::test]
@@ -1341,15 +1344,15 @@ async fn historical_retry_before_unrelated_failure_does_not_requeue() {
     let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
     assert_eq!(failed.attempt, started.attempt);
     assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
-    wait_for_account_available(&pool).await;
     let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
-    assert!(pool.cooling_until(&account).expect("cooling state").is_none());
+    assert!(pool.cooling_until(&account).expect("cooling state").is_some());
 }
 
 #[tokio::test]
 async fn repeated_limit_failures_settle_at_attempt_cap() {
-    let argument =
-        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
     let mut fixture = fixture_with_launch(process_config(&argument)).await;
     let pool =
         model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID, LAST_FALLBACK_ACCOUNT_ID]);
@@ -1365,9 +1368,46 @@ async fn repeated_limit_failures_settle_at_attempt_cap() {
 }
 
 #[tokio::test]
+async fn failed_limit_and_retirement_writes_recover_without_losing_the_live_run() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID]);
+    let failures = Arc::new(AtomicUsize::new(FAILED_TERMINAL_TRANSITIONS));
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_terminal_transition_failures_for_test(Arc::clone(&failures));
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::Persistence));
+    assert_eq!(failed.attempt, started.attempt);
+    assert_eq!(failures.load(Ordering::Acquire), 0);
+    wait_for_account_available(&pool).await;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            if let Ok(lease) = hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                break lease;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
+}
+
+#[tokio::test]
 async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
     let argument = format!(
-        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
     );
     let mut fixture = fixture_with_launch(process_config(&argument)).await;
     let clock = Arc::new(FailingPoolClock {
@@ -1417,7 +1457,7 @@ async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
 #[tokio::test]
 async fn rate_limit_fallback_lease_relaunches_the_same_run() {
     let argument = format!(
-        "read -r task || :; if test -e {LIMIT_MARKER}; then rm {LIMIT_MARKER}; exit 0; else printf '%s\\n' '{LIMIT_RECORD}'; touch {LIMIT_MARKER}; exit {FAILED_EXIT_CODE}; fi"
+        "read -r task || :; if test -e {LIMIT_MARKER}; then rm {LIMIT_MARKER}; exit 0; else printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; touch {LIMIT_MARKER}; exit {FAILED_EXIT_CODE}; fi"
     );
     let mut fixture = fixture_with_launch(process_config(&argument)).await;
     let pool = model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID]);
@@ -1440,8 +1480,9 @@ async fn rate_limit_fallback_lease_relaunches_the_same_run() {
 
 #[tokio::test]
 async fn queued_pool_answer_keeps_the_run_queued() {
-    let argument =
-        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
     let mut fixture = fixture_with_launch(process_config(&argument)).await;
     let pool = model_account_pool();
     fixture.services = fixture.services.with_model_account_policy(

@@ -1,4 +1,5 @@
 use rustix::fs::{Mode, OFlags, openat};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::io::{Read, Write};
@@ -6,10 +7,11 @@ use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use git2::Repository;
+use git2::{AttrCheckFlags, AttrValue, ErrorCode, Repository};
 use shared_errors::{AgentRunError, Error};
 use shared_types::{AgentRunId, WorktreeId};
 
+use crate::repository::git_err;
 use crate::repository::{open_repository, repository_identity};
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
@@ -36,6 +38,14 @@ const CLEAN_REMOVAL_FORCE: u8 = 0;
 #[cfg(unix)]
 const MAX_ROLLBACK_DIRECTORY_DEPTH: usize = 128;
 const VALIDATE_OPERATION: &str = "validate_agent_worktree_root";
+const FILTER_OPERATION: &str = "inspect_agent_worktree_filters";
+const FILTER_ATTRIBUTE: &str = "filter";
+const FILTER_SMUDGE: &str = "smudge";
+const FILTER_PROCESS: &str = "process";
+const FILTER_CONFIG_PREFIX: &str = "filter";
+const FILTER_DRIVER_NOT_UTF8: &str = "filter driver is not UTF-8";
+const REGULAR_FILE_MODE: u32 = 0o100000;
+const FILE_TYPE_MASK: u32 = 0o170000;
 #[cfg(unix)]
 const ROOT_NOT_DIRECTORY: &str = "not a real directory";
 #[cfg(unix)]
@@ -60,6 +70,53 @@ pub struct AgentWorktreeInspection {
     pub identity_matches: bool,
     pub dirty: bool,
     pub locked: bool,
+}
+
+pub fn refuse_filtered_agent_worktree(path: &Path) -> Result<(), Error> {
+    let repo = Repository::open(path).map_err(|error| git_err(FILTER_OPERATION, error))?;
+    let index = repo.index().map_err(|error| git_err(FILTER_OPERATION, error))?;
+    let config = repo.config().map_err(|error| git_err(FILTER_OPERATION, error))?;
+    let mut affected = BTreeMap::<String, usize>::new();
+    for entry in index.iter() {
+        if entry.mode & FILE_TYPE_MASK != REGULAR_FILE_MODE {
+            continue;
+        }
+        let path = std::str::from_utf8(&entry.path).map_err(|error| Error::Git {
+            operation: FILTER_OPERATION,
+            detail: error.to_string(),
+        })?;
+        let value = repo
+            .get_attr_bytes(Path::new(path), FILTER_ATTRIBUTE, AttrCheckFlags::FILE_THEN_INDEX)
+            .map_err(|error| git_err(FILTER_OPERATION, error))?;
+        let driver = match AttrValue::from_bytes(value) {
+            AttrValue::String(driver) => driver,
+            AttrValue::Bytes(_) => {
+                return Err(Error::Git {
+                    operation: FILTER_OPERATION,
+                    detail: String::from(FILTER_DRIVER_NOT_UTF8),
+                });
+            }
+            AttrValue::True | AttrValue::False | AttrValue::Unspecified => continue,
+        };
+        let configured =
+            [FILTER_SMUDGE, FILTER_PROCESS].into_iter().try_fold(false, |found, kind| {
+                let key = format!("{FILTER_CONFIG_PREFIX}.{driver}.{kind}");
+                match config.get_entry(&key) {
+                    Ok(_) => Ok(true),
+                    Err(error) if error.code() == ErrorCode::NotFound => Ok(found),
+                    Err(error) => Err(git_err(FILTER_OPERATION, error)),
+                }
+            })?;
+        if configured {
+            *affected.entry(driver.to_owned()).or_default() += 1;
+        }
+    }
+    if let Some((driver, path_count)) = affected.into_iter().next() {
+        return Err(Error::AgentRun {
+            reason: AgentRunError::FilteredWorktreeUnavailable { driver, path_count },
+        });
+    }
+    Ok(())
 }
 
 pub fn validate_agent_worktree_directory(

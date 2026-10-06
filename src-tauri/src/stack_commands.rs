@@ -36,6 +36,7 @@ const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with th
 const STACK_BRANCH_SUMMARY_STALE: &str = "stack changed; refresh before reading branch details";
 const OVERLAP_PATH_NOT_UTF8: &str = "worktree path is not valid UTF-8";
 const OVERLAP_INDEX_UNAVAILABLE: &str = "overlap index is unavailable";
+static OVERLAP_INDEX: OnceLock<Mutex<workspace_runtime::overlap::OverlapIndex>> = OnceLock::new();
 const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
 impl StackImportProviderSource for ProviderService {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
@@ -713,7 +714,13 @@ pub async fn get_worktree_overlaps(
     repo_path: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<WorktreeOverlapReport, IpcError> {
-    evaluate_worktree_overlaps(repo_path, Arc::clone(store.inner())).await
+    let stacks = list_stacks_for_repository_impl(store.inner(), repo_path.clone()).await?;
+    let path = repo_path.clone();
+    dispatch::run_repository_operation(repo_path, GitOperationKind::HeavyRead, move || {
+        let worktrees = git_engine::list_worktrees(&path)?;
+        overlap_with_worktrees(&path, &worktrees, &stacks)
+    })
+    .await
 }
 
 pub async fn evaluate_worktree_overlaps(
@@ -729,16 +736,22 @@ pub async fn evaluate_worktree_overlaps(
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: OVERLAP_PATH_NOT_UTF8.to_owned() })?;
             let worktrees = git_engine::list_worktrees(path)?;
-            static INDEX: OnceLock<Mutex<workspace_runtime::overlap::OverlapIndex>> =
-                OnceLock::new();
-            let mut index = INDEX
-                .get_or_init(|| Mutex::new(workspace_runtime::overlap::OverlapIndex::default()))
-                .lock()
-                .map_err(|_| Error::Ipc { detail: OVERLAP_INDEX_UNAVAILABLE.to_owned() })?;
-            index.evaluate(path, &worktrees, &stacks)
+            overlap_with_worktrees(path, &worktrees, &stacks)
         },
     )
     .await
+}
+
+fn overlap_with_worktrees(
+    path: &str,
+    worktrees: &[shared_types::Worktree],
+    stacks: &[Stack],
+) -> shared_errors::Result<WorktreeOverlapReport> {
+    let mut index = OVERLAP_INDEX
+        .get_or_init(|| Mutex::new(workspace_runtime::overlap::OverlapIndex::default()))
+        .lock()
+        .map_err(|_| Error::Ipc { detail: OVERLAP_INDEX_UNAVAILABLE.to_owned() })?;
+    index.evaluate(path, worktrees, stacks)
 }
 
 #[tauri::command]

@@ -43,6 +43,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::open_app_sql_store;
@@ -204,6 +205,7 @@ struct DoorbellGuest {
     events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
     _event_sender: mpsc::Sender<SessionEvent>,
     revisions: mpsc::Sender<u64>,
+    first_send_failure: Option<Arc<AtomicUsize>>,
 }
 
 impl MicroVmBackendHandle for DoorbellGuest {
@@ -251,9 +253,18 @@ impl MicroVmBackendHandle for DoorbellGuest {
     ) -> AgentRunFuture<()> {
         let accepted = run_id == self.run_id && fence == self.fence;
         let revisions = self.revisions.clone();
+        let fail_first = self
+            .first_send_failure
+            .as_ref()
+            .is_some_and(|attempts| attempts.fetch_add(1, Ordering::AcqRel) == 0);
         Box::pin(async move {
             if !accepted {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
+            }
+            if fail_first {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ProtocolRejected,
+                });
             }
             revisions.send(revision).await.map_err(|_| Error::AgentTooling {
                 reason: AgentToolingRejection::ProtocolRejected,
@@ -264,6 +275,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
 
 struct DoorbellRunner {
     revisions: mpsc::Sender<u64>,
+    first_send_failure: Option<Arc<AtomicUsize>>,
 }
 
 impl AgentRunner for DoorbellRunner {
@@ -273,6 +285,7 @@ impl AgentRunner for DoorbellRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let revisions = self.revisions.clone();
+        let first_send_failure = self.first_send_failure.clone();
         Box::pin(async move {
             assert!(context.guest_mcp.is_some());
             let (status, _) = watch::channel(RunnerLiveness::Alive);
@@ -284,6 +297,7 @@ impl AgentRunner for DoorbellRunner {
                 events: Mutex::new(Some(events)),
                 _event_sender: event_sender,
                 revisions,
+                first_send_failure,
             };
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
         })
@@ -922,7 +936,7 @@ async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
         .services
         .with_mcp_host(host)
         .with_bus(bus.clone())
-        .with_runner_for_test(Arc::new(DoorbellRunner { revisions }));
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure: None }));
     let mut reviewer = request(&fixture.path);
     reviewer.kind = RunKind::Reviewer;
     reviewer.required_isolation = IsolationClass::MicroVm;
@@ -1006,6 +1020,17 @@ async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
 
 #[tokio::test]
 async fn queued_guest_mail_wakes_after_subscription_starts() {
+    queued_guest_mail_reaches_guest(None).await;
+}
+
+#[tokio::test]
+async fn queued_guest_mail_retries_first_doorbell_and_delivers() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(Some(Arc::clone(&attempts))).await;
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+}
+
+async fn queued_guest_mail_reaches_guest(first_send_failure: Option<Arc<AtomicUsize>>) {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
         .insert_guest(
@@ -1023,7 +1048,7 @@ async fn queued_guest_mail_wakes_after_subscription_starts() {
         .services
         .with_mcp_host(host)
         .with_bus(bus.clone())
-        .with_runner_for_test(Arc::new(DoorbellRunner { revisions }));
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure }));
     let mut reviewer = request(&fixture.path);
     reviewer.kind = RunKind::Reviewer;
     reviewer.required_isolation = IsolationClass::MicroVm;

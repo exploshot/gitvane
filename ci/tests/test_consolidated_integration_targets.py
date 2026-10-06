@@ -38,8 +38,9 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
         self.assertEqual(len(EXPECTED_MODULES), 8)
         self.assertEqual(population.CONSOLIDATED_TESTS['agent-mcp'][1], 76)
-        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 502)
-        self.assertEqual(population.FEATURE_TESTS[3], 520)
+        self.assertEqual(population.CONSOLIDATED_TESTS['git-engine'][1], 1977)
+        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 504)
+        self.assertEqual(population.FEATURE_TESTS[3], 522)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 self.assertIn(f'{crate}/Cargo.toml', includes)

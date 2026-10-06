@@ -68,8 +68,42 @@ const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
+
+enum DoorbellOutcome {
+    Delivered,
+    RunEnded,
+}
+
+async fn send_inbox_doorbell_live(
+    handle: &RunHandle,
+    fence: RepositoryLeaseFence,
+    revision: u64,
+) -> Result<DoorbellOutcome> {
+    loop {
+        tokio::select! {
+            result = handle.send_inbox_doorbell(fence, revision) => {
+                match result {
+                    Ok(()) => return Ok(DoorbellOutcome::Delivered),
+                    Err(error) => eprintln!("agent inbox doorbell retry: {error}"),
+                }
+            }
+            result = handle.terminal_waiter() => {
+                result?;
+                return Ok(DoorbellOutcome::RunEnded);
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(INBOX_DOORBELL_RETRY_INTERVAL) => {},
+            result = handle.terminal_waiter() => {
+                result?;
+                return Ok(DoorbellOutcome::RunEnded);
+            }
+        }
+    }
+}
 
 pub trait RunMcpHost: Send + Sync {
     fn register<'a>(
@@ -828,9 +862,17 @@ impl RunServices {
                                 bus.wake_pending_delivery(BusPrincipalId(run_id.to_hex())).await?;
                                 let initial_revision = *changes.borrow_and_update();
                                 if initial_revision > 0 {
-                                    inbox_handle
-                                        .send_inbox_doorbell(fence, initial_revision)
-                                        .await?;
+                                    if matches!(
+                                        send_inbox_doorbell_live(
+                                            &inbox_handle,
+                                            fence,
+                                            initial_revision
+                                        )
+                                        .await?,
+                                        DoorbellOutcome::RunEnded
+                                    ) {
+                                        return Ok(());
+                                    }
                                 }
                                 loop {
                                     let revision = tokio::select! {
@@ -848,7 +890,13 @@ impl RunServices {
                                         }
                                         result = inbox_handle.terminal_waiter() => return result,
                                     };
-                                    inbox_handle.send_inbox_doorbell(fence, revision).await?;
+                                    if matches!(
+                                        send_inbox_doorbell_live(&inbox_handle, fence, revision)
+                                            .await?,
+                                        DoorbellOutcome::RunEnded
+                                    ) {
+                                        return Ok(());
+                                    }
                                 }
                             }
                             .await;

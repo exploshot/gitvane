@@ -63,7 +63,13 @@ pub async fn conflict_agent_available(
 ) -> Result<Option<ConflictAgentLane>, IpcError> {
     if !local_repository(&repo_path)
         || !local_window(&window, windows.inner())
-        || conflict_agent_identity(repo_path).await.is_err()
+        || dispatch::run_repository_identity_operation(
+            repo_path,
+            GitOperationKind::Read,
+            Ok::<PathBuf, Error>,
+        )
+        .await
+        .is_err()
     {
         return Ok(None);
     }
@@ -87,7 +93,13 @@ pub async fn get_conflict_agent_bundle(
     if !local_repository(&repo_path) || !local_window(&window, windows.inner()) {
         return Err(IpcError::from(unavailable()));
     }
-    let identity = conflict_agent_identity(repo_path.clone()).await?;
+    let identity = dispatch::run_repository_identity_operation(
+        repo_path.clone(),
+        GitOperationKind::Read,
+        Ok::<PathBuf, Error>,
+    )
+    .await
+    .map_err(map_unavailable)?;
     gitvane_core::conflict_agent::bundle(
         store.inner().as_ref(),
         identity,
@@ -116,7 +128,13 @@ pub async fn dispatch_conflict_agent(
     if !local_repository(&repo_path) || !local_window(&window, windows.inner()) {
         return Err(IpcError::from(unavailable()));
     }
-    let identity = conflict_agent_identity(repo_path.clone()).await?;
+    let identity = dispatch::run_repository_identity_operation(
+        repo_path.clone(),
+        GitOperationKind::Read,
+        Ok::<PathBuf, Error>,
+    )
+    .await
+    .map_err(map_unavailable)?;
     gitvane_core::conflict_agent::dispatch(
         store.inner().as_ref(),
         services.inner().as_ref(),
@@ -150,7 +168,13 @@ pub async fn get_conflict_agent_proposal(
     if !local_repository(&repo_path) || !local_window(&window, windows.inner()) {
         return Err(IpcError::from(unavailable()));
     }
-    let identity = conflict_agent_identity(repo_path.clone()).await?;
+    let identity = dispatch::run_repository_identity_operation(
+        repo_path.clone(),
+        GitOperationKind::Read,
+        Ok::<PathBuf, Error>,
+    )
+    .await
+    .map_err(map_unavailable)?;
     let root = app.path().app_data_dir().map_err(|_| IpcError::from(unavailable()))?;
     gitvane_core::conflict_agent::proposal(
         Arc::clone(store.inner()),
@@ -181,7 +205,13 @@ pub async fn get_conflict_agent_draft(
     if !local_repository(&repo_path) || !local_window(&window, windows.inner()) {
         return Err(IpcError::from(unavailable()));
     }
-    let identity = conflict_agent_identity(repo_path.clone()).await?;
+    let identity = dispatch::run_repository_identity_operation(
+        repo_path.clone(),
+        GitOperationKind::Read,
+        Ok::<PathBuf, Error>,
+    )
+    .await
+    .map_err(map_unavailable)?;
     gitvane_core::conflict_agent::latest_draft(
         store.inner().as_ref(),
         identity,
@@ -207,7 +237,13 @@ pub async fn discard_conflict_agent_proposal(
     if !local_repository(&repo_path) || !local_window(&window, windows.inner()) {
         return Err(IpcError::from(unavailable()));
     }
-    conflict_agent_identity(repo_path.clone()).await?;
+    dispatch::run_repository_identity_operation(
+        repo_path.clone(),
+        GitOperationKind::Read,
+        Ok::<PathBuf, Error>,
+    )
+    .await
+    .map_err(map_unavailable)?;
     gitvane_core::conflict_agent::discard_draft(
         store.inner().as_ref(),
         &repo_path,

@@ -1070,6 +1070,7 @@ impl RunServices {
 
     #[cfg(feature = "test-support")]
     pub async fn admit_queued_for_test(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        let _dispatch = self.dispatch_lock.lock().await;
         self.admit_queued(request).await
     }
 
@@ -1108,7 +1109,6 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let serial = Arc::clone(&self.admission);
-        let _dispatch = self.dispatch_lock.lock().await;
         let retained =
             self.retained_outputs.lock().await.values().map(VecDeque::len).sum::<usize>();
         let output_capacity = MAX_RETAINED_RUN_OUTPUTS

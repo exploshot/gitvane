@@ -472,7 +472,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 103] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 101] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -500,8 +500,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 103] = [
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open_author_pull_request"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::head"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::position_author_worktree"),
-    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::create"),
-    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::advance_author_pull_request"),
     ("../crates/workspace-runtime/src/agent_author.rs", "prepare_author_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "author_artifact"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "use"),
@@ -764,7 +762,8 @@ fn local_review_and_author_engine_helpers_have_unique_names() {
     for name in [
         "open_author_pull_request",
         "position_author_worktree",
-        "advance_author_pull_request",
+        "create_local_pull_request_impl",
+        "advance_local_pull_request_impl",
         "list_admitted_local_agent_reviews",
         "settle_admitted_local_agent_suggestion",
     ] {
@@ -776,7 +775,9 @@ fn local_review_and_author_engine_helpers_have_unique_names() {
 fn local_review_and_author_git_sites_are_audited() {
     let sites = scan_library().sites;
     for entry in [
-        ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::create"),
+        ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open_author_pull_request"),
+        ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
+        ("src/local_pull_request_commands.rs", "advance_local_pull_request_impl"),
         ("../crates/workspace-runtime/src/local_agent_review.rs", "accept_local_agent_suggestion"),
     ] {
         assert!(ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT.contains(&entry));

@@ -322,125 +322,159 @@ fn additional_repository(fixture: &Fixture, seed: u8) -> PathBuf {
 
 #[tokio::test]
 async fn distinct_submissions_preserve_each_durable_payload() {
-    let fixture = fixture().await;
-    let second_path = additional_repository(&fixture, SECOND_RUN_BYTE);
-    let first = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
-    let second = request(&second_path, SECOND_RUN_BYTE, SECOND_INSTRUCTIONS);
-    fixture.services.submit(first.clone()).await.expect("first submit");
-    fixture.services.read_validated_output(first.run_id).await.expect("first output");
-    fixture.services.submit(second.clone()).await.expect("second submit");
-    fixture.services.read_validated_output(second.run_id).await.expect("second output");
-    let inputs = fixture.inputs.lock().expect("inputs lock").clone();
-    assert_eq!(inputs.len(), 2);
-    assert_eq!(inputs[0], first.input);
-    assert_eq!(inputs[1], second.input);
-    assert_ne!(inputs[0], inputs[1]);
-    let stored = fixture.store.get_agent_run(second.run_id).await.expect("stored run");
-    assert_eq!(stored.input, Some(second.input));
-    assert_eq!(stored.task_ref, TASK_REF);
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture().await;
+        let second_path = additional_repository(&fixture, SECOND_RUN_BYTE);
+        let first = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        let second = request(&second_path, SECOND_RUN_BYTE, SECOND_INSTRUCTIONS);
+        fixture.services.submit(first.clone()).await.expect("first submit");
+        fixture.services.read_validated_output(first.run_id).await.expect("first output");
+        fixture.services.submit(second.clone()).await.expect("second submit");
+        fixture.services.read_validated_output(second.run_id).await.expect("second output");
+        let inputs = fixture.inputs.lock().expect("inputs lock").clone();
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(inputs[0], first.input);
+        assert_eq!(inputs[1], second.input);
+        assert_ne!(inputs[0], inputs[1]);
+        let stored = fixture.store.get_agent_run(second.run_id).await.expect("stored run");
+        assert_eq!(stored.input, Some(second.input));
+        assert_eq!(stored.task_ref, TASK_REF);
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
 async fn bounded_stdout_and_stderr_reach_validated_output_without_sql_bytes() {
-    let fixture = fixture().await;
-    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
-    fixture.services.submit(run.clone()).await.expect("submit");
-    let output = fixture.services.read_validated_output(run.run_id).await.expect("output");
-    assert_eq!(output.terminal(), RunTerminal::Completed);
-    assert_eq!(output.text().as_str().as_bytes(), COMPLETE_OUTPUT.as_bytes());
-    assert!(output.proposals().is_empty());
-    let database_path = sql_database_path(fixture._scratch.path());
-    let database_name = database_path.file_name().expect("database name").to_string_lossy();
-    let files: Vec<_> = std::fs::read_dir(fixture._scratch.path())
-        .expect("app data")
-        .map(|entry| entry.expect("directory entry").path())
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with(database_name.as_ref()))
-        })
-        .collect();
-    assert!(!files.is_empty());
-    for file in files {
-        let bytes = std::fs::read(file).expect("SQL file");
-        assert!(!bytes.windows(RAW_MARKER.len()).any(|window| window == RAW_MARKER));
-    }
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture().await;
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        fixture.services.submit(run.clone()).await.expect("submit");
+        let output = fixture.services.read_validated_output(run.run_id).await.expect("output");
+        assert_eq!(output.terminal(), RunTerminal::Completed);
+        assert_eq!(output.text().as_str().as_bytes(), COMPLETE_OUTPUT.as_bytes());
+        assert!(output.proposals().is_empty());
+        let database_path = sql_database_path(fixture._scratch.path());
+        let database_name = database_path.file_name().expect("database name").to_string_lossy();
+        let files: Vec<_> = std::fs::read_dir(fixture._scratch.path())
+            .expect("app data")
+            .map(|entry| entry.expect("directory entry").path())
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(database_name.as_ref()))
+            })
+            .collect();
+        assert!(!files.is_empty());
+        for file in files {
+            let bytes = std::fs::read(file).expect("SQL file");
+            assert!(!bytes.windows(RAW_MARKER.len()).any(|window| window == RAW_MARKER));
+        }
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
 async fn validated_run_output_is_a_durable_verified_artifact() {
-    let fixture = fixture().await;
-    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
-    fixture.services.submit(run.clone()).await.expect("submit");
-    fixture.services.read_validated_output(run.run_id).await.expect("output");
-    let detail =
-        fixture.store.get_agent_run_detail(run.run_id, None, None, 10).await.expect("detail");
-    assert_eq!(detail.artifacts.len(), 1);
-    let artifact = &detail.artifacts[0];
-    assert_eq!(artifact.size_bytes, COMPLETE_OUTPUT.len() as u64);
-    let chunk = fixture
-        .store
-        .read_agent_artifact_chunk(fixture._scratch.path(), artifact.id.clone(), 0, 1024)
-        .await
-        .expect("verified artifact");
-    assert_eq!(chunk.bytes, COMPLETE_OUTPUT.as_bytes());
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture().await;
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        fixture.services.submit(run.clone()).await.expect("submit");
+        fixture.services.read_validated_output(run.run_id).await.expect("output");
+        let detail =
+            fixture.store.get_agent_run_detail(run.run_id, None, None, 10).await.expect("detail");
+        assert_eq!(detail.artifacts.len(), 1);
+        let artifact = &detail.artifacts[0];
+        assert_eq!(artifact.size_bytes, COMPLETE_OUTPUT.len() as u64);
+        let chunk = fixture
+            .store
+            .read_agent_artifact_chunk(fixture._scratch.path(), artifact.id.clone(), 0, 1024)
+            .await
+            .expect("verified artifact");
+        assert_eq!(chunk.bytes, COMPLETE_OUTPUT.as_bytes());
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
 async fn validated_output_refuses_tampered_persisted_artifact() {
-    let fixture = fixture().await;
-    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
-    fixture.services.submit(run.clone()).await.expect("submit");
-    let artifact_id = tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
-        loop {
-            let detail = fixture
-                .store
-                .get_agent_run_detail(run.run_id, None, None, 10)
-                .await
-                .expect("detail");
-            if let Some(artifact) = detail.artifacts.first() {
-                break artifact.id.clone();
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture().await;
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        fixture.services.submit(run.clone()).await.expect("submit");
+        let artifact_id = tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+            loop {
+                let detail = fixture
+                    .store
+                    .get_agent_run_detail(run.run_id, None, None, 10)
+                    .await
+                    .expect("detail");
+                if let Some(artifact) = detail.artifacts.first() {
+                    break artifact.id.clone();
+                }
+                tokio::time::sleep(SETTLEMENT_POLL).await;
             }
-            tokio::time::sleep(SETTLEMENT_POLL).await;
-        }
+        })
+        .await
+        .expect("persisted artifact");
+        std::fs::write(
+            fixture._scratch.path().join("agent-artifacts").join(&artifact_id),
+            b"tampered",
+        )
+        .expect("tamper artifact");
+        assert!(matches!(
+            fixture.services.read_validated_output(run.run_id).await,
+            Err(Error::AgentHistory {
+                reason: AgentHistoryRejection::ArtifactDigestMismatch { .. }
+            })
+        ));
+        assert!(
+            fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread marker")
+        );
     })
     .await
-    .expect("persisted artifact");
-    std::fs::write(fixture._scratch.path().join("agent-artifacts").join(&artifact_id), b"tampered")
-        .expect("tamper artifact");
-    assert!(matches!(
-        fixture.services.read_validated_output(run.run_id).await,
-        Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactDigestMismatch { .. } })
-    ));
-    assert!(fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread marker"));
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
 async fn artifact_write_failure_preserves_output_and_unread_marker_for_retry() {
-    let fixture = fixture().await;
-    let artifact_root = fixture._scratch.path().join("agent-artifacts");
-    std::fs::write(&artifact_root, b"blocked").expect("block artifact directory");
-    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
-    fixture.services.submit(run.clone()).await.expect("submit");
-    assert!(fixture.services.read_validated_output(run.run_id).await.is_err());
-    assert!(fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread marker"));
-    std::fs::remove_file(&artifact_root).expect("unblock artifact directory");
-    let output = fixture.services.read_validated_output(run.run_id).await.expect("retry output");
-    assert_eq!(output.text().as_str(), COMPLETE_OUTPUT);
-    assert!(!fixture.store.agent_run_has_unread_output(run.run_id).await.expect("consumed"));
-    let detail =
-        fixture.store.get_agent_run_detail(run.run_id, None, None, 10).await.expect("detail");
-    assert_eq!(detail.artifacts.len(), 1);
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture().await;
+        let artifact_root = fixture._scratch.path().join("agent-artifacts");
+        std::fs::write(&artifact_root, b"blocked").expect("block artifact directory");
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        fixture.services.submit(run.clone()).await.expect("submit");
+        assert!(fixture.services.read_validated_output(run.run_id).await.is_err());
+        assert!(
+            fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread marker")
+        );
+        std::fs::remove_file(&artifact_root).expect("unblock artifact directory");
+        let output =
+            fixture.services.read_validated_output(run.run_id).await.expect("retry output");
+        assert_eq!(output.text().as_str(), COMPLETE_OUTPUT);
+        assert!(!fixture.store.agent_run_has_unread_output(run.run_id).await.expect("consumed"));
+        let detail =
+            fixture.store.get_agent_run_detail(run.run_id, None, None, 10).await.expect("detail");
+        assert_eq!(detail.artifacts.len(), 1);
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
 async fn invalid_direct_output_bytes_are_refused() {
-    let fixture = fixture_with_argument(INVALID_OUTPUT_ARGUMENT).await;
-    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
-    fixture.services.submit(run.clone()).await.expect("submit");
-    assert!(matches!(
-        fixture.services.read_validated_output(run.run_id).await,
-        Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
-    ));
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture_with_argument(INVALID_OUTPUT_ARGUMENT).await;
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        fixture.services.submit(run.clone()).await.expect("submit");
+        assert!(matches!(
+            fixture.services.read_validated_output(run.run_id).await,
+            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+        ));
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
@@ -498,117 +532,131 @@ async fn unread_prior_attempt_output_refuses_resume_after_restart() {
 
 #[tokio::test]
 async fn unread_outputs_refuse_dispatch_at_retention_capacity() {
-    let fixture = fixture().await;
-    let mut settled = 0;
-    for index in 1..=MAX_RETAINED_RUN_OUTPUTS {
-        let seed = u8::try_from(index).expect("run seed");
-        let path = additional_repository(&fixture, seed);
-        let run = request(&path, seed, FIRST_INSTRUCTIONS);
-        fixture.services.submit(run.clone()).await.expect("submit within retention capacity");
-        tokio::time::timeout(SETTLEMENT_DEADLINE, async {
-            loop {
-                if fixture.services.get(run.run_id).await.expect("run state").state
-                    == RunState::Completed
-                {
-                    break;
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture().await;
+        let mut settled = 0;
+        for index in 1..=MAX_RETAINED_RUN_OUTPUTS {
+            let seed = u8::try_from(index).expect("run seed");
+            let path = additional_repository(&fixture, seed);
+            let run = request(&path, seed, FIRST_INSTRUCTIONS);
+            fixture.services.submit(run.clone()).await.expect("submit within retention capacity");
+            tokio::time::timeout(SETTLEMENT_DEADLINE, async {
+                loop {
+                    if fixture.services.get(run.run_id).await.expect("run state").state
+                        == RunState::Completed
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(SETTLEMENT_POLL).await;
                 }
-                tokio::time::sleep(SETTLEMENT_POLL).await;
-            }
-        })
-        .await
-        .expect("settlement deadline");
-        settled += 1;
-    }
-    assert!(settled > 0);
-    assert_eq!(settled, MAX_RETAINED_RUN_OUTPUTS);
-    let overflow_seed = u8::try_from(MAX_RETAINED_RUN_OUTPUTS + 1).expect("overflow seed");
-    let overflow_path = additional_repository(&fixture, overflow_seed);
-    let overflow = request(&overflow_path, overflow_seed, SECOND_INSTRUCTIONS);
-    assert!(matches!(
-        fixture.services.submit(overflow.clone()).await,
-        Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
-    ));
-    assert!(matches!(
-        fixture.store.get_agent_run(overflow.run_id).await,
-        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
-    ));
-    let oldest = AgentRunId::from_bytes([FIRST_RUN_BYTE; 16]);
-    let output = fixture.services.read_validated_output(oldest).await.expect("oldest output");
-    assert_eq!(output.text().as_str().as_bytes(), COMPLETE_OUTPUT.as_bytes());
+            })
+            .await
+            .expect("settlement deadline");
+            settled += 1;
+        }
+        assert!(settled > 0);
+        assert_eq!(settled, MAX_RETAINED_RUN_OUTPUTS);
+        let overflow_seed = u8::try_from(MAX_RETAINED_RUN_OUTPUTS + 1).expect("overflow seed");
+        let overflow_path = additional_repository(&fixture, overflow_seed);
+        let overflow = request(&overflow_path, overflow_seed, SECOND_INSTRUCTIONS);
+        assert!(matches!(
+            fixture.services.submit(overflow.clone()).await,
+            Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
+        ));
+        assert!(matches!(
+            fixture.store.get_agent_run(overflow.run_id).await,
+            Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+        ));
+        let oldest = AgentRunId::from_bytes([FIRST_RUN_BYTE; 16]);
+        let output = fixture.services.read_validated_output(oldest).await.expect("oldest output");
+        assert_eq!(output.text().as_str().as_bytes(), COMPLETE_OUTPUT.as_bytes());
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
 async fn failed_start_releases_pending_capacity_without_unread_output() {
-    const RECOVERED_CAPACITY: usize = 1;
-    let fixture = fixture().await;
-    let services = fixture.services.clone().with_runner_for_test(Arc::new(FailingRunner {
-        direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
-    }));
-    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
-    assert!(matches!(
-        services.submit(run.clone()).await,
-        Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })
-    ));
-    assert_eq!(
-        fixture.store.get_agent_run(run.run_id).await.expect("failed run").run.state,
-        RunState::Failed
-    );
-    assert!(!fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread status"));
-    fixture
-        .store
-        .reserve_agent_run_pending_output(run.run_id, RECOVERED_CAPACITY)
-        .await
-        .expect("failed start released capacity");
-    fixture.store.release_agent_run_pending_output(run.run_id).await.expect("release probe");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        const RECOVERED_CAPACITY: usize = 1;
+        let fixture = fixture().await;
+        let services = fixture.services.clone().with_runner_for_test(Arc::new(FailingRunner {
+            direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+        }));
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        assert!(matches!(
+            services.submit(run.clone()).await,
+            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })
+        ));
+        assert_eq!(
+            fixture.store.get_agent_run(run.run_id).await.expect("failed run").run.state,
+            RunState::Failed
+        );
+        assert!(
+            !fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread status")
+        );
+        fixture
+            .store
+            .reserve_agent_run_pending_output(run.run_id, RECOVERED_CAPACITY)
+            .await
+            .expect("failed start released capacity");
+        fixture.store.release_agent_run_pending_output(run.run_id).await.expect("release probe");
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
 async fn unconfirmed_start_retains_output_capacity_without_safe_recovery() {
-    const OUTPUT_CAPACITY: usize = 1;
-    let fixture = fixture().await;
-    let services =
-        fixture.services.clone().with_runner_for_test(Arc::new(UnconfirmedStartRunner {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        const OUTPUT_CAPACITY: usize = 1;
+        let fixture = fixture().await;
+        let services =
+            fixture.services.clone().with_runner_for_test(Arc::new(UnconfirmedStartRunner {
+                direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+            }));
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        assert!(matches!(
+            services.submit(run.clone()).await,
+            Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } })
+        ));
+        assert_eq!(
+            fixture.store.get_agent_run(run.run_id).await.expect("blocked run").run.state,
+            RunState::RecoveryBlocked
+        );
+        assert!(matches!(
+            fixture.store.reserve_agent_run_pending_output(run.run_id, OUTPUT_CAPACITY).await,
+            Err(Error::AgentRun { reason: AgentRunError::OutputUnread { .. } })
+        ));
+        let other = request(&fixture.path, SECOND_RUN_BYTE, SECOND_INSTRUCTIONS);
+        assert!(matches!(
+            fixture.store.reserve_agent_run_pending_output(other.run_id, OUTPUT_CAPACITY).await,
+            Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
+        ));
+        let restarted = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            GitScheduler::default(),
+            Arc::clone(&fixture.leases),
+            DEFAULT_RUN_CAPACITY,
+            fixture.launch.clone(),
+        )
+        .expect("restart")
+        .with_runner_for_test(Arc::new(ProvenDeadRunner {
             direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
         }));
-    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
-    assert!(matches!(
-        services.submit(run.clone()).await,
-        Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } })
-    ));
-    assert_eq!(
-        fixture.store.get_agent_run(run.run_id).await.expect("blocked run").run.state,
-        RunState::RecoveryBlocked
-    );
-    assert!(matches!(
-        fixture.store.reserve_agent_run_pending_output(run.run_id, OUTPUT_CAPACITY).await,
-        Err(Error::AgentRun { reason: AgentRunError::OutputUnread { .. } })
-    ));
-    let other = request(&fixture.path, SECOND_RUN_BYTE, SECOND_INSTRUCTIONS);
-    assert!(matches!(
-        fixture.store.reserve_agent_run_pending_output(other.run_id, OUTPUT_CAPACITY).await,
-        Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
-    ));
-    let restarted = RunServices::new(
-        Arc::clone(&fixture.scope),
-        Arc::clone(&fixture.store),
-        GitScheduler::default(),
-        Arc::clone(&fixture.leases),
-        DEFAULT_RUN_CAPACITY,
-        fixture.launch.clone(),
-    )
-    .expect("restart")
-    .with_runner_for_test(Arc::new(ProvenDeadRunner {
-        direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
-    }));
-    restarted.reconcile().await.expect("dead runner reconciliation");
-    assert_eq!(
-        fixture.store.get_agent_run(run.run_id).await.expect("settled run").run.state,
-        RunState::RecoveryBlocked
-    );
-    assert!(matches!(
-        fixture.store.reserve_agent_run_pending_output(other.run_id, OUTPUT_CAPACITY).await,
-        Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
-    ));
+        restarted.reconcile().await.expect("dead runner reconciliation");
+        assert_eq!(
+            fixture.store.get_agent_run(run.run_id).await.expect("settled run").run.state,
+            RunState::RecoveryBlocked
+        );
+        assert!(matches!(
+            fixture.store.reserve_agent_run_pending_output(other.run_id, OUTPUT_CAPACITY).await,
+            Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
+        ));
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
@@ -924,21 +972,25 @@ async fn injected_output_remains_inert_text() {
 
 #[tokio::test]
 async fn restart_without_verified_artifact_reference_refuses_replay() {
-    let fixture = fixture().await;
-    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
-    fixture.services.submit(run.clone()).await.expect("submit");
-    fixture.services.read_validated_output(run.run_id).await.expect("output");
-    let restarted = RunServices::new(
-        Arc::clone(&fixture.scope),
-        Arc::clone(&fixture.store),
-        GitScheduler::default(),
-        Arc::clone(&fixture.leases),
-        DEFAULT_RUN_CAPACITY,
-        fixture.launch.clone(),
-    )
-    .expect("restarted services");
-    assert!(matches!(
-        restarted.read_validated_output(run.run_id).await,
-        Err(Error::AgentRun { reason: AgentRunError::ArtifactReferenceRequired { .. } })
-    ));
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture().await;
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        fixture.services.submit(run.clone()).await.expect("submit");
+        fixture.services.read_validated_output(run.run_id).await.expect("output");
+        let restarted = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            GitScheduler::default(),
+            Arc::clone(&fixture.leases),
+            DEFAULT_RUN_CAPACITY,
+            fixture.launch.clone(),
+        )
+        .expect("restarted services");
+        assert!(matches!(
+            restarted.read_validated_output(run.run_id).await,
+            Err(Error::AgentRun { reason: AgentRunError::ArtifactReferenceRequired { .. } })
+        ));
+    })
+    .await
+    .expect("test operation deadline");
 }

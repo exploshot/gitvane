@@ -6,6 +6,7 @@ use providers::advisory::{
     AdvisoryDownload, AdvisoryTransport, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
 };
 use providers::transport::conditional::ValidatorCache;
+use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
     AdvisoryCorpusStatus, AdvisoryFreshness, DEPENDENCY_ECOSYSTEMS, DependencyInsightSettings,
     Ecosystem, MAX_ADVISORY_BUNDLE_BYTES, SyncAdvisoryCorpusRequest,
@@ -92,85 +93,124 @@ impl AdvisoryCorpusSync {
         .validated()?;
         let ecosystems = request.ecosystems.clone();
         let budget = request.budget_bytes;
+        let mut failures = Vec::new();
         for ecosystem in ecosystems.iter().copied() {
             let root = directory.clone();
-            let previous = dispatch::run_git_operation(GitOperationKind::Read, move || {
-                store::advisory::AdvisoryStore::open_with_budget(&root, budget)?
-                    .provenance(ecosystem, now()?)
-            })
-            .await?;
-            let previous = if !request.force
-                && session.revisions.get(&ecosystem) == previous.bundle_revision_sha256.as_ref()
-            {
-                Some(&previous)
-            } else {
-                None
-            };
-            let download = download_bundle(
-                transport,
-                &session.validators,
-                BundleRequest {
-                    origin: OSV_BULK_ORIGIN_ALLOWLIST[0],
-                    ecosystem,
-                    byte_budget: budget.min(MAX_ADVISORY_BUNDLE_BYTES),
-                    fetched_at_millis: now()?,
-                    previous,
-                    expected_sha256: None,
-                },
-            )
-            .await?;
-            let root = directory.clone();
-            session = tokio::task::spawn_blocking(move || {
-                let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&root, budget)?;
-                let (provenance, pending) = match download {
-                    AdvisoryDownload::Staged(mut staged) => {
-                        if staged.provenance.freshness != AdvisoryFreshness::Fresh {
-                            return Err(invalid(INVALID_INSTALL));
-                        }
-                        let provenance = staged.provenance.clone();
-                        let revision = provenance
-                            .bundle_revision_sha256
-                            .as_deref()
-                            .ok_or_else(|| invalid(INVALID_INSTALL))?;
-                        let fetched =
-                            provenance.fetched_at_millis.ok_or_else(|| invalid(INVALID_INSTALL))?;
-                        let markers = staged.inspection.rejected_packages.clone();
-                        corpus.replace_ecosystem(
-                            ecosystem,
-                            revision,
-                            fetched,
-                            staged.packages()?,
-                            &markers,
-                        )?;
-                        (provenance, Some(staged.pending_validator))
-                    }
-                    AdvisoryDownload::NotModified { provenance, .. } => {
-                        let revision = provenance
-                            .bundle_revision_sha256
-                            .as_deref()
-                            .ok_or_else(|| invalid(INVALID_INSTALL))?;
-                        let fetched =
-                            provenance.fetched_at_millis.ok_or_else(|| invalid(INVALID_INSTALL))?;
-                        corpus.revalidate_ecosystem(ecosystem, revision, fetched)?;
-                        (provenance, None)
-                    }
+            let download = async {
+                let previous = dispatch::run_git_operation(GitOperationKind::Read, move || {
+                    store::advisory::AdvisoryStore::open_with_budget(&root, budget)?
+                        .provenance(ecosystem, now()?)
+                })
+                .await?;
+                let previous = if !request.force
+                    && session.revisions.get(&ecosystem) == previous.bundle_revision_sha256.as_ref()
+                {
+                    Some(&previous)
+                } else {
+                    None
                 };
-                let mut durable = store::advisory::StateConnection::open(
-                    &root.join(store::SQL_DATABASE_FILE_NAME),
-                )?;
-                corpus.update_pointer(&mut durable, now()?)?;
-                if let Some(pending) = pending {
-                    session
-                        .validators
-                        .commit(pending.account_scope(), std::slice::from_ref(&pending))?;
+                Ok::<_, IpcError>(
+                    download_bundle(
+                        transport,
+                        &session.validators,
+                        BundleRequest {
+                            origin: OSV_BULK_ORIGIN_ALLOWLIST[0],
+                            ecosystem,
+                            byte_budget: budget.min(MAX_ADVISORY_BUNDLE_BYTES),
+                            fetched_at_millis: now()?,
+                            previous,
+                            expected_sha256: None,
+                        },
+                    )
+                    .await?,
+                )
+            }
+            .await;
+            let download = match download {
+                Ok(download) => download,
+                Err(error) => {
+                    failures.push(format!("{}: {error}", ecosystem.name()));
+                    continue;
                 }
-                let revision =
-                    provenance.bundle_revision_sha256.ok_or_else(|| invalid(INVALID_INSTALL))?;
-                session.revisions.insert(ecosystem, revision);
-                Ok::<_, shared_errors::Error>(session)
+            };
+            let root = directory.clone();
+            let installed = tokio::task::spawn_blocking(move || {
+                let result = (|| -> shared_errors::Result<()> {
+                    let mut corpus =
+                        store::advisory::AdvisoryStore::open_with_budget(&root, budget)?;
+                    let (provenance, pending) = match download {
+                        AdvisoryDownload::Staged(mut staged) => {
+                            if staged.provenance.freshness != AdvisoryFreshness::Fresh {
+                                return Err(invalid(INVALID_INSTALL));
+                            }
+                            let provenance = staged.provenance.clone();
+                            let revision = provenance
+                                .bundle_revision_sha256
+                                .as_deref()
+                                .ok_or_else(|| invalid(INVALID_INSTALL))?;
+                            let fetched = provenance
+                                .fetched_at_millis
+                                .ok_or_else(|| invalid(INVALID_INSTALL))?;
+                            let markers = staged.inspection.rejected_packages.clone();
+                            corpus.replace_ecosystem(
+                                ecosystem,
+                                revision,
+                                fetched,
+                                staged.packages()?,
+                                &markers,
+                            )?;
+                            (provenance, Some(staged.pending_validator))
+                        }
+                        AdvisoryDownload::NotModified { provenance, .. } => {
+                            let revision = provenance
+                                .bundle_revision_sha256
+                                .as_deref()
+                                .ok_or_else(|| invalid(INVALID_INSTALL))?;
+                            let fetched = provenance
+                                .fetched_at_millis
+                                .ok_or_else(|| invalid(INVALID_INSTALL))?;
+                            corpus.revalidate_ecosystem(ecosystem, revision, fetched)?;
+                            (provenance, None)
+                        }
+                    };
+                    let mut durable = store::advisory::StateConnection::open(
+                        &root.join(store::SQL_DATABASE_FILE_NAME),
+                    )?;
+                    corpus.update_pointer(&mut durable, now()?)?;
+                    if let Some(pending) = pending {
+                        session
+                            .validators
+                            .commit(pending.account_scope(), std::slice::from_ref(&pending))?;
+                    }
+                    let revision = provenance
+                        .bundle_revision_sha256
+                        .ok_or_else(|| invalid(INVALID_INSTALL))?;
+                    session.revisions.insert(ecosystem, revision);
+                    Ok(())
+                })();
+                (session, result)
             })
-            .await
-            .map_err(|_| invalid(INSTALL_WORKER))??;
+            .await;
+            match installed {
+                Ok((returned, result)) => {
+                    session = returned;
+                    if let Err(error) = result {
+                        failures.push(format!("{}: {error}", ecosystem.name()));
+                    }
+                }
+                Err(error) => {
+                    session = Arc::clone(&self.state).lock_owned().await;
+                    failures.push(format!("{}: {INSTALL_WORKER}: {error}", ecosystem.name()));
+                }
+            }
+        }
+        if !failures.is_empty() {
+            return Err(Error::DependencyInsights {
+                reason: DependencyInsightsRejection::CorpusSyncFailed {
+                    failures: failures.join("; "),
+                },
+            }
+            .into());
         }
         dispatch::run_git_operation(GitOperationKind::Read, move || {
             let result = store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?

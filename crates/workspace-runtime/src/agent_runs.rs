@@ -642,6 +642,7 @@ impl RunServices {
         let (subscription, mut changes, mut stopped) =
             bus.subscribe_recipient(recipient.clone(), INBOX_START_SEQUENCE)?;
         let result = async {
+            let mut last_wake_sequence = INBOX_START_SEQUENCE;
             bus.wake_pending_delivery(recipient.clone()).await?;
             loop {
                 let record = self.store.get_agent_run(run_id).await?;
@@ -656,9 +657,12 @@ impl RunServices {
                 {
                     return Ok(());
                 }
-                if record.run.state == RunState::Idle
-                    && bus.has_pending_delivery(recipient.clone()).await?
-                {
+                let pending_sequence = if record.run.state == RunState::Idle {
+                    bus.newest_pending_delivery(recipient.clone()).await?
+                } else {
+                    None
+                };
+                if let Some(sequence) = pending_sequence.filter(|seq| *seq > last_wake_sequence) {
                     if self.worktree_changed(&record) || self.admit_record(&record).is_err() {
                         match self.terminal_transition(
                             &record,
@@ -685,6 +689,7 @@ impl RunServices {
                     }
                     match self.resume(run_id, record.run.revision).await {
                         Ok(_) => {
+                            last_wake_sequence = sequence;
                             #[cfg(feature = "test-support")]
                             if let Some(gate) = &self.idle_wake_after_resume {
                                 gate.reached.notify_one();
@@ -730,6 +735,7 @@ impl RunServices {
                         Err(error) => {
                             let current = self.store.get_agent_run(run_id).await?;
                             if current.run.revision != record.run.revision {
+                                last_wake_sequence = sequence;
                                 continue;
                             }
                             return Err(error);

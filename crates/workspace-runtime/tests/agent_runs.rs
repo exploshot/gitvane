@@ -189,6 +189,7 @@ const INBOX_TEST_THREAD: &str = "run-doorbell-thread";
 const INBOX_TEST_SENDER: &str = "run-doorbell-human";
 const INBOX_TEST_KEY: &str = "run-doorbell-send";
 const INBOX_TEST_PAGE_LIMIT: u32 = 1;
+const INBOX_TEST_START_SEQUENCE: i64 = 0;
 const INBOX_TEST_EXPECTED_ROWS: usize = 1;
 const INBOX_TEST_SIGNAL_CAPACITY: usize = 4;
 const INBOX_TEST_CREATED_AT_MS: i64 = 1;
@@ -454,6 +455,7 @@ enum WakeCheck {
     QueuedIntent,
     ReadBeforeSettlement,
     ReadDuringWake,
+    UnclaimedDelivery,
 }
 
 impl AgentRunner for WakeRunner {
@@ -1485,9 +1487,13 @@ async fn subscription_inbox_wake_reaches_driver(
     );
     let dispatches = Arc::new(Mutex::new(Vec::new()));
     let first_release = Arc::new(Notify::new());
-    let second_release =
-        matches!(check, WakeCheck::FastSecondTurn | WakeCheck::ConcurrentManualResume)
-            .then(|| Arc::new(Notify::new()));
+    let second_release = matches!(
+        check,
+        WakeCheck::FastSecondTurn
+            | WakeCheck::ConcurrentManualResume
+            | WakeCheck::UnclaimedDelivery
+    )
+    .then(|| Arc::new(Notify::new()));
     let wake_handoff = (check == WakeCheck::FastSecondTurn)
         .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
     let manual_wake = (check == WakeCheck::ConcurrentManualResume)
@@ -1723,6 +1729,72 @@ async fn subscription_inbox_wake_reaches_driver(
         std::fs::remove_dir_all(idle.worktree_path.expect("worktree path"))
             .expect("remove worktree");
     }
+    if check == WakeCheck::UnclaimedDelivery {
+        bus.send(
+            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient.clone()],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("first inbox delivery");
+        wait_for_state(&fixture.services, running.run_id, RunState::Running).await;
+        second_release.expect("second turn release").notify_one();
+        wait_for_state(&fixture.services, running.run_id, RunState::Idle).await;
+        let duplicate = tokio::time::timeout(NO_DUPLICATE_WAKE_WINDOW, async {
+            loop {
+                if dispatches.lock().expect("wake dispatches").len() > EXPECTED_WAKE_DISPATCHES {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(duplicate.is_err());
+        let page = bus
+            .page(
+                recipient.clone(),
+                BusPageRequest {
+                    recipient: recipient.clone(),
+                    after_seq: INBOX_TEST_START_SEQUENCE,
+                    limit: INBOX_TEST_PAGE_LIMIT,
+                },
+            )
+            .await
+            .expect("pending inbox page");
+        assert_eq!(page.rows.len(), EXPECTED_LANE_DISPATCHES);
+        assert_eq!(page.rows[0].state, shared_types::agent_bus::DeliveryState::Pending);
+        bus.send(
+            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+            SendBusMessageRequest {
+                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+                recipients: vec![recipient],
+                kind: BusMessageKind::Note,
+                body: HOSTILE_WAKE_BODY.to_owned(),
+                idempotency_key: SECOND_WAKE_MESSAGE_KEY.to_owned(),
+                parent_message_id: None,
+            },
+        )
+        .await
+        .expect("new inbox delivery");
+        tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+            loop {
+                if dispatches.lock().expect("wake dispatches").len() == EXPECTED_HANDOFF_DISPATCHES
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("wake for new delivery");
+        return;
+    }
     if let (Some(handoff), Some(duplicate), Some(second_release)) =
         (wake_handoff, duplicate_wake, second_release)
     {
@@ -1785,75 +1857,69 @@ async fn subscription_inbox_wake_reaches_driver(
     } else {
         None
     };
-    for key in [WAKE_MESSAGE_KEY, SECOND_WAKE_MESSAGE_KEY] {
-        bus.send(
-            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
-            SendBusMessageRequest {
-                thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
-                recipients: vec![recipient.clone()],
-                kind: BusMessageKind::Note,
-                body: HOSTILE_WAKE_BODY.to_owned(),
-                idempotency_key: key.to_owned(),
-                parent_message_id: None,
-            },
-        )
-        .await
-        .expect("inbox delivery");
-        if key == WAKE_MESSAGE_KEY {
-            if let Some(gate) = queued_gate.as_ref() {
-                tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+    bus.send(
+        BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+        SendBusMessageRequest {
+            thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+            recipients: vec![recipient.clone()],
+            kind: BusMessageKind::Note,
+            body: HOSTILE_WAKE_BODY.to_owned(),
+            idempotency_key: WAKE_MESSAGE_KEY.to_owned(),
+            parent_message_id: None,
+        },
+    )
+    .await
+    .expect("inbox delivery");
+    if let Some(gate) = queued_gate.as_ref() {
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("queued wake");
+        let queued = fixture.store.get_agent_run(running.run_id).await.expect("queued run");
+        assert_eq!(queued.run.state, RunState::Queued);
+        if check == WakeCheck::QueuedIntent {
+            assert!(
+                fixture
+                    .store
+                    .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
                     .await
-                    .expect("queued wake");
-                let queued = fixture.store.get_agent_run(running.run_id).await.expect("queued run");
-                assert_eq!(queued.run.state, RunState::Queued);
-                if check == WakeCheck::QueuedIntent {
-                    assert!(
-                        fixture
-                            .store
-                            .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
-                            .await
-                            .expect("queued wake intent")
-                    );
-                    assert_eq!(queued.input, stored.input);
-                    let reopened = store::open_peer_sql_store(fixture._scratch.path())
-                        .expect("reopened queued store");
-                    assert!(
-                        reopened
-                            .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
-                            .await
-                            .expect("durable wake intent")
-                    );
-                }
-                if let Some(read_gate) = read_gate.as_ref() {
-                    read_gate.release.notify_one();
-                    let early = tokio::time::timeout(
-                        NO_DUPLICATE_WAKE_WINDOW,
-                        selected_read.as_mut().expect("selected read"),
-                    )
-                    .await;
-                    assert!(early.is_err());
-                }
-                gate.release.notify_one();
-                if let Some(read) = selected_read.take() {
-                    let output = tokio::time::timeout(LIVE_STATE_DEADLINE, read)
-                        .await
-                        .expect("retained read deadline")
-                        .expect("read task")
-                        .expect("retained output");
-                    assert!(output.text().as_str().contains(CODEX_STARTED_RECORD));
-                }
-            }
+                    .expect("queued wake intent")
+            );
+            assert_eq!(queued.input, stored.input);
+            let reopened =
+                store::open_peer_sql_store(fixture._scratch.path()).expect("reopened queued store");
+            assert!(
+                reopened
+                    .agent_run_queued_from_resume(running.run_id, queued.run.attempt)
+                    .await
+                    .expect("durable wake intent")
+            );
         }
-        if missing_worktree {
-            let failed = wait_for_state(&fixture.services, running.run_id, RunState::Failed).await;
-            assert_eq!(failed.failure, Some(RunFailure::WorktreeChanged));
-            assert_eq!(dispatches.lock().expect("wake dispatches").len(), EXPECTED_LANE_DISPATCHES);
-            return;
+        if let Some(read_gate) = read_gate.as_ref() {
+            read_gate.release.notify_one();
+            let early = tokio::time::timeout(
+                NO_DUPLICATE_WAKE_WINDOW,
+                selected_read.as_mut().expect("selected read"),
+            )
+            .await;
+            assert!(early.is_err());
         }
-        if key == WAKE_MESSAGE_KEY {
-            wait_for_state(&fixture.services, running.run_id, RunState::Running).await;
+        gate.release.notify_one();
+        if let Some(read) = selected_read.take() {
+            let output = tokio::time::timeout(LIVE_STATE_DEADLINE, read)
+                .await
+                .expect("retained read deadline")
+                .expect("read task")
+                .expect("retained output");
+            assert!(output.text().as_str().contains(CODEX_STARTED_RECORD));
         }
     }
+    if missing_worktree {
+        let failed = wait_for_state(&fixture.services, running.run_id, RunState::Failed).await;
+        assert_eq!(failed.failure, Some(RunFailure::WorktreeChanged));
+        assert_eq!(dispatches.lock().expect("wake dispatches").len(), EXPECTED_LANE_DISPATCHES);
+        return;
+    }
+    wait_for_state(&fixture.services, running.run_id, RunState::Running).await;
     let duplicated = tokio::time::timeout(NO_DUPLICATE_WAKE_WINDOW, async {
         loop {
             if dispatches.lock().expect("wake dispatches").len() > EXPECTED_WAKE_DISPATCHES {
@@ -1913,6 +1979,18 @@ async fn codex_idle_inbox_delivery_resumes_once_with_inbox_prompt() {
         false,
         false,
         WakeCheck::None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn unclaimed_delivery_wakes_once_until_new_delivery_arrives() {
+    subscription_inbox_wake_reaches_driver(
+        AccountToolKind::Codex,
+        false,
+        false,
+        false,
+        WakeCheck::UnclaimedDelivery,
     )
     .await;
 }

@@ -15,7 +15,8 @@ use reqwest::header::{ETAG, HeaderMap, HeaderValue, IF_NONE_MATCH};
 use reqwest::{StatusCode, Url};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
-    AdvisoryFreshness, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, Ecosystem, SyncAdvisoryCorpusRequest,
+    AdvisoryFreshness, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, Ecosystem, MAX_ADVISORY_SUMMARY_BYTES,
+    SyncAdvisoryCorpusRequest,
 };
 use store::advisory::AdvisoryStore;
 use tempfile::TempDir;
@@ -29,7 +30,7 @@ const PUBLIC_PACKAGE: &str = "public-package";
 
 struct Body {
     chunks: VecDeque<Vec<u8>>,
-    interrupted: bool,
+    interruption_detail: Option<String>,
 }
 
 impl BundleBody for Body {
@@ -38,11 +39,11 @@ impl BundleBody for Body {
             if let Some(chunk) = self.chunks.pop_front() {
                 return Ok(Some(chunk));
             }
-            if self.interrupted {
+            if let Some(detail) = self.interruption_detail.take() {
                 return Err(Error::DependencyInsights {
                     reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
                         identifier: "fixture".into(),
-                        detail: "interrupted".into(),
+                        detail,
                     },
                 });
             }
@@ -94,6 +95,14 @@ impl AdvisoryTransport for Transport {
 }
 
 fn response(bytes: &[u8], status: StatusCode, interrupted: bool) -> AdvisoryResponse {
+    response_with_failure(bytes, status, interrupted.then(|| "interrupted".to_owned()))
+}
+
+fn response_with_failure(
+    bytes: &[u8],
+    status: StatusCode,
+    interruption_detail: Option<String>,
+) -> AdvisoryResponse {
     let mut headers = HeaderMap::new();
     headers.insert(ETAG, HeaderValue::from_static("\"fixture-revision\""));
     AdvisoryResponse {
@@ -102,7 +111,7 @@ fn response(bytes: &[u8], status: StatusCode, interrupted: bool) -> AdvisoryResp
         content_length: Some(bytes.len() as u64),
         body: Box::new(Body {
             chunks: bytes.chunks(CHUNK_BYTES).map(<[u8]>::to_vec).collect(),
-            interrupted,
+            interruption_detail,
         }),
     }
 }
@@ -287,6 +296,35 @@ async fn failed_npm_sync_still_publishes_crates_io_and_returns_typed_failure() {
 }
 
 #[tokio::test]
+async fn oversized_download_failure_is_bounded_while_other_ecosystem_imports() {
+    let directory = TempDir::new().expect("directory");
+    let sync = AdvisoryCorpusSync::new().expect("sync");
+    let detail = format!("first\nsecond\r{}", "é".repeat(MAX_ADVISORY_SUMMARY_BYTES));
+    let transport = Transport::new(vec![
+        response_with_failure(&[], StatusCode::OK, Some(detail)),
+        response(CARGO_ARCHIVE, StatusCode::OK, false),
+    ]);
+    let outcome = sync
+        .sync(directory.path().to_owned(), request(false), &transport)
+        .await
+        .expect("partial sync");
+    assert_eq!(outcome.imported, vec![Ecosystem::CratesIo]);
+    assert_eq!(outcome.failures.len(), 1);
+    assert_eq!(outcome.failures[0].ecosystem, Ecosystem::Npm);
+    assert_eq!(outcome.failures[0].reason, shared_types::CorpusSyncFailureReason::Download);
+    assert!(outcome.failures[0].message.contains("first second "));
+    assert!(outcome.failures[0].message.len() <= MAX_ADVISORY_SUMMARY_BYTES);
+    assert!(!outcome.failures[0].message.chars().any(char::is_control));
+    assert_eq!(outcome.ecosystems.len(), shared_types::DEPENDENCY_ECOSYSTEMS.len());
+    assert_eq!(outcome.ecosystems[1].status.provenance.freshness, AdvisoryFreshness::Fresh);
+    let lines =
+        ngg::dependency_insights_commands::implementation::advisory_corpus_sync_log_lines(&outcome);
+    assert_eq!(lines.len(), 2);
+    assert!(lines[1].contains(&outcome.failures[0].message));
+    assert!(!lines[1].chars().any(char::is_control));
+}
+
+#[tokio::test]
 async fn interrupted_or_invalid_sync_preserves_installed_status_and_lookup() {
     let directory = TempDir::new().expect("directory");
     let sync = AdvisoryCorpusSync::new().expect("sync");
@@ -368,14 +406,16 @@ async fn conditional_sync_revalidates_installed_revision_and_force_bypasses_vali
         .sync(directory.path().to_owned(), request(false), &transport)
         .await
         .expect("conditional");
-    assert_eq!(after.record_count, before.status.record_count);
+    assert_eq!(after.status.record_count, before.status.record_count);
     assert_eq!(
-        after.provenance.bundle_revision_sha256,
+        after.status.provenance.bundle_revision_sha256,
         before.status.provenance.bundle_revision_sha256
     );
-    assert_eq!(after.counts_by_ecosystem, before.status.counts_by_ecosystem);
-    assert_eq!(after.provenance.freshness, AdvisoryFreshness::Fresh);
-    assert!(after.provenance.fetched_at_millis >= before.status.provenance.fetched_at_millis);
+    assert_eq!(after.status.counts_by_ecosystem, before.status.counts_by_ecosystem);
+    assert_eq!(after.status.provenance.freshness, AdvisoryFreshness::Fresh);
+    assert!(
+        after.status.provenance.fetched_at_millis >= before.status.provenance.fetched_at_millis
+    );
     {
         let requests = transport.requests.lock().expect("requests");
         assert!(requests.len() >= 2);

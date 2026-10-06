@@ -20,6 +20,21 @@ const INSTALL_WORKER: &str = "advisory installation worker failed";
 const SYNC_BUSY: &str = "an advisory corpus sync is already running";
 const EMPTY_SYNC: &str = "advisory sync requires a bounded ecosystem selection";
 const INVALID_INSTALL: &str = "advisory sync has no valid revision or timestamp";
+const SYNC_FAILURE_MESSAGE: &str = "advisory corpus sync failed";
+const MAX_SYNC_FAILURE_MESSAGE_BYTES: usize = shared_types::MAX_ADVISORY_SUMMARY_BYTES;
+
+fn bounded_failure_message(message: &str) -> String {
+    let mut bounded = String::new();
+    for character in message.chars() {
+        let safe =
+            if character.is_control() || character.is_whitespace() { ' ' } else { character };
+        if bounded.len() + safe.len_utf8() > MAX_SYNC_FAILURE_MESSAGE_BYTES {
+            break;
+        }
+        bounded.push(safe);
+    }
+    if bounded.trim().is_empty() { SYNC_FAILURE_MESSAGE.to_owned() } else { bounded }
+}
 
 struct SyncState {
     validators: ValidatorCache,
@@ -134,7 +149,7 @@ impl AdvisoryCorpusSync {
                     failures.push(CorpusSyncFailure {
                         ecosystem,
                         reason: CorpusSyncFailureReason::Download,
-                        message: error.message,
+                        message: bounded_failure_message(&error.message),
                     });
                     continue;
                 }
@@ -204,7 +219,7 @@ impl AdvisoryCorpusSync {
                         failures.push(CorpusSyncFailure {
                             ecosystem,
                             reason: CorpusSyncFailureReason::Install,
-                            message: error.to_string(),
+                            message: bounded_failure_message(&error.to_string()),
                         });
                     } else {
                         imported.push(ecosystem);
@@ -215,7 +230,7 @@ impl AdvisoryCorpusSync {
                     failures.push(CorpusSyncFailure {
                         ecosystem,
                         reason: CorpusSyncFailureReason::Worker,
-                        message: format!("{INSTALL_WORKER}: {error}"),
+                        message: bounded_failure_message(&format!("{INSTALL_WORKER}: {error}")),
                     });
                 }
             }

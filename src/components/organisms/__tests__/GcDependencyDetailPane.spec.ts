@@ -246,6 +246,24 @@ it('renders imported ecosystem fresh beside failed ecosystem reason', async () =
   wrapper.unmount()
 })
 
+it('shows an unsynced selected ecosystem as unavailable after a subset sync', async () => {
+  const settings = useSettingsStore()
+  settings.loaded = true
+  const store = useDependencyInsightsStore()
+  const selected = dependencyInsight()
+  selected.identity.ecosystem = 'cratesIo'
+  store.selection = { ...dependencySelection(), identity: selected.identity }
+  store.detail = { status: 'clear', data: selected, message: null, refusal: null }
+  const outcome = corpusSyncOutcome(advisoryCorpusStatus())
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(outcome)
+  await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: outcome.status.budgetBytes, force: false })
+  expect(store.corpusEcosystems).toHaveLength(1)
+  expect(store.corpus.data?.provenance.freshness).toBe('fresh')
+  const wrapper = mount(GcDependencyDetailPane)
+  expect(wrapper.get('[data-advisory-configuration]').attributes('data-state')).toBe('notConfigured')
+  wrapper.unmount()
+})
+
 it('renders both comparison sides with distinct bundle revisions and freshness', async () => {
   const store = useDependencyInsightsStore()
   await store.select(dependencySelection())

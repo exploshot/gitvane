@@ -309,7 +309,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       const runtime = this as typeof this & CorpusRuntime
       const pending = runtime[corpusStatusRequestKey]
       if (pending !== undefined && !completedSync) return pending
-      const refresh = this.fetchCorpus(null).finally(() => {
+      const refresh = this.fetchCorpus(null, completedSync).finally(() => {
         if (runtime[corpusStatusRequestKey] === refresh) {
           runtime[corpusStatusRequestKey] = undefined
         }
@@ -317,10 +317,13 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       runtime[corpusStatusRequestKey] = refresh
       return refresh
     },
-    async fetchCorpus(request: SyncAdvisoryCorpusRequest | null): Promise<void> {
-      const generation = this.corpusGeneration + DEPENDENCY_GENERATION_STEP
-      this.corpusGeneration = generation
-      this.corpus = empty('loading')
+    async fetchCorpus(request: SyncAdvisoryCorpusRequest | null, supersedeSync = false): Promise<void> {
+      const statusDuringSync = request === null && this.corpusSyncInFlight && !supersedeSync
+      const generation = this.corpusGeneration + (statusDuringSync ? 0 : DEPENDENCY_GENERATION_STEP)
+      if (!statusDuringSync) {
+        this.corpusGeneration = generation
+        this.corpus = empty('loading')
+      }
       try {
         const result = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
         if (generation !== this.corpusGeneration) return
@@ -330,6 +333,9 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
           this.acceptCorpusSync(result as AdvisoryCorpusSyncOutcome)
         } else {
           const data = result as AdvisoryCorpusStatus
+          this.corpusSyncOutcome = null
+          this.corpusSyncFailures = []
+          this.corpusEcosystems = []
           this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
         }
       } catch (reason: unknown) {

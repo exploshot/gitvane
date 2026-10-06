@@ -1,11 +1,13 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands } from '@/types/generated/bindings'
 import type {
-  AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+  AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, CorpusSyncFailureReason, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
   DependencyInsight, DependencyInsightReport, DependencyInsightSelector, Ecosystem, EcosystemAdvisoryCount, SyncAdvisoryCorpusRequest,
   WorkspaceReview, ScheduledCorpusSnapshot,
 } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_ONLINE_SCAN_ROW_LIMIT, DEPENDENCY_PAYLOAD_LIMITS as LIMIT } from '@/constants/dependencyInsights'
+
+const CORPUS_SYNC_FAILURE_REASONS = ['download', 'install', 'worker'] as const satisfies readonly CorpusSyncFailureReason[]
 
 function fields(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -154,7 +156,7 @@ function syncOutcome(value: unknown): value is AdvisoryCorpusSyncOutcome {
       && item.status.countsByEcosystem[0]?.ecosystem === item.ecosystem)
     || !list(value.imported, LIMIT.ecosystems, ecosystem)
     || !list(value.failures, LIMIT.ecosystems, item => fields(item) && ecosystem(item.ecosystem)
-      && ['download', 'install', 'worker'].includes(String(item.reason)) && text(item.message, LIMIT.summary))) return false
+      && CORPUS_SYNC_FAILURE_REASONS.some(reason => reason === item.reason) && text(item.message, LIMIT.summary))) return false
   const outcomes = value.ecosystems as AdvisoryCorpusSyncOutcome['ecosystems']
   const imported = value.imported as Ecosystem[]
   const failures = value.failures as AdvisoryCorpusSyncOutcome['failures']

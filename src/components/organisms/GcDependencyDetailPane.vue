@@ -43,8 +43,9 @@ const sections = computed(() => {
 })
 const advisoryState = computed(() => advisoryConfigurationState({
   detailStatus: syncRefusal.value ?? store.detail.status,
-  corpusFreshness: store.corpusEcosystems.find(row => row.ecosystem === identity.value?.ecosystem)?.status.provenance.freshness
-    ?? store.corpus.data?.provenance.freshness ?? null,
+  corpusFreshness: store.corpusEcosystems.length > 0
+    ? store.corpusEcosystems.find(row => row.ecosystem === identity.value?.ecosystem)?.status.provenance.freshness ?? null
+    : store.corpus.data?.provenance.freshness ?? null,
   onlineScanEnabled: onlineEnabled.value,
 }))
 const advisoryCopy = computed(() => ADVISORY_CONFIGURATION_COPY[advisoryState.value])

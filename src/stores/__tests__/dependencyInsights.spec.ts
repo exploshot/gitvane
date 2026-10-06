@@ -205,6 +205,25 @@ describe('dependencyInsights store', () => {
     await Promise.all([first, second])
     expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
   })
+  it('keeps an explicit sync outcome when a status read started during the sync finishes first', async () => {
+    const sync = deferred<AdvisoryCorpusSyncOutcome>()
+    const read = deferred<AdvisoryCorpusStatus>()
+    const stale = advisoryCorpusStatus()
+    const installed = advisoryCorpusStatus(2)
+    vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(sync.promise)
+    vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValue(read.promise)
+    const store = useDependencyInsightsStore()
+    const pendingSync = store.loadCorpus({ ecosystems: ['npm'], budgetBytes: installed.budgetBytes, force: false })
+    const pendingRead = store.loadCorpus()
+    expect(api.getAdvisoryCorpusStatus).toHaveBeenCalledTimes(1)
+    read.resolve(stale)
+    await pendingRead
+    sync.resolve(corpusSyncOutcome(installed))
+    await pendingSync
+    expect(store.corpus.data).toEqual(installed)
+    expect(store.corpusEcosystems).toEqual(corpusSyncOutcome(installed).ecosystems)
+    expect(store.corpusSyncGeneration).toBe(DEPENDENCY_GENERATION_STEP)
+  })
   it('Counts a background sync and drops the older explicit response', async () => {
     tauri.isTauri.mockReturnValue(true)
     let statusEvent: ((event: { payload: ScheduledCorpusSnapshot }) => void) | undefined
@@ -547,6 +566,22 @@ it('keeps imported corpus status and per ecosystem failures after partial sync',
   store.receiveScheduledCorpus({ generation: FIRST_SCHEDULER_GENERATION, outcome, error: null })
   expect(store.corpus.data).toEqual(outcome.status)
   expect(store.corpusSyncFailures).toEqual(outcome.failures)
+})
+
+it('clears partial sync evidence after an independent status read changes the corpus', async () => {
+  const partial = partialCorpusSyncOutcome()
+  const fresh = advisoryCorpusStatus(3)
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(partial)
+  vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue(fresh)
+  const store = useDependencyInsightsStore()
+  await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: partial.status.budgetBytes, force: false })
+  expect(store.corpusSyncFailures).toHaveLength(1)
+  expect(store.corpusEcosystems).toHaveLength(2)
+  await store.loadCorpus()
+  expect(store.corpus.data).toEqual(fresh)
+  expect(store.corpusSyncFailures).toEqual([])
+  expect(store.corpusEcosystems).toEqual([])
+  expect(store.corpusSyncOutcome).toBeNull()
 })
 
 it('forwards exact selectors and advances a stable detail selection generation', async () => {

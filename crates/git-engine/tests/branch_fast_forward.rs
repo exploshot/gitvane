@@ -1,4 +1,4 @@
-use git2::{BranchType, Oid, Repository, Signature};
+use git2::{BranchType, ErrorCode, Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::BranchFastForwardRequest;
 use std::{path::Path, process::Command};
@@ -19,6 +19,9 @@ const WORKTREE_ADMIN_DIR: &str = "worktrees";
 const HEAD_FILE: &str = "HEAD";
 const UNKNOWN_HEAD_DETAIL: &str = "HEAD cannot be determined";
 const CONCURRENT_MOVE_MESSAGE: &str = "concurrent move";
+const UNBORN_HEAD_REF: &str = "refs/heads/unborn";
+const SCAN_FAILURE_DETAIL: &str = "worktree scan failed";
+const BLOCKED_ADMIN_ROOT: &str = "not a directory";
 
 fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
     let root = tempfile::tempdir().unwrap();
@@ -177,6 +180,80 @@ fn corrupt_linked_worktree_head_is_refused_with_path() {
                 && detail.contains(UNKNOWN_HEAD_DETAIL)
     ));
     assert_eq!(tip(&repo), seed);
+}
+
+#[test]
+fn unavailable_linked_worktree_with_readable_head_is_refused() {
+    let (root, repo, seed, _) = fixture();
+    let linked = root.path().join(LINKED_WORKTREE);
+    let output = Command::new("git")
+        .args(["worktree", "add"])
+        .arg(&linked)
+        .arg(TARGET)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    std::fs::remove_dir_all(&linked).unwrap();
+    let worktrees = git_engine::list_worktrees(root.path().to_str().unwrap()).unwrap();
+    assert!(worktrees.len() >= 2);
+    assert!(worktrees.iter().any(|worktree| {
+        worktree.path == linked.to_str().unwrap()
+            && worktree.branch_name.as_deref() == Some(TARGET)
+            && worktree.head_oid.is_some()
+            && worktree.unavailable_reason.is_some()
+    }));
+    let error = git_engine::fast_forward_branch(
+        root.path().to_str().unwrap(),
+        &request(Some(TARGET), None),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::BranchFastForwardRefused { branch_name, detail }
+            if branch_name == BRANCH && detail.contains(linked.to_str().unwrap())
+    ));
+    assert_eq!(tip(&repo), seed);
+}
+
+#[test]
+fn worktree_scan_failure_is_refused_with_cause() {
+    let (root, repo, seed, _) = fixture();
+    std::fs::write(repo.commondir().join(WORKTREE_ADMIN_DIR), BLOCKED_ADMIN_ROOT).unwrap();
+    let scan_error = git_engine::list_worktrees(root.path().to_str().unwrap()).unwrap_err();
+    let error = git_engine::fast_forward_branch(
+        root.path().to_str().unwrap(),
+        &request(Some(TARGET), None),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::BranchFastForwardRefused { branch_name, detail }
+            if branch_name == BRANCH
+                && detail.contains(SCAN_FAILURE_DETAIL)
+                && detail.contains(&scan_error.to_string())
+    ));
+    assert_eq!(tip(&repo), seed);
+}
+
+#[test]
+fn unborn_main_head_on_other_branch_allows_fast_forward() {
+    let (root, repo, seed, advanced) = fixture();
+    repo.set_head(UNBORN_HEAD_REF).unwrap();
+    assert_eq!(repo.find_reference(UNBORN_HEAD_REF).unwrap_err().code(), ErrorCode::NotFound);
+    let worktrees = git_engine::list_worktrees(root.path().to_str().unwrap()).unwrap();
+    assert_eq!(worktrees.len(), 1);
+    assert!(worktrees[0].branch_name.is_none());
+    assert!(worktrees[0].head_oid.is_none());
+    assert!(worktrees[0].unavailable_reason.is_none());
+    let outcome = git_engine::fast_forward_branch(
+        root.path().to_str().unwrap(),
+        &request(Some(TARGET), None),
+    )
+    .unwrap();
+    assert_eq!(outcome.previous_oid, seed.to_string());
+    assert_eq!(outcome.target_oid, advanced.to_string());
+    assert_eq!(tip(&repo), advanced);
 }
 
 #[test]

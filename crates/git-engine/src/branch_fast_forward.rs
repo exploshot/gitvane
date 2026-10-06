@@ -17,6 +17,8 @@ const OPERATION_IN_PROGRESS: &str = "a repository operation is in progress";
 const NON_FAST_FORWARD: &str = "the current tip is not an ancestor of the target";
 const INVALID_TIP: &str = "the branch does not point to a commit";
 const UNKNOWN_WORKTREE_HEAD: &str = "worktree HEAD cannot be determined";
+const WORKTREE_SCAN_FAILED: &str = "worktree scan failed";
+const HEAD_REF: &str = "HEAD";
 
 pub fn fast_forward_branch(
     repo_path: &str,
@@ -102,21 +104,60 @@ pub fn fast_forward_branch(
 }
 
 fn refuse_occupied_worktree(repo_path: &str, branch_name: &str) -> Result<(), Error> {
-    for worktree in list_worktrees(repo_path)? {
-        if worktree.branch_name.is_none() && worktree.head_oid.is_none() {
-            return Err(Error::BranchFastForwardRefused {
-                branch_name: branch_name.to_owned(),
-                detail: format!("{UNKNOWN_WORKTREE_HEAD}: {}", worktree.path),
-            });
+    let worktrees = list_worktrees(repo_path)
+        .map_err(|error| refused(branch_name, &format!("{WORKTREE_SCAN_FAILED}: {error}")))?;
+    for worktree in worktrees {
+        if worktree.unavailable_reason.is_some() {
+            return Err(refused(
+                branch_name,
+                &format!("{UNKNOWN_WORKTREE_HEAD}: {}", worktree.path),
+            ));
         }
         if worktree.branch_name.as_deref() == Some(branch_name) {
-            return Err(Error::BranchFastForwardRefused {
-                branch_name: branch_name.to_owned(),
-                detail: format!("branch is checked out in worktree {}", worktree.path),
-            });
+            return Err(refused(
+                branch_name,
+                &format!("branch is checked out in worktree {}", worktree.path),
+            ));
+        }
+        if worktree.branch_name.is_none()
+            && worktree.head_oid.is_none()
+            && !unborn_main_head_points_elsewhere(&worktree.path, branch_name)?
+        {
+            return Err(refused(
+                branch_name,
+                &format!("{UNKNOWN_WORKTREE_HEAD}: {}", worktree.path),
+            ));
         }
     }
     Ok(())
+}
+
+fn unborn_main_head_points_elsewhere(path: &str, branch_name: &str) -> Result<bool, Error> {
+    let repo = open_repository(path).map_err(|error| {
+        refused(branch_name, &format!("{UNKNOWN_WORKTREE_HEAD}: {path}: {error}"))
+    })?;
+    if repo.is_worktree() {
+        return Ok(false);
+    }
+    let symbolic_target = repo
+        .find_reference(HEAD_REF)
+        .and_then(|head| head.symbolic_target().map(|target| target.map(str::to_owned)))
+        .map_err(|error| {
+            refused(branch_name, &format!("{UNKNOWN_WORKTREE_HEAD}: {path}: {error}"))
+        })?;
+    let Some(target) = symbolic_target else {
+        return Ok(false);
+    };
+    if target == format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}") {
+        return Ok(false);
+    }
+    match repo.find_reference(&target) {
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
+        Ok(_) => Ok(false),
+        Err(error) => {
+            Err(refused(branch_name, &format!("{UNKNOWN_WORKTREE_HEAD}: {path}: {error}")))
+        }
+    }
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {

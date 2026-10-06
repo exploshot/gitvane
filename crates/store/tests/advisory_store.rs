@@ -850,6 +850,52 @@ fn rejected_markers_publish_with_records_and_replace_atomically() {
 }
 
 #[test]
+fn rejected_markers_and_advisories_match_normalized_registry_names() {
+    const CASES: [(Ecosystem, &str, &str, &str); 2] = [
+        (Ecosystem::Npm, "Case-Package", "case-package", "case_package"),
+        (Ecosystem::CratesIo, "Case_Package", "case-package", "casepackage"),
+    ];
+    assert!(!CASES.is_empty());
+    for (ecosystem, stored_name, equivalent_name, unrelated_name) in CASES {
+        let dir = TempDir::new().expect("tempdir");
+        let mut state = store::advisory::StateConnection::open(&dir.path().join("state.sqlite3"))
+            .expect("state");
+        let mut corpus_store = AdvisoryStore::open(dir.path()).expect("corpus");
+        let mut advisory = package(0, false);
+        advisory.name = stored_name.into();
+        corpus_store
+            .replace_ecosystem(
+                ecosystem,
+                &revision(FIRST_DIGEST_BYTE),
+                FETCHED_AT,
+                [Ok(advisory)],
+                &[shared_types::RejectedAdvisoryPackage {
+                    ecosystem,
+                    name: stored_name.into(),
+                    identifier: "OSV-rejected".into(),
+                    reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
+                }],
+            )
+            .expect("install corpus");
+        corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
+        let findings = corpus_store
+            .lookup(&mut state, ecosystem, equivalent_name, FETCHED_AT)
+            .expect("advisory lookup");
+        assert_eq!(findings.len(), 1);
+        let markers = corpus_store
+            .rejected_identifiers(&mut state, ecosystem, equivalent_name, FETCHED_AT)
+            .expect("marker lookup");
+        assert_eq!(markers, vec!["OSV-rejected".to_owned()]);
+        assert!(
+            corpus_store
+                .rejected_identifiers(&mut state, ecosystem, unrelated_name, FETCHED_AT)
+                .expect("unrelated marker lookup")
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn rejected_marker_bound_refuses_publication_without_replacing_corpus() {
     let dir = TempDir::new().expect("tempdir");
     let mut corpus_store = AdvisoryStore::open(dir.path()).expect("corpus");
@@ -903,9 +949,21 @@ fn rejected_marker_migration_from_schema_two_round_trips() {
     connection
         .batch_execute(include_str!("../migrations_advisory/00000000000002_osv_ranges/up.sql"))
         .expect("schema two");
+    connection
+        .batch_execute("INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES ('npm', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1000000); INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES ('npm', 'GHSA-existing', 'existing', '{\"kind\":\"unavailable\"}', '[]', 'CC0-1.0', 0); INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES ('npm', 'GHSA-existing', 'Case-Package', '[]', '[\"1.0.0\"]'); INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES ('npm', 'GHSA-existing', 'Case-Package', 0, '0', '2.0.0', '\"semver\"', NULL, NULL);")
+        .expect("schema two rows");
     connection.batch_execute("CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO __diesel_schema_migrations (version) VALUES ('00000000000001'), ('00000000000002');").expect("history");
     drop(connection);
     let mut corpus_store = AdvisoryStore::open(dir.path()).expect("migrate schema two");
+    let mut state =
+        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
+    corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
+    let existing = corpus_store
+        .lookup(&mut state, Ecosystem::Npm, "case-package", FETCHED_AT)
+        .expect("migrated advisory");
+    assert_eq!(existing.len(), 1);
+    assert_eq!(existing[0].identifier.primary, "GHSA-existing");
+    assert_eq!(existing[0].affected_ranges.len(), 1);
     corpus_store
         .replace_ecosystem(
             Ecosystem::Npm,
@@ -925,6 +983,11 @@ fn rejected_marker_migration_from_schema_two_round_trips() {
         SqliteConnection::establish(path.to_str().expect("path")).expect("database");
     connection
         .batch_execute(include_str!(
+            "../migrations_advisory/00000000000004_normalized_package_names/down.sql"
+        ))
+        .expect("down normalized names");
+    connection
+        .batch_execute(include_str!(
             "../migrations_advisory/00000000000003_rejected_packages/down.sql"
         ))
         .expect("down");
@@ -933,11 +996,23 @@ fn rejected_marker_migration_from_schema_two_round_trips() {
             "../migrations_advisory/00000000000003_rejected_packages/up.sql"
         ))
         .expect("up");
+    connection
+        .batch_execute(include_str!(
+            "../migrations_advisory/00000000000004_normalized_package_names/up.sql"
+        ))
+        .expect("up normalized names");
     let count: i64 = diesel::sql_query("SELECT count(*) AS value FROM rejected_packages")
         .get_result::<MarkerCount>(&mut connection)
         .expect("marker count")
         .value;
     assert_eq!(count, 0);
+    for table in ["advisories", "affected_packages", "affected_ranges"] {
+        let count: i64 = diesel::sql_query(format!("SELECT count(*) AS value FROM {table}"))
+            .get_result::<MarkerCount>(&mut connection)
+            .expect("preserved rows")
+            .value;
+        assert_eq!(count, 1);
+    }
 }
 
 #[derive(diesel::QueryableByName)]

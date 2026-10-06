@@ -60,7 +60,6 @@ pub fn match_pair(
             let mut matched_row = match_insight(row, &findings, evidence)?;
             if row.identity.source == PackageSource::Registry
                 && evidence.freshness == AdvisoryFreshness::Fresh
-                && row.resolution_state == ResolutionState::Resolved
             {
                 let identifiers = store.rejected_identifiers(
                     state,

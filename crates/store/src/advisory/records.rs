@@ -1,6 +1,6 @@
 use shared_errors::Result;
 use shared_types::{
-    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, AdvisorySeverity, MAX_ADVISORY_AFFECTED_VERSIONS,
+    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, AdvisorySeverity, Ecosystem, MAX_ADVISORY_AFFECTED_VERSIONS,
     MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
     MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
@@ -26,6 +26,14 @@ pub(super) fn text(value: &str, maximum: usize) -> Result<()> {
         return Err(invalid(TEXT_INVALID));
     }
     Ok(())
+}
+
+pub(super) fn normalized_package_name(ecosystem: Ecosystem, name: &str) -> String {
+    let lowercase = name.to_ascii_lowercase();
+    match ecosystem {
+        Ecosystem::Npm => lowercase,
+        Ecosystem::CratesIo => lowercase.replace('_', "-"),
+    }
 }
 
 pub(super) fn revision(value: &str) -> Result<()> {
@@ -96,7 +104,8 @@ pub(super) fn validate_markers(
     let mut counts = std::collections::BTreeMap::new();
     for marker in markers {
         validate_marker(ecosystem, marker)?;
-        let count = counts.entry(marker.name.as_str()).or_insert(0usize);
+        let name = normalized_package_name(ecosystem, &marker.name);
+        let count = counts.entry(name).or_insert(0usize);
         *count += 1;
         if *count > shared_types::MAX_ADVISORY_FINDINGS {
             return Err(invalid(COUNT_EXCEEDED));

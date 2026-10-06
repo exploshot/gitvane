@@ -187,15 +187,15 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 746))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'aeb691f00244f0570c61b197e455f053cb44a7e76c8047127fc6aca94f1afba6')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 745))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 747))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '62ccb65bd4fad52810d2d53125fc682d1bf43bf25905136dbd6b6a626620bc5d')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 746))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 760))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '7a634aff227073dcdb5e2199abd92e7c7e9948438ba0b5f553e90258ea76c36d')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 761))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '59bdaa0a7637770be9b298faddb8a30abfc1d166c7c59857231447cd48c17f23')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 441))
@@ -277,6 +277,7 @@ class LanePopulationTests(unittest.TestCase):
                 ))
             if package == 'providers':
                 self.assertIn('rejected_named_record_keeps_a_package_marker', names)
+                self.assertIn('rejected_package_marker_survives_missing_and_invalid_identifiers', names)
                 self.assertIn('rejection_before_package_identity_has_no_marker', names)
             self.assertEqual(len(names), module.CONSOLIDATED_TESTS[package][1])
             self.assertEqual(len(set(names)), len(names))
@@ -374,6 +375,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('restored_large_invalid_head_backlog_prunes_in_bounded_batches', names)
         self.assertIn('concurrent_admissions_share_one_durable_output_slot', names)
         self.assertIn('rejected_marker_migration_from_schema_two_round_trips', names)
+        self.assertIn('rejected_markers_and_advisories_match_normalized_registry_names', names)
         self.assertIn('rejected_marker_bound_refuses_publication_without_replacing_corpus', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])
         self.assertEqual(

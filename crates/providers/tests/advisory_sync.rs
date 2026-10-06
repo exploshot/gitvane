@@ -712,6 +712,24 @@ fn rejected_named_record_keeps_a_package_marker() {
 }
 
 #[test]
+fn rejected_package_marker_survives_missing_and_invalid_identifiers() {
+    const UNKNOWN_IDENTIFIER: &str = "rejected-advisory-record";
+    const INVALID_RECORDS: [&[u8]; 2] = [
+        br#"{"modified":"2026-09-21T00:00:00Z","affected":[{"package":{"ecosystem":"npm","name":"only-rejected"},"versions":["1.0.0"]}]}"#,
+        br#"{"id":"OSV-\u0001bad","modified":"2026-09-21T00:00:00Z","affected":[{"package":{"ecosystem":"npm","name":"only-rejected"},"versions":["1.0.0"]}]}"#,
+    ];
+    assert!(!INVALID_RECORDS.is_empty());
+    for invalid in INVALID_RECORDS {
+        let bytes = mixed_bundle_with_rejected(ACCEPTED_RATIO_RECORDS, invalid);
+        let inspection = inspect_archive(Cursor::new(bytes), Ecosystem::Npm).expect("inspect");
+        assert_eq!(inspection.rejected_records, 1);
+        assert_eq!(inspection.rejected_packages.len(), 1);
+        assert_eq!(inspection.rejected_packages[0].name, "only-rejected");
+        assert_eq!(inspection.rejected_packages[0].identifier, UNKNOWN_IDENTIFIER);
+    }
+}
+
+#[test]
 fn rejection_before_package_identity_has_no_marker() {
     let bytes = mixed_bundle(ACCEPTED_RATIO_RECORDS);
     let inspection = inspect_archive(Cursor::new(bytes), Ecosystem::Npm).expect("inspect");

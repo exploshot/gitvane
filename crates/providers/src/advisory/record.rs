@@ -13,6 +13,7 @@ pub const MAX_ADVISORY_JSON_NODES: usize = 50_000;
 const MAX_RECORD_COLLECTION_ITEMS: usize = 4_096;
 const MAX_RECORD_STRING_BYTES: usize = 1024 * 1024;
 const MAX_IDENTIFIER_BYTES: usize = 256;
+const UNKNOWN_ADVISORY_IDENTIFIER: &str = "rejected-advisory-record";
 const MAX_TIMESTAMP_BYTES: usize = 64;
 const MAX_REFERENCE_BYTES: usize = 8_192;
 const MAX_SEVERITY_BYTES: usize = 512;
@@ -308,15 +309,18 @@ pub(super) fn rejected_packages(
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return Vec::new();
     };
-    let Some(identifier) = value.get("id").and_then(serde_json::Value::as_str) else {
-        return Vec::new();
+    let identifier = match value.get("id").and_then(serde_json::Value::as_str) {
+        Some(value)
+            if !value.is_empty()
+                && value.len() <= MAX_IDENTIFIER_BYTES
+                && value.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                }) =>
+        {
+            value
+        }
+        _ => UNKNOWN_ADVISORY_IDENTIFIER,
     };
-    if identifier.is_empty()
-        || identifier.len() > MAX_IDENTIFIER_BYTES
-        || identifier.chars().any(char::is_control)
-    {
-        return Vec::new();
-    }
     let Some(affected) = value.get("affected").and_then(serde_json::Value::as_array) else {
         return Vec::new();
     };

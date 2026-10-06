@@ -38,8 +38,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
         self.assertEqual(len(EXPECTED_MODULES), 8)
         self.assertEqual(population.CONSOLIDATED_TESTS['agent-mcp'][1], 76)
-        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 501)
-        self.assertEqual(population.FEATURE_TESTS[3], 519)
+        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 502)
+        self.assertEqual(population.FEATURE_TESTS[3], 520)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 self.assertIn(f'{crate}/Cargo.toml', includes)
@@ -68,7 +68,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
         self.assertEqual(len(names), 17)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
-        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 168)
+        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 169)
         self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 759)
         self.assertEqual(len(set(names)), len(names))
 

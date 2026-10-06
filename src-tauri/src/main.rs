@@ -442,6 +442,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         &app_data_dir,
         agent_resource_dir.as_deref(),
         mcp_host,
+        bus_service.clone(),
     )?;
     app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(local_check_vm));
     let reconciliation = Arc::clone(&run_services);

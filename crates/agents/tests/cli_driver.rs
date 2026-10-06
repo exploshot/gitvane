@@ -20,7 +20,6 @@ use std::sync::Arc;
 const CLAUDE_MODEL: &str = "claude-sonnet-5";
 const CODEX_MODEL: &str = "gpt-5.4";
 const UNAVAILABLE_MODEL: &str = "unavailable-model";
-const MCP_CONFIG_PATH: &str = "/run/gitvane/mcp.json";
 const CLAUDE_SESSION: &str = "550e8400-e29b-41d4-a716-446655440000";
 const CODEX_SESSION: &str = "550e8400-e29b-41d4-a716-446655440001";
 const INSTRUCTIONS: &str = "Review the changes";
@@ -121,12 +120,7 @@ fn model(value: &str) -> Result<ModelField> {
 
 fn request(available_model: &str) -> Result<AgentLaunchRequest> {
     let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
-    AgentLaunchRequest::new(
-        input,
-        MCP_CONFIG_PATH.to_owned(),
-        vec![model(available_model)?],
-        vec![],
-    )
+    AgentLaunchRequest::new(input, vec![model(available_model)?], vec![])
 }
 
 fn events(driver: &dyn AgentCliDriver, fixture: &str) -> Result<Vec<AgentStreamEvent>> {
@@ -346,7 +340,6 @@ async fn cli_limit_resumes_the_same_session_on_another_account() -> Result<()> {
             let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
             Ok(AgentResumeRequest::new(AgentLaunchRequest::new(
                 input,
-                MCP_CONFIG_PATH.to_owned(),
                 vec![model(CLAUDE_MODEL)?],
                 vec![(CLAUDE_ENV_KEY.to_owned(), account.as_str().to_owned())],
             )?))
@@ -425,6 +418,15 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
     assert_eq!(claude_command.stdin.as_slice(), INSTRUCTIONS.as_bytes());
     assert_eq!(codex_command.stdin.as_slice(), INSTRUCTIONS.as_bytes());
     assert_eq!(claude_command.input.instructions().as_str(), INSTRUCTIONS);
+    let claude_mcp_config = serde_json::json!({
+        "mcpServers": {
+            "gitvane": {
+                "command": "/bin/gitvane-mcp-relay",
+                "args": [RELAY_PORT.to_string()],
+            }
+        }
+    })
+    .to_string();
     let claude_arguments = [
         "-p",
         "--output-format",
@@ -435,7 +437,7 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
         "--fallback-model",
         CLAUDE_MODEL,
         "--mcp-config",
-        MCP_CONFIG_PATH,
+        claude_mcp_config.as_str(),
         "--strict-mcp-config",
         "--setting-sources",
         "user",
@@ -495,7 +497,6 @@ fn guest_environment_is_bounded_and_rejects_unapproved_keys() -> Result<()> {
     let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
     let result = AgentLaunchRequest::new(
         input,
-        MCP_CONFIG_PATH.to_owned(),
         vec![model(CLAUDE_MODEL)?],
         vec![("PATH".to_owned(), "/tmp".to_owned())],
     );
@@ -506,7 +507,6 @@ fn guest_environment_is_bounded_and_rejects_unapproved_keys() -> Result<()> {
     let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
     let wrong_credential = AgentLaunchRequest::new(
         input,
-        MCP_CONFIG_PATH.to_owned(),
         vec![model(CLAUDE_MODEL)?],
         vec![("OPENAI_API_KEY".to_owned(), "sentinel".to_owned())],
     )?;

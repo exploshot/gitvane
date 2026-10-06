@@ -73,6 +73,7 @@ const GUEST_MCP_INSTALL_COMMAND: &[u8] = b"mcp-install:";
 const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
+const INBOX_DOORBELL_COMMAND: &[u8] = b"inbox-doorbell:";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
@@ -1601,6 +1602,42 @@ impl MicroVmSession {
         })
     }
 
+    pub async fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> Result<()> {
+        if run_id != self.inner.description.run_id || fence != self.inner.fence {
+            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::StaleFence));
+        }
+        let _traffic = self.inner.traffic_lock.lock().await;
+        if self.inner.stopping.load(Ordering::Acquire)
+            || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
+        {
+            return Err(failed(MicroVmStage::Stream, &self.inner.description.session_id));
+        }
+        lock(&self.inner.share, &self.inner.description.session_id)?
+            .as_ref()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
+            .revalidate()?;
+        let mut payload = INBOX_DOORBELL_COMMAND.to_vec();
+        payload.extend_from_slice(revision.to_string().as_bytes());
+        let frame = GuestFrame::new(
+            GuestChannel::Control,
+            self.inner.description.session_id.clone(),
+            self.inner.nonce,
+            self.inner.next_sequence()?,
+            payload,
+            FrameLimits::default(),
+        )?;
+        let transport = Arc::clone(&self.inner.services.transport);
+        let id = self.inner.description.session_id.clone();
+        tokio::task::spawn_blocking(move || transport.send(frame))
+            .await
+            .map_err(|_| failed(MicroVmStage::Stream, &id))?
+    }
+
     pub(crate) fn install_guest_mcp_server(
         &self,
         run_id: AgentRunId,
@@ -2697,6 +2734,16 @@ struct RunnerVmHandle {
 }
 
 impl MicroVmBackendHandle for RunnerVmHandle {
+    fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        let session = Arc::clone(&self.session);
+        Box::pin(async move { session.send_inbox_doorbell(run_id, fence, revision).await })
+    }
+
     fn open_host_mcp_channel(
         &self,
         run_id: AgentRunId,

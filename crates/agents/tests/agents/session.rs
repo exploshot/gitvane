@@ -1810,6 +1810,9 @@ impl GuestTransport for FakeTransport {
     }
 
     fn send(&self, frame: GuestFrame) -> Result<()> {
+        if frame.payload().starts_with(b"inbox-doorbell:") {
+            self.profile_frames.lock().expect("profile frames").push(frame.payload().to_vec());
+        }
         if frame.channel()
             == agents::microvm::protocol::GuestChannel::Stdio(
                 agents::microvm::protocol::StdioChannel::Stdin,
@@ -3214,6 +3217,40 @@ async fn dropping_session_revokes_registered_guest_server() {
     })
     .await
     .expect("guest revocation");
+}
+
+#[tokio::test]
+async fn live_guest_receives_body_free_inbox_doorbell_with_run_fence() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let frames = Arc::clone(&fixture.profile_frames);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    session.send_inbox_doorbell(run_id, fence, REVISION).await.expect("doorbell");
+    let recorded = frames.lock().expect("frames").clone();
+    assert!(!recorded.is_empty());
+    assert!(recorded.iter().any(|frame| frame == b"inbox-doorbell:1"));
+    assert!(recorded.iter().all(|frame| {
+        !frame.windows(CONTAINED_TASK.len()).any(|bytes| bytes == CONTAINED_TASK.as_bytes())
+    }));
+    let refused = [
+        session.send_inbox_doorbell(AgentRunId::from_bytes([0; 16]), fence, REVISION).await,
+        session
+            .send_inbox_doorbell(
+                run_id,
+                RepositoryLeaseFence::new(FENCE + 1).expect("other fence"),
+                REVISION,
+            )
+            .await,
+    ];
+    assert_eq!(refused.len(), 2);
+    assert!(refused.iter().all(|result| matches!(
+        result,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::StaleFence, .. })
+    )));
+    assert_eq!(frames.lock().expect("frames").len(), recorded.len());
+    session.stop(STOP_GRACE).await.expect("stop");
 }
 
 #[tokio::test]

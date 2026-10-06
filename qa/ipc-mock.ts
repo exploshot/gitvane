@@ -523,7 +523,7 @@ function dependencyInsight(): DependencyInsight {
     },
     provenance: DEPENDENCY_INSIGHTS_PROVENANCE,
     status: 'offline',
-    unsupportedReason: null,
+    unsupportedReason: null, failureReason: null,
   }
 }
 function dependencyAnalysisScope(args?: InvokeArgs): DependencyAnalysisScope {

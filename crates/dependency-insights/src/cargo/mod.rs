@@ -138,6 +138,7 @@ pub(crate) fn analyze_cargo_cached(
             resolved: None,
             resolution_state: ResolutionState::Unresolved,
             unsupported_reason: None,
+            failure_reason: None,
             findings: Vec::new(),
             releases: ReleaseAvailability::default(),
             provenance: AdvisoryProvenance::default(),

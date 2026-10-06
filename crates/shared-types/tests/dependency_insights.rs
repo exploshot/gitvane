@@ -79,6 +79,7 @@ fn sample_insight() -> DependencyInsight {
         }),
         resolution_state: ResolutionState::Resolved,
         unsupported_reason: None,
+        failure_reason: None,
         findings: vec![AdvisoryFinding {
             identifier: AdvisoryIdentifier::canonical(
                 "GHSA-aaaa-bbbb-cccc",
@@ -638,4 +639,19 @@ fn comparison_provenance_round_trips_each_side_and_requires_both_fields() {
     let mut missing = encoded;
     missing.as_object_mut().expect("object").remove("headProvenance");
     serde_json::from_value::<DependencyComparison>(missing).expect_err("head required");
+}
+
+#[test]
+fn rejected_advisory_failure_reason_keeps_osv_identifiers_on_the_wire() {
+    let mut insight = sample_insight();
+    insight.status = DependencyInsightStatus::Failed;
+    insight.failure_reason =
+        Some(shared_types::DependencyInsightFailureReason::RejectedAdvisoryRecords {
+            identifiers: vec!["OSV-rejected".to_owned()],
+        });
+    let value = serde_json::to_value(&insight).expect("encode");
+    assert_eq!(value["failureReason"]["kind"], "rejectedAdvisoryRecords");
+    assert_eq!(value["failureReason"]["identifiers"][0], "OSV-rejected");
+    let decoded: DependencyInsight = serde_json::from_value(value).expect("decode");
+    assert_eq!(decoded.failure_reason, insight.failure_reason);
 }

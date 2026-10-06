@@ -385,6 +385,7 @@ async fn changed_installed_revision_cannot_reuse_an_older_http_validator() {
             findings.into_iter().map(|finding| {
                 Ok(store::advisory::AdvisoryPackage { name: PUBLIC_PACKAGE.to_owned(), finding })
             }),
+            &[],
         )
         .expect("external replacement");
     corpus.update_pointer(&mut state, now()).expect("publish replacement");

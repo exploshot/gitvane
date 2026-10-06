@@ -250,6 +250,7 @@ pub fn parse_manifest(
                 resolved,
                 resolution_state,
                 unsupported_reason: None,
+                failure_reason: None,
                 status,
                 findings: Vec::new(),
                 releases: ReleaseAvailability::default(),

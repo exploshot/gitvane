@@ -215,21 +215,21 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 746))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '1bf8cf065fc9d5fb31bc432cfe202f9d199df8f4c120e69aa87109c9c28a2070')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 745))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 757))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '48889bc0635f682b556a551379146979e45caef70f1f11287e20b7928d7f1e86')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 756))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 453))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '917c7cd571ec394a1ad0e94479b1850b8a94afd9fae67090fb2149a1f9f9613d')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 759))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '934a88e0e3ede729c3c76c0cacb86d2e5423385c85d06b92502953802a74f015')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 762))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '479010c2b25343c0ce92b8ad3264c2e2507c41ad3389a5b5859743f80c48af32')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 454))
         self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 472))
-        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
+        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 373))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], '3a6ba7e99459a0d094bc9db349f9b976856d242c8874c9ec3e3f7fa8fd0c4fd4')
 
     def test_daemon_unit_inventory_matches_its_included_tests(self):
         root = Path(__file__).resolve().parents[3]
@@ -303,6 +303,10 @@ class LanePopulationTests(unittest.TestCase):
                     r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
                     source.read_text(),
                 ))
+            if package == 'providers':
+                self.assertIn('rejected_named_record_keeps_a_package_marker', names)
+                self.assertIn('rejected_package_marker_survives_missing_and_invalid_identifiers', names)
+                self.assertIn('rejection_before_package_identity_has_no_marker', names)
             self.assertEqual(len(names), module.CONSOLIDATED_TESTS[package][1])
             self.assertEqual(len(set(names)), len(names))
             self.assertEqual(
@@ -398,6 +402,14 @@ class LanePopulationTests(unittest.TestCase):
         self.assertGreaterEqual(len(names), 598)
         self.assertIn('restored_large_invalid_head_backlog_prunes_in_bounded_batches', names)
         self.assertIn('concurrent_admissions_share_one_durable_output_slot', names)
+        self.assertIn('rejected_marker_migration_from_schema_two_round_trips', names)
+        self.assertIn('rejected_markers_and_advisories_match_normalized_registry_names', names)
+        self.assertIn('rejected_marker_bound_refuses_publication_without_replacing_corpus', names)
+        self.assertIn('equivalent_raw_marker_names_publish_one_identifier', names)
+        self.assertIn('normalized_name_migration_deduplicates_full_range_payload', names)
+        self.assertIn('normalized_name_migration_invalidates_over_limit_ecosystem_for_refetch', names)
+        self.assertIn('normalized_name_migration_down_clears_derived_corpus', names)
+        self.assertIn('corpus_budget_stops_grouping_before_consuming_the_iterator', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),

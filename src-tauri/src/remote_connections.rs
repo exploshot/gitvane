@@ -1340,6 +1340,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_bus_mailbox_refused" => Ok(IpcErrorCode::AgentBusMailboxRefused),
         "agent_bus_mailbox_held" => Ok(IpcErrorCode::AgentBusMailboxHeld),
         "agent_bus_queue_full" => Ok(IpcErrorCode::AgentBusQueueFull),
+        "agent_bus_subscription_capacity" => Ok(IpcErrorCode::AgentBusSubscriptionCapacity),
         "agent_bus_duplicate_key_conflict" => Ok(IpcErrorCode::AgentBusDuplicateKeyConflict),
         "agent_bus_body_too_large" => Ok(IpcErrorCode::AgentBusBodyTooLarge),
         "agent_bus_invalid_body" => Ok(IpcErrorCode::AgentBusInvalidBody),

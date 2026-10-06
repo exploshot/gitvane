@@ -118,6 +118,7 @@ define_error_codes! {
     Error::AgentBus { reason: AgentBusRejection::MailboxRefused } => "agent_bus_mailbox_refused", Refused,
     Error::AgentBus { reason: AgentBusRejection::MailboxHeld } => "agent_bus_mailbox_held", Refused,
     Error::AgentBus { reason: AgentBusRejection::QueueFull } => "agent_bus_queue_full", Busy,
+    Error::AgentBus { reason: AgentBusRejection::SubscriptionCapacity } => "agent_bus_subscription_capacity", Busy,
     Error::AgentBus { reason: AgentBusRejection::DuplicateKeyConflict } => "agent_bus_duplicate_key_conflict", Conflict,
     Error::AgentBus { reason: AgentBusRejection::BodyTooLarge } => "agent_bus_body_too_large", InvalidInput,
     Error::AgentBus { reason: AgentBusRejection::InvalidBody } => "agent_bus_invalid_body", InvalidInput,

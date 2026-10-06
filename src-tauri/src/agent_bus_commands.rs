@@ -8,6 +8,36 @@ use tauri::State;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
 
+const BUS_RETENTION_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub struct BusRetentionTask {
+    handle: tauri::async_runtime::JoinHandle<()>,
+    stop: tokio::sync::watch::Sender<bool>,
+}
+
+impl BusRetentionTask {
+    pub fn new(
+        handle: tauri::async_runtime::JoinHandle<()>,
+        stop: tokio::sync::watch::Sender<bool>,
+    ) -> Self {
+        Self { handle, stop }
+    }
+
+    pub async fn stop(mut self) {
+        if let Err(error) = self.stop.send(true) {
+            eprintln!("agent bus retention cancellation failed: {error}");
+        }
+        match tokio::time::timeout(BUS_RETENTION_SHUTDOWN_DEADLINE, &mut self.handle).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => eprintln!("agent bus retention task failed: {error}"),
+            Err(error) => {
+                eprintln!("agent bus retention shutdown timed out: {error}");
+                self.handle.abort();
+            }
+        }
+    }
+}
+
 fn unavailable<T>() -> Result<T, IpcError> {
     Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable }.into())
 }
@@ -82,8 +112,29 @@ pub async fn subscribe_bus_changes(
     output: Channel<BusChanged>,
     state: State<'_, BusService>,
 ) -> Result<BusSubscription, IpcError> {
-    let _ = (recipient, after_seq, output, state);
-    unavailable()
+    let (subscription, mut changes, mut stopped) = state.subscribe(recipient, after_seq)?;
+    let service = state.inner().clone();
+    let subscription_id = subscription.subscription_id;
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::select! {
+                changed = changes.changed() => {
+                    if changed.is_err() || output.send(BusChanged { revision: *changes.borrow_and_update() }).is_err() {
+                        break;
+                    }
+                }
+                changed = stopped.changed() => {
+                    if changed.is_err() || *stopped.borrow_and_update() {
+                        break;
+                    }
+                }
+            }
+        }
+        if let Err(error) = service.finish_subscription(subscription_id) {
+            eprintln!("agent bus subscription cleanup unavailable: {error}");
+        }
+    });
+    Ok(subscription)
 }
 
 #[tauri::command]
@@ -92,6 +143,6 @@ pub async fn unsubscribe_bus_changes(
     subscription_id: u64,
     state: State<'_, BusService>,
 ) -> Result<(), IpcError> {
-    let _ = (subscription_id, state);
-    unavailable()
+    state.unsubscribe(subscription_id)?;
+    Ok(())
 }

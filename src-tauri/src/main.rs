@@ -79,7 +79,7 @@ const LOCAL_CLONE_REGISTRY_ALREADY_MANAGED: &str = "local clone registry state i
 const PR_INBOX_GATE_ALREADY_MANAGED: &str = "pull request inbox gate state is already managed";
 const AGENT_RUN_SERVICES_ALREADY_MANAGED: &str = "agent run services are already managed";
 const AGENT_RUN_RECONCILIATION_PREFIX: &str = "agent run reconciliation";
-// see NGG-269: the artifact verifier refuses a `..` component.
+// see NGG-269
 #[cfg(debug_assertions)]
 const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root has no parent";
 #[cfg(debug_assertions)]
@@ -91,6 +91,7 @@ const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup fai
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
 const ADVISORY_SCHEDULER_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+const BUS_RETENTION_ALREADY_MANAGED: &str = "agent bus retention task is already managed";
 const ADVISORY_SCHEDULER_ALREADY_MANAGED: &str = "advisory scheduler is already managed";
 const ADVISORY_SCHEDULER_STATUS_ALREADY_MANAGED: &str =
     "advisory scheduler status is already managed";
@@ -269,8 +270,7 @@ fn register_remote_transport(
         ),
     ));
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
-    // see NGG-273: one trust anchor for connect and browse, the user's
-    // own OpenSSH store; the app never wrote its own known_hosts.
+    // see NGG-273
     let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()?,
         resource_dir: app
@@ -318,7 +318,8 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
     app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
     let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
-    app.manage(workspace_runtime::agent_bus::BusService);
+    let bus_service = workspace_runtime::agent_bus::BusService::new(sql_store.bus()?);
+    app.manage(bus_service.clone());
     let corpus_event_app = app.handle().clone();
     ngg::dependency_insights_commands::implementation::initialize(
         app_data_dir.clone(),
@@ -388,7 +389,31 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     )?;
     app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(local_check_vm));
     let reconciliation = Arc::clone(&run_services);
+    let bus_reconciliation = bus_service.clone();
+    let (bus_stop, bus_stopped) = tokio::sync::watch::channel(false);
+    let bus_retention = tauri::async_runtime::spawn(async move {
+        if let Err(error) = bus_service
+            .run_retention_sweeps(
+                workspace_runtime::agent_bus::BUS_RETENTION_SWEEP_INTERVAL,
+                bus_stopped,
+            )
+            .await
+        {
+            eprintln!("agent bus retention sweep unavailable: {error}");
+        }
+    });
+    manage_once(
+        app,
+        std::sync::Mutex::new(Some(ngg::agent_bus_commands::BusRetentionTask::new(
+            bus_retention,
+            bus_stop,
+        ))),
+        BUS_RETENTION_ALREADY_MANAGED,
+    )?;
     tauri::async_runtime::spawn(async move {
+        if let Err(error) = bus_reconciliation.reconcile_startup().await {
+            eprintln!("agent bus lease reconciliation unavailable: {error}");
+        }
         match reconciliation.reconcile().await {
             Ok(report) => eprintln!(
                 "{AGENT_RUN_RECONCILIATION_PREFIX}: examined={} blocked={} settled={}",
@@ -627,6 +652,18 @@ fn handle_run_event(
             release_remote_window(app.clone(), label);
         }
         tauri::RunEvent::Exit => {
+            if let Some(task) = app
+                .try_state::<std::sync::Mutex<Option<ngg::agent_bus_commands::BusRetentionTask>>>()
+            {
+                match task.lock() {
+                    Ok(mut handle) => {
+                        if let Some(handle) = handle.take() {
+                            tauri::async_runtime::block_on(handle.stop());
+                        }
+                    }
+                    Err(error) => eprintln!("agent bus retention shutdown failed: {error}"),
+                }
+            }
             if let Some(scheduler) =
                 app.try_state::<std::sync::Mutex<Option<AdvisorySchedulerTask>>>()
             {

@@ -5,13 +5,15 @@ use shared_types::agent_bus::{
     BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
     SendBusMessageRequest,
 };
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
 
 fn assert_unavailable<T>(result: Result<T, IpcError>) {
     let error = match result {
-        Ok(_) => panic!("bus command accepted before runtime exists"),
+        Ok(_) => panic!("bus command accepted before IPC wiring"),
         Err(error) => error,
     };
     assert_eq!(error.code, IpcErrorCode::AgentBusStorageUnavailable);
@@ -28,6 +30,7 @@ fn bus_rejection_maps_to_ipc() {
         (Reason::MailboxRefused, IpcErrorCode::AgentBusMailboxRefused),
         (Reason::MailboxHeld, IpcErrorCode::AgentBusMailboxHeld),
         (Reason::QueueFull, IpcErrorCode::AgentBusQueueFull),
+        (Reason::SubscriptionCapacity, IpcErrorCode::AgentBusSubscriptionCapacity),
         (Reason::DuplicateKeyConflict, IpcErrorCode::AgentBusDuplicateKeyConflict),
         (Reason::BodyTooLarge, IpcErrorCode::AgentBusBodyTooLarge),
         (Reason::InvalidBody, IpcErrorCode::AgentBusInvalidBody),
@@ -58,9 +61,11 @@ fn bus_rejection_maps_to_ipc() {
 }
 
 #[tokio::test]
-async fn registered_bus_commands_refuse_until_runtime_exists() {
+async fn registered_bus_commands_remain_unavailable_until_ipc_wiring() {
     let app = tauri::test::mock_app();
-    assert!(app.manage(BusService));
+    let directory = tempfile::TempDir::new().expect("bus test directory");
+    let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
+    assert!(app.manage(BusService::new(sql_store.bus().expect("bus store"))));
     let state = app.state::<BusService>();
     let principal = BusPrincipalId("principal-1".to_owned());
     let delivery_id = BusDeliveryId("delivery-1".to_owned());
@@ -103,8 +108,32 @@ async fn registered_bus_commands_refuse_until_runtime_exists() {
         agent_bus_commands::release_held_bus_delivery(delivery_id, state.clone()).await,
     );
     let channel = Channel::new(|_| Ok(()));
-    assert_unavailable(
-        agent_bus_commands::subscribe_bus_changes(principal, 0, channel, state.clone()).await,
-    );
-    assert_unavailable(agent_bus_commands::unsubscribe_bus_changes(1, state).await);
+    let subscription =
+        agent_bus_commands::subscribe_bus_changes(principal, 0, channel, state.clone())
+            .await
+            .expect("subscription");
+    assert_eq!(subscription.initial_seq, 0);
+    agent_bus_commands::unsubscribe_bus_changes(subscription.subscription_id, state.clone())
+        .await
+        .expect("unsubscribe");
+    let rejected =
+        agent_bus_commands::unsubscribe_bus_changes(subscription.subscription_id, state).await;
+    assert!(matches!(rejected, Err(IpcError { code: IpcErrorCode::AgentBusInvalidReference, .. })));
+}
+
+#[tokio::test]
+async fn retention_task_stops_and_joins_on_shutdown() {
+    let joined = Arc::new(AtomicBool::new(false));
+    let observed = Arc::clone(&joined);
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let handle = tokio::spawn(async move {
+        while !*stopped.borrow() {
+            if stopped.changed().await.is_err() {
+                return;
+            }
+        }
+        observed.store(true, Ordering::SeqCst);
+    });
+    agent_bus_commands::BusRetentionTask::new(handle, stop).stop().await;
+    assert!(joined.load(Ordering::SeqCst));
 }

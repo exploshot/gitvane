@@ -167,6 +167,17 @@ fn mcp_tool_shapes_use_implicit_sender_and_inbox() {
 
 #[test]
 fn bus_rejection_maps_to_ipc() {
+    let capacity_error = Error::AgentBus { reason: AgentBusRejection::SubscriptionCapacity };
+    let capacity_refusal = refusal(&capacity_error).expect("subscription capacity refusal");
+    assert_eq!(
+        capacity_refusal,
+        IpcRefusal::AgentBus { reason: IpcAgentBusRefusal::SubscriptionCapacity }
+    );
+    assert!(capacity_refusal.matches_code(capacity_error.code()));
+    assert_eq!(
+        serde_json::to_value(capacity_refusal).expect("serialize subscription capacity refusal"),
+        json!({"kind": "agentBus", "reason": "subscriptionCapacity"})
+    );
     let error = Error::AgentBus { reason: AgentBusRejection::StorageUnavailable };
     let mapped = refusal(&error).expect("bus refusal");
     assert_eq!(mapped, IpcRefusal::AgentBus { reason: IpcAgentBusRefusal::StorageUnavailable });

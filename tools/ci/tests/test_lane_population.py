@@ -220,14 +220,16 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 756))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 453))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '917c7cd571ec394a1ad0e94479b1850b8a94afd9fae67090fb2149a1f9f9613d')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 454))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '95b05b9a48a250143a0bbc963c7ab80f39d7c52c6f8068666414b29a8ba64a04')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 762))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '479010c2b25343c0ce92b8ad3264c2e2507c41ad3389a5b5859743f80c48af32')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 454))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '95b05b9a48a250143a0bbc963c7ab80f39d7c52c6f8068666414b29a8ba64a04')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 454))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 472))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 480))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 498))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 373))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], '3a6ba7e99459a0d094bc9db349f9b976856d242c8874c9ec3e3f7fa8fd0c4fd4')
 
@@ -482,6 +484,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('policy_change_and_revoked_approval_deny', names)
         self.assertIn('launch_grant_uses_source_policy_when_run_worktree_policy_differs', names)
         self.assertIn('global_approval_does_not_expand_the_run_catalog', names)
+        self.assertIn('signal_capacity_refuses_repeated_subscriptions_to_one_recipient', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
         self.assertEqual(

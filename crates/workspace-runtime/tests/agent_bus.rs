@@ -1,0 +1,627 @@
+use diesel::connection::SimpleConnection;
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
+use shared_errors::{AgentBusRejection, Error};
+use shared_types::agent_bus::{
+    BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
+    SendBusMessageRequest,
+};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use store::{
+    BUS_RETENTION_BATCH_SIZE, BusClock, StoredBusRefusalKind, open_app_sql_store, open_migrated,
+    sql_database_path,
+};
+use tempfile::TempDir;
+use workspace_runtime::agent_bus::{
+    BUS_LEASE_MS, BUS_MAX_HOPS_PER_THREAD, BUS_MAX_LIVE_SUBSCRIPTIONS, BUS_MAX_SENDS_PER_WINDOW,
+    BUS_MAX_SIGNAL_RECIPIENTS, BUS_RETENTION_MS, BusService,
+};
+
+const BASE_TIME: i64 = 1_700_000_000_000;
+const SENDER: &str = "sender";
+const RECIPIENT: &str = "recipient";
+const OTHER: &str = "other";
+const HUMAN: &str = "human";
+const THREAD: &str = "thread";
+const OWNER: &str = "owner";
+const FENCE: u64 = 1;
+const EXPECTED_ONE: i64 = 1;
+const RETENTION_ROWS: i64 = 257;
+const SCHEDULER_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+const SCHEDULER_TEST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[derive(QueryableByName)]
+struct CountRow {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+struct TestClock(AtomicI64);
+
+impl TestClock {
+    fn new() -> Self {
+        Self(AtomicI64::new(BASE_TIME))
+    }
+
+    fn set(&self, value: i64) {
+        self.0.store(value, Ordering::SeqCst);
+    }
+}
+
+impl BusClock for TestClock {
+    fn now_ms(&self) -> shared_errors::Result<i64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct Fixture {
+    _directory: TempDir,
+    connection: diesel::SqliteConnection,
+    service: BusService,
+    clock: Arc<TestClock>,
+}
+
+fn fixture() -> Fixture {
+    let directory = TempDir::new().expect("temp directory");
+    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
+    connection.batch_execute(
+        "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES ('run-sender', 'group-one', 'repo', 'local_task', 'task', 'queued', 'micro_vm', 0, 0, 'active', 1, 1), ('run-recipient', 'group-one', 'repo', 'local_task', 'task', 'queued', 'micro_vm', 0, 0, 'active', 1, 1), ('run-other', 'group-two', 'repo', 'local_task', 'task', 'queued', 'micro_vm', 0, 0, 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) VALUES ('sender', 'agent_run', 'run-sender', NULL, 0, 1), ('recipient', 'agent_run', 'run-recipient', 'owner', 1, 1), ('other', 'agent_run', 'run-other', 'owner', 1, 1), ('human', 'human', NULL, NULL, 0, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('thread', 'note', 1);",
+    ).expect("seed bus");
+    let clock = Arc::new(TestClock::new());
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
+    let bus = store.bus_with_test_clock(clock.clone()).expect("bus handle");
+    let service = BusService::with_clock(bus, clock.clone());
+    Fixture { _directory: directory, connection, service, clock }
+}
+
+fn request(recipient: &str, key: &str) -> SendBusMessageRequest {
+    SendBusMessageRequest {
+        thread_id: BusThreadId(THREAD.to_owned()),
+        recipients: vec![BusPrincipalId(recipient.to_owned())],
+        kind: BusMessageKind::Note,
+        body: "Untrusted text".to_owned(),
+        idempotency_key: key.to_owned(),
+        parent_message_id: None,
+    }
+}
+
+fn principal(value: &str) -> BusPrincipalId {
+    BusPrincipalId(value.to_owned())
+}
+
+fn count(connection: &mut diesel::SqliteConnection, table: &str) -> i64 {
+    diesel::sql_query(format!("SELECT COUNT(*) AS count FROM {table}"))
+        .get_result::<CountRow>(connection)
+        .expect("count query")
+        .count
+}
+
+fn state_count(connection: &mut diesel::SqliteConnection, state: &str) -> i64 {
+    diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = ?")
+        .bind::<Text, _>(state)
+        .get_result::<CountRow>(connection)
+        .expect("state count")
+        .count
+}
+
+#[tokio::test]
+async fn duplicate_send_is_idempotent() {
+    let mut fixture = fixture();
+    let first =
+        fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("first");
+    let second = fixture
+        .service
+        .send(principal(SENDER), request(RECIPIENT, "key"))
+        .await
+        .expect("duplicate");
+    assert_eq!(first.message_id, second.message_id);
+    assert!(second.duplicate);
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(count(&mut fixture.connection, "bus_deliveries"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn validated_send_commits_message_and_delivery_in_one_transaction() {
+    let mut fixture = fixture();
+    let outcome = fixture
+        .service
+        .send(principal(SENDER), request(RECIPIENT, "transaction-key"))
+        .await
+        .expect("validated send");
+    assert!(!outcome.duplicate);
+    assert!(outcome.seq > 0);
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(count(&mut fixture.connection, "bus_deliveries"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn lease_expiry_allows_reclaim() {
+    let mut fixture = fixture();
+    fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
+    let first = fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("claim")
+        .expect("delivery");
+    fixture.clock.set(BASE_TIME + BUS_LEASE_MS as i64);
+    let second = fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("reclaim")
+        .expect("delivery");
+    assert_eq!(first.delivery_id, second.delivery_id);
+    assert!(second.claim_generation > first.claim_generation);
+    assert_eq!(state_count(&mut fixture.connection, "leased"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn opt_out_refuses_send() {
+    let mut fixture = fixture();
+    fixture
+        .service
+        .set_mailbox_mode_by_human(principal(HUMAN), principal(RECIPIENT), MailboxMode::Refuse)
+        .await
+        .expect("opt out");
+    let receipt = fixture
+        .service
+        .send(principal(SENDER), request(RECIPIENT, "key"))
+        .await
+        .expect("refused receipt");
+    assert!(!receipt.duplicate);
+    assert_eq!(receipt.refusals.len(), EXPECTED_ONE as usize);
+    assert_eq!(receipt.refusals[0].recipient, RECIPIENT);
+    assert_eq!(receipt.refusals[0].kind, StoredBusRefusalKind::MailboxRefused);
+    assert!(count(&mut fixture.connection, "bus_principals") > 0);
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(state_count(&mut fixture.connection, "refused"), EXPECTED_ONE);
+    let repeated = fixture
+        .service
+        .send(principal(SENDER), request(RECIPIENT, "key"))
+        .await
+        .expect("same receipt");
+    assert_eq!(repeated.message_id, receipt.message_id);
+    assert!(repeated.duplicate);
+    assert_eq!(repeated.refusals, receipt.refusals);
+}
+
+#[tokio::test]
+async fn mixed_send_identifies_only_refusing_recipient() {
+    let fixture = fixture();
+    fixture
+        .service
+        .set_mailbox_mode_by_human(principal(HUMAN), principal(RECIPIENT), MailboxMode::Refuse)
+        .await
+        .expect("refuse");
+    let mut outbound = request(RECIPIENT, "mixed-key");
+    outbound.recipients.push(principal(HUMAN));
+    let result = fixture.service.send(principal(SENDER), outbound).await.expect("mixed send");
+    assert_eq!(result.refusals.len(), EXPECTED_ONE as usize);
+    assert_eq!(result.refusals[0].recipient, RECIPIENT);
+    assert_eq!(result.refusals[0].kind, StoredBusRefusalKind::MailboxRefused);
+}
+
+#[tokio::test]
+async fn recipient_subscription_signals_committed_send_without_body() {
+    let fixture = fixture();
+    let (subscription, mut changes, stopped) =
+        fixture.service.subscribe(principal(RECIPIENT), 0).expect("subscribe");
+    let (other_subscription, other_changes, _) =
+        fixture.service.subscribe(principal(OTHER), 0).expect("subscribe other");
+    assert_eq!(subscription.initial_seq, 0);
+    assert_eq!(*changes.borrow(), 0);
+    let publisher = fixture.service.clone();
+    publisher.send(principal(SENDER), request(RECIPIENT, "signal-key")).await.expect("send");
+    changes.changed().await.expect("signal");
+    assert_eq!(*changes.borrow_and_update(), 1);
+    assert!(!other_changes.has_changed().expect("other signal state"));
+    let event = serde_json::to_value(shared_types::agent_bus::BusChanged { revision: 1 })
+        .expect("serialize revision");
+    assert_eq!(event.as_object().expect("event object").len(), 1);
+    assert_eq!(event["revision"].as_u64(), Some(1));
+    fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
+    fixture.service.unsubscribe(other_subscription.subscription_id).expect("unsubscribe other");
+    assert!(*stopped.borrow());
+}
+
+#[tokio::test]
+async fn hold_requires_explicit_human_release() {
+    let mut fixture = fixture();
+    fixture.service.send(principal(HUMAN), request(OTHER, "key")).await.expect("send");
+    assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
+    assert!(
+        fixture
+            .service
+            .claim(principal(OTHER), OWNER.to_owned(), FENCE, None)
+            .await
+            .expect("claim")
+            .is_none()
+    );
+    let recipient_page = fixture
+        .service
+        .page(
+            principal(OTHER),
+            BusPageRequest { recipient: principal(OTHER), after_seq: 0, limit: 1 },
+        )
+        .await
+        .expect("recipient page");
+    assert!(recipient_page.rows.is_empty());
+    let denied_page = fixture
+        .service
+        .held_page_by_human(
+            principal(SENDER),
+            BusPageRequest { recipient: principal(OTHER), after_seq: 0, limit: 1 },
+        )
+        .await;
+    assert!(matches!(denied_page, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    let page = fixture
+        .service
+        .held_page_by_human(
+            principal(HUMAN),
+            BusPageRequest { recipient: principal(OTHER), after_seq: 0, limit: 1 },
+        )
+        .await
+        .expect("human held page");
+    assert_eq!(page.rows.len(), EXPECTED_ONE as usize);
+    let denied =
+        fixture.service.release_held_by_human(principal(SENDER), page.rows[0].id.clone()).await;
+    assert!(matches!(denied, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    assert!(
+        fixture
+            .service
+            .release_held_by_human(principal(HUMAN), page.rows[0].id.clone())
+            .await
+            .expect("human release")
+    );
+    assert_eq!(state_count(&mut fixture.connection, "pending"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn release_signals_only_delivery_recipient() {
+    let fixture = fixture();
+    let (target, mut target_changes, _) =
+        fixture.service.subscribe(principal(OTHER), 0).expect("target");
+    let (unrelated, unrelated_changes, _) =
+        fixture.service.subscribe(principal(RECIPIENT), 0).expect("unrelated");
+    fixture.service.send(principal(HUMAN), request(OTHER, "release-signal")).await.expect("send");
+    target_changes.changed().await.expect("send signal");
+    let page = fixture
+        .service
+        .held_page_by_human(
+            principal(HUMAN),
+            BusPageRequest { recipient: principal(OTHER), after_seq: 0, limit: 1 },
+        )
+        .await
+        .expect("held page");
+    assert_eq!(page.rows.len(), EXPECTED_ONE as usize);
+    fixture
+        .service
+        .release_held_by_human(principal(HUMAN), page.rows[0].id.clone())
+        .await
+        .expect("release");
+    target_changes.changed().await.expect("release signal");
+    assert!(!unrelated_changes.has_changed().expect("unrelated state"));
+    fixture.service.unsubscribe(target.subscription_id).expect("target cleanup");
+    fixture.service.unsubscribe(unrelated.subscription_id).expect("unrelated cleanup");
+}
+
+#[test]
+fn signal_capacity_reclaims_last_subscription_and_refuses_new_recipient() {
+    let fixture = fixture();
+    let mut subscriptions = Vec::new();
+    for index in 0..BUS_MAX_SIGNAL_RECIPIENTS {
+        let (subscription, _, _) = fixture
+            .service
+            .subscribe(principal(&format!("recipient-{index}")), 0)
+            .expect("admit recipient");
+        subscriptions.push(subscription.subscription_id);
+    }
+    assert_eq!(subscriptions.len(), BUS_MAX_SIGNAL_RECIPIENTS);
+    let rejected = fixture.service.subscribe(principal("overflow"), 0);
+    assert!(matches!(
+        rejected,
+        Err(Error::AgentBus { reason: AgentBusRejection::SubscriptionCapacity })
+    ));
+    let first = subscriptions.remove(0);
+    fixture.service.unsubscribe(first).expect("release capacity");
+    let (replacement, _, _) =
+        fixture.service.subscribe(principal("replacement"), 0).expect("replacement");
+    fixture.service.finish_subscription(replacement.subscription_id).expect("finish replacement");
+    for id in subscriptions {
+        fixture.service.finish_subscription(id).expect("finish");
+    }
+    let (again, _, _) =
+        fixture.service.subscribe(principal("again"), 0).expect("capacity restored");
+    fixture.service.unsubscribe(again.subscription_id).expect("cleanup");
+}
+
+#[test]
+fn signal_capacity_refuses_repeated_subscriptions_to_one_recipient() {
+    let fixture = fixture();
+    let mut subscriptions = Vec::new();
+    for _ in 0..BUS_MAX_LIVE_SUBSCRIPTIONS {
+        let (subscription, _, _) =
+            fixture.service.subscribe(principal(RECIPIENT), 0).expect("admit subscription");
+        subscriptions.push(subscription.subscription_id);
+    }
+    assert_eq!(subscriptions.len(), BUS_MAX_LIVE_SUBSCRIPTIONS);
+    let rejected = fixture.service.subscribe(principal(RECIPIENT), 0);
+    assert!(matches!(
+        rejected,
+        Err(Error::AgentBus { reason: AgentBusRejection::SubscriptionCapacity })
+    ));
+    let first = subscriptions.remove(0);
+    fixture.service.unsubscribe(first).expect("release capacity");
+    let (replacement, _, _) =
+        fixture.service.subscribe(principal(RECIPIENT), 0).expect("replacement");
+    fixture.service.finish_subscription(replacement.subscription_id).expect("finish replacement");
+    for id in subscriptions {
+        fixture.service.finish_subscription(id).expect("finish");
+    }
+}
+
+#[tokio::test]
+async fn recipient_signal_survives_until_last_subscription_finishes() {
+    let fixture = fixture();
+    let (first, _, _) = fixture.service.subscribe(principal(RECIPIENT), 0).expect("first");
+    let (second, mut changes, _) =
+        fixture.service.subscribe(principal(RECIPIENT), 0).expect("second");
+    fixture.service.unsubscribe(first.subscription_id).expect("first ends");
+    fixture
+        .service
+        .send(principal(SENDER), request(RECIPIENT, "shared-recipient"))
+        .await
+        .expect("send");
+    changes.changed().await.expect("remaining subscriber signalled");
+    fixture.service.finish_subscription(second.subscription_id).expect("last ends");
+    let (replacement, _, _) =
+        fixture.service.subscribe(principal(RECIPIENT), 0).expect("new signal");
+    fixture.service.unsubscribe(replacement.subscription_id).expect("cleanup");
+}
+
+#[tokio::test]
+async fn missing_grant_denies_cross_group_sender() {
+    let mut fixture = fixture();
+    let result = fixture.service.send(principal(SENDER), request(OTHER, "key")).await;
+    assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    assert!(count(&mut fixture.connection, "bus_principals") > 0);
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), 0);
+}
+
+#[tokio::test]
+async fn explicit_grant_allows_cross_group_hold() {
+    let mut fixture = fixture();
+    fixture
+        .service
+        .grant_thread_by_human(
+            principal(HUMAN),
+            principal(SENDER),
+            principal(OTHER),
+            BusThreadId(THREAD.to_owned()),
+            None,
+        )
+        .await
+        .expect("grant");
+    fixture.service.send(principal(SENDER), request(OTHER, "key")).await.expect("send");
+    assert_eq!(count(&mut fixture.connection, "bus_grants"), EXPECTED_ONE);
+    assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn thread_hop_cap_refuses_loop() {
+    let mut fixture = fixture();
+    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('parent', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'parent-key', ?, ?)")
+        .bind::<BigInt, _>(i64::from(BUS_MAX_HOPS_PER_THREAD))
+        .bind::<BigInt, _>(BASE_TIME)
+        .execute(&mut fixture.connection).expect("parent");
+    let mut outbound = request(RECIPIENT, "child-key");
+    outbound.parent_message_id = Some(BusMessageId("parent".to_owned()));
+    let result = fixture.service.send(principal(SENDER), outbound).await;
+    assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::HopLimit })));
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn sender_rate_cap_refuses_next_send() {
+    let mut fixture = fixture();
+    diesel::sql_query("WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter WHERE value < ?) INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) SELECT 'rate-' || value, 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'rate-key-' || value, 0, ? FROM counter")
+        .bind::<BigInt, _>(i64::from(BUS_MAX_SENDS_PER_WINDOW))
+        .bind::<BigInt, _>(BASE_TIME)
+        .execute(&mut fixture.connection).expect("recent sends");
+    let result = fixture.service.send(principal(SENDER), request(RECIPIENT, "next-key")).await;
+    assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::RateLimited })));
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), i64::from(BUS_MAX_SENDS_PER_WINDOW));
+}
+
+#[tokio::test]
+async fn oversized_body_is_refused() {
+    let mut fixture = fixture();
+    let mut outbound = request(RECIPIENT, "key");
+    outbound.body = "a".repeat(store::BUS_MESSAGE_MAX_BODY_BYTES + 1);
+    let result = fixture.service.send(principal(SENDER), outbound).await;
+    assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::BodyTooLarge })));
+    assert!(count(&mut fixture.connection, "bus_principals") > 0);
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), 0);
+}
+
+#[tokio::test]
+async fn retention_deletes_in_batches_and_keeps_undelivered() {
+    let mut fixture = fixture();
+    let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
+    diesel::sql_query("WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter WHERE value < ?) INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) SELECT 'old-' || value, 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'old-key-' || value, 0, ? FROM counter")
+        .bind::<BigInt, _>(RETENTION_ROWS)
+        .bind::<BigInt, _>(old_time)
+        .execute(&mut fixture.connection).expect("old messages");
+    fixture.connection.batch_execute("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT 'old-delivery-' || seq, id, seq, 'recipient', 'acked', 2 FROM bus_messages WHERE id LIKE 'old-%'").expect("acked deliveries");
+    fixture.connection.batch_execute("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('unread', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'unread-key', 0, 1); INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'unread-delivery', id, seq, 'recipient', 'pending' FROM bus_messages WHERE id = 'unread'").expect("unread delivery");
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), RETENTION_ROWS + EXPECTED_ONE);
+    let first = fixture.service.sweep_retention().await.expect("first batch");
+    let second = fixture.service.sweep_retention().await.expect("second batch");
+    assert_eq!(first, BUS_RETENTION_BATCH_SIZE);
+    assert_eq!(second, 1);
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(state_count(&mut fixture.connection, "pending"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn retention_signals_only_deleted_delivery_recipients() {
+    let mut fixture = fixture();
+    let (target, mut target_changes, _) =
+        fixture.service.subscribe(principal(RECIPIENT), 0).expect("target");
+    let (unrelated, unrelated_changes, _) =
+        fixture.service.subscribe(principal(OTHER), 0).expect("unrelated");
+    let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
+    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('scoped-old', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'scoped-key', 0, ?)")
+        .bind::<BigInt, _>(old_time).execute(&mut fixture.connection).expect("old message");
+    fixture.connection.batch_execute("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT 'scoped-delivery', id, seq, 'recipient', 'acked', 2 FROM bus_messages WHERE id = 'scoped-old'").expect("acked delivery");
+    assert_eq!(fixture.service.sweep_retention().await.expect("sweep"), EXPECTED_ONE as u32);
+    target_changes.changed().await.expect("target signal");
+    assert!(!unrelated_changes.has_changed().expect("unrelated state"));
+    fixture.service.unsubscribe(target.subscription_id).expect("target cleanup");
+    fixture.service.unsubscribe(unrelated.subscription_id).expect("unrelated cleanup");
+}
+
+#[tokio::test]
+async fn retention_preserves_dead_letters_and_their_messages() {
+    let mut fixture = fixture();
+    let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
+    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('dead-message', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'dead-key', 0, ?)")
+        .bind::<BigInt, _>(old_time)
+        .execute(&mut fixture.connection).expect("old message");
+    fixture.connection.batch_execute("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'dead-delivery', id, seq, 'recipient', 'dead' FROM bus_messages WHERE id = 'dead-message'").expect("dead delivery");
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(fixture.service.sweep_retention().await.expect("sweep"), 0);
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(state_count(&mut fixture.connection, "dead"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn scheduled_retention_sweep_runs_a_bounded_batch() {
+    let mut fixture = fixture();
+    let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
+    diesel::sql_query("WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter WHERE value < ?) INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) SELECT 'scheduled-' || value, 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'scheduled-key-' || value, 0, ? FROM counter")
+        .bind::<BigInt, _>(RETENTION_ROWS)
+        .bind::<BigInt, _>(old_time)
+        .execute(&mut fixture.connection).expect("old messages");
+    fixture.connection.batch_execute("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT 'scheduled-delivery-' || seq, id, seq, 'recipient', 'acked', 2 FROM bus_messages WHERE id LIKE 'scheduled-%'").expect("acked deliveries");
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), RETENTION_ROWS);
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let scheduled = tokio::time::timeout(
+        SCHEDULER_TEST_TIMEOUT,
+        fixture.service.run_retention_sweeps(SCHEDULER_TEST_INTERVAL, stopped),
+    )
+    .await;
+    assert!(scheduled.is_err());
+    assert_eq!(
+        count(&mut fixture.connection, "bus_messages"),
+        RETENTION_ROWS - i64::from(BUS_RETENTION_BATCH_SIZE)
+    );
+}
+
+#[tokio::test]
+async fn retention_task_stops_after_signal() {
+    let fixture = fixture();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let service = fixture.service.clone();
+    let task = tokio::spawn(async move {
+        service.run_retention_sweeps(SCHEDULER_TEST_INTERVAL, stopped).await
+    });
+    stop.send(true).expect("stop signal");
+    tokio::time::timeout(SCHEDULER_TEST_TIMEOUT, task)
+        .await
+        .expect("join deadline")
+        .expect("join")
+        .expect("retention result");
+}
+
+#[tokio::test]
+async fn startup_reconciliation_expires_stale_leases() {
+    let mut fixture = fixture();
+    fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
+    fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("claim")
+        .expect("delivery");
+    assert_eq!(state_count(&mut fixture.connection, "leased"), EXPECTED_ONE);
+    fixture.clock.set(BASE_TIME + BUS_LEASE_MS as i64);
+    let expired = fixture.service.reconcile_startup().await.expect("startup reconcile");
+    assert_eq!(expired, 1);
+    assert_eq!(state_count(&mut fixture.connection, "pending"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn acknowledged_delivery_is_visible_in_cursor_page() {
+    let mut fixture = fixture();
+    fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
+    let delivery = fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("claim")
+        .expect("delivery");
+    fixture
+        .service
+        .ack(
+            principal(RECIPIENT),
+            OWNER.to_owned(),
+            FENCE,
+            shared_types::agent_bus::BusDeliveryId(delivery.delivery_id),
+            delivery.claim_generation,
+        )
+        .await
+        .expect("ack");
+    let page = fixture
+        .service
+        .page(
+            principal(RECIPIENT),
+            BusPageRequest { recipient: principal(RECIPIENT), after_seq: 0, limit: 1 },
+        )
+        .await
+        .expect("page");
+    assert_eq!(page.rows.len(), EXPECTED_ONE as usize);
+    assert_eq!(page.rows[0].state, shared_types::agent_bus::DeliveryState::Acked);
+    assert!(page.next_seq > 0);
+    assert_eq!(state_count(&mut fixture.connection, "acked"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn kind_must_match_thread_kind() {
+    let mut fixture = fixture();
+    let mut outbound = request(RECIPIENT, "key");
+    outbound.kind = BusMessageKind::Question;
+    let result = fixture.service.send(principal(SENDER), outbound).await;
+    assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::InvalidBody })));
+    assert!(count(&mut fixture.connection, "bus_principals") > 0);
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), 0);
+}
+
+#[tokio::test]
+async fn retention_keeps_recently_acked_old_message() {
+    let mut fixture = fixture();
+    let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
+    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('old-recently-acked', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'old-recently-acked-key', 0, ?)")
+        .bind::<BigInt, _>(old_time)
+        .execute(&mut fixture.connection).expect("old message");
+    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT 'old-recently-acked-delivery', id, seq, 'recipient', 'acked', ? FROM bus_messages WHERE id = 'old-recently-acked'")
+        .bind::<BigInt, _>(BASE_TIME)
+        .execute(&mut fixture.connection).expect("recent acknowledgement");
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(fixture.service.sweep_retention().await.expect("sweep"), 0);
+    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+}
+
+#[tokio::test]
+async fn agent_can_address_human_without_explicit_grant() {
+    let mut fixture = fixture();
+    fixture
+        .service
+        .send(principal(SENDER), request(HUMAN, "human-key"))
+        .await
+        .expect("send to human");
+    assert_eq!(count(&mut fixture.connection, "bus_grants"), 0);
+    assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
+}

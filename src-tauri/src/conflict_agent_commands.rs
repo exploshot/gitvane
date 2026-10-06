@@ -55,11 +55,11 @@ pub async fn conflict_agent_available(
     window: tauri::Window,
     windows: State<'_, RemoteWindowRegistry>,
     services: State<'_, Arc<RunServices>>,
-) -> bool {
-    local_repository(&repo_path)
+) -> Result<bool, IpcError> {
+    Ok(local_repository(&repo_path)
         && local_window(&window, windows.inner())
         && services.conflict_available()
-        && conflict_agent_identity(repo_path).await.is_ok()
+        && conflict_agent_identity(repo_path).await.is_ok())
 }
 
 #[tauri::command]

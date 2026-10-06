@@ -312,6 +312,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::Capacity,
         AgentRunError::PoolCooling,
         AgentRunError::PoolNoAccounts,
+        AgentRunError::AccountCredentialUnavailable,
         AgentRunError::LimitAttemptsExhausted { run_id: RUN_HEX.into(), attempts: LIMIT_ATTEMPTS },
         AgentRunError::IsolationUnavailable { required: "microVm".into() },
         AgentRunError::FilteredWorktreeUnavailable { driver: "filter".into(), path_count: 1 },
@@ -350,6 +351,10 @@ fn pool_refusals_match_their_error_codes() {
     let cases = [
         (shared_errors::AgentRunError::PoolCooling, IpcAgentRunRefusal::PoolCooling),
         (shared_errors::AgentRunError::PoolNoAccounts, IpcAgentRunRefusal::PoolNoAccounts),
+        (
+            shared_errors::AgentRunError::AccountCredentialUnavailable,
+            IpcAgentRunRefusal::AccountCredentialUnavailable,
+        ),
     ];
     let matched = cases
         .into_iter()
@@ -359,5 +364,5 @@ fn pool_refusals_match_their_error_codes() {
             value == IpcRefusal::AgentRun { reason: *expected } && value.matches_code(error.code())
         })
         .count();
-    assert_eq!(matched, 2);
+    assert_eq!(matched, 3);
 }

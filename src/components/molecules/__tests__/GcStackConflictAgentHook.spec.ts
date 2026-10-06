@@ -42,7 +42,7 @@ describe('GcStackConflictAgentHook', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.clearAllMocks()
-    commands.conflictAgentAvailable.mockResolvedValue(true)
+    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: true })
     commands.getModelProviderSnapshot.mockResolvedValue({
       status: 'ok',
       data: { accounts: [{ id: 'account-a', enabled: true, availability: 'ready', modelFamilies: ['codex'] }] },
@@ -56,12 +56,12 @@ describe('GcStackConflictAgentHook', () => {
   afterEach(() => vi.useRealTimers())
 
   it('hides the hook when isolation or a configured model profile is unavailable', async () => {
-    commands.conflictAgentAvailable.mockResolvedValue(false)
+    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: false })
     const unavailable = await mountReady()
     expect(unavailable.find('[data-stack-conflict-agent]').exists()).toBe(false)
     unavailable.unmount()
 
-    commands.conflictAgentAvailable.mockResolvedValue(true)
+    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: true })
     commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { accounts: [] } })
     const noProfile = await mountReady()
     expect(noProfile.find('[data-stack-conflict-agent]').exists()).toBe(false)

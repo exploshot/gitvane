@@ -244,7 +244,7 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
         Some(value) => value.as_str().as_bytes(),
         None => &[],
     };
-    encode_fields(task.profile(), input, task.limits(), None)
+    encode_fields(task.profile(), input, &task.limits(), None)
 }
 
 pub fn encode_cli_request(

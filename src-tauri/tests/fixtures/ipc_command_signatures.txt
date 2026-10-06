@@ -11,8 +11,14 @@ async subscribeBusChanges(recipient: BusPrincipalId, afterSeq: number, output: T
 async unsubscribeBusChanges(subscriptionId: number) : Promise<Result<null, IpcError>> {
 async startAgentRun(request: AgentRunRequest) : Promise<Result<AgentRun, IpcError>> {
 async getAgentAuthorArtifact(runId: AgentRunId) : Promise<Result<AuthorArtifact, IpcError>> {
+async conflictAgentAvailable(repoPath: string) : Promise<Result<boolean, IpcError>> {
+async getConflictAgentBundle(repoPath: string, operationId: string, branchName: string) : Promise<Result<ConflictAgentBundle, IpcError>> {
+async dispatchConflictAgent(repoPath: string, operationId: string, branchName: string, accountId: string, modelId: string) : Promise<Result<AgentRun, IpcError>> {
+async getConflictAgentProposal(repoPath: string, operationId: string, branchName: string, runId: AgentRunId) : Promise<Result<ConflictAgentProposal, IpcError>> {
+async acceptConflictAgentProposal(repoPath: string, operationId: string, branchName: string, runId: AgentRunId, accepted: boolean) : Promise<Result<null, IpcError>> {
 async getAgentRun(runId: AgentRunId) : Promise<Result<AgentRun, IpcError>> {
 async getAgentRunDetail(runId: AgentRunId, afterStepSequence: number | null, afterArtifactId: string | null, limit: number) : Promise<Result<AgentRunDetail, IpcError>> {
+async getModelPoolObservability(runId: AgentRunId) : Promise<Result<ModelPoolObservability, IpcError>> {
 async readAgentArtifactChunk(artifactId: string, offset: number, maxBytes: number) : Promise<Result<AgentArtifactChunk, IpcError>> {
 async getModelProviderSnapshot() : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async addModelProviderAccount(profile: AccountProfile, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {

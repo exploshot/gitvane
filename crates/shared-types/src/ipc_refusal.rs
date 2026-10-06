@@ -226,6 +226,7 @@ pub enum IpcAgentRunRefusal {
     Capacity,
     PoolCooling,
     PoolNoAccounts,
+    AccountCredentialUnavailable,
     LimitAttemptsExhausted,
     IsolationUnavailable,
     FilteredWorktreeUnavailable,
@@ -256,6 +257,7 @@ impl IpcAgentRunRefusal {
             Self::Capacity => "agent_run_capacity",
             Self::PoolCooling => "agent_run_pool_cooling",
             Self::PoolNoAccounts => "agent_run_pool_no_accounts",
+            Self::AccountCredentialUnavailable => "agent_run_account_credential_unavailable",
             Self::LimitAttemptsExhausted => "agent_run_limit_attempts_exhausted",
             Self::IsolationUnavailable => "agent_run_isolation_unavailable",
             Self::FilteredWorktreeUnavailable => "agent_run_filtered_worktree_unavailable",
@@ -288,6 +290,9 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::Capacity => Self::Capacity,
             shared_errors::AgentRunError::PoolCooling => Self::PoolCooling,
             shared_errors::AgentRunError::PoolNoAccounts => Self::PoolNoAccounts,
+            shared_errors::AgentRunError::AccountCredentialUnavailable => {
+                Self::AccountCredentialUnavailable
+            }
             shared_errors::AgentRunError::LimitAttemptsExhausted { .. } => {
                 Self::LimitAttemptsExhausted
             }

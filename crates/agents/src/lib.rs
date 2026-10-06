@@ -41,8 +41,8 @@ pub use cli_driver::{
     CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider,
     GuestCommandSpec, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
     MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
-    MAX_GUEST_MCP_CONFIG_PATH_BYTES, PoolSwitchOutcome, limit_signal_from_cli_output,
-    limited_session_from_cli_output, terminal_limit_signal_from_cli_output,
+    PoolSwitchOutcome, limit_signal_from_cli_output, limited_session_from_cli_output,
+    terminal_limit_signal_from_cli_output,
 };
 mod account_pool;
 pub mod guest_mcp;

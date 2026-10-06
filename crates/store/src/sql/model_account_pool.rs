@@ -23,9 +23,6 @@ const REGISTRY_KEY: &str = "current";
 const REGISTRY_ENCODING_VERSION: u8 = 1;
 const FIELD_ACCOUNTS: &str = "accounts";
 const REGISTRY_MUTATION_OPERATION: &str = "model_account_registry_mutation";
-const POOL_HISTORY_OPERATION: &str = "model_pool_history";
-const POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
-const POOL_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 1_000;
 pub const MAX_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 10_000;
 

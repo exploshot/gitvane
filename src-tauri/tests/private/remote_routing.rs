@@ -1536,6 +1536,10 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ),
         ("agent_history_storage_unavailable", IpcErrorCode::AgentHistoryStorageUnavailable),
         ("agent_run_random_unavailable", IpcErrorCode::AgentRunRandomUnavailable),
+        (
+            "agent_run_account_credential_unavailable",
+            IpcErrorCode::AgentRunAccountCredentialUnavailable,
+        ),
         ("agent_tooling_denied", IpcErrorCode::AgentToolingDenied),
         ("agent_tooling_stale_grant", IpcErrorCode::AgentToolingStaleGrant),
         ("agent_tooling_timed_out", IpcErrorCode::AgentToolingTimedOut),

@@ -1383,6 +1383,9 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_stop_unconfirmed" => Ok(IpcErrorCode::AgentRunStopUnconfirmed),
         "agent_run_persistence" => Ok(IpcErrorCode::AgentRunPersistence),
         "agent_run_random_unavailable" => Ok(IpcErrorCode::AgentRunRandomUnavailable),
+        "agent_run_account_credential_unavailable" => {
+            Ok(IpcErrorCode::AgentRunAccountCredentialUnavailable)
+        }
         "agent_tooling_denied" => Ok(IpcErrorCode::AgentToolingDenied),
         "agent_tooling_stale_grant" => Ok(IpcErrorCode::AgentToolingStaleGrant),
         "agent_tooling_timed_out" => Ok(IpcErrorCode::AgentToolingTimedOut),

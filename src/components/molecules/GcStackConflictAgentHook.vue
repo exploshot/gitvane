@@ -35,7 +35,7 @@ async function refreshAvailability(current: number): Promise<void> {
       commands.conflictAgentAvailable(props.repoPath),
       commands.getModelProviderSnapshot(),
     ])
-    if (current !== generation || !runtime || snapshot.status === 'error') return
+    if (current !== generation || runtime.status === 'error' || !runtime.data || snapshot.status === 'error') return
     const selected = snapshot.data.accounts.find(item => item.enabled &&
       (item.availability === 'ready' || item.availability === 'signedIn') &&
       item.modelFamilies.length > 0)

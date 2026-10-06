@@ -36,7 +36,7 @@ pub struct ConflictAgentPath {
     pub stages: ConflictAgentStages,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase", try_from = "WireConflictAgentBundle")]
 pub struct ConflictAgentBundle {
     node: ConflictAgentNodeIdentity,

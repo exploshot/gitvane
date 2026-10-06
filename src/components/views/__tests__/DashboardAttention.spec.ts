@@ -244,6 +244,7 @@ describe('Dashboard attention', () => {
     vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
       repository.$patch({ repoPath: path, loadState: 'ready', status: { head: null, headSha: commitSha, detached: true, entries: [] },
         branchLoadError: { code: 'ipc', message: 'Branches unreadable' } })
+      return { status: 'ready' }
     })
     vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
     const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
@@ -305,6 +306,7 @@ describe('Dashboard attention', () => {
     const repository = useRepositoryStore(pinia)
     vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
       repository.$patch({ repoPath: path, loadState: 'error' })
+      return { status: 'unavailable', error: null }
     })
     vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({
       status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [changed] },
@@ -333,6 +335,7 @@ describe('Dashboard attention', () => {
     const repository = useRepositoryStore(pinia)
     vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
       repository.$patch({ repoPath: path, loadState: 'ready', stagingError: { code: 'ipc', message: 'Working tree unreadable' } })
+      return { status: 'ready' }
     })
     vi.spyOn(repository, 'refreshRepository').mockResolvedValue(false)
     vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({

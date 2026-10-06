@@ -72,6 +72,9 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[]): Promi
 }
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
+export type RepositoryLoadResult =
+  | { status: 'ready' }
+  | { status: 'unavailable'; error: IpcError | null }
 
 function pinnedShaFor(path: string, branches: readonly BranchRef[]): string | null {
   const pinnedRef = graphPinFor(path)
@@ -101,12 +104,12 @@ interface RepositoryRefreshEntry {
 
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
 const repositoryDiffReads = new WeakMap<object, ReturnType<typeof createLatestReadQueue<symbol>>>()
-const repositoryLoads = new WeakMap<object, Map<TabId, Promise<void>>>()
+const repositoryLoads = new WeakMap<object, Map<TabId, Promise<RepositoryLoadResult>>>()
 
-function loadEntries(store: object): Map<TabId, Promise<void>> {
+function loadEntries(store: object): Map<TabId, Promise<RepositoryLoadResult>> {
   const existing = repositoryLoads.get(store)
   if (existing !== undefined) return existing
-  const created = new Map<TabId, Promise<void>>()
+  const created = new Map<TabId, Promise<RepositoryLoadResult>>()
   repositoryLoads.set(store, created)
   return created
 }
@@ -1743,17 +1746,21 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null || tab.state.repoPath !== repoPath) return
       tab.state.commitIndexError = null
     },
-    loadRepository(repoPath: string, tabId: TabId | null = null): Promise<void> {
+    loadRepository(repoPath: string, tabId: TabId | null = null): Promise<RepositoryLoadResult> {
       const scope = tabId ?? this.activeTabId
-      if (scope === null) return Promise.resolve()
+      if (scope === null) return Promise.resolve({ status: 'unavailable', error: null })
       const entries = loadEntries(toRaw(this))
-      const result = this.performRepositoryLoad(repoPath, scope).finally(() => {
+      const result = this.performRepositoryLoad(repoPath, scope).then((): RepositoryLoadResult => {
+        const loaded = this.resolveTab(scope)
+        if (loaded?.state.repoPath === repoPath && loaded.state.loadState === 'ready') return { status: 'ready' }
+        return { status: 'unavailable', error: loaded?.state.repoPath === repoPath ? loaded.state.error : null }
+      }).finally(() => {
         if (entries.get(scope) === result) entries.delete(scope)
       })
       entries.set(scope, result)
       return result
     },
-    pendingRepositoryLoad(tabId: TabId): Promise<void> | null {
+    pendingRepositoryLoad(tabId: TabId): Promise<RepositoryLoadResult> | null {
       return loadEntries(toRaw(this)).get(tabId) ?? null
     },
     async performRepositoryLoad(repoPath: string, scope: TabId): Promise<void> {

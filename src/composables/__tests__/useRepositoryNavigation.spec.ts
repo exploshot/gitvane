@@ -38,6 +38,7 @@ describe('useRepositoryNavigation', () => {
     workspace.openRepositoryTab(SECOND_REPO)
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
       repository.$patch({ repoPath: path, loadState: 'loading' })
+      return { status: 'ready' }
     })
     const navigation = useRepositoryNavigation()
 
@@ -61,7 +62,7 @@ describe('useRepositoryNavigation', () => {
     const restored = workspace.openRepositoryTab(SLOW_REPO)
     repository.$patch({ repoPath: SLOW_REPO, ...state })
     workspace.openRepositoryTab(SECOND_REPO)
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
     expect(useRepositoryNavigation().activateTab(restored)).toBe(true)
     expect(load).not.toHaveBeenCalled()
@@ -72,7 +73,7 @@ describe('useRepositoryNavigation', () => {
     const workspace = useWorkspaceStore()
     const review = workspace.openLocalReviewTab({ repoPath: SLOW_REPO, localPullRequestId: 'review-1' }, 'Review')
     workspace.openRepositoryTab(SECOND_REPO)
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
     expect(useRepositoryNavigation().activateTab(review)).toBe(true)
     expect(useShellStore().activeView).toBe('review')
@@ -87,7 +88,7 @@ describe('useRepositoryNavigation', () => {
     shell.repositorySurface = 'graph'
     const closing = workspace.openRepositoryTab(SECOND_REPO)
     shell.activeView = 'repository'
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
     expect(useRepositoryNavigation().closeTab(closing)).toBe(restored)
     expect(load).toHaveBeenCalledTimes(1)
@@ -101,7 +102,7 @@ describe('useRepositoryNavigation', () => {
     const closing = workspace.openRepositoryTab(SLOW_REPO)
     const active = workspace.openRepositoryTab(SECOND_REPO)
     useShellStore().activeView = 'repository'
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
     expect(useRepositoryNavigation().closeTab(closing)).toBe(active)
     expect(load).not.toHaveBeenCalled()
@@ -115,7 +116,7 @@ describe('useRepositoryNavigation', () => {
     const other = workspace.openRepositoryTab(SECOND_REPO)
     repository.$patch({ repoPath: SECOND_REPO, loadState: 'ready' })
     let complete: () => void = () => { throw new Error('Load not started') }
-    const pending = new Promise<void>((resolve) => { complete = resolve })
+    const pending = new Promise<{ status: 'ready' }>((resolve) => { complete = () => resolve({ status: 'ready' }) })
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation((path) => {
       repository.$patch({ repoPath: path, loadState: 'loading' })
       return pending
@@ -161,7 +162,7 @@ describe('useRepositoryNavigation', () => {
     const shell = useShellStore()
     shell.repositorySurface = 'conflicts'
     shell.managingWorktrees = true
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
     await useRepositoryNavigation().openPath('/new repo ')
 
@@ -179,7 +180,9 @@ describe('useRepositoryNavigation', () => {
     let complete: () => void = () => { throw new Error('Load not started') }
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(() => {
       repository.$patch({ repoPath: SLOW_REPO, loadState: 'loading' })
-      return new Promise<void>((resolve) => { complete = resolve })
+      return new Promise<{ status: 'unavailable'; error: null }>((resolve) => {
+        complete = () => resolve({ status: 'unavailable', error: null })
+      })
     })
     const navigation = useRepositoryNavigation()
 
@@ -200,10 +203,12 @@ describe('useRepositoryNavigation', () => {
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation((path) => {
       if (path !== SLOW_REPO) {
         repository.$patch({ repoPath: path, loadState: 'ready' })
-        return Promise.resolve()
+        return Promise.resolve({ status: 'ready' as const })
       }
       repository.$patch({ repoPath: path, loadState: 'loading' })
-      return new Promise<void>((resolve) => { complete = resolve })
+      return new Promise<{ status: 'unavailable'; error: null }>((resolve) => {
+        complete = () => resolve({ status: 'unavailable', error: null })
+      })
     })
     const navigation = useRepositoryNavigation()
 
@@ -229,7 +234,9 @@ describe('useRepositoryNavigation', () => {
   it('retries a failed current path and retains the error surface on failure', async () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/missing', loadState: 'error', error: { code: 'repo', message: 'Repository unavailable' } })
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({
+      status: 'unavailable', error: { code: 'repo', message: 'Repository unavailable' },
+    })
     const result = await useRepositoryNavigation().openPath('/missing')
     expect(result).toEqual({ status: 'unavailable', error: { code: 'repo', message: 'Repository unavailable' } })
     expect(load).toHaveBeenCalledTimes(1)
@@ -244,7 +251,9 @@ describe('useRepositoryNavigation', () => {
   it('does not redirect back when a user leaves during an outstanding load', async () => {
     const repository = useRepositoryStore()
     let complete: () => void = () => { throw new Error('Load not started') }
-    vi.spyOn(repository, 'loadRepository').mockImplementation(() => new Promise<void>((resolve) => { complete = resolve }))
+    vi.spyOn(repository, 'loadRepository').mockImplementation(() => new Promise<{ status: 'unavailable'; error: null }>((resolve) => {
+      complete = () => resolve({ status: 'unavailable', error: null })
+    }))
     const pending = useRepositoryNavigation().openPath('/repo')
     const shell = useShellStore()
     shell.activeView = 'home'
@@ -258,6 +267,7 @@ describe('useRepositoryNavigation', () => {
     const workspace = useWorkspaceStore()
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
       repository.$patch({ repoPath: path, loadState: 'ready' })
+      return { status: 'ready' }
     })
     const navigation = useRepositoryNavigation()
 
@@ -278,6 +288,7 @@ describe('useRepositoryNavigation', () => {
     const workspace = useWorkspaceStore()
     vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
       repository.$patch({ repoPath: path, loadState: 'ready' })
+      return { status: 'ready' }
     })
     const navigation = useRepositoryNavigation()
 
@@ -323,6 +334,7 @@ describe('useRepositoryNavigation', () => {
     const shell = useShellStore()
     vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
       repository.$patch({ repoPath: path, loadState: 'ready' })
+      return { status: 'ready' }
     })
     const navigation = useRepositoryNavigation()
 
@@ -344,6 +356,7 @@ describe('useRepositoryNavigation', () => {
     const shell = useShellStore()
     vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
       repository.$patch({ repoPath: path, loadState: 'ready' })
+      return { status: 'ready' }
     })
     const navigation = useRepositoryNavigation()
 
@@ -378,6 +391,7 @@ function readyNavigation() {
   const workspace = useWorkspaceStore()
   vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
     repository.$patch({ repoPath: path, loadState: 'ready' })
+    return { status: 'ready' }
   })
   return { repository, workspace, navigation: useRepositoryNavigation() }
 }
@@ -517,7 +531,7 @@ describe('child repository tabs', () => {
       const repository = useRepositoryStore()
       const workspace = useWorkspaceStore()
       const worktreeState = vi.spyOn(commands, 'getWorktreeState').mockResolvedValue({ status: 'ok', data: validWorktreeState() })
-      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
       const failure = await useRepositoryNavigation().openWorktree(PARENT_REPO_PATH, LINKED_WORKTREE_PATH)
 
@@ -584,7 +598,7 @@ describe('child repository tabs', () => {
         },
       })
       const worktreeState = vi.spyOn(commands, 'getWorktreeState')
-      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
       const failure = await useRepositoryNavigation().openWorktree(REMOTE_PARENT, REMOTE_WT_PATH)
 
@@ -635,7 +649,7 @@ describe('child repository tabs', () => {
     it('opens local submodule workdir path directly', async () => {
       const repository = useRepositoryStore()
       const workspace = useWorkspaceStore()
-      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
       const failure = await useRepositoryNavigation().openSubmodule('/local/parent', '/local/parent/vendor/sub')
 
@@ -667,7 +681,7 @@ describe('child repository tabs', () => {
           },
         },
       })
-      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
       const failure = await useRepositoryNavigation().openSubmodule(REMOTE_PARENT, SUBMODULE_PATH)
 

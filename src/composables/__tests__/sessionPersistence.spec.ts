@@ -42,10 +42,11 @@ function stubLoadRepository(failingPath: string | null): void {
     if (repoPath === failingPath) {
       repository.loadState = 'error'
       repository.error = { code: 'repo', message: 'no such directory' }
-      return
+      return { status: 'unavailable', error: repository.error }
     }
     repository.loadState = 'ready'
     repository.error = null
+    return { status: 'ready' }
   })
 }
 

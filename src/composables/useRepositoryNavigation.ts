@@ -80,10 +80,11 @@ export function useRepositoryNavigation() {
     if (opened) return { status: 'opened' }
     if (busy) return { status: 'pending' }
     shell.managingWorktrees = false
-    await repository.loadRepository(repoPath, tabId)
-    const loaded = repository.resolveTab(tabId)
-    if (loaded?.state.repoPath === repoPath && loaded.state.loadState === 'ready') return { status: 'opened' }
-    return { status: 'unavailable', error: loaded?.state.error ?? null }
+    const loaded = await repository.loadRepository(repoPath, tabId)
+    if (loaded.status === 'unavailable') return loaded
+    const current = repository.resolveTab(tabId)
+    if (current?.state.repoPath === repoPath && current.state.loadState === 'ready') return { status: 'opened' }
+    return { status: 'unavailable', error: current?.state.repoPath === repoPath ? current.state.error : null }
   }
 
   function hydrateRestoredTab(tabId: TabId): void {

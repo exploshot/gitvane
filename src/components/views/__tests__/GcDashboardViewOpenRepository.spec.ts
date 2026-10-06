@@ -28,6 +28,7 @@ function mountDashboard() {
   const shell = useShellStore(pinia)
   const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
     repository.$patch({ repoPath: path, loadState: 'ready' })
+    return { status: 'ready' }
   })
   const wrapper = mount(GcTopBar, { global: { plugins: [pinia] } })
   return { wrapper, load, shell }

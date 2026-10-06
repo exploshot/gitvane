@@ -239,7 +239,7 @@ describe('GcRepositoryView', () => {
     const workspace = useWorkspaceStore()
     const tabId = workspace.openRepositoryTab('/ungranted')
     store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
-    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/different' } })
     await flushPromises()
 
@@ -257,7 +257,7 @@ describe('GcRepositoryView', () => {
     const workspace = useWorkspaceStore()
     const tabId = workspace.openRepositoryTab('/ungranted')
     store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
-    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/ungranted/' } })
     await flushPromises()
 
@@ -292,6 +292,7 @@ describe('GcRepositoryView', () => {
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(false)
     const load = vi.spyOn(store, 'loadRepository').mockImplementation(async () => {
       store.$patch({ loadState: 'ready', error: null })
+      return { status: 'ready' }
     })
 
     await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
@@ -305,7 +306,7 @@ describe('GcRepositoryView', () => {
 
   it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {
     const { store, wrapper } = mountView()
-    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Branch scan failed' },
       branchLoadError: { code: 'git', message: 'Branch scan failed' } })
     await flushPromises()
@@ -319,7 +320,7 @@ describe('GcRepositoryView', () => {
 
   it('shows a graph failure in the history viewport and retries it', async () => {
     const { store, wrapper } = mountView()
-    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Graph scan failed' },
       graphLoadError: { code: 'git', message: 'Graph scan failed' }, commitGraph: [childCommit],
       commitGraphLayout: graphData([childCommit]).layout })
@@ -734,7 +735,7 @@ describe('GcRepositoryView', () => {
       worktree: { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false },
       isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
     } })
-    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     await flushPromises()
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
     await flushPromises()
@@ -1781,7 +1782,7 @@ describe('remote worktree inspection and submodule coherence', () => {
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
     await flushPromises()
 
-    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     wrapper.findComponent(GcSubmoduleInspector).vm.$emit('open', '/repo/vendor/child')
     await flushPromises()
 

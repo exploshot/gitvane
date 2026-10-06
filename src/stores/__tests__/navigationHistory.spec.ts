@@ -130,7 +130,7 @@ describe('navigation history', () => {
     const shell = useShellStore()
     const repository = useRepositoryStore()
     const navigation = useRepositoryNavigation()
-    vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
     shell.repositorySurface = 'conflicts'
 
     await navigation.openPath(FIRST_REPO)
@@ -153,7 +153,7 @@ describe('navigation history', () => {
     workspace.openRepositoryTab(FIRST_REPO)
     repository.$patch({ repoPath: FIRST_REPO, loadState: 'ready' })
     shell.navigate(REBASE)
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
     const pastBefore = shell.past.length
     expect(pastBefore).toBeGreaterThan(0)
 

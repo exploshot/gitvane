@@ -225,7 +225,7 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     const store = await connected()
     const workspace = useWorkspaceStore()
     const repository = useRepositoryStore()
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue(undefined)
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
     const tab = workspace.openRepositoryTab(ENDPOINT)
     const revision = workspace.setCommitDraft(tab, {
       repoPath: ENDPOINT, summary: 'Unsent summary', description: 'Unsent details',

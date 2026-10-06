@@ -39,6 +39,7 @@ describe('useOpenRepository', () => {
     const repository = useRepositoryStore()
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
       repository.$patch({ repoPath: path, loadState: 'ready' })
+      return { status: 'ready' }
     })
     const picker = useOpenRepository()
 
@@ -52,7 +53,7 @@ describe('useOpenRepository', () => {
   it('rejects a selection whose filesystem identity differs from the blocked tab', async () => {
     openRepository.mockResolvedValue(ok({ kind: 'local', path: '/repositories/other' }))
     canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: '/repositories/expected' })
-    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const picker = useOpenRepository()
 
     await picker.openRepository('/repositories/expected')
@@ -67,6 +68,7 @@ describe('useOpenRepository', () => {
     const repository = useRepositoryStore()
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
       repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
     })
     const shell = useShellStore()
     const navigate = vi.spyOn(shell, 'navigate')
@@ -94,12 +96,31 @@ describe('useOpenRepository', () => {
     const repository = useRepositoryStore()
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
       repository.$patch({ repoPath, loadState: 'error', error: refusal })
+      return { status: 'unavailable', error: refusal }
     })
     const picker = useOpenRepository()
 
     await picker.openRepository()
 
     expect(load).toHaveBeenCalledTimes(1)
+    expect(picker.openResult.value).toBe('failed')
+    expect(picker.error.value).toBe(refusal.message)
+    expect(picker.opening.value).toBe(false)
+  })
+
+  it('reports the load result as failed when tab state looks ready after a refusal', async () => {
+    const path = '/repositories/refused'
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Repository is not open in this session.' }
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
+    const repository = useRepositoryStore()
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready', error: null })
+      return { status: 'unavailable', error: refusal }
+    })
+    const picker = useOpenRepository()
+
+    await picker.openRepository()
+
     expect(picker.openResult.value).toBe('failed')
     expect(picker.error.value).toBe(refusal.message)
     expect(picker.opening.value).toBe(false)
@@ -209,7 +230,7 @@ describe('useOpenRepository', () => {
     openRepository.mockResolvedValue(ok(null))
     const repository = useRepositoryStore()
     repository.repoPath = '/existing'
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
     const shell = useShellStore()
     shell.activeView = 'agents'
     const navigate = vi.spyOn(shell, 'navigate')
@@ -229,7 +250,7 @@ describe('useOpenRepository', () => {
   it('reports a rejected command invocation without loading or changing the view', async () => {
     const failure = new Error('Dialog unavailable')
     openRepository.mockRejectedValue(failure)
-    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 
@@ -245,7 +266,7 @@ describe('useOpenRepository', () => {
   it('surfaces a structured IPC refusal from the command result', async () => {
     const refusal: IpcError = { code: 'validation', message: 'No repository was selected.' }
     openRepository.mockResolvedValue({ status: 'error', error: refusal })
-    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 
@@ -259,7 +280,7 @@ describe('useOpenRepository', () => {
 
   it('rejects a non-local endpoint as an invalid selection', async () => {
     openRepository.mockResolvedValue(ok({ kind: 'remote', host: 'example.com', port: null, path: '/repo' }))
-    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 
@@ -273,7 +294,7 @@ describe('useOpenRepository', () => {
 
   it('rejects a local endpoint with an empty path as an invalid selection', async () => {
     openRepository.mockResolvedValue(ok({ kind: 'local', path: '' }))
-    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 
@@ -288,7 +309,7 @@ describe('useOpenRepository', () => {
   it('allows only one picker while a command invocation is pending', async () => {
     let cancel: (value: Result<RepositoryEndpoint | null, IpcError>) => void = () => { throw new Error('Command was not invoked') }
     openRepository.mockImplementation(() => new Promise<Result<RepositoryEndpoint | null, IpcError>>((resolve) => { cancel = resolve }))
-    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 

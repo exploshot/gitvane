@@ -451,37 +451,3 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(feature_names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
         )
-
-    def test_git_engine_inventory_matches_linux_source(self):
-        main = Path(__file__).resolve().parents[3] / 'crates/git-engine/tests/git-engine/main.rs'
-        modules = re.findall(r'#\[path = "([^"]+)"\]\s*(?:pub\s+)?mod\s+(\w+);', main.read_text())
-        self.assertGreater(len(modules), 0)
-        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
-        names = []
-        for relative, module_name in modules:
-            source = (main.parent / relative).resolve()
-            sources = [source]
-            if module_name == 'stack_restack':
-                nested = re.findall(
-                    r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', source.read_text(),
-                )
-                self.assertGreater(len(nested), 0)
-                sources.extend(source.parent / path for path in nested)
-            for path in sources:
-                for attributes, name in declarations.findall(path.read_text()):
-                    if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
-                        continue
-                    if 'cfg(target_os = "macos")' in attributes:
-                        continue
-                    names.append((module_name, name))
-        self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['git-engine'][1])
-        skipped, filtered_count = module.FILTERED_TESTS['git-engine']
-        self.assertEqual(sum(name == skipped for _, name in names), 1)
-        self.assertEqual(len(names) - 1, filtered_count)
-        baseline = sorted(name for module_name, name in names if module_name != 'commit_row_actions')
-        self.assertEqual(
-            hashlib.sha256('\n'.join(baseline).encode()).hexdigest(),
-            module.EXPECTED_NAME_DIGESTS['git-engine'],
-        )

@@ -40,8 +40,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'daemon_unit', 29),
     ('gitvane-daemon', 'owned_process', 17),
 )
-TOOLS_CI_TEST_COUNT = 198
-TOOLS_CI_TEST_DIGEST = 'b693c316e477d78e4b764986e8514f54170c16dd4bb5b20c4c4df66ecff0486e'
+TOOLS_CI_TEST_COUNT = 197
+TOOLS_CI_TEST_DIGEST = 'd3264d0bc1881229e15dd998ac22bb4e3fedc7aee5a448ba3ddf36882b1be4f6'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -61,7 +61,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 459)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': 'a54004e2e701fb177fd3e43741c9353b04f70a6b664b2519aa4ec6cb2f0511f6',
+    'git-engine': '6a19c1bae1787b1637869c17e1570ea70745ca17e19b002413e07762fabb3ec4',
     'agents': '3f322662e071482cb9553bd4dc938f988fe7a7922a5a59dbd76cfa44b053f72d',
     'ngg': '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',

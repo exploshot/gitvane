@@ -299,12 +299,8 @@ impl Read for DeadlineVmReader<'_> {
             return Err(io::ErrorKind::TimedOut.into());
         }
         let timeout = libc::timeval {
-            tv_sec: remaining.as_secs().try_into().map_err(|_| io::ErrorKind::InvalidInput)?,
-            tv_usec: remaining
-                .subsec_micros()
-                .max(1)
-                .try_into()
-                .map_err(|_| io::ErrorKind::InvalidInput)?,
+            tv_sec: timeval_field(remaining.as_secs())?,
+            tv_usec: timeval_field(remaining.subsec_micros().max(1))?,
         };
         let configured = unsafe {
             libc::setsockopt(
@@ -3148,4 +3144,8 @@ impl GuestTransport for NativeGuestTransport {
             .map_err(|_| failed(MicroVmStage::Stream, &id))?;
         Ok(stream)
     }
+}
+
+fn timeval_field<Source, Target: TryFrom<Source>>(value: Source) -> io::Result<Target> {
+    Target::try_from(value).map_err(|_| io::ErrorKind::InvalidInput.into())
 }

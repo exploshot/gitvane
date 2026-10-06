@@ -12,9 +12,9 @@ use agents::{
     RunnerOutputFrame, RunnerOutputStream,
 };
 use agents::{
-    AgentRunner, LeaseError, LeaseService, RepositoryLeasePermit, RepositoryLeaseScope, RunContext,
-    RunHandle, RunLifecycle, RunTransition, RunnerStopReport, RunnerStopVerdict, WorktreeAuthority,
-    apply_run_transition,
+    AgentRunner, LeaseError, LeaseService, RepositoryLeaseFence, RepositoryLeasePermit,
+    RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopReport,
+    RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree,

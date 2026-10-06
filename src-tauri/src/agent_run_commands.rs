@@ -126,6 +126,15 @@ pub async fn get_agent_run(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_model_provider_snapshot(
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
+    let store = Arc::clone(store.inner());
+    crate::ipc::blocking_ipc(move || workspace_runtime::model_providers::snapshot(store)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_agent_session_description(
     run_id: AgentRunId,
     services: State<'_, Arc<RunServices>>,

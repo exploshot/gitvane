@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "e978ac588110b5149cb45663ef87d9f120c71abb",
-  "commandCount": 277,
+  "commandCount": 278,
   "commands": [
     "send_bus_message",
     "list_bus_inbox",
@@ -13,6 +13,7 @@
     "unsubscribe_bus_changes",
     "start_agent_run",
     "get_agent_run",
+    "get_model_provider_snapshot",
     "get_agent_session_description",
     "list_agent_runs",
     "get_agent_run_replay",

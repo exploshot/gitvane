@@ -41,7 +41,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'worktrees', label: 'Worktrees', group: 'git', comingSoon: true },
   { id: 'accounts', label: 'Git host accounts', group: 'connections', comingSoon: false },
   { id: 'agents', label: 'Agents & MCP', group: 'orchestration', comingSoon: true },
-  { id: 'providers', label: 'Model providers', group: 'orchestration', comingSoon: true },
+  { id: 'providers', label: 'Model providers', group: 'orchestration', comingSoon: false },
   { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration', comingSoon: true },
   { id: 'storage', label: 'Storage & cache', group: 'system', comingSoon: false },
   { id: 'performance', label: 'Performance', group: 'system', comingSoon: true },
@@ -206,6 +206,64 @@ export const SETTINGS_ENGINE_COPY = {
   liveScope: 'Fetch and push apply to this repository and its current branch.',
   liveNoRepository: 'No repository is open, so remote operations are unavailable.',
 } as const
+
+export const MODEL_PROVIDER_COPY = {
+  group: 'Pool accounts',
+  statusNote: 'Pool status reflects the last refresh.',
+  load: 'Loading model providers…',
+  loadFailed: 'Could not load model provider accounts.',
+  retry: 'Retry loading accounts',
+  refresh: 'Refresh account status',
+  empty: 'No accounts in this lane.',
+  capacity: 'Eligible capacity now',
+  coolingCapacity: 'Capacity cooling down',
+  disabled: 'Disabled',
+  disabledRunning: (count: number) => `Disabled for new work · ${count} running`,
+  available: 'Available',
+  running: (count: number) => `${count} running`,
+  cooling: (time: string) => `Cooling down until ${time}`,
+  coolingEstimated: (time: string) => `Cooling down · estimated reset ${time}`,
+  concurrency: (count: number) => `Concurrency cap ${count}`,
+  modelFamilies: 'Model families:',
+  familySeparator: ', ',
+  identity: (tool: string, lane: string) => `${tool} · ${lane}`,
+  toolClaude: 'Claude Code',
+  toolCodex: 'Codex',
+  laneSubscription: 'Subscription',
+  laneApiKey: 'API key',
+  laneLocal: 'Local',
+  markClaude: 'CC',
+  markCodex: 'CX',
+  unavailable: 'Pool status is unavailable.',
+} as const
+
+export const MODEL_PROVIDER_LANES = [
+  { id: 'subscription', label: MODEL_PROVIDER_COPY.laneSubscription },
+  { id: 'apiKey', label: MODEL_PROVIDER_COPY.laneApiKey },
+  { id: 'local', label: MODEL_PROVIDER_COPY.laneLocal },
+] as const
+
+export const MODEL_PROVIDER_TOOL_LABELS = {
+  claude_code: MODEL_PROVIDER_COPY.toolClaude,
+  codex: MODEL_PROVIDER_COPY.toolCodex,
+} as const
+
+export const MODEL_PROVIDER_TOOL_MARKS = {
+  claude_code: MODEL_PROVIDER_COPY.markClaude,
+  codex: MODEL_PROVIDER_COPY.markCodex,
+} as const
+
+export const MODEL_PROVIDER_LANE_LABELS = {
+  subscription: MODEL_PROVIDER_COPY.laneSubscription,
+  apiKey: MODEL_PROVIDER_COPY.laneApiKey,
+  local: MODEL_PROVIDER_COPY.laneLocal,
+} as const
+
+export const MODEL_PROVIDER_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+}
 
 export const SETTINGS_STORE_FIELDS = [
   { key: 'fileName', label: SETTINGS_COPY.storeFile },

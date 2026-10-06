@@ -15,6 +15,7 @@ const CODEX_MODEL_FAMILY: &str = "codex";
 pub enum ModelProviderAvailability {
     Ready,
     SignedOut,
+    LoginRequiredInTerminal,
     Unreachable,
 }
 
@@ -46,6 +47,7 @@ pub struct ModelProviderAccount {
     pub running: usize,
     pub cooling: Option<ModelProviderCooling>,
     pub availability: ModelProviderAvailability,
+    pub login_command: Option<String>,
 }
 
 #[derive(Serialize, Type)]
@@ -61,7 +63,7 @@ fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
 }
 
-pub fn snapshot(store: Arc<SqlStore>, _profile_root: &Path) -> Result<ModelProviderSnapshot> {
+pub fn snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<ModelProviderSnapshot> {
     let (registry, revision) = store.load_configured_account_registry_revision()?;
     if registry.accounts().is_empty() {
         return Ok(ModelProviderSnapshot {
@@ -88,7 +90,7 @@ pub fn snapshot(store: Arc<SqlStore>, _profile_root: &Path) -> Result<ModelProvi
             AccountCredentialReference::ApiKey { .. } => ModelProviderLane::ApiKey,
             AccountCredentialReference::Endpoint { .. } => ModelProviderLane::Local,
         };
-        let account = account_view(profile, status, lane)?;
+        let account = account_view(profile, status, lane, profile_root)?;
         if status.enabled && matches!(account.availability, ModelProviderAvailability::Ready) {
             if status.cooling.is_some() {
                 cooling_capacity =
@@ -146,6 +148,7 @@ fn account_view(
     profile: &AccountProfile,
     status: &PoolAccountStatus,
     lane: ModelProviderLane,
+    profile_root: &Path,
 ) -> Result<ModelProviderAccount> {
     let cooling = status.cooling.map(|until| match until {
         CoolingUntil::Stated(at) => ModelProviderCooling { until_ms: at.value(), estimated: false },
@@ -154,7 +157,9 @@ fn account_view(
         }
     });
     let availability = match &profile.credential {
-        AccountCredentialReference::SubscriptionProfile => ModelProviderAvailability::SignedOut,
+        AccountCredentialReference::SubscriptionProfile => {
+            ModelProviderAvailability::LoginRequiredInTerminal
+        }
         AccountCredentialReference::ApiKey { handle } => {
             if providers::model_provider_status::api_key_available(handle)? {
                 ModelProviderAvailability::Ready
@@ -163,6 +168,15 @@ fn account_view(
             }
         }
         AccountCredentialReference::Endpoint { .. } => ModelProviderAvailability::SignedOut,
+    };
+    let login_command = match &profile.credential {
+        AccountCredentialReference::SubscriptionProfile => {
+            Some(providers::model_provider_status::terminal_login_command(
+                profile.tool,
+                &profile_root.join(profile.directory_name()),
+            )?)
+        }
+        _ => None,
     };
     Ok(ModelProviderAccount {
         id: profile.id.as_str().to_owned(),
@@ -175,5 +189,6 @@ fn account_view(
         running: status.running,
         cooling,
         availability,
+        login_command,
     })
 }

@@ -17,7 +17,7 @@ enableAutoUnmount(afterEach)
 
 const account = {
   id: 'account-1', tool: 'codex', label: 'Work Codex', lane: 'subscription',
-  enabled: true, concurrencyCap: 3, modelFamilies: ['codex'], running: 1, cooling: null, availability: 'ready',
+  enabled: true, concurrencyCap: 3, modelFamilies: ['codex'], running: 1, cooling: null, availability: 'ready', loginCommand: null,
 }
 const snapshot = { revision: 'revision-1', accounts: [account], availableCapacity: 2, coolingCapacity: 0 }
 
@@ -106,6 +106,18 @@ describe('GcSettingsModelProviders', () => {
     const statuses = wrapper.findAll('[data-model-provider-status]')
     expect(statuses).toHaveLength(2)
     expect(statuses.map(status => status.text())).toEqual([copy.signedOut, copy.unreachable])
+  })
+
+  it('shows the isolated terminal login command for a subscription account', async () => {
+    const command = "CODEX_HOME='/tmp/model-provider-profiles/account-1' codex login"
+    commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: { ...snapshot,
+      accounts: [{ ...account, availability: 'loginRequiredInTerminal', loginCommand: command }],
+      availableCapacity: 0,
+    } })
+    const wrapper = panel()
+    await flushPromises()
+    expect(wrapper.get('[data-model-provider-status]').text()).toBe(copy.loginRequiredInTerminal)
+    expect(wrapper.get('[data-model-provider-login-command]').text()).toBe(command)
   })
 
   it('adds a subscription account without a token field', async () => {

@@ -337,7 +337,13 @@ impl SqlStore {
                 if !new_accounts.is_empty() {
                     let registry = registry_rows(connection)?.into_iter().next().ok_or_else(persistence)?;
                     let registry = account_registry::decode(&registry.payload)?;
-                    if new_accounts.iter().any(|account| !registry.accounts().iter().any(|profile| &profile.id == *account && profile.enabled)) {
+                    if new_accounts.iter().any(|account| {
+                        !registry.accounts().iter().any(|profile| {
+                            &profile.id == *account
+                                && profile.enabled
+                                && proposed.leases.values().filter(|lease| lease.account_id == profile.id).count() <= profile.concurrency_cap
+                        })
+                    }) {
                         return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
                     }
                 }

@@ -190,15 +190,15 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 751))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '85b77ea4eec3b31c03e2f10f4a655ab31971491afa0a648e315fac738517d9b6')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 750))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 752))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '3fa7345b2ff00c81fbf202683c1e3e48737b998176edcbdc4ee3a35b4b569f4f')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 751))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 448))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '420ce859d440fb51dfe9d94de8fe766b76691c8215d82b86464d68fd8f0ebd91')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 760))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '4477c2d9f23624cb5b30cb0f5b06769ca4e6b47831c556f7fa876fb99c0fe4b2')
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 449))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'cd5b613d448ebb90141e4e6a7b6f7b454f058022f0be0bd4655a17ed9da42bdd')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 764))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '23b8eaadc5d80c46ad5947c13695596de416cb9e1c069a5d420d151c92ccac58')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 446))

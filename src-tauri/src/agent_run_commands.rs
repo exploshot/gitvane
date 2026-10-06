@@ -31,6 +31,11 @@ const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 
+enum AvailabilityProbe {
+    Endpoint(String),
+    Subscription { tool: AccountToolKind, profile: PathBuf },
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunLifecycleEvent {
@@ -136,10 +141,11 @@ pub async fn get_model_provider_snapshot(
     let profile_root = model_provider_profile_root(&app)?;
     let snapshot = crate::ipc::blocking_ipc({
         let store = Arc::clone(&store);
+        let profile_root = profile_root.clone();
         move || workspace_runtime::model_providers::snapshot(store, &profile_root)
     })
     .await?;
-    endpoint_availability(store, snapshot).await
+    probe_availability(store, profile_root, snapshot).await
 }
 
 fn model_provider_profile_root(app: &AppHandle) -> std::result::Result<PathBuf, IpcError> {
@@ -149,13 +155,14 @@ fn model_provider_profile_root(app: &AppHandle) -> std::result::Result<PathBuf, 
         .map_err(|error| IpcError::from(Error::Ipc { detail: error.to_string() }))
 }
 
-async fn endpoint_availability(
+async fn probe_availability(
     store: Arc<store::SqlStore>,
+    profile_root: PathBuf,
     mut snapshot: workspace_runtime::model_providers::ModelProviderSnapshot,
 ) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
     let registry =
         crate::ipc::blocking_ipc(move || store.load_configured_account_registry()).await?;
-    let mut endpoints = Vec::new();
+    let mut probes = Vec::new();
     for (index, account) in snapshot.accounts.iter_mut().enumerate() {
         let profile = registry
             .accounts()
@@ -171,32 +178,51 @@ async fn endpoint_availability(
         {
             account.availability =
                 workspace_runtime::model_providers::ModelProviderAvailability::Unreachable;
-            endpoints.push((index, url.clone()));
+            probes.push((index, AvailabilityProbe::Endpoint(url.clone())));
+        } else if matches!(
+            &profile.credential,
+            shared_types::account_registry::AccountCredentialReference::SubscriptionProfile
+        ) {
+            probes.push((
+                index,
+                AvailabilityProbe::Subscription {
+                    tool: profile.tool,
+                    profile: profile_root.join(profile.directory_name()),
+                },
+            ));
         }
     }
-    let ready = tokio::time::timeout(MODEL_PROVIDER_SNAPSHOT_DEADLINE, async move {
-        let mut tasks = tokio::task::JoinSet::new();
-        let mut pending = endpoints.into_iter();
-        let mut ready = Vec::new();
-        loop {
-            while tasks.len() < MODEL_PROVIDER_PROBE_CONCURRENCY {
-                let Some((index, url)) = pending.next() else { break };
-                tasks.spawn(async move {
-                    (index, providers::model_provider_status::endpoint_reachable(&url).await)
-                });
-            }
-            let Some(result) = tasks.join_next().await else { break };
-            if let Ok((index, true)) = result {
-                ready.push(index);
-            }
+    let deadline = tokio::time::Instant::now() + MODEL_PROVIDER_SNAPSHOT_DEADLINE;
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut pending = probes.into_iter();
+    loop {
+        while tasks.len() < MODEL_PROVIDER_PROBE_CONCURRENCY {
+            let Some((index, probe)) = pending.next() else { break };
+            tasks.spawn(async move {
+                let ready = match probe {
+                    AvailabilityProbe::Endpoint(url) => {
+                        Ok(providers::model_provider_status::endpoint_reachable(&url).await)
+                    }
+                    AvailabilityProbe::Subscription { tool, profile } => {
+                        let program = providers::model_provider_status::subscription_program(tool);
+                        providers::model_provider_status::subscription_authenticated(
+                            tool,
+                            &profile,
+                            std::path::Path::new(program),
+                        )
+                        .await
+                    }
+                };
+                (index, ready)
+            });
         }
-        ready
-    })
-    .await;
-    if let Ok(ready) = ready {
-        for index in ready {
-            snapshot.accounts[index].availability =
-                workspace_runtime::model_providers::ModelProviderAvailability::Ready;
+        match providers::model_provider_status::next_probe_result(&mut tasks, deadline).await? {
+            Some((index, true)) => {
+                snapshot.accounts[index].availability =
+                    workspace_runtime::model_providers::ModelProviderAvailability::Ready;
+            }
+            Some((_, false)) => {}
+            None => break,
         }
     }
     snapshot.available_capacity = snapshot
@@ -243,6 +269,7 @@ async fn mutate_model_provider(
     let profile_root = model_provider_profile_root(&app)?;
     let snapshot = crate::ipc::blocking_ipc({
         let store = Arc::clone(&store);
+        let profile_root = profile_root.clone();
         move || {
             workspace_runtime::model_providers::mutate(
                 store,
@@ -253,7 +280,7 @@ async fn mutate_model_provider(
         }
     })
     .await?;
-    endpoint_availability(store, snapshot).await
+    probe_availability(store, profile_root, snapshot).await
 }
 
 #[tauri::command]

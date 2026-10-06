@@ -385,7 +385,8 @@ impl RunServices {
 
     fn account_package(&self, record: &AgentRunRecord) -> Result<Option<PoolPackage>> {
         if self.current_account_pool()?.is_none() {
-            if self.require_account_pool && record.run.required_isolation == IsolationClass::MicroVm
+            if (self.require_account_pool || self.durable_account_pool)
+                && record.run.required_isolation == IsolationClass::MicroVm
             {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
             }

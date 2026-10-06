@@ -247,7 +247,7 @@ export const MODEL_PROVIDER_COPY = {
   endpoint: 'Local endpoint URL',
   endpointHelp: 'Enter the HTTPS endpoint exposed by your local inference service.',
   invalidEndpoint: 'Enter an HTTPS endpoint URL.',
-  subscriptionHelp: 'After adding the account, sign in with the vendor CLI for its profile. The account remains signed out until then.',
+  subscriptionHelp: 'After adding the account, run the displayed login command in a terminal. Refresh to check its status.',
   saveAccount: 'Add to pool',
   enable: 'Enable account',
   disable: 'Disable account',
@@ -258,6 +258,7 @@ export const MODEL_PROVIDER_COPY = {
   cancelRemove: 'Cancel removal',
   removalHelp: 'Removing this account deletes its pool registration. Vendor credentials and profile files remain.',
   signedOut: 'Signed out',
+  loginRequiredInTerminal: 'Login required in terminal',
   unreachable: 'Unreachable',
 } as const
 

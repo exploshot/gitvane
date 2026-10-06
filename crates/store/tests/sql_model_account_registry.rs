@@ -220,6 +220,46 @@ fn stale_pool_admission_cannot_lease_disabled_account() {
 }
 
 #[test]
+fn stale_pool_admission_obeys_reduced_registry_cap() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("sql store");
+    let (_, revision) = store.load_configured_account_registry_revision().expect("empty");
+    let mut account = profile(FIRST_ID);
+    account.concurrency_cap = INCREASED_CONCURRENCY;
+    let revision = store
+        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account))
+        .expect("account added");
+    let before = serde_json::json!({
+        "accounts": [{ "account": { "id": FIRST_ID }, "held": 1 }],
+        "leases": { "first": { "account_id": FIRST_ID, "generation": 1 } }
+    })
+    .to_string();
+    assert!(store.compare_model_account_pool_state(None, before.clone()).expect("pool state"));
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::SetConcurrency {
+                account: id(FIRST_ID),
+                concurrency_cap: CONCURRENCY,
+            },
+        )
+        .expect("reduce cap");
+    let after = serde_json::json!({
+        "accounts": [{ "account": { "id": FIRST_ID }, "held": 2 }],
+        "leases": {
+            "first": { "account_id": FIRST_ID, "generation": 1 },
+            "second": { "account_id": FIRST_ID, "generation": 1 }
+        }
+    })
+    .to_string();
+    assert!(matches!(
+        store.compare_model_account_pool_state(Some(before.clone()), after),
+        Err(Error::AgentRun { reason: shared_errors::AgentRunError::PoolNoAccounts })
+    ));
+    assert_eq!(store.load_model_account_pool_state().expect("pool state"), Some(before));
+}
+
+#[test]
 fn lease_replacement_rechecks_registry_eligibility() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("sql store");

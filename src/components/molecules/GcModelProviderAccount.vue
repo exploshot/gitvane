@@ -19,6 +19,7 @@ const status = computed(() => {
   const account = props.account
   if (!account.enabled) return account.running > 0 ? copy.disabledRunning(account.running) : copy.disabled
   if (account.availability === 'signedOut') return copy.signedOut
+  if (account.availability === 'loginRequiredInTerminal') return copy.loginRequiredInTerminal
   if (account.availability === 'unreachable') return copy.unreachable
   if (account.cooling) {
     const time = new Date(account.cooling.untilMs).toLocaleTimeString(undefined, MODEL_PROVIDER_TIME_OPTIONS)
@@ -45,6 +46,7 @@ function setConcurrency(event: Event): void {
     <div class="text-right">
       <span class="gc-settings-value" data-model-provider-status>{{ status }}</span>
       <p class="gc-settings-description">{{ copy.concurrency(account.concurrencyCap) }}</p>
+      <p v-if="account.availability === 'loginRequiredInTerminal' && account.loginCommand" class="gc-settings-description model-provider-login-command" data-model-provider-login-command>{{ account.loginCommand }}</p>
     </div>
     <div class="model-provider-controls">
       <GcSettingsToggle :id="`model-provider-enabled-${account.id}`" :checked="account.enabled" :disabled="busy" :aria-label="account.enabled ? copy.disable : copy.enable" data-model-provider-enabled @change="emit('enabled', account.id, $event)" />
@@ -65,4 +67,5 @@ function setConcurrency(event: Event): void {
 .model-provider-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--gc-size-6); }
 .model-provider-controls :deep(.gc-settings-input) { width: var(--gc-size-60); }
 .model-provider-removal { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-8); width: 100%; }
+.model-provider-login-command { overflow-wrap: anywhere; text-align: left; }
 </style>

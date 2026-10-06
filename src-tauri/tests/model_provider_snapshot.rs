@@ -17,6 +17,7 @@ fn model_provider_snapshot_omits_credential_references() {
             running: 0,
             cooling: None,
             availability: ModelProviderAvailability::Ready,
+            login_command: None,
         }],
         available_capacity: 1,
         cooling_capacity: 0,
@@ -45,9 +46,31 @@ fn model_provider_snapshot_serializes_unreachable_without_endpoint() {
         running: 0,
         cooling: None,
         availability: ModelProviderAvailability::Unreachable,
+        login_command: None,
     };
     let value = serde_json::to_value(account).expect("serialize account");
     assert_eq!(value["availability"], "unreachable");
     assert!(value.get("credential").is_none());
     assert!(value.get("url").is_none());
+}
+
+#[test]
+fn subscription_login_state_carries_only_a_terminal_command() {
+    let account = ModelProviderAccount {
+        id: "account-1".to_owned(),
+        tool: shared_types::account_registry::AccountToolKind::Codex,
+        label: "Work".to_owned(),
+        lane: ModelProviderLane::Subscription,
+        enabled: true,
+        concurrency_cap: 1,
+        model_families: vec!["codex".to_owned()],
+        running: 0,
+        cooling: None,
+        availability: ModelProviderAvailability::LoginRequiredInTerminal,
+        login_command: Some("CODEX_HOME='/tmp/profile' codex login".to_owned()),
+    };
+    let value = serde_json::to_value(account).expect("serialize account");
+    assert_eq!(value["availability"], "loginRequiredInTerminal");
+    assert_eq!(value["loginCommand"], "CODEX_HOME='/tmp/profile' codex login");
+    assert!(value.get("credential").is_none());
 }

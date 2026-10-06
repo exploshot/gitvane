@@ -698,7 +698,7 @@ fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
                 change_request_number: plan.binding.change_request_number,
                 state: StackLandState::Merged,
                 unstacked: plan.native_stack_number.is_some(),
-                retargeted: plan.current_base != preview.trunk_branch,
+                retargeted: false,
             })
             .collect(),
         recoverable: false,

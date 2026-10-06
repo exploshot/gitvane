@@ -1731,17 +1731,6 @@ impl gitvane_core::stack_land::StackLandProvider for BoundLandPreviewProvider {
         Err(Error::Validation { reason: BIND_UNEXPECTED_LAND_WRITE.to_owned() })
     }
 
-    fn retarget(
-        &self,
-        _binding: &shared_types::StackProviderBinding,
-        _head_oid: &str,
-        _trunk_branch: &str,
-    ) -> shared_errors::Result<
-        providers::contract::dto::WriteOutcome<providers::contract::dto::ChangeRequest>,
-    > {
-        Err(Error::Validation { reason: BIND_UNEXPECTED_LAND_WRITE.to_owned() })
-    }
-
     fn close(
         &self,
         _binding: &shared_types::StackProviderBinding,

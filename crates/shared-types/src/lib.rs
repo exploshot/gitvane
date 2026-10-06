@@ -41,6 +41,11 @@ pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
+pub mod overlap;
+pub use overlap::{
+    ChangedFileRanges, ChangedLineRange, OverlapRelation, OverlapTruncated, OverlapUnavailable,
+    OverlapUnavailableReason, WorktreeChangedRanges, WorktreeOverlap, WorktreeOverlapReport,
+};
 
 pub mod ipc_refusal;
 pub mod pull_request_change_size;

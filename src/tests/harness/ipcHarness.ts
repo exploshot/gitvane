@@ -54,6 +54,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   listDroppedEntityChanges: notFixtured('listDroppedEntityChanges'),
   markDroppedEntityChangeReviewed: notFixtured('markDroppedEntityChangeReviewed'),
   listStacksForRepository: notFixtured('listStacksForRepository'),
+  getWorktreeOverlaps: notFixtured('getWorktreeOverlaps'),
   stackRevision: notFixtured('stackRevision'),
   getStack: notFixtured('getStack'),
   reconcileStack: notFixtured('reconcileStack'),

@@ -90,6 +90,7 @@ function rejectedSubmissionReceiptFixture(): StackSubmissionReceipt {
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
+  getWorktreeOverlaps: vi.fn(),
   readStackBranchSummaries: vi.fn(),
   updateStack: vi.fn(),
   previewStackRestack: vi.fn(),
@@ -111,6 +112,10 @@ const mockCommands = vi.hoisted(() => ({
   previewStackSubmission: vi.fn(),
   confirmStackSubmission: vi.fn(),
 }))
+
+const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
+vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/core')>(), isTauri: tauri.isTauri }))
+vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/event')>(), listen: tauri.listen }))
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -175,7 +180,13 @@ function mutatingCalls(): number {
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  tauri.isTauri.mockReset()
+  tauri.isTauri.mockReturnValue(false)
+  tauri.listen.mockReset()
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
+  mockCommands.getWorktreeOverlaps.mockResolvedValue(ok({
+    generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [],
+  }))
   mockCommands.previewStackImport.mockResolvedValue(ok(null))
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
@@ -184,6 +195,34 @@ beforeEach(() => {
 })
 
 describe('useStacksStore', () => {
+  it('unlistens on disposal and registers one callback after re-init', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const handlers: Array<{ callback: (event: { payload: unknown }) => void; active: boolean }> = []
+    tauri.listen.mockImplementation((_name: string, callback: (event: { payload: unknown }) => void) => {
+      const handler = { callback, active: true }
+      handlers.push(handler)
+      return Promise.resolve(() => { handler.active = false })
+    })
+    const first = useStacksStore()
+    first.repoState(repoPath)
+    first.ensureOverlapListener()
+    first.ensureOverlapListener()
+    await Promise.resolve()
+    expect(tauri.listen).toHaveBeenCalledTimes(1)
+    first.$dispose()
+    expect(handlers[0]?.active).toBe(false)
+    const next = useStacksStore()
+    next.repoState(repoPath)
+    next.ensureOverlapListener()
+    next.ensureOverlapListener()
+    await Promise.resolve()
+    expect(tauri.listen).toHaveBeenCalledTimes(2)
+    for (const handler of handlers) if (handler.active) handler.callback({ payload: { repoPath, generation: 'updated' } })
+    await Promise.resolve()
+    expect(mockCommands.getWorktreeOverlaps).toHaveBeenCalledTimes(1)
+    next.$dispose()
+    expect(handlers.every(handler => !handler.active)).toBe(true)
+  })
   it('rejects malformed branch summary OIDs before offering a tip mutation', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))

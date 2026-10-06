@@ -1,8 +1,10 @@
+use serde::Serialize;
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::agent_bus::{
     BusDeliveryId, BusDeliverySummary, BusMessageKind, BusPage, BusPageRequest, BusPrincipalId,
     BusProvenance, BusSubscription, DeliveryState, MailboxMode, SendBusMessageRequest,
 };
+use specta::Type;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,6 +28,7 @@ pub const BUS_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
+pub const OVERLAP_GENERATION_CHANGED_EVENT: &str = "worktree-overlap-generation-changed";
 const BUS_ID_BYTES: usize = 16;
 const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const INITIAL_REVISION: u64 = 0;
@@ -47,25 +50,43 @@ struct SubscriptionSignal {
     stop: watch::Sender<bool>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlapGenerationChanged {
+    pub repo_path: String,
+    pub generation: String,
+}
+
 #[derive(Clone)]
 pub struct BusService {
     store: Arc<GuiBusStore>,
     clock: Arc<dyn BusClock>,
     signals: Arc<Mutex<BusSignals>>,
+    overlap_changes: Arc<watch::Sender<Option<OverlapGenerationChanged>>>,
 }
 
 impl BusService {
     pub fn new(store: GuiBusStore) -> Self {
-        Self {
-            store: Arc::new(store),
-            clock: Arc::new(SystemBusClock),
-            signals: Arc::new(Mutex::new(BusSignals::new())),
-        }
+        Self::with_clock(store, Arc::new(SystemBusClock))
     }
 
     #[cfg(feature = "test-support")]
     pub fn with_clock(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
-        Self { store: Arc::new(store), clock, signals: Arc::new(Mutex::new(BusSignals::new())) }
+        let (overlap_changes, _) = watch::channel(None);
+        Self {
+            store: Arc::new(store),
+            clock,
+            signals: Arc::new(Mutex::new(BusSignals::new())),
+            overlap_changes: Arc::new(overlap_changes),
+        }
+    }
+
+    pub fn publish_overlap(&self, event: OverlapGenerationChanged) {
+        self.overlap_changes.send_replace(Some(event));
+    }
+
+    pub fn subscribe_overlaps(&self) -> watch::Receiver<Option<OverlapGenerationChanged>> {
+        self.overlap_changes.subscribe()
     }
 
     pub async fn send(

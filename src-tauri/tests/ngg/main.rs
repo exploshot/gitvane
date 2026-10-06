@@ -91,6 +91,8 @@ mod local_review_threads_ipc;
 #[cfg(feature = "mcp-bridge")]
 #[path = "../../../tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge/tests/authentication.rs"]
 mod mcp_authentication;
+#[path = "../overlap_watch.rs"]
+mod overlap_watch;
 #[path = "../provider_restoration.rs"]
 mod provider_restoration;
 #[path = "../provider_token_kind.rs"]

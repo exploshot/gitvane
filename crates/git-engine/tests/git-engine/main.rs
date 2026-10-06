@@ -150,6 +150,8 @@ mod merge_structural;
 mod mode_evidence;
 #[path = "../network_timeouts.rs"]
 mod network_timeouts;
+#[path = "../overlap.rs"]
+mod overlap;
 #[path = "../patch_apply.rs"]
 mod patch_apply;
 #[path = "../../src/path_identity.rs"]

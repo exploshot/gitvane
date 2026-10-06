@@ -6,7 +6,6 @@ import { STACK_CONFLICT_AGENT_POLL_MS } from '@/constants/stackConflictAgent'
 
 const commands = vi.hoisted(() => ({
   conflictAgentAvailable: vi.fn(),
-  getModelProviderSnapshot: vi.fn(),
   dispatchConflictAgent: vi.fn(),
   getAgentRun: vi.fn(),
   getConflictAgentProposal: vi.fn(),
@@ -44,10 +43,8 @@ describe('GcStackConflictAgentHook', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.clearAllMocks()
-    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: true })
-    commands.getModelProviderSnapshot.mockResolvedValue({
-      status: 'ok',
-      data: { accounts: [{ id: 'account-a', enabled: true, availability: 'ready', modelFamilies: ['codex'] }] },
+    commands.conflictAgentAvailable.mockResolvedValue({
+      status: 'ok', data: { accountId: 'account-a', modelId: 'codex' },
     })
     commands.dispatchConflictAgent.mockResolvedValue({ status: 'ok', data: { runId: 'a'.repeat(32) } })
     commands.getAgentRun.mockResolvedValue({ status: 'ok', data: { state: 'completed' } })
@@ -60,16 +57,28 @@ describe('GcStackConflictAgentHook', () => {
   afterEach(() => vi.useRealTimers())
 
   it('conflict_agent_hook_hidden_when_runtime_unavailable', async () => {
-    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: false })
+    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: null })
     const unavailable = await mountReady()
     expect(unavailable.find('[data-stack-conflict-agent]').exists()).toBe(false)
     unavailable.unmount()
 
-    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: true })
-    commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { accounts: [] } })
+    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: null })
     const noProfile = await mountReady()
     expect(noProfile.find('[data-stack-conflict-agent]').exists()).toBe(false)
     noProfile.unmount()
+  })
+
+  it('dispatches the eligible conflict lane selected by IPC', async () => {
+    commands.conflictAgentAvailable.mockResolvedValue({
+      status: 'ok', data: { accountId: 'account-b', modelId: 'claude' },
+    })
+    const wrapper = await mountReady()
+    await wrapper.get('[data-stack-conflict-agent-start]').trigger('click')
+    await flushPromises()
+    expect(commands.dispatchConflictAgent).toHaveBeenCalledWith(
+      props.repoPath, props.operationId, props.branchName, 'account-b', 'claude',
+    )
+    wrapper.unmount()
   })
 
   it('shows a draft and applies it only after accept', async () => {
@@ -108,6 +117,24 @@ describe('GcStackConflictAgentHook', () => {
     expect(wrapper.find('[data-stack-conflict-agent-accept]').exists()).toBe(true)
     expect(commands.dispatchConflictAgent).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  it('resumes a dispatched run after remount before its proposal is saved', async () => {
+    const first = await mountReady()
+    await first.get('[data-stack-conflict-agent-start]').trigger('click')
+    await flushPromises()
+    first.unmount()
+
+    commands.getConflictAgentDraft.mockResolvedValue({
+      status: 'ok', data: { runId: 'a'.repeat(32), proposal: null },
+    })
+    const remounted = await mountReady()
+    expect(commands.getAgentRun).toHaveBeenCalledWith('a'.repeat(32))
+    expect(commands.getConflictAgentProposal).toHaveBeenCalledWith(
+      props.repoPath, props.operationId, props.branchName, 'a'.repeat(32),
+    )
+    expect(remounted.find('[data-stack-conflict-agent-accept]').exists()).toBe(true)
+    remounted.unmount()
   })
 
   it('hides the hook when the paused worktree vanishes before draft retrieval', async () => {

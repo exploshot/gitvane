@@ -44,7 +44,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   startAgentRun: notFixtured('startAgentRun'),
   getAgentAuthorArtifact: notFixtured('getAgentAuthorArtifact'),
   getModelPoolObservability: notFixtured('getModelPoolObservability'),
-  conflictAgentAvailable: vi.fn(async () => ({ status: 'ok' as const, data: false })),
+  conflictAgentAvailable: vi.fn(async () => ({ status: 'ok' as const, data: null })),
   getConflictAgentBundle: notFixtured('getConflictAgentBundle'),
   dispatchConflictAgent: notFixtured('dispatchConflictAgent'),
   getConflictAgentProposal: notFixtured('getConflictAgentProposal'),

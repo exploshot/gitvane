@@ -658,7 +658,7 @@ fn every_declared_column_survives_the_applied_migrations() {
             conflict_agent_drafts::state,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, String, String)>(&mut connection)
+        .load::<(String, String, String, String, String, Option<String>, String)>(&mut connection)
         .expect("conflict agent draft projection");
     assert!(conflict_drafts.is_empty());
     covered += 1;

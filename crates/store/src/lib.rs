@@ -47,7 +47,7 @@ pub use sql::agent_tooling::{
 };
 pub use sql::conflict_agent_drafts::{
     StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
-    save_conflict_agent_draft, settle_conflict_agent_draft,
+    record_conflict_agent_run, save_conflict_agent_draft, settle_conflict_agent_draft,
 };
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,

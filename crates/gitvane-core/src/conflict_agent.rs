@@ -9,8 +9,8 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::{
-    ConflictAgentBundle, ConflictAgentDraft, ConflictAgentProposal, StackOperation,
-    StackOperationState,
+    ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentProposal,
+    StackOperation, StackOperationState,
 };
 use store::SqlStore;
 use workspace_runtime::agent_history::AgentHistoryService;
@@ -19,6 +19,7 @@ use workspace_runtime::conflict_agent::{
     accept_conflict_agent_proposal, bundle_for_paused_node, proposal_from_output,
 };
 
+use crate::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
 use crate::stack_commands::{STACK_SERVICES, get_stack_operation_impl};
 
 const CONFLICT_AGENT_TASK_REF: &str = "conflict-agent";
@@ -76,6 +77,28 @@ pub fn validate_dispatch_bundle_size(bundle: &ConflictAgentBundle) -> Result<()>
     Ok(())
 }
 
+pub fn eligible_conflict_lane(
+    snapshot: &ModelProviderSnapshot,
+    model_family: &str,
+) -> Option<ConflictAgentLane> {
+    snapshot.accounts.iter().find_map(|account| {
+        if account.enabled
+            && matches!(
+                account.availability,
+                ModelProviderAvailability::Ready | ModelProviderAvailability::SignedIn
+            )
+            && account.model_families.iter().any(|family| family == model_family)
+        {
+            Some(ConflictAgentLane {
+                account_id: account.id.clone(),
+                model_id: model_family.to_owned(),
+            })
+        } else {
+            None
+        }
+    })
+}
+
 pub async fn bundle(
     store: &SqlStore,
     identity_path: PathBuf,
@@ -106,6 +129,7 @@ pub async fn dispatch(
         .await
         .map_err(operation_error)?;
     let bundle = bundle_for_paused_node(repository_path, &operation, branch_name)?;
+    let repository_id = repository_identity(repository_path)?;
     validate_dispatch_bundle_size(&bundle)?;
     let serialized =
         serde_json::to_string(&bundle).map_err(|_| refused(ConflictAgentRefusal::InvalidBundle))?;
@@ -116,7 +140,7 @@ pub async fn dispatch(
     let model =
         ModelField::new(model_id).map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
     let input = AgentRunInput::new(instructions, Vec::new())?
-        .with_conflict_bundle(bundle)
+        .with_conflict_bundle(bundle.clone())
         .with_account_pin(account)
         .with_provider_model(model);
     let request = AgentRunRequest::new(
@@ -127,7 +151,9 @@ pub async fn dispatch(
         IsolationClass::MicroVm,
         input,
     )?;
-    services.submit(request).await
+    let run = services.submit(request).await?;
+    store::record_conflict_agent_run(store, repository_id, run.run_id, bundle).await?;
+    Ok(run)
 }
 
 pub async fn proposal(
@@ -157,11 +183,13 @@ pub async fn proposal(
         if draft.bundle != current_bundle {
             return Err(refused(ConflictAgentRefusal::NodeMismatch));
         }
-        workspace_runtime::conflict_agent::validate_conflict_agent_proposal(
-            &current_bundle,
-            &draft.proposal,
-        )?;
-        return Ok(draft.proposal);
+        if let Some(proposal) = draft.proposal {
+            workspace_runtime::conflict_agent::validate_conflict_agent_proposal(
+                &current_bundle,
+                &proposal,
+            )?;
+            return Ok(proposal);
+        }
     }
     let history = AgentHistoryService::new(Arc::clone(&store), history_root.to_path_buf());
     let output = match history.run_output_text(run_id).await {
@@ -210,13 +238,15 @@ pub async fn latest_draft(
     }
     let record = store.get_agent_run(draft.run_id).await?;
     if record.run.kind != RunKind::Conflict
-        || record.run.state != RunState::Completed
+        || (draft.proposal.is_some() && record.run.state != RunState::Completed)
         || record.run.repository_id != repository_identity(repository_path)?
         || record.input.as_ref().and_then(AgentRunInput::conflict_bundle) != Some(&current)
     {
         return Err(refused(ConflictAgentRefusal::NodeMismatch));
     }
-    workspace_runtime::conflict_agent::validate_conflict_agent_proposal(&current, &draft.proposal)?;
+    if let Some(proposal) = &draft.proposal {
+        workspace_runtime::conflict_agent::validate_conflict_agent_proposal(&current, proposal)?;
+    }
     Ok(Some(ConflictAgentDraft { run_id: draft.run_id, proposal: draft.proposal }))
 }
 
@@ -296,7 +326,8 @@ pub async fn accept_stored(
     {
         return Err(refused(ConflictAgentRefusal::NodeMismatch));
     }
-    accept(repository_path, &operation, &draft.bundle, draft.proposal, accepted)?;
+    let proposal = draft.proposal.ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
+    accept(repository_path, &operation, &draft.bundle, proposal, accepted)?;
     if !store::settle_conflict_agent_draft(store, run_id, true).await? {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }

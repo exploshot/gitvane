@@ -115,5 +115,12 @@ pub struct ConflictAgentProposal {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictAgentDraft {
     pub run_id: AgentRunId,
-    pub proposal: ConflictAgentProposal,
+    pub proposal: Option<ConflictAgentProposal>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConflictAgentLane {
+    pub account_id: String,
+    pub model_id: String,
 }

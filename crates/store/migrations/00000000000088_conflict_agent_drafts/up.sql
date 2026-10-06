@@ -4,7 +4,7 @@ CREATE TABLE conflict_agent_drafts (
     operation_id TEXT NOT NULL,
     branch_name TEXT NOT NULL,
     bundle_json TEXT NOT NULL,
-    proposal_json TEXT NOT NULL,
+    proposal_json TEXT,
     state TEXT NOT NULL CHECK (state IN ('pending', 'accepted', 'discarded'))
 ) STRICT;
 

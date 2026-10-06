@@ -31,26 +31,22 @@ function cancelPoll(): void {
 
 async function refreshAvailability(current: number): Promise<void> {
   try {
-    const [runtime, snapshot] = await Promise.all([
-      commands.conflictAgentAvailable(props.repoPath),
-      commands.getModelProviderSnapshot(),
-    ])
-    if (current !== generation || runtime.status === 'error' || !runtime.data || snapshot.status === 'error') return
-    const selected = snapshot.data.accounts.find(item => item.enabled &&
-      (item.availability === 'ready' || item.availability === 'signedIn') &&
-      item.modelFamilies.length > 0)
-    const model = selected?.modelFamilies[0]
-    if (selected === undefined || model === undefined) return
+    const runtime = await commands.conflictAgentAvailable(props.repoPath)
+    if (current !== generation || runtime.status === 'error' || runtime.data === null) return
     const saved = await commands.getConflictAgentDraft(
       props.repoPath, props.operationId, props.branchName,
     )
     if (current !== generation || saved.status === 'error') return
-    account.value = { id: selected.id, model }
+    account.value = { id: runtime.data.accountId, model: runtime.data.modelId }
     if (saved.data !== null) {
       runId.value = saved.data.runId
       draft.value = saved.data.proposal
     }
     available.value = true
+    if (saved.data !== null && saved.data.proposal === null) {
+      busy.value = true
+      void poll(current)
+    }
   } catch {
     if (current === generation) available.value = false
   }

@@ -748,7 +748,7 @@ diesel::table! {
         operation_id -> Text,
         branch_name -> Text,
         bundle_json -> Text,
-        proposal_json -> Text,
+        proposal_json -> Nullable<Text>,
         state -> Text,
     }
 }

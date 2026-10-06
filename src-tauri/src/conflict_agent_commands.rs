@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use shared_errors::{ConflictAgentRefusal, Error};
 use shared_types::agent_runtime::{AgentRun, AgentRunId};
-use shared_types::{ConflictAgentBundle, ConflictAgentDraft, ConflictAgentProposal};
+use shared_types::{
+    ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentProposal,
+};
 use tauri::{AppHandle, Manager, State};
 use workspace_runtime::agent_runs::RunServices;
 
@@ -55,11 +57,20 @@ pub async fn conflict_agent_available(
     window: tauri::Window,
     windows: State<'_, RemoteWindowRegistry>,
     services: State<'_, Arc<RunServices>>,
-) -> Result<bool, IpcError> {
-    Ok(local_repository(&repo_path)
-        && local_window(&window, windows.inner())
-        && services.conflict_available()
-        && conflict_agent_identity(repo_path).await.is_ok())
+    app: AppHandle,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Option<ConflictAgentLane>, IpcError> {
+    if !local_repository(&repo_path)
+        || !local_window(&window, windows.inner())
+        || conflict_agent_identity(repo_path).await.is_err()
+    {
+        return Ok(None);
+    }
+    let Some(family) = services.conflict_model_family().map_err(map_core_error)? else {
+        return Ok(None);
+    };
+    let snapshot = crate::agent_run_commands::get_model_provider_snapshot(app, store).await?;
+    Ok(gitvane_core::conflict_agent::eligible_conflict_lane(&snapshot, &family))
 }
 
 #[tauri::command]

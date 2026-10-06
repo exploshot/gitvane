@@ -324,6 +324,13 @@ impl RunServices {
             && self.launch.resolve_guest(LOCAL_TASK_PROFILE).is_ok()
     }
 
+    pub fn conflict_model_family(&self) -> Result<Option<String>> {
+        if !self.conflict_available() {
+            return Ok(None);
+        }
+        Ok(Some(self.launch.resolve_guest(LOCAL_TASK_PROFILE)?.program))
+    }
+
     pub fn new_isolated(
         scope: Arc<RepositoryScope>,
         store: Arc<SqlStore>,

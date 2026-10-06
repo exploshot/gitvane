@@ -13,6 +13,7 @@ const DOWN_FILE: &str = "down.sql";
 const VERSION_SEPARATOR: char = '_';
 const MINIMUM_MIGRATIONS: usize = 1;
 const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
+const CONFLICT_AGENT_DRAFT_MIGRATION_VERSION: &str = "00000000000088";
 const INDEX_OBJECT_TYPE: &str = "index";
 const REVIEW_ANALYSIS_ORDINAL_INDEX: &str = "review_analysis_file_index_ordinal";
 const SAVED_VIEW_FILTER_INDEXES: [&str; 3] =
@@ -61,6 +62,14 @@ fn migration_versions_are_unique() {
     versions.sort();
     versions.dedup();
     assert_eq!(versions.len(), observed);
+}
+
+#[test]
+fn conflict_agent_drafts_use_migration_88() {
+    let directories = migration_directories();
+    assert!(!directories.is_empty());
+    let versions: Vec<String> = directories.iter().map(|path| directory_version(path)).collect();
+    assert!(versions.iter().any(|version| version == CONFLICT_AGENT_DRAFT_MIGRATION_VERSION));
 }
 
 #[test]

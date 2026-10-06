@@ -19,6 +19,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use tauri::State;
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_tooling::{
     AgentToolingService, RunTooling, StoreToolConfiguration, WorkspaceToolingSource,
@@ -33,15 +34,21 @@ pub struct DesktopMcpHost {
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
     store: Arc<store::SqlStore>,
+    bus: BusService,
 }
 
 impl DesktopMcpHost {
-    pub fn new(service: &DesktopToolingService, store: Arc<store::SqlStore>) -> Self {
+    pub fn new(
+        service: &DesktopToolingService,
+        store: Arc<store::SqlStore>,
+        bus: BusService,
+    ) -> Self {
         Self {
             tooling: service.tooling(),
             scope: dispatch::repository_scope_handle(),
             scheduler: Arc::new(dispatch::scheduler().runtime_clone()),
             store,
+            bus,
         }
     }
 }
@@ -72,9 +79,10 @@ impl RunMcpHost for DesktopMcpHost {
                 Arc::clone(&self.scheduler),
             );
             let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
+            let binding = self.bus.bind_run(grant.run_id(), grant.fence()).await?;
             let server = GitVaneToolServer::new(
                 RunToolAuthorization::new(Arc::clone(&self.tooling), effective),
-                GrantedToolExecutor::new(broker),
+                GrantedToolExecutor::with_bus(broker, self.bus.clone(), binding),
                 Arc::clone(&self.store),
             );
             server.serve(channel, grant).await

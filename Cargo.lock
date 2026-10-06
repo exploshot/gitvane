@@ -30,6 +30,7 @@ name = "agent-mcp"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "diesel",
  "git-engine",
  "rmcp",
  "serde",
@@ -38,6 +39,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "tempfile",
  "tokio",
  "workspace-runtime",
 ]

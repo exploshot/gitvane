@@ -26,8 +26,8 @@ use crate::secure_fs::{
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusPageRow,
-    StoredBusRetentionOutcome, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
-    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -389,6 +389,28 @@ impl Drop for SqlStore {
 }
 
 impl GuiBusStore {
+    pub async fn bus_delivery_body_bytes(
+        &self,
+        recipient_id: String,
+        delivery_id: String,
+    ) -> Result<usize> {
+        self.store
+            .with_state(move |state| {
+                bus::bus_delivery_body_bytes(state.connection()?, &recipient_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn bind_run_principal(
+        &self,
+        run_id: String,
+        fence: u64,
+    ) -> Result<StoredBusRunPrincipal> {
+        self.store
+            .with_state(move |state| bus::bind_run_principal(state.connection()?, &run_id, fence))
+            .await
+    }
+
     pub async fn close(&self) -> Result<()> {
         self.store.close().await
     }
@@ -459,6 +481,14 @@ impl GuiBusStore {
         self.store
             .with_state(move |state| {
                 bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn has_pending_bus_delivery(&self, recipient_id: String) -> Result<bool> {
+        self.store
+            .with_state(move |state| {
+                bus::has_pending_bus_delivery(state.connection()?, &recipient_id)
             })
             .await
     }

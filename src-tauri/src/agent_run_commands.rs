@@ -20,6 +20,7 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
@@ -46,6 +47,7 @@ pub fn initialize(
     app_data_dir: &std::path::Path,
     resource_dir: Option<&std::path::Path>,
     mcp_host: Arc<dyn RunMcpHost>,
+    bus: BusService,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let registry = store.load_configured_account_registry()?;
     let pool = if !registry.accounts().is_empty() {
@@ -99,7 +101,8 @@ pub fn initialize(
             launch,
         )?
     }
-    .with_mcp_host(mcp_host);
+    .with_mcp_host(mcp_host)
+    .with_bus(bus);
     if let Some(pool) = pool {
         let dispatcher = LaneDispatcher::new(
             Arc::clone(&pool),

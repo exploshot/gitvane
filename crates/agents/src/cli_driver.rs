@@ -18,7 +18,6 @@ pub const MAX_CLI_STREAM_BYTES: usize = 16_777_216;
 pub const MAX_GUEST_ENVIRONMENT_ENTRIES: usize = 8;
 pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
-pub const MAX_GUEST_MCP_CONFIG_PATH_BYTES: usize = 4096;
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const GUEST_MCP_RELAY: &str = "/bin/gitvane-mcp-relay";
@@ -275,7 +274,6 @@ fn codex_record(model_id: &ModelField, bytes: &[u8]) -> Result<Option<AgentStrea
 #[derive(Clone, PartialEq, Eq)]
 pub struct AgentLaunchRequest {
     input: AgentRunInput,
-    mcp_config_path: String,
     available_models: Vec<ModelField>,
     environment: Vec<(String, String)>,
 }
@@ -283,19 +281,11 @@ pub struct AgentLaunchRequest {
 impl AgentLaunchRequest {
     pub fn new(
         input: AgentRunInput,
-        mcp_config_path: String,
         available_models: Vec<ModelField>,
         environment: Vec<(String, String)>,
     ) -> Result<Self> {
         input.validate()?;
-        let path = std::path::Path::new(&mcp_config_path);
-        if !path.is_absolute()
-            || mcp_config_path.len() > MAX_GUEST_MCP_CONFIG_PATH_BYTES
-            || mcp_config_path.chars().any(char::is_control)
-            || path.components().any(|component| {
-                matches!(component, std::path::Component::ParentDir | std::path::Component::CurDir)
-            })
-            || available_models.is_empty()
+        if available_models.is_empty()
             || available_models.len() > MAX_AVAILABLE_MODELS
             || environment.len() > MAX_GUEST_ENVIRONMENT_ENTRIES
             || environment.iter().enumerate().any(|(index, (key, value))| {
@@ -308,7 +298,7 @@ impl AgentLaunchRequest {
         {
             return Err(rejected(AgentToolingRejection::ProtocolRejected));
         }
-        Ok(Self { input, mcp_config_path, available_models, environment })
+        Ok(Self { input, available_models, environment })
     }
 
     pub fn input(&self) -> &AgentRunInput {
@@ -408,7 +398,15 @@ impl ClaudeCodeDriver {
             "--fallback-model".to_owned(),
             self.model_id.as_str().to_owned(),
             "--mcp-config".to_owned(),
-            request.mcp_config_path.clone(),
+            serde_json::json!({
+                "mcpServers": {
+                    "gitvane": {
+                        "command": GUEST_MCP_RELAY,
+                        "args": [RELAY_PORT.to_string()],
+                    }
+                }
+            })
+            .to_string(),
             "--strict-mcp-config".to_owned(),
             "--setting-sources".to_owned(),
             "user".to_owned(),

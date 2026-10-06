@@ -295,8 +295,8 @@ pub use sql::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusExisting, StoredBusPageRow,
     StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
-    StoredBusRetentionOutcome, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
-    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,

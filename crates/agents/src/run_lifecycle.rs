@@ -276,6 +276,15 @@ pub trait MicroVmBackendHandle: Send + Sync {
         let _ = (run_id, fence);
         Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
     }
+    fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        let _ = (run_id, fence, revision);
+        Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
+    }
 }
 
 impl RunHandleKind {
@@ -316,6 +325,21 @@ impl RunHandle {
         match self.runner.as_ref() {
             RunHandleKind::MicroVmSession(backend) => {
                 backend.open_host_mcp_channel(self.run_id, fence)
+            }
+            RunHandleKind::DirectProcess(_) => Box::pin(async {
+                Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+            }),
+        }
+    }
+
+    pub fn send_inbox_doorbell(
+        &self,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(backend) => {
+                backend.send_inbox_doorbell(self.run_id, fence, revision)
             }
             RunHandleKind::DirectProcess(_) => Box::pin(async {
                 Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })

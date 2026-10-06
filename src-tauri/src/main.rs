@@ -433,12 +433,14 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let mcp_host = Arc::new(ngg::agent_tooling_commands::DesktopMcpHost::new(
         tooling_service.as_ref(),
         Arc::clone(&sql_store),
+        bus_service.clone(),
     ));
     let (run_services, local_check_vm) = ngg::agent_run_commands::initialize(
         Arc::clone(&sql_store),
         &app_data_dir,
         agent_resource_dir.as_deref(),
         mcp_host,
+        bus_service.clone(),
     )?;
     app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(local_check_vm));
     let reconciliation = Arc::clone(&run_services);

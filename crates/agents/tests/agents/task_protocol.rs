@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agents::microvm::task_protocol::{GuestTaskProtocol, encode_request, supported_executable};
+use agents::microvm::task_protocol::{
+    GuestTaskProtocol, encode_inbox_doorbell, encode_request, supported_executable,
+};
 use agents::{
     GuestTask, MAX_WORKER_PROFILE_ENVIRONMENT, WorkerProcessLaunch, WorkerProcessLimits,
     WorkerProcessProfile,
@@ -13,7 +15,8 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::microvm::{GuestExit, SessionEvent};
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
-const DECLARED_COMMAND_COUNT: usize = 8;
+const DECLARED_COMMAND_COUNT: usize = 9;
+const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
 const TEST_WINDOW: Duration = Duration::from_secs(2);
 const TEST_OUTPUT_UPDATES: usize = 3;
@@ -103,6 +106,35 @@ fn declared_guest_commands_accept_and_other_programs_refuse() {
             reason: MicroVmRefusal::UnsupportedGuestCommand,
         })
     )));
+}
+
+#[test]
+fn inbox_doorbell_guest_command_is_allowlisted_and_has_no_message_body() {
+    let declared: Vec<serde_json::Value> =
+        serde_json::from_str(DECLARED_COMMANDS).expect("commands");
+    assert_eq!(declared.len(), DECLARED_COMMAND_COUNT);
+    let doorbells: Vec<_> = declared
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.get("doorbell_prefix").is_some())
+        .collect();
+    assert_eq!(doorbells.len(), 1);
+    let (index, command) = doorbells[0];
+    let path = command["path"].as_str().expect("doorbell path");
+    let prefix = command["doorbell_prefix"].as_str().expect("doorbell prefix");
+    assert_eq!(
+        supported_executable(PathBuf::from(path).as_path()).expect("allowlisted"),
+        (index + 1) as u8
+    );
+    let request = encode_inbox_doorbell(DOORBELL_REVISION).expect("doorbell request");
+    let body = &request[REQUEST_PREFIX_BYTES..];
+    assert_eq!(usize::from(body[4]), index + 1);
+    assert_eq!(body[5], 1);
+    assert_eq!(body[6], 0);
+    assert_eq!(&body[7..11], &[0; 4]);
+    let mut cursor = REQUEST_HEADER_BYTES;
+    assert_eq!(field(body, &mut cursor), format!("{prefix}{DOORBELL_REVISION}").as_bytes());
+    assert_eq!(cursor, body.len());
 }
 
 #[test]

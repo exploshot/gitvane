@@ -1,4 +1,5 @@
 pub mod broker;
+pub mod inbox;
 pub mod relay;
 pub mod server;
 pub mod tools;

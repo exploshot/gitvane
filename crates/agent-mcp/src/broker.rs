@@ -59,6 +59,11 @@ impl ReadCheckpoint {
 }
 
 pub trait ToolReadSource: Send + Sync {
+    fn authorize_run(&self, grant: &RunToolGrant) -> impl Future<Output = Result<bool>> + Send {
+        let _ = grant;
+        async { Ok(false) }
+    }
+
     fn authorize(
         &self,
         grant: &RunToolGrant,
@@ -90,6 +95,10 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
 }
 
 impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
+    async fn authorize_run(&self, grant: &RunToolGrant) -> Result<bool> {
+        self.tooling.authorize_run_grant(grant, now_ms()?).await
+    }
+
     async fn authorize(&self, grant: &RunToolGrant, tool: GitVaneTool) -> Result<ToolDecision> {
         let context = self.tooling.context(grant.run_id()).await?;
         self.tooling
@@ -149,6 +158,10 @@ impl<S: ToolReadSource> ToolBroker<S> {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         self.cancel_sender.send_replace(true);
+    }
+
+    pub async fn authorize_bus(&self, grant: &RunToolGrant) -> Result<bool> {
+        self.source.authorize_run(grant).await
     }
 
     pub fn cancellation(&self) -> impl Future<Output = ()> + Send + 'static {

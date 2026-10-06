@@ -562,6 +562,36 @@ async fn launch_grant_registered_with_server_authority_allows_approved_call() {
 }
 
 #[tokio::test]
+async fn empty_tool_grant_registers_for_bus_without_authorizing_git_tools() {
+    let (_, tooling) = fixture(&[STATUS_NAME], ToolApprovalScope::PerRun);
+    let effective = effective(&[STATUS_NAME]);
+    let digest = effective_configuration_digest(&effective).expect("configuration digest");
+    let grant = shared_types::agent_tooling::RunToolGrant::new(
+        run_id(),
+        INITIAL_FENCE,
+        digest,
+        Vec::new(),
+        i64::MAX,
+    )
+    .expect("empty grant");
+    tooling
+        .register_launch_grant(
+            grant.clone(),
+            AgentRole::Author,
+            REPOSITORY.to_owned(),
+            effective.clone(),
+        )
+        .await
+        .expect("register inbox grant");
+    let fence = RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence");
+    let decision = tooling
+        .authorize_tool_call(&grant, fence, &effective, &status_call(), grant.expires_at_ms() - 1)
+        .await
+        .expect("tool decision");
+    assert_eq!(decision, ToolDecision::Denied { source: ToolDecisionSource::UserApproval });
+}
+
+#[tokio::test]
 async fn launch_grant_uses_source_policy_when_run_worktree_policy_differs() {
     let fixture = workspace_fixture().await;
     let source = workspace_source(&fixture);

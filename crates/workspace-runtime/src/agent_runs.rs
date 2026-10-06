@@ -1,3 +1,4 @@
+use crate::agent_bus::BusService;
 use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::LeaseMutationAdmission;
@@ -23,6 +24,7 @@ use git_engine::{
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
+use shared_types::agent_bus::BusPrincipalId;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay,
     AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner, AgentWorktreeOwnership,
@@ -62,6 +64,7 @@ use crate::repository_scope::RepositoryAdmission;
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
 pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
 const FIRST_REVISION: u64 = 0;
+const INBOX_START_SEQUENCE: i64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
 const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
 const RUN_OWNER_PREFIX: &str = "agent-run-";
@@ -71,9 +74,43 @@ const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
 const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
+const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 const LANE_MCP_CONFIG_PATH: &str = "/run/gitvane/mcp.json";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
+
+enum DoorbellOutcome {
+    Delivered,
+    RunEnded,
+}
+
+async fn send_inbox_doorbell_live(
+    handle: &RunHandle,
+    fence: RepositoryLeaseFence,
+    revision: u64,
+) -> Result<DoorbellOutcome> {
+    loop {
+        tokio::select! {
+            result = handle.send_inbox_doorbell(fence, revision) => {
+                match result {
+                    Ok(()) => return Ok(DoorbellOutcome::Delivered),
+                    Err(error) => eprintln!("agent inbox doorbell retry: {error}"),
+                }
+            }
+            result = handle.terminal_waiter() => {
+                result?;
+                return Ok(DoorbellOutcome::RunEnded);
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(INBOX_DOORBELL_RETRY_INTERVAL) => {},
+            result = handle.terminal_waiter() => {
+                result?;
+                return Ok(DoorbellOutcome::RunEnded);
+            }
+        }
+    }
+}
 
 pub trait RunMcpHost: Send + Sync {
     fn register<'a>(
@@ -247,6 +284,7 @@ pub struct RunServices {
     runner: Arc<dyn AgentRunner>,
     runner_configured: bool,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
+    bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     terminal_recovery: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
@@ -357,6 +395,7 @@ impl RunServices {
             runner,
             runner_configured: cfg!(feature = "test-support"),
             mcp_host: None,
+            bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashSet::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -496,6 +535,11 @@ impl RunServices {
 
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
         self.mcp_host = Some(host);
+        self
+    }
+
+    pub fn with_bus(mut self, bus: BusService) -> Self {
+        self.bus = Some(bus);
         self
     }
 
@@ -977,6 +1021,71 @@ impl RunServices {
         match started {
             Ok((running, handle, host_mcp)) => {
                 let handle = Arc::new(handle);
+                if let (Some(bus), Some((mcp_grant, _))) = (&self.bus, &host_mcp) {
+                    let bus = bus.clone();
+                    let inbox_handle = Arc::clone(&handle);
+                    let fence_value = mcp_grant.fence();
+                    tokio::spawn(async move {
+                        let result = async {
+                            let fence = RepositoryLeaseFence::new(fence_value).map_err(|_| {
+                                Error::AgentTooling { reason: AgentToolingRejection::StaleGrant }
+                            })?;
+                            let (subscription, mut changes, mut stopped) = bus
+                                .subscribe_recipient(
+                                    BusPrincipalId(run_id.to_hex()),
+                                    INBOX_START_SEQUENCE,
+                                )?;
+                            let delivery = async {
+                                bus.wake_pending_delivery(BusPrincipalId(run_id.to_hex())).await?;
+                                let initial_revision = *changes.borrow_and_update();
+                                if initial_revision > 0
+                                    && matches!(
+                                        send_inbox_doorbell_live(
+                                            &inbox_handle,
+                                            fence,
+                                            initial_revision
+                                        )
+                                        .await?,
+                                        DoorbellOutcome::RunEnded
+                                    )
+                                {
+                                    return Ok(());
+                                }
+                                loop {
+                                    let revision = tokio::select! {
+                                        changed = changes.changed() => {
+                                            changed.map_err(|_| Error::AgentTooling {
+                                                reason: AgentToolingRejection::StaleGrant,
+                                            })?;
+                                            *changes.borrow_and_update()
+                                        }
+                                        changed = stopped.changed() => {
+                                            changed.map_err(|_| Error::AgentTooling {
+                                                reason: AgentToolingRejection::StaleGrant,
+                                            })?;
+                                            return Ok(());
+                                        }
+                                        result = inbox_handle.terminal_waiter() => return result,
+                                    };
+                                    if matches!(
+                                        send_inbox_doorbell_live(&inbox_handle, fence, revision)
+                                            .await?,
+                                        DoorbellOutcome::RunEnded
+                                    ) {
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                            .await;
+                            bus.finish_subscription(subscription.subscription_id)?;
+                            delivery
+                        }
+                        .await;
+                        if let Err(error) = result {
+                            eprintln!("agent inbox doorbell stopped: {error}");
+                        }
+                    });
+                }
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
                     let mcp_handle = Arc::clone(&handle);
@@ -1412,7 +1521,7 @@ impl RunServices {
             .into_iter()
             .filter(|activation| activation.active())
             .collect::<Vec<_>>();
-        if activations.is_empty() {
+        if activations.is_empty() && (self.mcp_host.is_none() || run_kind == RunKind::LocalTask) {
             return Ok(None);
         }
         let role = match run_kind {
@@ -1450,7 +1559,7 @@ impl RunServices {
         .await?;
         let template = RoleToolTemplate::new(role);
         approved_tools.retain(|tool| template.tools().contains(tool));
-        if approved_tools.is_empty() {
+        if approved_tools.is_empty() && self.mcp_host.is_none() {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
         }
         let runtime_ms = i64::try_from(max_runtime.as_millis())

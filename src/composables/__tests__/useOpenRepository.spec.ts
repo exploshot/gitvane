@@ -35,7 +35,10 @@ describe('useOpenRepository', () => {
   ])('recovers a blocked tab through its canonical selection for %s', async (expectedPath, selectedPath) => {
     openRepository.mockResolvedValue(ok({ kind: 'local', path: selectedPath }))
     canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: selectedPath })
-    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const repository = useRepositoryStore()
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
+      repository.$patch({ repoPath: path, loadState: 'ready' })
+    })
     const picker = useOpenRepository()
 
     await picker.openRepository(expectedPath)
@@ -60,7 +63,10 @@ describe('useOpenRepository', () => {
   it('loads the exact selected local endpoint path and opens the repository view', async () => {
     const path = '/repositories/selected repo '
     openRepository.mockResolvedValue(ok({ kind: 'local', path }))
-    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const repository = useRepositoryStore()
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+    })
     const shell = useShellStore()
     const navigate = vi.spyOn(shell, 'navigate')
     const picker = useOpenRepository()
@@ -76,7 +82,42 @@ describe('useOpenRepository', () => {
     expect(navigate).toHaveBeenCalledWith({ view: 'repository', surface: DEFAULT_REPOSITORY_SURFACE })
     expect(shell.activeView).toBe('repository')
     expect(picker.error.value).toBeNull()
+    expect(picker.openResult.value).toBe('opened')
     expect(picker.opening.value).toBe(false)
+  })
+
+  it('reports a repository load refusal after the picker succeeds', async () => {
+    const path = '/repositories/unavailable'
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Repository is not open in this session.' }
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
+    const repository = useRepositoryStore()
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'error', error: refusal })
+    })
+    const picker = useOpenRepository()
+
+    await picker.openRepository()
+
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(picker.openResult.value).toBe('failed')
+    expect(picker.error.value).toBe(refusal.message)
+    expect(picker.opening.value).toBe(false)
+  })
+
+  it('keeps Open pending when the selected repository is already loading', async () => {
+    const path = '/repositories/loading'
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
+    useWorkspaceStore().openRepositoryTab(path)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: path, loadState: 'loading' })
+    const load = vi.spyOn(repository, 'loadRepository')
+    const picker = useOpenRepository()
+
+    await picker.openRepository()
+
+    expect(load).not.toHaveBeenCalled()
+    expect(picker.openResult.value).toBe('pending')
+    expect(picker.error.value).toBeNull()
   })
 
   it('leaves the current repository and view unchanged on cancellation', async () => {

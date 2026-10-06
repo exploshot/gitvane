@@ -49,7 +49,13 @@ export function useOpenRepository() {
           return
         }
       }
-      await openPath(expectedPath === undefined ? endpoint.path : expectedPath)
+      const loaded = await openPath(expectedPath === undefined ? endpoint.path : expectedPath)
+      if (loaded.status === 'pending') return
+      if (loaded.status === 'unavailable') {
+        error.value = loaded.error?.message ?? REPOSITORY_COPY.unavailableDetail
+        openResult.value = 'failed'
+        return
+      }
       openResult.value = 'opened'
     } catch (reason: unknown) {
       error.value = errorMessage(reason, REPOSITORY_COPY.pickerFailed)

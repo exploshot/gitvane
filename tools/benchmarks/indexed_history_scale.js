@@ -25,6 +25,11 @@
     return container && track ? { container, track } : null
   }
 
+  function targetViewport(path) {
+    const mounted = viewport()
+    return mounted?.container.getAttribute('data-repo-path') === path ? mounted : null
+  }
+
   async function openControl() {
     const started = performance.now()
     while (performance.now() - started < appStartupTimeoutMs) {
@@ -35,16 +40,28 @@
     throw Error('Repository picker is unavailable')
   }
 
+  async function waitForOpen(selection) {
+    const started = performance.now()
+    await frame()
+    while (selection.disabled) {
+      if (performance.now() - started >= appStartupTimeoutMs) throw Error('Repository picker did not settle')
+      await pause()
+    }
+  }
+
   async function waitForIndex(path) {
     const started = performance.now()
     while (performance.now() - started < indexingTimeoutMs) {
-      if (viewport() !== null) {
+      const mounted = targetViewport(path)
+      if (mounted !== null) {
         const state = await invoke('get_commit_index_status', { repoPath: path, seedFilter: null, retryFailed: false })
         if (state.isComplete) {
           if (state.indexedCount < minimumCommits || state.totalCount !== state.indexedCount) {
             throw Error(`Expected at least ${minimumCommits} indexed commits; got ${state.indexedCount}`)
           }
-          return state.indexedCount
+          if (mounted.container.getAttribute('data-index-complete') === 'true'
+            && Number(mounted.container.getAttribute('data-indexed-count')) === state.indexedCount
+            && mounted.container.querySelector(hydratedRowSelector) !== null) return state.indexedCount
         }
       }
       await pause()
@@ -72,8 +89,9 @@
       }
       const selection = await openControl()
       selection.click()
+      await waitForOpen(selection)
       const count = await waitForIndex(path)
-      const mounted = viewport()
+      const mounted = targetViewport(path)
       if (mounted === null) throw Error('Indexed history viewport is unavailable')
       const trackHeight = mounted.track.getBoundingClientRect().height
       if (!Number.isFinite(trackHeight) || trackHeight <= 0 || trackHeight > trackLimitPx) throw Error('Bounded indexed history is not mounted')
@@ -84,8 +102,9 @@
     async seek(path) {
       if (opening.kind !== 'open' || opening.path !== path) throw Error('The benchmark repository is not the active tab')
       const count = opening.indexedCommits
-      const mounted = viewport()
-      if (mounted === null || mounted.container.clientHeight <= 0 || !document.hasFocus() || document.visibilityState !== 'visible') {
+      const mounted = targetViewport(path)
+      if (mounted === null) throw Error('The benchmark repository is not the active tab')
+      if (mounted.container.clientHeight <= 0 || !document.hasFocus() || document.visibilityState !== 'visible') {
         throw Error('A visible, focused history viewport is required')
       }
       const { container, track } = mounted
@@ -99,6 +118,7 @@
       container.dispatchEvent(new Event('scroll'))
       while (performance.now() - started < seekBudgetMs) {
         await frame()
+        if (targetViewport(path)?.container !== container) throw Error('The benchmark repository is not the active tab')
         if (!document.hasFocus() || document.visibilityState !== 'visible') throw Error('History viewport lost focus or visibility during the seek')
         const rendered = [...container.querySelectorAll(hydratedRowSelector)]
         const reached = rendered.some(row => Math.abs(Number(row.getAttribute('data-index-row')) - target) <= seekToleranceRows)

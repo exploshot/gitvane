@@ -14,12 +14,18 @@ const VIEWPORT_HEIGHT = 560
 const PATH = '/repo'
 const PROFILE = 'debug'
 
-function harness(indexStatus = { indexedCount: COUNT, totalCount: COUNT, isComplete: true }, clockStep = 1, mountedRows = 1, controlWaits = 0) {
+function harness(indexStatus = { indexedCount: COUNT, totalCount: COUNT, isComplete: true }, clockStep = 1, mountedRows = 1, controlWaits = 0, options = {}) {
   let elapsed = 0
-  let opened = false
+  let activePath = options.restoredPath ?? null
+  let openFrames = 0
+  let frames = 0
+  let uiPauses = 0
+  let uiReady = options.uiReadyAfterPauses === undefined
+  let hydrated = options.hydrateAfterPauses === undefined
   let scrolled = false
   let controlChecks = 0
   const calls = []
+  const events = []
   const row = {
     getAttribute(name) {
       assert.equal(name, 'data-index-row')
@@ -32,8 +38,15 @@ function harness(indexStatus = { indexedCount: COUNT, totalCount: COUNT, isCompl
     clientHeight: VIEWPORT_HEIGHT,
     scrollTop: 0,
     dispatchEvent() { scrolled = true },
+    getAttribute(name) {
+      if (name === 'data-repo-path') return activePath
+      if (name === 'data-index-complete') return uiReady ? 'true' : 'false'
+      if (name === 'data-indexed-count') return String(uiReady ? COUNT : COUNT - 1)
+      throw Error(`Unexpected attribute ${name}`)
+    },
     querySelector(selector) {
       if (selector === '[data-ui="indexed-history-track"]') return track
+      if (selector === '[data-index-row][data-index-commit-sha]') return uiReady && hydrated ? row : null
       assert.equal(selector, '[data-index-row]')
       return row
     },
@@ -42,21 +55,36 @@ function harness(indexStatus = { indexedCount: COUNT, totalCount: COUNT, isCompl
       return scrolled ? Array.from({ length: mountedRows }, () => row) : []
     },
   }
+  const selection = {
+    disabled: false,
+    click() { this.disabled = true; events.push('click') },
+  }
+  function advance() {
+    if (selection.disabled) {
+      openFrames += 1
+      if (openFrames >= (options.openFrames ?? 1)) {
+        selection.disabled = false
+        activePath = options.openPath ?? PATH
+        events.push('settled')
+      }
+    }
+  }
   const document = {
     hasFocus: () => true,
     visibilityState: 'visible',
     querySelector(selector) {
       if (selector === '[data-ui="repo-source.open"]') {
         controlChecks += 1
-        return controlChecks <= controlWaits ? null : { disabled: false, click() { opened = true } }
+        return controlChecks <= controlWaits ? null : selection
       }
       assert.equal(selector, '[data-ui="indexed-history-scroll"]')
-      return opened ? container : null
+      return activePath === null ? null : container
     },
   }
   const context = {
     document,
     window: { __TAURI_INTERNALS__: { invoke: async (command, args) => {
+      events.push('status')
       calls.push([command, args])
       return indexStatus
     } } },
@@ -65,12 +93,23 @@ function harness(indexStatus = { indexedCount: COUNT, totalCount: COUNT, isCompl
     innerHeight: 800,
     devicePixelRatio: 1,
     performance: { now: () => (elapsed += clockStep) },
-    requestAnimationFrame: callback => callback(),
-    setTimeout: callback => callback(),
+    requestAnimationFrame: callback => {
+      frames += 1
+      advance()
+      if (frames === options.switchAtFrame) activePath = '/other'
+      callback()
+    },
+    setTimeout: callback => {
+      advance()
+      uiPauses += 1
+      if (!uiReady && uiPauses >= options.uiReadyAfterPauses) { uiReady = true; events.push('ui-ready') }
+      if (!hydrated && uiPauses >= options.hydrateAfterPauses) { hydrated = true; events.push('hydrated') }
+      callback()
+    },
     Event,
   }
   vm.runInNewContext(readFileSync(SOURCE, 'utf8'), context)
-  return { context, container, calls }
+  return { context, container, calls, events, activate: path => { activePath = path } }
 }
 
 test('bundled probe opens through the app and reads typed index status', async () => {
@@ -82,6 +121,43 @@ test('bundled probe opens through the app and reads typed index status', async (
   assert.equal(calls.length, 1)
   assert.equal(calls[0][0], 'get_commit_index_status')
   assert.equal(JSON.stringify(calls[0][1]), JSON.stringify({ repoPath: PATH, seedFilter: null, retryFailed: false }))
+})
+
+test('restored history waits for Open to settle and the requested repository to become active', async () => {
+  const { context, events, calls } = harness(undefined, 1, 1, 0, { restoredPath: '/restored', openFrames: 3 })
+  const opened = await context.window.gitvaneScaleBenchmark.open(PATH, PROFILE)
+  assert.equal(opened.path, PATH)
+  assert.equal(calls.length, 1)
+  assert.ok(events.indexOf('settled') < events.indexOf('status'))
+})
+
+test('a restored viewport for another repository cannot satisfy Open or seek', async () => {
+  const { context, calls } = harness(undefined, 100_000, 1, 0, { restoredPath: '/restored', openPath: '/other' })
+  await assert.rejects(context.window.gitvaneScaleBenchmark.open(PATH, PROFILE), /History indexing did not complete/)
+  assert.equal(calls.length, 0)
+  const ready = harness()
+  const benchmark = ready.context.window.gitvaneScaleBenchmark
+  benchmark.startOpen(PATH, PROFILE)
+  while (benchmark.openStatus().kind === 'pending') await Promise.resolve()
+  ready.activate('/other')
+  await assert.rejects(benchmark.seek(PATH), /benchmark repository is not the active tab/)
+})
+
+test('deep seek stops when another repository becomes active during a frame', async () => {
+  const { context } = harness(undefined, 1, 1, 0, { switchAtFrame: 2 })
+  const benchmark = context.window.gitvaneScaleBenchmark
+  benchmark.startOpen(PATH, PROFILE)
+  while (benchmark.openStatus().kind === 'pending') await Promise.resolve()
+  await assert.rejects(benchmark.seek(PATH), /benchmark repository is not the active tab/)
+})
+
+test('Open waits for the completed index and hydrated rows in the target viewport', async () => {
+  const { context, calls, events } = harness(undefined, 1, 1, 0, { uiReadyAfterPauses: 2, hydrateAfterPauses: 3 })
+  const opened = await context.window.gitvaneScaleBenchmark.open(PATH, PROFILE)
+  assert.equal(opened.indexedCommits, COUNT)
+  assert.equal(calls.length, 4)
+  assert.ok(events.indexOf('ui-ready') < events.lastIndexOf('status'))
+  assert.ok(events.indexOf('hydrated') < events.lastIndexOf('status'))
 })
 
 test('deep seek accepts a hydrated indexed commit row in a bounded window', async () => {

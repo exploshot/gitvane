@@ -74,6 +74,7 @@ const FIRST_ATTEMPT: u64 = 0;
 const SCHEDULER_RESULT_MISSING: &str = "agent run scheduler returned no result";
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
+const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -182,7 +183,7 @@ struct OutputSlot {
     value: AsyncMutex<Option<Result<AgentRunOutput>>>,
     artifact_root: Option<PathBuf>,
     artifact_kind: String,
-    artifact_persisted: AtomicBool,
+    artifact_id: AsyncMutex<Option<String>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,
@@ -309,6 +310,17 @@ pub struct RunServices {
 }
 
 impl RunServices {
+    pub fn conflict_available(&self) -> bool {
+        self.reconciled.load(Ordering::Acquire)
+            && self.history_root.is_some()
+            && self.runner_configured
+            && self.runner.isolation() == IsolationClass::MicroVm
+            && self.account_pool.is_some()
+            && self.lane_dispatcher.is_some()
+            && self.launch.resolve(LOCAL_TASK_PROFILE).is_ok()
+            && self.launch.resolve_guest(LOCAL_TASK_PROFILE).is_ok()
+    }
+
     pub fn new_isolated(
         scope: Arc<RepositoryScope>,
         store: Arc<SqlStore>,
@@ -1175,7 +1187,7 @@ impl RunServices {
                         "{RUN_OUTPUT_ARTIFACT_KIND}-{}",
                         running.run.attempt.value()
                     ),
-                    artifact_persisted: AtomicBool::new(false),
+                    artifact_id: AsyncMutex::new(None),
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
@@ -1217,7 +1229,9 @@ impl RunServices {
                                 }
                                 .await;
                                 match persistence {
-                                    Ok(_) => slot.artifact_persisted.store(true, Ordering::Release),
+                                    Ok(artifact) => {
+                                        *slot.artifact_id.lock().await = Some(artifact.id);
+                                    }
                                     Err(error) => eprintln!("agent output artifact retry: {error}"),
                                 }
                             }
@@ -1863,21 +1877,32 @@ impl RunServices {
             let mut value = slot.value.lock().await;
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
-                && !slot.artifact_persisted.load(Ordering::Acquire)
             {
-                crate::agent_history::AgentHistoryService::new(
+                let history = crate::agent_history::AgentHistoryService::new(
                     Arc::clone(&self.store),
                     root.clone(),
-                )
-                .record_artifact(
-                    run_id,
-                    None,
-                    slot.artifact_kind.clone(),
-                    output.text().as_str().as_bytes().to_vec(),
-                    now_ms()?,
-                )
-                .await?;
-                slot.artifact_persisted.store(true, Ordering::Release);
+                );
+                let mut artifact_id = slot.artifact_id.lock().await;
+                if artifact_id.is_none() {
+                    let artifact = history
+                        .record_artifact(
+                            run_id,
+                            None,
+                            slot.artifact_kind.clone(),
+                            output.text().as_str().as_bytes().to_vec(),
+                            now_ms()?,
+                        )
+                        .await?;
+                    *artifact_id = Some(artifact.id);
+                }
+                let id = artifact_id.as_ref().ok_or_else(persistence)?;
+                let chunk =
+                    history.artifact_chunk(id.clone(), 0, RUN_OUTPUT_ARTIFACT_READ_BYTES).await?;
+                if !chunk.eof || chunk.bytes.as_slice() != output.text().as_str().as_bytes() {
+                    return Err(run_error(AgentRunError::OutputInvalid {
+                        run_id: run_id.to_hex(),
+                    }));
+                }
             }
             if value.is_some() {
                 self.store.consume_agent_run_unread_output(run_id).await?;

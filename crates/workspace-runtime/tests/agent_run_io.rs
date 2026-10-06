@@ -4,7 +4,9 @@ use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, MicroVmBackendHandle,
     RunContext, RunHandle, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
 };
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
     MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunTerminal,
@@ -381,6 +383,35 @@ async fn validated_run_output_is_a_durable_verified_artifact() {
         .await
         .expect("verified artifact");
     assert_eq!(chunk.bytes, COMPLETE_OUTPUT.as_bytes());
+}
+
+#[tokio::test]
+async fn validated_output_refuses_tampered_persisted_artifact() {
+    let fixture = fixture().await;
+    let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+    fixture.services.submit(run.clone()).await.expect("submit");
+    let artifact_id = tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        loop {
+            let detail = fixture
+                .store
+                .get_agent_run_detail(run.run_id, None, None, 10)
+                .await
+                .expect("detail");
+            if let Some(artifact) = detail.artifacts.first() {
+                break artifact.id.clone();
+            }
+            tokio::time::sleep(SETTLEMENT_POLL).await;
+        }
+    })
+    .await
+    .expect("persisted artifact");
+    std::fs::write(fixture._scratch.path().join("agent-artifacts").join(&artifact_id), b"tampered")
+        .expect("tamper artifact");
+    assert!(matches!(
+        fixture.services.read_validated_output(run.run_id).await,
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactDigestMismatch { .. } })
+    ));
+    assert!(fixture.store.agent_run_has_unread_output(run.run_id).await.expect("unread marker"));
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@ pub mod agent_run_commands;
 pub mod agent_tooling_commands;
 pub mod branch_hygiene_commands;
 pub mod branch_integration_commands;
+pub mod conflict_agent_commands;
 pub mod dependency_insights_commands;
 pub mod desktop_workers;
 pub mod error;
@@ -135,6 +136,11 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_bus_commands::unsubscribe_bus_changes,
             agent_run_commands::start_agent_run,
             agent_run_commands::get_agent_author_artifact,
+            conflict_agent_commands::conflict_agent_available,
+            conflict_agent_commands::get_conflict_agent_bundle,
+            conflict_agent_commands::dispatch_conflict_agent,
+            conflict_agent_commands::get_conflict_agent_proposal,
+            conflict_agent_commands::accept_conflict_agent_proposal,
             agent_run_commands::get_agent_run,
             agent_run_commands::get_agent_run_detail,
             agent_run_commands::read_agent_artifact_chunk,

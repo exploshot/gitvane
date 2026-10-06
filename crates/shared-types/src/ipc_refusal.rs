@@ -4,6 +4,9 @@ use specta::Type;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
+    ConflictAgent {
+        reason: IpcConflictAgentRefusal,
+    },
     AgentBus {
         reason: IpcAgentBusRefusal,
     },
@@ -76,6 +79,7 @@ pub enum IpcRefusal {
 impl IpcRefusal {
     pub fn matches_code(&self, code: &str) -> bool {
         match self {
+            Self::ConflictAgent { .. } => code == "conflict_agent_refused",
             Self::AgentBus { reason } => code == reason.code(),
             Self::AgentRun { reason } => code == reason.code(),
             Self::AgentTooling { reason } => code == reason.code(),
@@ -104,6 +108,30 @@ impl IpcRefusal {
             Self::PullRequestStart { .. } => code == "pull_request_start",
             Self::ReviewOrderRules { .. } => code == "review_order_rules",
             Self::DependencyInsights { .. } => code == "dependency_insights",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcConflictAgentRefusal {
+    InvalidBundle,
+    OutsideConflictSet,
+    EmptyResolutions,
+    AcceptanceRequired,
+    NodeMismatch,
+    Unavailable,
+}
+
+impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
+    fn from(reason: &shared_errors::ConflictAgentRefusal) -> Self {
+        match reason {
+            shared_errors::ConflictAgentRefusal::InvalidBundle => Self::InvalidBundle,
+            shared_errors::ConflictAgentRefusal::OutsideConflictSet => Self::OutsideConflictSet,
+            shared_errors::ConflictAgentRefusal::EmptyResolutions => Self::EmptyResolutions,
+            shared_errors::ConflictAgentRefusal::AcceptanceRequired => Self::AcceptanceRequired,
+            shared_errors::ConflictAgentRefusal::NodeMismatch => Self::NodeMismatch,
+            shared_errors::ConflictAgentRefusal::Unavailable => Self::Unavailable,
         }
     }
 }
@@ -1331,6 +1359,9 @@ impl From<&shared_errors::BranchIntegrationRejection> for IpcBranchIntegrationRe
 
 pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
+        shared_errors::Error::ConflictAgentRefused { reason } => {
+            Some(IpcRefusal::ConflictAgent { reason: reason.into() })
+        }
         shared_errors::Error::AgentBus { reason } => {
             Some(IpcRefusal::AgentBus { reason: reason.into() })
         }

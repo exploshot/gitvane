@@ -391,6 +391,8 @@ fn de_proposals<'de, D: serde::Deserializer<'de>>(
 pub struct AgentRunInput {
     instructions: BoundedText,
     context_refs: Vec<AgentContextRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conflict_bundle: Option<crate::ConflictAgentBundle>,
     #[serde(default)]
     provider_model: Option<crate::agent_tooling::ModelField>,
     #[serde(default)]
@@ -405,6 +407,8 @@ struct WireAgentRunInput {
     #[serde(deserialize_with = "de_context_refs")]
     context_refs: Vec<AgentContextRef>,
     #[serde(default)]
+    conflict_bundle: Option<crate::ConflictAgentBundle>,
+    #[serde(default)]
     provider_model: Option<crate::agent_tooling::ModelField>,
     #[serde(default)]
     account_pin: Option<AccountId>,
@@ -415,7 +419,22 @@ impl AgentRunInput {
         if instructions.as_str().trim().is_empty() || context_refs.len() > MAX_AGENT_CONTEXT_REFS {
             return Err(invalid_request());
         }
-        Ok(Self { instructions, context_refs, provider_model: None, account_pin: None })
+        Ok(Self {
+            instructions,
+            context_refs,
+            conflict_bundle: None,
+            provider_model: None,
+            account_pin: None,
+        })
+    }
+
+    pub fn with_conflict_bundle(mut self, bundle: crate::ConflictAgentBundle) -> Self {
+        self.conflict_bundle = Some(bundle);
+        self
+    }
+
+    pub fn conflict_bundle(&self) -> Option<&crate::ConflictAgentBundle> {
+        self.conflict_bundle.as_ref()
     }
 
     pub fn with_provider_model(mut self, provider_model: crate::agent_tooling::ModelField) -> Self {
@@ -459,6 +478,7 @@ impl TryFrom<WireAgentRunInput> for AgentRunInput {
 
     fn try_from(wire: WireAgentRunInput) -> Result<Self> {
         let mut input = Self::new(wire.instructions, wire.context_refs)?;
+        input.conflict_bundle = wire.conflict_bundle;
         input.provider_model = wire.provider_model;
         input.account_pin = wire.account_pin;
         Ok(input)
@@ -559,6 +579,9 @@ impl AgentRunRequest {
             return Err(invalid_request());
         }
         input.validate()?;
+        if kind != RunKind::Conflict && input.conflict_bundle().is_some() {
+            return Err(invalid_request());
+        }
         Ok(Self { run_id, repository_path, kind, task_ref, required_isolation, input })
     }
 }

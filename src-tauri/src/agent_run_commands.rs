@@ -175,6 +175,11 @@ pub async fn start_agent_run(
     request: AgentRunRequest,
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRun, IpcError> {
+    if request.kind == shared_types::agent_runtime::RunKind::Conflict {
+        return Err(IpcError::from(Error::ConflictAgentRefused {
+            reason: shared_errors::ConflictAgentRefusal::InvalidBundle,
+        }));
+    }
     services.submit(request).await.map_err(IpcError::from)
 }
 

@@ -106,6 +106,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => "agent_run_stop_unconfirmed", Conflict,
     Error::AgentRun { reason: AgentRunError::Persistence } => "agent_run_persistence", Internal,
     Error::AgentRun { reason: AgentRunError::RandomUnavailable } => "agent_run_random_unavailable", Internal,
+    Error::ConflictAgentRefused { .. } => "conflict_agent_refused", Refused,
     Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest } => "agent_history_invalid_request", InvalidInput,
     Error::AgentHistory { reason: AgentHistoryRejection::ArtifactMissing { .. } } => "agent_history_artifact_missing", NotFound,
     Error::AgentHistory { reason: AgentHistoryRejection::ArtifactDigestMismatch { .. } } => "agent_history_artifact_digest_mismatch", Conflict,

@@ -10,6 +10,11 @@ pub mod agent_bus;
 pub mod agent_history;
 pub mod agent_lease;
 pub mod agent_runtime;
+pub mod conflict_agent;
+pub use conflict_agent::{
+    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentProposal,
+    ConflictAgentStages,
+};
 pub mod agent_tooling;
 pub mod guest_manifest;
 pub mod microvm;
@@ -634,7 +639,7 @@ pub struct RebasePause {
     pub next_step_index: u32,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictBlob {
     pub oid: String,

@@ -7,13 +7,15 @@ use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentRetentionPolicy, AgentRetentionSweep, AgentRunDetail,
 };
 use shared_types::agent_runtime::AgentRunId;
-use store::{AGENT_RETENTION_BATCH_MAX, SqlStore};
+use store::{AGENT_RETENTION_BATCH_MAX, AGENT_RUN_PAGE_LIMIT, SqlStore};
 use tokio::sync::watch;
 
 pub const DEFAULT_AGENT_RETENTION_POLICY: AgentRetentionPolicy =
     AgentRetentionPolicy { terminal_run_age_ms: 30 * 24 * 60 * 60 * 1000, max_terminal_runs: 1000 };
 pub const AGENT_HISTORY_RETENTION_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub const AGENT_HISTORY_SWEEP_BATCHES_PER_TICK: u32 = 8;
+const RUN_OUTPUT_ARTIFACT_PREFIX: &str = "run-output-";
+const RUN_OUTPUT_READ_BYTES: u32 = 64 * 1024;
 
 pub struct AgentHistoryService {
     store: Arc<SqlStore>,
@@ -44,6 +46,24 @@ impl AgentHistoryService {
         self.store
             .read_agent_artifact_chunk(&self.app_data_dir, artifact_id, offset, max_bytes)
             .await
+    }
+
+    pub async fn run_output_text(&self, run_id: AgentRunId) -> Result<String> {
+        let detail = self.detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT).await?;
+        let kind = format!("{RUN_OUTPUT_ARTIFACT_PREFIX}{}", detail.run.attempt.value());
+        let mut matching = detail.artifacts.iter().filter(|artifact| artifact.kind == kind);
+        let artifact = matching.next().ok_or_else(|| Error::AgentHistory {
+            reason: AgentHistoryRejection::ArtifactMissing { artifact_id: run_id.to_hex() },
+        })?;
+        if matching.next().is_some() || artifact.size_bytes > u64::from(RUN_OUTPUT_READ_BYTES) {
+            return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
+        }
+        let chunk = self.artifact_chunk(artifact.id.clone(), 0, RUN_OUTPUT_READ_BYTES).await?;
+        if !chunk.eof || chunk.bytes.len() as u64 != artifact.size_bytes {
+            return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
+        }
+        String::from_utf8(chunk.bytes)
+            .map_err(|_| Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
     }
 
     pub async fn record_artifact(

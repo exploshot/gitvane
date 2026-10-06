@@ -12,10 +12,10 @@ EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 3),
     'crates/git-engine': ('git-engine', 147),
     'crates/store': ('store', 97),
-    'src-tauri': ('ngg', 78),
+    'src-tauri': ('ngg', 79),
     'crates/providers': ('providers', 49),
-    'crates/shared-types': ('shared-types', 55),
-    'crates/workspace-runtime': ('workspace-runtime', 50),
+    'crates/shared-types': ('shared-types', 56),
+    'crates/workspace-runtime': ('workspace-runtime', 51),
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)

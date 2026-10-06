@@ -1,0 +1,195 @@
+use std::collections::BTreeSet;
+
+use shared_errors::{ConflictAgentRefusal, Error, Result};
+use shared_types::{
+    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentProposal,
+    ConflictAgentStages, ConflictResolution, MergeConflict, StackOperation, StackOperationKind,
+    StackOperationState, StackPauseReason,
+};
+
+pub fn bundle_for_paused_node(
+    repo_path: &str,
+    operation: &StackOperation,
+    branch_name: &str,
+) -> Result<ConflictAgentBundle> {
+    if operation.kind != StackOperationKind::Restack {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
+    }
+    let StackOperationState::Paused { pauses } = &operation.state else {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
+    };
+    let mut matching = pauses.iter().filter(|pause| pause.branch_name == branch_name);
+    let pause = matching.next().ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
+    if matching.next().is_some()
+        || pause.reason != StackPauseReason::Conflict
+        || pause.conflicted_paths.is_empty()
+    {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
+    }
+    let repository_identity = git_engine::repository_identity(repo_path)
+        .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+    let worktree_identity = git_engine::repository_identity(&pause.worktree_path)
+        .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+    if repository_identity != worktree_identity {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
+    }
+    let source_checkout =
+        std::fs::canonicalize(repo_path).map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+    let paused_checkout = std::fs::canonicalize(&pause.worktree_path)
+        .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+    if source_checkout == paused_checkout {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
+    }
+    let worktrees = git_engine::list_worktrees(repo_path)
+        .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+    if !worktrees
+        .iter()
+        .any(|worktree| std::path::Path::new(&worktree.path) == paused_checkout.as_path())
+    {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
+    }
+    let conflicts = git_engine::get_merge_conflicts(&pause.worktree_path)
+        .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
+    seal_paused_conflicts(operation, branch_name, conflicts)
+}
+
+pub fn seal_paused_conflicts(
+    operation: &StackOperation,
+    branch_name: &str,
+    conflicts: Vec<MergeConflict>,
+) -> Result<ConflictAgentBundle> {
+    let StackOperationState::Paused { pauses } = &operation.state else {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
+    };
+    let pause = pauses
+        .iter()
+        .find(|pause| {
+            pause.branch_name == branch_name && pause.reason == StackPauseReason::Conflict
+        })
+        .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
+    let expected: BTreeSet<&str> = pause.conflicted_paths.iter().map(String::as_str).collect();
+    let actual: BTreeSet<&str> = conflicts.iter().map(|conflict| conflict.path.as_str()).collect();
+    if expected.len() != pause.conflicted_paths.len()
+        || actual.len() != conflicts.len()
+        || expected != actual
+    {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
+    }
+    let paths = conflicts
+        .into_iter()
+        .map(|conflict| ConflictAgentPath {
+            path: conflict.path,
+            stages: ConflictAgentStages {
+                ancestor: conflict.ancestor,
+                ours: conflict.ours,
+                theirs: conflict.theirs,
+            },
+        })
+        .collect();
+    ConflictAgentBundle::seal(
+        ConflictAgentNodeIdentity {
+            stack_id: operation.stack_id.clone(),
+            operation_id: operation.id.clone(),
+            branch_name: branch_name.to_owned(),
+        },
+        paths,
+    )
+}
+
+pub fn validate_conflict_agent_proposal(
+    bundle: &ConflictAgentBundle,
+    proposal: &ConflictAgentProposal,
+) -> Result<()> {
+    if bundle.node() != &proposal.node {
+        return Err(refused(ConflictAgentRefusal::NodeMismatch));
+    }
+    if proposal.resolutions.is_empty() {
+        return Err(refused(ConflictAgentRefusal::EmptyResolutions));
+    }
+    let allowed: BTreeSet<&str> = bundle.paths().iter().map(|entry| entry.path.as_str()).collect();
+    let mut proposed = BTreeSet::new();
+    if proposal.resolutions.iter().any(|resolution| {
+        !allowed.contains(resolution.path.as_str()) || !proposed.insert(resolution.path.as_str())
+    }) {
+        return Err(refused(ConflictAgentRefusal::OutsideConflictSet));
+    }
+    git_engine::validate_conflict_resolutions(&proposal.resolutions)?;
+    Ok(())
+}
+
+pub fn proposal_from_output(
+    bundle: &ConflictAgentBundle,
+    output: &str,
+) -> Result<ConflictAgentProposal> {
+    let mut candidate = None;
+    let mut streamed = false;
+    let mut completed = false;
+    for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        let event: serde_json::Value =
+            serde_json::from_str(line).map_err(|_| refused(ConflictAgentRefusal::InvalidBundle))?;
+        if event.get("node").is_some() && event.get("resolutions").is_some() {
+            candidate = Some(line.to_owned());
+            continue;
+        }
+        streamed = true;
+        match event.get("type").and_then(serde_json::Value::as_str) {
+            Some("result") => {
+                completed =
+                    event.get("is_error").and_then(serde_json::Value::as_bool) == Some(false);
+            }
+            Some("turn.completed") => completed = true,
+            Some("turn.failed" | "error") => completed = false,
+            Some("assistant") => {
+                let blocks = event
+                    .get("message")
+                    .and_then(|message| message.get("content"))
+                    .and_then(serde_json::Value::as_array)
+                    .ok_or_else(|| refused(ConflictAgentRefusal::InvalidBundle))?;
+                for block in blocks {
+                    if block.get("type").and_then(serde_json::Value::as_str) == Some("text") {
+                        candidate = block
+                            .get("text")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                    }
+                }
+            }
+            Some("item.completed") => {
+                let item = event.get("item");
+                if item.and_then(|item| item.get("type")).and_then(serde_json::Value::as_str)
+                    == Some("agent_message")
+                {
+                    candidate = item
+                        .and_then(|item| item.get("text"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned);
+                }
+            }
+            _ => {}
+        }
+    }
+    if streamed && !completed {
+        return Err(refused(ConflictAgentRefusal::InvalidBundle));
+    }
+    let text = candidate.ok_or_else(|| refused(ConflictAgentRefusal::InvalidBundle))?;
+    let proposal: ConflictAgentProposal =
+        serde_json::from_str(&text).map_err(|_| refused(ConflictAgentRefusal::InvalidBundle))?;
+    validate_conflict_agent_proposal(bundle, &proposal)?;
+    Ok(proposal)
+}
+
+pub fn accept_conflict_agent_proposal(
+    bundle: &ConflictAgentBundle,
+    proposal: ConflictAgentProposal,
+    accepted: bool,
+) -> Result<Vec<ConflictResolution>> {
+    validate_conflict_agent_proposal(bundle, &proposal)?;
+    if !accepted {
+        return Err(refused(ConflictAgentRefusal::AcceptanceRequired));
+    }
+    Ok(proposal.resolutions)
+}
+
+fn refused(reason: ConflictAgentRefusal) -> Error {
+    Error::ConflictAgentRefused { reason }
+}

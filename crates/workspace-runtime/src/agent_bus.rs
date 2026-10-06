@@ -67,11 +67,15 @@ pub struct BusService {
 
 impl BusService {
     pub fn new(store: GuiBusStore) -> Self {
-        Self::with_clock(store, Arc::new(SystemBusClock))
+        Self::clocked(store, Arc::new(SystemBusClock))
     }
 
     #[cfg(feature = "test-support")]
     pub fn with_clock(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
+        Self::clocked(store, clock)
+    }
+
+    fn clocked(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
         let (overlap_changes, _) = watch::channel(None);
         Self {
             store: Arc::new(store),

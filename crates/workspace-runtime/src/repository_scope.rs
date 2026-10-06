@@ -876,8 +876,12 @@ impl RepositoryScope {
             }
             other => other,
         })?;
+        #[cfg(unix)]
         let (directory_identity, directory_pin) =
             pin_authorized_directory(path, &canonical, &grant)?;
+        #[cfg(not(unix))]
+        let (directory_identity, directory_pin) = RepositoryIdentity::open_directory(&canonical)
+            .map_err(map_repository_identity_error)?;
         if RepositoryIdentity::from_directory(&canonical).map_err(map_repository_identity_error)?
             != directory_identity
         {

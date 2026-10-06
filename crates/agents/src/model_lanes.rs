@@ -2,8 +2,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use providers::model_lanes::{
-    ModelHttpTransport, ModelKeychain, ModelRunOutcome, run_api_key_model, run_local_model,
-    validate_api_model_endpoint,
+    ApiKeyModelLane, ModelHttpTransport, ModelKeychain, ModelRunOutcome, run_api_key_model,
+    run_local_model, validate_api_model_endpoint,
 };
 use providers::model_tooling::{LocalModelEndpoint, ModelVendor};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
@@ -60,11 +60,9 @@ impl LaneLaunch {
             Self::Subscription(_) => Err(rejected(AgentToolingRejection::ProtocolRejected)),
             Self::ApiKey { endpoint, handle, model, input, vendor } => {
                 run_api_key_model(
-                    endpoint,
-                    handle,
+                    ApiKeyModelLane { endpoint: endpoint, handle: handle, vendor: *vendor },
                     model,
                     input,
-                    *vendor,
                     observed_at_ms,
                     keychain,
                     transport,

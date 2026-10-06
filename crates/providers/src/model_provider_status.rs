@@ -40,8 +40,7 @@ fn subscription_command(tool: AccountToolKind) -> (&'static str, &'static str, &
 
 pub fn terminal_login_command(tool: AccountToolKind, profile: &Path) -> Result<String> {
     let (environment, program, arguments) = subscription_command(tool);
-    let profile =
-        profile.to_str().ok_or_else(|| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let profile = profile.to_str().ok_or(Error::AgentRun { reason: AgentRunError::Persistence })?;
     let escaped = profile.replace('\'', "'\\''");
     Ok(format!(
         "{ENV_EXECUTABLE} -i {TERMINAL_PATH} HOME='{escaped}' XDG_CONFIG_HOME='{escaped}' {environment}='{escaped}' {program} {arguments}"

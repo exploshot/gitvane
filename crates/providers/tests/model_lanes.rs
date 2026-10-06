@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
 use providers::model_lanes::{
-    ModelHttpFuture, ModelHttpReply, ModelHttpTransport, ModelKeychain, ModelRunOutcome,
-    ModelSecret, run_api_key_model, run_local_model, validate_api_model_endpoint,
+    ApiKeyModelLane, ModelHttpFuture, ModelHttpReply, ModelHttpTransport, ModelKeychain,
+    ModelRunOutcome, ModelSecret, run_api_key_model, run_local_model, validate_api_model_endpoint,
 };
 use providers::model_tooling::{LocalModelEndpoint, ModelVendor};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
@@ -79,11 +79,9 @@ async fn api_key_is_read_at_request_time_and_never_serialized_or_logged() {
     let transport = FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS);
     assert_eq!(keychain.handles.lock().expect("handles").len(), 0);
     let outcome = run_api_key_model(
-        API_ENDPOINT,
-        HANDLE,
+        ApiKeyModelLane { endpoint: API_ENDPOINT, handle: HANDLE, vendor: ModelVendor::OpenAi },
         &model(),
         INPUT,
-        ModelVendor::OpenAi,
         NOW_MS,
         &keychain,
         &transport,
@@ -150,11 +148,9 @@ async fn quota_without_reset_is_reported_with_absent_reset() {
         r#"{"error":{"code":"insufficient_quota"}}"#,
     );
     let outcome = run_api_key_model(
-        API_ENDPOINT,
-        HANDLE,
+        ApiKeyModelLane { endpoint: API_ENDPOINT, handle: HANDLE, vendor: ModelVendor::OpenAi },
         &model(),
         INPUT,
-        ModelVendor::OpenAi,
         NOW_MS,
         &keychain,
         &transport,
@@ -207,11 +203,9 @@ async fn anthropic_messages_uses_vendor_wire_contract_and_validates_output() {
     let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
     let transport = FakeTransport::new(StatusCode::OK, HeaderMap::new(), ANTHROPIC_SUCCESS);
     let result = run_api_key_model(
-        API_ENDPOINT,
-        HANDLE,
+        ApiKeyModelLane { endpoint: API_ENDPOINT, handle: HANDLE, vendor: ModelVendor::Anthropic },
         &model(),
         INPUT,
-        ModelVendor::Anthropic,
         NOW_MS,
         &keychain,
         &transport,
@@ -247,11 +241,9 @@ async fn anthropic_rejects_success_shaped_body_on_http_failure() {
     let transport =
         FakeTransport::new(StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), ANTHROPIC_SUCCESS);
     let result = run_api_key_model(
-        API_ENDPOINT,
-        HANDLE,
+        ApiKeyModelLane { endpoint: API_ENDPOINT, handle: HANDLE, vendor: ModelVendor::Anthropic },
         &model(),
         INPUT,
-        ModelVendor::Anthropic,
         NOW_MS,
         &keychain,
         &transport,
@@ -269,11 +261,9 @@ async fn non_json_429_is_a_rate_limit_and_anthropic_error_type_is_classified() {
     let transport =
         FakeTransport::new(StatusCode::TOO_MANY_REQUESTS, headers, "temporarily unavailable");
     let result = run_api_key_model(
-        API_ENDPOINT,
-        HANDLE,
+        ApiKeyModelLane { endpoint: API_ENDPOINT, handle: HANDLE, vendor: ModelVendor::Anthropic },
         &model(),
         INPUT,
-        ModelVendor::Anthropic,
         NOW_MS,
         &keychain,
         &transport,
@@ -291,11 +281,9 @@ async fn non_json_429_is_a_rate_limit_and_anthropic_error_type_is_classified() {
         r#"{"type":"error","error":{"type":"credit_balance_exhausted","message":"quota"}}"#,
     );
     let result = run_api_key_model(
-        API_ENDPOINT,
-        HANDLE,
+        ApiKeyModelLane { endpoint: API_ENDPOINT, handle: HANDLE, vendor: ModelVendor::Anthropic },
         &model(),
         INPUT,
-        ModelVendor::Anthropic,
         NOW_MS,
         &keychain,
         &transport,
@@ -311,11 +299,9 @@ async fn non_json_429_is_a_rate_limit_and_anthropic_error_type_is_classified() {
         r#"{"type":"error","error":{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
     );
     let result = run_api_key_model(
-        API_ENDPOINT,
-        HANDLE,
+        ApiKeyModelLane { endpoint: API_ENDPOINT, handle: HANDLE, vendor: ModelVendor::Anthropic },
         &model(),
         INPUT,
-        ModelVendor::Anthropic,
         NOW_MS,
         &keychain,
         &transport,

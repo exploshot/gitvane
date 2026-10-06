@@ -375,19 +375,24 @@ async fn send_model(
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct ApiKeyModelLane<'a> {
+    pub endpoint: &'a str,
+    pub handle: &'a str,
+    pub vendor: ModelVendor,
+}
+
 pub async fn run_api_key_model(
-    endpoint: &str,
-    handle: &str,
+    lane: ApiKeyModelLane<'_>,
     model: &ModelField,
     input: &str,
-    vendor: ModelVendor,
     observed_at_ms: i64,
     keychain: &dyn ModelKeychain,
     transport: &dyn ModelHttpTransport,
 ) -> Result<ModelRunOutcome> {
-    let origin = checked_api_endpoint(endpoint)?;
-    let secret = keychain.read(handle)?;
-    send_model(origin, model, input, Some(&secret), vendor, observed_at_ms, transport).await
+    let origin = checked_api_endpoint(lane.endpoint)?;
+    let secret = keychain.read(lane.handle)?;
+    send_model(origin, model, input, Some(&secret), lane.vendor, observed_at_ms, transport).await
 }
 
 pub async fn run_local_model(

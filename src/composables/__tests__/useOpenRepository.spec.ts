@@ -30,6 +30,22 @@ afterEach(() => {
 })
 
 describe('useOpenRepository', () => {
+  it('reloads a ready repository after the native picker renews its grant', async () => {
+    const path = '/repositories/open'
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
+    useWorkspaceStore().openRepositoryTab(path)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: path, loadState: 'ready' })
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
+
+    const picker = useOpenRepository()
+    await picker.openRepository()
+
+    expect(load).toHaveBeenCalledOnce()
+    expect(load).toHaveBeenCalledWith(path, useWorkspaceStore().repositoryTabFor(path)?.id)
+    expect(picker.openResult.value).toBe('opened')
+  })
+
   it.each([
     ['/repositories/link', '/repositories/actual'],
     ['/repositories/other/../actual', '/repositories/actual'],

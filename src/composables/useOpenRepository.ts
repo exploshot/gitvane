@@ -109,7 +109,7 @@ export function useOpenRepository() {
         }
       }
       const path = expectedPath === undefined ? endpoint.path : expectedPath
-      const opened = await openPath(path)
+      const opened = await openPath(path, null, { reloadGranted: true })
       const loaded = opened.status === 'pending' ? await waitForRepository(path) : opened
       if (loaded.status === 'unavailable') {
         error.value = loaded.error?.message ?? REPOSITORY_COPY.unavailableDetail

@@ -615,7 +615,8 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
   else if (action === 'remove-branch' && branchName !== null) actions.requestRemovalWithBranch(path, branchName)
 }
 
-watch(repoPath, (path) => {
+watch([repoPath, () => store.loadGeneration], ([path]) => {
+  if (path === null) return
   const owner = store.activeTabId
   const epoch = store.activeTabEpoch
   const loadGeneration = store.loadGeneration

@@ -62,7 +62,7 @@ export function useRepositoryNavigation() {
     return null
   }
 
-  async function openPath(path: string, parent: TabId | null = null, options: { deferNavigation?: boolean } = {}): Promise<OpenRepositoryPathResult> {
+  async function openPath(path: string, parent: TabId | null = null, options: { deferNavigation?: boolean; reloadGranted?: boolean } = {}): Promise<OpenRepositoryPathResult> {
     const repoPath = canonicalRepositoryPath(path)
     const origin = parent !== null && workspace.activeTabId === parent ? parent : null
     const tabId = workspace.openRepositoryTab(repoPath)
@@ -77,7 +77,7 @@ export function useRepositoryNavigation() {
       view: 'repository',
       surface: resuming ? shell.repositorySurface : DEFAULT_REPOSITORY_SURFACE,
     })
-    if (opened) return { status: 'opened' }
+    if (opened && !options.reloadGranted) return { status: 'opened' }
     if (busy) return { status: 'pending' }
     shell.managingWorktrees = false
     const loaded = await repository.loadRepository(repoPath, tabId)

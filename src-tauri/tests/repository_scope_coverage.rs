@@ -490,7 +490,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 131] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 112] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -651,26 +651,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 131] = [
     ("src/local_check_commands.rs", "run_local_checks_impl"),
     ("src/local_merge_commands.rs", "unresolved_thread_count_for_merge"),
     ("src/local_merge_commands.rs", "publish_merged_projection"),
-    ("../crates/workspace-runtime/src/agent_leases.rs", "break_agent_lease"),
-    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::awaiting_tool_approval"),
-    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::guest_mcp_admission"),
-    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::guest_mcp_admission_for_test"),
-    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::prepare_account_dispatch"),
-    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::start_prepared"),
-    ("../crates/workspace-runtime/src/agent_tooling.rs", "RunTooling::register_launch_grant"),
-    (
-        "../crates/workspace-runtime/src/agent_tooling.rs",
-        "WorkspaceToolingSource::approval_context",
-    ),
     ("../crates/workspace-runtime/src/agent_tooling.rs", "WorkspaceToolingSource::context"),
-    (
-        "../crates/workspace-runtime/src/agent_tooling.rs",
-        "WorkspaceToolingSource::matching_approvals",
-    ),
-    ("../crates/workspace-runtime/src/agent_tooling.rs", "WorkspaceToolingSource::put_approval"),
-    ("../crates/workspace-runtime/src/conflict_agent.rs", "accept_conflict_agent_proposal"),
-    ("../crates/workspace-runtime/src/conflict_agent.rs", "bundle_for_paused_node"),
-    ("../crates/workspace-runtime/src/conflict_agent.rs", "proposal_from_output"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "seal_paused_conflicts"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "validate_conflict_agent_proposal"),
     ("../crates/workspace-runtime/src/repository_lease_admin.rs", "break_run_repository_lease"),
@@ -682,17 +663,11 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 131] = [
         "../crates/workspace-runtime/src/repository_leases.rs",
         "RepositoryLocalLeaseBackend::for_run_worktree",
     ),
-    ("src/agent_tooling_commands.rs", "DesktopMcpHost::register"),
-    ("src/conflict_agent_commands.rs", "discard_conflict_agent_proposal"),
-    ("src/conflict_agent_commands.rs", "dispatch_conflict_agent"),
-    ("src/conflict_agent_commands.rs", "get_conflict_agent_draft"),
-    ("src/conflict_agent_commands.rs", "get_conflict_agent_proposal"),
-    ("src/ipc/dispatch.rs", "repository_operation_on"),
-    ("src/ipc/mod.rs", "recover_repository_operation_count"),
-    ("src/local_check_commands.rs", "get_latest_local_check_run"),
-    ("src/local_pull_request_commands.rs", "SqlStore::get"),
-    ("src/local_pull_request_commands.rs", "SqlStore::list"),
-    ("src/provider_commands.rs", "ProviderService::resolve_live_remote_branch_review"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "VerifiedPausedConflict::accept"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "VerifiedPausedConflict::accept_with"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "VerifiedPausedConflict::bundle"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "VerifiedPausedConflict::bundle_with"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "verified_paused_node"),
 ];
 
 #[test]
@@ -828,8 +803,10 @@ fn local_review_and_author_engine_helpers_have_unique_names() {
         "list_admitted_local_agent_reviews",
         "settle_admitted_local_agent_suggestion",
     ] {
-        let matches: Vec<_> =
-            sites.iter().filter(|(_, function)| function.as_str() == name).collect();
+        let matches: Vec<_> = sites
+            .iter()
+            .filter(|(_, function)| function.rsplit(QUALIFIER_SEPARATOR).next() == Some(name))
+            .collect();
         assert_eq!(matches.len(), 1, "{name} must have one audited site");
         assert_eq!(library.definitions.get(matches[0]), Some(&1));
     }
@@ -1289,6 +1266,7 @@ impl UseLeaf {
     fn imported_module(&self) -> Option<&str> {
         match (self.path.as_slice(), self.source_name.as_deref()) {
             ([_, module], Some(CORE_SELF)) => Some(module.as_str()),
+            ([_, module], Some(_)) => Some(module.as_str()),
             ([_], Some(module)) => Some(module),
             ([_, module], None) => Some(module.as_str()),
             _ => None,
@@ -1833,11 +1811,15 @@ fn shadows_core_engine(tree: &syn::UseTree) -> bool {
     leaves.iter().filter(|leaf| leaf.root() == Some(CORE_CRATE)).any(|leaf| {
         let crate_glob = leaf.name.is_none() && leaf.path.len() == 1;
         let crate_alias = leaf.path.is_empty() && leaf.renamed;
+        let module_import = leaf.path.len() == 1
+            || leaf.source_name.as_deref() == Some(CORE_SELF)
+            || leaf.name.is_none();
         let engine_module = crate_glob
             || crate_alias
-            || leaf
-                .imported_module()
-                .is_some_and(|module| CORE_ENGINE.with(|core| core.modules.contains(module)));
+            || module_import
+                && leaf
+                    .imported_module()
+                    .is_some_and(|module| CORE_ENGINE.with(|core| core.modules.contains(module)));
         let engine_function = leaf.source_name.as_ref().is_some_and(|name| {
             CORE_ENGINE.with(|core| {
                 leaf.imported_module().is_some_and(|module| {
@@ -5736,20 +5718,21 @@ fn remote_control_audit_rejects_a_fall_through_redirect_or_dropped_authority() {
 fn stack_helpers_are_traced_inside_and_outside_dispatch_closures() {
     let guarded: Block = syn::parse_quote!({
         dispatch::run_repository_stack_mutation(None, repo, None, move |path, context| {
-            validated_stack(&path, &stack)
+            gitvane_core::stack_commands::create_stack_impl(&path, &stack)
         })
     });
     let guarded_scan = EngineScan::of_block(&guarded);
     assert!(guarded_scan.chokepoint_sites > 0);
     assert_eq!(guarded_scan.engine_sites, 0);
     assert!(guarded_scan.dispatches);
-    let bypass: Block = syn::parse_quote!({ validated_stack(&repo, &stack) });
+    let bypass: Block =
+        syn::parse_quote!({ gitvane_core::stack_commands::create_stack_impl(&repo, &stack) });
     let bypass_scan = EngineScan::of_block(&bypass);
     assert!(bypass_scan.engine_sites > 0);
     assert_eq!(bypass_scan.chokepoint_sites, 0);
     assert!(!bypass_scan.dispatches);
     let pointer: Block = syn::parse_quote!({
-        let unguarded = validated_stack;
+        let unguarded = gitvane_core::stack_commands::create_stack_impl;
     });
     assert!(EngineScan::of_block(&pointer).engine_sites > 0);
     let wrapper: Block = syn::parse_quote!({

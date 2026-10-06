@@ -53,7 +53,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::open_app_sql_store;
+use store::{AccountRegistryMutation, open_app_sql_store};
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_bus::BusService;
@@ -557,7 +557,7 @@ struct AccountSwitchDispatch {
     input: AgentRunInput,
     command_input: AgentRunInput,
     account_id: AccountId,
-    arguments: Vec<String>,
+    resume_session: Option<CliSessionId>,
     environment: Vec<(String, String)>,
 }
 
@@ -766,7 +766,7 @@ impl AgentRunner for AccountSwitchRunner {
                     input: context.input,
                     command_input: command.input,
                     account_id,
-                    arguments: command.arguments,
+                    resume_session: command.resume_session,
                     environment: command.environment,
                 });
                 first
@@ -3807,12 +3807,7 @@ async fn rate_limit_fallback_switch_reuses_run_and_input() {
     assert_eq!(calls[0].account_id.as_str(), MODEL_ACCOUNT_ID);
     assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
     assert_ne!(calls[0].environment, calls[1].environment);
-    assert!(
-        calls[1]
-            .arguments
-            .windows(2)
-            .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
-    );
+    assert_eq!(calls[1].resume_session.as_ref().map(CliSessionId::as_str), Some(CODEX_SESSION_ID));
     let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
     assert!(matches!(
         pool.cooling_until(&first).expect("cooldown"),
@@ -3858,6 +3853,7 @@ async fn durable_pool_reload_preserves_leased_fallback_account_for_resume() {
             }
         })
         .collect();
+    persist_account_registry(fixture.store.as_ref(), &registry);
     let pool = Arc::new(
         AccountPool::new_durable(
             &registry,
@@ -3926,12 +3922,7 @@ async fn durable_pool_reload_preserves_leased_fallback_account_for_resume() {
     assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
     assert_eq!(calls[0].account_id.as_str(), MODEL_ACCOUNT_ID);
     assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
-    assert!(
-        calls[1]
-            .arguments
-            .windows(2)
-            .any(|pair| pair[0] == CODEX_RESUME_VERB && pair[1] == CODEX_SESSION_ID)
-    );
+    assert_eq!(calls[1].resume_session.as_ref().map(CliSessionId::as_str), Some(CODEX_SESSION_ID));
 }
 
 struct WaitingSubscriptionFixture {
@@ -3941,6 +3932,20 @@ struct WaitingSubscriptionFixture {
     registry: AccountRegistry,
     profile_root: PathBuf,
     dispatches: Arc<Mutex<Vec<AccountSwitchDispatch>>>,
+}
+
+fn persist_account_registry(store: &store::SqlStore, registry: &AccountRegistry) {
+    assert!(!registry.accounts().is_empty());
+    let (_, mut revision) = store.load_configured_account_registry_revision().expect("registry");
+    for account in registry.accounts() {
+        revision = store
+            .mutate_configured_account_registry(
+                revision,
+                AccountRegistryMutation::Add(account.clone()),
+            )
+            .expect("persist account");
+    }
+    assert_eq!(store.load_configured_account_registry().expect("persisted registry"), *registry);
 }
 
 async fn waiting_subscription_fixture() -> WaitingSubscriptionFixture {
@@ -3963,6 +3968,7 @@ async fn waiting_subscription_fixture() -> WaitingSubscriptionFixture {
         Vec::new(),
     )
     .expect("registry");
+    persist_account_registry(fixture.store.as_ref(), &registry);
     let pool = Arc::new(
         AccountPool::new_durable(
             &registry,
@@ -4126,12 +4132,7 @@ async fn restart_reconciliation_keeps_waiting_subscription() {
     assert_eq!(completed.state, RunState::Completed);
     let calls = setup.dispatches.lock().expect("dispatch records");
     assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
-    assert!(
-        calls[1]
-            .arguments
-            .windows(2)
-            .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
-    );
+    assert_eq!(calls[1].resume_session.as_ref().map(CliSessionId::as_str), Some(CODEX_SESSION_ID));
 }
 
 #[tokio::test]
@@ -4255,12 +4256,7 @@ async fn reset_automatically_resumes_subscription_session() {
     assert_eq!(completed.state, RunState::Completed);
     let calls = setup.dispatches.lock().expect("dispatch records");
     assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
-    assert!(
-        calls[1]
-            .arguments
-            .windows(2)
-            .any(|pair| pair[0] == "resume" && pair[1] == CODEX_SESSION_ID)
-    );
+    assert_eq!(calls[1].resume_session.as_ref().map(CliSessionId::as_str), Some(CODEX_SESSION_ID));
 }
 
 #[tokio::test]

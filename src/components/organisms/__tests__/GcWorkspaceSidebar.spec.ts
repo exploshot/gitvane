@@ -192,6 +192,18 @@ function mountScrollingSidebar() {
 }
 
 describe('GcWorkspaceSidebar Explorer', () => {
+  it('reloads worktrees when the same repository gets a new grant', async () => {
+    const { store } = mountSidebar(true)
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+
+    store.loadGeneration += 1
+    await flushPromises()
+
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(2)
+  })
+
   it('puts each section action on its own header instead of a separate nav row or footer', async () => {
     const { wrapper } = mountSidebar(true)
     await flushPromises()

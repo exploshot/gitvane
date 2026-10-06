@@ -16,21 +16,14 @@ use workspace_runtime::agent_bus::BusService;
 pub const MCP_INBOX_MAX_PAGE: u32 = 16;
 pub const MCP_INBOX_MIN_PAGE: u32 = 1;
 pub const MCP_MESSAGE_MAX_BODY_BYTES: usize = 24_576;
-pub const INBOX_DOORBELL_NOTICE: &str = "GitVane inbox changed. Call inbox_list to inspect.";
 const INBOX_START_SEQUENCE: i64 = 0;
 const JSON_RPC_VERSION: &str = "2.0";
-const DOORBELL_METHOD: &str = "notifications/message";
-const DOORBELL_LEVEL: &str = "info";
+pub const DOORBELL_METHOD: &str = "notifications/tools/list_changed";
 
-pub fn doorbell_message(revision: u64) -> Value {
+pub fn doorbell_message() -> Value {
     json!({
         "jsonrpc": JSON_RPC_VERSION,
         "method": DOORBELL_METHOD,
-        "params": {
-            "level": DOORBELL_LEVEL,
-            "data": INBOX_DOORBELL_NOTICE,
-            "_meta": { "revision": revision },
-        },
     })
 }
 

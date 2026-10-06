@@ -1,8 +1,7 @@
 use agent_mcp::GrantedToolExecutor;
 use agent_mcp::broker::{ReadCheckpoint, ToolBroker, ToolReadSource};
 use agent_mcp::inbox::{
-    BusInbox, INBOX_DOORBELL_NOTICE, MCP_INBOX_MAX_PAGE, MCP_MESSAGE_MAX_BODY_BYTES,
-    doorbell_message,
+    BusInbox, DOORBELL_METHOD, MCP_INBOX_MAX_PAGE, MCP_MESSAGE_MAX_BODY_BYTES, doorbell_message,
 };
 use agent_mcp::relay::RelayChannel;
 use agent_mcp::server::{GitVaneToolServer, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority};
@@ -392,12 +391,12 @@ async fn simulated_guest_relay_receives_body_free_doorbell_and_pages_its_inbox()
         .await;
         send_guest_line(&sender, json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
             .await;
-        guest_message(&outgoing, |message| message["id"] == 1).await;
+        let initialized = guest_message(&outgoing, |message| message["id"] == 1).await;
+        assert_eq!(initialized["result"]["capabilities"]["tools"]["listChanged"], true);
+        assert!(initialized["result"]["capabilities"].get("logging").is_none());
         send(&fixture.inbox, &format!("guest-{client}"), RUN_HEX, HOSTILE).await.expect("bus send");
-        let notice =
-            guest_message(&outgoing, |message| message["method"] == "notifications/message").await;
-        assert!(!notice.to_string().contains(HOSTILE));
-        assert!(notice.to_string().contains("inbox_list"));
+        let notice = guest_message(&outgoing, |message| message["method"] == DOORBELL_METHOD).await;
+        assert_eq!(notice, doorbell_message());
         let principal = BusPrincipalId(RUN_HEX.to_owned());
         let page = fixture
             .bus
@@ -439,14 +438,13 @@ async fn bus_doorbell_revision_contains_no_hostile_body() {
     let mut doorbell = fixture.inbox.doorbell(&grant(RUN_HEX)).await.expect("subscribe");
     send(&fixture.inbox, "doorbell", RUN_HEX, HOSTILE).await.expect("send");
     let revision = doorbell.changed().await.expect("doorbell").expect("revision");
-    let notice = doorbell_message(revision);
-    assert_eq!(notice["params"]["data"], INBOX_DOORBELL_NOTICE);
-    assert_eq!(notice["params"]["_meta"]["revision"], revision);
+    assert!(revision > 0);
+    let notice = doorbell_message();
+    assert_eq!(notice, json!({"jsonrpc":"2.0","method":DOORBELL_METHOD}));
     assert!(notice.get("body").is_none());
-    assert!(notice["params"].get("body").is_none());
+    assert!(notice.get("params").is_none());
     let serialized = notice.to_string();
     assert!(!serialized.contains(HOSTILE));
-    assert!(serialized.contains("notifications/message"));
-    assert!(serialized.contains("inbox_list"));
-    assert_eq!(serialized.matches("revision").count(), 1);
+    assert!(serialized.contains(DOORBELL_METHOD));
+    assert!(!serialized.contains("revision"));
 }

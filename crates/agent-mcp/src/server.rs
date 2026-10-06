@@ -502,10 +502,10 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         let doorbells = async move {
             if let Some(mut doorbell) = doorbell {
                 loop {
-                    let Some(revision) = doorbell.changed().await? else {
+                    if doorbell.changed().await?.is_none() {
                         break;
-                    };
-                    let message = serde_json::to_vec(&doorbell_message(revision))
+                    }
+                    let message = serde_json::to_vec(&doorbell_message())
                         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
                     doorbell_sender.send(&message).await?;
                 }
@@ -921,8 +921,8 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                         .executor
                         .execute_bus(&self.grant, bus_tool, arguments)
                         .await
-                        .map_err(|error| {
-                            failed_decision = match &error {
+                        .inspect_err(|error| {
+                            failed_decision = match error {
                                 Error::AgentTooling { reason: AgentToolingRejection::Denied }
                                 | Error::AgentBus {
                                     reason: shared_errors::AgentBusRejection::GrantDenied,
@@ -937,7 +937,6 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                                 }
                                 _ => ToolDecision::AuthorizationFailed,
                             };
-                            error
                         })?;
                     let encoded = serde_json::to_string(&output)
                         .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
@@ -957,21 +956,21 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                         }));
                     match input {
                         Ok(input) => {
-                            let output = self.executor.execute(&self.grant, input).await.map_err(
-                                |error| {
-                                    if matches!(
-                                        error,
-                                        Error::AgentTooling {
-                                            reason: AgentToolingRejection::Denied
+                            let output =
+                                self.executor.execute(&self.grant, input).await.inspect_err(
+                                    |error| {
+                                        if matches!(
+                                            error,
+                                            Error::AgentTooling {
+                                                reason: AgentToolingRejection::Denied
+                                            }
+                                        ) {
+                                            failed_decision = ToolDecision::Denied {
+                                                source: ToolDecisionSource::Broker,
+                                            };
                                         }
-                                    ) {
-                                        failed_decision = ToolDecision::Denied {
-                                            source: ToolDecisionSource::Broker,
-                                        };
-                                    }
-                                    error
-                                },
-                            )?;
+                                    },
+                                )?;
                             let encoded = serde_json::to_string(&output)
                                 .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
                             let result = if output.is_error() {
@@ -1074,9 +1073,11 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
     for RunHandler<A, E, U>
 {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_logging().build())
-            .with_protocol_version(ProtocolVersion::V_2025_06_18)
-            .with_server_info(Implementation::new(MCP_SERVER_NAME, MCP_SERVER_VERSION))
+        ServerConfig::new(
+            ServerCapabilities::builder().enable_tools().enable_tool_list_changed().build(),
+        )
+        .with_protocol_version(ProtocolVersion::V_2025_06_18)
+        .with_server_info(Implementation::new(MCP_SERVER_NAME, MCP_SERVER_VERSION))
     }
 
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {

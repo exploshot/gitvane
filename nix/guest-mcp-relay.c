@@ -1,5 +1,4 @@
 #include <errno.h>
-#include <inttypes.h>
 #include <stddef.h>
 #include <poll.h>
 #include <stdint.h>
@@ -46,15 +45,10 @@ static int send_inbox_notice(int doorbell)
         revision = (revision << INBOX_BITS_PER_BYTE) | bytes[index];
     }
     if (revision == 0) { return -1; }
-    char notice[INBOX_NOTIFICATION_MAX_BYTES];
-    int length = snprintf(notice, sizeof(notice),
-        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\","
-        "\"params\":{\"level\":\"info\",\"data\":\"%s\","
-        "\"_meta\":{\"revision\":%" PRIu64 "}}}\n",
-        INBOX_DOORBELL_NOTICE, revision);
-    if (length <= 0 || (size_t)length >= sizeof(notice)) { return -1; }
-    for (size_t offset = 0; offset < (size_t)length;) {
-        ssize_t sent = write(STDOUT_FILENO, notice + offset, (size_t)length - offset);
+    const char notice[] =
+        "{\"jsonrpc\":\"2.0\",\"method\":\"" INBOX_DOORBELL_METHOD "\"}\n";
+    for (size_t offset = 0; offset < sizeof(notice) - 1;) {
+        ssize_t sent = write(STDOUT_FILENO, notice + offset, sizeof(notice) - 1 - offset);
         if (sent < 0 && errno == EINTR) { continue; }
         if (sent <= 0) { return -1; }
         offset += (size_t)sent;

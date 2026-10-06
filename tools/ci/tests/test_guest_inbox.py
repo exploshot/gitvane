@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
-DOORBELL_NOTICE = 'GitVane inbox changed. Call inbox_list to inspect.'
+DOORBELL_METHOD = 'notifications/tools/list_changed'
 
 
 class GuestInboxTests(unittest.TestCase):
@@ -43,9 +43,12 @@ class GuestInboxTests(unittest.TestCase):
         self.assertIn('send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES, deadline_ms)', service)
         self.assertIn('recv(doorbell, bytes, sizeof(bytes), 0)', relay)
         self.assertIn('send_inbox_notice(doorbell)', relay)
-        self.assertIn(f'#define INBOX_DOORBELL_NOTICE "{DOORBELL_NOTICE}"', header)
+        self.assertIn(f'#define INBOX_DOORBELL_METHOD "{DOORBELL_METHOD}"', header)
+        host_inbox = (ROOT / 'crates/agent-mcp/src/inbox.rs').read_text()
+        self.assertIn(f'pub const DOORBELL_METHOD: &str = "{DOORBELL_METHOD}";', host_inbox)
         notice = relay.split('static int send_inbox_notice(', 1)[1].split('int main(', 1)[0]
-        self.assertIn('"\\"_meta\\":{\\"revision\\":%" PRIu64', notice)
+        self.assertIn('INBOX_DOORBELL_METHOD', notice)
+        self.assertNotIn('params', notice)
         self.assertNotIn('body', notice)
         self.assertNotIn('STDIN_FILENO', notice)
 

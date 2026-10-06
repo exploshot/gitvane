@@ -14,11 +14,14 @@ const TABLE: &str = "local_agent_review_reports";
 const SAVE: &str = "save_local_agent_review";
 const LIST: &str = "list_local_agent_reviews";
 const SETTLE: &str = "settle_local_agent_suggestion";
+const CARRY: &str = "settle_and_carry_local_agent_suggestion";
 const MAX_REPORTS: i64 = 32;
 const MAX_SUGGESTIONS: usize = 64;
+const SETTLED_ROW_COUNT: usize = 1;
 const PENDING: &str = "pending";
 const ACCEPTED: &str = "accepted";
 const REJECTED: &str = "rejected";
+const STALE: &str = "stale";
 
 #[derive(QueryableByName)]
 struct ReportRow {
@@ -66,6 +69,7 @@ fn state(value: &LocalAgentSuggestionState) -> &'static str {
         LocalAgentSuggestionState::Pending => PENDING,
         LocalAgentSuggestionState::Accepted => ACCEPTED,
         LocalAgentSuggestionState::Rejected => REJECTED,
+        LocalAgentSuggestionState::Stale => STALE,
     }
 }
 
@@ -83,6 +87,7 @@ fn suggestion(
         PENDING => LocalAgentSuggestionState::Pending,
         ACCEPTED => LocalAgentSuggestionState::Accepted,
         REJECTED => LocalAgentSuggestionState::Rejected,
+        STALE => LocalAgentSuggestionState::Stale,
         _ => return Err(invalid(LIST)),
     };
     let line = u32::try_from(row.line).map_err(|_| invalid(LIST))?;
@@ -232,4 +237,47 @@ pub async fn settle_local_agent_suggestion(
             Ok(changed == 1)
         })
         .await
+}
+
+pub async fn settle_and_carry_local_agent_suggestion(
+    store: &SqlStore,
+    run_id: AgentRunId,
+    suggestion_id: String,
+    previous_revision_oid: String,
+    next_revision_oid: String,
+    stale_suggestion_ids: Vec<String>,
+) -> Result<bool> {
+    store.call(move |connection| {
+        write_transaction(connection, CARRY, TABLE, |connection| {
+            let run_id = run_id.to_hex();
+            let accepted = diesel::sql_query("UPDATE local_agent_review_suggestions SET state = ? WHERE id = ? AND run_id = ? AND state = ?")
+                .bind::<Text, _>(ACCEPTED)
+                .bind::<Text, _>(suggestion_id)
+                .bind::<Text, _>(&run_id)
+                .bind::<Text, _>(PENDING)
+                .execute(connection)
+                .map_err(sql_err(CARRY, TABLE))?;
+            if accepted != SETTLED_ROW_COUNT { return Ok(false) }
+            for stale_id in stale_suggestion_ids {
+                let changed = diesel::sql_query("UPDATE local_agent_review_suggestions SET state = ? WHERE id = ? AND run_id = ? AND state = ?")
+                    .bind::<Text, _>(STALE)
+                    .bind::<Text, _>(stale_id)
+                    .bind::<Text, _>(&run_id)
+                    .bind::<Text, _>(PENDING)
+                    .execute(connection)
+                    .map_err(sql_err(CARRY, TABLE))?;
+                if changed != SETTLED_ROW_COUNT { return Err(invalid(CARRY)) }
+            }
+            let changed = diesel::sql_query(
+                "UPDATE local_agent_review_reports SET source_revision_oid = ? WHERE run_id = ? AND source_revision_oid = ?",
+            )
+            .bind::<Text, _>(next_revision_oid)
+            .bind::<Text, _>(run_id)
+            .bind::<Text, _>(previous_revision_oid)
+            .execute(connection)
+            .map_err(sql_err(CARRY, TABLE))?;
+            if changed != SETTLED_ROW_COUNT { return Err(invalid(CARRY)) }
+            Ok(true)
+        })
+    }).await
 }

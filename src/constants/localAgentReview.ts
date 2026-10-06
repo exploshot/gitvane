@@ -33,6 +33,7 @@ export const LOCAL_AGENT_REVIEW_COPY = {
   checkNotice: 'Local check badges are authoritative; agent notes do not change check status.',
   unavailable: {
     repositoryUnavailable: 'The repository is unavailable.',
+    worktreeUnavailable: 'The worktree is unavailable.',
     pullRequestUnavailable: 'This local pull request is unavailable.',
     revisionChanged: 'The local pull request changed. Refresh before reviewing.',
     runtimeUnavailable: 'Agent review is unavailable because the isolated runtime did not complete.',
@@ -42,3 +43,10 @@ export const LOCAL_AGENT_REVIEW_COPY = {
     storageUnavailable: 'Saved agent reviews are unavailable.',
   } satisfies Record<AgentReviewUnavailable, string>,
 } as const
+
+export const LOCAL_AGENT_SUGGESTION_STATE_COPY = {
+  pending: LOCAL_AGENT_REVIEW_COPY.pending,
+  accepted: LOCAL_AGENT_REVIEW_COPY.accepted,
+  rejected: LOCAL_AGENT_REVIEW_COPY.rejected,
+  stale: LOCAL_AGENT_REVIEW_COPY.stale,
+} satisfies Record<LocalAgentSuggestion['state'], string>

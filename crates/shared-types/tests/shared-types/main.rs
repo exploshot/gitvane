@@ -32,6 +32,8 @@ mod guest_manifest;
 mod ipc_refusal;
 #[path = "../issue_tracker_contract.rs"]
 mod issue_tracker_contract;
+#[path = "../local_agent_review.rs"]
+mod local_agent_review;
 #[path = "../local_review.rs"]
 mod local_review;
 #[path = "../local_review_threads.rs"]

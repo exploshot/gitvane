@@ -163,6 +163,41 @@ describe('GcLocalReview', () => {
     expect(wrapper.get('[data-ui="local-review.agent-suggestion"]').text()).toContain(LOCAL_AGENT_REVIEW_COPY.accepted)
   })
 
+  it('reloads carried suggestions after accepting a Git thread', async () => {
+    const activeReview = reactive(review('agent'))
+    const previous = activeReview.record!.revision_oid
+    const next = 'd'.repeat(40)
+    const first = { id: 'first', runId: 'run-1', sourceRevisionOid: previous,
+      filePath: 'src/file.ts', side: 'new', line: 7, body: 'First', replacement: null, state: 'pending' }
+    const second = { ...first, id: 'second', body: 'Second' }
+    agentApi.listLocalAgentReviews
+      .mockResolvedValueOnce({ kind: 'available', data: { reports: [{
+        runId: 'run-1', sourceRevisionOid: previous, dependencyAudit: 'Unknown', apiAudit: 'Unknown',
+        suggestions: [first, second],
+      }] } })
+      .mockResolvedValue({ kind: 'available', data: { reports: [{
+        runId: 'run-1', sourceRevisionOid: next, dependencyAudit: 'Unknown', apiAudit: 'Unknown',
+        suggestions: [{ ...first, sourceRevisionOid: next, state: 'accepted' },
+          { ...second, sourceRevisionOid: next },
+          { ...second, id: 'changed', sourceRevisionOid: next, state: 'stale' }],
+      }] } })
+    agentApi.settleLocalAgentSuggestion.mockResolvedValue({ kind: 'accepted' })
+    vi.spyOn(useLocalPullRequestsStore(), 'loadReview').mockImplementation(async () => {
+      activeReview.record!.revision_oid = next
+      return true
+    })
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="local-review.agent-accept"]')).toHaveLength(2)
+    await wrapper.findAll('[data-ui="local-review.agent-accept"]')[0].trigger('click')
+    await flushPromises()
+    expect(agentApi.listLocalAgentReviews).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('[data-ui="local-review.agent-accept"]')).toHaveLength(1)
+    expect(wrapper.find('[data-ui="local-review.agent-accept"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.findAll('[data-ui="local-review.agent-suggestion"]')[1].text()).toContain('Second')
+    expect(wrapper.findAll('[data-ui="local-review.agent-suggestion"]')[2].text()).toContain(LOCAL_AGENT_REVIEW_COPY.stale)
+  })
+
   it('places a pending suggestion marker on its diff line', async () => {
     const activeReview = reactive(review('agent'))
     agentApi.listLocalAgentReviews.mockResolvedValue({ kind: 'available', data: { reports: [{

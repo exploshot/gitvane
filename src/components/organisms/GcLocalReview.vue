@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { getLocalAgentReviewCapability, listLocalAgentReviews, settleLocalAgentSuggestion, startLocalAgentReview } from '@/api/localAgentReview'
 import type { AgentReviewUnavailable, LocalAgentReviewReport, LocalAgentSuggestion } from '@/api/localAgentReview'
-import { LOCAL_AGENT_REVIEW_COPY as agentCopy } from '@/constants/localAgentReview'
+import { LOCAL_AGENT_REVIEW_COPY as agentCopy, LOCAL_AGENT_SUGGESTION_STATE_COPY as agentStateCopy } from '@/constants/localAgentReview'
 import { pendingAgentSuggestionsForLine } from '@/constants/localAgentReview'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -103,7 +103,13 @@ async function settleAgentSuggestion(suggestion: LocalAgentSuggestion, accept: b
     if (generation !== agentGeneration) return
     if (result.kind === 'unavailable') { agentUnavailable.value = result.data; return }
     suggestion.state = result.kind === 'accepted' ? 'accepted' : 'rejected'
-    if (result.kind === 'accepted') await localPullRequests.loadReview(props.tabId)
+    if (result.kind === 'accepted') {
+      await localPullRequests.loadReview(props.tabId)
+      if (generation === agentGeneration) {
+        agentSettling.value = null
+        await loadAgentReviews()
+      }
+    }
   } catch {
     if (generation === agentGeneration) agentUnavailable.value = 'storageUnavailable'
   } finally {
@@ -260,7 +266,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
             <strong>{{ agentCopy.replacement }}</strong>
             <pre>{{ suggestion.replacement }}</pre>
           </template>
-          <p v-if="suggestion.state !== 'pending'">{{ suggestion.state === 'accepted' ? agentCopy.accepted : agentCopy.rejected }}</p>
+          <p v-if="suggestion.state !== 'pending'">{{ agentStateCopy[suggestion.state] }}</p>
           <p v-else-if="suggestion.sourceRevisionOid !== review.record?.revision_oid">{{ agentCopy.stale }}</p>
           <div v-else class="local-review-actions">
             <GcButton :disabled="agentSettling !== null" data-ui="local-review.agent-accept" @click="settleAgentSuggestion(suggestion, true)">{{ agentCopy.accept }}</GcButton>

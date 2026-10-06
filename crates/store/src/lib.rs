@@ -46,7 +46,7 @@ pub use sql::agent_tooling::{
 };
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
-    settle_local_agent_suggestion,
+    settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
 };
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(

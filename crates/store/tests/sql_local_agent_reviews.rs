@@ -5,7 +5,8 @@ use shared_types::local_agent_review::{
 use shared_types::{DiffSide, LocalPullRequestRevisionOid};
 use store::{
     get_local_agent_suggestion, list_local_agent_reviews, open_app_sql_store,
-    save_local_agent_review, settle_local_agent_suggestion,
+    save_local_agent_review, settle_and_carry_local_agent_suggestion,
+    settle_local_agent_suggestion,
 };
 
 const REPOSITORY: &str = "/fixture/repository";
@@ -34,6 +35,74 @@ fn report() -> LocalAgentReviewReport {
             state: LocalAgentSuggestionState::Pending,
         }],
     }
+}
+
+#[tokio::test]
+async fn settlement_carries_valid_suggestions_and_marks_changed_anchors_stale_atomically() {
+    let directory = tempfile::tempdir().expect("directory");
+    let mut original = report();
+    let run_id = original.run_id;
+    let accepted_id = original.suggestions[0].id.clone();
+    let stale_id = format!("{run_id}-1");
+    let valid_id = format!("{run_id}-2");
+    let mut stale = original.suggestions[0].clone();
+    stale.id = stale_id.clone();
+    let mut valid = original.suggestions[0].clone();
+    valid.id = valid_id;
+    original.suggestions.extend([stale, valid]);
+    let previous = original.source_revision_oid.as_str().to_owned();
+    let next = "b".repeat(40);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_local_agent_review(
+        &store,
+        REPOSITORY.to_owned(),
+        PULL_REQUEST.to_owned(),
+        original,
+        CREATED_AT,
+        EXPIRES_AT,
+    )
+    .await
+    .expect("save");
+    assert!(
+        settle_and_carry_local_agent_suggestion(
+            &store,
+            run_id,
+            accepted_id.clone(),
+            previous.clone(),
+            next.clone(),
+            vec![stale_id]
+        )
+        .await
+        .expect("carry")
+    );
+    assert!(
+        !settle_and_carry_local_agent_suggestion(
+            &store,
+            run_id,
+            accepted_id,
+            previous,
+            next.clone(),
+            Vec::new()
+        )
+        .await
+        .expect("stale carry")
+    );
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopened");
+    let reports = list_local_agent_reviews(
+        &reopened,
+        REPOSITORY.to_owned(),
+        PULL_REQUEST.to_owned(),
+        CREATED_AT,
+    )
+    .await
+    .expect("list");
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].source_revision_oid.as_str(), next);
+    assert_eq!(reports[0].suggestions[0].source_revision_oid.as_str(), next);
+    assert!(matches!(&reports[0].suggestions[0].state, LocalAgentSuggestionState::Accepted));
+    assert!(matches!(&reports[0].suggestions[1].state, LocalAgentSuggestionState::Stale));
+    assert!(matches!(&reports[0].suggestions[2].state, LocalAgentSuggestionState::Pending));
 }
 
 #[tokio::test]

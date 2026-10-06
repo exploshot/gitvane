@@ -33,6 +33,7 @@ pub struct SettleLocalAgentSuggestionRequest {
 #[serde(rename_all = "camelCase")]
 pub enum LocalAgentReviewAvailability {
     RepositoryUnavailable,
+    WorktreeUnavailable,
     PullRequestUnavailable,
     RevisionChanged,
     RuntimeUnavailable,
@@ -48,6 +49,7 @@ pub enum LocalAgentSuggestionState {
     Pending,
     Accepted,
     Rejected,
+    Stale,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Type)]

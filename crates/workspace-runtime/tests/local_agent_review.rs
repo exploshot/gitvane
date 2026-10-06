@@ -1,4 +1,5 @@
 use git_engine::{
+    AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, GitEnvironmentPolicy,
     ListLocalReviewThreadsOutcome, LocalPullRequestId, LocalReviewAuthor,
     OpenLocalPullRequestOutcome, create_local_pull_request, list_local_review_threads,
@@ -9,7 +10,8 @@ use shared_errors::Result;
 use shared_types::agent_runtime::{AgentRunId, AgentRunRequest, IsolationClass, RunKind};
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
-    LocalAgentSuggestionState, StartLocalAgentReviewRequest,
+    LocalAgentSuggestionOutcome, LocalAgentSuggestionState, SettleLocalAgentSuggestionRequest,
+    StartLocalAgentReviewRequest,
 };
 use shared_types::{
     DiffFile, LocalPullRequestId as SharedLocalPullRequestId, LocalPullRequestRevisionOid,
@@ -22,7 +24,8 @@ use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::local_agent_review::{
-    LocalReviewer, accept_local_agent_suggestion, list_local_agent_reviews, parse_review_output,
+    LocalReviewer, accept_local_agent_suggestion, admission_unavailability,
+    list_local_agent_reviews, parse_review_output, settle_local_agent_suggestion,
     start_local_agent_review,
 };
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -33,6 +36,24 @@ const ID: &str = "review-1";
 const RUN_ID: [u8; 16] = [7; 16];
 const RUN_CAPACITY: usize = 1;
 const GOOD_OUTPUT: &str = r#"{"dependencyAudit":"Mirror unavailable; dependency status unknown.","apiAudit":"Changed fixture line.","suggestions":[{"filePath":"fixture.txt","side":"new","line":2,"body":"Check this API change.","replacement":"newer"}]}"#;
+const TWO_SUGGESTIONS: &str = r#"{"dependencyAudit":"Mirror unavailable.","apiAudit":"Changed fixture line.","suggestions":[{"filePath":"fixture.txt","side":"new","line":2,"body":"Check first change.","replacement":null},{"filePath":"fixture.txt","side":"new","line":2,"body":"Check second change.","replacement":null}]}"#;
+const MIXED_ANCHORS: &str = r#"{"dependencyAudit":"Mirror unavailable.","apiAudit":"Changed fixture lines.","suggestions":[{"filePath":"fixture.txt","side":"new","line":2,"body":"Check first change.","replacement":null},{"filePath":"fixture.txt","side":"new","line":3,"body":"Check second change.","replacement":null},{"filePath":"fixture.txt","side":"new","line":2,"body":"Check third change.","replacement":null}]}"#;
+
+#[test]
+fn admission_maps_missing_repository_and_worktree_without_silencing_other_errors() {
+    let repository = shared_errors::Error::RepositoryNotFound { path: FILE.into() };
+    let worktree = shared_errors::Error::WorktreeNotAWorkingTree { worktree_path: FILE.to_owned() };
+    let unrelated = shared_errors::Error::Validation { reason: FILE.to_owned() };
+    assert!(matches!(
+        admission_unavailability(&repository),
+        Some(LocalAgentReviewAvailability::RepositoryUnavailable)
+    ));
+    assert!(matches!(
+        admission_unavailability(&worktree),
+        Some(LocalAgentReviewAvailability::WorktreeUnavailable)
+    ));
+    assert!(admission_unavailability(&unrelated).is_none());
+}
 
 struct FakeReviewer {
     requests: Mutex<Vec<AgentRunRequest>>,
@@ -67,8 +88,8 @@ fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
 fn fixture() -> (TempDir, String, git_engine::LocalPullRequest) {
     let directory = tempfile::tempdir().expect("tempdir");
     let repository = Repository::init(directory.path()).expect("repository");
-    let base = commit(&repository, None, "keep\nold\n");
-    let head = commit(&repository, Some(base), "keep\nnew\n");
+    let base = commit(&repository, None, "keep\nold\nbase-tail\n");
+    let head = commit(&repository, Some(base), "keep\nnew\nhead-tail\n");
     let path = directory.path().to_str().expect("path").to_owned();
     let created = create_local_pull_request(
         &path,
@@ -85,6 +106,268 @@ fn fixture() -> (TempDir, String, git_engine::LocalPullRequest) {
         panic!("local PR refused");
     };
     (directory, path, record)
+}
+
+fn settlement(
+    revision: &str,
+    suggestion_id: &str,
+    accept: bool,
+) -> SettleLocalAgentSuggestionRequest {
+    SettleLocalAgentSuggestionRequest {
+        repository_path: String::new(),
+        local_pull_request_id: SharedLocalPullRequestId::new(ID),
+        expected_revision_oid: LocalPullRequestRevisionOid::new(revision),
+        suggestion_id: suggestion_id.to_owned(),
+        accept,
+    }
+}
+
+#[tokio::test]
+async fn accepting_one_suggestion_carries_another_to_the_new_revision() {
+    let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(data_directory.path()).expect("store");
+    let fake =
+        FakeReviewer { requests: Mutex::new(Vec::new()), output: TWO_SUGGESTIONS.to_owned() };
+    let outcome = start_local_agent_review(
+        &fake,
+        &store,
+        StartLocalAgentReviewRequest {
+            repository_path: path.clone(),
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid.clone()),
+        },
+    )
+    .await
+    .expect("review");
+    let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
+    assert_eq!(report.suggestions.len(), 2);
+    let first = settlement(&record.revision_oid, &report.suggestions[0].id, true);
+    assert!(matches!(
+        settle_local_agent_suggestion(&store, &path, &first).await.expect("first"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+    let reopened =
+        open_local_pull_request(&path, &LocalPullRequestId::parse(ID).expect("id")).expect("PR");
+    let OpenLocalPullRequestOutcome::Found(reopened) = reopened else { panic!("PR missing") };
+    let listed = list_local_agent_reviews(&store, &path, ID).await.expect("list");
+    let LocalAgentReviewListOutcome::Available { reports } = listed else {
+        panic!("reports unavailable")
+    };
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].source_revision_oid.as_str(), reopened.revision_oid);
+    assert_eq!(reports[0].suggestions[1].source_revision_oid.as_str(), reopened.revision_oid);
+    assert!(matches!(&reports[0].suggestions[1].state, LocalAgentSuggestionState::Pending));
+    assert!(matches!(
+        settle_local_agent_suggestion(&store, &path, &first).await.expect("idempotent first"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+    let second = settlement(&reopened.revision_oid, &report.suggestions[1].id, true);
+    assert!(matches!(
+        settle_local_agent_suggestion(&store, &path, &second).await.expect("second"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+}
+
+#[tokio::test]
+async fn retry_reconciles_a_thread_created_before_sql_settlement() {
+    let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(data_directory.path()).expect("store");
+    let fake = FakeReviewer { requests: Mutex::new(Vec::new()), output: GOOD_OUTPUT.to_owned() };
+    let outcome = start_local_agent_review(
+        &fake,
+        &store,
+        StartLocalAgentReviewRequest {
+            repository_path: path.clone(),
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid.clone()),
+        },
+    )
+    .await
+    .expect("review");
+    let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
+    assert!(matches!(
+        accept_local_agent_suggestion(&path, ID, &record.revision_oid, &report.suggestions[0])
+            .expect("thread"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+    let request = settlement(&record.revision_oid, &report.suggestions[0].id, true);
+    assert!(matches!(
+        settle_local_agent_suggestion(&store, &path, &request).await.expect("retry"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+    let saved = store::get_local_agent_suggestion(
+        &store,
+        path,
+        ID.to_owned(),
+        report.suggestions[0].id.clone(),
+        i64::MIN,
+    )
+    .await
+    .expect("saved")
+    .expect("suggestion");
+    assert!(matches!(saved.state, LocalAgentSuggestionState::Accepted));
+}
+
+#[tokio::test]
+async fn retry_carries_pending_anchor_when_head_changes_elsewhere() {
+    let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(data_directory.path()).expect("store");
+    let fake =
+        FakeReviewer { requests: Mutex::new(Vec::new()), output: TWO_SUGGESTIONS.to_owned() };
+    let outcome = start_local_agent_review(
+        &fake,
+        &store,
+        StartLocalAgentReviewRequest {
+            repository_path: path.clone(),
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid.clone()),
+        },
+    )
+    .await
+    .expect("review");
+    let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
+    assert!(matches!(
+        accept_local_agent_suggestion(&path, ID, &record.revision_oid, &report.suggestions[0])
+            .expect("thread"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+    let after_thread =
+        open_local_pull_request(&path, &LocalPullRequestId::parse(ID).expect("id")).expect("PR");
+    let OpenLocalPullRequestOutcome::Found(after_thread) = after_thread else {
+        panic!("PR missing")
+    };
+    let repository = Repository::open(&path).expect("repository");
+    let next_head = commit(
+        &repository,
+        Some(Oid::from_str(&record.head_oid).expect("head")),
+        "keep\nnew\nmore\n",
+    );
+    let advanced = git_engine::advance_local_pull_request_head(
+        &path,
+        &AdvanceLocalPullRequestHeadRequest {
+            id: LocalPullRequestId::parse(ID).expect("id"),
+            expected_revision_oid: after_thread.revision_oid,
+            head: next_head.to_string(),
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("advance");
+    assert!(matches!(advanced, AdvanceLocalPullRequestHeadOutcome::Advanced(_)));
+    let request = settlement(&record.revision_oid, &report.suggestions[0].id, true);
+    assert!(matches!(
+        settle_local_agent_suggestion(&store, &path, &request).await.expect("retry"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+    let current =
+        open_local_pull_request(&path, &LocalPullRequestId::parse(ID).expect("id")).expect("PR");
+    let OpenLocalPullRequestOutcome::Found(current) = current else { panic!("PR missing") };
+    let listed = list_local_agent_reviews(&store, &path, ID).await.expect("list");
+    let LocalAgentReviewListOutcome::Available { reports } = listed else {
+        panic!("reports unavailable")
+    };
+    assert_eq!(reports[0].suggestions[1].source_revision_oid.as_str(), current.revision_oid);
+}
+
+#[tokio::test]
+async fn retry_marks_only_changed_pending_anchor_stale() {
+    let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(data_directory.path()).expect("store");
+    let fake = FakeReviewer { requests: Mutex::new(Vec::new()), output: MIXED_ANCHORS.to_owned() };
+    let outcome = start_local_agent_review(
+        &fake,
+        &store,
+        StartLocalAgentReviewRequest {
+            repository_path: path.clone(),
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid.clone()),
+        },
+    )
+    .await
+    .expect("review");
+    let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
+    assert_eq!(report.suggestions.len(), 3);
+    assert!(matches!(
+        accept_local_agent_suggestion(&path, ID, &record.revision_oid, &report.suggestions[0])
+            .expect("thread"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+    let after_thread =
+        open_local_pull_request(&path, &LocalPullRequestId::parse(ID).expect("id")).expect("PR");
+    let OpenLocalPullRequestOutcome::Found(after_thread) = after_thread else {
+        panic!("PR missing")
+    };
+    let repository = Repository::open(&path).expect("repository");
+    let next_head = commit(
+        &repository,
+        Some(Oid::from_str(&record.head_oid).expect("head")),
+        "keep\nnew\nchanged-tail\n",
+    );
+    let advanced = git_engine::advance_local_pull_request_head(
+        &path,
+        &AdvanceLocalPullRequestHeadRequest {
+            id: LocalPullRequestId::parse(ID).expect("id"),
+            expected_revision_oid: after_thread.revision_oid,
+            head: next_head.to_string(),
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("advance");
+    assert!(matches!(advanced, AdvanceLocalPullRequestHeadOutcome::Advanced(_)));
+    let request = settlement(&record.revision_oid, &report.suggestions[0].id, true);
+    assert!(matches!(
+        settle_local_agent_suggestion(&store, &path, &request).await.expect("retry"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+    let listed = list_local_agent_reviews(&store, &path, ID).await.expect("list");
+    let LocalAgentReviewListOutcome::Available { reports } = listed else {
+        panic!("reports unavailable")
+    };
+    assert!(matches!(&reports[0].suggestions[0].state, LocalAgentSuggestionState::Accepted));
+    assert!(matches!(&reports[0].suggestions[1].state, LocalAgentSuggestionState::Stale));
+    assert!(matches!(&reports[0].suggestions[2].state, LocalAgentSuggestionState::Pending));
+    assert_eq!(reports[0].suggestions[2].source_revision_oid, reports[0].source_revision_oid);
+}
+
+#[tokio::test]
+async fn rejection_requires_the_pinned_pr_to_exist_at_the_expected_revision() {
+    let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(data_directory.path()).expect("store");
+    let fake = FakeReviewer { requests: Mutex::new(Vec::new()), output: GOOD_OUTPUT.to_owned() };
+    let outcome = start_local_agent_review(
+        &fake,
+        &store,
+        StartLocalAgentReviewRequest {
+            repository_path: path.clone(),
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid.clone()),
+        },
+    )
+    .await
+    .expect("review");
+    let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
+    let request = settlement(&record.revision_oid, &report.suggestions[0].id, false);
+    assert!(matches!(
+        accept_local_agent_suggestion(&path, ID, &record.revision_oid, &report.suggestions[0])
+            .expect("thread"),
+        LocalAgentSuggestionOutcome::Accepted
+    ));
+    assert!(matches!(
+        settle_local_agent_suggestion(&store, &path, &request).await.expect("stale"),
+        LocalAgentSuggestionOutcome::Unavailable(LocalAgentReviewAvailability::RevisionChanged)
+    ));
+    let repository = Repository::open(&path).expect("repository");
+    repository.find_reference("refs/local-prs/review-1").expect("ref").delete().expect("delete");
+    assert!(matches!(
+        settle_local_agent_suggestion(&store, &path, &request).await.expect("deleted"),
+        LocalAgentSuggestionOutcome::Unavailable(
+            LocalAgentReviewAvailability::PullRequestUnavailable
+        )
+    ));
 }
 
 #[test]

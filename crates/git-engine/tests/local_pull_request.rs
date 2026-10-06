@@ -17,6 +17,7 @@ use git_engine::{
     MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, MAX_LOCAL_PULL_REQUESTS, OpenLocalPullRequestOutcome,
     PushRequest, advance_local_pull_request_head, create_local_pull_request, diff_tree_to_tree,
     lease_push_submission_layer, list_local_pull_requests, open_local_pull_request,
+    open_local_pull_request_revision,
 };
 use git2::{ObjectType, Oid, Repository, Signature, Time};
 use shared_errors::{Error, Result};
@@ -371,6 +372,37 @@ fn create_and_open_local_pull_request_round_trip_through_refs_namespace() {
         metadata_tree_and_manifest(&left.repository, oid).2,
         manifest_bytes(ID, TITLE, "open", left.base, left.head, 0, 2),
     );
+}
+
+#[test]
+fn historical_local_pull_request_revision_preserves_original_diff_commits() {
+    let fixture = Fixture::working(false);
+    let initial = fixture.create(ID);
+    let next_head = commit(&fixture.repository, Some(HEAD_REF), &[fixture.head], "next\n", "next");
+    let advanced = advance_local_pull_request_head(
+        fixture.path(),
+        &AdvanceLocalPullRequestHeadRequest {
+            id: LocalPullRequestId::parse(ID).unwrap(),
+            expected_revision_oid: initial.revision_oid.clone(),
+            head: next_head.to_string(),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(matches!(advanced, AdvanceLocalPullRequestHeadOutcome::Advanced(_)));
+    let historical = open_local_pull_request_revision(
+        fixture.path(),
+        &LocalPullRequestId::parse(ID).unwrap(),
+        &initial.revision_oid,
+    )
+    .unwrap();
+    let OpenLocalPullRequestOutcome::Found(historical) = historical else {
+        panic!("historical revision missing")
+    };
+    assert_eq!(historical.base_oid, initial.base_oid);
+    assert_eq!(historical.head_oid, initial.head_oid);
+    let current = opened(fixture.path(), ID);
+    assert_ne!(current.head_oid, historical.head_oid);
 }
 
 #[test]

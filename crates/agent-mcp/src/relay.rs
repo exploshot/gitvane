@@ -124,7 +124,9 @@ impl<C: RelayChannel> RelayReader<C> {
             if self.pending.len() >= MAX_RELAY_LINE_BYTES {
                 return Err(self.reject_line());
             }
-            let bytes =
+            let bytes = if self.pending.is_empty() {
+                self.channel.read(RELAY_READ_BYTES).await?
+            } else {
                 match tokio::time::timeout(RELAY_READ_TIMEOUT, self.channel.read(RELAY_READ_BYTES))
                     .await
                 {
@@ -135,7 +137,8 @@ impl<C: RelayChannel> RelayReader<C> {
                             reason: AgentToolingRejection::TimedOut,
                         });
                     }
-                };
+                }
+            };
             if bytes.is_empty() {
                 return if self.pending.is_empty() { Ok(None) } else { Err(self.reject_line()) };
             }

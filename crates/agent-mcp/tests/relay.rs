@@ -26,6 +26,8 @@ const VM_ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_VM_ID: &str = "fedcba9876543210fedcba9876543210";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BRIDGE_TEST_TIMEOUT: Duration = Duration::from_secs(2);
+const IDLE_TIMEOUT_MARGIN: Duration = Duration::from_millis(10);
+const INITIAL_RESPONSE_COUNT: usize = 1;
 const RAW_ARGUMENT_VALUE_DEPTH: usize = 3;
 
 #[derive(Clone)]
@@ -153,6 +155,20 @@ impl ToolAuthority for FakeAuthority {
 }
 
 struct FailingAuthority(FakeAudit);
+
+struct MalformedFailingAuthority;
+
+impl ToolAuthority for MalformedFailingAuthority {
+    async fn authorize(
+        &self,
+        _grant: &RunToolGrant,
+        _fence: RepositoryLeaseFence,
+        _tool: GitVaneTool,
+        _now_ms: i64,
+    ) -> Result<ToolDecision> {
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    }
+}
 
 impl ToolAuthority for FailingAuthority {
     async fn authorize(
@@ -760,6 +776,29 @@ async fn malformed_input_responses_are_audited_before_rmcp_decodes() {
 }
 
 #[tokio::test]
+async fn malformed_known_tool_authorization_failure_is_audited() {
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","inputResponses":42}}),
+        ]),
+    );
+    let result =
+        GitVaneToolServer::new(MalformedFailingAuthority, FakeExecutor::default(), audit.clone())
+            .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+            .await;
+    assert!(result.is_err());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tool(), "repository_status");
+    assert_eq!(records[0].decision(), ToolDecision::AuthorizationFailed);
+}
+
+#[tokio::test]
 async fn duplicate_tool_name_is_audited_before_rmcp_decodes() {
     const DUPLICATE_NAME_CALL: &[u8] = br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","name":"repository_status","arguments":{}}}"#;
     let authority = FakeAuthority::new(ToolDecision::Allowed);
@@ -1126,6 +1165,58 @@ async fn partial_inbound_timeout_is_audited_with_pending_bytes() {
     assert_eq!(records[0].tool(), "inbound_line_rejected");
     assert_eq!(records[0].argument_sha256(), format!("{:x}", Sha256::digest(PARTIAL)));
     drop(sender);
+}
+
+#[tokio::test]
+async fn idle_relay_waits_past_partial_message_timeout() {
+    let base = FakeChannel::new(run(), vm(), Vec::new());
+    let (sender, receiver) = mpsc::channel(1);
+    let channel = WaitingChannel { base, incoming: Arc::new(Mutex::new(receiver)) };
+    let mut reader = RelayReader::new(channel);
+    let delayed = tokio::spawn(async move {
+        tokio::time::sleep(RELAY_READ_TIMEOUT + IDLE_TIMEOUT_MARGIN).await;
+        sender.send(b"ready\n".to_vec()).await.expect("send idle line");
+    });
+    let line = tokio::time::timeout(RELAY_READ_TIMEOUT + BRIDGE_TEST_TIMEOUT, reader.line())
+        .await
+        .expect("idle line deadline")
+        .expect("idle line read");
+    assert_eq!(line, Some(b"ready".to_vec()));
+    delayed.await.expect("delayed sender");
+}
+
+#[tokio::test]
+async fn dropping_run_server_closes_its_relay_reader() {
+    let base = FakeChannel::new(run(), vm(), Vec::new());
+    let observed = base.clone();
+    let (sender, receiver) = mpsc::channel(1);
+    sender
+        .send(wire(&[hello(run(), FENCE, VM_ID, NONCE), init(MCP_PROTOCOL_VERSION)]))
+        .await
+        .expect("initial messages");
+    let channel = WaitingChannel { base, incoming: Arc::new(Mutex::new(receiver)) };
+    let task = tokio::spawn(async move {
+        server(
+            FakeAuthority::new(ToolDecision::Allowed),
+            FakeExecutor::default(),
+            FakeAudit::default(),
+        )
+        .serve_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
+        .await
+    });
+    tokio::time::timeout(BRIDGE_TEST_TIMEOUT, async {
+        loop {
+            if observed.replies().await.len() >= INITIAL_RESPONSE_COUNT {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("initialized relay");
+    task.abort();
+    assert!(task.await.expect_err("cancelled server").is_cancelled());
+    tokio::time::timeout(BRIDGE_TEST_TIMEOUT, sender.closed()).await.expect("relay reader closed");
 }
 
 #[tokio::test]

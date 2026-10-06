@@ -2638,6 +2638,14 @@ struct RunnerVmHandle {
 }
 
 impl MicroVmBackendHandle for RunnerVmHandle {
+    fn open_host_mcp_channel(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<McpHostChannel> {
+        let session = Arc::clone(&self.session);
+        Box::pin(async move { session.open_host_mcp_channel(run_id, fence, RELAY_PORT).await })
+    }
     fn session_id(&self) -> MicroVmSessionId {
         self.session.description().session_id.clone()
     }

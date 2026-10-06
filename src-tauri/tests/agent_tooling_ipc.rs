@@ -22,6 +22,20 @@ const UNGRANTED_REPOSITORY: &str = "ungranted";
 const INVALID_DIGEST: &str = "invalid-digest";
 const SERVER_ID: &str = "example-server";
 const SECRET_MARKER: &str = "example-private-token";
+
+#[test]
+fn production_agent_mcp_host_uses_shared_tooling_and_run_lifetime() {
+    let entry = include_str!("../src/main.rs");
+    let host = include_str!("../src/agent_tooling_commands.rs");
+    let runs = include_str!("../../crates/workspace-runtime/src/agent_runs.rs");
+    assert!(entry.contains("DesktopMcpHost::new"));
+    assert!(entry.contains("app.manage(tooling_service)"));
+    assert!(host.contains("tooling: service.tooling()"));
+    assert!(host.contains("server.serve(channel, grant).await"));
+    assert!(runs.contains("mcp_handle.open_host_mcp_channel(fence)"));
+    assert!(runs.contains("host.serve(channel, mcp_grant, effective)"));
+    assert!(runs.contains("mcp_handle.terminal_waiter()"));
+}
 #[cfg(feature = "mcp-bridge")]
 const BRIDGE_DENIED_COMMAND_COUNT: usize = 7;
 

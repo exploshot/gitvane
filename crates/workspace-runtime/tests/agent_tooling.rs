@@ -126,7 +126,11 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
             created_at_ms: RUN_CREATED_AT_MS,
             updated_at_ms: RUN_CREATED_AT_MS,
         },
-        source_worktree_path: Some(linked.to_str().expect("linked path").to_owned()),
+        source_worktree_path: Some(if started {
+            main.to_str().expect("main path").to_owned()
+        } else {
+            linked.to_str().expect("linked path").to_owned()
+        }),
         task_ref: TASK_REF.to_owned(),
         input: None,
         worktree_admin_identity: None,
@@ -260,6 +264,29 @@ async fn queued_approval_refuses_another_worktree_in_the_same_repository() {
     let wrong_path = fixture.main.to_str().expect("main path");
     assert!(matches!(
         service.preview_run_tool_grant(wrong_path, run_id()).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+    ));
+}
+
+#[tokio::test]
+async fn running_preview_accepts_recorded_source_and_refuses_run_worktree_path() {
+    let fixture = workspace_fixture().await;
+    let service = AgentToolingService::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        workspace_source(&fixture),
+    );
+    let source = fixture.main.to_str().expect("main path");
+    let run_worktree = fixture.linked.to_str().expect("linked path");
+    let preview = service.preview_run_tool_grant(source, run_id()).await.expect("source preview");
+    assert!(preview.policy_decisions().len() >= 2);
+    let status = service
+        .get_tooling_configuration_status(source, Some(run_id()))
+        .await
+        .expect("source configuration");
+    assert!(!status.servers.is_empty());
+    assert!(matches!(
+        service.preview_run_tool_grant(run_worktree, run_id()).await,
         Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
     ));
 }
@@ -478,6 +505,43 @@ fn current_effective(source: &FakeSource) -> EffectiveConfiguration {
 }
 
 #[tokio::test]
+async fn launch_grant_registered_with_server_authority_allows_approved_call() {
+    let (source, approval_tooling) = fixture(&[STATUS_NAME], ToolApprovalScope::PerRun);
+    let grant = approval_tooling
+        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
+        .await
+        .expect("approval grant");
+    let server_tooling = RunTooling::new(source.clone());
+    let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
+    let before = server_tooling
+        .authorize_tool_call(
+            &grant,
+            fence,
+            &current_effective(&source),
+            &status_call(),
+            grant.expires_at_ms() - 1,
+        )
+        .await
+        .expect("unregistered decision");
+    assert_eq!(before, ToolDecision::Denied { source: ToolDecisionSource::RunFence });
+    server_tooling
+        .register_launch_grant(grant.clone(), AgentRole::Author, REPOSITORY.to_owned())
+        .await
+        .expect("register launch grant");
+    let after = server_tooling
+        .authorize_tool_call(
+            &grant,
+            fence,
+            &current_effective(&source),
+            &status_call(),
+            grant.expires_at_ms() - 1,
+        )
+        .await
+        .expect("registered decision");
+    assert_eq!(after, ToolDecision::Allowed);
+}
+
+#[tokio::test]
 async fn broken_live_lease_refuses_running_record_grants_and_calls() {
     let fixture = workspace_fixture().await;
     let source = workspace_source(&fixture);
@@ -571,11 +635,10 @@ async fn run_grant_uses_recorded_worktree_policy() {
             && decision.decision
                 == ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy }
     }));
-    let grant = tooling
+    let rejected = tooling
         .approve_run_tool_grant(run_id(), &[GitVaneTool::CommitDiff, GitVaneTool::RepositoryStatus])
-        .await
-        .expect("recorded worktree grant");
-    assert_eq!(grant.approved_tools(), &[GitVaneTool::CommitDiff]);
+        .await;
+    assert!(matches!(rejected, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
 }
 
 #[tokio::test]
@@ -585,26 +648,14 @@ async fn role_policy_and_user_choice_intersect_with_populated_fixture() {
     let preview = tooling.preview_run_tool_grant(run_id()).await.expect("preview");
     assert!(preview.role_template().tools().len() >= 3);
     assert_eq!(preview.policy_decisions().len(), preview.role_template().tools().len());
-    let grant = tooling
+    let rejected = tooling
         .approve_run_tool_grant(
             run_id(),
             &[GitVaneTool::RepositoryStatus, GitVaneTool::ConflictProposal],
         )
-        .await
-        .expect("grant");
-    assert_eq!(grant.approved_tools(), &[GitVaneTool::RepositoryStatus]);
-    assert_eq!(source.0.lock().expect("state").approvals.len(), 1);
-    let decision = tooling
-        .authorize_tool_call(
-            &grant,
-            RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
-            &current_effective(&source),
-            &status_call(),
-            grant.expires_at_ms() - 1,
-        )
-        .await
-        .expect("decision");
-    assert_eq!(decision, ToolDecision::Allowed);
+        .await;
+    assert!(matches!(rejected, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
+    assert!(source.0.lock().expect("state").approvals.is_empty());
 }
 
 #[tokio::test]
@@ -613,22 +664,9 @@ async fn empty_intersection_remains_empty() {
     let preview = tooling.preview_run_tool_grant(run_id()).await.expect("preview");
     assert!(preview.role_template().tools().len() >= 3);
     assert!(preview.policy_decisions().iter().any(|entry| entry.decision == ToolDecision::Allowed));
-    let grant = tooling
-        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
-        .await
-        .expect("grant");
-    assert!(grant.approved_tools().is_empty());
-    let decision = tooling
-        .authorize_tool_call(
-            &grant,
-            RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence"),
-            &current_effective(&source),
-            &status_call(),
-            grant.expires_at_ms() - 1,
-        )
-        .await
-        .expect("decision");
-    assert_eq!(decision, ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy });
+    let rejected = tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus]).await;
+    assert!(matches!(rejected, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
+    assert!(source.0.lock().expect("state").approvals.is_empty());
 }
 
 #[tokio::test]

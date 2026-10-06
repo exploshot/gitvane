@@ -6,6 +6,7 @@ use crate::mutations::MutationAdmission;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_repository_lease};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 use agents::guest_mcp::effective_configuration_digest;
+use agents::microvm::session::McpHostChannel;
 use agents::{
     AgentRunFuture, GuestMcpAdmission, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
     RunnerOutputFrame, RunnerOutputStream,
@@ -38,8 +39,10 @@ use shared_types::repository_configuration::{
 };
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
+use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -64,6 +67,22 @@ const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
+
+pub trait RunMcpHost: Send + Sync {
+    fn register<'a>(
+        &'a self,
+        grant: RunToolGrant,
+        role: AgentRole,
+        repository_identity: String,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
+    fn serve<'a>(
+        &'a self,
+        channel: McpHostChannel,
+        grant: RunToolGrant,
+        effective: EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+}
 
 pub fn validate_active_server_definitions(
     effective: &EffectiveConfiguration,
@@ -209,6 +228,7 @@ pub struct RunServices {
     lifecycle: Arc<RunLifecycle>,
     runner: Arc<dyn AgentRunner>,
     runner_configured: bool,
+    mcp_host: Option<Arc<dyn RunMcpHost>>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
@@ -271,6 +291,7 @@ impl RunServices {
             lifecycle,
             runner,
             runner_configured: cfg!(feature = "test-support"),
+            mcp_host: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -316,6 +337,11 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self
+    }
+
+    pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
+        self.mcp_host = Some(host);
         self
     }
 
@@ -640,8 +666,34 @@ impl RunServices {
             .await?;
         let started = self.start_prepared(prepared.clone(), grant, launch).await;
         match started {
-            Ok((running, handle)) => {
+            Ok((running, handle, host_mcp)) => {
                 let handle = Arc::new(handle);
+                if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
+                    let host = Arc::clone(host);
+                    let mcp_handle = Arc::clone(&handle);
+                    tokio::spawn(async move {
+                        let result = async {
+                            let fence =
+                                RepositoryLeaseFence::new(mcp_grant.fence()).map_err(|_| {
+                                    Error::AgentTooling {
+                                        reason: AgentToolingRejection::StaleGrant,
+                                    }
+                                })?;
+                            let channel = tokio::select! {
+                                result = mcp_handle.open_host_mcp_channel(fence) => result?,
+                                result = mcp_handle.terminal_waiter() => return result,
+                            };
+                            tokio::select! {
+                                result = host.serve(channel, mcp_grant, effective) => result,
+                                result = mcp_handle.terminal_waiter() => result,
+                            }
+                        }
+                        .await;
+                        if let Err(error) = result {
+                            eprintln!("agent MCP host stopped: {error}");
+                        }
+                    });
+                }
                 let slot = Arc::new(OutputSlot {
                     value: AsyncMutex::new(None),
                     notify: Notify::new(),
@@ -828,6 +880,9 @@ impl RunServices {
         let grant =
             RunToolGrant::new(run_id, fence, configuration_digest, approved_tools, expires_at_ms)
                 .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })?;
+        if let Some(host) = &self.mcp_host {
+            host.register(grant.clone(), role, repository_identity.to_owned()).await?;
+        }
         Ok(Some(GuestMcpAdmission { effective, activations, grant }))
     }
 
@@ -860,7 +915,7 @@ impl RunServices {
         prepared: AgentRunRecord,
         grant: RunGrant,
         mut launch: agents::WorkerProcessLaunch,
-    ) -> Result<(AgentRunRecord, RunHandle)> {
+    ) -> Result<(AgentRunRecord, RunHandle, Option<(RunToolGrant, EffectiveConfiguration)>)> {
         let RunGrant { permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
         let prepared = if prepared.run.worktree_id.is_some() {
@@ -930,6 +985,9 @@ impl RunServices {
                 launch.limits.max_runtime,
             )
             .await?;
+        let host_mcp = guest_mcp
+            .as_ref()
+            .map(|admission| (admission.grant.clone(), admission.effective.clone()));
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
@@ -947,7 +1005,8 @@ impl RunServices {
             launch,
             guest_mcp,
         };
-        self.lifecycle
+        let (record, handle) = self
+            .lifecycle
             .start(
                 run_id,
                 prepared.run.revision,
@@ -955,7 +1014,8 @@ impl RunServices {
                 context,
                 now_ms()?.max(prepared.run.updated_at_ms),
             )
-            .await
+            .await?;
+        Ok((record, handle, host_mcp))
     }
 
     pub async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {

@@ -5,8 +5,8 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    RunStepKind, RunStepState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
+    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use store::{AgentRunRecord, AgentRunRepository, MIGRATIONS, open_migrated, sql_database_path};
 
@@ -14,14 +14,15 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000075";
+const LATEST_VERSION: &str = "00000000000076";
 const INPUT_VERSION: &str = "00000000000073";
 const PRE_INPUT_VERSION: &str = "00000000000072";
 const UNREAD_OUTPUT_VERSION: &str = "00000000000074";
+const SOURCE_WORKTREE_VERSION: &str = "00000000000075";
 const SOURCE_WORKTREE: &str = "/tmp/gitvane-agent-source";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 75;
+const MIGRATION_COUNT: usize = 76;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;
@@ -74,6 +75,14 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
     }
 }
 
+fn settled_missing_source(mut record: AgentRunRecord) -> AgentRunRecord {
+    record.run.state = RunState::Failed;
+    record.run.failure = Some(RunFailure::Admission);
+    record.run.revision += 1;
+    record.ended_at_ms = Some(record.run.updated_at_ms);
+    record
+}
+
 #[test]
 fn queued_source_worktree_survives_store_round_trip() {
     let directory = scratch();
@@ -84,6 +93,32 @@ fn queued_source_worktree_survives_store_round_trip() {
     runtime.block_on(store.insert_agent_run(queued.clone())).expect("insert");
     let read = runtime.block_on(store.get_agent_run(queued.run.run_id)).expect("read");
     assert_eq!(read.source_worktree_path.as_deref(), Some(SOURCE_WORKTREE));
+}
+
+#[test]
+fn migration_76_fails_only_queued_runs_missing_the_source_worktree() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, SOURCE_WORKTREE_VERSION);
+    let missing = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let mut recorded =
+        record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
+    recorded.source_worktree_path = Some(SOURCE_WORKTREE.to_owned());
+    let fixtures = [&missing, &recorded];
+    assert_eq!(fixtures.len(), EXPECTED_RUNS);
+    for fixture in fixtures {
+        AgentRunRepository::insert(&mut connection, fixture).expect("pre-migration run");
+    }
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply migration 76");
+    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, missing.run.run_id).expect("settled run"),
+        settled_missing_source(missing)
+    );
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, recorded.run.run_id).expect("recorded run"),
+        recorded
+    );
 }
 
 fn advance(
@@ -301,11 +336,11 @@ fn agent_run_input_migration_preserves_existing_rows() {
     connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
     assert_eq!(
         AgentRunRepository::get(&mut connection, first.run.run_id).expect("first run"),
-        first
+        settled_missing_source(first)
     );
     assert_eq!(
         AgentRunRepository::get(&mut connection, second.run.run_id).expect("second run"),
-        second
+        settled_missing_source(second)
     );
 }
 
@@ -327,8 +362,13 @@ fn agent_run_unread_output_migration_preserves_existing_rows() {
     assert!(user_table_names(&mut connection).iter().any(|name| name == UNREAD_OUTPUT_TABLE));
     assert_input_schema_run(&mut connection, &run);
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply source worktree");
+    assert_eq!(applied.to_string(), SOURCE_WORKTREE_VERSION);
+    let applied = connection.run_next_migration(MIGRATIONS).expect("settle missing source");
     assert_eq!(applied.to_string(), LATEST_VERSION);
-    assert_eq!(AgentRunRepository::get(&mut connection, run.run.run_id).expect("run"), run);
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run"),
+        settled_missing_source(run)
+    );
 }
 
 #[test]

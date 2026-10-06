@@ -121,6 +121,21 @@ describe('agent tooling panel', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('clears the grant expiry timer when the store is disposed', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(expiryStartMs)
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('input[aria-label="Repository status"]').setValue(true)
+    await wrapper.get('[data-ui="agent-tooling.approve"]').trigger('click')
+    await flushPromises()
+    expect(store.grantState).toBe('current')
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    store.$dispose()
+    expect(vi.getTimerCount()).toBe(0)
+    wrapper.unmount()
+  })
+
   it('restores the displayed approval scope when the change is refused', async () => {
     ipc.setToolApprovalScope.mockRejectedValueOnce(toolingRefusal('denied'))
     const { wrapper, store } = panel()

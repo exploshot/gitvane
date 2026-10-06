@@ -24,6 +24,7 @@ shared-errors = { workspace = true }
 
 [dependencies]
 agents = { workspace = true }
+agent-mcp = { workspace = true }
 notify = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-clipboard-manager = { workspace = true }

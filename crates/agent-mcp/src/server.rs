@@ -354,6 +354,12 @@ impl ToolAudit for SqlStore {
     }
 }
 
+impl ToolAudit for Arc<SqlStore> {
+    async fn append(&self, record: &ToolCallRecord) -> Result<()> {
+        append_tool_call(self, record).await
+    }
+}
+
 pub trait ToolExecutor: Send + Sync {
     fn execute(
         &self,
@@ -376,6 +382,14 @@ struct RunHandler<A, E, U> {
     grant: RunToolGrant,
     fence: RepositoryLeaseFence,
     sequence: AtomicU64,
+}
+
+struct AbortBridge(tokio::task::JoinHandle<Result<()>>);
+
+impl Drop for AbortBridge {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static>
@@ -424,7 +438,8 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         }
         let (server_stream, bridge_stream) = tokio::io::duplex(crate::relay::MAX_RELAY_LINE_BYTES);
         let (read, write) = tokio::io::split(server_stream);
-        let mut bridge = tokio::spawn(bridge_relay(reader, bridge_stream, Arc::clone(&handler)));
+        let mut bridge =
+            AbortBridge(tokio::spawn(bridge_relay(reader, bridge_stream, Arc::clone(&handler))));
         let server = async {
             let running = rmcp::serve_server(handler, (read, write))
                 .await
@@ -441,16 +456,16 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         tokio::pin!(server);
         tokio::select! {
             biased;
-            bridge_result = &mut bridge => {
+            bridge_result = &mut bridge.0 => {
                 bridge_result.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))??;
                 server.await
             }
             server_result = &mut server => {
                 if let Err(error) = server_result {
-                    bridge.abort();
+                    bridge.0.abort();
                     return Err(error);
                 }
-                bridge.await.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?
+                (&mut bridge.0).await.map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?
             }
         }
     }
@@ -643,11 +658,23 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                     && raw.len() <= MAX_TOOL_PAYLOAD_BYTES
                     && self.grant.approved_tools().contains(&tool) =>
             {
-                match self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await? {
-                    ToolDecision::Allowed => {
+                match self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await {
+                    Ok(ToolDecision::Allowed) => {
                         ToolDecision::Denied { source: ToolDecisionSource::Validation }
                     }
-                    denied => denied,
+                    Ok(denied) => denied,
+                    Err(error) => {
+                        self.audit_failed_call(
+                            sequence,
+                            name,
+                            &format!("{:x}", Sha256::digest(raw)),
+                            start,
+                            ToolDecision::AuthorizationFailed,
+                            &error,
+                        )
+                        .await?;
+                        return Err(error);
+                    }
                 }
             }
             _ => ToolDecision::Denied { source: ToolDecisionSource::Validation },

@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
   approveRunToolGrant, getToolApprovalScope, getToolingConfigurationStatus, listRunToolCalls, previewRunToolGrant,
@@ -26,6 +26,7 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
   const preview = ref<RunToolGrantPreview | null>(null)
   const grant = ref<RunToolGrant | null>(null)
   const grantExpired = ref(false)
+  const currentTimeMs = ref(Date.now())
   const calls = ref<ToolCallRecord[]>([])
   const configuration = ref<ToolingConfigurationStatus | null>(null)
   const busy = ref(false)
@@ -47,7 +48,7 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     if (preview.value === null || grant.value.runId !== preview.value.runId
       || grant.value.fence !== preview.value.fence
       || grant.value.configurationDigest !== preview.value.configurationDigest) return 'stale'
-    if (grantExpired.value || Date.now() >= grant.value.expiresAtMs) return 'expired'
+    if (grantExpired.value || currentTimeMs.value >= grant.value.expiresAtMs) return 'expired'
     return 'current'
   })
 
@@ -58,7 +59,8 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
   function updateGrantExpiry(): void {
     const issued = grant.value
     if (issued === null) return
-    const remaining = issued.expiresAtMs - Date.now()
+    currentTimeMs.value = Date.now()
+    const remaining = issued.expiresAtMs - currentTimeMs.value
     if (remaining <= 0) {
       grantExpired.value = true
       return
@@ -73,6 +75,11 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     grantExpired.value = false
     updateGrantExpiry()
   }
+
+  onScopeDispose(() => {
+    if (expiryTimer !== null) clearTimeout(expiryTimer)
+    expiryTimer = null
+  })
 
   function reset(): void {
     generation += 1

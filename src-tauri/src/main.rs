@@ -375,10 +375,16 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             None
         }
     };
+    let tooling_service = ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store));
+    let mcp_host = Arc::new(ngg::agent_tooling_commands::DesktopMcpHost::new(
+        tooling_service.as_ref(),
+        Arc::clone(&sql_store),
+    ));
     let (run_services, local_check_vm) = ngg::agent_run_commands::initialize(
         Arc::clone(&sql_store),
         &app_data_dir,
         agent_resource_dir.as_deref(),
+        mcp_host,
     )?;
     app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(local_check_vm));
     let reconciliation = Arc::clone(&run_services);
@@ -392,7 +398,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         }
     });
     manage_once(app, run_services, AGENT_RUN_SERVICES_ALREADY_MANAGED)?;
-    app.manage(ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store)));
+    app.manage(tooling_service);
     let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
     app.manage(Arc::new(graph_cache));
     app.manage(Arc::new(ngg::history_index::HistoryIndexService::new(

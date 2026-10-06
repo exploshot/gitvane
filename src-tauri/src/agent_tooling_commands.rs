@@ -1,18 +1,85 @@
 use crate::error::IpcError;
 use crate::ipc::dispatch;
+use agent_mcp::broker::MAX_TOOL_DEADLINE;
+use agent_mcp::{
+    GitVaneToolServer, GrantedToolExecutor, RunToolAuthorization, ToolBroker,
+    WorkspaceToolReadSource,
+};
+use agents::microvm::session::McpHostChannel;
+use shared_errors::Result as CoreResult;
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_tooling::AgentRole;
 use shared_types::agent_tooling::{
     GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
     ToolCallRecord, ToolingConfigurationStatus,
 };
+use shared_types::repository_configuration::EffectiveConfiguration;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use tauri::State;
+use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_tooling::{
-    AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
+    AgentToolingService, RunTooling, StoreToolConfiguration, WorkspaceToolingSource,
 };
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_scope::RepositoryScope;
 
 pub type DesktopToolingService = AgentToolingService<WorkspaceToolingSource>;
+
+pub struct DesktopMcpHost {
+    tooling: Arc<RunTooling<WorkspaceToolingSource>>,
+    scope: Arc<RepositoryScope>,
+    scheduler: Arc<GitScheduler>,
+    store: Arc<store::SqlStore>,
+}
+
+impl DesktopMcpHost {
+    pub fn new(service: &DesktopToolingService, store: Arc<store::SqlStore>) -> Self {
+        Self {
+            tooling: service.tooling(),
+            scope: dispatch::repository_scope_handle(),
+            scheduler: Arc::new(dispatch::scheduler().runtime_clone()),
+            store,
+        }
+    }
+}
+
+impl RunMcpHost for DesktopMcpHost {
+    fn register<'a>(
+        &'a self,
+        grant: RunToolGrant,
+        role: AgentRole,
+        repository_identity: String,
+    ) -> Pin<Box<dyn Future<Output = CoreResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.tooling.register_launch_grant(grant, role, repository_identity).await
+        })
+    }
+
+    fn serve<'a>(
+        &'a self,
+        channel: McpHostChannel,
+        grant: RunToolGrant,
+        effective: EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = CoreResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let source = WorkspaceToolReadSource::new(
+                Arc::clone(&self.tooling),
+                Arc::clone(&self.scope),
+                Arc::clone(&self.scheduler),
+            );
+            let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
+            let server = GitVaneToolServer::new(
+                RunToolAuthorization::new(Arc::clone(&self.tooling), effective),
+                GrantedToolExecutor::new(broker),
+                Arc::clone(&self.store),
+            );
+            server.serve(channel, grant).await
+        })
+    }
+}
 
 pub fn require_tooling_ipc() -> Result<(), IpcError> {
     if cfg!(feature = "mcp-bridge") {

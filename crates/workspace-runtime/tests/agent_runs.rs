@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 use agents::guest_mcp::effective_configuration_digest;
+use agents::microvm::session::McpHostChannel;
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, RepositoryLeaseFence,
     RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
@@ -19,7 +20,7 @@ use shared_types::agent_runtime::{
     WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
-    GitVaneTool, McpServerActivation, ToolApproval, ToolApprovalScope,
+    AgentRole, GitVaneTool, McpServerActivation, RunToolGrant, ToolApproval, ToolApprovalScope,
 };
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
@@ -28,16 +29,18 @@ use shared_types::repository_configuration::{
     SCOPE_KEY_SEPARATOR, resolve_configuration,
 };
 use std::ffi::OsString;
+use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::open_app_sql_store;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
-    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunGate, RunProvenance, RunServices,
-    classify_run_replay, require_isolation, validate_active_server_definitions,
+    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunGate, RunMcpHost, RunProvenance,
+    RunServices, classify_run_replay, require_isolation, validate_active_server_definitions,
 };
 use workspace_runtime::agent_tooling::{
     AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
@@ -109,6 +112,34 @@ struct ProvenDeadRunner {
 struct AdmissionProbeRunner {
     isolation: IsolationClass,
     expected_tools: Vec<GitVaneTool>,
+}
+
+#[derive(Default)]
+struct RecordingMcpHost(Mutex<Vec<(RunToolGrant, AgentRole, String)>>);
+
+impl RunMcpHost for RecordingMcpHost {
+    fn register<'a>(
+        &'a self,
+        grant: RunToolGrant,
+        role: AgentRole,
+        repository_identity: String,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.0.lock().expect("MCP registrations").push((grant, role, repository_identity));
+            Ok(())
+        })
+    }
+
+    fn serve<'a>(
+        &'a self,
+        _channel: McpHostChannel,
+        _grant: RunToolGrant,
+        _effective: shared_types::repository_configuration::EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async {
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
+        })
+    }
 }
 
 impl AgentRunner for AdmissionProbeRunner {
@@ -635,6 +666,46 @@ async fn launch_uses_created_worktree_bytes_after_source_executable_changes() {
         .await
         .expect("admission");
     assert!(admission.is_some());
+}
+
+#[tokio::test]
+async fn activated_launch_registers_its_grant_with_the_host() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: vec![McpPolicyEntry {
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: REPOSITORY_STATUS_TOOL.to_owned(),
+            decision: McpDecision::Allow,
+        }],
+    };
+    let digest =
+        store_guest_mcp_configuration(&fixture, policy, &[GitVaneTool::RepositoryStatus]).await;
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    let source_path = fixture.path.to_str().expect("source path");
+    let host = Arc::new(RecordingMcpHost::default());
+    let host_service: Arc<dyn RunMcpHost> = host.clone();
+    let services = fixture.services.with_mcp_host(host_service);
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admission = services
+        .guest_mcp_admission_for_test(
+            run_id,
+            RunKind::Reviewer,
+            identity.as_str(),
+            source_path,
+            &fixture.path,
+            FIRST_FENCE,
+            LIVE_STATE_DEADLINE,
+        )
+        .await
+        .expect("admission")
+        .expect("active server");
+    let registrations = host.0.lock().expect("MCP registrations");
+    assert_eq!(registrations.len(), EXPECTED_ADMITTED_SERVERS);
+    assert_eq!(registrations[0].0, admission.grant);
+    assert_eq!(registrations[0].0.configuration_digest(), digest);
+    assert_eq!(registrations[0].1, AgentRole::Reviewer);
+    assert_eq!(registrations[0].2, identity.as_str());
 }
 
 #[tokio::test]

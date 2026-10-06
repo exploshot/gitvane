@@ -184,7 +184,21 @@ impl ToolingSource for WorkspaceToolingSource {
     ) -> Result<ToolingContext> {
         let record = self.store.get_agent_run(run_id).await?;
         if record.run.state != RunState::Queued {
-            return self.context(run_id).await;
+            let context = self.context(run_id).await?;
+            let source = record
+                .source_worktree_path
+                .as_deref()
+                .ok_or_else(|| rejected(AgentToolingRejection::Denied))?;
+            let canonical = repository_path
+                .canonicalize()
+                .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+            let recorded = Path::new(source)
+                .canonicalize()
+                .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+            if canonical != recorded {
+                return Err(rejected(AgentToolingRejection::Denied));
+            }
+            return Ok(context);
         }
         let admission = self
             .scope
@@ -193,9 +207,16 @@ impl ToolingSource for WorkspaceToolingSource {
         self.scope
             .validate_repository_admission(&admission)
             .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+        let source = record
+            .source_worktree_path
+            .as_deref()
+            .ok_or_else(|| rejected(AgentToolingRejection::Denied))?;
+        let recorded = Path::new(source)
+            .canonicalize()
+            .map_err(|_| rejected(AgentToolingRejection::Denied))?;
         if admission.canonical() != repository_path
             || admission.common() != Path::new(&record.run.repository_id)
-            || record.source_worktree_path.as_deref() != repository_path.to_str()
+            || recorded != admission.canonical()
         {
             return Err(rejected(AgentToolingRejection::Denied));
         }
@@ -305,6 +326,29 @@ impl<S: ToolingSource> RunTooling<S> {
         Self { source, grants: Mutex::new(HashMap::new()) }
     }
 
+    pub async fn register_launch_grant(
+        &self,
+        grant: RunToolGrant,
+        role: AgentRole,
+        repository_identity: String,
+    ) -> Result<()> {
+        let now = now_ms()?;
+        if grant.expires_at_ms() <= now
+            || grant.approved_tools().is_empty()
+            || grant
+                .approved_tools()
+                .iter()
+                .any(|tool| !RoleToolTemplate::new(role).tools().contains(tool))
+        {
+            return Err(rejected(AgentToolingRejection::StaleGrant));
+        }
+        ToolApproval::validate_lookup(&repository_identity, grant.configuration_digest())?;
+        let mut grants = self.grants.lock().await;
+        grants.retain(|_, issued| issued.grant.expires_at_ms() > now);
+        grants.insert(grant.run_id(), IssuedGrant { grant, role, repository_identity });
+        Ok(())
+    }
+
     pub async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
         self.source.context(run_id).await
     }
@@ -378,15 +422,14 @@ impl<S: ToolingSource> RunTooling<S> {
             return Err(rejected(AgentToolingRejection::StaleGrant));
         }
         let template = RoleToolTemplate::new(context.role);
-        let approved: Vec<_> = template
-            .tools()
-            .iter()
-            .copied()
-            .filter(|tool| {
-                tools.contains(tool)
-                    && context.effective.permits(HOST_TOOL_SERVER, tool_name(*tool))
-            })
-            .collect();
+        if tools.iter().any(|tool| {
+            !template.tools().contains(tool)
+                || !context.effective.permits(HOST_TOOL_SERVER, tool_name(*tool))
+        }) {
+            return Err(rejected(AgentToolingRejection::Denied));
+        }
+        let approved: Vec<_> =
+            template.tools().iter().copied().filter(|tool| tools.contains(tool)).collect();
         let configuration_digest = digest(&context.effective)?;
         ToolApproval::validate_lookup(&context.repository_identity, &configuration_digest)?;
         let scope = self.source.approval_scope().await?;
@@ -505,12 +548,16 @@ impl<S: ToolingSource> RunTooling<S> {
 pub struct AgentToolingService<S> {
     scope: Arc<RepositoryScope>,
     store: Arc<SqlStore>,
-    tooling: RunTooling<S>,
+    tooling: Arc<RunTooling<S>>,
 }
 
 impl<S: ToolingSource> AgentToolingService<S> {
     pub fn new(scope: Arc<RepositoryScope>, store: Arc<SqlStore>, source: S) -> Self {
-        Self { scope, store, tooling: RunTooling::new(source) }
+        Self { scope, store, tooling: Arc::new(RunTooling::new(source)) }
+    }
+
+    pub fn tooling(&self) -> Arc<RunTooling<S>> {
+        Arc::clone(&self.tooling)
     }
 
     fn admit_path(&self, repository_path: &str) -> Result<RepositoryAdmission> {
@@ -586,9 +633,7 @@ impl<S: ToolingSource> AgentToolingService<S> {
         let context = self.tooling.approval_context(run_id, admission.canonical()).await?;
         let identity = repository_identity_from_directory(admission.common())
             .map_err(|_| rejected(AgentToolingRejection::Denied))?;
-        if identity.as_str() != context.repository_identity
-            || admission.canonical() != context.worktree_path
-        {
+        if identity.as_str() != context.repository_identity {
             return Err(rejected(AgentToolingRejection::Denied));
         }
         Ok(context)
@@ -606,6 +651,16 @@ impl<S: ToolingSource> AgentToolingService<S> {
             .await
             .map_err(|_| rejected(AgentToolingRejection::Denied))?;
         if admission.common() != Path::new(&record.run.repository_id) {
+            return Err(rejected(AgentToolingRejection::Denied));
+        }
+        let source = record
+            .source_worktree_path
+            .as_deref()
+            .ok_or_else(|| rejected(AgentToolingRejection::Denied))?;
+        let recorded = Path::new(source)
+            .canonicalize()
+            .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+        if admission.canonical() != recorded {
             return Err(rejected(AgentToolingRejection::Denied));
         }
         Ok(())

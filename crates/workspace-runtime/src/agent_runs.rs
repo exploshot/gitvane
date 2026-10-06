@@ -979,7 +979,7 @@ impl RunServices {
             .into_iter()
             .filter(|activation| activation.active())
             .collect::<Vec<_>>();
-        if activations.is_empty() {
+        if activations.is_empty() && (self.mcp_host.is_none() || run_kind == RunKind::LocalTask) {
             return Ok(None);
         }
         let role = match run_kind {
@@ -1017,7 +1017,7 @@ impl RunServices {
         .await?;
         let template = RoleToolTemplate::new(role);
         approved_tools.retain(|tool| template.tools().contains(tool));
-        if approved_tools.is_empty() {
+        if approved_tools.is_empty() && self.mcp_host.is_none() {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
         }
         let runtime_ms = i64::try_from(max_runtime.as_millis())

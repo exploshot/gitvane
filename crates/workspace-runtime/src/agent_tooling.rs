@@ -353,7 +353,6 @@ impl<S: ToolingSource> RunTooling<S> {
     ) -> Result<()> {
         let now = now_ms()?;
         if grant.expires_at_ms() <= now
-            || grant.approved_tools().is_empty()
             || grant.approved_tools().iter().any(|tool| {
                 !RoleToolTemplate::new(role).tools().contains(tool)
                     || !effective.permits(HOST_TOOL_SERVER, tool_name(*tool))

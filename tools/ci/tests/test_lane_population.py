@@ -30,6 +30,7 @@ class LanePopulationTests(unittest.TestCase):
             ))
         self.assertGreater(len(names), 0)
         self.assertEqual(len(names), len(set(names)))
+        self.assertIn('simulated_guest_relay_receives_body_free_doorbell_and_pages_its_inbox', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agent-mcp'][1])
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
@@ -180,7 +181,7 @@ class LanePopulationTests(unittest.TestCase):
 
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 75))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 76))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1975))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1974)
         self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 168))
@@ -233,14 +234,14 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '11ce9d73ae1b65966f7a393fd0ec2583a6a3390a2e7f95cf5c671b568223dd28')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 499))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 517))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 501))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 519))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 374))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'f1318253a3fefca137dbf58bf66ab694568411356941d8df836cb1d4025027af')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 499))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 517))
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 499))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 517))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 501))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 519))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 501))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 519))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'f1318253a3fefca137dbf58bf66ab694568411356941d8df836cb1d4025027af')
 
     def test_daemon_unit_inventory_matches_its_included_tests(self):
@@ -290,7 +291,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 22)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('agent-mcp', 'agent_mcp_integration', 75),
+            ('agent-mcp', 'agent_mcp_integration', 76),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(
@@ -497,6 +498,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('role_policy_and_user_choice_intersect_with_populated_fixture', names)
         self.assertIn('policy_change_and_revoked_approval_deny', names)
         self.assertIn('launch_grant_uses_source_policy_when_run_worktree_policy_differs', names)
+        self.assertIn('inbox_only_launch_registers_a_host_grant_without_optional_servers', names)
+        self.assertIn('empty_tool_grant_registers_for_bus_without_authorizing_git_tools', names)
         self.assertIn('global_approval_does_not_expand_the_run_catalog', names)
         self.assertIn('signal_capacity_refuses_repeated_subscriptions_to_one_recipient', names)
         self.assertIn('insertion_after_second_line_does_not_overlap_second_line_edit', names)

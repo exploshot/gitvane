@@ -749,6 +749,38 @@ async fn launch_uses_created_worktree_bytes_after_source_executable_changes() {
 }
 
 #[tokio::test]
+async fn inbox_only_launch_registers_a_host_grant_without_optional_servers() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let source_path = fixture.path.to_str().expect("source path");
+    let host = Arc::new(RecordingMcpHost::default());
+    let host_service: Arc<dyn RunMcpHost> = host.clone();
+    let services = fixture.services.with_mcp_host(host_service);
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admitted = services
+        .guest_mcp_admission_for_test(
+            run_id,
+            RunKind::Reviewer,
+            identity.as_str(),
+            source_path,
+            &fixture.path,
+            FIRST_FENCE,
+            LIVE_STATE_DEADLINE,
+        )
+        .await
+        .expect("admission")
+        .expect("inbox host");
+    assert!(admitted.activations.is_empty());
+    assert!(admitted.grant.approved_tools().is_empty());
+    let registrations = host.0.lock().expect("MCP registrations");
+    assert_eq!(registrations.len(), EXPECTED_ADMITTED_SERVERS);
+    assert_eq!(registrations[0].0.run_id(), run_id);
+    assert_eq!(registrations[0].1, AgentRole::Reviewer);
+}
+
+#[tokio::test]
 async fn activated_launch_registers_its_grant_with_the_host() {
     let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
     let policy = McpPolicy {

@@ -37,6 +37,9 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('tools/tauri-wdio/README.md', includes)
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
         self.assertEqual(len(EXPECTED_MODULES), 8)
+        self.assertEqual(population.CONSOLIDATED_TESTS['agent-mcp'][1], 76)
+        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 501)
+        self.assertEqual(population.FEATURE_TESTS[3], 519)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 self.assertIn(f'{crate}/Cargo.toml', includes)

@@ -12,6 +12,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use tauri::Emitter;
+use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::{
     settle_credentials, settle_credentials_off_runtime,
 };
@@ -126,6 +127,13 @@ struct AdmissionIdentity {
 
 async fn identity(repo_path: String) -> Result<AdmissionIdentity, IpcError> {
     identity_on(scheduler(), repo_path, GitOperationKind::Read).await
+}
+
+pub async fn admit_conflict_agent_repository(
+    repo_path: String,
+) -> Result<ConflictAgentAdmission, IpcError> {
+    let AdmissionIdentity { admission, .. } = identity(repo_path).await?;
+    ConflictAgentAdmission::new(repository_scope_handle(), admission).map_err(IpcError::from)
 }
 
 async fn identity_on(

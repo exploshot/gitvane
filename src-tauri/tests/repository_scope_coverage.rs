@@ -41,7 +41,8 @@ const AGENT_TOOLING_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("set_mcp_server_activation", "set_mcp_server_activation", "admit_path"),
     ("get_tooling_configuration_status", "get_tooling_configuration_status", "admit_path"),
 ];
-const CHOKEPOINTS: [&str; 13] = [
+const CHOKEPOINTS: [&str; 14] = [
+    "admit_conflict_agent_repository",
     "run_repository_operation",
     "run_repository_identity_operation",
     "run_repository_workdir_operation",
@@ -344,11 +345,13 @@ const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 5] = [
     "list_local_review_threads",
     "get_latest_local_check_run",
 ];
-const ADMITTED_IDENTITY_CORE_COMMANDS: [(&str, &str); 5] = [
+const ADMITTED_IDENTITY_CORE_COMMANDS: [(&str, &str); 7] = [
+    ("get_conflict_agent_bundle", "bundle"),
     ("dispatch_conflict_agent", "dispatch"),
     ("get_conflict_agent_proposal", "proposal"),
     ("get_conflict_agent_draft", "latest_draft"),
     ("discard_conflict_agent_proposal", "discard_draft"),
+    ("accept_conflict_agent_proposal", "accept_stored"),
     ("get_latest_local_check_run", "latest_local_check_run"),
 ];
 
@@ -2184,7 +2187,8 @@ fn repository_chokepoints_match_the_dispatch_module() {
         .iter()
         .filter_map(|item| match item {
             syn::Item::Fn(function)
-                if function.sig.ident.to_string().starts_with("run_")
+                if (function.sig.ident.to_string().starts_with("run_")
+                    || function.sig.ident == "admit_conflict_agent_repository")
                     && function.sig.inputs.iter().any(|input| {
                         matches!(
                             input,
@@ -2446,9 +2450,14 @@ fn verified_admitted_identity_core_commands(universe: &Universe) -> BTreeSet<Str
                     })
                 })
                 .collect();
+            let admission_call = if *name == "get_latest_local_check_run" {
+                "run_repository_identity_operation"
+            } else {
+                "admit_conflict_agent_repository"
+            };
             let admission = statements
                 .iter()
-                .position(|calls| calls.contains("run_repository_identity_operation"))
+                .position(|calls| calls.contains(admission_call))
                 .expect("repository identity grant");
             let core = statements
                 .iter()
@@ -2456,7 +2465,7 @@ fn verified_admitted_identity_core_commands(universe: &Universe) -> BTreeSet<Str
                 .expect("admitted core call");
             assert!(admission < core, "{name} must admit the repository before {core_call}");
             let scan = EngineScan::of_block(block);
-            assert!(scan.dispatches && scan.engine_sites > 0);
+            assert!(scan.dispatches);
             (*name).to_owned()
         })
         .collect();

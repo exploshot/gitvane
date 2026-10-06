@@ -8,6 +8,7 @@ use crate::secure_fs::{create_private_file, restrict_existing_file, restrict_opt
 use crate::sql::connection::establish;
 #[cfg(unix)]
 use crate::sql::error::sql_err;
+#[cfg(not(unix))]
 use crate::sql::error::sql_failure;
 use crate::sql::migrate::apply_migrations;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;

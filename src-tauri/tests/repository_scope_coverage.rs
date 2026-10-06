@@ -24,6 +24,9 @@ const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
 const AGENT_RUN_REPOSITORY_PATH_PARAMETER: &str = "repository_path";
 const AGENT_RUN_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_runs.rs";
 const AGENT_TOOLING_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_tooling.rs";
+const LOCAL_AGENT_REVIEW_SOURCE: &str = "src/local_agent_review_commands.rs";
+const LOCAL_AGENT_REVIEW_START: &str = "start_local_agent_review";
+const LOCAL_AGENT_REVIEW_DELEGATE: &str = "start_admitted_local_agent_review";
 const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("start_agent_run", "submit", "admit_queued"),
     ("list_agent_runs", "list", "admit_path"),
@@ -494,21 +497,24 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 103] = [
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "use"),
-    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open_author_pull_request"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::head"),
-    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::position"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::position_author_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::create"),
-    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::advance"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::advance_author_pull_request"),
     ("../crates/workspace-runtime/src/agent_author.rs", "prepare_author_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "author_artifact"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "use"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "pinned_pull_request"),
-    ("../crates/workspace-runtime/src/local_agent_review.rs", "list_local_agent_reviews"),
+    ("../crates/workspace-runtime/src/local_agent_review.rs", "list_admitted_local_agent_reviews"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "accept_local_agent_suggestion"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "current_pull_request"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "existing_suggestion_thread"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "carry_pending_suggestions"),
-    ("../crates/workspace-runtime/src/local_agent_review.rs", "settle_local_agent_suggestion"),
+    (
+        "../crates/workspace-runtime/src/local_agent_review.rs",
+        "settle_admitted_local_agent_suggestion",
+    ),
     // see NGG-285
     ("../crates/workspace-runtime/src/credential_settlement.rs", "use"),
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
@@ -633,7 +639,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 103] = [
 
 #[test]
 fn local_agent_review_commands_admit_payload_repository_paths() {
-    let source = parse("src/local_agent_review_commands.rs");
+    let source = parse(LOCAL_AGENT_REVIEW_SOURCE);
     let admission = source
         .items
         .iter()
@@ -650,8 +656,119 @@ fn local_agent_review_commands_admit_payload_repository_paths() {
         ["start_local_agent_review", "list_local_agent_reviews", "settle_local_agent_suggestion"]
     {
         assert!(SCOPED_TARGET_PAYLOAD_COMMANDS.contains(&command));
-        let (_, block) = universe.commands.get(command).expect("registered local review command");
-        assert!(EngineScan::of_block(block).calls.contains("admitted_path"));
+        let block = local_agent_review_command_block(&universe, command);
+        assert!(EngineScan::of_block(&block).calls.contains("admitted_path"));
+    }
+}
+
+#[test]
+fn local_agent_review_commands_check_the_grant_before_admitted_runtime_work() {
+    let universe = universe();
+    for (command, runtime_call) in [
+        (LOCAL_AGENT_REVIEW_START, "prepare_local_agent_review"),
+        ("list_local_agent_reviews", "list_admitted_local_agent_reviews"),
+        ("settle_local_agent_suggestion", "settle_admitted_local_agent_suggestion"),
+    ] {
+        let block = local_agent_review_command_block(&universe, command);
+        let calls: Vec<_> = block
+            .stmts
+            .iter()
+            .map(|statement| {
+                history_call_names(&Block {
+                    brace_token: Default::default(),
+                    stmts: vec![statement.clone()],
+                })
+            })
+            .collect();
+        let grant = calls
+            .iter()
+            .position(|statement| statement.contains("run_repository_operation"))
+            .expect("local review session grant");
+        let workdir = calls
+            .iter()
+            .position(|statement| statement.contains("admitted_path"))
+            .expect("local review workdir admission");
+        let runtime = calls
+            .iter()
+            .position(|statement| statement.contains(runtime_call))
+            .expect("local review runtime call");
+        assert!(grant < workdir && workdir < runtime, "{command} must check the grant first");
+        if command != LOCAL_AGENT_REVIEW_START {
+            assert!(
+                !EngineScan::of_block(&block).calls.contains(runtime_call),
+                "{command} must keep the runtime engine call inside a repository chokepoint"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_agent_review_delegate_checks_preparation_and_completion() {
+    let universe = universe();
+    let block = local_agent_review_command_block(&universe, LOCAL_AGENT_REVIEW_START);
+    #[derive(Default)]
+    struct ReviewCalls {
+        all: BTreeSet<String>,
+        checked: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for ReviewCalls {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            let name = called_name(&call.func);
+            for required in ["prepare_local_agent_review", "complete_local_agent_review"] {
+                if name.as_deref() == Some(required) {
+                    self.all.insert(required.to_owned());
+                }
+                if name.as_deref() == Some("run_repository_operation")
+                    && let Some(Expr::Closure(closure)) = call.args.last()
+                    && let Expr::Block(body) = closure.body.as_ref()
+                    && history_call_names(&body.block).contains(required)
+                {
+                    self.checked.insert(required.to_owned());
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+    let mut calls = ReviewCalls::default();
+    calls.visit_block(&block);
+    let expected = BTreeSet::from([
+        "prepare_local_agent_review".to_owned(),
+        "complete_local_agent_review".to_owned(),
+    ]);
+    assert_eq!(calls.all, expected);
+    assert_eq!(calls.checked, expected);
+}
+
+fn local_agent_review_command_block(universe: &Universe, command: &str) -> Block {
+    let (_, block) = universe.commands.get(command).expect("registered local review command");
+    if command == LOCAL_AGENT_REVIEW_START {
+        let [syn::Stmt::Expr(Expr::Await(awaited), None)] = block.stmts.as_slice() else {
+            panic!("local review start must await its delegate as its entire body")
+        };
+        let Expr::Call(call) = awaited.base.as_ref() else {
+            panic!("local review start must call its delegate directly")
+        };
+        assert_eq!(called_name(&call.func).as_deref(), Some(LOCAL_AGENT_REVIEW_DELEGATE));
+        assert_eq!(call.args.len(), 3);
+        let source = parse(LOCAL_AGENT_REVIEW_SOURCE);
+        let functions = free_functions(&source);
+        let delegate = functions.get(LOCAL_AGENT_REVIEW_DELEGATE).expect("local review delegate");
+        return delegate.block.as_ref().clone();
+    }
+    block.clone()
+}
+
+#[test]
+fn local_review_and_author_engine_helpers_have_unique_names() {
+    let library = scan_library();
+    for name in [
+        "open_author_pull_request",
+        "position_author_worktree",
+        "advance_author_pull_request",
+        "list_admitted_local_agent_reviews",
+        "settle_admitted_local_agent_suggestion",
+    ] {
+        assert_eq!(library.definitions.get(name), Some(&1), "{name} must be unambiguous");
     }
 }
 
@@ -2047,7 +2164,13 @@ fn dispatched_commands(universe: &Universe) -> BTreeSet<String> {
     universe
         .commands
         .iter()
-        .filter(|(_, (_, block))| EngineScan::of_block(block).dispatches)
+        .filter(|(name, (_, block))| {
+            if name.as_str() == LOCAL_AGENT_REVIEW_START {
+                EngineScan::of_block(&local_agent_review_command_block(universe, name)).dispatches
+            } else {
+                EngineScan::of_block(block).dispatches
+            }
+        })
         .map(|(name, _)| name.clone())
         .collect()
 }
@@ -2322,7 +2445,11 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
         if EngineScan::of_signature(signature).engine_sites > 0 {
             engine_typed.insert(name.clone());
         }
-        let scan = EngineScan::of_block(block);
+        let scan = if name.as_str() == LOCAL_AGENT_REVIEW_START {
+            EngineScan::of_block(&local_agent_review_command_block(&universe, name))
+        } else {
+            EngineScan::of_block(block)
+        };
         chokepoint_sites += scan.chokepoint_sites;
         if scan.dispatches {
             dispatched.insert(name.clone());

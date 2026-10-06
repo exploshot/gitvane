@@ -35,17 +35,29 @@ pub enum AuthorArtifactUnavailableReason {
 }
 
 pub trait AuthorGit {
-    fn open(&self, repo_path: &str, id: &LocalPullRequestId) -> Result<LocalPullRequest>;
+    fn open_author_pull_request(
+        &self,
+        repo_path: &str,
+        id: &LocalPullRequestId,
+    ) -> Result<LocalPullRequest>;
     fn head(&self, repo_path: &str, identity: &AgentWorktreeIdentity, base: &str)
     -> Result<String>;
-    fn position(&self, repo_path: &str, identity: &AgentWorktreeIdentity, base: &str)
-    -> Result<()>;
+    fn position_author_worktree(
+        &self,
+        repo_path: &str,
+        identity: &AgentWorktreeIdentity,
+        base: &str,
+    ) -> Result<()>;
 }
 
 pub struct GitAuthor;
 
 impl AuthorGit for GitAuthor {
-    fn open(&self, repo_path: &str, id: &LocalPullRequestId) -> Result<LocalPullRequest> {
+    fn open_author_pull_request(
+        &self,
+        repo_path: &str,
+        id: &LocalPullRequestId,
+    ) -> Result<LocalPullRequest> {
         match git_engine::open_local_pull_request(repo_path, id)? {
             OpenLocalPullRequestOutcome::Found(value) => Ok(value),
             OpenLocalPullRequestOutcome::Missing | OpenLocalPullRequestOutcome::Refused(_) => {
@@ -63,7 +75,7 @@ impl AuthorGit for GitAuthor {
         git_engine::committed_agent_worktree_head(repo_path, identity, base)
     }
 
-    fn position(
+    fn position_author_worktree(
         &self,
         repo_path: &str,
         identity: &AgentWorktreeIdentity,
@@ -112,7 +124,7 @@ pub fn prepare_author_worktree(
     let base = match task {
         AuthorTask::New { base_oid, .. } => base_oid,
         AuthorTask::Revision { id, expected_revision_oid, base_oid } => {
-            let pull_request = git.open(repo_path, &id)?;
+            let pull_request = git.open_author_pull_request(repo_path, &id)?;
             if pull_request.revision_oid != expected_revision_oid
                 || pull_request.head_oid != base_oid
                 || pull_request.state != git_engine::LocalPullRequestState::Open
@@ -122,7 +134,7 @@ pub fn prepare_author_worktree(
             pull_request.head_oid
         }
     };
-    git.position(repo_path, identity, &base)
+    git.position_author_worktree(repo_path, identity, &base)
 }
 
 pub fn author_artifact(
@@ -167,7 +179,7 @@ pub fn author_artifact(
             })
         }
         AuthorTask::Revision { id, expected_revision_oid, base_oid } => {
-            let pull_request = git.open(repo_path, &id)?;
+            let pull_request = git.open_author_pull_request(repo_path, &id)?;
             if pull_request.state != git_engine::LocalPullRequestState::Open {
                 return Err(unavailable());
             }

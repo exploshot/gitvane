@@ -257,6 +257,19 @@ pub fn parse_review_output(
     })
 }
 
+#[derive(Serialize)]
+pub struct PreparedLocalAgentReview {
+    request: StartLocalAgentReviewRequest,
+    files: Vec<DiffFile>,
+    run_request: AgentRunRequest,
+}
+
+impl PreparedLocalAgentReview {
+    pub fn run_request(&self) -> AgentRunRequest {
+        self.run_request.clone()
+    }
+}
+
 fn pinned_pull_request(
     repository_path: &str,
     id: &str,
@@ -292,16 +305,12 @@ fn now_ms() -> Result<i64> {
     })
 }
 
-pub async fn start_local_agent_review(
-    reviewer: &dyn LocalReviewer,
-    store: &store::SqlStore,
+pub fn prepare_local_agent_review(
     request: StartLocalAgentReviewRequest,
-) -> Result<LocalAgentReviewOutcome> {
+) -> Result<std::result::Result<PreparedLocalAgentReview, LocalAgentReviewAvailability>> {
     let path = Path::new(&request.repository_path);
     if !path.is_absolute() || !path.is_dir() {
-        return Ok(LocalAgentReviewOutcome::Unavailable(
-            LocalAgentReviewAvailability::RepositoryUnavailable,
-        ));
+        return Ok(Err(LocalAgentReviewAvailability::RepositoryUnavailable));
     }
     let (record, files) = match pinned_pull_request(
         &request.repository_path,
@@ -309,15 +318,13 @@ pub async fn start_local_agent_review(
         request.expected_revision_oid.as_str(),
     ) {
         Ok(value) => value,
-        Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+        Err(reason) => return Ok(Err(reason)),
     };
     let diff = serde_json::to_string(&prompt_diff(&files)).map_err(|_| {
         shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest }
     })?;
     if REVIEW_INSTRUCTIONS.len() + diff.len() > MAX_AGENT_RUN_TEXT_BYTES {
-        return Ok(LocalAgentReviewOutcome::Unavailable(
-            LocalAgentReviewAvailability::DiffUnavailable,
-        ));
+        return Ok(Err(LocalAgentReviewAvailability::DiffUnavailable));
     }
     let run_id = AgentRunId::generate()?;
     let input =
@@ -330,7 +337,16 @@ pub async fn start_local_agent_review(
         IsolationClass::MicroVm,
         input,
     )?;
-    let raw = match reviewer.review(run_request).await {
+    Ok(Ok(PreparedLocalAgentReview { request, files, run_request }))
+}
+
+pub async fn complete_local_agent_review(
+    store: &store::SqlStore,
+    prepared: PreparedLocalAgentReview,
+    reviewed: Result<Option<String>>,
+) -> Result<LocalAgentReviewOutcome> {
+    let PreparedLocalAgentReview { request, files, run_request } = prepared;
+    let raw = match reviewed {
         Ok(Some(raw)) => raw,
         Ok(None) | Err(_) => {
             return Ok(LocalAgentReviewOutcome::Unavailable(
@@ -338,11 +354,15 @@ pub async fn start_local_agent_review(
             ));
         }
     };
-    let report =
-        match parse_review_output(&raw, run_id, request.expected_revision_oid.clone(), &files) {
-            Ok(report) => report,
-            Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
-        };
+    let report = match parse_review_output(
+        &raw,
+        run_request.run_id,
+        request.expected_revision_oid.clone(),
+        &files,
+    ) {
+        Ok(report) => report,
+        Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+    };
     match pinned_pull_request(
         &request.repository_path,
         request.local_pull_request_id.as_str(),
@@ -368,7 +388,20 @@ pub async fn start_local_agent_review(
     Ok(LocalAgentReviewOutcome::Available(report))
 }
 
-pub async fn list_local_agent_reviews(
+pub async fn start_local_agent_review(
+    reviewer: &dyn LocalReviewer,
+    store: &store::SqlStore,
+    request: StartLocalAgentReviewRequest,
+) -> Result<LocalAgentReviewOutcome> {
+    let prepared = match prepare_local_agent_review(request)? {
+        Ok(prepared) => prepared,
+        Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+    };
+    let reviewed = reviewer.review(prepared.run_request()).await;
+    complete_local_agent_review(store, prepared, reviewed).await
+}
+
+pub async fn list_admitted_local_agent_reviews(
     store: &store::SqlStore,
     repository_path: &str,
     local_pull_request_id: &str,
@@ -605,7 +638,7 @@ async fn carry_pending_suggestions(
     .map_err(|_| LocalAgentReviewAvailability::StorageUnavailable)
 }
 
-pub async fn settle_local_agent_suggestion(
+pub async fn settle_admitted_local_agent_suggestion(
     store: &store::SqlStore,
     repository_path: &str,
     request: &SettleLocalAgentSuggestionRequest,

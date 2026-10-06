@@ -1,15 +1,46 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcModelProviderAccount from '@/components/molecules/GcModelProviderAccount.vue'
 import GcModelProviderAddForm from '@/components/molecules/GcModelProviderAddForm.vue'
-import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_LANES } from '@/constants/settings'
+import { AGENT_RUN_LIFECYCLE_EVENT, MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_LANES, MODEL_PROVIDER_REFRESH_INTERVAL_MS } from '@/constants/settings'
 import { useModelProvidersStore } from '@/stores/modelProviders'
 import type { AccountProfile, ModelProviderLane } from '@/types/generated/bindings'
 
 const providers = useModelProvidersStore()
 const addingLane = ref<ModelProviderLane | null>(null)
-onMounted(() => { void providers.load() })
+const eventError = ref<string | null>(null)
+let active = true
+let interval: ReturnType<typeof setInterval> | undefined
+let unlisten: (() => void) | undefined
+
+function refresh(): void {
+  if (active && !providers.loading && !providers.pending) void providers.load()
+}
+
+onMounted(() => {
+  refresh()
+  interval = setInterval(refresh, MODEL_PROVIDER_REFRESH_INTERVAL_MS)
+  if (!isTauri()) return
+  void listen<unknown>(AGENT_RUN_LIFECYCLE_EVENT, event => {
+    if (typeof event.payload !== 'object' || event.payload === null) return
+    const replay = (event.payload as Record<string, unknown>).replay
+    if (typeof replay !== 'object' || replay === null) return
+    const events = (replay as Record<string, unknown>).events
+    if (Array.isArray(events) && events.length > 0) refresh()
+  }).then(stop => {
+    if (!active) { stop(); return }
+    unlisten = stop
+  }).catch(() => { if (active) eventError.value = copy.eventsUnavailable })
+})
+
+onBeforeUnmount(() => {
+  active = false
+  if (interval !== undefined) clearInterval(interval)
+  unlisten?.()
+})
 
 function laneAccounts(lane: ModelProviderLane) {
   return providers.snapshot?.accounts.filter(account => account.lane === lane) ?? []
@@ -23,6 +54,7 @@ async function add(profile: AccountProfile): Promise<void> {
 <template>
   <p v-if="providers.loading" class="gc-settings-description" role="status">{{ copy.load }}</p>
   <p v-if="providers.error" class="gc-settings-description" role="alert">{{ providers.error }}</p>
+  <p v-if="eventError" class="gc-settings-description" role="status">{{ eventError }}</p>
   <GcSettingsGroup v-for="lane in MODEL_PROVIDER_LANES" :key="lane.id" :title="lane.label">
     <template v-if="providers.snapshot">
       <GcModelProviderAccount

@@ -2,7 +2,11 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcSettingsModelProviders from '@/components/organisms/GcSettingsModelProviders.vue'
-import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_LANES } from '@/constants/settings'
+import { AGENT_RUN_LIFECYCLE_EVENT, MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_LANES, MODEL_PROVIDER_REFRESH_INTERVAL_MS } from '@/constants/settings'
+
+const event = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn(), callback: null as null | ((value: { payload: unknown }) => void) }))
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: event.listen }))
 
 const commands = vi.hoisted(() => ({
   getModelProviderSnapshot: vi.fn(),
@@ -27,6 +31,12 @@ function panel() {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  event.callback = null
+  event.listen.mockImplementation((name: string, callback: (value: { payload: unknown }) => void) => {
+    expect(name).toBe(AGENT_RUN_LIFECYCLE_EVENT)
+    event.callback = callback
+    return Promise.resolve(event.unlisten)
+  })
   vi.stubGlobal('crypto', { randomUUID: () => '11111111-1111-4111-8111-111111111111' })
   commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: snapshot })
   for (const command of [commands.addModelProviderAccount, commands.removeModelProviderAccount,
@@ -34,9 +44,39 @@ beforeEach(() => {
     commands.setModelProviderAccountConcurrency]) command.mockResolvedValue({ status: 'ok', data: snapshot })
 })
 
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('GcSettingsModelProviders', () => {
+  it('refreshes on run events and polling, skips overlapping loads, and cleans up', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const cooled = { ...snapshot, accounts: [{ ...account, running: 0, cooling: { untilMs: Date.UTC(2026, 9, 6, 12, 30), estimated: false } }], availableCapacity: 0, coolingCapacity: 3 }
+    let finishRefresh!: (value: { status: 'ok'; data: typeof cooled }) => void
+    commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: cooled })
+    commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: snapshot })
+    commands.getModelProviderSnapshot.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
+    const wrapper = panel()
+    await flushPromises()
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(1)
+
+    event.callback?.({ payload: { replay: { events: [{}] } } })
+    await flushPromises()
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(MODEL_PROVIDER_REFRESH_INTERVAL_MS)
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(2)
+
+    finishRefresh({ status: 'ok', data: cooled })
+    await flushPromises()
+    expect(wrapper.get('[data-model-provider-status]').text()).toContain('Cooling down until')
+    await vi.advanceTimersByTimeAsync(MODEL_PROVIDER_REFRESH_INTERVAL_MS)
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(3)
+
+    wrapper.unmount()
+    expect(event.unlisten).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(MODEL_PROVIDER_REFRESH_INTERVAL_MS)
+    event.callback?.({ payload: { replay: { events: [{}] } } })
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(3)
+  })
+
   it('renders real rows by lane and leaves empty lanes empty', async () => {
     const wrapper = panel()
     await flushPromises()

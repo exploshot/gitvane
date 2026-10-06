@@ -212,6 +212,7 @@ export const MODEL_PROVIDER_COPY = {
   statusNote: 'Pool status reflects the last refresh.',
   load: 'Loading model providers…',
   loadFailed: 'Could not load model provider accounts.',
+  eventsUnavailable: 'Live agent run events are unavailable. Account status will refresh periodically.',
   retry: 'Retry loading accounts',
   refresh: 'Refresh account status',
   empty: 'No accounts in this lane.',
@@ -266,6 +267,8 @@ export const MODEL_PROVIDER_COPY = {
 export const MODEL_PROVIDER_MIN_CONCURRENCY = 1
 export const MODEL_PROVIDER_MS_PER_SECOND = 1000
 export const MODEL_PROVIDER_ENDPOINT_PREFIX = 'https://'
+export const MODEL_PROVIDER_REFRESH_INTERVAL_MS = 5_000
+export const AGENT_RUN_LIFECYCLE_EVENT = 'agent-run-lifecycle-event'
 
 export const MODEL_PROVIDER_LANES = [
   { id: 'subscription', label: MODEL_PROVIDER_COPY.laneSubscription },

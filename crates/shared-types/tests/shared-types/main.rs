@@ -14,6 +14,8 @@ mod agent_tooling;
 mod branch_integration_contract;
 #[path = "../branch_integration_settings.rs"]
 mod branch_integration_settings;
+#[path = "../conflict_agent.rs"]
+mod conflict_agent;
 #[path = "../daemon_artifact.rs"]
 mod daemon_artifact;
 #[path = "../daemon_bootstrap.rs"]
@@ -108,5 +110,3 @@ mod stack_submission_contract;
 mod team_membership;
 #[path = "../unused_validation_helpers.rs"]
 mod unused_validation_helpers;
-#[path = "../conflict_agent.rs"]
-mod conflict_agent;

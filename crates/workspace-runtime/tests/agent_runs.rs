@@ -123,6 +123,8 @@ const API_KEY_HANDLE: &str = "keychain:api-account";
 const EXPECTED_LANE_DISPATCHES: usize = 1;
 const LIMIT_RETRY_ATTEMPTS: u64 = 1;
 const LIMIT_RECORD: &str = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
+const UNRELATED_FAILURE_RECORD: &str =
+    "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true}";
 const LIMIT_MARKER: &str = ".limit-marker";
 const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
 
@@ -1324,6 +1326,27 @@ async fn successful_exit_after_retry_signal_completes_without_requeue() {
 }
 
 #[tokio::test]
+async fn historical_retry_before_unrelated_failure_does_not_requeue() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{LIMIT_RECORD}' '{UNRELATED_FAILURE_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.attempt, started.attempt);
+    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    wait_for_account_available(&pool).await;
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert!(pool.cooling_until(&account).expect("cooling state").is_none());
+}
+
+#[tokio::test]
 async fn repeated_limit_failures_settle_at_attempt_cap() {
     let argument =
         format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");
@@ -1369,6 +1392,9 @@ async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
     .await
     .expect("pool failure deadline");
     wait_for_account_available(&pool).await;
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::Admission));
+    assert_eq!(failed.attempt, started.attempt);
     let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
     let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
         loop {

@@ -1021,19 +1021,29 @@ impl RunServices {
                         };
                         let Some(package) = entry.account_package.as_ref() else {
                             eprintln!("agent run limit package missing");
-                            if let Err(error) =
-                                retire_limit_error(&services, &mut entries, run_id).await
+                            if let Err(error) = retire_limit_error(
+                                &services,
+                                &mut entries,
+                                &current,
+                                RunFailure::Admission,
+                            )
+                            .await
                             {
-                                eprintln!("agent run limit lease release failed: {error}");
+                                eprintln!("agent run limit retirement failed: {error}");
                             }
                             return;
                         };
                         let Some(lease) = entry.account_lease.as_mut() else {
                             eprintln!("agent run limit lease missing");
-                            if let Err(error) =
-                                retire_limit_error(&services, &mut entries, run_id).await
+                            if let Err(error) = retire_limit_error(
+                                &services,
+                                &mut entries,
+                                &current,
+                                RunFailure::Admission,
+                            )
+                            .await
                             {
-                                eprintln!("agent run limit lease release failed: {error}");
+                                eprintln!("agent run limit retirement failed: {error}");
                             }
                             return;
                         };
@@ -1044,12 +1054,15 @@ impl RunServices {
                             }
                             Err(error) => {
                                 eprintln!("model account limit settlement failed: {error}");
-                                if let Err(release_error) =
-                                    retire_limit_error(&services, &mut entries, run_id).await
+                                if let Err(release_error) = retire_limit_error(
+                                    &services,
+                                    &mut entries,
+                                    &current,
+                                    RunFailure::Admission,
+                                )
+                                .await
                                 {
-                                    eprintln!(
-                                        "agent run limit lease release failed: {release_error}"
-                                    );
+                                    eprintln!("agent run limit retirement failed: {release_error}");
                                 }
                                 return;
                             }
@@ -1067,10 +1080,15 @@ impl RunServices {
                             transition_record_async(store.as_ref(), &current, transition).await
                         {
                             eprintln!("agent run limit transition failed: {error}");
-                            if let Err(release_error) =
-                                retire_limit_error(&services, &mut entries, run_id).await
+                            if let Err(retire_error) = retire_limit_error(
+                                &services,
+                                &mut entries,
+                                &current,
+                                RunFailure::Persistence,
+                            )
+                            .await
                             {
-                                eprintln!("agent run limit lease release failed: {release_error}");
+                                eprintln!("agent run limit retirement failed: {retire_error}");
                             }
                             return;
                         }
@@ -2334,7 +2352,10 @@ async fn validate_runner_output_with_limit(
     let text = String::from_utf8(bytes)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
     let signal = if observe_cli_limits {
-        agents::limit_signal_from_cli_output(text.as_bytes())?
+        match text.lines().rev().find(|line| !line.trim().is_empty()) {
+            Some(last_record) => agents::limit_signal_from_cli_output(last_record.as_bytes())?,
+            None => None,
+        }
     } else {
         None
     };
@@ -2376,8 +2397,12 @@ async fn cleanup_live(
 async fn retire_limit_error(
     services: &RunServices,
     entries: &mut HashMap<AgentRunId, LiveRun>,
-    run_id: AgentRunId,
+    current: &AgentRunRecord,
+    failure: RunFailure,
 ) -> Result<()> {
+    let run_id = current.run.run_id;
+    transition_record_async(services.store.as_ref(), current, RunTransition::Failed(failure))
+        .await?;
     let entry = entries
         .remove(&run_id)
         .ok_or_else(|| run_error(AgentRunError::NotFound { run_id: run_id.to_hex() }))?;

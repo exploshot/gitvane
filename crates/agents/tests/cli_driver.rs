@@ -159,6 +159,7 @@ fn cooling_fixture(clock: Arc<FakeClock>) -> Result<Arc<AccountPool>> {
         label: FIRST_POOL_ACCOUNT.to_owned(),
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
+        concurrency_cap: POOL_ACCOUNT_CAP,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };

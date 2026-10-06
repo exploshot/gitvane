@@ -318,7 +318,7 @@ async fn cancelled_prepared_runtime_is_discarded_before_staging_cleanup() {
     }
     let directory = runtime.path().to_str().unwrap().to_owned();
     let result = cancel_prepared_runtime(staged, &directory).await;
-    assert!(matches!(&result, Err(RemoteConnectError::Cancelled)), "{result:?}");
+    assert!(matches!(&result, Err(RemoteConnectError::Cancelled)), "{:?}", result.as_ref().err());
     assert!(!runtime.path().exists());
     assert!(fixture.stages().is_empty());
 }

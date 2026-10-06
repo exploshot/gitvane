@@ -322,6 +322,9 @@ pub enum Error {
     #[error("provider '{provider}' returned HTTP {status_code}: {detail}")]
     ProviderResponse { provider: String, status_code: u16, detail: String },
 
+    #[error("provider '{provider}' refused HTTP {status_code}: {detail}")]
+    ProviderRefused { provider: String, status_code: u16, detail: String },
+
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
     RateLimited { provider: String, detail: String },
 

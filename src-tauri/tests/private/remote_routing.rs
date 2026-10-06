@@ -1556,6 +1556,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("hunk_id_stale", IpcErrorCode::Conflict),
         ("rate_limited", IpcErrorCode::Provider),
         ("provider_response", IpcErrorCode::Provider),
+        ("provider_refused", IpcErrorCode::Provider),
         ("provider_response_field", IpcErrorCode::Provider),
         ("provider", IpcErrorCode::Provider),
         ("worktree_occupied_by_agent", IpcErrorCode::WorktreeOccupiedByAgent),

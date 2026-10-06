@@ -62,6 +62,7 @@ const USER_AGENT_VALUE: &str = "GitVane/0.1";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
+const GITHUB_VALIDATION_FAILED: &str = "Validation Failed";
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
 const TRANSPORT_PROVIDER: &str = "transport";
 const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
@@ -1373,6 +1374,19 @@ impl ApiClient {
 }
 
 fn status_error(provider: &str, response: &HttpResponse) -> Result<()> {
+    if provider == ProviderKind::GitHub.label()
+        && response.status == StatusCode::UNPROCESSABLE_ENTITY
+        && response.body.len() <= MAX_RESPONSE_BYTES
+        && serde_json::from_slice::<Value>(&response.body).is_ok_and(|body| {
+            body.get("message").and_then(Value::as_str) == Some(GITHUB_VALIDATION_FAILED)
+        })
+    {
+        return Err(Error::ProviderRefused {
+            provider: provider.to_owned(),
+            status_code: response.status.as_u16(),
+            detail: GITHUB_VALIDATION_FAILED.to_owned(),
+        });
+    }
     match classify_response(response.status, &response.headers, &response.body) {
         Some(failure) => Err(failure_error(provider, response.status.as_u16(), failure)),
         None => Ok(()),

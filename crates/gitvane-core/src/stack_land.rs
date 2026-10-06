@@ -81,17 +81,11 @@ pub trait StackLandProvider: Send + Sync {
         binding: &StackProviderBinding,
         stack_number: u64,
     ) -> Result<WriteOutcome<ProviderStack>>;
-    fn retarget(
-        &self,
-        binding: &StackProviderBinding,
-        head_oid: &str,
-        trunk_branch: &str,
-    ) -> Result<WriteOutcome<ChangeRequest>>;
     fn close(
         &self,
         binding: &StackProviderBinding,
         head_oid: &str,
-        trunk_branch: &str,
+        expected_base: &str,
     ) -> Result<WriteOutcome<ChangeRequest>>;
 }
 
@@ -129,33 +123,18 @@ impl StackLandProvider for ConnectedStackLandProvider {
         ))
     }
 
-    fn retarget(
-        &self,
-        binding: &StackProviderBinding,
-        head_oid: &str,
-        trunk_branch: &str,
-    ) -> Result<WriteOutcome<ChangeRequest>> {
-        let bound = bound_for(&self.repositories, binding)?;
-        block_on(bound.connection.adapter().retarget_change_request_base(
-            &bound.identity,
-            binding.change_request_number,
-            head_oid,
-            trunk_branch,
-        ))
-    }
-
     fn close(
         &self,
         binding: &StackProviderBinding,
         head_oid: &str,
-        trunk_branch: &str,
+        expected_base: &str,
     ) -> Result<WriteOutcome<ChangeRequest>> {
         let bound = bound_for(&self.repositories, binding)?;
         block_on(bound.connection.adapter().close_github_change_request(
             &bound.identity,
             binding.change_request_number,
             head_oid,
-            trunk_branch,
+            expected_base,
         ))
     }
 }
@@ -456,28 +435,22 @@ fn land_step(
         }
         completed.unstacked = true;
     }
-    if request.target.ref_name != preview.trunk_branch {
-        ensure_live_trunk(repo_path, preview, &plan.binding, provider)?;
-        if let Some(error) = write_failure(provider.retarget(
-            &plan.binding,
-            &plan.binding.last_seen_head_oid,
-            &preview.trunk_branch,
-        )) {
-            return Err(error);
-        }
-        completed.retargeted = true;
-    }
     let request = provider.request(&plan.binding)?;
     if !request_matches(plan, &request) {
         return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
     }
-    let request = if request.state == ChangeRequestState::Open
-        && request.target.ref_name == preview.trunk_branch
-        && request.native_stack.is_none()
+    if request.target.ref_name != plan.current_base
+        && request.target.ref_name != preview.trunk_branch
     {
+        return Err(Error::Validation { reason: REQUEST_CHANGED.to_owned() });
+    }
+    let request = if request.state == ChangeRequestState::Open && request.native_stack.is_none() {
         ensure_live_trunk(repo_path, preview, &plan.binding, provider)?;
-        match provider.close(&plan.binding, &plan.binding.last_seen_head_oid, &preview.trunk_branch)
-        {
+        match provider.close(
+            &plan.binding,
+            &plan.binding.last_seen_head_oid,
+            &request.target.ref_name,
+        ) {
             Ok(
                 WriteOutcome::Confirmed(closed)
                 | WriteOutcome::ConfirmedWithFault { value: closed, .. },
@@ -725,7 +698,7 @@ fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
                 change_request_number: plan.binding.change_request_number,
                 state: StackLandState::Merged,
                 unstacked: plan.native_stack_number.is_some(),
-                retargeted: plan.current_base != preview.trunk_branch,
+                retargeted: false,
             })
             .collect(),
         recoverable: false,

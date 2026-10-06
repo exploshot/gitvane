@@ -107,11 +107,27 @@ pub async fn start_admitted_local_agent_review(
 }
 
 fn unavailable_review(error: IpcError) -> Result<LocalAgentReviewOutcome, IpcError> {
-    let reason = match classify_local_agent_review_admission(error) {
-        Ok(reason) => reason,
-        Err(_) => LocalAgentReviewAvailability::StorageUnavailable,
-    };
-    Ok(LocalAgentReviewOutcome::Unavailable(reason))
+    classify_local_agent_review_operation_failure(error).map(LocalAgentReviewOutcome::Unavailable)
+}
+
+fn storage_failure(error: &shared_errors::Error) -> bool {
+    match error {
+        shared_errors::Error::Dispatch { source, .. } => storage_failure(source),
+        shared_errors::Error::Store { .. } | shared_errors::Error::Migration { .. } => true,
+        _ => false,
+    }
+}
+
+pub fn classify_local_agent_review_operation_failure(
+    error: IpcError,
+) -> Result<LocalAgentReviewAvailability, IpcError> {
+    match classify_local_agent_review_admission(error) {
+        Ok(reason) => Ok(reason),
+        Err(error) if error.source.as_deref().is_some_and(storage_failure) => {
+            Ok(LocalAgentReviewAvailability::StorageUnavailable)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[tauri::command]
@@ -145,12 +161,8 @@ pub async fn list_local_agent_reviews(
     .await
     {
         Ok(outcome) => Ok(outcome),
-        Err(error) => match classify_local_agent_review_admission(error) {
-            Ok(reason) => Ok(LocalAgentReviewListOutcome::Unavailable(reason)),
-            Err(_) => Ok(LocalAgentReviewListOutcome::Unavailable(
-                LocalAgentReviewAvailability::StorageUnavailable,
-            )),
-        },
+        Err(error) => classify_local_agent_review_operation_failure(error)
+            .map(LocalAgentReviewListOutcome::Unavailable),
     }
 }
 

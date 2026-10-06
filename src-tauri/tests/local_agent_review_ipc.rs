@@ -5,7 +5,8 @@ use ngg::ipc::dispatch::{
     repository_identity_from_directory,
 };
 use ngg::local_agent_review_commands::{
-    classify_local_agent_review_admission, start_admitted_local_agent_review,
+    classify_local_agent_review_admission, classify_local_agent_review_operation_failure,
+    start_admitted_local_agent_review,
 };
 use shared_errors::Error;
 use shared_types::agent_runtime::AgentRunRequest;
@@ -72,6 +73,40 @@ fn admission_preserves_distinct_unavailable_states_and_unrelated_errors() {
     ));
     let error = classify_local_agent_review_admission(unrelated).expect_err("unrelated failure");
     assert_eq!(error.code, IpcErrorCode::Validation);
+}
+
+#[test]
+fn review_operation_maps_only_identified_storage_failures() {
+    let storage = IpcError::from(Error::Store {
+        operation: "read",
+        table: "local_agent_reviews".to_owned(),
+        detail: "unavailable".to_owned(),
+    });
+    assert!(matches!(
+        classify_local_agent_review_operation_failure(storage),
+        Ok(LocalAgentReviewAvailability::StorageUnavailable)
+    ));
+    let migration = IpcError::from(Error::Migration { version_found: 1, version_expected: 2 });
+    assert!(matches!(
+        classify_local_agent_review_operation_failure(migration),
+        Ok(LocalAgentReviewAvailability::StorageUnavailable)
+    ));
+    let repository = IpcError::from(Error::RepositoryNotFound { path: "/missing".into() });
+    assert!(matches!(
+        classify_local_agent_review_operation_failure(repository),
+        Ok(LocalAgentReviewAvailability::RepositoryUnavailable)
+    ));
+    let identity = IpcError::from(Error::Validation { reason: "invalid identity".to_owned() });
+    let error =
+        classify_local_agent_review_operation_failure(identity).expect_err("identity failure");
+    assert_eq!(error.code, IpcErrorCode::Validation);
+    let repository_identity = IpcError::from(Error::RepositoryUriInvalid {
+        input: "bad repository".to_owned(),
+        reason: "invalid path",
+    });
+    let error = classify_local_agent_review_operation_failure(repository_identity)
+        .expect_err("repository identity failure");
+    assert_eq!(error.code, IpcErrorCode::RepositoryUriInvalid);
 }
 
 #[tokio::test]

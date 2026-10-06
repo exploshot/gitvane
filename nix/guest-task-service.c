@@ -32,11 +32,16 @@
 #define MAX_RUNTIME_MS (24U * 60U * 60U * 1000U)
 #define POLL_INTERVAL_MS 100
 #define ACK_TIMEOUT_MS 10000
+#define REQUEST_READ_DEADLINE_MS 2000
 #define OUTPUT_FRAME_DRAIN_MS 1000
 #define TRUNCATION_FRAME_DRAIN_MS 1000
 #define TERMINAL_FRAME_DRAIN_MS 1000
 #define TERMINAL_EXPIRY_SIGNAL_MS 1000
 #define TIMEOUT_FRAME_KIND 5
+#define EXIT_FRAME_KIND 3
+#define EXIT_FRAME_BYTES 6
+#define ACK_FRAME "ACK1"
+#define ACK_FRAME_BYTES (sizeof(ACK_FRAME) - 1)
 #define MILLISECONDS_PER_SECOND 1000
 #define NANOSECONDS_PER_MILLISECOND 1000000
 #define FRAME_TIMEOUT 1
@@ -73,20 +78,31 @@ static void put32(uint8_t *bytes, uint32_t value)
     bytes[3] = (uint8_t)value;
 }
 
-static int read_all(int fd, void *buffer, size_t length)
+static int monotonic_ms(uint64_t *millis);
+
+static int read_all_until(int fd, void *buffer, size_t length,
+    uint64_t deadline_ms)
 {
     uint8_t *bytes = buffer;
     for (size_t offset = 0; offset < length;) {
-        ssize_t count = read(fd, bytes + offset, length - offset);
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        if (count <= 0) {
-            return -1;
-        }
-        offset += (size_t)count;
+        uint64_t now_ms;
+        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) { return -1; }
+        int wait_ms = (int)(deadline_ms - now_ms < POLL_INTERVAL_MS
+            ? deadline_ms - now_ms : POLL_INTERVAL_MS);
+        struct pollfd stream = { .fd = fd, .events = POLLIN };
+        int ready = poll(&stream, 1, wait_ms);
+        if (ready < 0 && errno == EINTR) { continue; }
+        if (ready < 0 || stream.revents & (POLLERR | POLLNVAL)) { return -1; }
+        if (ready == 0 || !(stream.revents & (POLLIN | POLLHUP))) { continue; }
+        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) { return -1; }
+        ssize_t count = recv(fd, bytes + offset, length - offset, MSG_DONTWAIT);
+        if (count > 0) { offset += (size_t)count; continue; }
+        if (count < 0 && (errno == EINTR || errno == EAGAIN
+            || errno == EWOULDBLOCK)) { continue; }
+        return -1;
     }
-    return 0;
+    uint64_t now_ms;
+    return monotonic_ms(&now_ms) == 0 && now_ms < deadline_ms ? 0 : -1;
 }
 
 static int monotonic_ms(uint64_t *millis)
@@ -314,7 +330,7 @@ static int execute(int channel, const struct task *task)
     uint64_t ack_started_ms;
     if (configure_input_nonblocking(channel) != 0
         || monotonic_ms(&ack_started_ms) != 0
-        || send_frame(channel, "ACK1", 4,
+        || send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
             ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
                 ? task->runtime_ms : ACK_TIMEOUT_MS)) != 0) {
         close(input[0]); close(input[1]);
@@ -468,7 +484,8 @@ static int execute(int channel, const struct task *task)
             return -1;
         }
     }
-    uint8_t terminal[6] = { 3, 0, 0, 0, 0, (uint8_t)residue(child) };
+    uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0,
+        (uint8_t)residue(child) };
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     put32(terminal + 1, (uint32_t)code);
@@ -521,11 +538,11 @@ static int serve_inbox_doorbell(int channel, const struct task *task)
     uint64_t started_ms;
     if (monotonic_ms(&started_ms) != 0) { return -1; }
     uint64_t deadline_ms = started_ms + task->runtime_ms;
-    if (send_frame(channel, "ACK1", 4, deadline_ms) != 0) { return -1; }
+    if (send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES, deadline_ms) != 0) { return -1; }
     int code = task->arguments[1] != NULL && task->arguments[2] == NULL
         && task->environment[0] == NULL && task->input_length == 0
         ? send_inbox_doorbell(task->arguments[1]) : 2;
-    uint8_t terminal[6] = { 3, 0, 0, 0, 0, 0 };
+    uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0, 0 };
     put32(terminal + 1, (uint32_t)code);
     return send_frame(channel, terminal, sizeof(terminal), deadline_ms);
 }
@@ -576,8 +593,11 @@ int main(int argc, char **argv)
         int channel = accept(listener, NULL, NULL);
         if (channel < 0 && errno == EINTR) { continue; }
         if (channel < 0) { close(listener); return 1; }
+        uint64_t accepted_ms;
+        if (monotonic_ms(&accepted_ms) != 0) { close(channel); continue; }
+        uint64_t read_deadline_ms = accepted_ms + REQUEST_READ_DEADLINE_MS;
         uint8_t prefix[FRAME_PREFIX_BYTES];
-        if (read_all(channel, prefix, sizeof(prefix)) != 0) {
+        if (read_all_until(channel, prefix, sizeof(prefix), read_deadline_ms) != 0) {
             close(channel); continue;
         }
         uint32_t length = number32(prefix);
@@ -587,7 +607,7 @@ int main(int argc, char **argv)
         uint8_t *bytes = malloc(length);
         if (bytes == NULL) { close(channel); continue; }
         struct task task = { 0 };
-        int result = read_all(channel, bytes, length);
+        int result = read_all_until(channel, bytes, length, read_deadline_ms);
         if (result == 0) { result = parse_task(bytes, length, &task); }
         if (result == 0 && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
             result = serve_inbox_doorbell(channel, &task);

@@ -68,7 +68,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
         self.assertEqual(len(names), 17)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
-        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 169)
+        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 170)
         self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 759)
         self.assertEqual(len(set(names)), len(names))
 

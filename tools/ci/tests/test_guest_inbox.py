@@ -40,7 +40,7 @@ class GuestInboxTests(unittest.TestCase):
         self.assertIn('value != (long)getppid()', service)
         self.assertIn('serve_inbox_doorbell(channel, &task)', service)
         self.assertIn('send_inbox_doorbell(task->arguments[1])', service)
-        self.assertIn('send_frame(channel, "ACK1", 4, deadline_ms)', service)
+        self.assertIn('send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES, deadline_ms)', service)
         self.assertIn('recv(doorbell, bytes, sizeof(bytes), 0)', relay)
         self.assertIn('send_inbox_notice(doorbell)', relay)
         self.assertIn(f'#define INBOX_DOORBELL_NOTICE "{DOORBELL_NOTICE}"', header)
@@ -48,6 +48,20 @@ class GuestInboxTests(unittest.TestCase):
         self.assertIn('"\\"_meta\\":{\\"revision\\":%" PRIu64', notice)
         self.assertNotIn('body', notice)
         self.assertNotIn('STDIN_FILENO', notice)
+
+    def test_incomplete_guest_request_expires_without_blocking_the_listener_forever(self):
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        reader = service.split('static int read_all_until(', 1)[1].split('static int monotonic_ms(', 1)[0]
+        listener = service.split('int main(', 1)[1]
+        self.assertIn('#define REQUEST_READ_DEADLINE_MS 2000', service)
+        self.assertIn('now_ms >= deadline_ms', reader)
+        self.assertIn('poll(&stream, 1, wait_ms)', reader)
+        self.assertIn('recv(fd, bytes + offset, length - offset, MSG_DONTWAIT)', reader)
+        self.assertIn('now_ms < deadline_ms ? 0 : -1', reader)
+        self.assertIn('read_deadline_ms = accepted_ms + REQUEST_READ_DEADLINE_MS', listener)
+        self.assertIn('read_all_until(channel, prefix, sizeof(prefix), read_deadline_ms)', listener)
+        self.assertIn('read_all_until(channel, bytes, length, read_deadline_ms)', listener)
+        self.assertIn('close(channel); continue;', listener)
 
 
 if __name__ == '__main__':

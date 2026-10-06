@@ -10,7 +10,7 @@ class GuestOutputTests(unittest.TestCase):
         service = (ROOT / 'nix/guest-task-service.c').read_text()
         checks = (ROOT / 'crates/workspace-runtime/src/local_checks.rs').read_text()
         self.assertIn('configure_input_nonblocking(channel)', service)
-        self.assertIn('send_frame(channel, "ACK1", 4,', service)
+        self.assertIn('send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,', service)
         self.assertIn('uint64_t deadline_ms = started_ms + task->runtime_ms;', service)
         self.assertIn('#define OUTPUT_FRAME_DRAIN_MS 1000', service)
         self.assertIn('#define TRUNCATION_FRAME_DRAIN_MS 1000', service)

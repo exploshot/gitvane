@@ -927,11 +927,6 @@ async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
     reviewer.required_isolation = IsolationClass::MicroVm;
     let running = services.submit(reviewer).await.expect("running guest");
     assert_eq!(running.state, RunState::Running);
-    let initial = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
-        .await
-        .expect("initial doorbell deadline")
-        .expect("initial doorbell");
-    assert_eq!(initial, 0);
     let stored = fixture.store.get_agent_run(running.run_id).await.expect("stored run");
     let fence = stored.lease_fence.expect("run fence");
     let binding = bus.bind_run(running.run_id, fence).await.expect("run principal");
@@ -959,7 +954,7 @@ async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
         .await
         .expect("mailbox mode deadline")
         .expect("mailbox mode doorbell");
-    assert!(mode_revision > initial);
+    assert!(mode_revision > 0);
     let outbound = SendBusMessageRequest {
         thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
         recipients: vec![recipient.clone()],

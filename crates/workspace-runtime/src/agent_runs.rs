@@ -824,9 +824,12 @@ impl RunServices {
                             let (subscription, mut changes, mut stopped) = bus
                                 .subscribe(BusPrincipalId(run_id.to_hex()), INBOX_START_SEQUENCE)?;
                             let delivery = async {
-                                inbox_handle
-                                    .send_inbox_doorbell(fence, *changes.borrow_and_update())
-                                    .await?;
+                                let initial_revision = *changes.borrow_and_update();
+                                if initial_revision > 0 {
+                                    inbox_handle
+                                        .send_inbox_doorbell(fence, initial_revision)
+                                        .await?;
+                                }
                                 loop {
                                     let revision = tokio::select! {
                                         changed = changes.changed() => {

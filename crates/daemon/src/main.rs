@@ -45,7 +45,6 @@ const CONNECTION_FAILED: &str = "GitVane daemon connection failed";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
-const WORKER_IMAGE_UNAVAILABLE: &str = "worker microVM unavailable";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
 
@@ -53,10 +52,7 @@ fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBac
     let configured = worker_bundle(config_directory).and_then(|bundle| bundle.worker_backend());
     match configured {
         Ok(backend) => backend,
-        Err(error) => {
-            eprintln!("{WORKER_IMAGE_UNAVAILABLE}: {error}");
-            Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable())
-        }
+        Err(error) => Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable(error)),
     }
 }
 
@@ -76,10 +72,18 @@ fn worker_bundle(
     match std::fs::DirBuilder::new().mode(APP_DATA_MODE).create(&data) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(shared_errors::Error::Ipc { detail: error.to_string() }),
+        Err(_) => {
+            return Err(shared_errors::Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Artifact,
+                reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
+            });
+        }
     }
-    let metadata = std::fs::symlink_metadata(&data)
-        .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })?;
+    let metadata =
+        std::fs::symlink_metadata(&data).map_err(|_| shared_errors::Error::MicroVmRefused {
+            stage: shared_errors::MicroVmStage::Artifact,
+            reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
+        })?;
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
         || metadata.uid() != rustix::process::geteuid().as_raw()

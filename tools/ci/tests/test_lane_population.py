@@ -164,7 +164,7 @@ class LanePopulationTests(unittest.TestCase):
                 ('agents', 'run_output', 8),
                 ('daemon-binding', 'worker_binding', 30),
                 ('gitvane-daemon', 'daemon_unit', 29),
-                ('gitvane-daemon', 'owned_process', 17),
+                ('gitvane-daemon', 'owned_process', 18),
             ),
         )
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'
@@ -231,7 +231,7 @@ class LanePopulationTests(unittest.TestCase):
             r'#\[(?:tokio::)?test\]\s*(?:async\s+)?fn\s+(\w+)', body,
         )
         self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), 18)
         self.assertEqual(len(names), len(set(names)))
         self.assertNotIn('#[ignore', body)
         self.assertEqual(

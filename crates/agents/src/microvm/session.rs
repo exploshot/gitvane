@@ -133,13 +133,13 @@ struct WorkerVmState {
 }
 
 pub struct MicroVmWorkerBackend {
-    config: Option<WorkerVmConfig>,
+    config: Result<WorkerVmConfig>,
     sessions: Arc<Mutex<BTreeMap<MicroVmSessionId, Arc<Mutex<WorkerVmState>>>>>,
 }
 
 impl MicroVmWorkerBackend {
-    pub fn unavailable() -> Self {
-        Self { config: None, sessions: Arc::new(Mutex::new(BTreeMap::new())) }
+    pub fn unavailable(refusal: Error) -> Self {
+        Self { config: Err(refusal), sessions: Arc::new(Mutex::new(BTreeMap::new())) }
     }
 
     pub fn new(
@@ -151,7 +151,7 @@ impl MicroVmWorkerBackend {
     ) -> Result<Self> {
         artifacts.verify(architecture, &manifest_digest)?;
         Ok(Self {
-            config: Some(WorkerVmConfig {
+            config: Ok(WorkerVmConfig {
                 architecture,
                 manifest_digest,
                 artifacts,
@@ -163,9 +163,7 @@ impl MicroVmWorkerBackend {
     }
 
     fn config(&self) -> Result<&WorkerVmConfig> {
-        self.config
-            .as_ref()
-            .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
+        self.config.as_ref().map_err(Clone::clone)
     }
 }
 

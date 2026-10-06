@@ -1818,7 +1818,12 @@ async fn stopped(stopping: &AtomicBool) -> TestResult {
 
 #[tokio::test]
 async fn missing_vm_refuses_without_worker_lease() -> TestResult {
-    let fixture = fixture(Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable()))?;
+    let fixture = fixture(Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable(
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        },
+    )))?;
     let request = fixture.request(WorkerControlOperation::ListProfiles {}, PROFILE_REQUEST)?;
     let listed = fixture.binding.execute(request, Cancellation::default()).await?;
     assert!(

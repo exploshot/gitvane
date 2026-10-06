@@ -2119,15 +2119,15 @@ pub async fn open_repository(
     app: tauri::AppHandle,
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Option<RepositoryEndpoint>, IpcError> {
-    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    #[cfg(all(any(feature = "wdio-webdriver", feature = "mcp-bridge"), debug_assertions))]
     let fixture_path = std::env::var_os("GITVANE_E2E_REPOSITORY_PATH");
-    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    #[cfg(all(any(feature = "wdio-webdriver", feature = "mcp-bridge"), debug_assertions))]
     let path = if let Some(path) = fixture_path {
         Some(std::path::PathBuf::from(path))
     } else {
         pick_repository_directory(&app).await?
     };
-    #[cfg(not(all(feature = "wdio-webdriver", debug_assertions)))]
+    #[cfg(not(all(any(feature = "wdio-webdriver", feature = "mcp-bridge"), debug_assertions)))]
     let path = pick_repository_directory(&app).await?;
     let path = match path {
         Some(path) => path,

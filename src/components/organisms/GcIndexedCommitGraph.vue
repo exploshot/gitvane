@@ -40,6 +40,8 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number]; railWidth: [width: number]; reorder: [drop: HistoryReorderDrop] }>()
 const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.refsBySha].map(([sha, refs]) => [sha, refs.map(ref => [ref.fullName, ref.targetSha, ref.isHead])]), props.worktrees.map(tree => [tree.path, tree.headOid])]))
 const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'), toRef(props, 'pinnedSha'))
+const indexedCount = history.indexedCount
+const indexComplete = history.isComplete
 function indexedNode(position: number): CommitNode | undefined {
   return history.nodes.value.get(position) ?? history.retiredNodes.value.get(position)
 }
@@ -380,7 +382,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div ref="container" data-ui="indexed-history-scroll" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
+    <div ref="container" data-ui="indexed-history-scroll" :data-repo-path="repositoryKey" :data-indexed-count="indexedCount" :data-index-complete="indexComplete ? 'true' : 'false'" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
       <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ dragReason ?? HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
       <div class="relative" :style="{ height: `${track}px` }" data-ui="indexed-history-track">
         <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${dragTarget.top + (dragTarget.before ? 0 : INDEX_ROW_HEIGHT)}px` }" />

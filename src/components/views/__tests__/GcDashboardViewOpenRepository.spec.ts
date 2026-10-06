@@ -26,7 +26,9 @@ function mountDashboard() {
   setActivePinia(pinia)
   const repository = useRepositoryStore(pinia)
   const shell = useShellStore(pinia)
-  const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+  const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
+    repository.$patch({ repoPath: path, loadState: 'ready' })
+  })
   const wrapper = mount(GcTopBar, { global: { plugins: [pinia] } })
   return { wrapper, load, shell }
 }
@@ -39,6 +41,30 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('Dashboard central Open repository action', () => {
+  it('marks Open successful only after the selected repository is handled', async () => {
+    const path = '/repositories/picked'
+    let completePick: (value: Result<RepositoryEndpoint | null, IpcError>) => void = () => { throw new Error('Picker did not start') }
+    openRepository.mockImplementationOnce(() => new Promise<Result<RepositoryEndpoint | null, IpcError>>((resolve) => { completePick = resolve }))
+    const { wrapper } = mountDashboard()
+    const button = wrapper.get(OPEN_BUTTON)
+
+    await button.trigger('click')
+    expect(button.attributes('data-open-result')).toBe('pending')
+    completePick(ok({ kind: 'local', path }))
+    await flushPromises()
+    expect(button.attributes('data-open-result')).toBe('opened')
+
+    openRepository.mockResolvedValueOnce({ status: 'error', error: { code: 'validation', message: 'Open failed' } })
+    await button.trigger('click')
+    await flushPromises()
+    expect(button.attributes('data-open-result')).toBe('failed')
+
+    openRepository.mockResolvedValueOnce(ok(null))
+    await button.trigger('click')
+    await flushPromises()
+    expect(button.attributes('data-open-result')).toBe('cancelled')
+  })
+
   it('opens the picked repository without treating the click event as an expected path', async () => {
     const path = '/repositories/picked'
     openRepository.mockResolvedValue(ok({ kind: 'local', path }))

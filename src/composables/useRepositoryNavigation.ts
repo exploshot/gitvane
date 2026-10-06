@@ -12,6 +12,11 @@ import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError } from '@/types/generated/bindings'
 
+export type OpenRepositoryPathResult =
+  | { status: 'opened' }
+  | { status: 'pending' }
+  | { status: 'unavailable'; error: IpcError | null }
+
 export function useRepositoryNavigation() {
   const repository = useRepositoryStore()
   const shell = useShellStore()
@@ -57,23 +62,28 @@ export function useRepositoryNavigation() {
     return null
   }
 
-  async function openPath(path: string, parent: TabId | null = null, options: { deferNavigation?: boolean } = {}): Promise<void> {
+  async function openPath(path: string, parent: TabId | null = null, options: { deferNavigation?: boolean } = {}): Promise<OpenRepositoryPathResult> {
     const repoPath = canonicalRepositoryPath(path)
     const origin = parent !== null && workspace.activeTabId === parent ? parent : null
     const tabId = workspace.openRepositoryTab(repoPath)
     if (origin !== null) workspace.linkParentTab(tabId, origin)
     const target = repository.resolveTab(tabId)
-    if (target === null) return
-    const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready'
-    const busy = target.state.loadState === 'loading' || target.state.branchCheckoutPending
+    if (target === null) return { status: 'unavailable', error: null }
+    const pendingLoad = repository.pendingRepositoryLoad(tabId)
+    const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready' && pendingLoad === null
+    const busy = target.state.loadState === 'loading' || target.state.branchCheckoutPending || pendingLoad !== null
     const resuming = opened || busy
     if (!options.deferNavigation) shell.navigate({
       view: 'repository',
       surface: resuming ? shell.repositorySurface : DEFAULT_REPOSITORY_SURFACE,
     })
-    if (resuming) return
+    if (opened) return { status: 'opened' }
+    if (busy) return { status: 'pending' }
     shell.managingWorktrees = false
     await repository.loadRepository(repoPath, tabId)
+    const loaded = repository.resolveTab(tabId)
+    if (loaded?.state.repoPath === repoPath && loaded.state.loadState === 'ready') return { status: 'opened' }
+    return { status: 'unavailable', error: loaded?.state.error ?? null }
   }
 
   function hydrateRestoredTab(tabId: TabId): void {

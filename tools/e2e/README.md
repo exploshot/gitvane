@@ -53,6 +53,9 @@ starts a Dagger-built debug QA MCP app and opens a repository containing at
 least one million commits. It checks that a deep seek renders in
 less than 500 ms with a bounded row window and a focused, visible viewport.
 Indexing may take up to 300 seconds; the MCP bridge is polled with short calls.
+The runner passes the repository path to the debug app's picker, clicks the
+bundled Open control, and reads index status through typed Tauri IPC. The
+injected probe uses DOM selectors and does not load Vite source modules.
 The probe rejects any profile other than `debug` because the bridge is
 restricted to debug builds.
 The runner stops the app after the probe. On Linux, it supplies D-Bus and Xvfb.

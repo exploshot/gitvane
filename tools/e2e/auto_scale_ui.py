@@ -2,6 +2,7 @@
 import argparse
 import importlib.util
 import json
+import math
 import os
 import secrets
 import signal
@@ -14,6 +15,7 @@ from pathlib import Path
 
 MINIMUM_COMMITS = 1_000_000
 SEEK_BUDGET_MS = 500
+INDEX_TRACK_LIMIT_PX = 4_000_000
 INDEXING_TIMEOUT_SECONDS = 300
 INDEXING_POLL_SECONDS = 0.25
 SUPPORTED_PROFILE = 'debug'
@@ -97,9 +99,11 @@ def stop_app(process):
 
 
 def run_started(repository_path, app_binary):
+    repository_path = canonical_repository_path(repository_path)
     token = rotate_private_token()
     bridge = load_bridge()
-    environment = dict(os.environ, GITVANE_MCP_ENABLED='1', GITVANE_MCP_TOKEN=token)
+    environment = dict(os.environ, GITVANE_MCP_ENABLED='1', GITVANE_MCP_TOKEN=token,
+                       GITVANE_E2E_REPOSITORY_PATH=repository_path)
     command = [str(app_binary)]
     if sys.platform.startswith('linux'):
         command = ['dbus-run-session', '--', 'xvfb-run', '-a', *command]
@@ -114,19 +118,30 @@ def run_started(repository_path, app_binary):
         stop_app(process)
 
 
-def validate_result(kind, result):
+def validate_result(kind, result, path):
     if not isinstance(result, dict) or result.get('kind') != kind:
         raise RuntimeError(f'{kind} benchmark did not return a result')
+    if result.get('path') != path:
+        raise RuntimeError(f'{kind} benchmark returned the wrong repository path')
     count = result.get('indexedCommits')
     if type(count) is not int or count < MINIMUM_COMMITS:
         raise RuntimeError(f'{kind} benchmark did not index one million commits')
+    if kind == 'open':
+        if (result.get('profile') != SUPPORTED_PROFILE
+                or type(result.get('trackHeight')) not in (int, float)
+                or not math.isfinite(result['trackHeight'])
+                or result['trackHeight'] <= 0 or result['trackHeight'] > INDEX_TRACK_LIMIT_PX):
+            raise RuntimeError('indexed history benchmark returned invalid open result')
     if kind == 'seek':
         duration = result.get('milliseconds')
         mounted = result.get('mounted')
         maximum = result.get('maximumMounted')
-        if (type(duration) not in (int, float) or duration < 0 or duration >= SEEK_BUDGET_MS
+        target = result.get('target')
+        if (type(duration) not in (int, float) or not math.isfinite(duration)
+                or duration < 0 or duration >= SEEK_BUDGET_MS
                 or type(mounted) is not int or type(maximum) is not int
                 or mounted < 1 or mounted > maximum
+                or type(target) is not int or target < 0 or target >= count
                 or result.get('focused') is not True or result.get('visible') is not True):
             raise RuntimeError('deep seek exceeded its time or mounted row budget')
     return result
@@ -136,7 +151,13 @@ def execute(driver, script):
     return driver.request('execute_js', {'script': script, 'windowLabel': 'main'})
 
 
-def wait_for_open(driver):
+def canonical_repository_path(path):
+    if not path:
+        raise ValueError('repository path is required')
+    return str(Path(path).resolve())
+
+
+def wait_for_open(driver, path):
     deadline = time.monotonic() + INDEXING_TIMEOUT_SECONDS
     script = 'return window.gitvaneScaleBenchmark.openStatus()'
     while True:
@@ -144,7 +165,7 @@ def wait_for_open(driver):
         if not isinstance(status, dict):
             raise RuntimeError('indexed history benchmark returned invalid status')
         if status.get('kind') == 'open':
-            return validate_result('open', status)
+            return validate_result('open', status, path)
         if status.get('kind') == 'failed':
             raise RuntimeError(str(status.get('error')))
         if status.get('kind') != 'pending':
@@ -160,6 +181,7 @@ def run(repository_path, profile):
         raise ValueError('repository path and profile are required')
     if profile != SUPPORTED_PROFILE:
         raise ValueError('scale UI probe requires a debug build')
+    repository_path = canonical_repository_path(repository_path)
     if not BENCHMARK_PATH.is_file():
         raise RuntimeError('indexed history browser benchmark is unavailable')
     bridge = load_bridge()
@@ -175,9 +197,9 @@ def run(repository_path, profile):
         started = execute(driver, f'return window.gitvaneScaleBenchmark.startOpen(...{arguments})')
         if not isinstance(started, dict) or started.get('kind') not in ('pending', 'open'):
             raise RuntimeError('indexed history benchmark did not start')
-        opened = wait_for_open(driver)
+        opened = wait_for_open(driver, repository_path)
         sought = execute(driver, f'return await window.gitvaneScaleBenchmark.seek({json.dumps(repository_path)})')
-        validate_result('seek', sought)
+        validate_result('seek', sought, repository_path)
         print(json.dumps({'profile': profile, 'open': opened, 'seek': sought}, sort_keys=True))
     finally:
         connection.close()

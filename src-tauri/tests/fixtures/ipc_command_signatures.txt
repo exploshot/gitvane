@@ -20,6 +20,7 @@ async previewRunToolGrant(repositoryPath: string, runId: AgentRunId) : Promise<R
 async approveRunToolGrant(repositoryPath: string, runId: AgentRunId, tools: GitVaneTool[]) : Promise<Result<RunToolGrant, IpcError>> {
 async listRunToolCalls(repositoryPath: string, runId: AgentRunId) : Promise<Result<ToolCallRecord[], IpcError>> {
 async setMcpServerActivation(repositoryPath: string, serverId: string, definitionDigest: string, active: boolean) : Promise<Result<McpServerActivation, IpcError>> {
+async getToolingConfigurationStatus(repositoryPath: string, runId: AgentRunId | null) : Promise<Result<ToolingConfigurationStatus, IpcError>> {
 async getToolApprovalScope() : Promise<Result<ToolApprovalScope, IpcError>> {
 async setToolApprovalScope(scope: ToolApprovalScope) : Promise<Result<ToolApprovalScope, IpcError>> {
 async loadRecentRepositories(profile: RecentRepositoryProfile, legacyEntries: RecentRepositoryEntry[]) : Promise<Result<RecentRepositoryEntry[], IpcError>> {

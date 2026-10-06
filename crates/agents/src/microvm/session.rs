@@ -2769,30 +2769,13 @@ impl AgentRunner for MicroVmRunner {
                     MicroVmRefusal::InsufficientIsolation,
                 ));
             }
-            if let Some(lane_launch @ (LaneLaunch::ApiKey { .. } | LaneLaunch::Local { .. })) =
-                context.lane_launch
-            {
-                if context.guest_mcp.is_some() {
-                    return Err(Error::AgentTooling {
-                        reason: AgentToolingRejection::ServerActivationRejected,
-                    });
-                }
-                let observed_at_ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_err(|_| Error::AgentTooling {
-                        reason: AgentToolingRejection::ProtocolRejected,
-                    })?
-                    .as_millis()
-                    .try_into()
-                    .map_err(|_| Error::AgentTooling {
-                        reason: AgentToolingRejection::ProtocolRejected,
-                    })?;
-                return RunHandle::provider(
-                    context.run_id,
-                    context.attempt,
-                    lane_launch,
-                    observed_at_ms,
-                );
+            if matches!(
+                context.lane_launch.as_ref(),
+                Some(LaneLaunch::ApiKey { .. } | LaneLaunch::Local { .. })
+            ) {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
+                });
             }
             let description = SessionDescription::new(
                 context.run_id,

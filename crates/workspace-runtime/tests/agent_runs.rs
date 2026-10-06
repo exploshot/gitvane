@@ -25,8 +25,8 @@ use shared_types::agent_runtime::{
     WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
-    AgentRole, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, PositiveTimestamp,
-    ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
+    AgentRole, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, ModelField,
+    PositiveTimestamp, ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
 };
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
@@ -1205,6 +1205,9 @@ async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
         .with_lane_dispatcher(dispatcher);
     let mut request = request(&fixture.path);
     request.required_isolation = IsolationClass::MicroVm;
+    request.input = request
+        .input
+        .with_provider_model(ModelField::new("gpt-4.1-mini".to_owned()).expect("selected model"));
     let result = fixture.services.submit(request).await;
     assert!(matches!(
         result,

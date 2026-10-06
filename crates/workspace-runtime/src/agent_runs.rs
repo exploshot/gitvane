@@ -31,9 +31,7 @@ use shared_types::agent_runtime::{
     validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
-use shared_types::agent_tooling::{
-    AgentRole, McpServerActivation, ModelField, RoleToolTemplate, RunToolGrant,
-};
+use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::microvm::GuestExit;
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerOutcome;
@@ -130,6 +128,7 @@ struct LiveRun {
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_path: String,
     account_lease: Option<AccountLeaseGuard>,
+    account_package: Option<PoolPackage>,
 }
 
 struct OutputSlot {
@@ -469,12 +468,15 @@ impl RunServices {
             PoolAdmission::Leased(lease) => {
                 let lease = AccountLeaseGuard::new(Arc::clone(pool), lease);
                 if let Some(dispatcher) = &self.lane_dispatcher {
-                    let model = ModelField::new(package.model_family.clone())?;
                     let input = record.input.clone().ok_or_else(|| {
                         run_error(AgentRunError::InputUnavailable {
                             run_id: record.run.run_id.to_hex(),
                         })
                     })?;
+                    let model = input
+                        .provider_model()
+                        .cloned()
+                        .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
                     let request = AgentLaunchRequest::new(
                         input,
                         LANE_MCP_CONFIG_PATH.to_owned(),
@@ -832,6 +834,7 @@ impl RunServices {
         let started = self.start_prepared(prepared.clone(), grant, launch, lane_launch).await;
         match started {
             Ok((running, handle, host_mcp)) => {
+                let account_package = self.account_package(&running)?;
                 let handle = Arc::new(handle);
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
@@ -877,7 +880,13 @@ impl RunServices {
                 });
                 self.live.lock().await.insert(
                     run_id,
-                    LiveRun { handle: Arc::clone(&handle), permit, repository_path, account_lease },
+                    LiveRun {
+                        handle: Arc::clone(&handle),
+                        permit,
+                        repository_path,
+                        account_lease,
+                        account_package,
+                    },
                 );
                 let live = Arc::clone(&self.live);
                 let lifecycle = Arc::clone(&self.lifecycle);
@@ -885,10 +894,26 @@ impl RunServices {
                 let queue_notify = Arc::clone(&self.queue_notify);
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
-                    let terminal_result = terminal.await;
                     let mut entries = live.lock().await;
                     let Some(entry) = entries.get_mut(&run_id) else {
                         return;
+                    };
+                    let terminal_result = match entry.handle.take_provider_limit_signal().await {
+                        Some(signal) => {
+                            match (entry.account_lease.as_mut(), entry.account_package.as_ref()) {
+                                (Some(lease), Some(package)) => {
+                                    match lease.limited(package, &signal) {
+                                        Ok(PoolAdmission::Leased(_)) => terminal.await,
+                                        Ok(PoolAdmission::Queued) => Err(Error::AgentRun {
+                                            reason: AgentRunError::PoolCooling,
+                                        }),
+                                        Err(error) => Err(error),
+                                    }
+                                }
+                                _ => Err(Error::AgentRun { reason: AgentRunError::InvalidRequest }),
+                            }
+                        }
+                        None => terminal.await,
                     };
                     let current = match store.get_agent_run(run_id).await {
                         Ok(current) => current,

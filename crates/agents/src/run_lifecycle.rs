@@ -18,6 +18,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
     RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
+use shared_types::agent_tooling::LimitSignal;
 use shared_types::agent_tooling::{McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId, SessionEvent,
@@ -286,6 +287,7 @@ struct ProviderRun {
     abort: tokio::task::AbortHandle,
     status: watch::Sender<RunnerLiveness>,
     output: StdMutex<Option<mpsc::Receiver<Result<RunnerOutputFrame>>>>,
+    limit_signal: Arc<Mutex<Option<LimitSignal>>>,
 }
 
 pub trait MicroVmBackendHandle: Send + Sync {
@@ -401,6 +403,8 @@ impl RunHandle {
         let (status, receiver) = watch::channel(RunnerLiveness::Alive);
         let (output, events) = mpsc::channel(PROVIDER_OUTPUT_FRAMES);
         let task_status = status.clone();
+        let limit_signal = Arc::new(Mutex::new(None));
+        let task_limit_signal = Arc::clone(&limit_signal);
         let task = tokio::spawn(async move {
             let result = launch.run_provider(observed_at_ms, &OsModelKeychain, &transport).await;
             let exit = match result {
@@ -423,7 +427,8 @@ impl RunHandle {
                         }
                     }
                 }
-                Ok(ModelRunOutcome::Limited(_)) => {
+                Ok(ModelRunOutcome::Limited(signal)) => {
+                    *task_limit_signal.lock().await = Some(signal);
                     RunnerLiveness::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {
                         code: FAILED_EXIT_CODE,
                     }))
@@ -446,6 +451,7 @@ impl RunHandle {
                 abort: task.abort_handle(),
                 status,
                 output: StdMutex::new(Some(events)),
+                limit_signal,
             }))),
             status: receiver,
             publication,
@@ -458,6 +464,13 @@ impl RunHandle {
 
     pub fn isolation(&self) -> IsolationClass {
         self.runner.isolation()
+    }
+
+    pub async fn take_provider_limit_signal(&self) -> Option<LimitSignal> {
+        match self.runner.as_ref() {
+            RunHandleKind::Provider(provider) => provider.limit_signal.lock().await.take(),
+            _ => None,
+        }
     }
 
     pub fn take_output(&self) -> AgentRunFuture<RunnerOutputStream> {

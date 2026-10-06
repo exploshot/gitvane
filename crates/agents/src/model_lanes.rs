@@ -410,9 +410,7 @@ impl LaneDispatcher {
             return Err(rejected(AgentToolingRejection::ModelRejected));
         }
         let account = self.pool.leased_account(lease.lease()?)?;
-        if model.as_str() != package.model_family
-            || !account.model_families.iter().any(|family| family == model.as_str())
-        {
+        if !account.model_families.iter().any(|family| family == &package.model_family) {
             return Err(rejected(AgentToolingRejection::ModelRejected));
         }
         let profile = self

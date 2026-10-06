@@ -177,6 +177,7 @@ pub struct RunServices {
     leases: Arc<LeaseService>,
     capacity: usize,
     account_pool: Option<Arc<agents::AccountPool>>,
+    durable_account_pool: bool,
     require_account_pool: bool,
     pool_family: Option<String>,
     pool_wait_for_cooling: bool,
@@ -281,6 +282,7 @@ impl RunServices {
             leases,
             capacity,
             account_pool,
+            durable_account_pool: load_existing_pool,
             require_account_pool: false,
             pool_family: None,
             pool_wait_for_cooling: true,
@@ -344,12 +346,14 @@ impl RunServices {
 
     pub fn with_account_pool(mut self, account_pool: Arc<agents::AccountPool>) -> Self {
         self.account_pool = Some(account_pool);
+        self.durable_account_pool = false;
         self.require_account_pool = false;
         self
     }
 
     pub fn with_no_accounts(mut self) -> Self {
         self.account_pool = None;
+        self.durable_account_pool = true;
         self.require_account_pool = true;
         self
     }
@@ -361,14 +365,26 @@ impl RunServices {
         wait_for_cooling: bool,
     ) -> Self {
         self.account_pool = Some(account_pool);
+        self.durable_account_pool = false;
         self.require_account_pool = false;
         self.pool_family = Some(model_family);
         self.pool_wait_for_cooling = wait_for_cooling;
         self
     }
 
+    fn current_account_pool(&self) -> Result<Option<Arc<agents::AccountPool>>> {
+        if self.durable_account_pool {
+            return agents::AccountPool::load_existing(
+                Arc::clone(&self.store),
+                Arc::new(agents::SystemAccountPoolClock),
+            )
+            .map(|pool| pool.map(Arc::new));
+        }
+        Ok(self.account_pool.clone())
+    }
+
     fn account_package(&self, record: &AgentRunRecord) -> Result<Option<PoolPackage>> {
-        if self.account_pool.is_none() {
+        if self.current_account_pool()?.is_none() {
             if self.require_account_pool && record.run.required_isolation == IsolationClass::MicroVm
             {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
@@ -401,12 +417,10 @@ impl RunServices {
         let Some(package) = self.account_package(record)? else {
             return Ok(Some(None));
         };
-        let pool = self.account_pool.as_ref().ok_or_else(persistence)?;
+        let pool = self.current_account_pool()?.ok_or_else(persistence)?;
         match pool.acquire(&package)? {
             PoolAdmission::Queued => Ok(None),
-            PoolAdmission::Leased(lease) => {
-                Ok(Some(Some(AccountLeaseGuard::new(Arc::clone(pool), lease))))
-            }
+            PoolAdmission::Leased(lease) => Ok(Some(Some(AccountLeaseGuard::new(pool, lease)))),
         }
     }
 
@@ -415,7 +429,7 @@ impl RunServices {
         let Some(package) = self.account_package(record)? else {
             return Ok(self.capacity.min(worker_limit));
         };
-        let pool = self.account_pool.as_ref().ok_or_else(persistence)?;
+        let pool = self.current_account_pool()?.ok_or_else(persistence)?;
         Ok(pool.capacity(&package.model_family)?.min(worker_limit))
     }
 
@@ -1452,7 +1466,7 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
-                    if let Some(pool) = &self.account_pool {
+                    if let Some(pool) = self.current_account_pool()? {
                         pool.reconcile(&live_agents)?;
                     }
                     self.reconciled.store(true, Ordering::Release);

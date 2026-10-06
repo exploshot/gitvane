@@ -1,6 +1,8 @@
+use agents::{AccountPool, PoolAdmission, PoolPackage, SystemAccountPoolClock};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
+use shared_types::agent_runtime::AgentRunId;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, open_app_sql_store};
 use workspace_runtime::model_providers::{ModelProviderAvailability, mutate, snapshot};
@@ -51,7 +53,8 @@ fn provider_mutations_reconcile_pool_and_report_missing_profile() {
     )
     .expect("increase concurrency");
     assert_eq!(increased.accounts[0].concurrency_cap, INCREASED_CAP);
-    assert_eq!(increased.available_capacity, INCREASED_CAP);
+    assert!(matches!(increased.accounts[0].availability, ModelProviderAvailability::SignedOut));
+    assert_eq!(increased.available_capacity, 0);
     let removed = mutate(
         Arc::clone(&store),
         &profiles,
@@ -60,4 +63,75 @@ fn provider_mutations_reconcile_pool_and_report_missing_profile() {
     )
     .expect("remove account");
     assert!(removed.accounts.is_empty());
+    assert!(store.load_model_account_pool_state().expect("pool state").is_none());
+    let restored = mutate(
+        Arc::clone(&store),
+        &profiles,
+        removed.revision,
+        AccountRegistryMutation::Add(AccountProfile {
+            id: AccountId::try_from(ACCOUNT_ID.to_owned()).expect("account ID"),
+            tool: AccountToolKind::Codex,
+            label: "Codex".to_owned(),
+            credential: AccountCredentialReference::SubscriptionProfile,
+            enabled: true,
+            concurrency_cap: INITIAL_CAP,
+            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        }),
+    )
+    .expect("readd account");
+    assert_eq!(restored.accounts.len(), 1);
+    assert!(store.load_model_account_pool_state().expect("restored pool").is_some());
+}
+
+#[test]
+fn disabled_account_keeps_existing_lease_until_release() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("sql store"));
+    let profiles = directory.path().join("profiles");
+    let initial = snapshot(Arc::clone(&store), &profiles).expect("initial");
+    let id = AccountId::try_from(ACCOUNT_ID.to_owned()).expect("account ID");
+    let added = mutate(
+        Arc::clone(&store),
+        &profiles,
+        initial.revision,
+        AccountRegistryMutation::Add(AccountProfile {
+            id: id.clone(),
+            tool: AccountToolKind::Codex,
+            label: "Codex".to_owned(),
+            credential: AccountCredentialReference::SubscriptionProfile,
+            enabled: true,
+            concurrency_cap: INITIAL_CAP,
+            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        }),
+    )
+    .expect("account added");
+    let pool = AccountPool::load_existing(Arc::clone(&store), Arc::new(SystemAccountPoolClock))
+        .expect("pool loaded")
+        .expect("pool exists");
+    let package = PoolPackage::new(AgentRunId::from_bytes([1; 16]), "codex".to_owned(), None, true)
+        .expect("package");
+    let lease = match pool.acquire(&package).expect("leased") {
+        PoolAdmission::Leased(lease) => lease,
+        PoolAdmission::Queued => panic!("expected lease"),
+    };
+    let disabled = mutate(
+        Arc::clone(&store),
+        &profiles,
+        added.revision,
+        AccountRegistryMutation::SetEnabled { account: id, enabled: false },
+    )
+    .expect("disable active account");
+    assert_eq!(disabled.accounts.len(), 1);
+    assert_eq!(disabled.accounts[0].running, 1);
+    assert!(!disabled.accounts[0].enabled);
+    pool.release(&lease).expect("existing lease completes");
+    assert!(
+        pool.acquire(
+            &PoolPackage::new(AgentRunId::from_bytes([2; 16]), "codex".to_owned(), None, true)
+                .expect("next package")
+        )
+        .is_err()
+    );
 }

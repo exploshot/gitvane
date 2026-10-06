@@ -1,8 +1,55 @@
+use std::net::IpAddr;
 use std::time::Duration;
 
+use shared_errors::{Error, Result};
+
 const ENDPOINT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const MODEL_CREDENTIAL_SERVICE: &str = "com.gitvane.model.credentials.v1";
+const KEYCHAIN_PREFIX: &str = "keychain:";
+const LOOPBACK_HOST: &str = "localhost";
+const HTTPS_SCHEME: &str = "https";
+
+pub fn api_key_available(handle: &str) -> Result<bool> {
+    let reference = handle.strip_prefix(KEYCHAIN_PREFIX).ok_or_else(|| Error::Validation {
+        reason: "invalid model credential reference".to_owned(),
+    })?;
+    let entry = keyring::Entry::new(MODEL_CREDENTIAL_SERVICE, reference).map_err(|_| {
+        Error::Authentication { host: MODEL_CREDENTIAL_SERVICE.to_owned(), username: None }
+    })?;
+    match entry.get_secret() {
+        Ok(secret) => Ok(!secret.is_empty()),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(_) => {
+            Err(Error::Authentication { host: MODEL_CREDENTIAL_SERVICE.to_owned(), username: None })
+        }
+    }
+}
+
+pub fn endpoint_allowed(raw: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(raw) else { return false };
+    url.scheme() == HTTPS_SCHEME
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(|host| {
+            let host = host.trim_start_matches('[').trim_end_matches(']');
+            host == LOOPBACK_HOST
+                || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
+        })
+}
 
 pub async fn endpoint_reachable(url: &str) -> bool {
-    let client = reqwest::Client::new();
-    client.get(url).timeout(ENDPOINT_PROBE_TIMEOUT).send().await.is_ok()
+    if !endpoint_allowed(url) {
+        return false;
+    }
+    let Ok(client) =
+        reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build()
+    else {
+        return false;
+    };
+    client
+        .get(url)
+        .timeout(ENDPOINT_PROBE_TIMEOUT)
+        .send()
+        .await
+        .is_ok_and(|response| response.status().is_success())
 }

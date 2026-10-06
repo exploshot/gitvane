@@ -26,6 +26,8 @@ mod issue_tracker;
 mod issue_tracker_https;
 #[path = "../issue_tracker_test_support.rs"]
 mod issue_tracker_test_support;
+#[path = "../model_provider_status.rs"]
+mod model_provider_status;
 #[path = "../model_tooling.rs"]
 mod model_tooling;
 #[path = "../oauth_sessions.rs"]

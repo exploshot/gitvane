@@ -28,6 +28,8 @@ const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
 const CLAUDE_MODEL_FAMILY: &str = "claude";
 const CODEX_MODEL_FAMILY: &str = "codex";
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
+const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
+const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
@@ -153,7 +155,8 @@ async fn endpoint_availability(
 ) -> std::result::Result<workspace_runtime::model_providers::ModelProviderSnapshot, IpcError> {
     let registry =
         crate::ipc::blocking_ipc(move || store.load_configured_account_registry()).await?;
-    for account in &mut snapshot.accounts {
+    let mut endpoints = Vec::new();
+    for (index, account) in snapshot.accounts.iter_mut().enumerate() {
         let profile = registry
             .accounts()
             .iter()
@@ -165,10 +168,35 @@ async fn endpoint_availability(
             })?;
         if let shared_types::account_registry::AccountCredentialReference::Endpoint { url } =
             &profile.credential
-            && !providers::model_provider_status::endpoint_reachable(url).await
         {
             account.availability =
                 workspace_runtime::model_providers::ModelProviderAvailability::Unreachable;
+            endpoints.push((index, url.clone()));
+        }
+    }
+    let ready = tokio::time::timeout(MODEL_PROVIDER_SNAPSHOT_DEADLINE, async move {
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut pending = endpoints.into_iter();
+        let mut ready = Vec::new();
+        loop {
+            while tasks.len() < MODEL_PROVIDER_PROBE_CONCURRENCY {
+                let Some((index, url)) = pending.next() else { break };
+                tasks.spawn(async move {
+                    (index, providers::model_provider_status::endpoint_reachable(&url).await)
+                });
+            }
+            let Some(result) = tasks.join_next().await else { break };
+            if let Ok((index, true)) = result {
+                ready.push(index);
+            }
+        }
+        ready
+    })
+    .await;
+    if let Ok(ready) = ready {
+        for index in ready {
+            snapshot.accounts[index].availability =
+                workspace_runtime::model_providers::ModelProviderAvailability::Ready;
         }
     }
     snapshot.available_capacity = snapshot

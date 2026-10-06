@@ -11,6 +11,7 @@ test-support = ["store/test-support"]
 
 [dependencies]
 agents = { workspace = true }
+providers = { workspace = true }
 notify = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }
 libc = { workspace = true }

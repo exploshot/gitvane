@@ -46,6 +46,7 @@ struct RegistryRow {
 #[derive(Deserialize)]
 struct PoolLeaseGuard {
     account_id: AccountId,
+    generation: u64,
 }
 
 #[derive(Deserialize)]
@@ -253,12 +254,8 @@ impl SqlStore {
                     if current_revision != expected_revision {
                         return Err(refusal(Rejection::RevisionConflict));
                     }
-                    match &mutation {
-                        AccountRegistryMutation::Remove(account)
-                        | AccountRegistryMutation::SetEnabled { account, enabled: false } => {
-                            ensure_account_idle(connection, account)?;
-                        }
-                        _ => {}
+                    if let AccountRegistryMutation::Remove(account) = &mutation {
+                        ensure_account_idle(connection, account)?;
                     }
                     let registry = match &row {
                         Some(row) => account_registry::decode(&row.payload)?,
@@ -287,6 +284,14 @@ impl SqlStore {
                     .map_err(|_| persistence())?;
                     if changed != 1 {
                         return Err(refusal(Rejection::RevisionConflict));
+                    }
+                    if next.accounts().is_empty() {
+                        diesel::sql_query(
+                            "DELETE FROM model_account_pool_state WHERE record_key = ?",
+                        )
+                        .bind::<Integer, _>(RECORD_KEY)
+                        .execute(connection)
+                        .map_err(|_| persistence())?;
                     }
                     Ok(revision(&payload))
                 },
@@ -323,6 +328,19 @@ impl SqlStore {
         }
         self.call_blocking(move |connection| {
             write_transaction(connection, "model_account_pool_compare", MODEL_ACCOUNT_POOL_TABLE, |connection| {
+                let proposed: PoolStateGuard = serde_json::from_str(&state_json).map_err(|_| persistence())?;
+                let prior = expected.as_ref().map(|value| serde_json::from_str::<PoolStateGuard>(value).map_err(|_| persistence())).transpose()?;
+                let new_accounts: Vec<&AccountId> = proposed.leases.iter()
+                    .filter(|(run_id, lease)| prior.as_ref().is_none_or(|state| state.leases.get(*run_id).is_none_or(|prior_lease| prior_lease.generation != lease.generation || prior_lease.account_id != lease.account_id)))
+                    .map(|(_, lease)| &lease.account_id)
+                    .collect();
+                if !new_accounts.is_empty() {
+                    let registry = registry_rows(connection)?.into_iter().next().ok_or_else(persistence)?;
+                    let registry = account_registry::decode(&registry.payload)?;
+                    if new_accounts.iter().any(|account| !registry.accounts().iter().any(|profile| &profile.id == *account && profile.enabled)) {
+                        return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
+                    }
+                }
                 let changed = match expected {
                     Some(previous) => diesel::sql_query(
                         "UPDATE model_account_pool_state SET state_json = ? WHERE record_key = ? AND state_json = ?",

@@ -170,6 +170,7 @@ fn model_account_pool_for_clock(
                 label: MODEL_FAMILY.to_owned(),
                 credential: AccountCredentialReference::SubscriptionProfile,
                 enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
                 created_at_unix_seconds: ACCOUNT_TIMESTAMP,
                 updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
             })
@@ -1214,6 +1215,7 @@ async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
         label: MODEL_FAMILY.to_owned(),
         credential: AccountCredentialReference::ApiKey { handle: API_KEY_HANDLE.to_owned() },
         enabled: true,
+        concurrency_cap: MODEL_ACCOUNT_CAP,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };

@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import GcSettingsAccounts from '@/components/organisms/GcSettingsAccounts.vue'
 import GcSettingsEngine from '@/components/organisms/GcSettingsEngine.vue'
+import GcSettingsModelProviders from '@/components/organisms/GcSettingsModelProviders.vue'
 import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
@@ -51,6 +52,7 @@ const isMac = reservesMacOsChromeInset()
   </template>
   <GcSettingsEngine v-else-if="section.id === 'engine'" />
   <GcSettingsAccounts v-else-if="section.id === 'accounts'" />
+  <GcSettingsModelProviders v-else-if="section.id === 'providers'" />
   <GcSettingsGroup v-else-if="section.id === 'storage'" :title="SETTINGS_DETAIL_COPY.storeGroup">
     <template v-if="store">
       <div v-for="field in SETTINGS_STORE_FIELDS" :key="field.key" class="gc-settings-row">

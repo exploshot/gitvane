@@ -82,6 +82,7 @@ pub use local_checks::{
     remove_local_check_definition, validate_local_check_definition,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
+pub use model_account_pool::AccountRegistryMutation;
 pub use open::{
     SHM_SIDECAR_SUFFIX, SQL_DATABASE_FILE_NAME, WAL_SIDECAR_SUFFIX, open_migrated, sidecar_path,
     sql_database_path,

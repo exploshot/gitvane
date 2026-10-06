@@ -11,6 +11,7 @@ pub mod graph_layout;
 pub mod jobs;
 pub mod lease_gate;
 pub mod local_checks;
+pub mod model_providers;
 pub mod mutations;
 pub mod overlap;
 pub mod path_probe;

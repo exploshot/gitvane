@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use shared_errors::AccountRegistryRejection as Rejection;
 use specta::Type;
 
-pub const ACCOUNT_REGISTRY_SCHEMA_VERSION: u16 = 1;
+pub const ACCOUNT_REGISTRY_SCHEMA_VERSION: u16 = 2;
+pub const DEFAULT_ACCOUNT_CONCURRENCY_CAP: usize = 1;
+const LEGACY_ACCOUNT_REGISTRY_SCHEMA_VERSION: u16 = 1;
 pub const ACCOUNT_REGISTRY_DIR_PREFIX: &str = "account-";
 pub const ACCOUNT_KEYCHAIN_SCHEME: &str = "keychain";
 pub const ACCOUNT_ENDPOINT_SCHEME_PREFIX: &str = "https://";
@@ -48,6 +50,7 @@ const FIELD_ACCOUNT_LABEL: &str = "accounts.label";
 const FIELD_KEYCHAIN_HANDLE: &str = "accounts.credential.handle";
 const FIELD_ENDPOINT_URL: &str = "accounts.credential.url";
 const FIELD_ACCOUNTS: &str = "accounts";
+const FIELD_CONCURRENCY_CAP: &str = "accounts.concurrencyCap";
 const FIELD_GLOBAL_SELECTIONS: &str = "globalSelections";
 const FIELD_REPOSITORY_OVERRIDES: &str = "repositoryOverrides";
 const FIELD_FALLBACKS: &str = "fallbacks";
@@ -202,6 +205,7 @@ pub struct AccountProfile {
     pub label: String,
     pub credential: AccountCredentialReference,
     pub enabled: bool,
+    pub concurrency_cap: usize,
     pub created_at_unix_seconds: i64,
     pub updated_at_unix_seconds: i64,
 }
@@ -210,6 +214,9 @@ impl AccountProfile {
     pub fn validate(&self) -> Result<()> {
         validate_label(&self.label)?;
         self.credential.validate()?;
+        if self.concurrency_cap < DEFAULT_ACCOUNT_CONCURRENCY_CAP {
+            return Err(Rejection::InvalidConcurrencyCap { field: FIELD_CONCURRENCY_CAP });
+        }
         if self.created_at_unix_seconds <= 0
             || self.updated_at_unix_seconds < self.created_at_unix_seconds
         {
@@ -460,18 +467,64 @@ pub struct AccountRegistry {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WireAccountRegistry {
     schema_version: u16,
-    accounts: Vec<AccountProfile>,
+    accounts: Vec<WireAccountProfile>,
     global_selections: Vec<ToolAccountSelection>,
     repository_overrides: Vec<RepositoryAccountOverride>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireAccountProfile {
+    id: AccountId,
+    tool: AccountToolKind,
+    label: String,
+    credential: AccountCredentialReference,
+    enabled: bool,
+    concurrency_cap: Option<usize>,
+    created_at_unix_seconds: i64,
+    updated_at_unix_seconds: i64,
+}
+
+impl WireAccountProfile {
+    fn into_profile(self, schema_version: u16) -> Result<AccountProfile> {
+        let concurrency_cap = match (schema_version, self.concurrency_cap) {
+            (LEGACY_ACCOUNT_REGISTRY_SCHEMA_VERSION, None) => DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+            (ACCOUNT_REGISTRY_SCHEMA_VERSION, Some(cap)) => cap,
+            _ => return Err(Rejection::InvalidConcurrencyCap { field: FIELD_CONCURRENCY_CAP }),
+        };
+        Ok(AccountProfile {
+            id: self.id,
+            tool: self.tool,
+            label: self.label,
+            credential: self.credential,
+            enabled: self.enabled,
+            concurrency_cap,
+            created_at_unix_seconds: self.created_at_unix_seconds,
+            updated_at_unix_seconds: self.updated_at_unix_seconds,
+        })
+    }
 }
 
 impl TryFrom<WireAccountRegistry> for AccountRegistry {
     type Error = Rejection;
 
     fn try_from(wire: WireAccountRegistry) -> Result<Self> {
+        if wire.schema_version != LEGACY_ACCOUNT_REGISTRY_SCHEMA_VERSION
+            && wire.schema_version != ACCOUNT_REGISTRY_SCHEMA_VERSION
+        {
+            return Err(Rejection::UnsupportedSchemaVersion {
+                found: wire.schema_version,
+                expected: ACCOUNT_REGISTRY_SCHEMA_VERSION,
+            });
+        }
+        let accounts = wire
+            .accounts
+            .into_iter()
+            .map(|account| account.into_profile(wire.schema_version))
+            .collect::<Result<Vec<_>>>()?;
         let registry = Self {
-            schema_version: wire.schema_version,
-            accounts: wire.accounts,
+            schema_version: ACCOUNT_REGISTRY_SCHEMA_VERSION,
+            accounts,
             global_selections: wire.global_selections,
             repository_overrides: wire.repository_overrides,
         };
@@ -501,12 +554,14 @@ impl AccountRegistry {
         global_selections: Vec<ToolAccountSelection>,
         repository_overrides: Vec<RepositoryAccountOverride>,
     ) -> Result<Self> {
-        Self::try_from(WireAccountRegistry {
+        let registry = Self {
             schema_version: ACCOUNT_REGISTRY_SCHEMA_VERSION,
             accounts,
             global_selections,
             repository_overrides,
-        })
+        };
+        registry.validate()?;
+        Ok(registry)
     }
 
     pub fn schema_version(&self) -> u16 {

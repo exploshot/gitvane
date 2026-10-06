@@ -154,9 +154,6 @@ impl Default for GuestTaskProtocol {
 }
 
 pub fn supported(task: &GuestTask) -> Result<u8> {
-    if task.profile().is_pinned() {
-        return Err(unsupported());
-    }
     supported_executable(task.profile().executable())
 }
 

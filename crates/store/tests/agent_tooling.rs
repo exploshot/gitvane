@@ -26,7 +26,7 @@ use crate::sql_support::{
 const MIGRATION_VERSION: &str = "00000000000071";
 const PREVIOUS_MIGRATION_VERSION: &str = "00000000000070";
 const APPROVAL_MIGRATION_VERSION: &str = "00000000000072";
-const MIGRATION_COUNT: usize = 78;
+const MIGRATION_COUNT: usize = 80;
 const ADDED_TABLES: [&str; 4] = [
     "agent_run_provenance",
     "agent_tool_calls",

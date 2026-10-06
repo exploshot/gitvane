@@ -126,6 +126,7 @@ pub use schema::REMOTE_DEPLOYMENT_CONSENT_TABLE;
 pub use schema::{REPOSITORY_CONFIGURATION_TABLE, repository_configuration_identity};
 
 pub use schema::ACCOUNT_REGISTRY_TABLE;
+pub use sql::AccountRegistryMutation;
 
 pub use job_sequence_ledger::JobSequenceLedger;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};

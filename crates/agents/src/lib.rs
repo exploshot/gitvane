@@ -31,6 +31,8 @@ pub use process::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, start_owned_contained_worker,
     start_owned_process, start_owned_process_raw,
 };
+mod vendor_auth_probe;
+pub use vendor_auth_probe::vendor_auth_probe;
 
 mod advisory;
 mod cli_driver;
@@ -50,7 +52,7 @@ mod run_lifecycle;
 pub use account_pool::{
     AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
     DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP, MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount,
-    PoolAdmission, PoolPackage, SystemAccountPoolClock,
+    PoolAccountStatus, PoolAdmission, PoolPackage, SystemAccountPoolClock,
 };
 pub use model_lanes::{
     ApiKeyLane, LaneDispatch, LaneDispatcher, LaneHealth, LaneLaunch, LaneObservation,

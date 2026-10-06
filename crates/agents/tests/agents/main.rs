@@ -22,3 +22,5 @@ mod session;
 mod share;
 #[path = "task_protocol.rs"]
 mod task_protocol;
+#[path = "../vendor_auth_probe.rs"]
+mod vendor_auth_probe;

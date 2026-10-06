@@ -1,8 +1,9 @@
 use shared_errors::AccountRegistryRejection as Rejection;
 use shared_types::account_registry::{
     ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference,
-    AccountId, AccountProfile, AccountRegistry, AccountSelection, AccountToolKind, MAX_FALLBACKS,
-    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
+    AccountId, AccountProfile, AccountRegistry, AccountSelection, AccountToolKind,
+    DEFAULT_ACCOUNT_CONCURRENCY_CAP, MAX_FALLBACKS, RemoteRepositoryKey, RepositoryAccountOverride,
+    ToolAccountSelection,
 };
 
 const ID_A: &str = "0f7a1c2d-3b4e-4f5a-8b9c-0d1e2f3a4b5c";
@@ -11,6 +12,7 @@ const ID_C: &str = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
 const CREATED_AT: i64 = 1_757_000_000;
 const UPDATED_AT: i64 = 1_757_000_100;
 const HANDLE: &str = "keychain:gitvane/account/codex-work";
+const LEGACY_SCHEMA_VERSION: u16 = 1;
 
 fn account_id(value: &str) -> AccountId {
     AccountId::try_from(value.to_owned()).unwrap()
@@ -23,6 +25,7 @@ fn profile(id: &str, tool: AccountToolKind) -> AccountProfile {
         label: format!("account {id}"),
         credential: AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
         enabled: true,
+        concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
         created_at_unix_seconds: CREATED_AT,
         updated_at_unix_seconds: UPDATED_AT,
     }
@@ -314,6 +317,40 @@ fn timestamps_must_move_forward() {
     backwards.updated_at_unix_seconds = CREATED_AT - 1;
     let registry = AccountRegistry::new(vec![backwards], Vec::new(), Vec::new());
     assert_eq!(registry, Err(Rejection::TimestampsOutOfOrder { account: ID_A.to_owned() }));
+}
+
+#[test]
+fn concurrency_cap_must_be_positive() {
+    let mut account = profile(ID_A, AccountToolKind::Codex);
+    account.concurrency_cap = 0;
+    assert_eq!(
+        AccountRegistry::new(vec![account], Vec::new(), Vec::new()),
+        Err(Rejection::InvalidConcurrencyCap { field: "accounts.concurrencyCap" })
+    );
+}
+
+#[test]
+fn legacy_registry_profiles_migrate_to_the_default_concurrency_cap() {
+    let registry =
+        AccountRegistry::new(vec![profile(ID_A, AccountToolKind::Codex)], Vec::new(), Vec::new())
+            .unwrap();
+    let mut legacy = serde_json::to_value(&registry).unwrap();
+    legacy["schemaVersion"] = serde_json::json!(LEGACY_SCHEMA_VERSION);
+    legacy["accounts"][0].as_object_mut().unwrap().remove("concurrencyCap");
+    let migrated: AccountRegistry = serde_json::from_value(legacy).unwrap();
+    assert_eq!(migrated.schema_version(), ACCOUNT_REGISTRY_SCHEMA_VERSION);
+    assert_eq!(migrated.accounts()[0].concurrency_cap, DEFAULT_ACCOUNT_CONCURRENCY_CAP);
+}
+
+#[test]
+fn current_registry_profiles_require_an_explicit_concurrency_cap() {
+    let registry =
+        AccountRegistry::new(vec![profile(ID_A, AccountToolKind::Codex)], Vec::new(), Vec::new())
+            .unwrap();
+    let mut encoded = serde_json::to_value(&registry).unwrap();
+    encoded["accounts"][0].as_object_mut().unwrap().remove("concurrencyCap");
+    let refused = serde_json::from_value::<AccountRegistry>(encoded).unwrap_err().to_string();
+    assert!(refused.contains("concurrencyCap"));
 }
 
 #[test]

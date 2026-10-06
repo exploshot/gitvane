@@ -28,6 +28,8 @@ mod issue_tracker_https;
 mod issue_tracker_test_support;
 #[path = "../model_lanes.rs"]
 mod model_lanes;
+#[path = "../model_provider_status.rs"]
+mod model_provider_status;
 #[path = "../model_tooling.rs"]
 mod model_tooling;
 #[path = "../oauth_sessions.rs"]

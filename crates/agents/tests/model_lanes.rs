@@ -48,6 +48,7 @@ fn profile(
         label: raw.to_owned(),
         credential,
         enabled: true,
+        concurrency_cap: ACCOUNT_CAP,
         created_at_unix_seconds: ACCOUNT_TIME,
         updated_at_unix_seconds: ACCOUNT_TIME,
     }

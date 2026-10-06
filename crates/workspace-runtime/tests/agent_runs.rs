@@ -996,6 +996,23 @@ async fn fixture() -> Fixture {
     fixture_with_launch(config).await
 }
 
+fn microvm_config() -> RunLaunchConfig {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    launch
+}
+
+async fn microvm_fixture() -> Fixture {
+    fixture_with_launch(microvm_config()).await
+}
+
 async fn live_fixture() -> Fixture {
     fixture_with_launch(process_config(PROCESS_ARGUMENT)).await
 }
@@ -1919,6 +1936,8 @@ async fn subscription_inbox_wake_reaches_driver(
         let output =
             fixture.services.read_validated_output(running.run_id).await.expect("idle turn output");
         assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Completed);
+        assert!(!output.text().as_str().contains(CODEX_SESSION_ID));
+        assert!(!output.text().as_str().contains("session_id"));
     }
     tokio::time::timeout(LIVE_STATE_DEADLINE, async {
         while !bus.has_subscriber_for_test(&recipient).expect("subscriber state") {
@@ -2222,7 +2241,7 @@ async fn subscription_inbox_wake_reaches_driver(
             }))
             .with_model_account_policy(Arc::clone(&pool), family.to_owned(), true)
             .with_lane_dispatcher(Arc::clone(&dispatcher))
-            .with_bus(BusService::new(reopened.bus().expect("restarted bus")));
+            .with_bus(bus.clone());
             restarted.reconcile().await.expect("restart reconciliation");
             let duplicate = tokio::time::timeout(NO_DUPLICATE_WAKE_WINDOW, async {
                 while dispatches.lock().expect("wake dispatches").len() == EXPECTED_WAKE_DISPATCHES
@@ -3669,7 +3688,7 @@ async fn rate_limit_fallback_lease_relaunches_the_same_run() {
 
 #[tokio::test]
 async fn rate_limit_fallback_switch_reuses_run_and_input() {
-    let mut fixture = fixture().await;
+    let mut fixture = microvm_fixture().await;
     let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID];
     assert!(!ids.is_empty());
     let pool = model_account_pool_for(&ids);
@@ -3759,7 +3778,7 @@ struct WaitingSubscriptionFixture {
 }
 
 async fn waiting_subscription_fixture() -> WaitingSubscriptionFixture {
-    let mut fixture = fixture().await;
+    let mut fixture = microvm_fixture().await;
     let now = agents::SystemAccountPoolClock.now_ms().expect("clock");
     let clock = Arc::new(ManualPoolClock { now: AtomicI64::new(now) });
     let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
@@ -3830,8 +3849,6 @@ async fn start_waiting_subscription(setup: &WaitingSubscriptionFixture) -> Agent
 }
 
 fn restarted_waiting_services(setup: &WaitingSubscriptionFixture) -> RunServices {
-    let mut launch = RunLaunchConfig::default();
-    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task reference");
     RunServices::new(
         Arc::clone(&setup.fixture.scope),
         Arc::clone(&setup.fixture.store),
@@ -3841,7 +3858,7 @@ fn restarted_waiting_services(setup: &WaitingSubscriptionFixture) -> RunServices
                 .expect("restart leases"),
         ),
         DEFAULT_RUN_CAPACITY,
-        launch,
+        microvm_config(),
     )
     .expect("restart services")
 }
@@ -3916,15 +3933,13 @@ async fn restart_reconciliation_keeps_waiting_subscription() {
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("restart leases"),
     );
-    let mut launch = RunLaunchConfig::default();
-    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task reference");
     let services = RunServices::new(
         Arc::clone(&setup.fixture.scope),
         Arc::clone(&setup.fixture.store),
         setup.fixture.scheduler.clone(),
         leases,
         DEFAULT_RUN_CAPACITY,
-        launch,
+        microvm_config(),
     )
     .expect("restart services")
     .with_runner_for_test(Arc::new(AccountSwitchRunner {

@@ -188,6 +188,7 @@ const AGENT_RUN: AgentRun = {
   revision: 0,
   disposition: 'none',
   failure: null,
+  waitingResetAtMs: null,
   createdAtMs: AGENT_RUN_TIMESTAMP_MS,
   updatedAtMs: AGENT_RUN_TIMESTAMP_MS,
 }
@@ -842,10 +843,6 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   },
   rank_pull_request_inbox: (): InboxRanking => REVIEW_INBOX_RANKING,
   get_review_file_diff: reviewFileDiff,
-  start_local_agent_review: unavailableQaCommand,
-  get_local_agent_review_capability: unavailableQaCommand,
-  list_local_agent_reviews: unavailableQaCommand,
-  settle_local_agent_suggestion: unavailableQaCommand,
   create_local_pull_request: (): LocalPullRequestCreateOutcome => ({
     kind: 'Created',
     data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },

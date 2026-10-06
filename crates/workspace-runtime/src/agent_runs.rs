@@ -75,6 +75,7 @@ const FIRST_ATTEMPT: u64 = 0;
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
+const CLI_SESSION_FIELD: &str = "session_id";
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -1544,9 +1545,9 @@ impl RunServices {
                         .await
                     }
                     .await;
-                    let terminal_limit = matches!(&result, Ok((_, _, Some(_))));
-                    let output = match result {
-                        Ok((output, observed, terminal)) => {
+                    let terminal_limit = matches!(&result, Ok((_, _, Some(_), _)));
+                    let (output, raw_cli_output) = match result {
+                        Ok((output, observed, terminal, raw_cli_output)) => {
                             *slot.limit_signals.lock().await = Some((observed, terminal));
                             if let (Ok(output), Some(root)) = (&output, &slot.artifact_root) {
                                 let persistence = async {
@@ -1571,14 +1572,14 @@ impl RunServices {
                                     Err(error) => eprintln!("agent output artifact retry: {error}"),
                                 }
                             }
-                            output
+                            (output, raw_cli_output)
                         }
-                        Err(error) => Err(error),
+                        Err(error) => (Err(error), None),
                     };
                     if let Some(context) = cli_session_context {
                         let session = context.and_then(|(tool, model)| {
                             let output = output.as_ref().map_err(|_| persistence())?;
-                            let bytes = output.text().as_str().as_bytes();
+                            let bytes = raw_cli_output.as_deref().ok_or_else(persistence)?;
                             if terminal_limit {
                                 agents::limited_session_from_cli_output(tool, &model, bytes)
                                     .map(Some)
@@ -3541,7 +3542,34 @@ pub async fn validate_runner_output(
 ) -> Result<AgentRunOutput> {
     validate_runner_output_with_limit(run_id, stream, false, false)
         .await
-        .and_then(|(output, _, _)| output)
+        .and_then(|(output, _, _, _)| output)
+}
+
+fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
+    let mut redacted = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let record = line.trim_end_matches('\n');
+        if !record.contains(CLI_SESSION_FIELD) {
+            redacted.push_str(line);
+            continue;
+        }
+        let mut value: serde_json::Value = serde_json::from_str(record)
+            .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+        let object = value
+            .as_object_mut()
+            .ok_or_else(|| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+        if object.remove(CLI_SESSION_FIELD).is_some() {
+            redacted.push_str(&serde_json::to_string(&value).map_err(|_| {
+                run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() })
+            })?);
+            if line.ends_with('\n') {
+                redacted.push('\n');
+            }
+        } else {
+            redacted.push_str(line);
+        }
+    }
+    Ok(redacted)
 }
 
 async fn validate_runner_output_with_limit(
@@ -3549,7 +3577,7 @@ async fn validate_runner_output_with_limit(
     stream: &mut RunnerOutputStream,
     observe_cli_limits: bool,
     strict_cli_records: bool,
-) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>)> {
+) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let mut bytes = Vec::new();
     let mut invalid = false;
     let terminal = loop {
@@ -3618,10 +3646,12 @@ async fn validate_runner_output_with_limit(
     } else {
         (None, None)
     };
+    let raw_cli_output = strict_cli_records.then(|| text.as_bytes().to_vec());
+    let text = if strict_cli_records { redact_cli_session_ids(run_id, &text)? } else { text };
     let output = BoundedText::new(text)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))
         .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));
-    Ok((output, observed, terminal_signal))
+    Ok((output, observed, terminal_signal, raw_cli_output))
 }
 
 #[derive(Clone, Copy)]

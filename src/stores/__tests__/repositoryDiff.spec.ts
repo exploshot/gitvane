@@ -31,8 +31,11 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
+const TEST_TAB_ID = 'repository-test-tab'
+
 beforeEach(() => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   listDiffFiles.mockReset()
   getDiffFile.mockReset()
   installLazyFileResponses(listDiffFiles, getDiffFile)

@@ -32,9 +32,12 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
+const TEST_TAB_ID = 'repository-test-tab'
+
 beforeEach(() => {
   clearGraphPins()
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   vi.resetAllMocks()
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()

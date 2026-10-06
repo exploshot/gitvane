@@ -23,9 +23,11 @@ const failure: IpcError = { code: 'worktree', message: 'Worktree is dirty' }
 const state = (worktree: Worktree): WorktreeState => ({ worktree, isCurrent: worktree.path === current.path, status })
 const MANY_LINKED_WORKTREES = 96
 const CHANGE_TOKEN = 'a'.repeat(40)
+const TEST_TAB_ID = 'repository-test-tab'
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   vi.resetAllMocks()
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: records })
   commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {

@@ -65,6 +65,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('Cargo.lock', includes)
         self.assertIn('tools/tauri-wdio/README.md', includes)
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
+        self.assertIn('crates/git-engine/src/branch_fast_forward_tip.rs', includes)
         self.assertGreaterEqual(len(EXPECTED_MODULES), MIN_CONSOLIDATED_CRATES)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):

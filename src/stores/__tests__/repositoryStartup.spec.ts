@@ -14,12 +14,15 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 afterEach(() => clearGraphPins())
 
+const TEST_TAB_ID = 'repository-test-tab'
+
 beforeEach(() => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })
 })
 
 it('keeps a session admission refusal as the repository load error', async () => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   const refused = { code: 'repository_not_in_session' as const, message: 'Repository is not open in this session.' }
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'error', error: refused })
   commands.getCommitGraph.mockResolvedValue({ status: 'error', error: refused })
@@ -35,6 +38,7 @@ it('keeps a session admission refusal as the repository load error', async () =>
 it('surfaces a rejected change token read as the repository load error', async () => {
   vi.clearAllMocks()
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   commands.getRepositoryChangeToken.mockRejectedValueOnce(new Error('Change token IPC failed'))
   const store = useRepositoryStore()
 
@@ -49,6 +53,7 @@ it('surfaces a rejected change token read as the repository load error', async (
 it('records a commit index status error without replacing loaded history', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   const indexError = { code: 'git' as const, message: 'Index unavailable' }
   commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: indexError })
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -71,6 +76,7 @@ it('records a commit index status error without replacing loaded history', async
 it('records a rejected commit index status read without replacing loaded history', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   commands.getCommitIndexStatus.mockRejectedValueOnce(new Error('Index IPC failed'))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
@@ -91,6 +97,7 @@ it('records a rejected commit index status read without replacing loaded history
 
 it('ignores a commit index status failure from a superseded repository load', async () => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   let finishIndex!: (value: unknown) => void
   commands.getCommitIndexStatus.mockReturnValueOnce(new Promise(resolve => { finishIndex = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -112,6 +119,7 @@ it('ignores a commit index status failure from a superseded repository load', as
 it('publishes usable history while status is pending and keeps status errors separate', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   let settle: (value: unknown) => void = () => { throw new Error('status not started') }
   commands.getRepositoryStatus.mockReturnValue(new Promise(resolve => { settle = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -138,6 +146,7 @@ it('publishes usable history while status is pending and keeps status errors sep
 
 it('does not let delayed startup status overwrite a newer status refresh', async () => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   let settle: (value: unknown) => void = () => { throw new Error('status not started') }
   commands.getRepositoryStatus.mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -158,6 +167,7 @@ it('does not let delayed startup status overwrite a newer status refresh', async
 
 it('keeps deep selections in a bounded separate cache without changing fallback graph order', async () => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
   const store = useRepositoryStore()
   store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit] })
@@ -173,6 +183,7 @@ it('keeps deep selections in a bounded separate cache without changing fallback 
 
 it('starts indexing on open without waiting for the graph or mounting History', async () => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   commands.getCommitIndexStatus.mockReturnValue(new Promise(() => undefined))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
   let finishGraph: (value: unknown) => void = () => { throw new Error('graph not started') }
@@ -191,6 +202,7 @@ it('starts indexing on open without waiting for the graph or mounting History', 
 
 it('publishes branches and status while the initial graph is still pending', async () => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   let finishGraph!: (value: unknown) => void
   commands.getCommitGraph.mockReturnValueOnce(new Promise(resolve => { finishGraph = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -214,6 +226,7 @@ it('publishes branches and status while the initial graph is still pending', asy
 it('renders initial history before slow branch enrichment finishes and retains its failure', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   let finishBranches!: (value: unknown) => void
   commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -245,6 +258,7 @@ it('renders initial history before slow branch enrichment finishes and retains i
 it('keeps a failed graph distinct from a successful branch list and clears it on retry', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   const failure = { code: 'git', message: 'Graph scan failed' }
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
@@ -273,6 +287,7 @@ it('keeps a failed graph distinct from a successful branch list and clears it on
 
 it('does not publish delayed graph, branches or status into a replacement repository', async () => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   let finishGraph!: (value: unknown) => void
   let finishBranches!: (value: unknown) => void
   let finishStatus!: (value: unknown) => void
@@ -304,6 +319,7 @@ it('does not publish delayed graph, branches or status into a replacement reposi
 
 it('does not let startup branches overwrite a refresh that completed after graph publication', async () => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   let finishBranches!: (value: unknown) => void
   commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -328,6 +344,7 @@ it('keeps a pinned branch-list failure out of history when no graph was requeste
   commands.getCommitGraph.mockClear()
   const pinia = createPinia()
   setActivePinia(pinia)
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   seedGraphPin('/pinned-slow-branches', makeBranch('main', childCommit.sha).fullName)
   let finishBranches!: (value: unknown) => void
   commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
@@ -356,6 +373,7 @@ it('keeps a pinned branch-list failure out of history when no graph was requeste
 it('reports a rejected startup branch read only as a branch failure', async () => {
   commands.getCommitGraph.mockClear()
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   seedGraphPin('/pinned-rejected-branches', makeBranch('main', childCommit.sha).fullName)
   commands.listBranches.mockRejectedValueOnce(new Error('Branch IPC rejected'))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -371,6 +389,7 @@ it('reports a rejected startup branch read only as a branch failure', async () =
 it('does not report a graph failure for an invalid pinned branch list', async () => {
   commands.getCommitGraph.mockClear()
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   seedGraphPin('/pinned-invalid-branches', makeBranch('main', childCommit.sha).fullName)
   commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [{ name: 'main' }] })
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -387,6 +406,7 @@ it('shares one startup branch read between branch state and the pinned graph req
   commands.getCommitGraph.mockClear()
   commands.listBranches.mockClear()
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   const pinned = makeBranch('pinned', childCommit.sha)
   const branches = [pinned]
   seedGraphPin('/pinned-repo', pinned.fullName)

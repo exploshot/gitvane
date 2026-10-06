@@ -20,8 +20,11 @@ const origin: RemoteEntry = { name: 'origin', sanitizedUrl: 'https://github.com/
 const otherOrigin: RemoteEntry = { name: 'origin', sanitizedUrl: 'https://github.com/exploshot/next-git-gui-other.git' }
 const CHANGE_TOKEN = 'a'.repeat(40)
 
+const TEST_TAB_ID = 'repository-test-tab'
+
 beforeEach(() => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   vi.resetAllMocks()
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [origin] })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData(graph) })

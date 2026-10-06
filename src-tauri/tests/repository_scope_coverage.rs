@@ -344,6 +344,13 @@ const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 5] = [
     "list_local_review_threads",
     "get_latest_local_check_run",
 ];
+const ADMITTED_IDENTITY_CORE_COMMANDS: [(&str, &str); 5] = [
+    ("dispatch_conflict_agent", "dispatch"),
+    ("get_conflict_agent_proposal", "proposal"),
+    ("get_conflict_agent_draft", "latest_draft"),
+    ("discard_conflict_agent_proposal", "discard_draft"),
+    ("get_latest_local_check_run", "latest_local_check_run"),
+];
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
 const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
@@ -472,7 +479,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 101] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 134] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -633,6 +640,51 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 101] = [
     ("src/local_check_commands.rs", "run_local_checks_impl"),
     ("src/local_merge_commands.rs", "unresolved_thread_count_for_merge"),
     ("src/local_merge_commands.rs", "publish_merged_projection"),
+    ("../crates/workspace-runtime/src/agent_leases.rs", "break_agent_lease"),
+    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::awaiting_tool_approval"),
+    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::guest_mcp_admission"),
+    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::guest_mcp_admission_for_test"),
+    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::prepare_account_dispatch"),
+    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::start_prepared"),
+    ("../crates/workspace-runtime/src/agent_tooling.rs", "RunTooling::register_launch_grant"),
+    (
+        "../crates/workspace-runtime/src/agent_tooling.rs",
+        "WorkspaceToolingSource::approval_context",
+    ),
+    ("../crates/workspace-runtime/src/agent_tooling.rs", "WorkspaceToolingSource::context"),
+    (
+        "../crates/workspace-runtime/src/agent_tooling.rs",
+        "WorkspaceToolingSource::matching_approvals",
+    ),
+    ("../crates/workspace-runtime/src/agent_tooling.rs", "WorkspaceToolingSource::put_approval"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "accept_conflict_agent_proposal"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "bundle_for_paused_node"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "proposal_from_output"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "seal_paused_conflicts"),
+    ("../crates/workspace-runtime/src/conflict_agent.rs", "validate_conflict_agent_proposal"),
+    ("../crates/workspace-runtime/src/repository_lease_admin.rs", "break_run_repository_lease"),
+    (
+        "../crates/workspace-runtime/src/repository_lease_admin.rs",
+        "inspect_live_run_repository_lease",
+    ),
+    (
+        "../crates/workspace-runtime/src/repository_leases.rs",
+        "RepositoryLocalLeaseBackend::for_run_worktree",
+    ),
+    ("src/agent_tooling_commands.rs", "DesktopMcpHost::register"),
+    ("src/conflict_agent_commands.rs", "discard_conflict_agent_proposal"),
+    ("src/conflict_agent_commands.rs", "dispatch_conflict_agent"),
+    ("src/conflict_agent_commands.rs", "get_conflict_agent_draft"),
+    ("src/conflict_agent_commands.rs", "get_conflict_agent_proposal"),
+    ("src/ipc/dispatch.rs", "repository_operation_on"),
+    ("src/ipc/mod.rs", "recover_repository_operation_count"),
+    ("src/local_check_commands.rs", "get_latest_local_check_run"),
+    ("src/local_pull_request_commands.rs", "SqlStore::get"),
+    ("src/local_pull_request_commands.rs", "SqlStore::list"),
+    ("src/provider_commands.rs", "ProviderService::resolve_live_remote_branch_review"),
+    ("src/pull_request_commands.rs", "list_cached_pull_requests_for_connection"),
+    ("src/pull_request_commands.rs", "list_cached_pull_requests_for_provider"),
+    ("src/review_analysis_commands.rs", "resolve_review_pull_request_id_impl"),
 ];
 
 #[test]
@@ -2379,9 +2431,43 @@ fn provider_link_path_responses_require_repository_scope_admission() {
     assert!(path_fields.is_empty(), "reverse lookup exposes a path before admission");
 }
 
+fn verified_admitted_identity_core_commands(universe: &Universe) -> BTreeSet<String> {
+    let verified: BTreeSet<String> = ADMITTED_IDENTITY_CORE_COMMANDS
+        .iter()
+        .map(|(name, core_call)| {
+            let (_, block) = universe.commands.get(*name).expect("admitted core command");
+            let statements: Vec<_> = block
+                .stmts
+                .iter()
+                .map(|statement| {
+                    history_call_names(&Block {
+                        brace_token: Default::default(),
+                        stmts: vec![statement.clone()],
+                    })
+                })
+                .collect();
+            let admission = statements
+                .iter()
+                .position(|calls| calls.contains("run_repository_identity_operation"))
+                .expect("repository identity grant");
+            let core = statements
+                .iter()
+                .position(|calls| calls.contains(*core_call))
+                .expect("admitted core call");
+            assert!(admission < core, "{name} must admit the repository before {core_call}");
+            let scan = EngineScan::of_block(block);
+            assert!(scan.dispatches && scan.engine_sites > 0);
+            (*name).to_owned()
+        })
+        .collect();
+    assert_eq!(verified.len(), ADMITTED_IDENTITY_CORE_COMMANDS.len());
+    verified
+}
+
 #[test]
 fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let universe = universe();
+    let admitted_identity_core = verified_admitted_identity_core_commands(&universe);
     let helpers = engine_helper_names();
     let ipc = parse(IPC_COMMAND_MODULE);
     let ipc_helpers = free_functions(&ipc);
@@ -2458,7 +2544,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
         if scan.dispatches {
             dispatched.insert(name.clone());
         }
-        if scan.engine_sites > 0 {
+        if scan.engine_sites > 0 && !admitted_identity_core.contains(name) {
             escaping.push(format!("{name} names {GIT_ENGINE} outside a chokepoint closure"));
         }
         for helper in scan.calls.intersection(&helpers) {

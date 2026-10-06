@@ -40,9 +40,12 @@ const emptyStatus: RepositoryStatus = { head: 'main', headSha: null, detached: f
 
 const TOKEN = 'a'.repeat(40)
 
+const TEST_TAB_ID = 'repository-test-tab'
+
 beforeEach(() => {
   clearGraphPins()
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   fetchCommitGraph.mockReset()
   fetchBranches.mockReset()
   fetchRepositoryStatus.mockReset()
@@ -50,6 +53,14 @@ beforeEach(() => {
 })
 
 describe('useRepositoryStore', () => {
+  it('returns typed unavailable when no repository tab is open', async () => {
+    const store = useRepositoryStore()
+    store.discardTab(TEST_TAB_ID)
+
+    await expect(store.loadRepository('/missing')).resolves.toEqual({ status: 'unavailable', error: null })
+    expect(fetchRepositoryChangeTokenSeed).not.toHaveBeenCalled()
+  })
+
   it('passes a non-first pinned branch commit on load', async () => {
     const pinnedSha = 'a'.repeat(40)
     const commits = [makeCommit('b'.repeat(40)), makeCommit(pinnedSha)]

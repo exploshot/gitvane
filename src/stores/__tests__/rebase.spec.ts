@@ -29,8 +29,11 @@ const paused: RebaseExecution = {
 const failure = { code: 'rebase', message: 'Cannot apply the plan' }
 const CHANGE_TOKEN = 'a'.repeat(40)
 
+const TEST_TAB_ID = 'repository-test-tab'
+
 beforeEach(() => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   vi.resetAllMocks()
   localStorage.clear()
   commands.buildRebasePlan.mockResolvedValue({ status: 'ok', data: structuredClone(plan) })

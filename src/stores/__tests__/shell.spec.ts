@@ -29,8 +29,11 @@ vi.mock('@/composables/useRepository', () => ({
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useShellStore } = await import('@/stores/shell')
 
+const TEST_TAB_ID = 'repository-test-tab'
+
 beforeEach(() => {
   setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
   fetchCommitGraph.mockReset()
   fetchBranches.mockReset()
   fetchRepositoryStatus.mockReset()

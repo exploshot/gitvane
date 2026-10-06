@@ -70,6 +70,17 @@ function setup() {
   return { wrapper, pinia, shell, workspace }
 }
 
+function mockRepositoryReady(pinia: ReturnType<typeof createPinia>) {
+  const repository = useRepositoryStore(pinia)
+  return vi.spyOn(repository, 'loadRepository').mockImplementation(async (path, tabId) => {
+    const tab = repository.resolveTab(tabId ?? repository.activeTabId)
+    if (tab === null) return { status: 'unavailable', error: null }
+    tab.state.repoPath = path
+    tab.state.loadState = 'ready'
+    return { status: 'ready' }
+  })
+}
+
 function context(shell: ReturnType<typeof useShellStore>, workspace: ReturnType<typeof useWorkspaceStore>) {
   return { view: shell.activeView, activeTabId: workspace.activeTabId, tabIds: workspace.tabs.map((tab) => tab.id) }
 }
@@ -342,8 +353,7 @@ describe('GcWorkspaceTabs', () => {
   it('routes the new-tab control through the picker exactly once and opens the selection as a tab', async () => {
     const pinia = createPinia()
     const workspace = useWorkspaceStore(pinia)
-    const repository = useRepositoryStore(pinia)
-    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
+    const load = mockRepositoryReady(pinia)
     const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: { kind: 'local', path: PICKED_REPO } })
     workspace.openRepositoryTab(FIRST_REPO)
     const countBefore = workspace.tabCount
@@ -425,7 +435,7 @@ describe('GcWorkspaceTabs', () => {
     await nextTick()
     expect(workspace.tabCount).toBeGreaterThan(1)
     const countBefore = workspace.tabCount
-    const load = vi.spyOn(useRepositoryStore(pinia), 'loadRepository').mockResolvedValue({ status: 'ready' })
+    const load = mockRepositoryReady(pinia)
     const openRepository = vi.spyOn(commands, 'openRepository').mockRejectedValue(new Error('Dialog unavailable'))
     const callsBefore = openRepository.mock.calls.length
 

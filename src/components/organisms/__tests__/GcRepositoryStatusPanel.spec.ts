@@ -77,6 +77,7 @@ afterEach(() => {
 function mountPanel() {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
+  store.registerTab('status-panel-test-tab')
   const wrapper = mount(GcRepositoryStatusPanel, { global: { plugins: [pinia] } })
   return { store, wrapper }
 }
@@ -318,6 +319,7 @@ describe('GcRepositoryStatusPanel', () => {
   it('mounts the ready graph and working tree together through the view slot', async () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)
+  store.registerTab('status-panel-test-tab')
     const wrapper = mount(GcRepositoryView, {
       global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
     })

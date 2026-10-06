@@ -42,6 +42,7 @@ use workspace_runtime::repository_scope::{
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+type BackendHandles = (Arc<TestBackend>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Notify>);
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -1683,14 +1684,11 @@ struct TestSession {
 }
 
 impl TestBackend {
-    fn new(clean: bool) -> TestResult<(Arc<Self>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Notify>)> {
+    fn new(clean: bool) -> TestResult<BackendHandles> {
         Self::with_stream(clean, false)
     }
 
-    fn with_stream(
-        clean: bool,
-        stream: bool,
-    ) -> TestResult<(Arc<Self>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Notify>)> {
+    fn with_stream(clean: bool, stream: bool) -> TestResult<BackendHandles> {
         let started = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
         let stop_gate = Arc::new(Notify::new());

@@ -718,7 +718,8 @@ async fn uncertain_stop_retains_check_worktree() {
     let repository = Repository::open(fixture.path()).expect("open fixture");
     let worktrees = repository.worktrees().expect("list retained worktrees");
     assert_eq!(worktrees.len(), 1);
-    let name = worktrees.get(0).expect("retained worktree name");
+    let name =
+        worktrees.get(0).expect("read retained worktree name").expect("retained worktree name");
     let worktree = repository.find_worktree(name).expect("retained worktree");
     assert!(worktree.path().is_dir());
     fixture.assert_active_checkout_untouched();

@@ -572,6 +572,7 @@ async fn vm_start_timeout_forces_stop_and_quarantines_after_failed_teardown() {
     let error = tokio::time::timeout(CONTAINED_WAIT, worker.wait())
         .await
         .expect("bounded wait")
+        .outcome
         .expect_err("start timeout refused");
     assert!(matches!(
         error.error,
@@ -609,6 +610,7 @@ async fn vm_start_error_forces_stop_and_quarantines_after_failed_teardown() {
     let error = tokio::time::timeout(CONTAINED_WAIT, worker.wait())
         .await
         .expect("bounded wait")
+        .outcome
         .expect_err("start error refused");
     assert!(matches!(
         error.error,
@@ -658,6 +660,7 @@ async fn fake_guest_acknowledgement_timeout_stops_and_quarantines() {
     let error = tokio::time::timeout(CONTAINED_WAIT, worker.wait())
         .await
         .expect("bounded wait")
+        .outcome
         .expect_err("acknowledgement timeout refused");
     assert!(matches!(
         error.error,

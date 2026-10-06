@@ -47,7 +47,7 @@ export const IPC_ERROR_CODES = [
   'worktree_remove_dirty', 'worktree_remove_ignored', 'worktree_not_a_working_tree', 'worktree_remove_locked',
   'worktree_remove_symlink', 'worktree_staged_deletion_failed',
   'agent_run_invalid_request', 'agent_run_not_found', 'agent_run_invalid_transition', 'agent_run_revision_conflict',
-  'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_pool_cooling', 'agent_run_pool_no_accounts', 'agent_run_isolation_unavailable', 'agent_run_lease_occupied',
+  'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_pool_cooling', 'agent_run_pool_no_accounts', 'agent_run_isolation_unavailable', 'agent_run_filtered_worktree_unavailable', 'agent_run_lease_occupied',
   'agent_run_lease_fenced', 'agent_run_worktree_changed', 'agent_run_runner_lost', 'agent_run_stop_unconfirmed',
   'agent_run_persistence', 'agent_run_random_unavailable', 'agent_run_session_unavailable',
   'agent_run_input_unavailable', 'agent_run_artifact_reference_required',

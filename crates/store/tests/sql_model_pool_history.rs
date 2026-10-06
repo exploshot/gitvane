@@ -34,6 +34,8 @@ const EXPECTED_REQUEUES: usize = 2;
 const PREVIOUS_MIGRATION: &str = "00000000000083";
 const MODEL_POOL_MIGRATION: &str = "00000000000086";
 const NEW_TABLES: usize = 2;
+const INVALID_POOL_CASES: usize = 7;
+const PAGED_BINDING_COUNT: usize = 257;
 
 #[derive(QueryableByName)]
 struct CountRow {
@@ -128,6 +130,63 @@ fn migration_86_adds_pool_history_without_changing_existing_runs() {
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert");
     assert_eq!(reverted.to_string(), MODEL_POOL_MIGRATION);
     assert_eq!(user_table_names(&mut connection), before);
+}
+
+#[test]
+fn migration_86_rejects_invalid_pool_json_and_lease_fields() {
+    let invalid_states = [
+        "not json",
+        r#"{"accounts":[],"leases":null}"#,
+        r#"{"accounts":[],"leases":{"run":{"generation":1,"account_id":"00000000-0000-0000-0000-000000000001"}}}"#,
+        r#"{"accounts":[],"leases":{"00000000000000000000000000000001":{"generation":"1","account_id":"00000000-0000-0000-0000-000000000001"}}}"#,
+        r#"{"accounts":[],"leases":{"00000000000000000000000000000001":{"generation":0,"account_id":"00000000-0000-0000-0000-000000000001"}}}"#,
+        r#"{"accounts":[],"leases":{"00000000000000000000000000000001":{"generation":1,"account_id":123}}}"#,
+        r#"{"accounts":[],"leases":{"00000000000000000000000000000001":{"generation":1,"account_id":"invalid"}}}"#,
+    ];
+    assert_eq!(invalid_states.len(), INVALID_POOL_CASES);
+    for state_json in invalid_states {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        revert_after(&mut connection, PREVIOUS_MIGRATION);
+        diesel::sql_query(
+            "INSERT INTO model_account_pool_state (record_key, state_json) VALUES (1, ?)",
+        )
+        .bind::<Text, _>(state_json)
+        .execute(&mut connection)
+        .expect("legacy state");
+        assert!(connection.run_next_migration(MIGRATIONS).is_err(), "accepted {state_json}");
+    }
+}
+
+#[test]
+fn observability_reads_bindings_beyond_one_batch() {
+    let directory = scratch();
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    for generation in 1..=PAGED_BINDING_COUNT {
+        diesel::sql_query(
+            "INSERT INTO model_pool_bindings (run_id, generation, account_id) VALUES (?, ?, ?)",
+        )
+        .bind::<Text, _>(run.to_hex())
+        .bind::<BigInt, _>(generation as i64)
+        .bind::<Text, _>(ACCOUNT_IDS[0])
+        .execute(&mut connection)
+        .expect("binding");
+    }
+    drop(connection);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let view = runtime
+        .block_on(store.get_model_pool_observability(run, OBSERVED_AT_MS))
+        .expect("observability");
+    let ModelPoolObservability::Available { bindings, accounts, .. } = view else {
+        panic!("history unavailable");
+    };
+    assert_eq!(bindings.len(), PAGED_BINDING_COUNT);
+    assert_eq!(bindings.first().map(|binding| binding.generation), Some(1));
+    assert_eq!(bindings.last().map(|binding| binding.generation), Some(PAGED_BINDING_COUNT as u64));
+    assert_eq!(accounts.len(), 1);
 }
 
 #[test]

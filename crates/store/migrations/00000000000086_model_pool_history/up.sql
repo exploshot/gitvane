@@ -18,13 +18,27 @@ CREATE TABLE model_pool_bindings (
 CREATE INDEX model_pool_bindings_account_window ON model_pool_bindings(account_id, taken_at_ms);
 
 INSERT INTO model_pool_bindings (run_id, generation, account_id)
-SELECT lease.key, json_extract(lease.value, '$.generation'),
-       json_extract(lease.value, '$.account_id')
+SELECT CASE WHEN length(lease.key) = 32
+                 AND lease.key NOT GLOB '*[^0-9a-f]*'
+            THEN lease.key END,
+       CASE WHEN json_type(lease.value, '$.generation') = 'integer'
+            THEN json_extract(lease.value, '$.generation') END,
+       CASE WHEN json_type(lease.value, '$.account_id') = 'text'
+                 AND length(json_extract(lease.value, '$.account_id')) = 36
+                 AND substr(json_extract(lease.value, '$.account_id'), 9, 1) = '-'
+                 AND substr(json_extract(lease.value, '$.account_id'), 14, 1) = '-'
+                 AND substr(json_extract(lease.value, '$.account_id'), 19, 1) = '-'
+                 AND substr(json_extract(lease.value, '$.account_id'), 24, 1) = '-'
+                 AND length(replace(json_extract(lease.value, '$.account_id'), '-', '')) = 32
+                 AND replace(json_extract(lease.value, '$.account_id'), '-', '') NOT GLOB '*[^0-9a-f]*'
+            THEN json_extract(lease.value, '$.account_id') END
 FROM model_account_pool_state AS pool,
-     json_each(CASE WHEN json_valid(pool.state_json) THEN pool.state_json ELSE '{}' END, '$.leases') AS lease
-WHERE json_type(lease.value, '$.generation') = 'integer'
-  AND json_extract(lease.value, '$.generation') > 0
-  AND json_type(lease.value, '$.account_id') = 'text';
+     json_each(pool.state_json, '$.leases') AS lease
+UNION ALL
+SELECT '', 0, NULL
+FROM model_account_pool_state AS pool
+WHERE json_valid(pool.state_json) = 0
+   OR json_type(pool.state_json, '$.leases') IS NOT 'object';
 
 CREATE TABLE model_pool_capacity_samples (
     id INTEGER PRIMARY KEY,

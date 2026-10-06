@@ -177,17 +177,26 @@ impl SqlStore {
             if known.count != 1 {
                 return Err(unavailable());
             }
-            let rows: Vec<BindingRow> = diesel::sql_query(
-                "SELECT run_id, generation, account_id, model, lane, vendor, version, taken_at_ms, released_at_ms, limit_kind, limit_source, reset_kind, reset_at_ms FROM model_pool_bindings WHERE run_id = ? ORDER BY generation ASC LIMIT ?",
-            )
-            .bind::<Text, _>(run_id.to_hex())
-            .bind::<BigInt, _>(MODEL_POOL_READ_LIMIT + 1)
-            .load(connection)
-            .map_err(|_| unavailable())?;
-            if rows.len() > MODEL_POOL_READ_LIMIT as usize {
-                return Err(unavailable());
+            let mut bindings = Vec::new();
+            let mut last_generation = 0_i64;
+            loop {
+                let rows: Vec<BindingRow> = diesel::sql_query(
+                    "SELECT run_id, generation, account_id, model, lane, vendor, version, taken_at_ms, released_at_ms, limit_kind, limit_source, reset_kind, reset_at_ms FROM model_pool_bindings WHERE run_id = ? AND generation > ? ORDER BY generation ASC LIMIT ?",
+                )
+                .bind::<Text, _>(run_id.to_hex())
+                .bind::<BigInt, _>(last_generation)
+                .bind::<BigInt, _>(MODEL_POOL_READ_LIMIT)
+                .load(connection)
+                .map_err(|_| unavailable())?;
+                let count = rows.len();
+                for row in rows {
+                    last_generation = row.generation;
+                    bindings.push(binding(row)?);
+                }
+                if count < MODEL_POOL_READ_LIMIT as usize {
+                    break;
+                }
             }
-            let bindings = rows.into_iter().map(binding).collect::<Result<Vec<_>>>()?;
             let state = state.into_iter().next().map(|row| serde_json::from_str::<PoolView>(&row.state_json).map_err(|_| unavailable())).transpose()?;
             if state.is_none() && bindings.is_empty() {
                 return Ok(ModelPoolObservability::Unavailable);

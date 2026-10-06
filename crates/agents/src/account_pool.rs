@@ -114,7 +114,7 @@ pub enum PoolAdmission {
     Queued,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct AccountState {
     account: ModelAccount,
     enabled: bool,
@@ -124,7 +124,7 @@ struct AccountState {
     held: usize,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PoolState {
     version: u16,
     accounts: Vec<AccountState>,
@@ -369,20 +369,22 @@ impl AccountPool {
         if let Some(store) = &self.store {
             for _ in 0..MAX_POOL_CAS_RETRIES {
                 let previous = store.load_model_account_pool_state()?.ok_or_else(unavailable)?;
-                let mut next: PoolState =
+                let current: PoolState =
                     serde_json::from_str(&previous).map_err(|_| unavailable())?;
-                next.validate_structure()?;
+                current.validate_structure()?;
+                let mut next = current.clone();
                 let result = update(&mut next)?;
                 let encoded = serde_json::to_string(&next).map_err(|_| unavailable())?;
+                let observation = (next != current).then(|| PoolTransitionContext {
+                    observed_at_ms,
+                    model: model.clone(),
+                    signal: signal.clone(),
+                    max_capacity_samples: self.capacity_sample_limit,
+                });
                 if store.compare_model_account_pool_state_observed(
                     Some(previous),
                     encoded,
-                    Some(PoolTransitionContext {
-                        observed_at_ms,
-                        model: model.clone(),
-                        signal: signal.clone(),
-                        max_capacity_samples: self.capacity_sample_limit,
-                    }),
+                    observation,
                 )? {
                     *guard = next;
                     return Ok(result);

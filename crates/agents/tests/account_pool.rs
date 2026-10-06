@@ -2,6 +2,8 @@ use agents::{
     AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
     MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
 };
+use diesel::prelude::*;
+use diesel::sql_types::BigInt;
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -28,6 +30,27 @@ const FIRST_RUN_ID: u8 = 1;
 const SECOND_RUN_ID: u8 = 2;
 const QUEUED_ID: u8 = 5;
 const RUN_IDS: [u8; 4] = [1, 2, 3, 4];
+const INITIAL_SAMPLE_COUNT: i64 = 0;
+const ACQUIRED_SAMPLE_COUNT: i64 = 1;
+const LIMITED_SAMPLE_COUNT: i64 = 2;
+const REFRESHED_SAMPLE_COUNT: i64 = 3;
+
+#[derive(QueryableByName)]
+struct SampleCount {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+fn sample_count(directory: &std::path::Path) -> i64 {
+    let path = store::sql_database_path(directory);
+    let mut connection = diesel::SqliteConnection::establish(path.to_str().expect("database path"))
+        .expect("database connection");
+    let row: SampleCount =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .expect("sample count");
+    row.count
+}
 
 struct FakeClock(AtomicI64);
 
@@ -75,6 +98,43 @@ fn capacity_sample_retention_requires_a_positive_bound() {
     let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
     let pool = AccountPool::new(&registry, accounts, clock).expect("pool");
     assert!(pool.with_capacity_sample_limit(SAMPLE_LIMIT).is_ok());
+}
+
+#[test]
+fn durable_pool_samples_only_when_state_changes() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    let pool =
+        AccountPool::new_durable(&registry, accounts, clock.clone(), store).expect("durable pool");
+    let first_package = package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true);
+    assert_eq!(pool.snapshot().expect("snapshot").len(), ACCOUNT_COUNT);
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+    assert_eq!(pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"), None);
+    assert_eq!(sample_count(directory.path()), INITIAL_SAMPLE_COUNT);
+
+    let first = lease(pool.acquire(&first_package).expect("lease"));
+    assert_eq!(sample_count(directory.path()), ACQUIRED_SAMPLE_COUNT);
+    assert_eq!(pool.snapshot().expect("snapshot").len(), ACCOUNT_COUNT);
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+    assert_eq!(pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"), None);
+    assert_eq!(sample_count(directory.path()), ACQUIRED_SAMPLE_COUNT);
+
+    assert_eq!(
+        pool.limited(&first, &first_package, &stated_limit()).expect("limit"),
+        PoolAdmission::Queued
+    );
+    assert_eq!(sample_count(directory.path()), LIMITED_SAMPLE_COUNT);
+    assert!(pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling").is_some());
+    assert_eq!(sample_count(directory.path()), LIMITED_SAMPLE_COUNT);
+
+    clock.set(RESET_MS);
+    assert_eq!(pool.snapshot().expect("refresh").len(), ACCOUNT_COUNT);
+    assert_eq!(sample_count(directory.path()), REFRESHED_SAMPLE_COUNT);
+    assert_eq!(pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"), None);
+    assert_eq!(sample_count(directory.path()), REFRESHED_SAMPLE_COUNT);
 }
 
 fn account_id(raw: &str) -> AccountId {

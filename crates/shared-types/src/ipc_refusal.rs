@@ -362,6 +362,7 @@ pub enum IpcDependencyInsightsRefusal {
     OnlineScanDisabled,
     CorpusAbsent,
     CorpusStaleBeyondHorizon,
+    CorpusSyncFailed,
     TokenRequiredButAbsent,
     RequestSuperseded,
     AdvisorySourceUnconfigured,
@@ -417,6 +418,9 @@ impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsights
             shared_errors::DependencyInsightsRejection::CorpusAbsent => Self::CorpusAbsent,
             shared_errors::DependencyInsightsRejection::CorpusStaleBeyondHorizon { .. } => {
                 Self::CorpusStaleBeyondHorizon
+            }
+            shared_errors::DependencyInsightsRejection::CorpusSyncFailed { .. } => {
+                Self::CorpusSyncFailed
             }
             shared_errors::DependencyInsightsRejection::TokenRequiredButAbsent { .. } => {
                 Self::TokenRequiredButAbsent

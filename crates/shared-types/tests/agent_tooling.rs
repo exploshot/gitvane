@@ -442,14 +442,27 @@ fn proposal_and_draft_result_ids_reject_non_reference_text() {
     ];
     assert!(invalid_ids.len() >= 4);
     let variants = [
-        ("review_suggestion_draft", "draftId"),
-        ("commit_proposal", "proposalId"),
-        ("conflict_proposal", "proposalId"),
+        (
+            "review_suggestion_draft",
+            "draftId",
+            json!({"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "suggestion"}),
+        ),
+        (
+            "commit_proposal",
+            "proposalId",
+            json!({"expectedBaseOid": BASE_OID, "message": "message"}),
+        ),
+        (
+            "conflict_proposal",
+            "proposalId",
+            json!({"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}),
+        ),
     ];
     let non_reference_variants = ["RepositoryStatus", "CommitDiff", "Rejected"];
     assert_eq!(variants.len() + non_reference_variants.len(), enum_variants("ToolResult").len());
-    for (kind, field) in variants {
-        let mut wire = json!({"content": {"kind": kind, "data": {}}, "isError": false});
+    for (kind, field, preview) in variants {
+        let mut wire =
+            json!({"content": {"kind": kind, "data": {"preview": preview}}, "isError": false});
         wire["content"]["data"][field] = json!(valid_id);
         let parsed: ToolCallOutput = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), wire);

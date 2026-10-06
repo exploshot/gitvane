@@ -31,11 +31,12 @@ const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("get_agent_run_replay", "replay_events_since", "admit_path"),
     ("list_agent_worktree_owners", "list_worktree_ownership", "admit_path"),
 ];
-const AGENT_TOOLING_SCOPED_COMMANDS: [(&str, &str, &str); 4] = [
+const AGENT_TOOLING_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("preview_run_tool_grant", "preview_run_tool_grant", "admit_run_path"),
     ("approve_run_tool_grant", "approve_run_tool_grant", "admit_run_path"),
     ("list_run_tool_calls", "list_run_tool_calls", "admit_recorded_run_path"),
     ("set_mcp_server_activation", "set_mcp_server_activation", "admit_path"),
+    ("get_tooling_configuration_status", "get_tooling_configuration_status", "admit_path"),
 ];
 const CHOKEPOINTS: [&str; 13] = [
     "run_repository_operation",

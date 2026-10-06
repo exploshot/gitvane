@@ -14,8 +14,8 @@ use agents::{
 };
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult, WorkerHost};
 use providers_remote::{
-    AuthSecret, Cancellation, ClientWorkerOutput, ReadHandler, RemoteClient, RemoteServer,
-    TransportLimits, WORKER_OUTPUT_STREAM_CLOSED,
+    AuthSecret, Cancellation, ClientWorkerOutput, MAX_PENDING_WORKER_FRAMES, ReadHandler,
+    RemoteClient, RemoteServer, TransportLimits, WORKER_OUTPUT_STREAM_CLOSED,
 };
 use shared_errors::{
     Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, WorkerError, WorkerResult,
@@ -1500,7 +1500,10 @@ async fn launch_under_another_sessions_grant_is_refused_before_spawn() -> TestRe
     Ok(())
 }
 
-const OUTPUT_UPDATES: usize = 8;
+const DRAINED_READY_FRAME: usize = 1;
+const GUEST_PROTOCOL_RESERVED_UPDATES: usize = 2;
+const OUTPUT_UPDATES: usize =
+    MAX_PENDING_WORKER_FRAMES + DRAINED_READY_FRAME + GUEST_PROTOCOL_RESERVED_UPDATES;
 const GUEST_LEASE_CAPACITY: usize = 2;
 const GRANT_COUNT: usize = 2;
 const PROTOCOL_LIMIT: usize = 4096;
@@ -1782,6 +1785,9 @@ impl ContainedWorkerSession for TestSession {
         Box::pin(async move {
             if self.ready {
                 if !self.stream {
+                    std::future::pending().await
+                }
+                if self.sequence >= (OUTPUT_UPDATES - GUEST_PROTOCOL_RESERVED_UPDATES) as u64 {
                     std::future::pending().await
                 }
                 self.sequence += 1;

@@ -123,8 +123,9 @@ fn fixture() -> Fixture {
             .expect("grant");
     }
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
+    let admission = scope.admit(&main).expect("repository admission");
     let source = FakeSource {
-        repository_identity: repository_identity_from_directory(&main)
+        repository_identity: repository_identity_from_directory(admission.common())
             .expect("main identity")
             .as_str()
             .to_owned(),

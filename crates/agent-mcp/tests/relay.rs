@@ -767,7 +767,10 @@ async fn malformed_input_responses_are_audited_before_rmcp_decodes() {
         .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
         .await
         .unwrap();
-    assert_eq!(audit.0.lock().await.len(), 3);
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 4);
+    assert_eq!(records[0].decision(), ToolDecision::Attempted);
+    drop(records);
     assert_eq!(executor.0.lock().await.len(), 1);
     let replies = observed.replies().await;
     assert_eq!(replies.len(), 3);
@@ -793,9 +796,10 @@ async fn malformed_known_tool_authorization_failure_is_audited() {
             .await;
     assert!(result.is_err());
     let records = audit.0.lock().await;
-    assert_eq!(records.len(), 1);
+    assert_eq!(records.len(), 2);
     assert_eq!(records[0].tool(), "repository_status");
-    assert_eq!(records[0].decision(), ToolDecision::AuthorizationFailed);
+    assert_eq!(records[0].decision(), ToolDecision::Attempted);
+    assert_eq!(records[1].decision(), ToolDecision::AuthorizationFailed);
 }
 
 #[tokio::test]
@@ -928,8 +932,13 @@ async fn tool_call_at_raw_depth_bound_reaches_rmcp() {
         .await
         .unwrap();
     let records = audit.0.lock().await;
-    assert_eq!(records.len(), 1);
+    assert_eq!(records.len(), 2);
     assert_eq!(records[0].tool(), "repository_status");
+    assert_eq!(records[0].decision(), ToolDecision::Attempted);
+    assert_eq!(
+        records[1].decision(),
+        ToolDecision::Denied { source: ToolDecisionSource::Validation }
+    );
 }
 
 #[tokio::test]
@@ -1480,6 +1489,7 @@ async fn broker_denial_after_server_authorization_is_audited_as_denied() {
             json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","arguments":{}}}),
         ]),
     );
+    let observed = channel.clone();
     let result = GitVaneToolServer::new(
         FakeAuthority::new(ToolDecision::Allowed),
         BrokerDeniedExecutor,
@@ -1487,7 +1497,10 @@ async fn broker_denial_after_server_authorization_is_audited_as_denied() {
     )
     .serve_bounded_channel(channel, grant(vec![GitVaneTool::RepositoryStatus]))
     .await;
-    assert!(matches!(result, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
+    assert!(result.is_ok());
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 2);
+    assert!(replies.iter().any(|reply| reply["id"] == 2 && reply["error"].is_object()));
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].decision(), ToolDecision::Attempted);

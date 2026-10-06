@@ -605,13 +605,14 @@ impl<S: ToolingSource> AgentToolingService<S> {
         run_id: Option<AgentRunId>,
     ) -> Result<ToolingConfigurationStatus> {
         let admission = self.admit_path(repository_path)?;
-        if let Some(run_id) = run_id {
-            self.admit_run_path(repository_path, run_id).await?;
-        }
         let identity = repository_identity_from_directory(admission.common())
             .map_err(|_| rejected(AgentToolingRejection::Denied))?;
-        let configuration =
-            StoreToolConfiguration::new(Arc::clone(&self.store)).resolve(&admission).await?;
+        let configuration = match run_id {
+            Some(run_id) => self.admit_run_path(repository_path, run_id).await?.effective,
+            None => {
+                StoreToolConfiguration::new(Arc::clone(&self.store)).resolve(&admission).await?
+            }
+        };
         let activations = list_server_activations(&self.store, identity.as_str()).await?;
         let mut servers = Vec::with_capacity(configuration.mcp_servers.len() + activations.len());
         for definition in &configuration.mcp_servers {

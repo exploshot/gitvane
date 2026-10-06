@@ -202,8 +202,9 @@ async fn queued_run_accepts_digest_bound_approval_before_start() {
     store::set_tool_approval_scope(fixture.store.as_ref(), ToolApprovalScope::PerRun)
         .await
         .expect("per run approval scope");
+    let admission = fixture.scope.admit(&fixture.main).expect("repository admission");
     let repository_identity =
-        repository_identity_from_directory(&fixture.main).expect("repository identity");
+        repository_identity_from_directory(admission.common()).expect("repository identity");
     let definition_digest = effective(&[DIFF_NAME]).mcp_servers[0]
         .definition_digest(&fixture.linked)
         .expect("definition digest");
@@ -294,7 +295,9 @@ async fn running_preview_accepts_recorded_source_and_refuses_run_worktree_path()
 #[tokio::test]
 async fn queued_approval_refuses_activation_with_another_definition_digest() {
     let fixture = workspace_fixture_with_state(false).await;
-    let identity = repository_identity_from_directory(&fixture.main).expect("repository identity");
+    let admission = fixture.scope.admit(&fixture.main).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
     let activation = McpServerActivation::new(
         identity.as_str().to_owned(),
         HOST_TOOL_SERVER.to_owned(),
@@ -574,8 +577,9 @@ async fn launch_grant_uses_source_policy_when_run_worktree_policy_differs() {
         effective_configuration_digest(&run_effective).expect("run digest")
     );
     let server_tooling = RunTooling::new(workspace_source(&fixture));
+    let admission = fixture.scope.admit(&fixture.main).expect("repository admission");
     let repository_identity =
-        repository_identity_from_directory(&fixture.main).expect("repository identity");
+        repository_identity_from_directory(admission.common()).expect("repository identity");
     server_tooling
         .register_launch_grant(
             grant.clone(),

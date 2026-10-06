@@ -45,6 +45,7 @@ const TOOL_CALL_METHOD: &str = "tools/call";
 const BATCH_REFUSED: &str = "batch_refused";
 const INBOUND_LINE_REJECTED: &str = "inbound_line_rejected";
 const HELLO_LINE_REJECTED: &str = "hello_line_rejected";
+const INITIAL_AUDIT_ELAPSED_MS: u64 = 0;
 pub const MAX_RAW_MESSAGE_DEPTH: usize = 32;
 
 struct RawMessage {
@@ -528,6 +529,9 @@ async fn bridge_relay<C: RelayChannel, A: ToolAuthority, E: ToolExecutor, U: Too
                     if matches!(&message.request, ClientRequest::CallToolRequest(_))
             );
             if tool_call && !typed_call {
+                if let Some(name) = observed.names.first().filter(|name| valid_tool_name(name)) {
+                    handler.audit_attempt(name, &line).await?;
+                }
                 let result = handler
                     .audit_malformed(observed.names.first().map(String::as_str), &line, false)
                     .await?;
@@ -637,6 +641,21 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             return Err(rejected(AgentToolingRejection::LimitExceeded));
         }
         Ok(sequence)
+    }
+
+    async fn audit_attempt(&self, name: &str, raw: &[u8]) -> Result<()> {
+        let attempt = ToolCallRecord::new(
+            self.grant.run_id(),
+            self.fence.get(),
+            self.next_sequence()?,
+            HOST_TOOL_SERVER.to_owned(),
+            name.to_owned(),
+            ToolDecision::Attempted,
+            format!("{:x}", Sha256::digest(raw)),
+            None,
+            INITIAL_AUDIT_ELAPSED_MS,
+        )?;
+        self.audit.append(&attempt).await
     }
 
     async fn audit_malformed(

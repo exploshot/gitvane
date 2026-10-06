@@ -624,8 +624,9 @@ fn set_activation(
                 .map_err(|error| {
                     map_backend_error(ACTIVATION_OPERATION, MCP_SERVER_ACTIVATIONS_TABLE, error)
                 })?;
-            let changed_definition =
-                prior_digest.as_deref() != Some(row.definition_digest.as_str());
+            let changed_definition = prior_digest
+                .as_deref()
+                .is_some_and(|digest| digest != row.definition_digest.as_str());
             if changed_definition {
                 invalidate_global_approvals(
                     connection,

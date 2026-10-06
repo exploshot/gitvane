@@ -111,7 +111,6 @@ diesel::table! {
         repository_id -> Text,
         worktree_id -> Nullable<Text>,
         worktree_path -> Nullable<Text>,
-        source_worktree_path -> Nullable<Text>,
         worktree_admin_identity -> Nullable<Text>,
         kind -> Text,
         task_ref -> Text,
@@ -129,6 +128,7 @@ diesel::table! {
         updated_at_ms -> BigInt,
         ended_at_ms -> Nullable<BigInt>,
         input_json -> Nullable<Text>,
+        source_worktree_path -> Nullable<Text>,
     }
 }
 

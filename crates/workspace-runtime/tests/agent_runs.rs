@@ -540,8 +540,9 @@ async fn store_guest_mcp_configuration_with_definition(
     approved_tools: &[GitVaneTool],
     definition: McpServerDefinition,
 ) -> String {
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
     let repository_identity =
-        repository_identity_from_directory(&fixture.path).expect("repository identity");
+        repository_identity_from_directory(admission.common()).expect("repository identity");
     let configuration = RepositoryConfiguration::new_with_servers(
         ConfigurationScope::Repository,
         Vec::new(),
@@ -651,7 +652,9 @@ async fn launch_uses_created_worktree_bytes_after_source_executable_changes() {
     )
     .await;
     std::fs::write(&source_executable, DEFINITION_CHANGED_BYTES).expect("source changed");
-    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
     let source_path = fixture.path.to_str().expect("source path");
     let admission = fixture
         .services

@@ -216,7 +216,7 @@ class LanePopulationTests(unittest.TestCase):
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 746))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '838419ebb3dbc95e082356a6a78704cff405aa7beacc12c81ab46d2e2e93d71e')
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '1bf8cf065fc9d5fb31bc432cfe202f9d199df8f4c120e69aa87109c9c28a2070')
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 745))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)

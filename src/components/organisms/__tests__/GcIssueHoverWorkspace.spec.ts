@@ -6,12 +6,14 @@ import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
-import { childCommit, FIXTURE_NOW_MS } from '@/components/molecules/__tests__/repositoryFixtures'
+import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
+import { childCommit, FIXTURE_NOW_MS, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
+import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { useToastStore } from '@/stores/toasts'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
@@ -313,9 +315,49 @@ describe('workspace issue integration', () => {
     expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
     await wrapper.get('[data-commit-row-select]').trigger('mouseenter')
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
-    expect(document.querySelector('[data-issue-hovercard]')).not.toBeNull()
+    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
     await wrapper.get('[data-commit-row-select]').trigger('click')
     expect(selected).toHaveBeenCalledWith(childCommit.sha)
+  })
+  it('shows the commit card from the row and only the issue card from its chip', async () => {
+    const commit = { ...childCommit, summary: 'Fix NGG-1', committer: { ...childCommit.committer, name: 'Review Committer' } }
+    const refsBySha = new Map([[commit.sha, [makeBranch('main', commit.sha)]]])
+    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' },
+      global: { stubs: { GcCommitGraphCanvas: true } },
+      slots: { default: () => h(GcCommitGraphList, { commits: [commit], layout: [{ sha: commit.sha, row: 0, lane: 0, edges: [] }],
+        refsBySha, selectedSha: null, now: FIXTURE_NOW_MS }) } })
+    await flushPromises()
+    const button = wrapper.get('[data-commit-row-select]')
+    expect(button.attributes('title')).toBeUndefined()
+    await button.trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs - 1)
+    expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+    await vi.advanceTimersByTimeAsync(1); await flushPromises()
+    expect(document.querySelectorAll('[data-commit-hovercard]')).toHaveLength(1)
+    const cardText = document.querySelector('[data-commit-hovercard]')?.textContent
+    expect(cardText).toContain(commit.body)
+    expect(cardText).toContain(commit.author.name)
+    expect(cardText).toContain(commit.committer.name)
+    expect(cardText).toContain(commit.sha)
+    expect(cardText).toContain(commit.parents[0])
+    expect(cardText).toContain('main')
+    expect(cardText).toContain('NGG-1')
+    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+    await wrapper.get('.issue-pill').trigger('mouseenter'); await flushPromises()
+    expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
+    expect(document.querySelectorAll('[data-issue-hovercard]')).toHaveLength(1)
+    expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+    await button.trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs); await flushPromises()
+    expect(document.querySelectorAll('[data-commit-hovercard]')).toHaveLength(1)
+    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+    const linkedIssue = document.querySelector<HTMLButtonElement>('[data-commit-issue]')
+    expect(linkedIssue).not.toBeNull()
+    linkedIssue?.click()
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
+    expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+    expect(document.querySelectorAll('[data-issue-hovercard]')).toHaveLength(1)
   })
 })
 

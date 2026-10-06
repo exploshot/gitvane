@@ -117,6 +117,7 @@ describe('GcCommitGraphRow', () => {
     const button = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`)
     expect(button.attributes('aria-current')).toBe('true')
     expect(button.attributes('aria-label')).toBe(childCommit.summary)
+    expect(button.attributes('title')).toBeUndefined()
     await wrapper.setProps({ selected: false })
     expect(button.attributes('aria-current')).toBeUndefined()
   })

@@ -38,14 +38,14 @@ const props = withDefaults(defineProps<{
 })
 const emit = defineEmits<{
   hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
-  commitAction: [request: CommitActionRequest]
+  commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null]; issueHover: []
 }>()
 
 const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
 const attrs = useAttrs()
 const rootAttrs = () => ({ class: attrs.class, style: attrs.style })
 const selectionAttrs = () => Object.fromEntries(
-  Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style'),
+  Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style' && key !== 'title'),
 )
 const triggerTabindex = () => typeof attrs.tabindex === 'string' || typeof attrs.tabindex === 'number' ? attrs.tabindex : -1
 const selectionTemplate = computed(() => GRAPH_COLUMN_IDS.slice(1).map((column) => `${props.widths[column]}px`).join(' '))
@@ -186,6 +186,10 @@ function onRowClick(event: MouseEvent): void {
   emit('select', props.commit.sha)
 }
 
+function onCommitEnter(event: Event): void {
+  if (event.currentTarget instanceof HTMLElement) emit('commitHover', event.currentTarget)
+}
+
 const { labels: menuLabels, unavailable } = CONTEXT_MENU_COPY
 const primaryRef = computed(() => props.refs[0] ?? null)
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() =>
@@ -260,7 +264,7 @@ function onAct(entry: GraphRefEntry): void {
   else if (entry.action === 'openWorktree') emit('openRefWorktree', request)
 }
 
-watch(menuOpen, open => { if (open) issueText.value?.dismiss() })
+watch(menuOpen, open => { if (open) { issueText.value?.dismiss(); emit('commitHover', null) } })
 watch(identity, () => closeMenu())
 watch(() => props.activeRefSha, sha => { if (sha !== undefined && sha !== props.commit.sha) closeMenu() })
 onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() })
@@ -285,17 +289,16 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       </button>
     </span>
     <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
-      :title="`${commit.summary}\n${author}\n${commit.sha}`"
-      :aria-label="commit.summary" :aria-current="selected ? 'true' : undefined" @mouseenter="issueText?.enter($event)" @keydown="issueText?.focusCard($event)" @focus="issueText?.enter($event)" @blur="issueText?.leave($event)"
+      :aria-label="commit.summary" :aria-current="selected ? 'true' : undefined" @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)"
       class="row-start-1 col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
       :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
       <span aria-hidden="true" />
       <span aria-hidden="true" class="invisible min-w-0 truncate px-gc-8">{{ commit.summary }}</span>
-      <span :title="author" data-graph-column="author" :class="widths.author === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx2">{{ author }}</span>
+      <span data-graph-column="author" :class="widths.author === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx2">{{ author }}</span>
       <span data-graph-column="when" :class="widths.when === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx3">{{ when }}</span>
-      <span :title="commit.sha" data-graph-column="sha" :class="[selected ? 'text-ac2' : 'text-tx3', widths.sha === 0 ? 'invisible overflow-hidden' : 'px-gc-8']" class="min-w-0 truncate font-mono text-gc-10_5">{{ shortSha }}</span>
+      <span data-graph-column="sha" :class="[selected ? 'text-ac2' : 'text-tx3', widths.sha === 0 ? 'invisible overflow-hidden' : 'px-gc-8']" class="min-w-0 truncate font-mono text-gc-10_5">{{ shortSha }}</span>
     </button>
-    <GcIssueText ref="issueText" :text="commit.summary" :class="selected ? 'font-semibold' : 'font-medium'"
+    <GcIssueText ref="issueText" :text="commit.summary" :class="selected ? 'font-semibold' : 'font-medium'" @chip-enter="emit('issueHover')"
       class="pointer-events-none relative z-10 col-start-3 row-start-1 min-w-0 truncate px-gc-8 text-gc-13 text-tx" />
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"

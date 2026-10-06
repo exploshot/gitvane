@@ -5,6 +5,7 @@ import { issueReferences } from '@/composables/issueReferences'
 import type { IssueReference } from '@/composables/issueReferences'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
 const props = defineProps<{ text: string; reference?: IssueReference }>()
+const emit = defineEmits<{ chipEnter: [] }>()
 const hover = inject(ISSUE_HOVER_CONTEXT, null)
 const references = computed(() => hover === null ? [] : props.reference === undefined
   ? issueReferences(props.text, hover.bindings.value, hover.provider.value)
@@ -20,14 +21,13 @@ const parts = computed(() => {
   return result
 })
 function enter(reference: IssueReference | undefined, event: Event): void {
-  if (reference && event.currentTarget instanceof HTMLElement) hover?.enter(reference, event.currentTarget)
+  if (reference && event.currentTarget instanceof HTMLElement) { emit('chipEnter'); hover?.enter(reference, event.currentTarget) }
 }
-function rowEnter(event: Event): void { enter(references.value[0], event) }
 function keydown(event: KeyboardEvent, reference: IssueReference): void {
   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); enter(reference, event) }
   hover?.focusCard(event)
 }
-defineExpose({ enter: rowEnter, leave: (event: MouseEvent | FocusEvent) => hover?.leave(event), dismiss: () => hover?.dismiss(), focusCard: (event: KeyboardEvent) => hover?.focusCard(event) })
+defineExpose({ leave: (event: MouseEvent | FocusEvent) => hover?.leave(event), dismiss: () => hover?.dismiss() })
 </script>
 <template>
   <span class="issue-text">

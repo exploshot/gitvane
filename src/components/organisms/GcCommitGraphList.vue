@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { useGraphHover } from '@/composables/useGraphHover'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
+import GcCommitHovercard from '@/components/molecules/GcCommitHovercard.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { graphEdgeIndex } from '@/composables/graphEdgeIndex'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { issueReferences } from '@/composables/issueReferences'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import type { GraphDisplayRow, GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { graphDisplayRows, graphFilterDisplayRows, graphLayoutMatches } from '@/composables/useGraphDisplayRows'
@@ -19,6 +22,7 @@ import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HA
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
+import { COMMIT_HOVER } from '@/constants/commitHover'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import type { BranchRef, CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
@@ -31,6 +35,56 @@ const props = withDefaults(defineProps<{
 }>(), { compareSha: null, repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, suppressRevealNotice: false, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false, searchComplete: true, reorderableShas: () => new Set<string>(), reorderReason: null })
 const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number]; loadMore: []; reorder: [drop: HistoryReorderDrop] }>()
 const containerRef = ref<HTMLElement | null>(null)
+const issueHover = inject(ISSUE_HOVER_CONTEXT, null)
+const commitCard = ref<{ commit: CommitNode; anchor: HTMLElement } | null>(null)
+let commitOpenTimer: ReturnType<typeof setTimeout> | null = null
+let commitCloseTimer: ReturnType<typeof setTimeout> | null = null
+function cancelCommitOpen(): void {
+  if (commitOpenTimer !== null) clearTimeout(commitOpenTimer)
+  commitOpenTimer = null
+}
+function cancelCommitClose(): void {
+  if (commitCloseTimer !== null) clearTimeout(commitCloseTimer)
+  commitCloseTimer = null
+}
+function dismissCommit(): void {
+  cancelCommitOpen()
+  cancelCommitClose()
+  commitCard.value = null
+  document.removeEventListener('keydown', onCommitKeydown)
+  document.removeEventListener('scroll', onCommitScroll, true)
+}
+function onCommitKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') dismissCommit()
+}
+function onCommitScroll(event: Event): void {
+  if (!(event.target instanceof Element) || event.target.closest('[data-commit-hovercard]') === null) dismissCommit()
+}
+function onCommitHover(commit: CommitNode, anchor: HTMLElement | null): void {
+  if (anchor === null) { cancelCommitOpen(); scheduleCommitClose(); return }
+  cancelCommitClose()
+  if (commitCard.value?.anchor === anchor) return
+  dismissCommit()
+  issueHover?.dismiss()
+  commitOpenTimer = setTimeout(() => {
+    commitOpenTimer = null
+    if (!anchor.isConnected) return
+    issueHover?.dismiss()
+    commitCard.value = { commit, anchor }
+    document.addEventListener('keydown', onCommitKeydown)
+    document.addEventListener('scroll', onCommitScroll, true)
+  }, COMMIT_HOVER.delayMs)
+}
+function scheduleCommitClose(): void {
+  if (commitCard.value === null) return
+  cancelCommitClose()
+  commitCloseTimer = setTimeout(dismissCommit, COMMIT_HOVER.closeDelayMs)
+}
+function openCommitIssue(): void {
+  commitCard.value?.anchor.closest('[data-commit-row]')?.querySelector<HTMLButtonElement>('.issue-pill')?.focus()
+}
+const commitIssueId = computed(() => commitCard.value === null || issueHover === null ? null
+  : issueReferences(commitCard.value.commit.summary, issueHover.bindings.value, issueHover.provider.value)[0]?.issueId ?? null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
 let pendingReveal = false
@@ -139,7 +193,8 @@ function onDragEnd(): void {
   window.removeEventListener('dragend', onDragEnd)
   window.removeEventListener('drop', onDragEnd)
 }
-onBeforeUnmount(onDragEnd)
+onBeforeUnmount(() => { onDragEnd(); dismissCommit() })
+watch(() => [props.repositoryKey, props.contextKey, props.query, props.commits], dismissCommit)
 const layoutMatchesCommits = computed(() => graphLayoutMatches(props.commits, props.layout))
 const hoverNodes = computed(() => layoutMatchesCommits.value ? displayRows.value.slice(firstVisibleRow.value, firstVisibleRow.value + GRAPH_HOVER_NODE_LIMIT).map(row => row.kind === 'commit' ? row.commit : { sha: row.key, parents: [row.worktree.headOid] }) : [])
 const hover = useGraphHover(hoverNodes, computed(() => JSON.stringify([props.repositoryKey, props.contextKey, props.query])))
@@ -175,6 +230,7 @@ watch([() => props.commits.length, () => props.loadingMore, () => props.canLoadM
   if (props.query.trim()) checkScrollThreshold()
 }, { immediate: true })
 function onScroll(event: Event): void {
+  dismissCommit()
   scrollTop.value = (event.target as HTMLDivElement).scrollTop
   checkScrollThreshold()
 }
@@ -260,7 +316,8 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
       <template v-for="row in visibleRows" :key="row.key">
         <GcCommitGraphRow v-if="row.kind === 'commit'" :commit="row.commit" :reorder-modifier-held="reorderModifierHeld" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.commit.sha)" :highlighted="hover.ancestry.value?.has(row.commit.sha)" :hover-origin="hover.target.value === row.commit.sha" :refs="refsBySha.get(row.commit.sha) ?? []"
           :repository-key="repositoryKey" :context-key="contextKey" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef"
-          @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)"
+          @ref-menu-open="activeRefSha = $event; dismissCommit()" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)"
+          @commit-hover="onCommitHover(row.commit, $event)" @issue-hover="dismissCommit()"
           :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :selected="(selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead) || row.commit.sha === compareSha" :now="now" :widths="widths" class="absolute inset-x-0"
           :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('select', $event)" />
@@ -277,5 +334,8 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
         </div>
       </template>
     </div>
+    <GcCommitHovercard v-if="commitCard !== null" :commit="commitCard.commit" :refs="refsBySha.get(commitCard.commit.sha) ?? []"
+      :now="now" :anchor="commitCard.anchor" :issue-id="commitIssueId"
+      @enter="cancelCommitClose" @leave="scheduleCommitClose" @dismiss="dismissCommit" @open-issue="openCommitIssue" />
   </div>
 </template>

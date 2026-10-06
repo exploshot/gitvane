@@ -736,6 +736,7 @@ impl RunServices {
         .map_err(|_| Error::AgentTooling {
             reason: AgentToolingRejection::ServerActivationRejected,
         })?;
+        validate_active_server_definitions(&effective, &activations, &path)?;
         let configuration_digest = effective_configuration_digest(&effective)?;
         let approvals = matching_tool_approvals(
             self.store.as_ref(),
@@ -824,6 +825,7 @@ impl RunServices {
                             let (subscription, mut changes, mut stopped) = bus
                                 .subscribe(BusPrincipalId(run_id.to_hex()), INBOX_START_SEQUENCE)?;
                             let delivery = async {
+                                bus.wake_pending_delivery(BusPrincipalId(run_id.to_hex())).await?;
                                 let initial_revision = *changes.borrow_and_update();
                                 if initial_revision > 0 {
                                     inbox_handle

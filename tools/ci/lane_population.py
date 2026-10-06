@@ -27,8 +27,8 @@ CONSOLIDATED_TESTS = {
     'ngg': ('ngg_integration', 455),
     'providers': ('providers_integration', 762),
     'shared-errors': ('shared_errors_integration', 21),
-    'shared-types': ('shared_types_integration', 374),
-    'workspace-runtime': ('workspace_runtime_integration', 502),
+    'shared-types': ('shared_types_integration', 375),
+    'workspace-runtime': ('workspace_runtime_integration', 503),
     'gitvane-cli': ('gitvane_cli_integration', 610),
 }
 ADDITIONAL_TESTS = (
@@ -60,7 +60,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 520)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 521)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': 'f8338b2d5dccdffdca234c48eb4c52f63e360eb8aa1df6ae70024b056f7f0301',
     'git-engine': 'f8394d643c39e9d48a0b3f1c7b1239dd8bbe8b40862ab3a76c4d50d6b1e731b5',
@@ -78,9 +78,9 @@ EXPECTED_NAME_DIGESTS = {
     'store': '834e9fb24c4bcadb6cd6b8cb0b714c5d26a30ed6d923fe12804d0ddc39403a2d',
     'providers': '479010c2b25343c0ce92b8ad3264c2e2507c41ad3389a5b5859743f80c48af32',
     'shared-errors': '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093',
-    'shared-types': 'f1318253a3fefca137dbf58bf66ab694568411356941d8df836cb1d4025027af',
-    'workspace-runtime': '135c27856f7a0800f2655b844fbf4d1cf2e1e984ba09f3f39bb19667b4544e39',
-    'workspace-runtime+lease-test-support': 'e8f0955372809c8dd3a7bd0c1a8a52c320620e2c01741eb3b7125cf45ceed3d5',
+    'shared-types': '6211832b5f1e32959543d0619b49a6651acf55cf30a3d8cb4ca53057cf336477',
+    'workspace-runtime': '95c57d2e86f0847db60bd614880ef90f2c9037f6f4a6617e033d2c817491817f',
+    'workspace-runtime+lease-test-support': '5cdcbce559131de8d3d8cf084c5687e78a68b7b8e12234c48019657c7196a60a',
     'gitvane-cli': '334fb1f17fad88e4934dfe86ef9df23f30ca40b95b9444e3c21488c6c5cba2a7',
 }
 FILTERED_TESTS = {

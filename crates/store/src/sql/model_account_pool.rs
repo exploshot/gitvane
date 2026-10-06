@@ -5,7 +5,6 @@ use shared_types::account_registry::AccountRegistry;
 
 use crate::account_registry;
 use crate::sql::error::write_transaction;
-use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
 use crate::sql::worker::SqlStore;
 
 const RECORD_KEY: i32 = 1;

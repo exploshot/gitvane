@@ -126,7 +126,7 @@ async fn retention_task_stops_and_joins_on_shutdown() {
     let joined = Arc::new(AtomicBool::new(false));
     let observed = Arc::clone(&joined);
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
-    let handle = tokio::spawn(async move {
+    let handle = tauri::async_runtime::spawn(async move {
         while !*stopped.borrow() {
             if stopped.changed().await.is_err() {
                 return;

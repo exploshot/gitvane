@@ -9,7 +9,7 @@ use agents::{
     RunnerStopReport, RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
 };
 use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
+use diesel::sql_types::{BigInt, Binary, Text};
 use git_engine::{
     AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, create_agent_worktree,
     remove_clean_agent_worktree,
@@ -126,6 +126,7 @@ const INBOX_TEST_KEY: &str = "run-doorbell-send";
 const INBOX_TEST_PAGE_LIMIT: u32 = 1;
 const INBOX_TEST_EXPECTED_ROWS: usize = 1;
 const INBOX_TEST_SIGNAL_CAPACITY: usize = 4;
+const INBOX_TEST_CREATED_AT_MS: i64 = 1;
 
 fn model_account_pool() -> Arc<AccountPool> {
     let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
@@ -933,16 +934,25 @@ async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
     let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
         .expect("SQL connection");
     diesel::sql_query(
-        "INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', 1)",
+        "INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', ?)",
     )
     .bind::<Text, _>(INBOX_TEST_SENDER)
+    .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
     .execute(&mut connection)
     .expect("human principal");
-    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', 1)")
+    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
         .bind::<Text, _>(INBOX_TEST_THREAD)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
         .execute(&mut connection)
         .expect("inbox thread");
     let recipient = BusPrincipalId(running.run_id.to_hex());
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        while !bus.has_subscriber_for_test(&recipient).expect("subscriber state") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("subscription readiness");
     bus.set_mailbox_mode_by_human(
         BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
         recipient.clone(),
@@ -992,6 +1002,83 @@ async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
         .expect("delivery body");
     assert_eq!(fetched.body, INBOX_TEST_BODY);
     assert!(!format!("{revision}").contains(INBOX_TEST_BODY));
+}
+
+#[tokio::test]
+async fn queued_guest_mail_wakes_after_subscription_starts() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let queued = services.admit_queued_for_test(reviewer.clone()).await.expect("queued guest");
+    let recipient = BusPrincipalId(queued.run_id.to_hex());
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, ?), (?, 'human', NULL, ?)")
+        .bind::<Text, _>(&recipient.0)
+        .bind::<Text, _>(&recipient.0)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .bind::<Text, _>(INBOX_TEST_SENDER)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("bus principals");
+    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
+        .bind::<Text, _>(INBOX_TEST_THREAD)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("inbox thread");
+    bus.set_mailbox_mode_by_human(
+        BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+        recipient.clone(),
+        shared_types::agent_bus::MailboxMode::Accept,
+    )
+    .await
+    .expect("accept inbox");
+    let outbound = SendBusMessageRequest {
+        thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+        recipients: vec![recipient.clone()],
+        kind: BusMessageKind::Note,
+        body: INBOX_TEST_BODY.to_owned(),
+        idempotency_key: INBOX_TEST_KEY.to_owned(),
+        parent_message_id: None,
+    };
+    bus.send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
+        .await
+        .expect("queue inbox message");
+    assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("initial delivery deadline")
+        .expect("initial delivery doorbell");
+    assert!(revision > 0);
+    assert!(bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
+    let page = bus
+        .page(
+            recipient.clone(),
+            BusPageRequest { recipient, after_seq: 0, limit: INBOX_TEST_PAGE_LIMIT },
+        )
+        .await
+        .expect("durable inbox page");
+    assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
 }
 
 #[tokio::test]

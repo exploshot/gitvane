@@ -320,3 +320,20 @@ fn agent_run_refusals_preserve_code() {
         .collect();
     assert!(offenders.is_empty(), "mismatched IPC codes: {offenders:?}");
 }
+
+#[test]
+fn pool_refusals_match_their_error_codes() {
+    let cases = [
+        (shared_errors::AgentRunError::PoolCooling, IpcAgentRunRefusal::PoolCooling),
+        (shared_errors::AgentRunError::PoolNoAccounts, IpcAgentRunRefusal::PoolNoAccounts),
+    ];
+    let matched = cases
+        .into_iter()
+        .filter(|(reason, expected)| {
+            let error = shared_errors::Error::AgentRun { reason: reason.clone() };
+            let value = refusal(&error).unwrap();
+            value == IpcRefusal::AgentRun { reason: *expected } && value.matches_code(error.code())
+        })
+        .count();
+    assert_eq!(matched, 2);
+}

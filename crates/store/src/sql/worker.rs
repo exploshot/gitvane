@@ -27,7 +27,7 @@ use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusPageRow,
     StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
-    StoredBusSendDecision, StoredBusSendOutcome, SystemBusClock,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -461,32 +461,14 @@ impl GuiBusStore {
 
     pub async fn send_validated<F>(
         &self,
-        sender_id: String,
-        thread_id: String,
-        recipient_ids: Vec<String>,
-        parent_id: Option<String>,
-        idempotency_key: String,
-        window_start_ms: i64,
-        now_ms: i64,
+        request: StoredBusSendRequest,
         decide: F,
     ) -> Result<StoredBusSendOutcome>
     where
         F: FnOnce(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
     {
         self.store
-            .with_state(move |state| {
-                bus::send_validated(
-                    state.connection()?,
-                    &sender_id,
-                    &thread_id,
-                    &recipient_ids,
-                    parent_id.as_deref(),
-                    &idempotency_key,
-                    window_start_ms,
-                    now_ms,
-                    decide,
-                )
-            })
+            .with_state(move |state| bus::send_validated(state.connection()?, &request, decide))
             .await
     }
 
@@ -499,6 +481,14 @@ impl GuiBusStore {
         self.store
             .with_state(move |state| {
                 bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn has_pending_bus_delivery(&self, recipient_id: String) -> Result<bool> {
+        self.store
+            .with_state(move |state| {
+                bus::has_pending_bus_delivery(state.connection()?, &recipient_id)
             })
             .await
     }

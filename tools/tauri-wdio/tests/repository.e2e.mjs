@@ -1002,10 +1002,20 @@ describe('real binary repository workflow', () => {
     await browser.$('[data-ui="explorer-manage-worktrees"]').click()
     const manager = await browser.$('[data-ui="worktree-manager"]')
     await manager.waitForDisplayed()
-    await manager.$('input[name="worktreeName"]').setValue(WORKTREE_NAME)
-    await manager.$('input[name="worktreePath"]').setValue(WORKTREE_NAME)
-    await manager.$('input[name="worktreeBranch"]').setValue(WORKTREE_BRANCH)
-    await manager.$('button[type="submit"]').click()
+    await browser.waitUntil(async () => await browser.execute(() => {
+      const manager = document.querySelector('[data-ui="worktree-manager"]')
+      const form = manager?.querySelector('form')
+      const fields = ['worktreeName', 'worktreePath', 'worktreeBranch']
+        .map(name => form?.querySelector(`input[name="${name}"]`))
+      const submit = form?.querySelector('button[type="submit"]')
+      return manager?.getAttribute('aria-busy') === 'false'
+        && fields.every(field => field instanceof HTMLInputElement && field.isConnected && !field.disabled)
+        && submit instanceof HTMLButtonElement && submit.isConnected && !submit.disabled
+    }), { timeoutMsg: 'worktree manager did not enable the create form' })
+    await browser.$('[data-ui="worktree-manager"] input[name="worktreeName"]').setValue(WORKTREE_NAME)
+    await browser.$('[data-ui="worktree-manager"] input[name="worktreePath"]').setValue(WORKTREE_NAME)
+    await browser.$('[data-ui="worktree-manager"] input[name="worktreeBranch"]').setValue(WORKTREE_BRANCH)
+    await browser.$('[data-ui="worktree-manager"] button[type="submit"]').click()
     await browser.waitUntil(async () => (await worktreePaths()).includes(WORKTREE_PATH))
     assert.deepEqual(await worktreePaths(), [repo, WORKTREE_PATH])
     assert.equal(await oid(WORKTREE_PATH), head)

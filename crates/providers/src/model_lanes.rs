@@ -244,6 +244,9 @@ fn parse_anthropic_response(
     reply: ModelHttpReply,
     requested_model: &str,
 ) -> Result<ModelRunOutcome> {
+    if !reply.status.is_success() {
+        return Err(rejected(AgentToolingRejection::ModelUnavailable));
+    }
     let value: Value = serde_json::from_slice(&reply.body)
         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
     if value.get("type").and_then(Value::as_str) != Some(MESSAGE_TYPE)

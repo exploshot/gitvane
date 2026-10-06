@@ -242,6 +242,26 @@ async fn anthropic_messages_uses_vendor_wire_contract_and_validates_output() {
 }
 
 #[tokio::test]
+async fn anthropic_rejects_success_shaped_body_on_http_failure() {
+    let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
+    let transport =
+        FakeTransport::new(StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), ANTHROPIC_SUCCESS);
+    let result = run_api_key_model(
+        API_ENDPOINT,
+        HANDLE,
+        &model(),
+        INPUT,
+        ModelVendor::Anthropic,
+        NOW_MS,
+        &keychain,
+        &transport,
+    )
+    .await;
+    let error = result.expect_err("HTTP failure");
+    assert_eq!(error.code(), "agent_tooling_model_unavailable");
+}
+
+#[tokio::test]
 async fn non_json_429_is_a_rate_limit_and_anthropic_error_type_is_classified() {
     let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
     let mut headers = HeaderMap::new();

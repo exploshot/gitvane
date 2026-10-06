@@ -25,9 +25,10 @@ use crate::secure_fs::{
 };
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
-    self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusPageRow,
-    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
-    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+    self, BusClock, StoredBusAck, StoredBusClaim, StoredBusConversationRow, StoredBusDelivery,
+    StoredBusPageRow, StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend,
+    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
+    SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -549,6 +550,19 @@ impl GuiBusStore {
         self.store
             .with_state(move |state| {
                 bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn gui_conversation_page(
+        &self,
+        human_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusConversationRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::gui_conversation_page(state.connection()?, &human_id, after_seq, limit)
             })
             .await
     }

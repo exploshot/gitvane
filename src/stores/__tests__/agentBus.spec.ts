@@ -4,7 +4,7 @@ import { AgentBusApiError } from '@/api/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
 
 const mocks = vi.hoisted(() => ({
-  listBusInbox: vi.fn(), readBusMessage: vi.fn(), sendBusMessage: vi.fn(),
+  listBusInbox: vi.fn(), sendBusMessage: vi.fn(),
   getBusMailboxMode: vi.fn(), releaseHeldBusDelivery: vi.fn(), setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
 }))
 
@@ -16,25 +16,26 @@ vi.mock('@/api/agentBus', () => ({
 }))
 
 const principal = 'human-principal'
-const summary = {
-  id: 'delivery-1', messageId: 'message-1', threadId: 'thread-1', sender: 'agent-1',
-  kind: 'question', state: 'pending', sentAtMs: 1,
-}
-const delivery = {
-  id: summary.id, recipient: principal, state: 'pending', attempts: 0, claimGeneration: 0,
-  leasedUntilMs: null, refusalReason: null,
+const incoming = {
   message: {
-    seq: 1, id: summary.messageId, threadId: summary.threadId, sender: summary.sender,
-    provenance: 'agent', kind: summary.kind, body: '<img src=x onerror=alert(1)> **bold**', sentAtMs: 1,
+    seq: 1, id: 'message-1', threadId: 'thread-1', sender: 'agent-1',
+    provenance: 'agent', kind: 'question', body: '<img src=x onerror=alert(1)> **bold**', sentAtMs: 1,
   },
+  delivery: { id: 'delivery-1', recipient: principal, state: 'pending', ackedAtMs: null, refusalReason: null },
+  receipts: [],
+}
+const outgoing = {
+  message: { seq: 2, id: 'sent-message-1', threadId: incoming.message.threadId, sender: principal,
+    provenance: 'human', kind: 'answer', body: 'answer', sentAtMs: 2 },
+  delivery: null,
+  receipts: [{ id: 'sent-delivery', recipient: incoming.message.sender, state: 'pending', ackedAtMs: null, refusalReason: null }],
 }
 
 beforeEach(() => {
   setActivePinia(createPinia())
   for (const mock of Object.values(mocks)) mock.mockReset()
-  mocks.listBusInbox.mockResolvedValue({ rows: [summary], nextSeq: 1, hasMore: false })
-  mocks.readBusMessage.mockResolvedValue(delivery)
-  mocks.sendBusMessage.mockResolvedValue(delivery.message)
+  mocks.listBusInbox.mockResolvedValue({ rows: [incoming], nextSeq: 1, hasMore: false })
+  mocks.sendBusMessage.mockResolvedValue(outgoing.message)
   mocks.getBusMailboxMode.mockResolvedValue('accept')
   mocks.releaseHeldBusDelivery.mockResolvedValue(undefined)
   mocks.setBusMailboxMode.mockResolvedValue(undefined)
@@ -70,18 +71,40 @@ describe('agent bus store', () => {
     expect(bus.mailboxMode).toBe('accept')
     expect(bus.threads).toHaveLength(1)
     expect(mocks.subscribeBusChanges).toHaveBeenCalledTimes(1)
-    mocks.listBusInbox.mockResolvedValueOnce({ rows: [summary], nextSeq: 1, hasMore: false })
+    mocks.listBusInbox.mockResolvedValueOnce({ rows: [incoming], nextSeq: 1, hasMore: false })
     changed?.()
     await vi.waitFor(() => expect(mocks.listBusInbox).toHaveBeenCalledTimes(2))
     expect(bus.rows).toHaveLength(1)
-    await bus.selectThread(summary.threadId)
-    expect(bus.deliveries[summary.id].message.body).toBe(delivery.message.body)
+    await bus.selectThread(incoming.message.threadId)
+    expect(bus.selectedConversation[0]?.message.body).toBe(incoming.message.body)
+  })
+
+  it('refreshes a persisted delivery receipt when the subscription changes', async () => {
+    const bus = useAgentBusStore()
+    let changed: (() => void) | undefined
+    mocks.subscribeBusChanges.mockImplementation(async (_principal: string, _seq: number, onChange: () => void) => {
+      changed = onChange
+      return vi.fn().mockResolvedValue(undefined)
+    })
+    mocks.listBusInbox.mockResolvedValueOnce({ rows: [incoming, outgoing], nextSeq: 2, hasMore: false })
+      .mockResolvedValueOnce({ rows: [incoming, {
+        ...outgoing,
+        receipts: [{ ...outgoing.receipts[0], state: 'acked', ackedAtMs: 3 }],
+      }], nextSeq: 2, hasMore: false })
+    await bus.open(principal)
+    await bus.selectThread(incoming.message.threadId)
+    expect(bus.selectedConversation[1]?.receipts[0]?.state).toBe('pending')
+    changed?.()
+    await vi.waitFor(() => expect(bus.selectedConversation[1]?.receipts[0]?.state).toBe('acked'))
   })
 
   it('loads one bounded page at a time', async () => {
     const bus = useAgentBusStore()
-    const later = { ...summary, id: 'delivery-2', messageId: 'message-2', sentAtMs: 2 }
-    mocks.listBusInbox.mockResolvedValueOnce({ rows: [summary], nextSeq: 1, hasMore: true })
+    const later = { ...incoming,
+      message: { ...incoming.message, id: 'message-2', seq: 2, sentAtMs: 2 },
+      delivery: { ...incoming.delivery, id: 'delivery-2' },
+    }
+    mocks.listBusInbox.mockResolvedValueOnce({ rows: [incoming], nextSeq: 1, hasMore: true })
       .mockResolvedValueOnce({ rows: [later], nextSeq: 2, hasMore: false })
     await bus.open(principal)
     expect(bus.rows).toHaveLength(1)
@@ -106,28 +129,28 @@ describe('agent bus store', () => {
 
   it('releases a held delivery and updates its visible state', async () => {
     const bus = useAgentBusStore()
-    mocks.listBusInbox.mockResolvedValueOnce({ rows: [{ ...summary, state: 'held' }], nextSeq: 1, hasMore: false })
+    mocks.listBusInbox.mockResolvedValueOnce({ rows: [{ ...incoming, delivery: { ...incoming.delivery, state: 'held' } }], nextSeq: 1, hasMore: false })
     await bus.open(principal)
-    await bus.selectThread(summary.threadId)
-    await bus.releaseHeld(summary.id)
-    expect(mocks.releaseHeldBusDelivery).toHaveBeenCalledWith(summary.id)
-    expect(bus.rows[0]?.state).toBe('pending')
-    expect(bus.deliveries[summary.id]?.state).toBe('pending')
+    await bus.selectThread(incoming.message.threadId)
+    await bus.releaseHeld(incoming.delivery.id)
+    expect(mocks.releaseHeldBusDelivery).toHaveBeenCalledWith(incoming.delivery.id)
+    expect(bus.rows[0]?.delivery?.state).toBe('pending')
   })
 
   it('replies on the same bus thread and stops the subscription', async () => {
     const bus = useAgentBusStore()
     const unsubscribe = vi.fn().mockResolvedValue(undefined)
     mocks.subscribeBusChanges.mockResolvedValueOnce(unsubscribe)
-    mocks.sendBusMessage.mockResolvedValueOnce({ ...delivery.message, id: 'sent-message-1', seq: 2, sender: principal, body: 'answer' })
+    mocks.listBusInbox.mockResolvedValueOnce({ rows: [incoming], nextSeq: 1, hasMore: false })
+      .mockResolvedValueOnce({ rows: [incoming, outgoing], nextSeq: 2, hasMore: false })
     await bus.open(principal)
-    await bus.selectThread(summary.threadId)
+    await bus.selectThread(incoming.message.threadId)
     await bus.reply('answer')
     expect(mocks.sendBusMessage).toHaveBeenCalledWith(expect.objectContaining({
-      threadId: summary.threadId, recipients: [summary.sender], body: 'answer',
-      parentMessageId: summary.messageId,
+      threadId: incoming.message.threadId, recipients: [incoming.message.sender], body: 'answer',
+      parentMessageId: incoming.message.id,
     }))
-    expect(bus.selectedMessages.map(message => message.id)).toEqual([delivery.message.id, 'sent-message-1'])
+    expect(bus.selectedConversation.map(row => row.message.id)).toEqual([incoming.message.id, outgoing.message.id])
     bus.stop()
     expect(unsubscribe).toHaveBeenCalledTimes(1)
   })
@@ -151,10 +174,10 @@ describe('agent bus store', () => {
 
   it('uses a review reply for messages on a review thread', async () => {
     const bus = useAgentBusStore()
-    const review = { ...summary, kind: 'reviewRequest' }
+    const review = { ...incoming, message: { ...incoming.message, kind: 'reviewRequest' } }
     mocks.listBusInbox.mockResolvedValueOnce({ rows: [review], nextSeq: 1, hasMore: false })
     await bus.open(principal)
-    await bus.selectThread(review.threadId)
+    await bus.selectThread(review.message.threadId)
     await bus.reply('review response')
     expect(mocks.sendBusMessage).toHaveBeenCalledWith(expect.objectContaining({ kind: 'reviewReply' }))
   })

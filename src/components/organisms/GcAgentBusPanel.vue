@@ -5,12 +5,12 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
-import type { BusPrincipalId, MailboxMode } from '@/types/generated/bindings'
+import type { BusConversationEntry, BusPrincipalId, MailboxMode } from '@/types/generated/bindings'
 
 const props = defineProps<{ principalId: BusPrincipalId | null }>()
 const bus = useAgentBusStore()
 const draft = ref('')
-const selected = computed(() => bus.selectedMessages)
+const selected = computed(() => bus.selectedConversation)
 const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 
 watch(() => props.principalId, principal => { void bus.open(principal) }, { immediate: true })
@@ -26,6 +26,10 @@ async function reply(): Promise<void> {
   if (draft.value.trim().length === 0) return
   await bus.reply(draft.value)
   if (bus.phase === 'ready') draft.value = ''
+}
+
+function releaseHeld(entry: BusConversationEntry): void {
+  if (entry.delivery !== null) void bus.releaseHeld(entry.delivery.id)
 }
 </script>
 
@@ -66,13 +70,19 @@ async function reply(): Promise<void> {
           <p v-if="bus.selectedThreadId === null">{{ AGENT_BUS_COPY.selectThread }}</p>
           <template v-else>
             <ol class="grid gap-gc-8">
-              <li v-for="item in selected" :key="item.id" class="rounded border border-bd p-gc-8">
-                <strong class="text-gc-11_5 text-tx3">{{ item.sender }}</strong>
-                <pre class="whitespace-pre-wrap break-words font-sans text-gc-12" data-ui="agent-bus.body">{{ item.body }}</pre>
+              <li v-for="item in selected" :key="item.message.id" class="rounded border border-bd p-gc-8">
+                <strong class="text-gc-11_5 text-tx3">{{ item.message.sender }}</strong>
+                <pre class="whitespace-pre-wrap break-words font-sans text-gc-12" data-ui="agent-bus.body">{{ item.message.body }}</pre>
+                <ul v-if="item.receipts.length > 0" :aria-label="AGENT_BUS_COPY.receipt">
+                  <li v-for="receipt in item.receipts" :key="receipt.id" data-ui="agent-bus.receipt">
+                    {{ receipt.recipient }} · {{ AGENT_BUS_COPY.deliveryState[receipt.state] }}
+                    <span v-if="receipt.refusalReason"> · {{ receipt.refusalReason }}</span>
+                  </li>
+                </ul>
               </li>
             </ol>
-            <GcButton v-for="row in bus.selectedRows.filter(item => item.state === 'held')" :key="row.id"
-              size="row" :disabled="bus.pending" @click="bus.releaseHeld(row.id)">{{ AGENT_BUS_COPY.releaseHeld }}</GcButton>
+            <GcButton v-for="row in selected.filter(item => item.delivery?.state === 'held')" :key="row.message.id"
+              size="row" :disabled="bus.pending" @click="releaseHeld(row)">{{ AGENT_BUS_COPY.releaseHeld }}</GcButton>
             <form class="mt-gc-12" @submit.prevent="reply">
               <label class="block text-gc-12">{{ AGENT_BUS_COPY.reply }}
                 <textarea v-model="draft" class="block w-full" :placeholder="AGENT_BUS_COPY.replyPlaceholder" :disabled="bus.pending" />

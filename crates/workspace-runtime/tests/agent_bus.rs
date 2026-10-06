@@ -3,8 +3,8 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::agent_bus::{
-    BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
-    SendBusMessageRequest,
+    BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, DeliveryState,
+    MailboxMode, SendBusMessageRequest,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -224,6 +224,67 @@ async fn recipient_subscription_signals_committed_send_without_body() {
     fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
     fixture.service.unsubscribe(other_subscription.subscription_id).expect("unsubscribe other");
     assert!(*stopped.borrow());
+}
+
+#[tokio::test]
+async fn gui_receipts_follow_claim_and_ack_signals() {
+    let fixture = fixture();
+    let human = fixture.service.register_gui_human().await.expect("GUI human");
+    fixture
+        .service
+        .set_mailbox_mode_by_human(human.clone(), principal(RECIPIENT), MailboxMode::Accept)
+        .await
+        .expect("accept delivery");
+    let (subscription, mut changes, _) =
+        fixture.service.subscribe_recipient(human.clone(), 0).expect("GUI subscription");
+    let message =
+        fixture.service.send_gui(request(RECIPIENT, "receipt-key")).await.expect("GUI message");
+    changes.changed().await.expect("send signal");
+    changes.borrow_and_update();
+    let page_request = BusPageRequest { recipient: human.clone(), after_seq: 0, limit: 1 };
+    let pending = fixture
+        .service
+        .gui_conversation_page(page_request.clone())
+        .await
+        .expect("pending conversation");
+    assert_eq!(pending.rows.len(), EXPECTED_ONE as usize);
+    assert_eq!(pending.rows[0].message.id, message.id);
+    assert_eq!(pending.rows[0].receipts.len(), EXPECTED_ONE as usize);
+    assert_eq!(pending.rows[0].receipts[0].state, DeliveryState::Pending);
+    let claim = fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("claim")
+        .expect("delivery");
+    changes.changed().await.expect("claim signal");
+    changes.borrow_and_update();
+    let leased = fixture
+        .service
+        .gui_conversation_page(page_request.clone())
+        .await
+        .expect("leased conversation");
+    assert_eq!(leased.rows[0].receipts[0].state, DeliveryState::Leased);
+    fixture
+        .service
+        .ack(
+            principal(RECIPIENT),
+            OWNER.to_owned(),
+            FENCE,
+            shared_types::agent_bus::BusDeliveryId(claim.delivery_id),
+            claim.claim_generation,
+        )
+        .await
+        .expect("acknowledge");
+    changes.changed().await.expect("ack signal");
+    let acknowledged = fixture
+        .service
+        .gui_conversation_page(page_request)
+        .await
+        .expect("acknowledged conversation");
+    assert_eq!(acknowledged.rows[0].receipts[0].state, DeliveryState::Acked);
+    assert_eq!(acknowledged.rows[0].receipts[0].acked_at_ms, Some(BASE_TIME));
+    fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
 }
 
 #[tokio::test]

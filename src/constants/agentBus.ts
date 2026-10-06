@@ -27,4 +27,13 @@ export const AGENT_BUS_COPY = {
   openReviewThread: 'Open in agent messages',
   reviewBridgeFailed: 'Review thread could not be opened in agent messages.',
   releaseHeld: 'Release held message',
+  receipt: 'Delivery receipts',
+  deliveryState: {
+    pending: 'Pending',
+    held: 'Held',
+    leased: 'In delivery',
+    acked: 'Delivered',
+    dead: 'Delivery failed',
+    refused: 'Refused',
+  },
 } as const

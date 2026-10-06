@@ -1,8 +1,9 @@
 use crate::error::IpcError;
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::agent_bus::{
-    BusChanged, BusDelivery, BusDeliveryId, BusMessage, BusPage, BusPageRequest, BusPrincipalId,
-    BusReceipt, BusReviewBridge, BusSubscription, MailboxMode, SendBusMessageRequest,
+    BusChanged, BusConversationPage, BusDelivery, BusDeliveryId, BusMessage, BusPageRequest,
+    BusPrincipalId, BusReceipt, BusReviewBridge, BusSubscription, MailboxMode,
+    SendBusMessageRequest,
 };
 use tauri::State;
 use tauri::ipc::Channel;
@@ -92,9 +93,8 @@ pub async fn send_bus_message(
 pub async fn list_bus_inbox(
     request: BusPageRequest,
     state: State<'_, BusService>,
-) -> Result<BusPage, IpcError> {
-    let human = gui_principal(&state, &request.recipient)?;
-    Ok(state.page(human, request).await?)
+) -> Result<BusConversationPage, IpcError> {
+    Ok(state.gui_conversation_page(request).await?)
 }
 
 #[tauri::command]

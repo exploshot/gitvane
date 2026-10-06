@@ -8,8 +8,8 @@ use crate::repository_scope::{RepositoryScope, repository_identity_from_director
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
-    AgentRunFuture, GuestMcpAdmission, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
-    RunnerOutputFrame, RunnerOutputStream,
+    AccountLeaseGuard, AgentRunFuture, GuestMcpAdmission, PoolAdmission, PoolPackage,
+    RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, RepositoryLeaseFence, RepositoryLeasePermit,
@@ -125,6 +125,7 @@ struct LiveRun {
     handle: Arc<RunHandle>,
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_path: String,
+    account_lease: Option<AccountLeaseGuard>,
 }
 
 struct OutputSlot {
@@ -219,6 +220,10 @@ pub struct RunServices {
     scheduler: GitScheduler,
     leases: Arc<LeaseService>,
     capacity: usize,
+    account_pool: Option<Arc<agents::AccountPool>>,
+    require_account_pool: bool,
+    pool_family: Option<String>,
+    pool_wait_for_cooling: bool,
     admission: Arc<Mutex<()>>,
     reconciled: Arc<AtomicBool>,
     dispatch_lock: Arc<AsyncMutex<()>>,
@@ -251,12 +256,29 @@ impl RunServices {
         launch: RunLaunchConfig,
     ) -> Result<Self> {
         let mut services = Self::new(scope, store, scheduler, leases, capacity, launch)?;
-        let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
-        services.lifecycle =
-            Arc::new(RunLifecycle::new(Arc::clone(&services.store), Arc::clone(&runner)));
-        services.runner = runner;
-        services.runner_configured = false;
+        services.install_unavailable_runner();
         Ok(services)
+    }
+
+    pub fn new_isolated_no_accounts(
+        scope: Arc<RepositoryScope>,
+        store: Arc<SqlStore>,
+        scheduler: GitScheduler,
+        leases: Arc<LeaseService>,
+        capacity: usize,
+        launch: RunLaunchConfig,
+    ) -> Result<Self> {
+        let mut services =
+            Self::new_inner(scope, store, scheduler, leases, capacity, launch, false)?;
+        services.install_unavailable_runner();
+        Ok(services.with_no_accounts())
+    }
+
+    fn install_unavailable_runner(&mut self) {
+        let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
+        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
+        self.runner = runner;
+        self.runner_configured = false;
     }
 
     pub fn new(
@@ -267,6 +289,18 @@ impl RunServices {
         capacity: usize,
         launch: RunLaunchConfig,
     ) -> Result<Self> {
+        Self::new_inner(scope, store, scheduler, leases, capacity, launch, true)
+    }
+
+    fn new_inner(
+        scope: Arc<RepositoryScope>,
+        store: Arc<SqlStore>,
+        scheduler: GitScheduler,
+        leases: Arc<LeaseService>,
+        capacity: usize,
+        launch: RunLaunchConfig,
+        load_existing_pool: bool,
+    ) -> Result<Self> {
         #[cfg(not(feature = "test-support"))]
         let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
         #[cfg(feature = "test-support")]
@@ -275,6 +309,15 @@ impl RunServices {
         if capacity == 0 {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
+        let account_pool = if load_existing_pool {
+            agents::AccountPool::load_existing(
+                Arc::clone(&store),
+                Arc::new(agents::SystemAccountPoolClock),
+            )?
+            .map(Arc::new)
+        } else {
+            None
+        };
         let lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&store), Arc::clone(&runner)));
         Ok(Self {
             scope,
@@ -282,6 +325,10 @@ impl RunServices {
             scheduler,
             leases,
             capacity,
+            account_pool,
+            require_account_pool: false,
+            pool_family: None,
+            pool_wait_for_cooling: true,
             admission: Arc::new(Mutex::new(())),
             reconciled: Arc::new(AtomicBool::new(false)),
             dispatch_lock: Arc::new(AsyncMutex::new(())),
@@ -344,6 +391,83 @@ impl RunServices {
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
         self.mcp_host = Some(host);
         self
+    }
+
+    pub fn with_account_pool(mut self, account_pool: Arc<agents::AccountPool>) -> Self {
+        self.account_pool = Some(account_pool);
+        self.require_account_pool = false;
+        self
+    }
+
+    pub fn with_no_accounts(mut self) -> Self {
+        self.account_pool = None;
+        self.require_account_pool = true;
+        self
+    }
+
+    pub fn with_model_account_policy(
+        mut self,
+        account_pool: Arc<agents::AccountPool>,
+        model_family: String,
+        wait_for_cooling: bool,
+    ) -> Self {
+        self.account_pool = Some(account_pool);
+        self.require_account_pool = false;
+        self.pool_family = Some(model_family);
+        self.pool_wait_for_cooling = wait_for_cooling;
+        self
+    }
+
+    fn account_package(&self, record: &AgentRunRecord) -> Result<Option<PoolPackage>> {
+        if self.account_pool.is_none() {
+            if self.require_account_pool && record.run.required_isolation == IsolationClass::MicroVm
+            {
+                return Err(run_error(AgentRunError::PoolNoAccounts));
+            }
+            return Ok(None);
+        }
+        let run = &record.run;
+        let family = match &self.pool_family {
+            Some(family) => family.clone(),
+            None if run.required_isolation == IsolationClass::MicroVm => {
+                self.launch.resolve_guest(LOCAL_TASK_PROFILE)?.program
+            }
+            None => return Ok(None),
+        };
+        Ok(Some(
+            PoolPackage::new(
+                run.run_id,
+                family,
+                record.input.as_ref().and_then(|input| input.account_pin()).cloned(),
+                self.pool_wait_for_cooling,
+            )?
+            .enable_fallback_on_limit(),
+        ))
+    }
+
+    fn acquire_account(
+        &self,
+        record: &AgentRunRecord,
+    ) -> Result<Option<Option<AccountLeaseGuard>>> {
+        let Some(package) = self.account_package(record)? else {
+            return Ok(Some(None));
+        };
+        let pool = self.account_pool.as_ref().ok_or_else(persistence)?;
+        match pool.acquire(&package)? {
+            PoolAdmission::Queued => Ok(None),
+            PoolAdmission::Leased(lease) => {
+                Ok(Some(Some(AccountLeaseGuard::new(Arc::clone(pool), lease))))
+            }
+        }
+    }
+
+    fn dispatch_capacity(&self, record: &AgentRunRecord) -> Result<usize> {
+        let worker_limit = self.leases.capacity();
+        let Some(package) = self.account_package(record)? else {
+            return Ok(self.capacity.min(worker_limit));
+        };
+        let pool = self.account_pool.as_ref().ok_or_else(persistence)?;
+        Ok(pool.capacity(&package.model_family)?.min(worker_limit))
     }
 
     pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
@@ -494,6 +618,9 @@ impl RunServices {
             RunProvenance::ThirdParty
         };
         let required = require_isolation(request.kind, provenance)?;
+        if self.require_account_pool && required == IsolationClass::MicroVm {
+            return Err(run_error(AgentRunError::PoolNoAccounts));
+        }
         if request.required_isolation == IsolationClass::DirectProcess
             && required == IsolationClass::MicroVm
         {
@@ -543,8 +670,9 @@ impl RunServices {
             transition_record_async(self.store.as_ref(), &record, RunTransition::Requeued).await?;
             record = self.store.get_agent_run(run.run_id).await?;
         }
-        let run = record.run;
-        if count_active(self.store.as_ref()).await? >= self.capacity
+        let run = record.run.clone();
+        let capacity = self.dispatch_capacity(&record)?;
+        if (capacity > 0 && count_active(self.store.as_ref()).await? >= capacity)
             || has_unresolved_owner(self.store.as_ref(), &run.repository_id, run.run_id).await?
         {
             return Ok(run);
@@ -555,7 +683,10 @@ impl RunServices {
         if self.awaiting_tool_approval(&run).await? {
             return Ok(run);
         }
-        match self.dispatch(run.clone(), launch).await {
+        let Some(account_lease) = self.acquire_account(&record)? else {
+            return Ok(run);
+        };
+        match self.dispatch(run.clone(), launch, account_lease).await {
             Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
             other => other,
         }
@@ -616,6 +747,7 @@ impl RunServices {
         &self,
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
+        account_lease: Option<AccountLeaseGuard>,
     ) -> Result<AgentRun> {
         self.select_runner(run.required_isolation)?;
         let run_id = run.run_id;
@@ -649,7 +781,7 @@ impl RunServices {
             .map_err(map_lease_conflict)?,
         );
         let grant = RunGrant { permit, admission, repository_path, owner };
-        self.dispatch_with_permit(run, launch, grant).await
+        self.dispatch_with_permit(run, launch, grant, account_lease).await
     }
 
     async fn dispatch_with_permit(
@@ -657,6 +789,7 @@ impl RunServices {
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
         grant: RunGrant,
+        account_lease: Option<AccountLeaseGuard>,
     ) -> Result<AgentRun> {
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
@@ -713,7 +846,7 @@ impl RunServices {
                 });
                 self.live.lock().await.insert(
                     run_id,
-                    LiveRun { handle: Arc::clone(&handle), permit, repository_path },
+                    LiveRun { handle: Arc::clone(&handle), permit, repository_path, account_lease },
                 );
                 let live = Arc::clone(&self.live);
                 let lifecycle = Arc::clone(&self.lifecycle);
@@ -723,7 +856,7 @@ impl RunServices {
                 tokio::spawn(async move {
                     let terminal_result = terminal.await;
                     let mut entries = live.lock().await;
-                    let Some(entry) = entries.get(&run_id) else {
+                    let Some(entry) = entries.get_mut(&run_id) else {
                         return;
                     };
                     let current = match store.get_agent_run(run_id).await {
@@ -775,6 +908,13 @@ impl RunServices {
                                 RunState::Completed | RunState::Failed | RunState::Cancelled
                             ) =>
                         {
+                            if let Some(lease) = entry.account_lease.as_mut()
+                                && let Err(error) = lease.complete()
+                            {
+                                eprintln!("model account lease settlement failed: {error}");
+                                return;
+                            }
+                            entry.account_lease = None;
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
                                 Ok(_) => {
                                     entries.remove(&run_id);
@@ -792,6 +932,13 @@ impl RunServices {
                 Ok(running.run)
             }
             Err(error) => {
+                if matches!(
+                    &error,
+                    Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
+                ) && let Some(mut lease) = account_lease
+                {
+                    lease.preserve_for_recovery()?;
+                }
                 if !matches!(
                     &error,
                     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
@@ -1250,7 +1397,8 @@ impl RunServices {
         if self.store.agent_run_has_unread_output(run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
         }
-        if count_active(self.store.as_ref()).await? >= self.capacity {
+        let capacity = self.dispatch_capacity(&record)?;
+        if capacity > 0 && count_active(self.store.as_ref()).await? >= capacity {
             return Err(run_error(AgentRunError::Capacity));
         }
         if self.worktree_changed(&record) {
@@ -1259,6 +1407,8 @@ impl RunServices {
         if self.owner_live(&record)? {
             return Err(self.owner_conflict(&record)?);
         }
+        let account_lease =
+            self.acquire_account(&record)?.ok_or_else(|| run_error(AgentRunError::Capacity))?;
         let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
         let admission = Arc::new(self.scope.admit(&path)?);
         if admission.common() != Path::new(&record.run.repository_id)
@@ -1302,7 +1452,7 @@ impl RunServices {
         }
         self.paused_proofs.lock().await.remove(&run_id);
         let grant = RunGrant { permit, admission, repository_path, owner };
-        self.dispatch_with_permit(queued.run, launch, grant).await
+        self.dispatch_with_permit(queued.run, launch, grant, account_lease).await
     }
 
     pub async fn events_since(
@@ -1331,6 +1481,7 @@ impl RunServices {
         let mut cursor = None;
         let mut report = agents::ReconcileReport::default();
         let mut queued = false;
+        let mut live_agents = HashSet::new();
         loop {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
@@ -1345,6 +1496,9 @@ impl RunServices {
                 } else {
                     self.owner_live(&record)?
                 };
+                if owner_live {
+                    live_agents.insert(record.run.run_id);
+                }
                 let lost_local_handle = self.reconciled.load(Ordering::Acquire)
                     && owner_live
                     && record.run.state == RunState::Running
@@ -1461,11 +1615,22 @@ impl RunServices {
                 if settled.state == RunState::RecoveryBlocked {
                     report.blocked = report.blocked.checked_add(1).ok_or_else(persistence)?;
                 }
+                if settled.state == RunState::RecoveryBlocked {
+                    live_agents.insert(settled.run_id);
+                } else if matches!(
+                    settled.state,
+                    RunState::Completed | RunState::Failed | RunState::Cancelled
+                ) {
+                    live_agents.remove(&settled.run_id);
+                }
                 queued |= settled.state == RunState::Queued;
             }
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
+                    if let Some(pool) = &self.account_pool {
+                        pool.reconcile(&live_agents)?;
+                    }
                     self.reconciled.store(true, Ordering::Release);
                     if queued {
                         self.start_queue_worker();
@@ -1715,7 +1880,7 @@ impl RunServices {
         }
         if !matches!(record.run.state, RunState::Queued | RunState::Paused) {
             let mut live = self.live.lock().await;
-            let Some(entry) = live.get(&run_id) else {
+            let Some(entry) = live.get_mut(&run_id) else {
                 return Err(self.owner_conflict(&record)?);
             };
             let live_lease_id = entry.permit.grant().record().holder().lease_id().to_hex();
@@ -1760,11 +1925,17 @@ impl RunServices {
                     }));
                 }
                 self.paused_proofs.lock().await.insert(run_id, proof);
+                if let Some(lease) = entry.account_lease.as_mut() {
+                    lease.release()?;
+                }
                 live.remove(&run_id);
                 self.queue_notify.notify_one();
                 return Ok(result.run);
             }
             if result.run.state == RunState::Cancelled {
+                if let Some(lease) = entry.account_lease.as_mut() {
+                    lease.complete()?;
+                }
                 let cleaned = cleanup_live(self.lifecycle.as_ref(), entry, &result).await?;
                 live.remove(&run_id);
                 self.queue_notify.notify_one();

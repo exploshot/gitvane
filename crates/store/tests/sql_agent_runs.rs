@@ -14,16 +14,19 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000077";
+const LATEST_VERSION: &str = "00000000000078";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
+const SETTLEMENT_VERSION: &str = "00000000000077";
 const INPUT_VERSION: &str = "00000000000073";
 const PRE_INPUT_VERSION: &str = "00000000000072";
 const UNREAD_OUTPUT_VERSION: &str = "00000000000074";
 const SOURCE_WORKTREE_VERSION: &str = "00000000000075";
+const MODEL_POOL_PREVIOUS_VERSION: &str = SETTLEMENT_VERSION;
+const MODEL_POOL_VERSION: &str = "00000000000078";
 const SOURCE_WORKTREE: &str = "/tmp/gitvane-agent-source";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 77;
+const MIGRATION_COUNT: usize = 78;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;
@@ -39,6 +42,7 @@ const INPUT_SCHEMA_RUN_SELECT: &str =
     "SELECT run_id, task_ref, input_json FROM agent_runs WHERE run_id = ?";
 const UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
 const UNREAD_OUTPUT_TABLE_COUNT: usize = 1;
+const MODEL_POOL_TABLE_COUNT: usize = 1;
 const PAGE_FIXTURE_FLOOR: i64 = 2;
 const PAGE_SIZE: u32 = 2;
 const OVERSIZE_METADATA_BYTES: usize = 4097;
@@ -111,7 +115,7 @@ fn migration_77_fails_only_queued_runs_missing_the_source_worktree() {
         AgentRunRepository::insert(&mut connection, fixture).expect("pre-migration run");
     }
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply migration 77");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(applied.to_string(), SETTLEMENT_VERSION);
     assert_eq!(
         AgentRunRepository::get(&mut connection, missing.run.run_id).expect("settled run"),
         settled_missing_source(missing)
@@ -195,6 +199,26 @@ fn assert_input_schema_run(connection: &mut diesel::SqliteConnection, record: &A
     assert_eq!(row.run_id, record.run.run_id.to_hex());
     assert_eq!(row.task_ref, record.task_ref);
     assert_eq!(row.input_json, None);
+}
+
+#[test]
+fn model_account_pool_migration_preserves_existing_agent_runs() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, MODEL_POOL_PREVIOUS_VERSION);
+    let before = user_table_names(&mut connection);
+    assert!(before.len() > MODEL_POOL_TABLE_COUNT);
+    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &run).expect("pre-pool run");
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply model pool migration");
+    assert_eq!(applied.to_string(), MODEL_POOL_VERSION);
+    let after = user_table_names(&mut connection);
+    assert_eq!(after.len(), before.len() + MODEL_POOL_TABLE_COUNT);
+    assert!(after.iter().any(|table| table == "model_account_pool_state"));
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
+        run
+    );
 }
 
 #[test]
@@ -367,7 +391,7 @@ fn agent_run_unread_output_migration_preserves_existing_rows() {
     let applied = connection.run_next_migration(MIGRATIONS).expect("settle missing source");
     assert_eq!(applied.to_string(), SETTLEMENT_PREVIOUS_VERSION);
     let applied = connection.run_next_migration(MIGRATIONS).expect("correct queued state encoding");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(applied.to_string(), SETTLEMENT_VERSION);
     assert_eq!(
         AgentRunRepository::get(&mut connection, run.run.run_id).expect("run"),
         settled_missing_source(run)

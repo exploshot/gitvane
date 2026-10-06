@@ -1,3 +1,5 @@
+#[path = "../account_pool.rs"]
+mod account_pool;
 #[path = "backend.rs"]
 mod backend;
 #[path = "guest_mcp.rs"]

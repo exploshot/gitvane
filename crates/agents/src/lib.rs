@@ -41,9 +41,15 @@ pub use cli_driver::{
     MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
     MAX_GUEST_MCP_CONFIG_PATH_BYTES,
 };
+mod account_pool;
 pub mod guest_mcp;
 pub mod microvm;
 mod run_lifecycle;
+pub use account_pool::{
+    AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
+    DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP, MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount,
+    PoolAdmission, PoolPackage, SystemAccountPoolClock,
+};
 pub use run_lifecycle::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MicroVmBackendHandle,
     ReconcileObservation, ReconcileReport, RepositoryLeaseScope, RunContext, RunHandle,

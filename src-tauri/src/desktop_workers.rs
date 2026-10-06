@@ -1,10 +1,11 @@
-use agents::{LeaseService, SystemLeaseClock};
+use agents::{DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP, LeaseService, SystemLeaseClock};
 use shared_errors::Error;
+use shared_types::account_registry::MAX_ACCOUNTS;
 use std::sync::{Arc, OnceLock};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_scope::RepositoryScope;
 
-const MAX_AGENT_WORKERS: usize = 4;
+const MAX_AGENT_WORKERS: usize = MAX_ACCOUNTS * DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP;
 const NOT_INITIALIZED: &str = "desktop worker authority is not initialized";
 const ALREADY_INITIALIZED: &str = "desktop worker authority is already initialized";
 static OWNER: OnceLock<Arc<DesktopWorkers>> = OnceLock::new();

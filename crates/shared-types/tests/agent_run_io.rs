@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     MAX_AGENT_CONTEXT_REF_BYTES, MAX_AGENT_CONTEXT_REFS, MAX_AGENT_PROPOSAL_DRAFT_REFS,
     MAX_AGENT_RUN_TEXT_BYTES,
@@ -10,6 +11,7 @@ use shared_types::{
 };
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+const ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
 const GIT_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const EXPECTED_INVALID_INPUT_CASES: usize = 15;
 const EXPECTED_INVALID_OUTPUT_CASES: usize = 10;
@@ -68,6 +70,19 @@ fn nonempty_run_io_round_trips() {
     assert_eq!(output_wire["terminal"], json!("completed"));
     assert_eq!(output_wire["proposals"], json!(["draft-1"]));
     assert_eq!(serde_json::from_value::<AgentRunOutput>(output_wire).unwrap(), output);
+}
+
+#[test]
+fn account_pin_round_trips_and_rejects_invalid_identity() {
+    let mut request = request();
+    let pin = AccountId::try_from(ACCOUNT_ID.to_owned()).expect("account ID");
+    request.input = request.input.with_account_pin(pin.clone());
+    let mut wire = serde_json::to_value(&request).expect("wire request");
+    assert_eq!(wire["input"]["accountPin"], json!(ACCOUNT_ID));
+    let decoded: AgentRunRequest = serde_json::from_value(wire.clone()).expect("pinned request");
+    assert_eq!(decoded.input.account_pin(), Some(&pin));
+    wire["input"]["accountPin"] = json!("invalid");
+    assert!(serde_json::from_value::<AgentRunRequest>(wire).is_err());
 }
 
 #[test]

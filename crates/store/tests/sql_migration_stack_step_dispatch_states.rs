@@ -18,7 +18,7 @@ const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const RECORDED_RESOLUTION_VERSION: &str = "00000000000037";
-const MIGRATION_COUNT: usize = 77;
+const MIGRATION_COUNT: usize = 78;
 const STACK_ID: &str = "stack-step-dispatch";
 const STEP_STATES: [StoredStackStepState; 2] =
     [StoredStackStepState::Dispatching, StoredStackStepState::Uncertain];

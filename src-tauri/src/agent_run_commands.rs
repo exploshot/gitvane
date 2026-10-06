@@ -2,8 +2,12 @@ use crate::desktop_workers;
 use crate::error::IpcError;
 use crate::ipc::dispatch;
 use agents::microvm::session::MicroVmRunner;
+use agents::{
+    AccountPool, DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP, ModelAccount, SystemAccountPoolClock,
+};
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use shared_errors::{Error, Result};
+use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeOwnershipSnapshot,
@@ -22,6 +26,8 @@ const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
 const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
+const CLAUDE_MODEL_FAMILY: &str = "claude";
+const CODEX_MODEL_FAMILY: &str = "codex";
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
@@ -36,15 +42,58 @@ pub fn initialize(
     resource_dir: Option<&std::path::Path>,
     mcp_host: Arc<dyn RunMcpHost>,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
-    let mut services = RunServices::new_isolated(
-        dispatch::repository_scope_handle(),
-        Arc::clone(&store),
-        dispatch::scheduler().runtime_clone(),
-        desktop_workers::current()?.leases(),
-        DEFAULT_RUN_CAPACITY,
-        RunLaunchConfig::from_host_environment(),
-    )?
+    let registry = store.load_configured_account_registry()?;
+    if !registry.accounts().is_empty() {
+        let accounts = registry
+            .accounts()
+            .iter()
+            .map(|profile| ModelAccount {
+                id: profile.id.clone(),
+                credential_id: profile.id.clone(),
+                tool: profile.tool,
+                enabled: profile.enabled,
+                concurrency_cap: DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP,
+                model_families: vec![
+                    match profile.tool {
+                        AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,
+                        AccountToolKind::Codex => CODEX_MODEL_FAMILY,
+                    }
+                    .to_owned(),
+                ],
+            })
+            .collect();
+        AccountPool::new_durable(
+            &registry,
+            accounts,
+            Arc::new(SystemAccountPoolClock),
+            Arc::clone(&store),
+        )?;
+    }
+    let scope = dispatch::repository_scope_handle();
+    let scheduler = dispatch::scheduler().runtime_clone();
+    let leases = desktop_workers::current()?.leases();
+    let launch = RunLaunchConfig::from_host_environment();
+    let mut services = if registry.accounts().is_empty() {
+        RunServices::new_isolated_no_accounts(
+            scope,
+            Arc::clone(&store),
+            scheduler,
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )?
+    } else {
+        RunServices::new_isolated(
+            scope,
+            Arc::clone(&store),
+            scheduler,
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )?
+    }
     .with_mcp_host(mcp_host);
+
     let mut local_check_vm = None;
     if let Some(resource_dir) = resource_dir {
         match MicroVmBundle::locate(resource_dir, app_data_dir)

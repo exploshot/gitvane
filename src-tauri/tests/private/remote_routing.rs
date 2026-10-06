@@ -1631,6 +1631,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("reset_refused", IpcErrorCode::ResetRefused),
         ("branch_upstream_refused", IpcErrorCode::BranchUpstreamRefused),
         ("branch_rename_refused", IpcErrorCode::BranchRenameRefused),
+        ("branch_fast_forward_refused", IpcErrorCode::BranchFastForwardRefused),
         ("branch_mutation_refused", IpcErrorCode::BranchMutationRefused),
         ("tag_exists", IpcErrorCode::TagExists),
         ("tag_target_invalid", IpcErrorCode::TagTargetInvalid),

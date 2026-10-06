@@ -37,7 +37,7 @@ export const IPC_ERROR_CODES = [
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
   'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'review_precompute_failed', 'history_pin_retirement_overflow', 'remote_request_capacity_busy', 'review_precompute_capacity_busy', 'review_precompute_runtime_unavailable', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
-  'reset_refused', 'branch_rename_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
+  'reset_refused', 'branch_rename_refused', 'branch_fast_forward_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
   'revert_refused', 'revert_mainline_required', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
   'worktree_removal_partially_succeeded', 'review_order_rules_rejected',

@@ -252,6 +252,7 @@ define_error_codes! {
     Error::ResetRefused { .. } => "reset_refused", Refused,
     Error::BranchUpstreamRefused { .. } => "branch_upstream_refused", Refused,
     Error::BranchRenameRefused { .. } => "branch_rename_refused", Refused,
+    Error::BranchFastForwardRefused { .. } => "branch_fast_forward_refused", Refused,
     Error::BranchMutationRefused { .. } => "branch_mutation_refused", Refused,
     Error::TagExists { .. } => "tag_exists", Refused,
     Error::TagTargetInvalid { .. } => "tag_target_invalid", InvalidInput,

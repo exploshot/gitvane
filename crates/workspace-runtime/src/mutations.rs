@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::history_purge::{PurgeReport, PurgeRequest};
 use shared_types::{
-    BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, BranchUpstreamRequest,
-    CheckoutOutcome, CheckoutRequest, CommitOutcome, CommitRequest, HunkSelection, JobId,
+    BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
+    BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest, CommitOutcome,
+    CommitRequest, HunkSelection, JobId,
 };
 use shared_types::{
     ConflictResolution, PatchApplyOutcome, PatchApplyRequest, RebasePause, RebasePlan,
@@ -213,6 +214,9 @@ pub enum MutationOperation {
     SetBranchUpstream {
         request: BranchUpstreamRequest,
     },
+    FastForwardBranch {
+        request: BranchFastForwardRequest,
+    },
     AddRemote {
         name: String,
         url: String,
@@ -320,6 +324,7 @@ pub enum MutationResult {
     DeleteBranch(()),
     RenameBranch(()),
     SetBranchUpstream(()),
+    FastForwardBranch(BranchFastForwardOutcome),
     AddRemote(git_engine::RemoteMutationOutcome),
     RemoveRemote(git_engine::RemoteMutationOutcome),
     RenameRemote(git_engine::RemoteMutationOutcome),
@@ -398,6 +403,7 @@ impl MutationOperation {
             Self::DeleteBranch { .. } => "delete_branch",
             Self::RenameBranch { .. } => "rename_branch",
             Self::SetBranchUpstream { .. } => "set_branch_upstream",
+            Self::FastForwardBranch { .. } => "fast_forward_branch",
             Self::AddRemote { .. } => "add_remote",
             Self::RemoveRemote { .. } => "remove_remote",
             Self::RenameRemote { .. } => "rename_remote",
@@ -462,6 +468,7 @@ impl MutationResult {
         into_create_branch => CreateBranch: (),
         into_delete_branch => DeleteBranch: (),
         into_set_branch_upstream => SetBranchUpstream: (),
+        into_fast_forward_branch => FastForwardBranch: BranchFastForwardOutcome,
         into_rename_branch => RenameBranch: (),
         into_add_remote => AddRemote: git_engine::RemoteMutationOutcome,
         into_remove_remote => RemoveRemote: git_engine::RemoteMutationOutcome,
@@ -537,6 +544,7 @@ impl MutationResult {
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
                 | (Self::SetBranchUpstream(_), MutationOperation::SetBranchUpstream { .. })
+                | (Self::FastForwardBranch(_), MutationOperation::FastForwardBranch { .. })
                 | (Self::AddRemote(_), MutationOperation::AddRemote { .. })
                 | (Self::RemoveRemote(_), MutationOperation::RemoveRemote { .. })
                 | (Self::RenameRemote(_), MutationOperation::RenameRemote { .. })
@@ -992,6 +1000,9 @@ fn dispatch_mutation(
         }
         MutationOperation::SetBranchUpstream { request } => {
             git_engine::set_branch_upstream(path, &request).map(MutationResult::SetBranchUpstream)
+        }
+        MutationOperation::FastForwardBranch { request } => {
+            git_engine::fast_forward_branch(path, &request).map(MutationResult::FastForwardBranch)
         }
         MutationOperation::RenameBranch { request } => {
             git_engine::rename_branch(path, &request).map(MutationResult::RenameBranch)

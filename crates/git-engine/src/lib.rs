@@ -2,6 +2,8 @@ mod agent_snapshot;
 mod agent_worktrees;
 mod anchor_source;
 mod atomic_write;
+mod branch_fast_forward;
+mod branch_fast_forward_tip;
 mod branch_integration;
 mod branch_rename;
 mod branch_upstream;
@@ -78,6 +80,7 @@ pub use agent_worktrees::{
     create_agent_worktree, identify_agent_worktree, inspect_agent_worktree,
     inspect_agent_worktree_pinned, remove_clean_agent_worktree, validate_agent_worktree_directory,
 };
+pub use branch_fast_forward::fast_forward_branch;
 pub use branch_integration::{
     abort_branch_integration_merge, abort_branch_integration_rebase,
     continue_branch_integration_merge, continue_branch_integration_rebase,

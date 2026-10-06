@@ -4,6 +4,87 @@ use common::{assert_failure, assert_success, gv_in, json_in};
 use git2::BranchType;
 use std::process::Command;
 
+const FAST_FORWARD_BRANCH: &str = "topic";
+const FAST_FORWARD_TARGET: &str = "base";
+const FAST_FORWARD_MESSAGE: &str = "advance";
+
+fn fast_forward_fixture() -> (common::Fixture, git2::Oid) {
+    let fixture = common::repository();
+    fixture
+        .repo
+        .branch(FAST_FORWARD_BRANCH, &fixture.repo.find_commit(fixture.head).unwrap(), false)
+        .unwrap();
+    std::fs::write(fixture.path.join(common::TRACKED), FAST_FORWARD_MESSAGE).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let advanced = fixture
+        .repo
+        .commit(None, &signature, &signature, FAST_FORWARD_MESSAGE, &tree, &[&parent])
+        .unwrap();
+    fixture
+        .repo
+        .branch(FAST_FORWARD_TARGET, &fixture.repo.find_commit(advanced).unwrap(), false)
+        .unwrap();
+    drop(parent);
+    drop(tree);
+    drop(index);
+    (fixture, advanced)
+}
+
+#[test]
+fn branch_fast_forward_defaults_to_upstream_with_json_outcome() {
+    let (fixture, advanced) = fast_forward_fixture();
+    fixture
+        .repo
+        .find_branch(FAST_FORWARD_BRANCH, BranchType::Local)
+        .unwrap()
+        .set_upstream(Some(FAST_FORWARD_TARGET))
+        .unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "fast-forward", FAST_FORWARD_BRANCH]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.fast-forward", "fastForwardBranch");
+    assert_eq!(reply["result"]["data"]["targetOid"], advanced.to_string());
+    assert_eq!(reply["result"]["data"]["upToDate"], false);
+    assert_eq!(
+        fixture.repo.find_branch(FAST_FORWARD_BRANCH, BranchType::Local).unwrap().get().target(),
+        Some(advanced)
+    );
+}
+
+#[test]
+fn branch_fast_forward_explicit_target_and_no_op() {
+    let (fixture, advanced) = fast_forward_fixture();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["branch", "fast-forward", FAST_FORWARD_BRANCH, FAST_FORWARD_TARGET],
+    );
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.fast-forward", "fastForwardBranch");
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["branch", "fast-forward", FAST_FORWARD_BRANCH, FAST_FORWARD_TARGET],
+    );
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.fast-forward", "fastForwardBranch");
+    assert_eq!(reply["result"]["data"]["upToDate"], true);
+    assert_eq!(
+        fixture.repo.find_branch(FAST_FORWARD_BRANCH, BranchType::Local).unwrap().get().target(),
+        Some(advanced)
+    );
+}
+
+#[test]
+fn branch_fast_forward_without_target_or_upstream_is_typed_failure() {
+    let (fixture, _) = fast_forward_fixture();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "fast-forward", FAST_FORWARD_BRANCH]);
+    assert_eq!(exit, 4);
+    assert_failure(&reply, "branch_fast_forward_refused", "refused");
+}
+
 fn upstream_matches_git(target: &str, remote_target: bool) {
     let stock = common::repository();
     let gv = common::repository();

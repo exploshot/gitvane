@@ -4,7 +4,8 @@ use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_types::{
-    BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, BranchUpstreamRequest,
+    BranchCreateRequest, BranchDeleteRequest, BranchFastForwardRequest, BranchRenameRequest,
+    BranchUpstreamRequest,
 };
 use workspace_runtime::branch_hygiene::{BranchCleanupAction, BranchCleanupSkipReason};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -15,6 +16,7 @@ const CREATE_ABOUT: &str = "Create a branch";
 const DELETE_ABOUT: &str = "Delete a branch";
 const RENAME_ABOUT: &str = "Rename a branch";
 const UPSTREAM_ABOUT: &str = "Set a branch's upstream reference";
+const FAST_FORWARD_ABOUT: &str = "Fast-forward a local branch to its upstream or a target";
 const HYGIENE_ABOUT: &str = "Classify local branches against a base reference";
 const HYGIENE_COMMAND: &str = "branch.hygiene";
 const DEFAULT_HYGIENE_BASE: &str = "HEAD";
@@ -29,6 +31,7 @@ const CREATE_COMMAND: &str = "branch.create";
 const DELETE_COMMAND: &str = "branch.delete";
 const RENAME_COMMAND: &str = "branch.rename";
 const UPSTREAM_COMMAND: &str = "branch.upstream";
+const FAST_FORWARD_COMMAND: &str = "branch.fast-forward";
 
 const DEFAULT_START: &str = "HEAD";
 
@@ -176,6 +179,13 @@ pub enum BranchCommand {
         #[arg(help = "Upstream reference to track", value_parser = crate::parse_text)]
         upstream: String,
     },
+    #[command(about = FAST_FORWARD_ABOUT)]
+    FastForward {
+        #[arg(help = "Local branch to advance", value_parser = crate::parse_text)]
+        name: String,
+        #[arg(help = "Target revision; defaults to the branch upstream", value_parser = crate::parse_text)]
+        target: Option<String>,
+    },
 }
 
 pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
@@ -199,6 +209,9 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
         BranchCommand::Delete { name, force } => delete(target, name, force).await,
         BranchCommand::Rename { old_name, new_name } => rename(target, old_name, new_name).await,
         BranchCommand::Upstream { name, upstream } => set_upstream(target, name, upstream).await,
+        BranchCommand::FastForward { name, target: revision } => {
+            fast_forward(target, name, revision).await
+        }
     }
 }
 
@@ -333,4 +346,18 @@ async fn set_upstream(target: &Target, name: String, upstream: String) -> Result
         return Err(result_mismatch(UPSTREAM_COMMAND));
     };
     Output::new(UPSTREAM_COMMAND, &result, views::branch_upstream_set(&name))
+}
+
+async fn fast_forward(
+    target: &Target,
+    name: String,
+    revision: Option<String>,
+) -> Result<Output, Failure> {
+    let request =
+        BranchFastForwardRequest { branch_name: name, target: revision, expected_tip_oid: None };
+    let result = target.mutate(MutationOperation::FastForwardBranch { request }).await?;
+    let MutationResult::FastForwardBranch(outcome) = &result else {
+        return Err(result_mismatch(FAST_FORWARD_COMMAND));
+    };
+    Output::new(FAST_FORWARD_COMMAND, &result, views::branch_fast_forwarded(outcome))
 }

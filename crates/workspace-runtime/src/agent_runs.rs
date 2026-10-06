@@ -441,6 +441,7 @@ impl RunServices {
                     && let Err(error) = cleanup_live(self.lifecycle.as_ref(), entry, &current).await
                 {
                     eprintln!("agent run terminal recovery cleanup failed: {error}");
+                    continue;
                 }
                 entries.remove(&run_id);
                 self.outputs.lock().await.remove(&run_id);

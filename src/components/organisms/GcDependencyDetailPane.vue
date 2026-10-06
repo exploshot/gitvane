@@ -191,6 +191,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         {{ advisoryCopy.body }}
       </p>
       <div
+        v-if="advisoryState !== 'failed' || syncRefusal !== null"
         data-advisory-actions
         :aria-label="ADVISORY_CONFIGURATION_ACTIONS_LABEL"
         role="group"

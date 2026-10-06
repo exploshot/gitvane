@@ -790,7 +790,18 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.worktreeError = null
           ++settled.handles.worktreeGeneration
           ++settled.handles.statusGeneration
-          settled.state.worktreeConfirmation = null
+          const confirmation = settled.state.worktreeConfirmation
+          if (confirmation !== null && confirmation.kind === 'remove' && confirmation.repoPath === repoPath) {
+            const [path] = confirmation.paths
+            if (path === undefined) {
+              settled.state.worktreeConfirmation = null
+              settled.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
+            } else {
+              this.requestWorktreeRemoval(path, scope)
+            }
+          } else {
+            settled.state.worktreeConfirmation = null
+          }
           settled.state.discardConfirmation = null
           settled.state.refreshState = 'ready'
           ++settled.state.refreshRevision

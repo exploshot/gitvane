@@ -127,10 +127,10 @@ pub fn run_local_checks_impl(
         checks,
         guest,
     ))?;
-    if let RunLocalChecksOutcome::Started { run } = &outcome {
-        if recordable_local_check_run(run) {
-            block_on(store.record_local_check_run(repository_identity, request.id, run.clone()))?;
-        }
+    if let RunLocalChecksOutcome::Started { run } = &outcome
+        && recordable_local_check_run(run)
+    {
+        block_on(store.record_local_check_run(repository_identity, request.id, run.clone()))?;
     }
     Ok(outcome)
 }

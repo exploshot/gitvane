@@ -1767,9 +1767,10 @@ impl ContainedWorkerSession for TestSession {
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         let written = write_request(&mut self.request, task);
+        let missing_input = task.input().is_none();
         Box::pin(async move {
             written?;
-            if task.input().is_none() {
+            if missing_input {
                 return Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Handshake,
                     reason: MicroVmRefusal::InvalidGuestProtocol,

@@ -676,3 +676,12 @@ fn only_terminal_error_records_classify_a_limit_failure() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn malformed_terminal_json_is_a_typed_stream_error() {
+    const MALFORMED_TERMINAL_JSON: &[u8] = b"{\"type\":\"result\"";
+    assert!(matches!(
+        terminal_limit_signal_from_cli_output(MALFORMED_TERMINAL_JSON),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })
+    ));
+}

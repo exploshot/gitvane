@@ -1349,6 +1349,50 @@ async fn historical_retry_before_unrelated_failure_does_not_requeue() {
 }
 
 #[tokio::test]
+async fn cooling_failure_after_process_exit_settles_and_releases_the_run() {
+    let argument = format!(
+        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; printf '%s\\n' '{LIMIT_RECORD}'; exit {SUCCESS_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let clock = Arc::new(FailingPoolClock {
+        fail_next: AtomicBool::new(false),
+        failed: AtomicBool::new(false),
+    });
+    let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    clock.fail_next.store(true, Ordering::Release);
+    let worktree = started.worktree_path.as_deref().expect("worktree path");
+    std::fs::write(PathBuf::from(worktree).join(LIMIT_MARKER), b"").expect("release process");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert!(clock.failed.load(Ordering::Acquire));
+    assert_eq!(failed.failure, Some(RunFailure::Persistence));
+    assert_eq!(failed.attempt, started.attempt);
+    wait_for_account_available(&pool).await;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            if let Ok(lease) = hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                break lease;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
+}
+
+#[tokio::test]
 async fn repeated_limit_failures_settle_at_attempt_cap() {
     let argument = format!(
         "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"

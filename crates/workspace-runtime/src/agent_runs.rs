@@ -433,7 +433,19 @@ impl RunServices {
                 }
             };
             if current.run.state != RunState::Running {
+                if let Some(entry) = entries.get(&run_id)
+                    && matches!(
+                        current.run.state,
+                        RunState::Completed | RunState::Failed | RunState::Cancelled
+                    )
+                    && let Err(error) = cleanup_live(self.lifecycle.as_ref(), entry, &current).await
+                {
+                    eprintln!("agent run terminal recovery cleanup failed: {error}");
+                }
+                entries.remove(&run_id);
+                self.outputs.lock().await.remove(&run_id);
                 self.terminal_recovery.lock().await.remove(&run_id);
+                self.queue_notify.notify_one();
                 continue;
             }
             match retire_limit_error(self, &mut entries, &current, RunFailure::Persistence).await {
@@ -444,6 +456,11 @@ impl RunServices {
                 Err(error) => eprintln!("agent run terminal recovery failed: {error}"),
             }
         }
+    }
+
+    async fn hand_off_terminal_recovery(&self, run_id: AgentRunId) {
+        self.terminal_recovery.lock().await.insert(run_id);
+        self.queue_notify.notify_one();
     }
 
     #[cfg(feature = "test-support")]
@@ -1017,6 +1034,7 @@ impl RunServices {
                         return;
                     };
                     let terminal_result = terminal.await;
+                    let terminal_confirmed = terminal_result.is_ok();
                     let signals = if terminal_result.is_ok() && entry.account_lease.is_some() {
                         loop {
                             let notified = terminal_slot.notify.notified();
@@ -1039,16 +1057,25 @@ impl RunServices {
                         Ok(current) => current,
                         Err(error) => {
                             eprintln!("agent run settlement read failed: {error}");
+                            if terminal_confirmed {
+                                services.hand_off_terminal_recovery(run_id).await;
+                            }
                             return;
                         }
                     };
                     if current.run.state != RunState::Running {
+                        if terminal_confirmed {
+                            services.hand_off_terminal_recovery(run_id).await;
+                        }
                         return;
                     }
                     let now = match now_ms() {
                         Ok(now) => now.max(current.run.updated_at_ms),
                         Err(error) => {
                             eprintln!("agent run settlement clock failed: {error}");
+                            if terminal_confirmed {
+                                services.hand_off_terminal_recovery(run_id).await;
+                            }
                             return;
                         }
                     };
@@ -1063,18 +1090,7 @@ impl RunServices {
                             Ok(_) => false,
                             Err(error) => {
                                 eprintln!("agent run limit outcome inspection failed: {error}");
-                                if let Err(block_error) = lifecycle
-                                    .block_terminal_observation(
-                                        run_id,
-                                        current.run.revision,
-                                        entry.permit.as_ref(),
-                                        entry.handle.as_ref(),
-                                        now,
-                                    )
-                                    .await
-                                {
-                                    eprintln!("agent run terminal block failed: {block_error}");
-                                }
+                                services.hand_off_terminal_recovery(run_id).await;
                                 return;
                             }
                         }
@@ -1094,10 +1110,12 @@ impl RunServices {
                             Ok(stop) if stop.confirmed() => {}
                             Ok(_) => {
                                 eprintln!("agent run limit stop unconfirmed");
+                                services.hand_off_terminal_recovery(run_id).await;
                                 return;
                             }
                             Err(error) => {
                                 eprintln!("agent run limit stop failed: {error}");
+                                services.hand_off_terminal_recovery(run_id).await;
                                 return;
                             }
                         };
@@ -1112,6 +1130,7 @@ impl RunServices {
                             .await
                             {
                                 eprintln!("agent run limit retirement failed: {error}");
+                                services.hand_off_terminal_recovery(run_id).await;
                             }
                             return;
                         };
@@ -1126,6 +1145,7 @@ impl RunServices {
                             .await
                             {
                                 eprintln!("agent run limit retirement failed: {error}");
+                                services.hand_off_terminal_recovery(run_id).await;
                             }
                             return;
                         };
@@ -1145,6 +1165,7 @@ impl RunServices {
                                 .await
                                 {
                                     eprintln!("agent run limit retirement failed: {release_error}");
+                                    services.hand_off_terminal_recovery(run_id).await;
                                 }
                                 return;
                             }
@@ -1187,8 +1208,7 @@ impl RunServices {
                                 }
                             }
                             if !retired {
-                                services.terminal_recovery.lock().await.insert(run_id);
-                                queue_notify.notify_one();
+                                services.hand_off_terminal_recovery(run_id).await;
                             }
                             return;
                         }
@@ -1243,6 +1263,7 @@ impl RunServices {
                                 Ok(PoolAdmission::Leased(_)) => {
                                     if let Err(error) = lease.release() {
                                         eprintln!("model account cooling release failed: {error}");
+                                        services.hand_off_terminal_recovery(run_id).await;
                                         return;
                                     }
                                 }
@@ -1250,6 +1271,7 @@ impl RunServices {
                                 | Err(Error::AgentRun { reason: AgentRunError::PoolCooling }) => {}
                                 Err(error) => {
                                     eprintln!("model account cooling failed: {error}");
+                                    services.hand_off_terminal_recovery(run_id).await;
                                     return;
                                 }
                             }
@@ -1292,6 +1314,7 @@ impl RunServices {
                                 && let Err(error) = lease.complete()
                             {
                                 eprintln!("model account lease settlement failed: {error}");
+                                services.hand_off_terminal_recovery(run_id).await;
                                 return;
                             }
                             entry.account_lease = None;
@@ -1300,13 +1323,24 @@ impl RunServices {
                                     entries.remove(&run_id);
                                     queue_notify.notify_one();
                                 }
-                                Err(error) => eprintln!("agent run cleanup failed: {error}"),
+                                Err(error) => {
+                                    eprintln!("agent run cleanup failed: {error}");
+                                    services.hand_off_terminal_recovery(run_id).await;
+                                }
                             }
                         }
                         Ok(settled) => {
-                            eprintln!("agent run {run_id} retained in {:?}", settled.run.state)
+                            eprintln!("agent run {run_id} retained in {:?}", settled.run.state);
+                            if terminal_confirmed {
+                                services.hand_off_terminal_recovery(run_id).await;
+                            }
                         }
-                        Err(error) => eprintln!("agent run settlement failed: {error}"),
+                        Err(error) => {
+                            eprintln!("agent run settlement failed: {error}");
+                            if terminal_confirmed {
+                                services.hand_off_terminal_recovery(run_id).await;
+                            }
+                        }
                     }
                 });
                 Ok(running.run)
@@ -2416,7 +2450,7 @@ pub async fn validate_runner_output(
     run_id: AgentRunId,
     stream: &mut RunnerOutputStream,
 ) -> Result<AgentRunOutput> {
-    validate_runner_output_with_limit(run_id, stream, false).await.map(|(output, _)| output)
+    validate_runner_output_with_limit(run_id, stream, false).await.map(|(output, _, _)| output)
 }
 
 async fn validate_runner_output_with_limit(

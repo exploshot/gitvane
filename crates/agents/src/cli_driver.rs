@@ -89,10 +89,7 @@ pub fn limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>>
 }
 
 pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>> {
-    let value = match serde_json::from_slice::<Value>(bytes) {
-        Ok(value) => value,
-        Err(_) => return Ok(None),
-    };
+    let value = serde_json::from_slice::<Value>(bytes).map_err(|_| stream_rejected())?;
     let (kind, source) = match value.get("type").and_then(Value::as_str) {
         Some("result") if !claude_result(&value, bytes)?.0 => {
             match value.get("error_status").and_then(Value::as_u64) {

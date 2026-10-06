@@ -104,7 +104,42 @@ pub fn repository_metadata(repo_path: &str) -> Result<RepositoryMetadata, Error>
     repository_directories(&repository)
 }
 
+#[cfg(unix)]
+pub fn repository_metadata_with_common_pin(
+    repo_path: &str,
+) -> Result<(RepositoryMetadata, std::fs::File), Error> {
+    let repository = open_repository(repo_path)?;
+    repository_directories_with_common_pin(&repository)
+}
+
 fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata, Error> {
+    #[cfg(unix)]
+    return repository_directories_with_common_pin(repository).map(|(metadata, _)| metadata);
+    #[cfg(not(unix))]
+    {
+        let gitdir = repository.path().canonicalize().map_err(|error| Error::Repo {
+            operation: REPOSITORY_METADATA_OPERATION,
+            path: Some(repository.path().to_path_buf()),
+            detail: error.to_string(),
+        })?;
+        let common = repository.commondir().canonicalize().map_err(|error| Error::Repo {
+            operation: REPOSITORY_METADATA_OPERATION,
+            path: Some(repository.commondir().to_path_buf()),
+            detail: error.to_string(),
+        })?;
+        Ok(RepositoryMetadata {
+            gitdir_identity: directory_identity(&gitdir)?,
+            common_identity: directory_identity(&common)?,
+            gitdir,
+            common,
+        })
+    }
+}
+
+#[cfg(unix)]
+fn repository_directories_with_common_pin(
+    repository: &Repository,
+) -> Result<(RepositoryMetadata, std::fs::File), Error> {
     let directory = |path: &Path| {
         path.canonicalize().map_err(|error| Error::Repo {
             operation: REPOSITORY_METADATA_OPERATION,
@@ -114,19 +149,40 @@ fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata,
     };
     let gitdir = directory(repository.path())?;
     let common = directory(repository.commondir())?;
-    Ok(RepositoryMetadata {
-        gitdir_identity: directory_identity(&gitdir)?,
-        common_identity: directory_identity(&common)?,
+    let gitdir_file = std::fs::File::open(&gitdir).map_err(|error| Error::Repo {
+        operation: REPOSITORY_METADATA_OPERATION,
+        path: Some(gitdir.clone()),
+        detail: error.to_string(),
+    })?;
+    let common_file = std::fs::File::open(&common).map_err(|error| Error::Repo {
+        operation: REPOSITORY_METADATA_OPERATION,
+        path: Some(common.clone()),
+        detail: error.to_string(),
+    })?;
+    let metadata = RepositoryMetadata {
+        gitdir_identity: file_identity(&gitdir_file)?,
+        common_identity: file_identity(&common_file)?,
         gitdir,
         common,
-    })
+    };
+    Ok((metadata, common_file))
 }
 
 #[cfg(unix)]
 fn directory_identity(path: &Path) -> Result<RepositoryFileIdentity, Error> {
-    let metadata = std::fs::metadata(path).map_err(|error| Error::Repo {
+    let file = std::fs::File::open(path).map_err(|error| Error::Repo {
         operation: REPOSITORY_METADATA_OPERATION,
         path: Some(path.to_path_buf()),
+        detail: error.to_string(),
+    })?;
+    file_identity(&file)
+}
+
+#[cfg(unix)]
+fn file_identity(file: &std::fs::File) -> Result<RepositoryFileIdentity, Error> {
+    let metadata = file.metadata().map_err(|error| Error::Repo {
+        operation: REPOSITORY_METADATA_OPERATION,
+        path: None,
         detail: error.to_string(),
     })?;
     if !metadata.is_dir() {

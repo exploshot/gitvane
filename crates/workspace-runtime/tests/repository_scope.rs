@@ -15,6 +15,13 @@ const REPLAY_STEP_COUNT: usize = 2;
 const EXPECTED_GRANTS: usize = 2;
 const SCOPE_ORDER_ATTEMPTS: usize = 64;
 const RECOVERY_DIRECTORY: &str = "ngg-rebase-recoveries";
+const RESTART_SOURCE_ENV: &str = "NGG_1495_RESTART_SOURCE";
+const RESTART_SEQUENCER_ENV: &str = "NGG_1495_RESTART_SEQUENCER";
+const RESTART_REFUSE_ENV: &str = "NGG_1495_RESTART_REFUSE";
+const RESTART_WORKER_TEST: &str = "repository_scope::retained_sequencer_restart_worker";
+const RESTART_WORKER_MARKER: &str = "ngg-1495-restart-worker-ran";
+const SEQUENCER_CREATION_TOKEN: &str = ".git/.ngg-creation-token";
+const REPLACEMENT_TOKEN: &str = "ffeeddccbbaa99887766554433221100";
 
 fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
@@ -66,6 +73,24 @@ fn conflicted_rebase(path: &Path) -> std::path::PathBuf {
     {
         Error::RebaseConflict { sequencer_path, .. } => sequencer_path,
         error => panic!("expected rebase conflict, got {error:?}"),
+    }
+}
+
+#[cfg(unix)]
+fn copy_directory_contents(source: &Path, destination: &Path) {
+    std::fs::create_dir(destination).unwrap();
+    for item in std::fs::read_dir(source).unwrap() {
+        let item = item.unwrap();
+        let from = item.path();
+        let to = destination.join(item.file_name());
+        let kind = item.file_type().unwrap();
+        if kind.is_dir() {
+            copy_directory_contents(&from, &to);
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&from).unwrap(), &to).unwrap();
+        } else {
+            std::fs::copy(&from, &to).unwrap();
+        }
     }
 }
 
@@ -128,6 +153,165 @@ fn admitted_repository_conflict_sequencer_is_admitted() {
     assert!(matches!(
         scope.validate_repository_admission(&admission),
         Err(Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_sequencer_restart_worker() {
+    let Ok(source) = std::env::var(RESTART_SOURCE_ENV) else { return };
+    let sequencer = std::path::PathBuf::from(std::env::var(RESTART_SEQUENCER_ENV).unwrap());
+    let scope = RepositoryScope::default();
+    enroll(&scope, Path::new(&source));
+    if std::env::var_os(RESTART_REFUSE_ENV).is_some() {
+        assert!(matches!(
+            scope.admit(&sequencer),
+            Err(Error::RepositoryPathUnavailable { path }) if path == sequencer
+        ));
+        println!("{RESTART_WORKER_MARKER}");
+        return;
+    }
+    let admission = scope.admit(&sequencer).unwrap();
+    assert_eq!(admission.canonical(), sequencer.as_path());
+    scope.validate_repository_admission(&admission).unwrap();
+    println!("{RESTART_WORKER_MARKER}");
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_sequencer_is_admitted_with_a_fresh_process_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_WORKER_TEST, "--nocapture"])
+        .env(RESTART_SOURCE_ENV, &source)
+        .env(RESTART_SEQUENCER_ENV, &sequencer)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
+}
+
+#[cfg(unix)]
+#[test]
+fn byte_identical_sequencer_copy_is_refused_with_a_fresh_process_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let parked = root.path().join("original-sequencer");
+    std::fs::rename(&sequencer, &parked).unwrap();
+    copy_directory_contents(&parked, &sequencer);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_WORKER_TEST, "--nocapture"])
+        .env(RESTART_SOURCE_ENV, &source)
+        .env(RESTART_SEQUENCER_ENV, &sequencer)
+        .env(RESTART_REFUSE_ENV, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
+}
+
+#[cfg(unix)]
+#[test]
+fn changed_creation_token_is_refused_with_a_fresh_process_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let token = sequencer.join(SEQUENCER_CREATION_TOKEN);
+    assert_ne!(std::fs::read_to_string(&token).unwrap(), REPLACEMENT_TOKEN);
+    std::fs::write(&token, REPLACEMENT_TOKEN).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_WORKER_TEST, "--nocapture"])
+        .env(RESTART_SOURCE_ENV, &source)
+        .env(RESTART_SEQUENCER_ENV, &sequencer)
+        .env(RESTART_REFUSE_ENV, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains(RESTART_WORKER_MARKER));
+}
+
+#[cfg(unix)]
+#[test]
+fn live_registry_refuses_matching_forged_disk_and_journal_tokens() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+    assert!(scope.admit(&sequencer).is_ok());
+    let token = sequencer.join(SEQUENCER_CREATION_TOKEN);
+    assert_ne!(std::fs::read_to_string(&token).unwrap(), REPLACEMENT_TOKEN);
+    std::fs::write(&token, REPLACEMENT_TOKEN).unwrap();
+    let journal = source.join(".git").join(RECOVERY_DIRECTORY);
+    let entries: Vec<_> = std::fs::read_dir(journal).unwrap().collect();
+    assert_eq!(entries.len(), 1);
+    let registration = entries[0].as_ref().unwrap().path();
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&registration).unwrap()).unwrap();
+    value["sequencer_token"] = serde_json::json!(REPLACEMENT_TOKEN);
+    std::fs::write(&registration, serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(matches!(scope.admit(&sequencer), Err(Error::RepositoryPathUnavailable { .. })));
+}
+
+#[cfg(unix)]
+#[test]
+fn git_resolution_returns_the_common_directory_pin_it_identified() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    git2::Repository::init(&source).unwrap();
+    let (resolved, pin) =
+        git_engine::repository_metadata_with_common_pin(source.to_str().unwrap()).unwrap();
+    assert!(resolved.matches_common_directory(&pin).unwrap());
+    let parked = root.path().join("parked-git");
+    std::fs::rename(source.join(".git"), &parked).unwrap();
+    std::fs::create_dir(source.join(".git")).unwrap();
+    let replacement = std::fs::File::open(source.join(".git")).unwrap();
+    assert!(resolved.matches_common_directory(&pin).unwrap());
+    assert!(!resolved.matches_common_directory(&replacement).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn byte_identical_replacement_of_retained_sequencer_is_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+    scope.admit(&sequencer).unwrap();
+    let parked = root.path().join("original-sequencer");
+    std::fs::rename(&sequencer, &parked).unwrap();
+    copy_directory_contents(&parked, &sequencer);
+
+    let recoveries = git_engine::list_rebase_recoveries(source.to_str().unwrap()).unwrap();
+    assert!(!recoveries.entries.is_empty());
+    assert!(recoveries.entries.iter().any(|entry| matches!(
+        entry,
+        shared_types::RebaseRecoveryEntry::Available(state)
+            if state.execution.pause.as_ref().is_some_and(|pause| Path::new(&pause.sequencer_path) == sequencer)
+    )));
+    assert!(matches!(
+        scope.admit(&sequencer),
+        Err(Error::RepositoryPathUnavailable { path }) if path == sequencer
     ));
 }
 

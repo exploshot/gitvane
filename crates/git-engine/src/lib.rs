@@ -181,6 +181,10 @@ pub use patch::{MAX_PATCH_BYTES, apply_patch, create_patch_from_commit};
 pub use pull::{
     configured_pull_policy, pull_branch, pull_branch_aborting_conflicts, pull_remote_name,
 };
+#[cfg(unix)]
+pub use rebase::verify_retained_rebase_sequencer_directory;
+#[cfg(unix)]
+pub use rebase::verify_retained_rebase_sequencer_identity;
 pub use rebase::{
     abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
     execute_rebase_plan, is_retained_rebase_sequencer_path, list_rebase_recoveries,
@@ -198,6 +202,8 @@ pub use remotes::{
     push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
     remote_credential_identity, remove_remote, rename_remote, show_remote, ssh_login_user,
 };
+#[cfg(unix)]
+pub use repository::repository_metadata_with_common_pin;
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
     repository_identity, repository_metadata, status_relative_paths, with_repository_binding,

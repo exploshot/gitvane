@@ -44,6 +44,8 @@ mod microvm_launch;
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]
 mod native_mutation_protocol;
+#[path = "../overlap.rs"]
+mod overlap;
 #[path = "../path_probe.rs"]
 mod path_probe;
 #[path = "../pull_request_inbox_gate.rs"]

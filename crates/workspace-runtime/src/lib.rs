@@ -12,6 +12,7 @@ pub mod jobs;
 pub mod lease_gate;
 pub mod local_checks;
 pub mod mutations;
+pub mod overlap;
 pub mod path_probe;
 pub mod pull_request_inbox_sweep;
 pub mod reads;

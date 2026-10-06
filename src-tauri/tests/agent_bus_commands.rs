@@ -60,7 +60,7 @@ fn bus_rejection_maps_to_ipc() {
 #[tokio::test]
 async fn registered_bus_commands_refuse_until_runtime_exists() {
     let app = tauri::test::mock_app();
-    assert!(app.manage(BusService));
+    assert!(app.manage(BusService::default()));
     let state = app.state::<BusService>();
     let principal = BusPrincipalId("principal-1".to_owned());
     let delivery_id = BusDeliveryId("delivery-1".to_owned());

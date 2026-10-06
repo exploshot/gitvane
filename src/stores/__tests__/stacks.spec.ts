@@ -90,6 +90,7 @@ function rejectedSubmissionReceiptFixture(): StackSubmissionReceipt {
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
+  getWorktreeOverlaps: vi.fn(),
   readStackBranchSummaries: vi.fn(),
   updateStack: vi.fn(),
   previewStackRestack: vi.fn(),
@@ -176,6 +177,9 @@ function mutatingCalls(): number {
 beforeEach(() => {
   setActivePinia(createPinia())
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
+  mockCommands.getWorktreeOverlaps.mockResolvedValue(ok({
+    generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [],
+  }))
   mockCommands.previewStackImport.mockResolvedValue(ok(null))
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))

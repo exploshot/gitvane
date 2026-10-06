@@ -13,6 +13,8 @@ const FIRST: &str = "changed\ntwo\nthree\nfour\n";
 const LAST: &str = "one\ntwo\nthree\nchanged\n";
 const SHIFTED: &str = "inserted\none\nchanged\nthree\nfour\n";
 const SECOND: &str = "one\nchanged\nthree\nfour\n";
+const INSERT_AFTER_SECOND: &str = "one\ntwo\ninserted\nthree\nfour\n";
+const EDIT_ACROSS_INSERTION: &str = "one\nchanged\nchanged\nfour\n";
 const SHARED: &str = "shared\ntwo\nthree\nfour\n";
 const SHARED_LEFT: &str = "shared\ntwo\nchanged\nfour\n";
 const SHARED_RIGHT: &str = "shared\ntwo\nthree\nchanged\n";
@@ -120,9 +122,58 @@ fn sibling_overlap_is_once_per_pair_and_generation() {
     let first = index.evaluate(fixture.main.to_str().unwrap(), &selected, &stacks).unwrap();
     let second = index.evaluate(fixture.main.to_str().unwrap(), &selected, &stacks).unwrap();
     assert_eq!(first.overlaps.len(), 1);
+    assert!(!first.generation.is_empty());
     assert_eq!(first, second);
     assert_eq!(first.overlaps[0].path, FILE);
     assert_eq!(first.overlaps[0].relation, OverlapRelation::Sibling);
+}
+
+#[test]
+fn insertion_after_second_line_does_not_overlap_second_line_edit() {
+    let fixture = Fixture::new();
+    fixture.edit("left", INSERT_AFTER_SECOND);
+    fixture.edit("right", SECOND);
+    let selected: Vec<_> = fixture
+        .worktrees()
+        .into_iter()
+        .filter(|record| record.branch_name.as_deref() != Some("join"))
+        .collect();
+    assert_eq!(selected.len(), 2);
+    let report =
+        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    assert!(report.overlaps.is_empty());
+}
+
+#[test]
+fn insertion_overlaps_edit_across_both_anchor_sides() {
+    let fixture = Fixture::new();
+    fixture.edit("left", INSERT_AFTER_SECOND);
+    fixture.edit("right", EDIT_ACROSS_INSERTION);
+    let selected: Vec<_> = fixture
+        .worktrees()
+        .into_iter()
+        .filter(|record| record.branch_name.as_deref() != Some("join"))
+        .collect();
+    assert_eq!(selected.len(), 2);
+    let report =
+        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    assert_eq!(report.overlaps.len(), 1);
+}
+
+#[test]
+fn insertions_at_the_same_anchor_overlap() {
+    let fixture = Fixture::new();
+    fixture.edit("left", INSERT_AFTER_SECOND);
+    fixture.edit("right", INSERT_AFTER_SECOND);
+    let selected: Vec<_> = fixture
+        .worktrees()
+        .into_iter()
+        .filter(|record| record.branch_name.as_deref() != Some("join"))
+        .collect();
+    assert_eq!(selected.len(), 2);
+    let report =
+        OverlapIndex::default().evaluate(fixture.main.to_str().unwrap(), &selected, &[]).unwrap();
+    assert_eq!(report.overlaps.len(), 1);
 }
 
 #[test]

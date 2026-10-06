@@ -9,6 +9,7 @@ use shared_types::{
 };
 
 const MAX_ACTIVE_WORKTREES: usize = 128;
+const MAX_CACHED_DIFF_BYTES: usize = 512 * 1024;
 const INVALID_WORKTREE: &str = "worktree is not registered with the repository";
 const GENERATION_ENCODING: &str = "overlap generation cannot be encoded";
 const REPOSITORY_OPEN_OPERATION: &str = "open";
@@ -43,7 +44,7 @@ impl OverlapIndex {
             }
         }
         let mut overlaps = Vec::new();
-        let mut changes = BTreeMap::new();
+        let mut change_digests = BTreeMap::new();
         let mut unavailable = Vec::new();
         let mut branch_heads = BTreeMap::new();
         for owner in worktrees {
@@ -76,8 +77,10 @@ impl OverlapIndex {
         }
         let mut truncated = BTreeMap::<String, OverlapTruncated>::new();
         let mut seen = BTreeSet::new();
-        for (position, left) in worktrees.iter().enumerate() {
-            for right in worktrees.iter().skip(position + 1) {
+        let mut ordered: Vec<_> = worktrees.iter().collect();
+        ordered.sort_by(|left, right| left.path.cmp(&right.path));
+        for (position, left) in ordered.iter().enumerate() {
+            for right in ordered.iter().skip(position + 1) {
                 if left.path == right.path {
                     continue;
                 }
@@ -92,14 +95,22 @@ impl OverlapIndex {
                     continue;
                 };
                 let base = git_engine::resolve_merge_base(repo_path, left_head, right_head)?;
-                load(pair.0, &base, &mut changes, &mut unavailable, &mut truncated)?;
-                load(pair.1, &base, &mut changes, &mut unavailable, &mut truncated)?;
-                let (Some(left_files), Some(right_files)) = (
-                    changes.get(&(pair.0.path.clone(), base.clone())),
-                    changes.get(&(pair.1.path.clone(), base)),
-                ) else {
+                let left_files =
+                    load(pair.0, &base, &mut change_digests, &mut unavailable, &mut truncated)?;
+                let right_files =
+                    load(pair.1, &base, &mut change_digests, &mut unavailable, &mut truncated)?;
+                let (Some((left_files, left_bytes)), Some((right_files, right_bytes))) =
+                    (left_files, right_files)
+                else {
                     continue;
                 };
+                if left_bytes > MAX_CACHED_DIFF_BYTES
+                    || right_bytes > MAX_CACHED_DIFF_BYTES.saturating_sub(left_bytes)
+                {
+                    mark_cache_truncated(&pair.0.path, &mut truncated);
+                    mark_cache_truncated(&pair.1.path, &mut truncated);
+                    continue;
+                }
                 for left_file in &left_files.files {
                     for right_file in &right_files.files {
                         if left_file.path != right_file.path {
@@ -131,7 +142,9 @@ impl OverlapIndex {
         unavailable.sort_by(|a, b| a.owner.cmp(&b.owner));
         unavailable.dedup_by(|a, b| a.owner == b.owner);
         let truncated: Vec<_> = truncated.into_values().collect();
-        let bytes = serde_json::to_vec(&(&changes, &overlaps, &unavailable, &truncated))
+        let entries: Vec<_> =
+            change_digests.iter().map(|((owner, base), digest)| (owner, base, digest)).collect();
+        let bytes = serde_json::to_vec(&(&entries, &overlaps, &unavailable, &truncated))
             .map_err(|_| Error::Validation { reason: GENERATION_ENCODING.to_owned() })?;
         let generation = format!("{:x}", Sha256::digest(bytes));
         if let Some(previous) = &self.previous {
@@ -181,37 +194,53 @@ fn relation(left: &Worktree, right: &Worktree, stacks: &[Stack]) -> OverlapRelat
 fn load(
     owner: &Worktree,
     base: &str,
-    changes: &mut BTreeMap<(String, String), shared_types::WorktreeChangedRanges>,
+    change_digests: &mut BTreeMap<(String, String), String>,
     unavailable: &mut Vec<OverlapUnavailable>,
     truncated: &mut BTreeMap<String, OverlapTruncated>,
-) -> Result<(), Error> {
+) -> Result<Option<(shared_types::WorktreeChangedRanges, usize)>, Error> {
     let key = (owner.path.clone(), base.to_owned());
-    if changes.contains_key(&key) || unavailable.iter().any(|entry| entry.owner == owner.path) {
-        return Ok(());
+    if unavailable.iter().any(|entry| entry.owner == owner.path) {
+        return Ok(None);
     }
     if !Path::new(&owner.path).exists() {
         unavailable.push(OverlapUnavailable {
             owner: owner.path.clone(),
             reason: OverlapUnavailableReason::Missing,
         });
-        return Ok(());
+        return Ok(None);
     }
     match git_engine::changed_ranges(&owner.path, base) {
         Ok(files) => {
             record_truncation(&owner.path, &files, truncated);
-            changes.insert(key, files);
-            Ok(())
+            let bytes = serde_json::to_vec(&files)
+                .map_err(|_| Error::Validation { reason: GENERATION_ENCODING.to_owned() })?;
+            change_digests.insert(key, format!("{:x}", Sha256::digest(&bytes)));
+            let byte_count = bytes.len();
+            if byte_count > MAX_CACHED_DIFF_BYTES {
+                mark_cache_truncated(&owner.path, truncated);
+                return Ok(None);
+            }
+            Ok(Some((files, byte_count)))
         }
         Err(Error::Repo { operation, .. }) if operation == REPOSITORY_OPEN_OPERATION => {
             mark_unavailable(owner, unavailable);
-            Ok(())
+            Ok(None)
         }
         Err(Error::Validation { .. }) if !Path::new(&owner.path).exists() => {
             mark_unavailable(owner, unavailable);
-            Ok(())
+            Ok(None)
         }
         Err(error) => Err(error),
     }
+}
+
+fn mark_cache_truncated(owner: &str, truncated: &mut BTreeMap<String, OverlapTruncated>) {
+    let entry = truncated.entry(owner.to_owned()).or_insert_with(|| OverlapTruncated {
+        owner: owner.to_owned(),
+        files: false,
+        paths: Vec::new(),
+    });
+    entry.files = true;
 }
 
 fn mark_unavailable(owner: &Worktree, unavailable: &mut Vec<OverlapUnavailable>) {
@@ -258,7 +287,7 @@ fn intersecting(
     let mut right_hits = BTreeSet::new();
     for left_range in &left.ranges {
         for right_range in &right.ranges {
-            if ranges_intersect(left_range, right_range) {
+            if ranges_intersect(left_range, right_range, &left.ranges, &right.ranges) {
                 left_hits.insert((left_range.start, left_range.end));
                 right_hits.insert((right_range.start, right_range.end));
             }
@@ -270,11 +299,32 @@ fn intersecting(
     )
 }
 
-fn ranges_intersect(left: &ChangedLineRange, right: &ChangedLineRange) -> bool {
+fn ranges_intersect(
+    left: &ChangedLineRange,
+    right: &ChangedLineRange,
+    left_ranges: &[ChangedLineRange],
+    right_ranges: &[ChangedLineRange],
+) -> bool {
     match (left.start == left.end, right.start == right.end) {
         (true, true) => left.start == right.start,
-        (true, false) => right.start <= left.start && left.start < right.end,
-        (false, true) => left.start <= right.start && right.start < left.end,
+        (true, false) => {
+            edit_spans_anchor(right_ranges, left.start) && touches_anchor_side(right, left.start)
+        }
+        (false, true) => {
+            edit_spans_anchor(left_ranges, right.start) && touches_anchor_side(left, right.start)
+        }
         (false, false) => left.start < right.end && right.start < left.end,
     }
+}
+
+fn edit_spans_anchor(ranges: &[ChangedLineRange], anchor: u32) -> bool {
+    let Some(next_line) = anchor.checked_add(1) else {
+        return false;
+    };
+    ranges.iter().any(|range| range.start <= anchor && anchor < range.end)
+        && ranges.iter().any(|range| range.start <= next_line && next_line < range.end)
+}
+
+fn touches_anchor_side(range: &ChangedLineRange, anchor: u32) -> bool {
+    range.start <= anchor.saturating_add(1) && anchor < range.end
 }

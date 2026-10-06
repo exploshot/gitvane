@@ -713,7 +713,14 @@ pub async fn get_worktree_overlaps(
     repo_path: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<WorktreeOverlapReport, IpcError> {
-    let stacks = list_stacks_for_repository_impl(store.inner(), repo_path.clone()).await?;
+    evaluate_worktree_overlaps(repo_path, Arc::clone(store.inner())).await
+}
+
+pub async fn evaluate_worktree_overlaps(
+    repo_path: String,
+    store: Arc<store::SqlStore>,
+) -> Result<WorktreeOverlapReport, IpcError> {
+    let stacks = list_stacks_for_repository_impl(store.as_ref(), repo_path.clone()).await?;
     dispatch::run_repository_workdir_operation(
         repo_path,
         GitOperationKind::HeavyRead,

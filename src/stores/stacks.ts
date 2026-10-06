@@ -1,4 +1,6 @@
 import { defineStore } from 'pinia'
+import { isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 
 import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
@@ -69,6 +71,7 @@ import type {
   StackRestorePoint,
   StackReconciliation,
   StackBranchSummary,
+  WorktreeOverlapReport,
 } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
 
@@ -87,6 +90,8 @@ export interface UpstreamMergeBanner {
 }
 
 interface StackRepoState {
+  overlapReport: WorktreeOverlapReport | null
+  overlapError: IpcError | null
   loadState: StackLoadState
   stacks: Stack[]
   loadError: IpcError | null
@@ -167,6 +172,7 @@ interface StackRepoState {
 
 function initialRepoState(): StackRepoState {
   return {
+    overlapReport: null, overlapError: null,
     loadState: 'idle', stacks: [], loadError: null, selectedStackId: null,
     reconciliationByStack: {}, reconciliationErrors: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
@@ -328,6 +334,7 @@ function newJobId(prefix: string): Promise<JobId> {
 }
 
 interface StackStoreState {
+  overlapGenerations: Record<string, number>
   repos: Record<string, StackRepoState>
   revisions: Record<string, number>
   reloading: Record<string, boolean>
@@ -368,6 +375,18 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 }
 
 const reloadFlights = new WeakMap<object, Map<string, Promise<void>>>()
+const overlapListeners = new WeakMap<object, Promise<void>>()
+const OVERLAP_GENERATION_CHANGED_EVENT = 'worktree-overlap-generation-changed'
+
+function isOverlapGenerationChanged(value: unknown): value is { repoPath: string; generation: string } {
+  return isRecord(value) && typeof value.repoPath === 'string' && value.repoPath.length > 0 &&
+    typeof value.generation === 'string' && value.generation.length > 0
+}
+
+function isWorktreeOverlapReport(value: unknown): value is WorktreeOverlapReport {
+  return isRecord(value) && typeof value.generation === 'string' && value.generation.length > 0 &&
+    Array.isArray(value.overlaps) && Array.isArray(value.unavailable) && Array.isArray(value.truncated)
+}
 
 function isStackBranchSummary(value: unknown): value is StackBranchSummary {
   return isRecord(value) && typeof value.branchName === 'string' &&
@@ -402,6 +421,7 @@ function isStackBranchSummaryList(value: unknown, stack: Stack): value is StackB
 
 export const useStacksStore = defineStore('stacks', {
   state: (): StackStoreState => ({
+    overlapGenerations: {},
     repos: {}, revisions: {}, reloading: {}, generations: {}, reconciliationGenerations: {}, branchSummaryGenerations: {}, previewGenerations: {}, joinGenerations: {},
     submissionGenerations: {}, importDetectionGenerations: {}, restorePointGenerations: {},
   }),
@@ -423,6 +443,38 @@ export const useStacksStore = defineStore('stacks', {
     },
   },
   actions: {
+    ensureOverlapListener(): void {
+      if (!isTauri() || overlapListeners.has(this)) return
+      const listening = listen<unknown>(OVERLAP_GENERATION_CHANGED_EVENT, event => {
+        if (!isOverlapGenerationChanged(event.payload)) return
+        if (this.repos[event.payload.repoPath] === undefined) return
+        if (this.repos[event.payload.repoPath].overlapReport?.generation === event.payload.generation) return
+        void this.refreshOverlaps(event.payload.repoPath)
+      }).then(() => undefined)
+      overlapListeners.set(this, listening)
+      void listening.catch((reason: unknown) => {
+        overlapListeners.delete(this)
+        for (const repoPath of Object.keys(this.repos)) {
+          this.repoState(repoPath).overlapError = toIpcError(reason, STACK_COPY.ipcFailed)
+        }
+      })
+    },
+    async refreshOverlaps(repoPath: string): Promise<void> {
+      const state = this.repoState(repoPath)
+      const generation = (this.overlapGenerations[repoPath] ?? 0) + 1
+      this.overlapGenerations[repoPath] = generation
+      try {
+        const result = await commands.getWorktreeOverlaps(repoPath)
+        if (this.overlapGenerations[repoPath] !== generation) return
+        if (result.status === 'error') throw result.error
+        if (!isWorktreeOverlapReport(result.data)) throw malformedPayloadError()
+        state.overlapReport = result.data
+        state.overlapError = null
+      } catch (reason: unknown) {
+        if (this.overlapGenerations[repoPath] !== generation) return
+        state.overlapError = toIpcError(reason, STACK_COPY.ipcFailed)
+      }
+    },
     async getStackProviderProjection(repoPath: string, stack: Stack) {
       return commands.getStackProviderProjection(repoPath, stack)
     },
@@ -554,6 +606,8 @@ export const useStacksStore = defineStore('stacks', {
     },
     async load(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
+      this.ensureOverlapListener()
+      void this.refreshOverlaps(repoPath)
       const generation = (this.generations[repoPath] ?? 0) + 1
       this.generations[repoPath] = generation
       state.loadState = 'loading'

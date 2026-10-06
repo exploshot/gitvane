@@ -5,8 +5,9 @@ compile_error!("The mcp-bridge feature is restricted to debug builds.");
 #[cfg(all(feature = "wdio-webdriver", not(debug_assertions)))]
 compile_error!("The wdio-webdriver feature is restricted to debug builds.");
 
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use providers_remote::TransportLimits;
@@ -66,6 +67,10 @@ const E2E_MCP_QA_PROFILE: bool = cfg!(feature = "mcp-bridge");
 const E2E_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = true;";
 const RELEASE_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = false;";
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
+const OVERLAP_DEBOUNCE: Duration = Duration::from_millis(250);
+const OVERLAP_EPOCH_STEP: u64 = 1;
+const OVERLAP_STATE_UNAVAILABLE: &str = "overlap watch state is unavailable";
+const OVERLAP_EPOCH_EXHAUSTED: &str = "overlap watch epoch is exhausted";
 const COMMIT_GRAPH_STORE_ALREADY_MANAGED: &str = "commit graph store state is already managed";
 const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
 const STACK_RECOVERY_SCAN_PREFIX: &str = "stack operation recovery scan";
@@ -307,18 +312,83 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         app_data_dir.clone(),
     )));
     app.manage(Arc::new(workspace_runtime::review_precompute::ReviewPrecomputeQueue::default()));
-    let event_app = app.handle().clone();
-    app.manage(std::sync::Arc::new(ngg::repository_watch::RepositoryWatchService::new(
-        move |event| {
-            event_app
-                .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, event)
-                .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-        },
-    )));
     let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
     app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
     let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
-    app.manage(workspace_runtime::agent_bus::BusService);
+    app.manage(workspace_runtime::agent_bus::BusService::default());
+    let event_app = app.handle().clone();
+    let overlap_store = Arc::clone(&sql_store);
+    let overlap_epochs = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
+    let overlap_generations = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+    app.manage(Arc::new(ngg::repository_watch::RepositoryWatchService::new(move |event| {
+        event_app
+            .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, &event)
+            .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })?;
+        if event.error.is_some() || event.unavailable_reason.is_some() {
+            return Ok(());
+        }
+        let repo_path = event.repo_path;
+        let epoch = {
+            let mut epochs = overlap_epochs.lock().map_err(|_| shared_errors::Error::Ipc {
+                detail: OVERLAP_STATE_UNAVAILABLE.to_owned(),
+            })?;
+            let current = epochs.entry(repo_path.clone()).or_insert(0);
+            *current = current.checked_add(OVERLAP_EPOCH_STEP).ok_or_else(|| {
+                shared_errors::Error::Ipc { detail: OVERLAP_EPOCH_EXHAUSTED.to_owned() }
+            })?;
+            *current
+        };
+        let task_app = event_app.clone();
+        let task_store = Arc::clone(&overlap_store);
+        let task_epochs = Arc::clone(&overlap_epochs);
+        let task_generations = Arc::clone(&overlap_generations);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(OVERLAP_DEBOUNCE).await;
+            let result = async {
+                let is_latest = {
+                    let current = task_epochs.lock().map_err(|_| shared_errors::Error::Ipc {
+                        detail: OVERLAP_STATE_UNAVAILABLE.to_owned(),
+                    })?;
+                    current.get(&repo_path) == Some(&epoch)
+                };
+                if !is_latest {
+                    return Ok(());
+                }
+                let report =
+                    ngg::stack_commands::evaluate_worktree_overlaps(repo_path.clone(), task_store)
+                        .await
+                        .map_err(ngg::error::IpcError::into_shared_error)?;
+                let current = task_epochs.lock().map_err(|_| shared_errors::Error::Ipc {
+                    detail: OVERLAP_STATE_UNAVAILABLE.to_owned(),
+                })?;
+                if current.get(&repo_path) != Some(&epoch) {
+                    return Ok(());
+                }
+                let mut generations = task_generations.lock().map_err(|_| {
+                    shared_errors::Error::Ipc { detail: OVERLAP_STATE_UNAVAILABLE.to_owned() }
+                })?;
+                if generations.get(&repo_path) == Some(&report.generation) {
+                    return Ok(());
+                }
+                generations.insert(repo_path.clone(), report.generation.clone());
+                let change = workspace_runtime::agent_bus::OverlapGenerationChanged {
+                    repo_path,
+                    generation: report.generation,
+                };
+                task_app
+                    .state::<workspace_runtime::agent_bus::BusService>()
+                    .publish_overlap(change.clone());
+                task_app
+                    .emit(workspace_runtime::agent_bus::OVERLAP_GENERATION_CHANGED_EVENT, change)
+                    .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+            }
+            .await;
+            if let Err(error) = result {
+                eprintln!("overlap watch evaluation failed: {error}");
+            }
+        });
+        Ok(())
+    })));
     let corpus_event_app = app.handle().clone();
     ngg::dependency_insights_commands::implementation::initialize(
         app_data_dir.clone(),

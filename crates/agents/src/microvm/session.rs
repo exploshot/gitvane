@@ -2763,6 +2763,9 @@ impl AgentRunner for MicroVmRunner {
         let selected_cli_profile = self.selected_cli_profile.clone();
         Box::pin(async move {
             context.input.validate()?;
+            if context.account_lease.as_ref().is_some_and(|lease| lease.run_id != context.run_id) {
+                return Err(Error::AgentRun { reason: AgentRunError::InvalidRequest });
+            }
             if context.required_isolation != IsolationClass::MicroVm {
                 return Err(refused(
                     MicroVmStage::Preflight,
@@ -2831,8 +2834,6 @@ impl AgentRunner for MicroVmRunner {
             }
             session.close_stdin().await?;
             let handle = session.into_run_handle_with_guest(events, attempt, guest_mcp)?;
-            let mut events = handle.take_micro_vm_events()?;
-            tokio::spawn(async move { while events.recv().await.is_some() {} });
             Ok(handle)
         })
     }

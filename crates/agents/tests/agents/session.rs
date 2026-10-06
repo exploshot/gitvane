@@ -2960,6 +2960,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
     let early_exit = Arc::clone(&fixture.early_exit);
     let exit_notify = Arc::clone(&fixture.exit_notify);
     let context = RunContext {
+        account_lease: None,
         run_id,
         attempt: RunAttempt::new(1),
         worktree: fixture.worktree.clone(),
@@ -3007,6 +3008,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
     )
     .expect("runner");
     let handle = runner.start(context).await.expect("run start");
+    let _output = handle.take_output().await.expect("run output receiver");
     assert!(frames.lock().expect("frames").iter().any(|frame| frame.starts_with(b"mcp-install:")));
     early_exit.store(true, Ordering::Release);
     exit_notify.notify_one();

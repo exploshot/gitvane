@@ -1,3 +1,4 @@
+use crate::AccountLease;
 use crate::microvm::session::McpHostChannel;
 use crate::{
     LeaseService, OwnedProcess, PublicationPermit, RawOutputReceiver, RawOutputUpdate,
@@ -502,6 +503,7 @@ enum PublicationState {
 pub struct RunContext {
     pub run_id: AgentRunId,
     pub attempt: RunAttempt,
+    pub account_lease: Option<AccountLease>,
     pub worktree: AgentWorktreeIdentity,
     pub required_isolation: IsolationClass,
     pub lease_fence: RepositoryLeaseFence,

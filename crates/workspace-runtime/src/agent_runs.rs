@@ -798,7 +798,14 @@ impl RunServices {
             .lifecycle
             .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
             .await?;
-        let started = self.start_prepared(prepared.clone(), grant, launch).await;
+        let started = self
+            .start_prepared(
+                prepared.clone(),
+                grant,
+                launch,
+                account_lease.as_ref().map(|guard| guard.lease()).transpose()?.cloned(),
+            )
+            .await;
         match started {
             Ok((running, handle, host_mcp)) => {
                 let handle = Arc::new(handle);
@@ -1064,6 +1071,7 @@ impl RunServices {
         prepared: AgentRunRecord,
         grant: RunGrant,
         mut launch: agents::WorkerProcessLaunch,
+        account_lease: Option<agents::AccountLease>,
     ) -> Result<(AgentRunRecord, RunHandle, Option<(RunToolGrant, EffectiveConfiguration)>)> {
         let RunGrant { permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
@@ -1140,6 +1148,7 @@ impl RunServices {
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
+            account_lease,
             worktree: identity,
             required_isolation: prepared.run.required_isolation,
             lease_fence: permit.grant().record().fence(),

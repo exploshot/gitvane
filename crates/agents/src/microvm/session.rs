@@ -185,39 +185,51 @@ impl ContainedWorkerSession for NativeWorkerSession {
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         let stream = Arc::clone(&self.stream);
+        let reader_stream = Arc::clone(&stream);
+        let state = Arc::clone(&self.state);
         let id = self.id.clone();
+        let acknowledge_id = id.clone();
+        let events = &mut self.events;
         let request = task_protocol::encode_request(task);
+        let output_updates = task.limits().output_updates;
+        let runtime = task.limits().max_runtime;
         Box::pin(async move {
             let request = request?;
             tokio::task::spawn_blocking(move || {
-                let mut stream = lock(&stream, &id)?;
-                stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
+                let mut stream = lock(&stream, &acknowledge_id)?;
+                stream
+                    .write_all(&request)
+                    .map_err(|_| failed(MicroVmStage::Stream, &acknowledge_id))?;
                 GuestTaskProtocol::new().acknowledge(&mut *stream)
             })
             .await
-            .map_err(|_| failed(MicroVmStage::Handshake, &self.id))??;
-            let stream = Arc::clone(&self.stream);
-            let id = self.id.clone();
-            let state = Arc::clone(&self.state);
-            let output_updates = task.limits().output_updates;
-            let deadline =
-                std::time::Instant::now() + task.limits().max_runtime + task_protocol::FRAME_DRAIN;
+            .map_err(|_| failed(MicroVmStage::Handshake, &id))??;
+            let deadline = Instant::now() + runtime + task_protocol::FRAME_DRAIN;
             let (sender, receiver) = mpsc::channel(EVENT_QUEUE_CAPACITY);
+            let reader_id = id.clone();
             let _reader = std::thread::Builder::new()
                 .name(TASK_READER_NAME.to_owned())
                 .spawn(move || {
-                    read_worker_events(stream, state, id, output_updates, deadline, sender)
+                    read_worker_events(
+                        reader_stream,
+                        state,
+                        reader_id,
+                        output_updates,
+                        deadline,
+                        sender,
+                    )
                 })
-                .map_err(|_| failed(MicroVmStage::Stream, &self.id))?;
-            self.events = Some(receiver);
+                .map_err(|_| failed(MicroVmStage::Stream, &id))?;
+            *events = Some(receiver);
             Ok(())
         })
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        let id = self.id.clone();
+        let events = &mut self.events;
         Box::pin(async move {
-            let id = self.id.clone();
-            let receiver = self.events.as_mut().ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+            let receiver = events.as_mut().ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
             receiver.recv().await.transpose()
         })
     }
@@ -226,15 +238,17 @@ impl ContainedWorkerSession for NativeWorkerSession {
         let state = Arc::clone(&self.state);
         let sessions = Arc::clone(&self.sessions);
         let id = self.id.clone();
+        let stop_id = id.clone();
         let grace = self.grace;
         Box::pin(async move {
-            let report = tokio::task::spawn_blocking(move || stop_worker_state(&state, &id, grace))
-                .await
-                .map_err(|_| failed(MicroVmStage::Stop, &self.id))??;
+            let report =
+                tokio::task::spawn_blocking(move || stop_worker_state(&state, &stop_id, grace))
+                    .await
+                    .map_err(|_| failed(MicroVmStage::Stop, &id))??;
             if clean(&report) {
-                let _removed = lock(&sessions, &self.id)?
-                    .remove(&self.id)
-                    .ok_or_else(|| failed(MicroVmStage::Stop, &self.id))?;
+                let _removed = lock(&sessions, &id)?
+                    .remove(&id)
+                    .ok_or_else(|| failed(MicroVmStage::Stop, &id))?;
             }
             Ok(report)
         })
@@ -285,8 +299,12 @@ impl Read for DeadlineVmReader<'_> {
             return Err(io::ErrorKind::TimedOut.into());
         }
         let timeout = libc::timeval {
-            tv_sec: remaining.as_secs() as libc::time_t,
-            tv_usec: remaining.subsec_micros().max(1).into(),
+            tv_sec: remaining.as_secs().try_into().map_err(|_| io::ErrorKind::InvalidInput)?,
+            tv_usec: remaining
+                .subsec_micros()
+                .max(1)
+                .try_into()
+                .map_err(|_| io::ErrorKind::InvalidInput)?,
         };
         let configured = unsafe {
             libc::setsockopt(

@@ -213,9 +213,16 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
 
   async function setActivation(serverId: string, active: boolean): Promise<void> {
     const path = repositoryPath.value
-    const server = configuration.value?.servers.find(row => row.serverId === serverId && row.definition !== null)
+    const server = configuration.value?.servers.find(row => row.serverId === serverId)
     if (busy.value || path === null || server === undefined) return
-    const definitionDigest = server.effectiveDigest
+    let definitionDigest: string
+    if (active) {
+      if (server.definition === null) return
+      definitionDigest = server.effectiveDigest
+    } else {
+      if (server.activation === null) return
+      definitionDigest = server.activation.definitionDigest
+    }
     const epoch = generation
     const selectedRun = runId.value
     busy.value = true

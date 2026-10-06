@@ -25,10 +25,11 @@ onBeforeUnmount(() => { tooling.reset() })
 const allowedTools = computed(() => tooling.preview?.policyDecisions.filter(row => row.decision === 'allowed').map(row => row.tool) ?? [])
 const configuredServers = computed(() => tooling.configuration?.servers.filter(row => row.definition !== null) ?? [])
 const orphanedServers = computed(() => tooling.configuration?.servers.filter(row => row.definition === null) ?? [])
-const selectedServer = computed(() => configuredServers.value.find(row => row.serverId === selectedServerId.value))
+const selectedServer = computed(() => tooling.configuration?.servers.find(row => row.serverId === selectedServerId.value))
 const activationState = computed(() => {
   const server = selectedServer.value
   if (server === undefined || server.activation === null) return copy.activationUnknown
+  if (server.definition === null) return server.activation.active ? copy.orphanedActive : copy.orphanedInactive
   if (server.activation.definitionDigest !== server.effectiveDigest) return copy.activationStale
   return server.activation.active ? copy.activationCurrent : copy.activationInactive
 })
@@ -108,14 +109,15 @@ function activate(active: boolean): void {
       <p v-if="tooling.configurationError" role="alert" data-ui="agent-tooling.configuration-error">{{ agentToolingFailureLabel(tooling.configurationError) }}</p>
       <GcButton v-if="tooling.configurationError" size="row" @click="tooling.refreshConfiguration()">{{ copy.retry }}</GcButton>
       <label class="block text-gc-12 text-tx2">{{ copy.serverId }}
-        <select v-model="selectedServerId" :disabled="tooling.busy || configuredServers.length === 0"
+        <select v-model="selectedServerId" :disabled="tooling.busy || (configuredServers.length === 0 && orphanedServers.length === 0)"
           class="w-full rounded border border-bd bg-bg text-tx1" data-ui="agent-tooling.server-select">
           <option value="">{{ copy.selectServer }}</option>
           <option v-for="server in configuredServers" :key="server.serverId" :value="server.serverId">{{ server.serverId }}</option>
+          <option v-for="server in orphanedServers" :key="server.serverId" :value="server.serverId">{{ server.serverId }}</option>
         </select>
       </label>
-      <p v-if="configuredServers.length === 0 && !tooling.loading && !tooling.configurationError">{{ copy.noServers }}</p>
-      <p v-if="selectedServer" class="break-all text-gc-11_5 text-tx3" data-ui="agent-tooling.effective-digest">
+      <p v-if="configuredServers.length === 0 && orphanedServers.length === 0 && !tooling.loading && !tooling.configurationError">{{ copy.noServers }}</p>
+      <p v-if="selectedServer?.definition" class="break-all text-gc-11_5 text-tx3" data-ui="agent-tooling.effective-digest">
         {{ copy.definitionDigest }}: {{ selectedServer.effectiveDigest }}
       </p>
       <p data-ui="agent-tooling.activation-state" class="break-all text-gc-12 text-tx2">
@@ -125,8 +127,8 @@ function activate(active: boolean): void {
         {{ copy.recordedDefinitionDigest }}: {{ selectedServer.activation.definitionDigest }}
       </p>
       <div class="flex gap-gc-8">
-        <GcButton data-ui="agent-tooling.activate" :disabled="tooling.busy || !selectedServer" @click="activate(true)">{{ copy.activate }}</GcButton>
-        <GcButton data-ui="agent-tooling.deactivate" :disabled="tooling.busy || !selectedServer" @click="activate(false)">{{ copy.deactivate }}</GcButton>
+        <GcButton data-ui="agent-tooling.activate" :disabled="tooling.busy || !selectedServer?.definition" @click="activate(true)">{{ copy.activate }}</GcButton>
+        <GcButton data-ui="agent-tooling.deactivate" :disabled="tooling.busy || !selectedServer?.activation" @click="activate(false)">{{ copy.deactivate }}</GcButton>
       </div>
       <ul v-if="tooling.configuration" data-ui="agent-tooling.activations">
         <li v-for="server in configuredServers" :key="server.serverId" class="break-all text-gc-12 text-tx2">

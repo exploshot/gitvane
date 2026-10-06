@@ -177,6 +177,53 @@ describe('agent tooling panel', () => {
     wrapper.unmount()
   })
 
+  it('deactivates a stale configured server with its recorded digest', async () => {
+    recordedActivation = { repositoryIdentity: 'repository', serverId, definitionDigest: digestA,
+      active: true, updatedAtMs: Date.now() }
+    effectiveDigest = digestB
+    ipc.setMcpServerActivation.mockImplementationOnce(async (_path, selectedId, definitionDigest, active) => {
+      if (selectedId !== serverId || definitionDigest !== digestA || active) {
+        throw toolingRefusal('serverActivationRejected')
+      }
+      recordedActivation = { repositoryIdentity: 'repository', serverId, definitionDigest, active, updatedAtMs: Date.now() }
+      return recordedActivation
+    })
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-tooling.server-select"]').setValue(serverId)
+    expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationStale)
+    await wrapper.get('[data-ui="agent-tooling.deactivate"]').trigger('click')
+    await flushPromises()
+    expect(ipc.setMcpServerActivation).toHaveBeenCalledWith(repositoryPath, serverId, digestA, false)
+    expect(store.error).toBeNull()
+    expect(recordedActivation?.active).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('deactivates an orphaned active server without allowing activation', async () => {
+    const orphanServerId = 'removed.server'
+    recordedActivation = { repositoryIdentity: 'repository', serverId: orphanServerId, definitionDigest: digestB,
+      active: true, updatedAtMs: Date.now() }
+    ipc.getToolingConfigurationStatus.mockImplementation(async () => ({
+      servers: [{ serverId: orphanServerId, effectiveDigest: digestB, definition: null, activation: recordedActivation }],
+      approvalScope: 'global', approvedTools: [],
+    }))
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-tooling.server-select"]').setValue(orphanServerId)
+    expect(wrapper.get('[data-ui="agent-tooling.activate"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="agent-tooling.deactivate"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-ui="agent-tooling.recorded-digest"]').text()).toContain(digestB)
+    await store.setActivation(orphanServerId, true)
+    expect(ipc.setMcpServerActivation).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="agent-tooling.deactivate"]').trigger('click')
+    await flushPromises()
+    expect(ipc.setMcpServerActivation).toHaveBeenCalledWith(repositoryPath, orphanServerId, digestB, false)
+    expect(store.error).toBeNull()
+    expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.orphanedInactive)
+    wrapper.unmount()
+  })
+
   it('shows persisted and orphaned activations after reopening', async () => {
     const first = panel()
     await flushPromises()

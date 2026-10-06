@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LANE_PATH = ROOT / 'tools/ci/lane_population.py'
+CI_TARGETS_PATH = ROOT / 'ci/tests/test_consolidated_integration_targets.py'
 TOKEN = re.compile(r'\s+|//[^\n]*|/\*|(?:br|r)?#*"(?:\\.|[^"\\])*"#*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|.', re.S)
 ATTRIBUTE_START = ('#', '[')
 TEST_ATTRIBUTES = (('test',), ('tokio', ':', ':', 'test'))
@@ -342,6 +343,32 @@ def replace_assignment(source, name, value):
     return source
 
 
+def assignment_value(source, name):
+    tree = ast.parse(source)
+    matches = [node.value for node in tree.body if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name]
+    if len(matches) != 1:
+        raise ValueError(f'{name}: expected one assignment')
+    return ast.literal_eval(matches[0])
+
+
+def ci_target_pins(source):
+    modules = assignment_value(source, 'EXPECTED_MODULES')
+    if not modules:
+        raise ValueError('EXPECTED_MODULES: empty population')
+    updated = {}
+    for crate, (directory, _) in modules.items():
+        tests = ROOT / crate / 'tests'
+        count = len(list(tests.glob('*.rs')))
+        if not count:
+            raise ValueError(f'{crate}: empty module population')
+        updated[crate] = (directory, count)
+    source = replace_assignment(source, 'EXPECTED_MODULES', updated)
+    account_pool = len(source_tests(ROOT / 'crates/agents/tests/account_pool.rs'))
+    if not account_pool:
+        raise ValueError('agents/account_pool: empty population')
+    return replace_assignment(source, 'ACCOUNT_POOL_TEST_COUNT', account_pool)
+
+
 def docs_count(source, expression, label, count):
     pattern = re.compile(expression)
     matches = list(pattern.finditer(source))
@@ -372,7 +399,11 @@ def updated_files(lane):
         if count == 0:
             raise ValueError(f'{label}: empty population')
         docs = docs_count(docs, DOC_COUNT_PATTERNS[label], label, count)
-    return {LANE_PATH: source, ROOT / 'CLAUDE.md': docs}
+    return {
+        LANE_PATH: source,
+        CI_TARGETS_PATH: ci_target_pins(CI_TARGETS_PATH.read_text()),
+        ROOT / 'CLAUDE.md': docs,
+    }
 
 
 def main(argv=None):

@@ -193,6 +193,21 @@ class LanePopulationTests(unittest.TestCase):
             module.EXPECTED_NAME_DIGESTS['gitvane-daemon/daemon_unit'],
         )
 
+    def test_owned_process_inventory_excludes_deferred_worker_lifecycle(self):
+        source = Path(__file__).resolve().parents[3] / 'crates/daemon/tests/owned_process.rs'
+        body = source.read_text()
+        names = re.findall(
+            r'#\[(?:tokio::)?test\]\s*(?:async\s+)?fn\s+(\w+)', body,
+        )
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertNotIn('#[ignore', body)
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['gitvane-daemon/owned_process'],
+        )
+
     def test_consolidated_population_uses_only_the_approved_targets(self):
         package, _, features, _ = module.FEATURE_TESTS
         identities = set(module.CONSOLIDATED_TESTS)

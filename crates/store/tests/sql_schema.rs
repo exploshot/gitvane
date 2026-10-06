@@ -4,8 +4,8 @@ use store::sql_schema::{
     advisory_corpus_pointer, agent_artifacts, agent_run_inbox_wakes, agent_run_provenance,
     agent_run_steps, agent_run_unread_output, agent_runs, agent_tool_calls, bus_clock_state,
     bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_threads,
-    conditional_request_validator, dependency_analysis_provenance, draft_comment,
-    dropped_entity_change, durable_account_registry, durable_app_settings,
+    conditional_request_validator, conflict_agent_drafts, dependency_analysis_provenance,
+    draft_comment, dropped_entity_change, durable_account_registry, durable_app_settings,
     durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
     durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
     durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
@@ -724,6 +724,22 @@ fn every_declared_column_survives_the_applied_migrations() {
         )
         .expect("local agent review suggestions projection");
     assert!(agent_review_suggestions.is_empty());
+    covered += 1;
+
+    let conflict_drafts = conflict_agent_drafts::table
+        .select((
+            conflict_agent_drafts::run_id,
+            conflict_agent_drafts::repository_identity,
+            conflict_agent_drafts::operation_id,
+            conflict_agent_drafts::branch_name,
+            conflict_agent_drafts::bundle_json,
+            conflict_agent_drafts::proposal_json,
+            conflict_agent_drafts::state,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, String, Option<String>, String)>(&mut connection)
+        .expect("conflict agent draft projection");
+    assert!(conflict_drafts.is_empty());
     covered += 1;
 
     let review_analyses = review_analysis::table

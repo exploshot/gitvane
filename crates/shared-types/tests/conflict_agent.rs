@@ -1,6 +1,7 @@
 use shared_types::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, ConflictAgentBundle,
-    ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages, ConflictBlob,
+    ConflictAgentDraft, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentProposal,
+    ConflictAgentStages, ConflictBlob, ConflictResolution, ConflictResolutionChoice,
     IsolationClass, RunKind, StackId, StackOperationId,
 };
 
@@ -79,4 +80,35 @@ fn conflict_bundle_cannot_be_attached_to_a_non_conflict_run() {
         input,
     );
     assert!(request.is_err());
+}
+
+#[test]
+fn conflict_agent_draft_round_trips_with_its_run_id_and_proposal() {
+    let draft = ConflictAgentDraft {
+        run_id: AgentRunId::from_bytes([2; 16]),
+        proposal: Some(ConflictAgentProposal {
+            node: node(),
+            resolutions: vec![ConflictResolution {
+                path: "src/lib.rs".to_owned(),
+                choice: ConflictResolutionChoice::Ours,
+            }],
+        }),
+    };
+    let wire = serde_json::to_value(&draft).expect("draft wire");
+    let restored: ConflictAgentDraft = serde_json::from_value(wire).expect("restored draft");
+    assert_eq!(restored.run_id, draft.run_id);
+    assert_eq!(
+        restored.proposal.as_ref().expect("proposal").node,
+        draft.proposal.as_ref().expect("proposal").node
+    );
+    assert_eq!(restored.proposal.as_ref().expect("proposal").resolutions[0].path, "src/lib.rs");
+}
+
+#[test]
+fn conflict_agent_run_without_proposal_round_trips() {
+    let draft = ConflictAgentDraft { run_id: AgentRunId::from_bytes([3; 16]), proposal: None };
+    let wire = serde_json::to_value(&draft).expect("run wire");
+    let restored: ConflictAgentDraft = serde_json::from_value(wire).expect("restored run");
+    assert_eq!(restored.run_id, draft.run_id);
+    assert!(restored.proposal.is_none());
 }

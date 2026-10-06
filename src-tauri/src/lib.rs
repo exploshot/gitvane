@@ -140,6 +140,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
             conflict_agent_commands::get_conflict_agent_bundle,
             conflict_agent_commands::dispatch_conflict_agent,
             conflict_agent_commands::get_conflict_agent_proposal,
+            conflict_agent_commands::get_conflict_agent_draft,
+            conflict_agent_commands::discard_conflict_agent_proposal,
             conflict_agent_commands::accept_conflict_agent_proposal,
             agent_run_commands::get_agent_run,
             agent_run_commands::get_agent_run_detail,

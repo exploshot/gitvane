@@ -5,7 +5,10 @@ use std::process::{self, Command};
 use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
 use rustix::{fs::Mode, process::umask};
 use shared_errors::Error;
-use shared_types::{ConflictResolution, ConflictResolutionChoice};
+use shared_types::{
+    ConflictAgentNodeIdentity, ConflictResolution, ConflictResolutionChoice, StackId,
+    StackOperationId,
+};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
@@ -30,6 +33,31 @@ const EXECUTABLE_RESTRICTED_PERMISSIONS: u32 = 0o700;
 const UMASK_TEST_CHILD: &str = "GITVANE_CONFLICT_UMASK_TEST_CHILD";
 const OVERSIZED_CONFLICT_BYTES: u64 = 8 * 1024 * 1024 + 1;
 const OVERSIZED_CONFLICT_BLOB_BYTES: usize = 64 * 1024 * 1024 + 1;
+
+#[test]
+fn conflict_agent_bundle_seals_only_the_paused_conflict_set() {
+    let fixture = build_fixture("agent-bundle");
+    let path = fixture.path.to_str().expect("repository path");
+    let conflicts = git_engine::get_merge_conflicts(path).expect("conflicts");
+    assert_eq!(conflicts.len(), EXPECTED_CONFLICT_COUNT);
+    let node = ConflictAgentNodeIdentity {
+        stack_id: StackId::new("stack-a".to_owned()),
+        operation_id: StackOperationId::new("operation-a".to_owned()),
+        branch_name: "feature/a".to_owned(),
+    };
+    let expected = vec![CONFLICT_FILE.to_owned()];
+    let bundle = git_engine::seal_conflict_agent_bundle(node.clone(), &expected, conflicts.clone())
+        .expect("sealed bundle");
+    assert_eq!(bundle.paths().len(), EXPECTED_CONFLICT_COUNT);
+    assert_eq!(bundle.paths()[0].path, CONFLICT_FILE);
+    assert!(bundle.paths()[0].stages.ours.is_some());
+    assert!(matches!(
+        git_engine::seal_conflict_agent_bundle(node, &[SECOND_CONFLICT_FILE.to_owned()], conflicts),
+        Err(Error::ConflictAgentRefused {
+            reason: shared_errors::ConflictAgentRefusal::Unavailable
+        })
+    ));
+}
 
 struct Fixture {
     path: PathBuf,

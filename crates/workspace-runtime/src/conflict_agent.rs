@@ -2,9 +2,8 @@ use std::collections::BTreeSet;
 
 use shared_errors::{ConflictAgentRefusal, Error, Result};
 use shared_types::{
-    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentProposal,
-    ConflictAgentStages, ConflictResolution, MergeConflict, StackOperation, StackOperationKind,
-    StackOperationState, StackPauseReason,
+    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentProposal, ConflictResolution,
+    MergeConflict, StackOperation, StackOperationKind, StackOperationState, StackPauseReason,
 };
 
 pub fn bundle_for_paused_node(
@@ -67,32 +66,14 @@ pub fn seal_paused_conflicts(
             pause.branch_name == branch_name && pause.reason == StackPauseReason::Conflict
         })
         .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
-    let expected: BTreeSet<&str> = pause.conflicted_paths.iter().map(String::as_str).collect();
-    let actual: BTreeSet<&str> = conflicts.iter().map(|conflict| conflict.path.as_str()).collect();
-    if expected.len() != pause.conflicted_paths.len()
-        || actual.len() != conflicts.len()
-        || expected != actual
-    {
-        return Err(refused(ConflictAgentRefusal::Unavailable));
-    }
-    let paths = conflicts
-        .into_iter()
-        .map(|conflict| ConflictAgentPath {
-            path: conflict.path,
-            stages: ConflictAgentStages {
-                ancestor: conflict.ancestor,
-                ours: conflict.ours,
-                theirs: conflict.theirs,
-            },
-        })
-        .collect();
-    ConflictAgentBundle::seal(
+    git_engine::seal_conflict_agent_bundle(
         ConflictAgentNodeIdentity {
             stack_id: operation.stack_id.clone(),
             operation_id: operation.id.clone(),
             branch_name: branch_name.to_owned(),
         },
-        paths,
+        &pause.conflicted_paths,
+        conflicts,
     )
 }
 

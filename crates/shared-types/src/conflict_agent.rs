@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{ConflictAgentRefusal, Error, Result};
 use specta::Type;
 
+use crate::agent_runtime::AgentRunId;
 use crate::{ConflictBlob, StackId, StackOperationId};
 
 const MAX_CONFLICT_AGENT_PATHS: usize = 256;
@@ -108,4 +109,18 @@ impl TryFrom<WireConflictAgentBundle> for ConflictAgentBundle {
 pub struct ConflictAgentProposal {
     pub node: ConflictAgentNodeIdentity,
     pub resolutions: Vec<crate::ConflictResolution>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConflictAgentDraft {
+    pub run_id: AgentRunId,
+    pub proposal: Option<ConflictAgentProposal>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConflictAgentLane {
+    pub account_id: String,
+    pub model_id: String,
 }

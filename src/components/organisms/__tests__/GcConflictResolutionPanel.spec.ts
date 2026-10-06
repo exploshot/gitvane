@@ -85,6 +85,18 @@ async function mountPanel() {
   return { wrapper, store }
 }
 
+it('renders the paused stack conflict agent hook in the resolver view', async () => {
+  const pinia = createPinia()
+  const wrapper = mount(GcConflictResolutionPanel, {
+    props: { repoPath: REPO },
+    slots: { agent: '<div data-conflict-agent-slot></div>' },
+    global: { plugins: [pinia] },
+  })
+  await flushPromises()
+  expect(wrapper.find('[data-conflict-agent-slot]').exists()).toBe(true)
+  expect(wrapper.find('[data-conflict-agent-slot]').element.parentElement).toBe(wrapper.element)
+})
+
 type PanelWrapper = Awaited<ReturnType<typeof mountPanel>>['wrapper']
 
 async function selectFile(wrapper: PanelWrapper, path: string) {

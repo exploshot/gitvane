@@ -6,8 +6,8 @@ use shared_types::{
     StackPauseReason,
 };
 use workspace_runtime::conflict_agent::{
-    accept_conflict_agent_proposal, proposal_from_output, seal_paused_conflicts,
-    validate_conflict_agent_proposal,
+    accept_conflict_agent_proposal, bundle_for_paused_node, proposal_from_output,
+    seal_paused_conflicts, validate_conflict_agent_proposal,
 };
 
 fn node() -> ConflictAgentNodeIdentity {
@@ -116,7 +116,7 @@ fn refuses_proposal_without_resolutions() {
 }
 
 #[test]
-fn proposal_requires_explicit_acceptance() {
+fn conflict_agent_proposal_applies_only_after_user_acceptance() {
     let error = accept_conflict_agent_proposal(&bundle(), proposal("src/lib.rs"), false);
     assert!(matches!(
         error,
@@ -127,13 +127,35 @@ fn proposal_requires_explicit_acceptance() {
 }
 
 #[test]
-fn proposal_is_parsed_from_runner_output_and_confined_to_bundle() {
+fn conflict_agent_proposal_outside_conflict_set_is_rejected_after_run() {
     let valid = serde_json::to_string(&proposal("src/lib.rs")).expect("proposal wire");
     let invalid = serde_json::to_string(&proposal("Cargo.toml")).expect("outside proposal wire");
-    assert!(proposal_from_output(&bundle(), &valid).is_ok());
+    let completed = "{\"type\":\"turn.completed\"}";
+    assert!(proposal_from_output(&bundle(), &format!("{valid}\n{completed}")).is_ok());
     assert!(matches!(
-        proposal_from_output(&bundle(), &invalid),
+        proposal_from_output(&bundle(), &format!("{invalid}\n{completed}")),
         Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::OutsideConflictSet })
+    ));
+}
+
+#[test]
+fn vanished_stack_worktree_reports_unavailable_conflict_agent() {
+    let root = tempfile::tempdir().expect("repository root");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository fixture");
+    let vanished = root.path().join("vanished-worktree");
+    let mut operation = paused_operation();
+    let StackOperationState::Paused { pauses } = &mut operation.state else {
+        panic!("paused fixture")
+    };
+    pauses[0].worktree_path = vanished.to_string_lossy().into_owned();
+    assert!(matches!(
+        bundle_for_paused_node(
+            repository.to_str().expect("repository path"),
+            &operation,
+            "feature/a"
+        ),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
     ));
 }
 

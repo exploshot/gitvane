@@ -1360,6 +1360,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_step_conflict" => Ok(IpcErrorCode::AgentRunStepConflict),
         "agent_run_capacity" => Ok(IpcErrorCode::AgentRunCapacity),
         "agent_run_pool_cooling" => Ok(IpcErrorCode::AgentRunPoolCooling),
+        "agent_run_pool_no_accounts" => Ok(IpcErrorCode::AgentRunPoolNoAccounts),
         "agent_run_isolation_unavailable" => Ok(IpcErrorCode::AgentRunIsolationUnavailable),
         "agent_run_session_unavailable" => Ok(IpcErrorCode::AgentRunSessionUnavailable),
         "agent_run_lease_occupied" => Ok(IpcErrorCode::AgentRunLeaseOccupied),

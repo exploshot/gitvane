@@ -202,6 +202,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             + agent_bus_reason_count
     );
     assert!(!ERROR_CODES.is_empty());
+    assert!(ERROR_CODES.contains(&"agent_run_pool_no_accounts"));
     let mut seen = HashSet::new();
     for code in ERROR_CODES {
         assert!(code.len() <= MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, "{code}");

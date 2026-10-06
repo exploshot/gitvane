@@ -171,6 +171,10 @@ pub struct LeaseService {
 }
 
 impl LeaseService {
+    pub fn capacity(&self) -> usize {
+        self.core.capacity
+    }
+
     pub fn new(capacity: usize, clock: Arc<dyn LeaseClock>) -> LeaseResult<Self> {
         if capacity == 0 {
             return Err(LeaseError::InvalidInput);

@@ -1,3 +1,4 @@
+use crate::account_registry::AccountId;
 use crate::agent_tooling::{valid_tool_oid, valid_tool_text};
 use crate::{AgentProposalDraftRef, Worktree};
 use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
@@ -389,6 +390,9 @@ fn de_proposals<'de, D: serde::Deserializer<'de>>(
 pub struct AgentRunInput {
     instructions: BoundedText,
     context_refs: Vec<AgentContextRef>,
+    #[serde(default)]
+    #[specta(type = Option<String>)]
+    account_pin: Option<AccountId>,
 }
 
 #[derive(Deserialize)]
@@ -397,6 +401,8 @@ struct WireAgentRunInput {
     instructions: BoundedText,
     #[serde(deserialize_with = "de_context_refs")]
     context_refs: Vec<AgentContextRef>,
+    #[serde(default)]
+    account_pin: Option<AccountId>,
 }
 
 impl AgentRunInput {
@@ -404,7 +410,16 @@ impl AgentRunInput {
         if instructions.as_str().trim().is_empty() || context_refs.len() > MAX_AGENT_CONTEXT_REFS {
             return Err(invalid_request());
         }
-        Ok(Self { instructions, context_refs })
+        Ok(Self { instructions, context_refs, account_pin: None })
+    }
+
+    pub fn with_account_pin(mut self, account_pin: AccountId) -> Self {
+        self.account_pin = Some(account_pin);
+        self
+    }
+
+    pub fn account_pin(&self) -> Option<&AccountId> {
+        self.account_pin.as_ref()
     }
 
     pub fn instructions(&self) -> &BoundedText {
@@ -429,7 +444,9 @@ impl TryFrom<WireAgentRunInput> for AgentRunInput {
     type Error = Error;
 
     fn try_from(wire: WireAgentRunInput) -> Result<Self> {
-        Self::new(wire.instructions, wire.context_refs)
+        let mut input = Self::new(wire.instructions, wire.context_refs)?;
+        input.account_pin = wire.account_pin;
+        Ok(input)
     }
 }
 

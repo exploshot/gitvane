@@ -10,9 +10,11 @@ use store::SqlStore;
 
 pub const MIN_POOL_BACKOFF_MS: i64 = 1_000;
 pub const MAX_POOL_BACKOFF_MS: i64 = 300_000;
+pub const DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP: usize = 1;
 const MAX_POOL_BACKOFF_SHIFT: u32 = 9;
 const MAX_MODEL_FAMILIES_PER_ACCOUNT: usize = 8;
 const POOL_STATE_VERSION: u16 = 1;
+const MAX_POOL_CAS_RETRIES: usize = 16;
 
 fn invalid() -> Error {
     Error::AgentRun { reason: AgentRunError::InvalidRequest }
@@ -152,6 +154,11 @@ impl AccountLeaseGuard {
         Ok(())
     }
 
+    pub fn preserve_for_recovery(&mut self) -> Result<()> {
+        self.lease.take().ok_or_else(invalid)?;
+        Ok(())
+    }
+
     pub fn limited(
         &mut self,
         package: &PoolPackage,
@@ -247,25 +254,22 @@ impl AccountPool {
         store: Arc<SqlStore>,
     ) -> Result<Self> {
         let mut pool = Self::new(registry, accounts, clock)?;
-        let baseline = pool.state.lock().map_err(|_| unavailable())?;
-        match store.load_model_account_pool_state()? {
-            Some(encoded) => {
-                let mut restored: PoolState =
-                    serde_json::from_str(&encoded).map_err(|_| unavailable())?;
-                restored.reconcile_config(&baseline)?;
-                drop(baseline);
-                store.save_model_account_pool_state(
-                    serde_json::to_string(&restored).map_err(|_| unavailable())?,
-                )?;
-                *pool.state.lock().map_err(|_| unavailable())? = restored;
-            }
-            None => {
-                let encoded = serde_json::to_string(&*baseline).map_err(|_| unavailable())?;
-                store.save_model_account_pool_state(encoded)?;
+        let baseline = pool.state.lock().map_err(|_| unavailable())?.clone();
+        for _ in 0..MAX_POOL_CAS_RETRIES {
+            let previous = store.load_model_account_pool_state()?;
+            let mut next = match &previous {
+                Some(encoded) => serde_json::from_str(encoded).map_err(|_| unavailable())?,
+                None => baseline.clone(),
+            };
+            next.reconcile_config(&baseline)?;
+            let encoded = serde_json::to_string(&next).map_err(|_| unavailable())?;
+            if store.compare_model_account_pool_state(previous, encoded)? {
+                *pool.state.lock().map_err(|_| unavailable())? = next;
+                pool.store = Some(store);
+                return Ok(pool);
             }
         }
-        pool.store = Some(store);
-        Ok(pool)
+        Err(unavailable())
     }
 
     pub fn load_existing(
@@ -280,14 +284,25 @@ impl AccountPool {
         Ok(Some(Self { clock, state: Mutex::new(state), store: Some(store) }))
     }
 
-    fn change<T>(&self, update: impl FnOnce(&mut PoolState) -> Result<T>) -> Result<T> {
+    fn change<T>(&self, mut update: impl FnMut(&mut PoolState) -> Result<T>) -> Result<T> {
         let mut guard = self.state.lock().map_err(|_| unavailable())?;
+        if let Some(store) = &self.store {
+            for _ in 0..MAX_POOL_CAS_RETRIES {
+                let previous = store.load_model_account_pool_state()?.ok_or_else(unavailable)?;
+                let mut next: PoolState =
+                    serde_json::from_str(&previous).map_err(|_| unavailable())?;
+                next.validate_structure()?;
+                let result = update(&mut next)?;
+                let encoded = serde_json::to_string(&next).map_err(|_| unavailable())?;
+                if store.compare_model_account_pool_state(Some(previous), encoded)? {
+                    *guard = next;
+                    return Ok(result);
+                }
+            }
+            return Err(unavailable());
+        }
         let mut next = guard.clone();
         let result = update(&mut next)?;
-        if let Some(store) = &self.store {
-            let encoded = serde_json::to_string(&next).map_err(|_| unavailable())?;
-            store.save_model_account_pool_state(encoded)?;
-        }
         *guard = next;
         Ok(result)
     }
@@ -349,12 +364,10 @@ impl AccountPool {
                 .iter_mut()
                 .find(|entry| entry.account.id == lease.account_id)
                 .ok_or_else(unavailable)?;
-            let maximum = now.checked_add(MAX_POOL_BACKOFF_MS).ok_or_else(unavailable)?;
             let until = match signal.reset() {
-                ResetTime::Stated { at_ms } => {
-                    CoolingUntil::Stated(PositiveTimestamp::new(at_ms.value().min(maximum))?)
-                }
+                ResetTime::Stated { at_ms } => CoolingUntil::Stated(at_ms),
                 ResetTime::Estimated { at_ms } => {
+                    let maximum = now.checked_add(MAX_POOL_BACKOFF_MS).ok_or_else(unavailable)?;
                     CoolingUntil::Estimated(PositiveTimestamp::new(at_ms.value().min(maximum))?)
                 }
                 ResetTime::Absent => {
@@ -377,7 +390,13 @@ impl AccountPool {
                 state.sticky_accounts.insert(package.run_id, lease.account_id.clone());
             }
             state.refresh(now);
-            Ok(state.acquire(package))
+            match state.acquire(package) {
+                Err(error @ Error::AgentRun { reason: AgentRunError::PoolCooling }) => {
+                    Ok(Err(error))
+                }
+                Ok(admission) => Ok(Ok(admission)),
+                Err(error) => Err(error),
+            }
         })?
     }
 

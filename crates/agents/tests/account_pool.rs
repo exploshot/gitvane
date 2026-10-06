@@ -369,7 +369,7 @@ fn dropping_a_held_account_lease_releases_capacity() {
 }
 
 #[test]
-fn vendor_reset_is_bounded_by_the_maximum_cooldown() {
+fn vendor_stated_reset_is_preserved_beyond_estimated_backoff() {
     let (pool, _) = fixture();
     let package = package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true);
     let first = lease(pool.acquire(&package).expect("first"));
@@ -383,10 +383,64 @@ fn vendor_reset_is_bounded_by_the_maximum_cooldown() {
     assert_eq!(pool.limited(&first, &package, &signal).expect("limited"), PoolAdmission::Queued);
     assert_eq!(
         pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
-        Some(CoolingUntil::Stated(
-            PositiveTimestamp::new(NOW_MS + MAX_POOL_BACKOFF_MS).expect("bounded reset")
-        ))
+        Some(CoolingUntil::Stated(PositiveTimestamp::new(distant_reset).expect("stated reset")))
     );
+}
+
+#[test]
+fn durable_instances_admit_one_last_slot_once() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, mut accounts) = definitions();
+    assert_eq!(accounts.len(), ACCOUNT_COUNT);
+    accounts[0].concurrency_cap = 1;
+    accounts[1].enabled = false;
+    let first = AccountPool::new_durable(&registry, accounts.clone(), clock.clone(), store.clone())
+        .expect("first instance");
+    let second =
+        AccountPool::new_durable(&registry, accounts, clock, store).expect("second instance");
+    let held = lease(first.acquire(&package(FIRST_RUN_ID, None, true)).expect("first lease"));
+    assert_eq!(
+        second.acquire(&package(SECOND_RUN_ID, None, true)).expect("second admission"),
+        PoolAdmission::Queued
+    );
+    first.release(&held).expect("release");
+    let next = lease(second.acquire(&package(SECOND_RUN_ID, None, true)).expect("new lease"));
+    assert_eq!(next.account_id, held.account_id);
+}
+
+#[test]
+fn unconfirmed_stop_keeps_durable_lease_until_reconciliation() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, mut accounts) = definitions();
+    assert_eq!(accounts.len(), ACCOUNT_COUNT);
+    accounts[0].concurrency_cap = 1;
+    accounts[1].enabled = false;
+    let pool = Arc::new(
+        AccountPool::new_durable(&registry, accounts, clock.clone(), store.clone())
+            .expect("durable pool"),
+    );
+    let held = lease(pool.acquire(&package(FIRST_RUN_ID, None, true)).expect("lease"));
+    let mut guard = AccountLeaseGuard::new(Arc::clone(&pool), held.clone());
+    guard.preserve_for_recovery().expect("preserve");
+    drop(guard);
+    drop(pool);
+    let restored = AccountPool::load_existing(store, clock).expect("load").expect("durable state");
+    assert_eq!(
+        restored.acquire(&package(SECOND_RUN_ID, None, true)).expect("before recovery"),
+        PoolAdmission::Queued
+    );
+    let live = HashSet::from([held.run_id]);
+    assert_eq!(live.len(), 1);
+    assert_eq!(restored.reconcile(&live).expect("unconfirmed recovery"), 0);
+    assert_eq!(restored.reconcile(&HashSet::new()).expect("confirmed recovery"), 1);
+    assert!(matches!(
+        restored.acquire(&package(SECOND_RUN_ID, None, true)).expect("after recovery"),
+        PoolAdmission::Leased(_)
+    ));
 }
 
 #[test]

@@ -643,8 +643,17 @@ async fn model_account_lease_releases_on_pause_resume_and_cancel() {
         MODEL_FAMILY.to_owned(),
         true,
     );
-    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let mut pinned = request(&fixture.path);
+    pinned.input = pinned
+        .input
+        .with_account_pin(AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID"));
+    let started = fixture.services.submit(pinned).await.expect("start");
     assert_eq!(started.state, RunState::Running);
+    let stored = fixture.store.get_agent_run(started.run_id).await.expect("stored run");
+    assert_eq!(
+        stored.input.as_ref().and_then(|input| input.account_pin()).map(AccountId::as_str),
+        Some(MODEL_ACCOUNT_ID)
+    );
     assert_eq!(
         pool.acquire(&pool_package(AgentRunId::generate().expect("probe ID"))).expect("occupied"),
         PoolAdmission::Queued

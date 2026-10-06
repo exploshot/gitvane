@@ -154,7 +154,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 153))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 155))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1955)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -203,8 +203,8 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 444))
         self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 462))
-        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
+        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 373))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], '5a48d14c20f9c9815cf4b4daa25c6f28aacd2f091dbd2f7a3be66b64ec527c63')
 
     def test_daemon_unit_inventory_matches_its_included_tests(self):
         root = Path(__file__).resolve().parents[3]
@@ -301,7 +301,7 @@ class LanePopulationTests(unittest.TestCase):
                     names.append(name)
         self.assertGreater(len(names), 0)
         self.assertIn('dropping_a_held_account_lease_releases_capacity', names)
-        self.assertIn('vendor_reset_is_bounded_by_the_maximum_cooldown', names)
+        self.assertIn('vendor_stated_reset_is_preserved_beyond_estimated_backoff', names)
         self.assertIn('all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit', names)
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])

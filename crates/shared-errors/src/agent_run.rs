@@ -14,6 +14,8 @@ pub enum AgentRunError {
     Capacity,
     #[error("every eligible model account is cooling and waiting was declined")]
     PoolCooling,
+    #[error("no model accounts are configured")]
+    PoolNoAccounts,
     #[error("required agent run isolation {required} is unavailable")]
     IsolationUnavailable { required: String },
     #[error("agent run {run_id} has no recorded microVM session")]

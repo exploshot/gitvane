@@ -434,7 +434,9 @@ async fn activated_server_without_resolvable_configuration_refuses_run_start() {
         )
         .expect("guest profile");
     let fixture = fixture_with_launch(launch).await;
-    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
     let activation: McpServerActivation = serde_json::from_value(serde_json::json!({
         "repositoryIdentity": identity.as_str(),
         "serverId": ACTIVATED_SERVER_ID,
@@ -685,7 +687,9 @@ async fn activated_launch_registers_its_grant_with_the_host() {
     };
     let digest =
         store_guest_mcp_configuration(&fixture, policy, &[GitVaneTool::RepositoryStatus]).await;
-    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
     let source_path = fixture.path.to_str().expect("source path");
     let host = Arc::new(RecordingMcpHost::default());
     let host_service: Arc<dyn RunMcpHost> = host.clone();
@@ -797,7 +801,9 @@ async fn orphan_activation_remains_listed_and_can_be_deactivated() {
         &[GitVaneTool::RepositoryStatus],
     )
     .await;
-    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
     let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
         .expect("SQL connection");
     let removed = diesel::sql_query(DELETE_CONFIGURATION)
@@ -882,8 +888,9 @@ async fn activated_run_waits_for_queued_approval_then_dispatches() {
     };
     let configuration_digest =
         store_guest_mcp_configuration(&fixture, policy, &[GitVaneTool::RepositoryStatus]).await;
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
     let repository_identity =
-        repository_identity_from_directory(&fixture.path).expect("repository identity");
+        repository_identity_from_directory(admission.common()).expect("repository identity");
     let original = ToolApproval::new(
         ToolApprovalScope::Global,
         None,

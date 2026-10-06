@@ -624,8 +624,10 @@ fn set_activation(
                 .map_err(|error| {
                     map_backend_error(ACTIVATION_OPERATION, MCP_SERVER_ACTIVATIONS_TABLE, error)
                 })?;
+            let active_digest = read_active_digest(connection, &row.repository_identity)?;
             let changed_definition = prior_digest
                 .as_deref()
+                .or(active_digest.as_deref())
                 .is_some_and(|digest| digest != row.definition_digest.as_str());
             if changed_definition {
                 invalidate_global_approvals(

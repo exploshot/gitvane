@@ -964,7 +964,7 @@ impl RunServices {
         {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        let repository_identity = admission.identity().clone();
+        let repository_identity = repository_identity_from_directory(admission.common())?;
         let authority = Arc::new(RunWorktreeAuthority {
             scope: Arc::clone(&self.scope),
             admission,

@@ -15,6 +15,7 @@ use shared_types::repository_configuration::EffectiveConfiguration;
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{SqlStore, get_tool_approval_scope, matching_tool_approvals, put_tool_approval};
@@ -76,6 +77,7 @@ pub struct ToolingContext {
     pub fence: RepositoryLeaseFence,
     pub role: AgentRole,
     pub repository_identity: String,
+    pub worktree_path: PathBuf,
     pub effective: EffectiveConfiguration,
 }
 
@@ -162,6 +164,7 @@ impl ToolingSource for WorkspaceToolingSource {
             fence,
             role: role(record.run.kind)?,
             repository_identity,
+            worktree_path: admission.canonical().to_path_buf(),
             effective,
         })
     }
@@ -199,6 +202,10 @@ struct IssuedGrant {
 impl<S: ToolingSource> RunTooling<S> {
     pub fn new(source: S) -> Self {
         Self { source, grants: Mutex::new(HashMap::new()) }
+    }
+
+    pub async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
+        self.source.context(run_id).await
     }
 
     pub async fn preview_run_tool_grant(&self, run_id: AgentRunId) -> Result<RunToolGrantPreview> {

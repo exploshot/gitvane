@@ -232,6 +232,7 @@ impl ToolingSource for FakeSource {
             fence: RepositoryLeaseFence::new(state.fence).expect("fence"),
             role: state.role,
             repository_identity: state.repository.clone(),
+            worktree_path: std::path::PathBuf::from(state.repository.clone()),
             effective: state.effective.clone(),
         })
     }

@@ -20,12 +20,14 @@ class LanePopulationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         main = root / 'crates/agent-mcp/tests/agent-mcp/main.rs'
         modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
-        self.assertEqual(modules, ['../relay.rs'])
-        source = (main.parent / modules[0]).resolve()
-        names = re.findall(
-            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
-            source.read_text(),
-        )
+        self.assertEqual(modules, ['../relay.rs', '../tools.rs'])
+        names = []
+        for path in modules:
+            source = (main.parent / path).resolve()
+            names.extend(re.findall(
+                r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+                source.read_text(),
+            ))
         self.assertGreater(len(names), 0)
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agent-mcp'][1])
@@ -126,7 +128,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))
         self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 139))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 47))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 59))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1953)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -186,7 +188,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 19)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('agent-mcp', 'agent_mcp_integration', 47),
+            ('agent-mcp', 'agent_mcp_integration', 59),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

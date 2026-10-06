@@ -354,7 +354,11 @@ impl ToolAudit for SqlStore {
 }
 
 pub trait ToolExecutor: Send + Sync {
-    fn execute(&self, input: ToolCallInput) -> impl Future<Output = Result<ToolCallOutput>> + Send;
+    fn execute(
+        &self,
+        grant: &RunToolGrant,
+        input: ToolCallInput,
+    ) -> impl Future<Output = Result<ToolCallOutput>> + Send;
 }
 
 pub struct GitVaneToolServer<A, E, U> {
@@ -745,7 +749,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 }));
                 match input {
                     Ok(input) => {
-                        let output = self.executor.execute(input).await?;
+                        let output = self.executor.execute(&self.grant, input).await?;
                         let encoded = serde_json::to_string(&output)
                             .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
                         let result = if output.is_error() {

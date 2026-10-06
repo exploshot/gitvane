@@ -172,7 +172,11 @@ impl ToolAuthority for FailingAuthority {
 struct LargeExecutor;
 
 impl ToolExecutor for LargeExecutor {
-    async fn execute(&self, _input: ToolCallInput) -> Result<ToolCallOutput> {
+    async fn execute(
+        &self,
+        _grant: &RunToolGrant,
+        _input: ToolCallInput,
+    ) -> Result<ToolCallOutput> {
         let patch = ToolPatch::new("\\".repeat(MAX_TOOL_PATCH_BYTES / 2))?;
         ToolCallOutput::new(ToolResult::CommitDiff { patch }, false)
     }
@@ -181,7 +185,11 @@ impl ToolExecutor for LargeExecutor {
 struct FailingExecutor(FakeAudit);
 
 impl ToolExecutor for FailingExecutor {
-    async fn execute(&self, _input: ToolCallInput) -> Result<ToolCallOutput> {
+    async fn execute(
+        &self,
+        _grant: &RunToolGrant,
+        _input: ToolCallInput,
+    ) -> Result<ToolCallOutput> {
         let records = self.0.0.lock().await;
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].decision(), ToolDecision::Attempted);
@@ -194,7 +202,7 @@ impl ToolExecutor for FailingExecutor {
 struct FakeExecutor(Arc<Mutex<Vec<ToolCallInput>>>);
 
 impl ToolExecutor for FakeExecutor {
-    async fn execute(&self, input: ToolCallInput) -> Result<ToolCallOutput> {
+    async fn execute(&self, _grant: &RunToolGrant, input: ToolCallInput) -> Result<ToolCallOutput> {
         self.0.lock().await.push(input);
         ToolCallOutput::new(ToolResult::RepositoryStatus { clean: true }, false)
     }
@@ -427,6 +435,52 @@ async fn closed_tool_list_uses_the_grant_and_duplex_only() {
     assert_eq!(replies.len(), 2);
     assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 1);
     assert_eq!(replies[1]["result"]["tools"][0]["name"], "commit_diff");
+}
+
+#[tokio::test]
+async fn tool_list_exposes_only_the_five_bounded_gitvane_schemas() {
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        ]),
+    );
+    let observed = channel.clone();
+    let tools = vec![
+        GitVaneTool::RepositoryStatus,
+        GitVaneTool::CommitDiff,
+        GitVaneTool::ReviewSuggestionDraft,
+        GitVaneTool::CommitProposal,
+        GitVaneTool::ConflictProposal,
+    ];
+    assert_eq!(tools.len(), 5);
+    server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_bounded_channel(channel, grant(tools))
+    .await
+    .unwrap();
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 2);
+    let listed = replies[1]["result"]["tools"].as_array().unwrap();
+    assert_eq!(listed.len(), 5);
+    let names: Vec<&str> = listed.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "repository_status",
+            "commit_diff",
+            "review_suggestion_draft",
+            "commit_proposal",
+            "conflict_proposal",
+        ]
+    );
+    assert!(names.iter().all(|name| !["push", "merge", "publish"].contains(name)));
 }
 
 #[tokio::test]

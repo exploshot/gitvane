@@ -193,13 +193,13 @@ class LanePopulationTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '2619f69f87d4ea7ecb6f3dc35be64ef0dbc7c51d98e5be06891f23f8e19e8633')
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], 'feb8ae7decaf80f9fa510d45b804779a8b4eedb978307290ec8368ef894deef6')
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 758))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '8e4c785004ccdadbd75ebc2ddb1a15e63ec60cc79af07e9878484c35007a2eb9')
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 441))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 459))
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 456))
+        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 474))
         self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 372))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'd0ac0000219ff185769e59e30fab7e3523bbeca91ab8f1be93fbe30383a9fd8c')
 

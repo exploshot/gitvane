@@ -5,13 +5,14 @@ use shared_types::agent_bus::{
     BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
     SendBusMessageRequest,
 };
+use std::sync::Arc;
 use tauri::Manager;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
 
 fn assert_unavailable<T>(result: Result<T, IpcError>) {
     let error = match result {
-        Ok(_) => panic!("bus command accepted before runtime exists"),
+        Ok(_) => panic!("bus command accepted before IPC wiring"),
         Err(error) => error,
     };
     assert_eq!(error.code, IpcErrorCode::AgentBusStorageUnavailable);
@@ -58,9 +59,11 @@ fn bus_rejection_maps_to_ipc() {
 }
 
 #[tokio::test]
-async fn registered_bus_commands_refuse_until_runtime_exists() {
+async fn registered_bus_commands_remain_unavailable_until_ipc_wiring() {
     let app = tauri::test::mock_app();
-    assert!(app.manage(BusService));
+    let directory = tempfile::TempDir::new().expect("bus test directory");
+    let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
+    assert!(app.manage(BusService::new(sql_store.bus().expect("bus store"))));
     let state = app.state::<BusService>();
     let principal = BusPrincipalId("principal-1".to_owned());
     let delivery_id = BusDeliveryId("delivery-1".to_owned());

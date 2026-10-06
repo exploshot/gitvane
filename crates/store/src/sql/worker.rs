@@ -25,8 +25,9 @@ use crate::secure_fs::{
 };
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
-    self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusSend,
-    StoredBusSendOutcome, SystemBusClock,
+    self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusPageRow,
+    StoredBusSend, StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome,
+    SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -435,6 +436,126 @@ impl GuiBusStore {
             })
             .await
     }
+
+    pub async fn send_validated<F>(
+        &self,
+        sender_id: String,
+        thread_id: String,
+        recipient_ids: Vec<String>,
+        parent_id: Option<String>,
+        idempotency_key: String,
+        window_start_ms: i64,
+        now_ms: i64,
+        decide: F,
+    ) -> Result<StoredBusSendOutcome>
+    where
+        F: FnOnce(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
+    {
+        self.store
+            .with_state(move |state| {
+                bus::send_validated(
+                    state.connection()?,
+                    &sender_id,
+                    &thread_id,
+                    &recipient_ids,
+                    parent_id.as_deref(),
+                    &idempotency_key,
+                    window_start_ms,
+                    now_ms,
+                    decide,
+                )
+            })
+            .await
+    }
+
+    pub async fn bus_page(
+        &self,
+        recipient_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn held_bus_page(
+        &self,
+        human_id: String,
+        recipient_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::held_bus_page(state.connection()?, &human_id, &recipient_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn release_held_bus_delivery(
+        &self,
+        human_id: String,
+        delivery_id: String,
+    ) -> Result<bool> {
+        self.store
+            .with_state(move |state| {
+                bus::release_held_bus_delivery(state.connection()?, &human_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn sweep_bus_retention(&self, cutoff_ms: i64) -> Result<u32> {
+        self.store
+            .with_state(move |state| bus::sweep_bus_retention(state.connection()?, cutoff_ms))
+            .await
+    }
+
+    pub async fn set_bus_mailbox_mode(
+        &self,
+        human_id: String,
+        principal_id: String,
+        mode: String,
+        pending_cap: u32,
+        changed_at_ms: i64,
+    ) -> Result<()> {
+        self.store
+            .with_state(move |state| {
+                bus::set_bus_mailbox_mode(
+                    state.connection()?,
+                    &human_id,
+                    &principal_id,
+                    &mode,
+                    pending_cap,
+                    changed_at_ms,
+                )
+            })
+            .await
+    }
+
+    pub async fn grant_bus_thread(
+        &self,
+        human_id: String,
+        sender_id: String,
+        recipient_id: String,
+        thread_id: String,
+        expires_at_ms: Option<i64>,
+    ) -> Result<()> {
+        self.store
+            .with_state(move |state| {
+                bus::grant_bus_thread(
+                    state.connection()?,
+                    &human_id,
+                    &sender_id,
+                    &recipient_id,
+                    &thread_id,
+                    expires_at_ms,
+                )
+            })
+            .await
+    }
 }
 
 impl SqlStore {
@@ -451,7 +572,7 @@ impl SqlStore {
         Ok(GuiBusStore { store: Arc::clone(self), clock })
     }
 
-    #[cfg(feature = "test-fixtures")]
+    #[cfg(any(feature = "test-fixtures", feature = "test-support"))]
     pub fn bus_with_test_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
         self.bus_with_clock(clock)
     }

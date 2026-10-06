@@ -318,7 +318,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
     app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
     let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
-    app.manage(workspace_runtime::agent_bus::BusService);
+    app.manage(workspace_runtime::agent_bus::BusService::new(sql_store.bus()?));
     let corpus_event_app = app.handle().clone();
     ngg::dependency_insights_commands::implementation::initialize(
         app_data_dir.clone(),
@@ -382,7 +382,11 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     )?;
     app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(local_check_vm));
     let reconciliation = Arc::clone(&run_services);
+    let bus_reconciliation = workspace_runtime::agent_bus::BusService::new(sql_store.bus()?);
     tauri::async_runtime::spawn(async move {
+        if let Err(error) = bus_reconciliation.reconcile_startup().await {
+            eprintln!("agent bus lease reconciliation unavailable: {error}");
+        }
         match reconciliation.reconcile().await {
             Ok(report) => eprintln!(
                 "{AGENT_RUN_RECONCILIATION_PREFIX}: examined={} blocked={} settled={}",

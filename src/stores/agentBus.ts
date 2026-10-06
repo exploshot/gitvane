@@ -1,12 +1,12 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
-  AgentBusApiError, listBusInbox, readBusMessage, sendBusMessage,
+  AgentBusApiError, listBusInbox, listRecentBusInbox, sendBusMessage,
   getBusMailboxMode, releaseHeldBusDelivery, setBusMailboxMode, subscribeBusChanges,
 } from '@/api/agentBus'
-import { AGENT_BUS_FOCUS_PAGE_BUDGET, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES } from '@/constants/agentBus'
+import { AGENT_BUS_FOCUS_PAGE_BUDGET, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_PROBE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES } from '@/constants/agentBus'
 import type {
-  BusDelivery, BusDeliverySummary, BusMessage, BusMessageKind, BusPrincipalId, BusReviewBridge, BusThreadId, MailboxMode,
+  BusConversationEntry, BusMessageKind, BusPrincipalId, BusReviewBridge, BusThreadId, MailboxMode,
 } from '@/types/generated/bindings'
 
 export type AgentBusPhase = 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'
@@ -26,9 +26,15 @@ export const useAgentBusStore = defineStore('agentBus', () => {
   const principalId = ref<BusPrincipalId | null>(null)
   const phase = ref<AgentBusPhase>('idle')
   const error = ref<string | null>(null)
-  const rows = ref<BusDeliverySummary[]>([])
-  const deliveries = ref<Record<string, BusDelivery>>({})
-  const sentMessages = ref<Record<string, BusMessage>>({})
+  const historyRows = ref<BusConversationEntry[]>([])
+  const recentRows = ref<BusConversationEntry[]>([])
+  const rows = computed(() => {
+    const byId = new Map<string, BusConversationEntry>(
+      historyRows.value.map((row): [string, BusConversationEntry] => [row.message.id, row]),
+    )
+    for (const row of recentRows.value) byId.set(row.message.id, row)
+    return [...byId.values()].sort((left, right) => left.message.seq - right.message.seq)
+  })
   const selectedThreadId = ref<BusThreadId | null>(null)
   const requestedThreadId = ref<BusThreadId | null>(null)
   const reviewBridge = ref<BusReviewBridge | null>(null)
@@ -37,19 +43,15 @@ export const useAgentBusStore = defineStore('agentBus', () => {
   const mailboxMode = ref<MailboxMode | null>(null)
   const pending = ref(false)
   const threads = computed(() => {
-    const grouped = new Map<BusThreadId, BusDeliverySummary[]>()
+    const grouped = new Map<BusThreadId, BusConversationEntry[]>()
     for (const row of rows.value) {
-      const group = grouped.get(row.threadId)
-      if (group === undefined) grouped.set(row.threadId, [row])
+      const group = grouped.get(row.message.threadId)
+      if (group === undefined) grouped.set(row.message.threadId, [row])
       else group.push(row)
     }
     return [...grouped.entries()].map(([id, messages]) => ({ id, messages }))
   })
-  const selectedRows = computed(() => rows.value.filter(row => row.threadId === selectedThreadId.value))
-  const selectedMessages = computed(() => [
-    ...selectedRows.value.map(row => deliveries.value[row.id]?.message).filter((message): message is BusMessage => message !== undefined),
-    ...Object.values(sentMessages.value).filter(message => message.threadId === selectedThreadId.value),
-  ].sort((left, right) => left.seq - right.seq))
+  const selectedConversation = computed(() => rows.value.filter(row => row.message.threadId === selectedThreadId.value))
   let generation = 0
   let unsubscribe: (() => Promise<void>) | null = null
   let pageRequest: Promise<void> | null = null
@@ -77,9 +79,8 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     principalId.value = null
     phase.value = 'idle'
     error.value = null
-    rows.value = []
-    deliveries.value = {}
-    sentMessages.value = {}
+    historyRows.value = []
+    recentRows.value = []
     selectedThreadId.value = null
     nextSeq.value = AGENT_BUS_INITIAL_SEQUENCE
     hasMore.value = false
@@ -93,10 +94,51 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     const request = (async () => {
       const page = await listBusInbox({ recipient: principal, afterSeq: nextSeq.value, limit: AGENT_BUS_PAGE_LIMIT })
       if (!current(principal, epoch)) return
-      const known = new Set(rows.value.map(row => row.id))
-      rows.value.push(...page.rows.filter(row => !known.has(row.id)))
+      const known = new Map<string, number>(historyRows.value.map((row, index): [string, number] => [row.message.id, index]))
+      for (const row of page.rows) {
+        const index = known.get(row.message.id)
+        if (index === undefined) historyRows.value.push(row)
+        else historyRows.value[index] = row
+      }
       nextSeq.value = page.nextSeq
       hasMore.value = page.hasMore
+    })()
+    pageRequest = request
+    try { await request } finally { if (pageRequest === request) pageRequest = null }
+  }
+
+  async function refresh(principal: BusPrincipalId, epoch: number): Promise<void> {
+    const ongoing = pageRequest
+    if (ongoing !== null) await ongoing
+    if (!current(principal, epoch)) return
+    const request = (async () => {
+      const historyCursor = nextSeq.value
+      const [first, recent] = await Promise.all([
+        listBusInbox({ recipient: principal, afterSeq: AGENT_BUS_INITIAL_SEQUENCE, limit: AGENT_BUS_PAGE_LIMIT }),
+        listRecentBusInbox(principal, AGENT_BUS_PAGE_LIMIT),
+      ])
+      if (!current(principal, epoch)) return
+      const loaded = historyCursor > AGENT_BUS_INITIAL_SEQUENCE
+      const refreshed = [...first.rows]
+      let page = first
+      while (loaded && page.hasMore && page.nextSeq < historyCursor) {
+        page = await listBusInbox({ recipient: principal, afterSeq: page.nextSeq, limit: AGENT_BUS_PAGE_LIMIT })
+        if (!current(principal, epoch)) return
+        refreshed.push(...page.rows)
+      }
+      historyRows.value = refreshed
+      recentRows.value = recent.rows
+      if (!loaded) {
+        nextSeq.value = first.nextSeq
+      }
+      const oldestRecent = recent.rows[0]
+      hasMore.value = loaded ? hasMore.value && page.hasMore : first.hasMore
+      if (!hasMore.value && oldestRecent !== undefined && oldestRecent.message.seq > nextSeq.value) {
+        const probe = await listBusInbox({ recipient: principal, afterSeq: nextSeq.value, limit: AGENT_BUS_PROBE_LIMIT })
+        if (!current(principal, epoch)) return
+        const earliestUnread = probe.rows[0]
+        hasMore.value = earliestUnread !== undefined && earliestUnread.message.seq < oldestRecent.message.seq
+      }
     })()
     pageRequest = request
     try { await request } finally { if (pageRequest === request) pageRequest = null }
@@ -115,11 +157,7 @@ export const useAgentBusStore = defineStore('agentBus', () => {
       const acquired = await subscribeBusChanges(principal, nextSeq.value, () => {
         void (async () => {
           if (!current(principal, epoch)) return
-          const ongoing = pageRequest
-          if (ongoing !== null) await ongoing
-          if (!current(principal, epoch)) return
-          await load(principal, epoch)
-          if (selectedThreadId.value !== null) await selectThread(selectedThreadId.value)
+          await refresh(principal, epoch)
         })().catch(reason => fail(reason, principal, epoch))
       })
       if (!current(principal, epoch)) {
@@ -129,14 +167,14 @@ export const useAgentBusStore = defineStore('agentBus', () => {
       unsubscribe = acquired
       await load(principal, epoch)
       for (let page = 1; current(principal, epoch) && requestedThreadId.value !== null
-        && !rows.value.some(row => row.threadId === requestedThreadId.value)
+        && !rows.value.some(row => row.message.threadId === requestedThreadId.value)
         && hasMore.value && page < AGENT_BUS_FOCUS_PAGE_BUDGET; page += 1) {
         await load(principal, epoch)
       }
       const mode = await getBusMailboxMode()
       if (!current(principal, epoch)) return
       mailboxMode.value = mode
-      if (requestedThreadId.value !== null && rows.value.some(row => row.threadId === requestedThreadId.value)) {
+      if (requestedThreadId.value !== null && rows.value.some(row => row.message.threadId === requestedThreadId.value)) {
         await selectThread(requestedThreadId.value)
         requestedThreadId.value = null
       }
@@ -147,22 +185,11 @@ export const useAgentBusStore = defineStore('agentBus', () => {
 
   async function selectThread(id: BusThreadId): Promise<void> {
     selectedThreadId.value = id
-    const principal = principalId.value
-    const epoch = generation
-    if (principal === null) return
-    for (const row of rows.value.filter(item => item.threadId === id)) {
-      if (deliveries.value[row.id] !== undefined) continue
-      try {
-        const delivery = await readBusMessage(row.id)
-        if (!current(principal, epoch)) return
-        deliveries.value[delivery.id] = delivery
-      } catch (reason) { fail(reason, principal, epoch); return }
-    }
   }
 
   function focusThread(id: BusThreadId): void {
     requestedThreadId.value = id
-    if (rows.value.some(row => row.threadId === id)) {
+    if (rows.value.some(row => row.message.threadId === id)) {
       void selectThread(id)
     }
   }
@@ -200,32 +227,30 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     try {
       await releaseHeldBusDelivery(deliveryId)
       if (!current(principal, epoch)) return
-      const row = rows.value.find(item => item.id === deliveryId)
-      if (row !== undefined) row.state = 'pending'
-      const delivery = deliveries.value[deliveryId]
-      if (delivery !== undefined) delivery.state = 'pending'
+      const row = rows.value.find(item => item.delivery?.id === deliveryId)
+      if (row?.delivery !== undefined && row.delivery !== null) row.delivery.state = 'pending'
     } catch (reason) { fail(reason, principal, epoch) }
     finally { if (current(principal, epoch)) pending.value = false }
   }
 
   async function reply(body: string): Promise<void> {
     const principal = principalId.value
-    const last = selectedRows.value.at(-1)
+    const last = selectedConversation.value.filter(row => row.delivery !== null).at(-1)
     if (principal === null || last === undefined || body.trim().length === 0) return
     const epoch = generation
     pending.value = true
     try {
-      const message = await sendBusMessage({
-        threadId: last.threadId, recipients: [last.sender], kind: replyKind(last.kind), body,
-        idempotencyKey: crypto.randomUUID(), parentMessageId: last.messageId,
+      await sendBusMessage({
+        threadId: last.message.threadId, recipients: [last.message.sender], kind: replyKind(last.message.kind), body,
+        idempotencyKey: crypto.randomUUID(), parentMessageId: last.message.id,
       })
-      if (current(principal, epoch)) sentMessages.value[message.id] = message
+      if (current(principal, epoch)) await refresh(principal, epoch)
     } catch (reason) { fail(reason, principal, epoch) }
     finally { if (current(principal, epoch)) pending.value = false }
   }
 
   return {
-    principalId, phase, error, rows, deliveries, sentMessages, selectedThreadId, selectedRows, selectedMessages, reviewBridge,
+    principalId, phase, error, rows, selectedThreadId, selectedConversation, reviewBridge,
     threads, hasMore, mailboxMode, pending, open, stop, loadMore, selectThread, focusBridge, setMode, releaseHeld, reply,
   }
 })

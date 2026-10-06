@@ -8,6 +8,9 @@ use tauri::Manager;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
 
+const CONVERSATION_PAGE_LIMIT: u32 = 10;
+const EXPECTED_CONVERSATION_ROWS: usize = 2;
+
 #[test]
 fn bus_rejection_maps_to_ipc() {
     use AgentBusRejection as Reason;
@@ -80,9 +83,12 @@ async fn gui_bus_commands_send_read_page_and_persist_mode() {
     .await
     .expect("inbox");
     assert_eq!(page.rows.len(), 1);
-    let delivery = agent_bus_commands::read_bus_message(page.rows[0].id.clone(), state.clone())
-        .await
-        .expect("delivery");
+    let delivery = agent_bus_commands::read_bus_message(
+        page.rows[0].delivery.as_ref().expect("inbound delivery").id.clone(),
+        state.clone(),
+    )
+    .await
+    .expect("delivery");
     assert_eq!(delivery.message.body, "review text");
     assert_eq!(delivery.message.sender, bridge.principal_id);
     let receipt = agent_bus_commands::acknowledge_bus_delivery(
@@ -123,20 +129,28 @@ async fn gui_bus_commands_send_read_page_and_persist_mode() {
     .await
     .expect("held bridge comment");
     let held_page = agent_bus_commands::list_bus_inbox(
-        BusPageRequest { recipient: human.clone(), after_seq: page.next_seq, limit: 1 },
+        BusPageRequest { recipient: human.clone(), after_seq: reply.seq, limit: 1 },
         state.clone(),
     )
     .await
     .expect("held inbox");
     assert_eq!(held_page.rows.len(), 1);
-    assert_eq!(held_page.rows[0].state, shared_types::agent_bus::DeliveryState::Held);
-    agent_bus_commands::release_held_bus_delivery(held_page.rows[0].id.clone(), state.clone())
-        .await
-        .expect("release held");
-    let released =
-        agent_bus_commands::read_bus_message(held_page.rows[0].id.clone(), state.clone())
-            .await
-            .expect("released delivery");
+    assert_eq!(
+        held_page.rows[0].delivery.as_ref().expect("held delivery").state,
+        shared_types::agent_bus::DeliveryState::Held
+    );
+    agent_bus_commands::release_held_bus_delivery(
+        held_page.rows[0].delivery.as_ref().expect("held delivery").id.clone(),
+        state.clone(),
+    )
+    .await
+    .expect("release held");
+    let released = agent_bus_commands::read_bus_message(
+        held_page.rows[0].delivery.as_ref().expect("held delivery").id.clone(),
+        state.clone(),
+    )
+    .await
+    .expect("released delivery");
     assert_eq!(released.state, shared_types::agent_bus::DeliveryState::Pending);
     let denied = agent_bus_commands::list_bus_inbox(
         BusPageRequest { recipient: bridge.principal_id.clone(), after_seq: 0, limit: 1 },
@@ -172,6 +186,101 @@ async fn gui_bus_commands_send_read_page_and_persist_mode() {
     let rejected =
         agent_bus_commands::unsubscribe_bus_changes(subscription.subscription_id, state).await;
     assert!(matches!(rejected, Err(IpcError { code: IpcErrorCode::AgentBusInvalidReference, .. })));
+}
+
+#[tokio::test]
+async fn agents_view_rehydrates_conversation_and_receipts_after_restart() {
+    let directory = tempfile::TempDir::new().expect("bus test directory");
+    let (human, bridge, incoming_id, outgoing_id) = {
+        let app = tauri::test::mock_app();
+        let sql_store =
+            Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
+        let service = BusService::new(sql_store.bus().expect("bus store"));
+        let human = service.register_gui_human().await.expect("gui principal");
+        assert!(app.manage(service));
+        let state = app.state::<BusService>();
+        let bridge = agent_bus_commands::bridge_review_bus_comment(
+            "provider/restart-thread".to_owned(),
+            "restart-comment".to_owned(),
+            "incoming after restart".to_owned(),
+            state.clone(),
+        )
+        .await
+        .expect("incoming message");
+        let inbox = agent_bus_commands::list_bus_inbox(
+            BusPageRequest {
+                recipient: human.clone(),
+                after_seq: 0,
+                limit: CONVERSATION_PAGE_LIMIT,
+            },
+            state.clone(),
+        )
+        .await
+        .expect("initial conversation");
+        assert_eq!(inbox.rows.len(), 1);
+        let incoming = &inbox.rows[0];
+        let delivery = incoming.delivery.as_ref().expect("inbound delivery");
+        agent_bus_commands::acknowledge_bus_delivery(delivery.id.clone(), 0, state.clone())
+            .await
+            .expect("acknowledge inbound");
+        state
+            .set_mailbox_mode_by_human(
+                human.clone(),
+                bridge.principal_id.clone(),
+                MailboxMode::Refuse,
+            )
+            .await
+            .expect("refuse reply recipient");
+        let outgoing = agent_bus_commands::send_bus_message(
+            SendBusMessageRequest {
+                thread_id: bridge.thread_id.clone(),
+                recipients: vec![bridge.principal_id.clone()],
+                kind: BusMessageKind::ReviewReply,
+                body: "outgoing after restart".to_owned(),
+                idempotency_key: "restart-reply".to_owned(),
+                parent_message_id: Some(incoming.message.id.clone()),
+            },
+            state.clone(),
+        )
+        .await
+        .expect("outgoing message");
+        (human, bridge, incoming.message.id.clone(), outgoing.id)
+    };
+    let app = tauri::test::mock_app();
+    let sql_store =
+        Arc::new(store::open_app_sql_store(directory.path()).expect("reopened bus SQL store"));
+    let service = BusService::new(sql_store.bus().expect("reopened bus store"));
+    assert_eq!(service.register_gui_human().await.expect("restored principal"), human);
+    assert!(app.manage(service));
+    let state = app.state::<BusService>();
+    let page = agent_bus_commands::list_bus_inbox(
+        BusPageRequest { recipient: human.clone(), after_seq: 0, limit: CONVERSATION_PAGE_LIMIT },
+        state.clone(),
+    )
+    .await
+    .expect("restored conversation");
+    assert_eq!(page.rows.len(), EXPECTED_CONVERSATION_ROWS);
+    assert_eq!(page.rows[0].message.id, incoming_id);
+    assert_eq!(page.rows[0].message.body, "incoming after restart");
+    assert_eq!(
+        page.rows[0].delivery.as_ref().expect("restored inbound delivery").state,
+        shared_types::agent_bus::DeliveryState::Acked
+    );
+    assert_eq!(page.rows[1].message.id, outgoing_id);
+    assert_eq!(page.rows[1].message.body, "outgoing after restart");
+    assert_eq!(page.rows[1].receipts.len(), 1);
+    assert_eq!(page.rows[1].receipts[0].recipient, bridge.principal_id);
+    assert_eq!(page.rows[1].receipts[0].state, shared_types::agent_bus::DeliveryState::Refused);
+    assert_eq!(page.rows[1].receipts[0].refusal_reason.as_deref(), Some("mailbox_refused"));
+    let later = agent_bus_commands::list_bus_inbox(
+        BusPageRequest { recipient: human, after_seq: page.rows[0].message.seq, limit: 1 },
+        state,
+    )
+    .await
+    .expect("conversation cursor");
+    assert_eq!(later.rows.len(), 1);
+    assert_eq!(later.rows[0].message.id, outgoing_id);
+    assert!(!later.has_more);
 }
 
 #[tokio::test]

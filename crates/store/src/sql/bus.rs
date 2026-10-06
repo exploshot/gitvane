@@ -366,6 +366,105 @@ pub(crate) fn sent_bus_message(
 }
 
 #[derive(QueryableByName)]
+struct ConversationReceiptRow {
+    #[diesel(sql_type = Text)]
+    id: String,
+    #[diesel(sql_type = Text)]
+    recipient_id: String,
+    #[diesel(sql_type = Text)]
+    state: String,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    acked_at_ms: Option<i64>,
+    #[diesel(sql_type = Nullable<Text>)]
+    refusal_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredBusConversationReceipt {
+    pub id: String,
+    pub recipient_id: String,
+    pub state: String,
+    pub acked_at_ms: Option<i64>,
+    pub refusal_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredBusConversationRow {
+    pub message: shared_types::agent_bus::BusMessage,
+    pub deliveries: Vec<StoredBusConversationReceipt>,
+}
+
+pub(crate) fn gui_conversation_page(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    after_seq: i64,
+    limit: u32,
+) -> Result<Vec<StoredBusConversationRow>> {
+    require_human(connection, human_id)?;
+    let messages = diesel::sql_query("SELECT m.seq, m.id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms FROM bus_messages m WHERE m.seq > ? AND (m.sender_id = ? OR EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?)) ORDER BY m.seq LIMIT ?")
+        .bind::<BigInt, _>(after_seq)
+        .bind::<Text, _>(human_id)
+        .bind::<Text, _>(human_id)
+        .bind::<BigInt, _>(i64::from(limit))
+        .load::<SentMessageRow>(connection)
+        .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+    conversation_rows(connection, human_id, messages)
+}
+
+pub(crate) fn gui_recent_conversation_page(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    limit: u32,
+) -> Result<Vec<StoredBusConversationRow>> {
+    require_human(connection, human_id)?;
+    let messages = diesel::sql_query("SELECT m.seq, m.id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms FROM bus_messages m WHERE m.sender_id = ? OR EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?) ORDER BY m.seq DESC LIMIT ?")
+        .bind::<Text, _>(human_id)
+        .bind::<Text, _>(human_id)
+        .bind::<BigInt, _>(i64::from(limit))
+        .load::<SentMessageRow>(connection)
+        .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+    conversation_rows(connection, human_id, messages)
+}
+
+fn conversation_rows(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    messages: Vec<SentMessageRow>,
+) -> Result<Vec<StoredBusConversationRow>> {
+    messages
+        .into_iter()
+        .map(|row| {
+            let deliveries = diesel::sql_query("SELECT id, recipient_id, state, acked_at_ms, refusal_reason FROM bus_deliveries WHERE message_id = ? AND (? = 1 OR recipient_id = ?) ORDER BY recipient_id")
+                .bind::<Text, _>(&row.id)
+                .bind::<Integer, _>(i32::from(row.sender_id == human_id))
+                .bind::<Text, _>(human_id)
+                .load::<ConversationReceiptRow>(connection)
+                .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
+            let deliveries = deliveries.into_iter().map(|delivery| StoredBusConversationReceipt {
+                id: delivery.id,
+                recipient_id: delivery.recipient_id,
+                state: delivery.state,
+                acked_at_ms: delivery.acked_at_ms,
+                refusal_reason: delivery.refusal_reason,
+            }).collect();
+            Ok(StoredBusConversationRow {
+                message: shared_types::agent_bus::BusMessage {
+                    seq: row.seq,
+                    id: BusMessageId(row.id),
+                    thread_id: BusThreadId(row.thread_id),
+                    sender: shared_types::agent_bus::BusPrincipalId(row.sender_id),
+                    provenance: parse_provenance(&row.provenance)?,
+                    kind: parse_kind(&row.kind)?,
+                    body: row.body,
+                    sent_at_ms: row.sent_at_ms,
+                },
+                deliveries,
+            })
+        })
+        .collect()
+}
+
+#[derive(QueryableByName)]
 struct RunOwnerRow {
     #[diesel(sql_type = Text)]
     owner_instance_id: String,

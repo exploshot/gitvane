@@ -175,6 +175,32 @@ pub struct BusPage {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BusConversationReceipt {
+    pub id: BusDeliveryId,
+    pub recipient: BusPrincipalId,
+    pub state: DeliveryState,
+    pub acked_at_ms: Option<i64>,
+    pub refusal_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BusConversationEntry {
+    pub message: BusMessage,
+    pub delivery: Option<BusConversationReceipt>,
+    pub receipts: Vec<BusConversationReceipt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BusConversationPage {
+    pub rows: Vec<BusConversationEntry>,
+    pub next_seq: i64,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BusReceipt {
     pub delivery_id: BusDeliveryId,
     pub state: DeliveryState,

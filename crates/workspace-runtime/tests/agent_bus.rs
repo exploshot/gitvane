@@ -3,19 +3,19 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::agent_bus::{
-    BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
-    SendBusMessageRequest,
+    BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, DeliveryState,
+    MailboxMode, SendBusMessageRequest,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
-    BUS_RETENTION_BATCH_SIZE, BusClock, StoredBusRefusalKind, open_app_sql_store, open_migrated,
-    sql_database_path,
+    BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE, BusClock, StoredBusRefusalKind,
+    open_app_sql_store, open_migrated, sql_database_path,
 };
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
     BUS_LEASE_MS, BUS_MAX_HOPS_PER_THREAD, BUS_MAX_LIVE_SUBSCRIPTIONS, BUS_MAX_SENDS_PER_WINDOW,
-    BUS_MAX_SIGNAL_RECIPIENTS, BUS_RETENTION_MS, BusService,
+    BUS_MAX_SIGNAL_RECIPIENTS, BUS_RECENT_PAGE_CURSOR, BUS_RETENTION_MS, BusService,
 };
 
 const BASE_TIME: i64 = 1_700_000_000_000;
@@ -27,6 +27,7 @@ const THREAD: &str = "thread";
 const OWNER: &str = "owner";
 const FENCE: u64 = 1;
 const EXPECTED_ONE: i64 = 1;
+const RECENT_PAGE_LIMIT: u32 = 2;
 const RETENTION_ROWS: i64 = 257;
 const SCHEDULER_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 const SCHEDULER_TEST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
@@ -224,6 +225,150 @@ async fn recipient_subscription_signals_committed_send_without_body() {
     fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
     fixture.service.unsubscribe(other_subscription.subscription_id).expect("unsubscribe other");
     assert!(*stopped.borrow());
+}
+
+#[tokio::test]
+async fn gui_receipts_follow_claim_and_ack_signals() {
+    let fixture = fixture();
+    let human = fixture.service.register_gui_human().await.expect("GUI human");
+    fixture
+        .service
+        .set_mailbox_mode_by_human(human.clone(), principal(RECIPIENT), MailboxMode::Accept)
+        .await
+        .expect("accept delivery");
+    let (subscription, mut changes, _) =
+        fixture.service.subscribe_recipient(human.clone(), 0).expect("GUI subscription");
+    let message =
+        fixture.service.send_gui(request(RECIPIENT, "receipt-key")).await.expect("GUI message");
+    changes.changed().await.expect("send signal");
+    changes.borrow_and_update();
+    let page_request = BusPageRequest { recipient: human.clone(), after_seq: 0, limit: 1 };
+    let pending = fixture
+        .service
+        .gui_conversation_page(page_request.clone())
+        .await
+        .expect("pending conversation");
+    assert_eq!(pending.rows.len(), EXPECTED_ONE as usize);
+    assert_eq!(pending.rows[0].message.id, message.id);
+    assert_eq!(pending.rows[0].receipts.len(), EXPECTED_ONE as usize);
+    assert_eq!(pending.rows[0].receipts[0].state, DeliveryState::Pending);
+    let claim = fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("claim")
+        .expect("delivery");
+    changes.changed().await.expect("claim signal");
+    changes.borrow_and_update();
+    let leased = fixture
+        .service
+        .gui_conversation_page(page_request.clone())
+        .await
+        .expect("leased conversation");
+    assert_eq!(leased.rows[0].receipts[0].state, DeliveryState::Leased);
+    fixture
+        .service
+        .ack(
+            principal(RECIPIENT),
+            OWNER.to_owned(),
+            FENCE,
+            shared_types::agent_bus::BusDeliveryId(claim.delivery_id),
+            claim.claim_generation,
+        )
+        .await
+        .expect("acknowledge");
+    changes.changed().await.expect("ack signal");
+    let acknowledged = fixture
+        .service
+        .gui_conversation_page(page_request)
+        .await
+        .expect("acknowledged conversation");
+    assert_eq!(acknowledged.rows[0].receipts[0].state, DeliveryState::Acked);
+    assert_eq!(acknowledged.rows[0].receipts[0].acked_at_ms, Some(BASE_TIME));
+    let second =
+        fixture.service.send_gui(request(RECIPIENT, "recent-two")).await.expect("GUI message");
+    let third =
+        fixture.service.send_gui(request(RECIPIENT, "recent-three")).await.expect("GUI message");
+    let recent = fixture
+        .service
+        .gui_conversation_page(BusPageRequest {
+            recipient: human.clone(),
+            after_seq: BUS_RECENT_PAGE_CURSOR,
+            limit: RECENT_PAGE_LIMIT,
+        })
+        .await
+        .expect("recent conversation page");
+    assert_eq!(recent.rows.len(), RECENT_PAGE_LIMIT as usize);
+    assert!(recent.has_more);
+    assert_eq!(recent.rows[0].message.id, second.id);
+    assert_eq!(recent.rows[1].message.id, third.id);
+    assert_eq!(recent.next_seq, third.seq);
+    let following = fixture
+        .service
+        .gui_conversation_page(BusPageRequest {
+            recipient: human.clone(),
+            after_seq: acknowledged.next_seq,
+            limit: RECENT_PAGE_LIMIT,
+        })
+        .await
+        .expect("history cursor");
+    assert_eq!(following.rows.len(), RECENT_PAGE_LIMIT as usize);
+    assert_eq!(following.rows[0].message.id, second.id);
+    let denied = fixture
+        .service
+        .gui_conversation_page(BusPageRequest {
+            recipient: principal(OTHER),
+            after_seq: BUS_RECENT_PAGE_CURSOR,
+            limit: RECENT_PAGE_LIMIT,
+        })
+        .await;
+    assert!(matches!(denied, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
+}
+
+#[tokio::test]
+async fn final_lease_expiry_signals_gui_without_another_claim() {
+    let mut fixture = fixture();
+    let human = fixture.service.register_gui_human().await.expect("GUI human");
+    fixture
+        .service
+        .set_mailbox_mode_by_human(human.clone(), principal(RECIPIENT), MailboxMode::Accept)
+        .await
+        .expect("accept delivery");
+    let message =
+        fixture.service.send_gui(request(RECIPIENT, "final-lease")).await.expect("GUI message");
+    let claimed = fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("first claim")
+        .expect("delivery");
+    diesel::sql_query("UPDATE bus_deliveries SET attempts = ? WHERE id = ?")
+        .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
+        .bind::<Text, _>(&claimed.delivery_id)
+        .execute(&mut fixture.connection)
+        .expect("final attempt");
+    let (subscription, changes, _) =
+        fixture.service.subscribe_recipient(human.clone(), 0).expect("GUI subscription");
+    fixture.clock.set(BASE_TIME + BUS_LEASE_MS as i64);
+    let next = fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("claim after final expiry");
+    assert!(next.is_none());
+    assert_eq!(state_count(&mut fixture.connection, "dead"), EXPECTED_ONE);
+    assert!(changes.has_changed().expect("GUI signal state"));
+    let page = fixture
+        .service
+        .gui_conversation_page(BusPageRequest { recipient: human, after_seq: 0, limit: 1 })
+        .await
+        .expect("expired conversation");
+    assert_eq!(page.rows.len(), EXPECTED_ONE as usize);
+    assert_eq!(page.rows[0].message.id, message.id);
+    assert_eq!(page.rows[0].receipts.len(), EXPECTED_ONE as usize);
+    assert_eq!(page.rows[0].receipts[0].state, DeliveryState::Dead);
+    fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
 }
 
 #[tokio::test]

@@ -2,9 +2,10 @@ use serde::Serialize;
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
-    BusDelivery, BusDeliveryId, BusDeliverySummary, BusMessage, BusMessageKind, BusPage,
-    BusPageRequest, BusPrincipalId, BusProvenance, BusReceipt, BusReviewBridge, BusSubscription,
-    DeliveryState, MailboxMode, SendBusMessageRequest,
+    BusConversationEntry, BusConversationPage, BusConversationReceipt, BusDelivery, BusDeliveryId,
+    BusDeliverySummary, BusMessage, BusMessageKind, BusPage, BusPageRequest, BusPrincipalId,
+    BusProvenance, BusReceipt, BusReviewBridge, BusSubscription, DeliveryState, MailboxMode,
+    SendBusMessageRequest,
 };
 use specta::Type;
 use std::collections::{BTreeSet, HashMap};
@@ -12,9 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
     BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
-    StoredBusDelivery, StoredBusPageRow, StoredBusRecipient, StoredBusRunPrincipal, StoredBusSend,
-    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
-    SystemBusClock,
+    StoredBusConversationRow, StoredBusDelivery, StoredBusPageRow, StoredBusRecipient,
+    StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
+    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use tokio::sync::watch;
 
@@ -27,6 +28,7 @@ pub const BUS_MAX_SENDS_PER_WINDOW: u32 = 30;
 pub const BUS_SEND_WINDOW_MS: i64 = 60_000;
 pub const BUS_LEASE_MS: u64 = 60_000;
 pub const BUS_MAX_PAGE: u32 = 100;
+pub const BUS_RECENT_PAGE_CURSOR: i64 = -1;
 pub const BUS_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
@@ -200,7 +202,9 @@ impl BusService {
     pub async fn send_gui(&self, request: SendBusMessageRequest) -> Result<BusMessage> {
         let human = self.gui_human()?;
         let outcome = self.send(human.clone(), request).await?;
-        self.store.sent_bus_message(human.0, outcome.message_id.0).await
+        let message = self.store.sent_bus_message(human.0.clone(), outcome.message_id.0).await?;
+        self.notify(&human.0)?;
+        Ok(message)
     }
 
     pub fn publish_overlap(&self, event: OverlapGenerationChanged) {
@@ -264,6 +268,7 @@ impl BusService {
         if claimed.is_some() {
             self.notify(&recipient.0)?;
         }
+        self.notify_gui_if_registered()?;
         Ok(claimed)
     }
 
@@ -292,7 +297,8 @@ impl BusService {
                 claim_generation,
             })
             .await?;
-        self.notify(&recipient.0)
+        self.notify(&recipient.0)?;
+        self.notify_gui_if_registered()
     }
 
     pub async fn release_held_by_human(
@@ -358,6 +364,44 @@ impl BusService {
         let rows =
             self.store.bus_page(request.recipient.0, request.after_seq, request.limit + 1).await?;
         page_from_rows(rows, request.after_seq, request.limit)
+    }
+
+    pub async fn gui_conversation_page(
+        &self,
+        request: BusPageRequest,
+    ) -> Result<BusConversationPage> {
+        if request.after_seq == BUS_RECENT_PAGE_CURSOR {
+            return self.gui_recent_conversation_page(request.recipient, request.limit).await;
+        }
+        let human = self.gui_human()?;
+        if request.recipient != human {
+            return Err(reject(AgentBusRejection::GrantDenied));
+        }
+        validate_page(&request)?;
+        let rows =
+            self.store.gui_conversation_page(human.0, request.after_seq, request.limit + 1).await?;
+        conversation_page_from_rows(rows, request.after_seq, request.limit, &request.recipient)
+    }
+
+    async fn gui_recent_conversation_page(
+        &self,
+        recipient: BusPrincipalId,
+        limit: u32,
+    ) -> Result<BusConversationPage> {
+        let human = self.gui_human()?;
+        if recipient != human {
+            return Err(reject(AgentBusRejection::GrantDenied));
+        }
+        if limit == 0 || limit > BUS_MAX_PAGE {
+            return Err(reject(AgentBusRejection::InvalidReference));
+        }
+        let mut rows = self.store.gui_recent_conversation_page(human.0, limit + 1).await?;
+        let has_more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        rows.reverse();
+        let mut page = conversation_page_from_rows(rows, 0, limit, &recipient)?;
+        page.has_more = has_more;
+        Ok(page)
     }
 
     pub async fn held_page_by_human(
@@ -475,6 +519,14 @@ impl BusService {
         if let Some(signal) = signals.recipients.get_mut(recipient) {
             let next = signal.revision.borrow().checked_add(1).ok_or_else(storage_error)?;
             signal.revision.send_replace(next);
+        }
+        Ok(())
+    }
+
+    fn notify_gui_if_registered(&self) -> Result<()> {
+        let human = self.gui_human.lock().map_err(|_| storage_error())?.clone();
+        if let Some(human) = human {
+            self.notify(&human.0)?;
         }
         Ok(())
     }
@@ -630,6 +682,50 @@ fn page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Re
         })
         .collect::<Result<_>>()?;
     Ok(BusPage { rows, next_seq, has_more })
+}
+
+fn conversation_page_from_rows(
+    rows: Vec<StoredBusConversationRow>,
+    after_seq: i64,
+    limit: u32,
+    human: &BusPrincipalId,
+) -> Result<BusConversationPage> {
+    let has_more = rows.len() > limit as usize;
+    let next_seq =
+        rows.iter().take(limit as usize).next_back().map_or(after_seq, |row| row.message.seq);
+    let rows = rows
+        .into_iter()
+        .take(limit as usize)
+        .map(|row| {
+            let receipts: Vec<BusConversationReceipt> = row
+                .deliveries
+                .into_iter()
+                .map(|delivery| {
+                    Ok(BusConversationReceipt {
+                        id: BusDeliveryId(delivery.id),
+                        recipient: BusPrincipalId(delivery.recipient_id),
+                        state: delivery_state(&delivery.state)?,
+                        acked_at_ms: delivery.acked_at_ms,
+                        refusal_reason: delivery.refusal_reason,
+                    })
+                })
+                .collect::<Result<_>>()?;
+            if row.message.sender == *human {
+                Ok(BusConversationEntry { message: row.message, delivery: None, receipts })
+            } else {
+                let delivery = receipts
+                    .into_iter()
+                    .find(|receipt| receipt.recipient == *human)
+                    .ok_or_else(storage_error)?;
+                Ok(BusConversationEntry {
+                    message: row.message,
+                    delivery: Some(delivery),
+                    receipts: Vec::new(),
+                })
+            }
+        })
+        .collect::<Result<_>>()?;
+    Ok(BusConversationPage { rows, next_seq, has_more })
 }
 
 fn validate_request(request: &SendBusMessageRequest) -> Result<()> {

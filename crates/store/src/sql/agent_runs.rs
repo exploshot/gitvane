@@ -1,6 +1,7 @@
 use diesel::dsl::max;
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
+use diesel::sql_types::{BigInt, Integer, Text};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, Error, Result};
@@ -31,6 +32,21 @@ const TRANSITION_OPERATION: &str = "agent_run_transition";
 const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
 const OUTPUT_PENDING: &str = "pending";
 const OUTPUT_UNREAD: &str = "unread";
+const PENDING_INBOX_WAKE: &str = "SELECT d.id AS delivery_id FROM bus_deliveries d LEFT JOIN agent_run_inbox_wakes w ON w.run_id = ? AND w.delivery_id = d.id WHERE d.recipient_id = ? AND d.state = 'pending' AND (w.delivery_id IS NULL OR w.wake_revision = ?) ORDER BY d.message_seq DESC LIMIT 1";
+const RECORD_INBOX_WAKE: &str = "INSERT INTO agent_run_inbox_wakes (run_id, delivery_id, wake_revision) VALUES (?, ?, ?) ON CONFLICT (run_id, delivery_id) DO UPDATE SET wake_revision = excluded.wake_revision";
+const ACTIVE_INBOX_WAKE: &str = "SELECT EXISTS(SELECT 1 FROM agent_run_steps idle JOIN agent_run_steps resumed ON resumed.run_id = idle.run_id AND resumed.revision = idle.revision + 1 AND resumed.run_state = 'queued' WHERE idle.run_id = ? AND idle.run_state = 'idle' AND idle.revision = (SELECT MAX(revision) FROM agent_run_steps WHERE run_id = ? AND run_state = 'idle')) AS active";
+
+#[derive(QueryableByName)]
+struct InboxWakeRow {
+    #[diesel(sql_type = Text)]
+    delivery_id: String,
+}
+
+#[derive(QueryableByName)]
+struct ActiveInboxWakeRow {
+    #[diesel(sql_type = Integer)]
+    active: i32,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRunRecord {
@@ -174,7 +190,8 @@ fn validate_record(record: &AgentRunRecord) -> Result<()> {
         input.validate()?;
     }
     if record.task_ref.trim().is_empty()
-        || (run.state == RunState::WaitingForAccount && record.resume_session_id.is_none())
+        || (matches!(run.state, RunState::WaitingForAccount | RunState::Idle)
+            && record.resume_session_id.is_none())
         || record.task_ref.len() > MAX_TASK_REF_BYTES
         || record.task_ref.chars().any(char::is_control)
         || run.worktree_id.is_some() != record.worktree_admin_identity.is_some()
@@ -350,6 +367,7 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
                 matches!(step, RunStepKind::Pause | RunStepKind::Stop | RunStepKind::Reconcile)
             }
             Paused => matches!(step, RunStepKind::Pause | RunStepKind::Reconcile),
+            Idle => step == RunStepKind::Reconcile,
             WaitingForAccount => step == RunStepKind::Reconcile,
             Cancelling => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
             RecoveryBlocked => step == RunStepKind::Reconcile,
@@ -362,7 +380,8 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
         (Preparing, Running) => step == RunStepKind::RunnerStart,
         (Running, Pausing) => step == RunStepKind::Pause,
         (Pausing, Paused) => matches!(step, RunStepKind::Pause | RunStepKind::Stop),
-        (Paused | RecoveryBlocked, Queued) => {
+        (Running, Idle) => step == RunStepKind::GuestExit,
+        (Idle | Paused | RecoveryBlocked, Queued) => {
             matches!(step, RunStepKind::Admission | RunStepKind::Reconcile)
         }
         (Running, Queued) => step == RunStepKind::Reconcile,
@@ -370,17 +389,19 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
             step == RunStepKind::Reconcile
         }
         (
-            Queued | Preparing | Running | Paused | RecoveryBlocked | WaitingForAccount,
+            Queued | Preparing | Running | Idle | Paused | RecoveryBlocked | WaitingForAccount,
             Cancelling,
         ) => step == RunStepKind::Stop,
         (Cancelling, Cancelled) => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
         (Running, Completed) => step == RunStepKind::GuestExit,
         (
-            Queued | Preparing | Running | Pausing | Paused | Cancelling | RecoveryBlocked
+            Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked
             | WaitingForAccount,
             Failed,
         )
-        | (Queued | Preparing | Running | Pausing | Paused | Cancelling, RecoveryBlocked) => true,
+        | (Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling, RecoveryBlocked) => {
+            true
+        }
         _ => false,
     }
 }
@@ -629,7 +650,7 @@ impl AgentRunRepository {
         next: &AgentRunRecord,
         step: &AgentRunStep,
     ) -> Result<AgentRun> {
-        Self::transition_with_output_capacity(connection, run_id, revision, next, step, None)
+        Self::transition_with_output_capacity(connection, run_id, revision, next, step, None, false)
     }
 
     pub fn transition_reserving_output(
@@ -639,6 +660,7 @@ impl AgentRunRepository {
         next: &AgentRunRecord,
         step: &AgentRunStep,
         capacity: usize,
+        retain_unread: bool,
     ) -> Result<AgentRun> {
         Self::transition_with_output_capacity(
             connection,
@@ -647,6 +669,7 @@ impl AgentRunRepository {
             next,
             step,
             Some(capacity),
+            retain_unread,
         )
     }
 
@@ -657,6 +680,7 @@ impl AgentRunRepository {
         next: &AgentRunRecord,
         step: &AgentRunStep,
         capacity: Option<usize>,
+        retain_unread: bool,
     ) -> Result<AgentRun> {
         let row = DbAgentRun::from_record(next)?;
         if next.run.run_id != run_id
@@ -692,14 +716,18 @@ impl AgentRunRepository {
                     && !matches!(
                         (current.run.state, next.run.state),
                         (RunState::Queued, RunState::Preparing)
-                            | (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                            | (
+                                RunState::Idle | RunState::Paused | RunState::RecoveryBlocked,
+                                RunState::Queued
+                            )
                             | (RunState::Running, RunState::Queued)
                             | (RunState::WaitingForAccount, RunState::Queued)
                     )
                 || matches!(
                     (current.run.state, next.run.state),
                     (
-                        RunState::Paused
+                        RunState::Idle
+                            | RunState::Paused
                             | RunState::RecoveryBlocked
                             | RunState::Running
                             | RunState::WaitingForAccount,
@@ -750,21 +778,30 @@ impl AgentRunRepository {
                     .map_err(|_| persistence())?;
             }
             if let Some(capacity) = capacity {
-                if current.run.state != RunState::Paused
+                if !matches!(current.run.state, RunState::Paused | RunState::Idle)
                     || next.run.state != RunState::Queued
-                    || step.kind != RunStepKind::Admission
+                    || step.kind != RunStepKind::Reconcile
                 {
                     return Err(invalid_request());
                 }
-                if agent_run_unread_output::table
+                let existing = agent_run_unread_output::table
                     .find(run_id.to_hex())
-                    .select(agent_run_unread_output::run_id)
+                    .select(agent_run_unread_output::state)
                     .first::<String>(connection)
                     .optional()
-                    .map_err(|_| persistence())?
-                    .is_some()
-                {
-                    return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
+                    .map_err(|_| persistence())?;
+                match existing.as_deref() {
+                    Some(OUTPUT_UNREAD) if retain_unread && current.run.state == RunState::Idle => {
+                        diesel::delete(agent_run_unread_output::table.find(run_id.to_hex()))
+                            .execute(connection)
+                            .map_err(|_| persistence())?;
+                    }
+                    Some(_) => {
+                        return Err(run_error(AgentRunError::OutputUnread {
+                            run_id: run_id.to_hex(),
+                        }));
+                    }
+                    None => {}
                 }
                 if Self::reserved_output_count(connection)? >= capacity {
                     return Err(run_error(AgentRunError::OutputRetentionCapacity));
@@ -918,6 +955,60 @@ impl AgentRunRepository {
 }
 
 impl SqlStore {
+    pub async fn pending_agent_run_inbox_wake(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+    ) -> Result<Option<String>> {
+        let revision = positive_i64(revision)?;
+        let run_id = run_id.to_hex();
+        self.call(move |connection| {
+            diesel::sql_query(PENDING_INBOX_WAKE)
+                .bind::<Text, _>(&run_id)
+                .bind::<Text, _>(&run_id)
+                .bind::<BigInt, _>(revision)
+                .get_result::<InboxWakeRow>(connection)
+                .optional()
+                .map(|row| row.map(|row| row.delivery_id))
+                .map_err(|_| persistence())
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn record_agent_run_inbox_wake(
+        &self,
+        run_id: AgentRunId,
+        delivery_id: String,
+        revision: u64,
+    ) -> Result<()> {
+        let revision = positive_i64(revision)?;
+        self.call(move |connection| {
+            diesel::sql_query(RECORD_INBOX_WAKE)
+                .bind::<Text, _>(run_id.to_hex())
+                .bind::<Text, _>(delivery_id)
+                .bind::<BigInt, _>(revision)
+                .execute(connection)
+                .map(|_| ())
+                .map_err(|_| persistence())
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn agent_run_has_active_inbox_wake(&self, run_id: AgentRunId) -> Result<bool> {
+        self.call(move |connection| {
+            diesel::sql_query(ACTIVE_INBOX_WAKE)
+                .bind::<Text, _>(run_id.to_hex())
+                .bind::<Text, _>(run_id.to_hex())
+                .get_result::<ActiveInboxWakeRow>(connection)
+                .map(|row| row.active != 0)
+                .map_err(|_| persistence())
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
     pub async fn unread_agent_run_output_count(&self) -> Result<usize> {
         self.call(AgentRunRepository::unread_output_count).await.map_err(typed_store_error)
     }
@@ -997,10 +1088,17 @@ impl SqlStore {
         next: AgentRunRecord,
         step: AgentRunStep,
         capacity: usize,
+        retain_unread: bool,
     ) -> Result<AgentRun> {
         self.call(move |connection| {
             AgentRunRepository::transition_reserving_output(
-                connection, run_id, revision, &next, &step, capacity,
+                connection,
+                run_id,
+                revision,
+                &next,
+                &step,
+                capacity,
+                retain_unread,
             )
         })
         .await

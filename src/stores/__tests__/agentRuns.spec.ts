@@ -6,7 +6,7 @@ import { AGENT_TEST_REPOSITORY, agentEvent, agentOwners, agentReplay, agentRun }
 import { useAgentRunsStore } from '@/stores/agentRuns'
 
 const mocks = vi.hoisted(() => ({
-  listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
+  listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunDetail: vi.fn(), getAgentRunReplay: vi.fn(),
   listAgentWorktreeOwners: vi.fn(), subscribeAgentRuns: vi.fn(),
   pauseAgentRun: vi.fn(), resumeAgentRun: vi.fn(), cancelAgentRun: vi.fn(),
 }))
@@ -18,12 +18,35 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset()
   mocks.listAgentRuns.mockResolvedValue({ rows: [agentRun()], nextCursor: null })
   mocks.getAgentRun.mockResolvedValue(agentRun())
+  mocks.getAgentRunDetail.mockResolvedValue({ run: agentRun() })
   mocks.getAgentRunReplay.mockResolvedValue(agentReplay())
   mocks.listAgentWorktreeOwners.mockResolvedValue(agentOwners())
   mocks.subscribeAgentRuns.mockResolvedValue(vi.fn())
 })
 
 describe('agent runs store', () => {
+  it('loads the unavailable reason from a live failed event', async () => {
+    const store = useAgentRunsStore()
+    await store.open(AGENT_TEST_REPOSITORY)
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({
+      state: 'failed', revision: 5, failure: 'sessionUnavailable' as ReturnType<typeof agentRun>['failure'],
+    }) })
+    const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
+    await flushPromises()
+    expect(store.runs[agentRun().runId].failure).toBe('sessionUnavailable')
+  })
+
+  it('checks an idle inbox through the resume IPC', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ state: 'idle' })], nextCursor: null })
+    mocks.resumeAgentRun.mockResolvedValueOnce(agentRun({ state: 'queued', revision: 5 }))
+    const store = useAgentRunsStore()
+    await store.open(AGENT_TEST_REPOSITORY)
+    await store.act(agentRun({ state: 'idle' }), 'checkInbox')
+    expect(mocks.resumeAgentRun).toHaveBeenCalledWith(agentRun().runId, 4)
+    expect(store.runs[agentRun().runId].state).toBe('queued')
+  })
+
   it('replays from the last applied sequence on reconnect', async () => {
     const store = useAgentRunsStore()
     await store.open(AGENT_TEST_REPOSITORY)

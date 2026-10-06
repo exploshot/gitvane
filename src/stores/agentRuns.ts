@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import {
-  AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunReplay, listAgentRuns,
+  AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, listAgentRuns,
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
 import { AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup } from '@/constants/agentRuns'
@@ -10,7 +10,7 @@ import type { AgentRunGroup } from '@/constants/agentRuns'
 import type { AgentRun, AgentRunEvent, AgentWorktreeOwnership } from '@/types/generated/bindings'
 
 export type AgentRunsPhase = 'idle' | 'loading' | 'ready' | 'repositoryUnavailable' | 'error'
-export type AgentRunAction = 'pause' | 'resume' | 'cancel'
+export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
 
 export const useAgentRunsStore = defineStore('agentRuns', () => {
   const repositoryPath = ref<string | null>(null)
@@ -22,7 +22,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   const pending = ref<Record<string, boolean>>({})
   const groupedRuns = computed<Record<AgentRunGroup, AgentRun[]>>(() => {
     const groups: Record<AgentRunGroup, AgentRun[]> = {
-      queued: [], waiting: [], running: [], paused: [], completed: [], failed: [], cancelled: [], blocked: [],
+      queued: [], waiting: [], running: [], idle: [], paused: [], completed: [], failed: [], cancelled: [], blocked: [],
     }
     for (const run of Object.values(runs.value)) groups[agentRunGroup(run.state)].push(run)
     for (const group of AGENT_RUN_GROUPS) groups[group].sort((a, b) => b.createdAtMs - a.createdAtMs)
@@ -119,7 +119,15 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       if (run.runId !== event.runId) throw new Error(AGENT_RUN_COPY.failed)
       runs.value[event.runId] = run
     } else if (event.revision >= known.revision) {
-      runs.value[event.runId] = { ...known, state: event.state, revision: event.revision }
+      if (event.state === 'failed' || event.state === 'recoveryBlocked' || known.failure !== null) {
+        const revised = (await getAgentRunDetail(event.runId)).run
+        if (!current(path, epoch)) return
+        if (revised.runId !== event.runId || revised.revision < event.revision) throw new Error(AGENT_RUN_COPY.failed)
+        const latest = runs.value[event.runId]
+        if (latest === undefined || revised.revision >= latest.revision) runs.value[event.runId] = revised
+      } else {
+        runs.value[event.runId] = { ...known, state: event.state, revision: event.revision }
+      }
     }
   }
 
@@ -206,7 +214,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     pending.value[run.runId] = true
     try {
       const updated = action === 'pause' ? await pauseAgentRun(run.runId, selected.revision)
-        : action === 'resume' ? await resumeAgentRun(run.runId, selected.revision)
+        : action === 'resume' || action === 'checkInbox' ? await resumeAgentRun(run.runId, selected.revision)
           : await cancelAgentRun(run.runId, selected.revision)
       if (!current(path, epoch)) return
       if (updated.runId !== run.runId) throw new Error(AGENT_RUN_COPY.failed)

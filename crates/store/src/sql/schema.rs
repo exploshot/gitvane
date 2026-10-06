@@ -206,6 +206,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    agent_run_inbox_wakes (run_id, delivery_id) {
+        run_id -> Text,
+        delivery_id -> Text,
+        wake_revision -> BigInt,
+    }
+}
+
+diesel::table! {
     bus_clock_state (singleton) {
         singleton -> Integer,
         last_seen_ms -> BigInt,
@@ -1055,6 +1063,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     agent_tool_calls,
     mcp_server_activations,
     agent_run_unread_output,
+    agent_run_inbox_wakes,
     bus_clock_state,
     bus_principals,
     bus_mailboxes,

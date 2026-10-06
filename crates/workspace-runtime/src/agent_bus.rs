@@ -439,7 +439,7 @@ impl BusService {
     }
 
     pub(crate) async fn wake_pending_delivery(&self, recipient: BusPrincipalId) -> Result<()> {
-        if self.store.has_pending_bus_delivery(recipient.0.clone()).await? {
+        if self.store.newest_pending_bus_delivery(recipient.0.clone()).await?.is_some() {
             self.notify(&recipient.0)?;
         }
         Ok(())

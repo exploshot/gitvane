@@ -27,6 +27,24 @@ def additional_count(package, target):
 
 
 class LanePopulationTests(unittest.TestCase):
+    def test_workspace_runtime_pins_match_repin_population(self):
+        repin_path = MODULE_PATH.with_name('repin.py')
+        spec = importlib.util.spec_from_file_location('repin_for_workspace_runtime', repin_path)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        repin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(repin)
+        consolidated, _, feature, digests, _, _, _, _ = repin.populate(module)
+        self.assertGreater(consolidated['workspace-runtime'][1], 0)
+        self.assertGreater(feature[3], 0)
+        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], consolidated['workspace-runtime'])
+        self.assertEqual(module.FEATURE_TESTS, feature)
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['workspace-runtime'], digests['workspace-runtime'])
+        self.assertEqual(
+            module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
+            digests['workspace-runtime+lease-test-support'],
+        )
+
     def test_gated_declaration_names_share_repin_parser(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'tests.rs'

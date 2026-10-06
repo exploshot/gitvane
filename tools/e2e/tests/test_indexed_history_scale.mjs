@@ -1,113 +1,120 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
 
 const SOURCE = resolve(import.meta.dirname, '../../benchmarks/indexed_history_scale.js')
-const REPOSITORY_ROOT = resolve(import.meta.dirname, '../../..')
-const GENERATED_PREFIX = '/src/types/generated/'
 const COUNT = 1_000_000
 const SEEK_FRACTION = 0.9
 const TARGET = Math.floor(COUNT * SEEK_FRACTION)
-const ROW_HEIGHT = 40
+const ROW_HEIGHT = 28
+const TRACK_HEIGHT = 4_000_000
 const VIEWPORT_HEIGHT = 560
-const VISIBLE_ROW_PADDING = 10
+const PATH = '/repo'
+const PROFILE = 'debug'
 
-test('deep seek accepts a mounted indexed commit row', async () => {
+function harness(indexStatus = { indexedCount: COUNT, totalCount: COUNT, isComplete: true }, clockStep = 1, mountedRows = 1, controlWaits = 0) {
   let elapsed = 0
+  let opened = false
   let scrolled = false
-  const attributes = { 'data-index-row': String(TARGET), 'data-index-commit-sha': 'a'.repeat(40) }
+  let controlChecks = 0
+  const calls = []
   const row = {
     getAttribute(name) {
-      assert.ok(Object.hasOwn(attributes, name), name)
-      return attributes[name]
+      assert.equal(name, 'data-index-row')
+      return String(TARGET)
     },
+    getBoundingClientRect: () => ({ height: ROW_HEIGHT }),
   }
+  const track = { getBoundingClientRect: () => ({ height: TRACK_HEIGHT }) }
   const container = {
     clientHeight: VIEWPORT_HEIGHT,
     scrollTop: 0,
     dispatchEvent() { scrolled = true },
+    querySelector(selector) {
+      if (selector === '[data-ui="indexed-history-track"]') return track
+      assert.equal(selector, '[data-index-row]')
+      return row
+    },
     querySelectorAll(selector) {
-      if (selector === '[data-index-row]') return scrolled ? [row] : []
-      if (selector === '[data-index-row][data-index-commit-sha]') return scrolled ? [row] : []
-      return []
+      assert.ok(['[data-index-row]', '[data-index-row][data-index-commit-sha]'].includes(selector))
+      return scrolled ? Array.from({ length: mountedRows }, () => row) : []
     },
   }
   const document = {
     hasFocus: () => true,
     visibilityState: 'visible',
-    querySelector: () => container,
-  }
-  const modules = {
-    '/src/composables/useRepositoryNavigation.ts': { useRepositoryNavigation: () => ({}) },
-    '/src/composables/useRepositoryPath.ts': { canonicalRepositoryPath: path => path },
-    '/src/stores/backgroundTasks.ts': { useBackgroundTasksStore: () => ({ tasks: [], failures: [] }) },
-    '/src/types/generated/bindings.ts': { commands: { getCommitIndexStatus: async () => ({ status: 'ok', data: { snapshot: 'scale', indexedCount: COUNT, totalCount: COUNT, isComplete: true } }) } },
-    '/src/stores/repository.ts': { useRepositoryStore: () => ({ repoPath: '/repo' }) },
-    '/src/composables/useIndexedHistory.ts': { INDEX_ROW_HEIGHT: ROW_HEIGHT, INDEX_TRACK_LIMIT: 1_000_000, physicalScroll: logical => logical },
-    '/src/constants/indexedHistory.ts': { INDEX_VISIBLE_ROW_PADDING: VISIBLE_ROW_PADDING },
-  }
-  const source = readFileSync(SOURCE, 'utf8').replaceAll('await import(', 'await mockImport(')
-  const context = {
-    mockImport: async path => {
-      assert.ok(Object.hasOwn(modules, path), path)
-      return modules[path]
+    querySelector(selector) {
+      if (selector === '[data-ui="repo-source.open"]') {
+        controlChecks += 1
+        return controlChecks <= controlWaits ? null : { disabled: false, click() { opened = true } }
+      }
+      assert.equal(selector, '[data-ui="indexed-history-scroll"]')
+      return opened ? container : null
     },
+  }
+  const context = {
     document,
-    window: {},
+    window: { __TAURI_INTERNALS__: { invoke: async (command, args) => {
+      calls.push([command, args])
+      return indexStatus
+    } } },
     navigator: { userAgent: 'test' },
     innerWidth: 1280,
     innerHeight: 800,
     devicePixelRatio: 1,
-    performance: { now: () => ++elapsed },
+    performance: { now: () => (elapsed += clockStep) },
     requestAnimationFrame: callback => callback(),
+    setTimeout: callback => callback(),
     Event,
   }
-  await vm.runInNewContext(source, context)
-  const result = await context.window.gitvaneScaleBenchmark.seek('/repo')
+  vm.runInNewContext(readFileSync(SOURCE, 'utf8'), context)
+  return { context, container, calls }
+}
+
+test('bundled probe opens through the app and reads typed index status', async () => {
+  const { context, calls } = harness(undefined, 1, 1, 1)
+  const opened = await context.window.gitvaneScaleBenchmark.open(PATH, PROFILE)
+  assert.equal(opened.kind, 'open')
+  assert.equal(opened.indexedCommits, COUNT)
+  assert.equal(opened.trackHeight, TRACK_HEIGHT)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][0], 'get_commit_index_status')
+  assert.equal(JSON.stringify(calls[0][1]), JSON.stringify({ repoPath: PATH, seedFilter: null, retryFailed: false }))
+})
+
+test('deep seek accepts a hydrated indexed commit row in a bounded window', async () => {
+  const { context, container } = harness()
+  const benchmark = context.window.gitvaneScaleBenchmark
+  benchmark.startOpen(PATH, PROFILE)
+  while (benchmark.openStatus().kind === 'pending') await Promise.resolve()
+  const result = await benchmark.seek(PATH)
   assert.equal(result.kind, 'seek')
   assert.equal(result.target, TARGET)
   assert.equal(result.mounted, 1)
+  assert.ok(result.milliseconds < 500)
+  assert.equal(container.scrollTop, (TRACK_HEIGHT - VIEWPORT_HEIGHT) * SEEK_FRACTION)
 })
 
-test('every module the benchmark imports exists in the repository', () => {
-  const source = readFileSync(SOURCE, 'utf8')
-  const imported = [...source.matchAll(/await import\('([^']+)'\)/g)].map(match => match[1])
-  assert.ok(imported.length >= 7, `expected at least 7 benchmark imports, got ${imported.length}`)
-  const checked = imported.filter(path => !path.startsWith(GENERATED_PREFIX))
-  assert.ok(checked.length >= 6, `expected at least 6 checked imports, got ${checked.length}`)
-  const missing = checked.filter(path => !existsSync(resolve(REPOSITORY_ROOT, path.slice(1))))
-  assert.deepEqual(missing, [])
+test('an incomplete index cannot report an open result', async () => {
+  const { context, calls } = harness({ indexedCount: COUNT, totalCount: COUNT, isComplete: false }, 100_000)
+  await assert.rejects(context.window.gitvaneScaleBenchmark.open(PATH, PROFILE), /History indexing did not complete/)
+  assert.equal(calls.length, 2)
 })
 
-test('a failed indexing task stops the benchmark wait with its message', async () => {
-  const modules = {
-    '/src/composables/useRepositoryNavigation.ts': { useRepositoryNavigation: () => ({}) },
-    '/src/composables/useRepositoryPath.ts': { canonicalRepositoryPath: path => path },
-    '/src/stores/backgroundTasks.ts': { useBackgroundTasksStore: () => ({ tasks: [], failures: [{ kind: 'indexing', repoPath: '/repo', message: 'index unavailable' }] }) },
-    '/src/types/generated/bindings.ts': { commands: { getCommitIndexStatus: async () => assert.fail('status must not be read after a failure') } },
-    '/src/stores/repository.ts': { useRepositoryStore: () => ({ repoPath: '/repo' }) },
-    '/src/composables/useIndexedHistory.ts': { INDEX_ROW_HEIGHT: ROW_HEIGHT, INDEX_TRACK_LIMIT: 1_000_000, physicalScroll: logical => logical },
-    '/src/constants/indexedHistory.ts': { INDEX_VISIBLE_ROW_PADDING: VISIBLE_ROW_PADDING },
-  }
-  const source = readFileSync(SOURCE, 'utf8').replaceAll('await import(', 'await mockImport(')
-  let elapsed = 0
-  const context = {
-    mockImport: async path => {
-      assert.ok(Object.hasOwn(modules, path), path)
-      return modules[path]
-    },
-    document: { querySelector: () => null },
-    window: {},
-    navigator: { userAgent: 'test' },
-    innerWidth: 1280,
-    innerHeight: 800,
-    devicePixelRatio: 1,
-    performance: { now: () => ++elapsed },
-    requestAnimationFrame: callback => callback(),
-    Event,
-  }
-  await vm.runInNewContext(source, context)
-  await assert.rejects(context.window.gitvaneScaleBenchmark.seek('/repo'), /History indexing failed: index unavailable/)
+test('deep seek rejects a mounted window above the viewport bound', async () => {
+  const { context } = harness({ indexedCount: COUNT, totalCount: COUNT, isComplete: true }, 1, 50)
+  const benchmark = context.window.gitvaneScaleBenchmark
+  benchmark.startOpen(PATH, PROFILE)
+  while (benchmark.openStatus().kind === 'pending') await Promise.resolve()
+  await assert.rejects(benchmark.seek(PATH), /Mounted 50 of at most 38 viewport rows/)
+})
+
+test('deep seek rejects a hydrated row at the 500 ms limit', async () => {
+  const { context } = harness({ indexedCount: COUNT, totalCount: COUNT, isComplete: true }, 250)
+  const benchmark = context.window.gitvaneScaleBenchmark
+  benchmark.startOpen(PATH, PROFILE)
+  while (benchmark.openStatus().kind === 'pending') await Promise.resolve()
+  await assert.rejects(benchmark.seek(PATH), /within 500ms/)
 })

@@ -105,6 +105,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    model_account_pool_state (record_key) {
+        record_key -> Integer,
+        state_json -> Text,
+    }
+}
+
+diesel::table! {
     agent_runs (run_id) {
         run_id -> Text,
         run_group_id -> Text,
@@ -967,6 +974,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     mcp_approval_boundaries,
     mcp_tool_approvals,
     agent_runs,
+    model_account_pool_state,
     agent_run_steps,
     agent_run_provenance,
     agent_tool_calls,

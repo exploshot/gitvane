@@ -24,7 +24,7 @@ class LanePopulationTests(unittest.TestCase):
         files = [(tests / module).resolve() for module in modules]
         self.assertIn('mod linux_backend;', main)
         files.append(tests / 'linux_backend.rs')
-        self.assertEqual(len(files), 9)
+        self.assertEqual(len(files), 10)
         declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
         names = []
         for file in files:
@@ -35,6 +35,8 @@ class LanePopulationTests(unittest.TestCase):
                     continue
                 names.append(name)
         self.assertGreater(len(names), 0)
+        self.assertIn('accounts_times_cap_run_and_next_queues', names)
+        self.assertIn('crash_reconciliation_releases_only_stale_leases', names)
         self.assertIn('protocol_backend_requires_ack_before_execution', names)
         self.assertIn('protocol_backend_setsid_descendant_blocks_release_until_vm_stop', names)
         self.assertNotIn('native_guest_task_requires_ack_before_execution', names)
@@ -151,7 +153,7 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1956))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 138))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 150))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1955)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -187,9 +189,9 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
         )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 743))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '209a9f30b8169d9ce545b9b1b0022f57c9eea51ddaa0d1ad07b0d2f4f65ff773')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 742))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 744))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'f06ca43cdeb452ba5473f411a970637e2cebb2667a590d3e72d53e1fb1195d39')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 743))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 446))
@@ -368,6 +370,7 @@ class LanePopulationTests(unittest.TestCase):
                 if 'target_os = "macos"' not in attributes:
                     names.append(name)
         self.assertGreaterEqual(len(names), 598)
+        self.assertIn('model_account_pool_migration_preserves_existing_agent_runs', names)
         self.assertIn('restored_large_invalid_head_backlog_prunes_in_bounded_batches', names)
         self.assertIn('concurrent_admissions_share_one_durable_output_slot', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])

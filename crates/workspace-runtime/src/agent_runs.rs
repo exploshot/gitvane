@@ -175,6 +175,7 @@ pub struct RunServices {
     scheduler: GitScheduler,
     leases: Arc<LeaseService>,
     capacity: usize,
+    account_pool: Option<Arc<agents::AccountPool>>,
     admission: Arc<Mutex<()>>,
     reconciled: Arc<AtomicBool>,
     dispatch_lock: Arc<AsyncMutex<()>>,
@@ -230,6 +231,11 @@ impl RunServices {
         if capacity == 0 {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
+        let account_pool = agents::AccountPool::load_existing(
+            Arc::clone(&store),
+            Arc::new(agents::SystemAccountPoolClock),
+        )?
+        .map(Arc::new);
         let lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&store), Arc::clone(&runner)));
         Ok(Self {
             scope,
@@ -237,6 +243,7 @@ impl RunServices {
             scheduler,
             leases,
             capacity,
+            account_pool,
             admission: Arc::new(Mutex::new(())),
             reconciled: Arc::new(AtomicBool::new(false)),
             dispatch_lock: Arc::new(AsyncMutex::new(())),
@@ -292,6 +299,11 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self
+    }
+
+    pub fn with_account_pool(mut self, account_pool: Arc<agents::AccountPool>) -> Self {
+        self.account_pool = Some(account_pool);
         self
     }
 
@@ -1155,6 +1167,7 @@ impl RunServices {
         let mut cursor = None;
         let mut report = agents::ReconcileReport::default();
         let mut queued = false;
+        let mut live_agents = HashSet::new();
         loop {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
@@ -1169,6 +1182,9 @@ impl RunServices {
                 } else {
                     self.owner_live(&record)?
                 };
+                if owner_live {
+                    live_agents.insert(record.run.run_id);
+                }
                 let lost_local_handle = self.reconciled.load(Ordering::Acquire)
                     && owner_live
                     && record.run.state == RunState::Running
@@ -1290,6 +1306,9 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
+                    if let Some(pool) = &self.account_pool {
+                        pool.reconcile(&live_agents)?;
+                    }
                     self.reconciled.store(true, Ordering::Release);
                     if queued {
                         self.start_queue_worker();

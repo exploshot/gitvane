@@ -13,6 +13,7 @@ mod limits;
 mod local_checks;
 pub mod microvm;
 mod migrate;
+mod model_account_pool;
 pub mod network_mount;
 mod open;
 mod presets;

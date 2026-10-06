@@ -1506,6 +1506,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_run_revision_conflict", IpcErrorCode::AgentRunRevisionConflict),
         ("agent_run_step_conflict", IpcErrorCode::AgentRunStepConflict),
         ("agent_run_capacity", IpcErrorCode::AgentRunCapacity),
+        ("agent_run_pool_cooling", IpcErrorCode::AgentRunPoolCooling),
         ("agent_run_isolation_unavailable", IpcErrorCode::AgentRunIsolationUnavailable),
         ("agent_run_session_unavailable", IpcErrorCode::AgentRunSessionUnavailable),
         ("agent_run_lease_occupied", IpcErrorCode::AgentRunLeaseOccupied),

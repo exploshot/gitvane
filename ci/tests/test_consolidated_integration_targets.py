@@ -58,6 +58,16 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 self.assertEqual(len(modules), expected)
                 self.assertEqual(modules, sources)
 
+    def test_account_pool_acceptance_is_in_the_agents_lane(self):
+        main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()
+        source = (ROOT / 'crates/agents/tests/account_pool.rs').read_text()
+        names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
+        self.assertEqual(len(names), 12)
+        self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
+        self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 150)
+        self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 744)
+        self.assertEqual(len(set(names)), len(names))
+
     def test_self_spawning_workers_use_their_discovered_names(self):
         cases = {
             'crates/git-engine/tests/rebase_application.rs': 'restart_continuation_worker',

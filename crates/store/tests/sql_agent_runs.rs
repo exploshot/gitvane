@@ -14,13 +14,14 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000074";
+const LATEST_VERSION: &str = "00000000000075";
 const INPUT_VERSION: &str = "00000000000073";
 const PRE_INPUT_VERSION: &str = "00000000000072";
-const UNREAD_OUTPUT_VERSION: &str = LATEST_VERSION;
+const UNREAD_OUTPUT_VERSION: &str = "00000000000074";
+const MODEL_POOL_VERSION: &str = "00000000000075";
 const AGENT_RUNS_VERSION: &str = "00000000000061";
 const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = 74;
+const MIGRATION_COUNT: usize = 75;
 const EXPECTED_RUNS: usize = 2;
 const EXPECTED_STEPS: usize = 5;
 const SEEDED_RUN_ROWS: usize = 1;
@@ -34,6 +35,7 @@ const SECOND_MIGRATION_CREATED_AT_MS: i64 = 20;
 const LEGACY_RUN_INSERT: &str = "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 const UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
 const UNREAD_OUTPUT_TABLE_COUNT: usize = 1;
+const MODEL_POOL_TABLE_COUNT: usize = 1;
 const PAGE_FIXTURE_FLOOR: i64 = 2;
 const PAGE_SIZE: u32 = 2;
 const OVERSIZE_METADATA_BYTES: usize = 4097;
@@ -123,6 +125,26 @@ pub(crate) fn seed_run_before_input(
         .execute(connection)
         .expect("pre-input run inserted");
     assert_eq!(inserted, SEEDED_RUN_ROWS);
+}
+
+#[test]
+fn model_account_pool_migration_preserves_existing_agent_runs() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, UNREAD_OUTPUT_VERSION);
+    let before = user_table_names(&mut connection);
+    assert!(before.len() > MODEL_POOL_TABLE_COUNT);
+    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    seed_run_before_input(&mut connection, &run);
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply model pool migration");
+    assert_eq!(applied.to_string(), MODEL_POOL_VERSION);
+    let after = user_table_names(&mut connection);
+    assert_eq!(after.len(), before.len() + MODEL_POOL_TABLE_COUNT);
+    assert!(after.iter().any(|table| table == "model_account_pool_state"));
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
+        run
+    );
 }
 
 #[test]

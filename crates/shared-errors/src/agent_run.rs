@@ -12,6 +12,8 @@ pub enum AgentRunError {
     StepConflict { run_id: String },
     #[error("agent run capacity is exhausted")]
     Capacity,
+    #[error("every eligible model account is cooling and waiting was declined")]
+    PoolCooling,
     #[error("required agent run isolation {required} is unavailable")]
     IsolationUnavailable { required: String },
     #[error("agent run {run_id} has no recorded microVM session")]

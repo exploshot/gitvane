@@ -40,6 +40,7 @@ mod secure_fs;
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use sql::agent_history::AGENT_RETENTION_BATCH_MAX;
 pub use sql::agent_tooling::{
     get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
     revoke_tool_approval, set_tool_approval_policy_digest, set_tool_approval_scope,
@@ -126,6 +127,7 @@ pub use schema::REMOTE_DEPLOYMENT_CONSENT_TABLE;
 pub use schema::{REPOSITORY_CONFIGURATION_TABLE, repository_configuration_identity};
 
 pub use schema::ACCOUNT_REGISTRY_TABLE;
+pub use sql::AccountRegistryMutation;
 
 pub use job_sequence_ledger::JobSequenceLedger;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
@@ -294,8 +296,8 @@ pub use sql::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusExisting, StoredBusPageRow,
     StoredBusRecipient, StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
-    StoredBusRetentionOutcome, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
-    StoredBusSendOutcome, SystemBusClock,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,

@@ -1,10 +1,7 @@
-#[path = "../src/overlap_watch.rs"]
-mod overlap_watch;
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use overlap_watch::OverlapWatchEpochs;
+use ngg::overlap_watch::OverlapWatchEpochs;
 
 const REPOSITORY: &str = "watch-test-repository";
 

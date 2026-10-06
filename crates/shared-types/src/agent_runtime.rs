@@ -259,6 +259,7 @@ pub enum RunFailure {
     WorktreeChanged,
     RunnerLost,
     RunnerFailed,
+    LimitAttemptsExhausted,
     StopUnconfirmed,
     Persistence,
 }
@@ -391,6 +392,8 @@ pub struct AgentRunInput {
     instructions: BoundedText,
     context_refs: Vec<AgentContextRef>,
     #[serde(default)]
+    provider_model: Option<crate::agent_tooling::ModelField>,
+    #[serde(default)]
     #[specta(type = Option<String>)]
     account_pin: Option<AccountId>,
 }
@@ -402,6 +405,8 @@ struct WireAgentRunInput {
     #[serde(deserialize_with = "de_context_refs")]
     context_refs: Vec<AgentContextRef>,
     #[serde(default)]
+    provider_model: Option<crate::agent_tooling::ModelField>,
+    #[serde(default)]
     account_pin: Option<AccountId>,
 }
 
@@ -410,7 +415,16 @@ impl AgentRunInput {
         if instructions.as_str().trim().is_empty() || context_refs.len() > MAX_AGENT_CONTEXT_REFS {
             return Err(invalid_request());
         }
-        Ok(Self { instructions, context_refs, account_pin: None })
+        Ok(Self { instructions, context_refs, provider_model: None, account_pin: None })
+    }
+
+    pub fn with_provider_model(mut self, provider_model: crate::agent_tooling::ModelField) -> Self {
+        self.provider_model = Some(provider_model);
+        self
+    }
+
+    pub fn provider_model(&self) -> Option<&crate::agent_tooling::ModelField> {
+        self.provider_model.as_ref()
     }
 
     pub fn with_account_pin(mut self, account_pin: AccountId) -> Self {
@@ -445,6 +459,7 @@ impl TryFrom<WireAgentRunInput> for AgentRunInput {
 
     fn try_from(wire: WireAgentRunInput) -> Result<Self> {
         let mut input = Self::new(wire.instructions, wire.context_refs)?;
+        input.provider_model = wire.provider_model;
         input.account_pin = wire.account_pin;
         Ok(input)
     }

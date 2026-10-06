@@ -26,7 +26,7 @@ pub const MAX_DEPENDENCY_PATH_BYTES: usize = 4_096;
 pub const MAX_ADVISORY_ALIASES: usize = 64;
 pub const MAX_ADVISORY_LINKS: usize = 32;
 pub const MAX_ADVISORY_SUMMARY_BYTES: usize = 4_096;
-pub const MAX_ADVISORY_FINDINGS: usize = 256;
+pub const MAX_ADVISORY_FINDINGS: usize = 1_024;
 pub const MAX_ADVISORY_REJECTED_PACKAGES: usize = 100_000;
 pub const MAX_ADVISORY_AFFECTED_VERSIONS: usize = 4_096;
 pub const ADVISORY_BUNDLE_DIGEST_HEX_LENGTH: usize = 64;
@@ -655,6 +655,38 @@ pub struct AdvisoryCorpusStatus {
     pub occupied_bytes: u64,
     pub budget_bytes: u64,
     pub counts_by_ecosystem: Vec<EcosystemAdvisoryCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EcosystemCorpusStatus {
+    pub ecosystem: Ecosystem,
+    pub status: AdvisoryCorpusStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CorpusSyncFailureReason {
+    Download,
+    Install,
+    Worker,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CorpusSyncFailure {
+    pub ecosystem: Ecosystem,
+    pub reason: CorpusSyncFailureReason,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryCorpusSyncOutcome {
+    pub status: AdvisoryCorpusStatus,
+    pub ecosystems: Vec<EcosystemCorpusStatus>,
+    pub imported: Vec<Ecosystem>,
+    pub failures: Vec<CorpusSyncFailure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

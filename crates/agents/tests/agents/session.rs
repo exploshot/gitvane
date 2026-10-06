@@ -24,10 +24,11 @@ use agents::microvm::protocol::{
     StdioChannel,
 };
 use agents::microvm::session::{
-    GuestTransport, MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend,
-    ResourceLimits, SelectedCliProfile, SessionArtifacts, SessionBackend, SessionCapacity,
-    SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
-    forward_worker_events, validate_worker_mount,
+    GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest, GatewayEgressResponse,
+    GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner, MicroVmSession,
+    MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
+    SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
+    SessionRecords, SessionServices, SessionSpec, forward_worker_events, validate_worker_mount,
 };
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
@@ -73,6 +74,7 @@ const EMPTY_FRAME_OUTPUT_LIMIT: u64 = 64;
 const EMPTY_FRAME_FLOOD_COUNT: usize = 128;
 const RUNTIME: Duration = Duration::from_secs(60);
 const REVISION: u64 = 1;
+const DOORBELL_REPLY: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
 const MANIFEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_BYTES: &[u8] = b"fake immutable guest base";
 const INITIAL_COMMIT: &str = "initial";
@@ -1461,6 +1463,7 @@ struct FakeBackend {
     worktree_path: PathBuf,
     checkout_path: PathBuf,
     mounted_root: Arc<Mutex<Option<MountIdentity>>>,
+    doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
 impl SessionBackend for FakeBackend {
@@ -1524,6 +1527,7 @@ impl SessionBackend for FakeBackend {
             stop_fails: Arc::clone(&self.stop_fails),
             early_exit: Arc::clone(&self.early_exit),
             exit_notify: Arc::clone(&self.exit_notify),
+            doorbell_requests: Arc::clone(&self.doorbell_requests),
             identity: self.failure == Some(Failure::Identity),
             binding: if matches!(
                 self.failure,
@@ -1563,6 +1567,7 @@ struct FakeDriver {
     stop_fails: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
+    doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     identity: bool,
     binding: ShareBinding,
 }
@@ -1595,7 +1600,42 @@ impl BackendDriver for FakeDriver {
     }
 
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
-        Ok(Box::new(Cursor::new(Vec::new())))
+        Ok(Box::new(FakeDoorbellStream {
+            reply: Cursor::new(DOORBELL_REPLY.to_vec()),
+            requests: Arc::clone(&self.doorbell_requests),
+        }))
+    }
+}
+
+struct FakeDoorbellStream {
+    reply: Cursor<Vec<u8>>,
+    requests: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Read for FakeDoorbellStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.reply.read(bytes)
+    }
+}
+
+impl Write for FakeDoorbellStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.requests.lock().expect("requests").push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl VmStream for FakeDoorbellStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Self { reply: self.reply.clone(), requests: Arc::clone(&self.requests) }))
     }
 }
 
@@ -1723,6 +1763,34 @@ struct FakeGateway {
     log: Log,
 }
 
+struct PendingGateway {
+    started: Arc<Notify>,
+}
+
+impl SessionGateway for PendingGateway {
+    fn issue(&self, _session: &MicroVmSessionId, _nonce: &[u8], _revision: u64) -> Result<Vec<u8>> {
+        Ok(b"pending capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        _request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        let started = Arc::clone(&self.started);
+        Box::pin(async move {
+            started.notify_one();
+            std::future::pending::<Result<GatewayEgressOutcome>>().await
+        })
+    }
+}
+
 impl SessionGateway for FakeGateway {
     fn issue(&self, _session: &MicroVmSessionId, _nonce: &[u8], _revision: u64) -> Result<Vec<u8>> {
         self.log.lock().expect("log").push("issue");
@@ -1733,6 +1801,39 @@ impl SessionGateway for FakeGateway {
         self.log.lock().expect("log").push("revoke");
         Ok(())
     }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async move {
+            let allowed = request.url == "https://allowed.example.test/";
+            let host = if allowed { "allowed.example.test" } else { "denied.example.test" };
+            let verdict = if allowed {
+                GatewayEgressVerdict::Allowed
+            } else {
+                GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)
+            };
+            let response = if allowed {
+                Ok(GatewayEgressResponse { status: 200, body: b"ok".to_vec() })
+            } else {
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Egress,
+                    reason: MicroVmRefusal::EgressDenied,
+                })
+            };
+            Ok(GatewayEgressOutcome {
+                decisions: vec![GatewayEgressDecision {
+                    host: EgressHost::try_from(host.to_owned()).expect("host"),
+                    verdict,
+                }],
+                response,
+            })
+        })
+    }
 }
 
 struct FakeTransport {
@@ -1740,6 +1841,7 @@ struct FakeTransport {
     failure: Option<Failure>,
     stream_frames: usize,
     empty_frame_channels: Vec<GuestChannel>,
+    egress_payloads: Vec<Vec<u8>>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_drained: Arc<Notify>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -1804,6 +1906,18 @@ impl GuestTransport for FakeTransport {
                 agents::microvm::protocol::FrameLimits::default(),
             )
             .expect("empty output frame");
+            self.frames.lock().expect("frames").push_back(frame);
+        }
+        for (index, payload) in self.egress_payloads.iter().enumerate() {
+            let frame = GuestFrame::new(
+                GuestChannel::Egress,
+                description.session_id.clone(),
+                *nonce,
+                (self.empty_frame_channels.len() + index + 1) as u64,
+                payload.clone(),
+                agents::microvm::protocol::FrameLimits::default(),
+            )
+            .expect("egress frame");
             self.frames.lock().expect("frames").push_back(frame);
         }
         Ok(accepted)
@@ -1964,6 +2078,16 @@ impl GuestTransport for FakeTransport {
         }
         Ok(Box::new(Cursor::new(Vec::new())))
     }
+
+    fn start_egress(
+        &self,
+        _backend: &BackendHandle,
+        _session: &MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _capability: &[u8],
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
 struct SlowMcpStream {
@@ -2057,6 +2181,7 @@ struct Fixture {
     log: Log,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     frames_drained: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
@@ -2099,6 +2224,22 @@ impl Fixture {
         stream_frames: usize,
         output_bytes: u64,
         empty_frame_channels: Vec<GuestChannel>,
+    ) -> Self {
+        Self::new_with_egress_payloads(
+            failure,
+            stream_frames,
+            output_bytes,
+            empty_frame_channels,
+            Vec::new(),
+        )
+    }
+
+    fn new_with_egress_payloads(
+        failure: Option<Failure>,
+        stream_frames: usize,
+        output_bytes: u64,
+        empty_frame_channels: Vec<GuestChannel>,
+        egress_payloads: Vec<Vec<u8>>,
     ) -> Self {
         let root = tempfile::tempdir().expect("temporary root");
         let path = root.path().canonicalize().expect("canonical temp root");
@@ -2158,6 +2299,7 @@ impl Fixture {
         let log = Arc::new(Mutex::new(Vec::new()));
         let records = Arc::new(Mutex::new(Vec::new()));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
+        let doorbell_requests = Arc::new(Mutex::new(Vec::new()));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
@@ -2177,6 +2319,7 @@ impl Fixture {
             worktree_path: worktree.canonical_path.clone(),
             checkout_path: checkout.clone(),
             mounted_root: Arc::clone(&mounted_root),
+            doorbell_requests: Arc::clone(&doorbell_requests),
         });
         let record_service: Arc<dyn SessionRecords> = Arc::new(FakeRecords {
             log: Arc::clone(&log),
@@ -2192,6 +2335,7 @@ impl Fixture {
             failure,
             stream_frames,
             empty_frame_channels,
+            egress_payloads,
             frames,
             frames_drained: Arc::clone(&frames_drained),
             profile_frames: Arc::clone(&profile_frames),
@@ -2212,6 +2356,7 @@ impl Fixture {
             log,
             records,
             profile_frames,
+            doorbell_requests,
             frames_drained,
             launch_gate,
             resume_record,
@@ -2995,6 +3140,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
         },
+        lane_launch: None,
         guest_mcp: Some(GuestMcpAdmission { effective, activations: vec![activation], grant }),
     };
     let runner = MicroVmRunner::new(
@@ -3219,6 +3365,42 @@ async fn dropping_session_revokes_registered_guest_server() {
 }
 
 #[tokio::test]
+async fn live_guest_receives_body_free_inbox_doorbell_with_run_fence() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let requests = Arc::clone(&fixture.doorbell_requests);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    session.send_inbox_doorbell(run_id, fence, REVISION).await.expect("doorbell");
+    let recorded = requests.lock().expect("requests").clone();
+    assert_eq!(recorded.len(), 1);
+    let request = &recorded[0];
+    assert_eq!(
+        request,
+        &agents::microvm::task_protocol::encode_inbox_doorbell(REVISION).expect("wire request")
+    );
+    assert!(!request.windows(CONTAINED_TASK.len()).any(|bytes| bytes == CONTAINED_TASK.as_bytes()));
+    let refused = [
+        session.send_inbox_doorbell(AgentRunId::from_bytes([0; 16]), fence, REVISION).await,
+        session
+            .send_inbox_doorbell(
+                run_id,
+                RepositoryLeaseFence::new(FENCE + 1).expect("other fence"),
+                REVISION,
+            )
+            .await,
+    ];
+    assert_eq!(refused.len(), 2);
+    assert!(refused.iter().all(|result| matches!(
+        result,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::StaleFence, .. })
+    )));
+    assert_eq!(requests.lock().expect("requests").len(), recorded.len());
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn raw_guest_mcp_install_is_refused_before_transport() {
     let fixture = Fixture::new(None);
     let run_id = fixture.spec.description().run_id;
@@ -3366,6 +3548,94 @@ async fn run_handle_exposes_bounded_session_events_once() {
 }
 
 #[tokio::test]
+async fn fake_vsock_egress_request_emits_denial_on_run_stream() {
+    let fixture =
+        Fixture::new_with_output_frames(None, 0, OUTPUT_BYTES, vec![GuestChannel::Egress]);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("deadline")
+        .expect("event");
+    assert!(matches!(
+        event,
+        SessionEvent::EgressDenied { reason: EgressDenyReason::InvalidRequest, .. }
+    ));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"pending capability",
+        "account_id": "101",
+        "url": "https://api.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("request");
+    let fixture =
+        Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), vec![payload]);
+    let started = Arc::new(Notify::new());
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::new(PendingGateway { started: Arc::clone(&started) }),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let early_exit = Arc::clone(&fixture.early_exit);
+    let exit_notify = Arc::clone(&fixture.exit_notify);
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    tokio::time::timeout(Duration::from_secs(2), started.notified()).await.expect("egress started");
+    early_exit.store(true, Ordering::Release);
+    exit_notify.notify_one();
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("exit deadline")
+        .expect("exit event");
+    assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn fake_vsock_egress_allow_and_deny_reach_run_stream() {
+    let payloads = ["https://allowed.example.test/", "https://denied.example.test/"]
+        .into_iter()
+        .map(|url| {
+            serde_json::to_vec(&serde_json::json!({
+                "capability": b"fake capability",
+                "account_id": "101",
+                "url": url,
+                "method": "GET",
+                "body": [],
+            }))
+            .expect("request")
+        })
+        .collect();
+    let fixture = Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), payloads);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let first = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("deadline")
+        .expect("first");
+    let second = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("deadline")
+        .expect("second");
+    assert!(
+        matches!(first, SessionEvent::EgressAllowed { host, .. } if host.as_str() == "allowed.example.test")
+    );
+    assert!(matches!(second, SessionEvent::EgressDenied {
+        host,
+        reason: EgressDenyReason::HostNotAllowed,
+        ..
+    } if host.as_str() == "denied.example.test"));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn egress_denials_leave_truncation_and_terminal_capacity() {
     let fixture = Fixture::new(None);
     let (session, mut events) =
@@ -3431,8 +3701,7 @@ async fn saturated_event_queue_fails_session_with_terminal_evidence() {
 
 #[tokio::test]
 async fn empty_guest_frames_on_unsupported_channels_fail_the_session() {
-    let channels =
-        [GuestChannel::Stdio(StdioChannel::Stdin), GuestChannel::Mcp, GuestChannel::Egress];
+    let channels = [GuestChannel::Stdio(StdioChannel::Stdin), GuestChannel::Mcp];
     assert!(!channels.is_empty());
     for channel in channels {
         let fixture = Fixture::new_with_output_frames(None, 0, OUTPUT_BYTES, vec![channel]);

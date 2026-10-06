@@ -196,6 +196,14 @@ pub struct BusSubscription {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BusReviewBridge {
+    pub principal_id: BusPrincipalId,
+    pub thread_id: BusThreadId,
+    pub review_ref: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BusLimits {
     pub max_body_bytes: u32,
     pub max_recipients: u32,
@@ -238,7 +246,17 @@ pub struct McpMessageSendRequest {
     pub kind: BusMessageKind,
     pub body: String,
     pub idempotency_key: String,
+    #[serde(default)]
     pub parent_message_id: Option<BusMessageId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct McpMessageSendResponse {
+    pub message_id: BusMessageId,
+    pub seq: i64,
+    pub duplicate: bool,
+    pub refused_recipients: Vec<BusPrincipalId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -275,7 +293,7 @@ impl BusMcpTool {
             Self::InboxRead => registrar.register::<McpInboxReadRequest, BusDelivery>(self.name()),
             Self::InboxAck => registrar.register::<McpInboxAckRequest, BusReceipt>(self.name()),
             Self::MessageSend => {
-                registrar.register::<McpMessageSendRequest, BusMessage>(self.name())
+                registrar.register::<McpMessageSendRequest, McpMessageSendResponse>(self.name())
             }
         }
     }

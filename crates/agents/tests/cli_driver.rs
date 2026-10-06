@@ -5,7 +5,7 @@ use agents::{
     AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION,
     CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider, GuestCommandSpec,
     MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, ModelAccount,
-    PoolAdmission, PoolPackage, PoolSwitchOutcome,
+    PoolAdmission, PoolPackage, PoolSwitchOutcome, terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
@@ -26,7 +26,6 @@ use std::time::{Duration, Instant};
 const CLAUDE_MODEL: &str = "claude-sonnet-5";
 const CODEX_MODEL: &str = "gpt-5.4";
 const UNAVAILABLE_MODEL: &str = "unavailable-model";
-const MCP_CONFIG_PATH: &str = "/run/gitvane/mcp.json";
 const CLAUDE_SESSION: &str = "550e8400-e29b-41d4-a716-446655440000";
 const CODEX_SESSION: &str = "550e8400-e29b-41d4-a716-446655440001";
 const INSTRUCTIONS: &str = "Review the changes";
@@ -50,6 +49,10 @@ const POOL_ACCOUNT_COUNT: usize = 2;
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const CLAUDE_RATE_LIMIT: &[u8] =
     b"{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
+const CLAUDE_TERMINAL_RATE_LIMIT: &[u8] =
+    b"{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
+const CODEX_TERMINAL_USAGE_LIMIT: &[u8] =
+    b"{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const STATED_RESET_MS: i64 = 20_000;
 const BEFORE_RESET_MS: i64 = STATED_RESET_MS - 1;
@@ -121,6 +124,7 @@ fn pool_fixture() -> Result<Arc<AccountPool>> {
                 label: raw.to_owned(),
                 credential: AccountCredentialReference::SubscriptionProfile,
                 enabled: true,
+                concurrency_cap: POOL_ACCOUNT_CAP,
                 created_at_unix_seconds: ACCOUNT_TIMESTAMP,
                 updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
             })
@@ -228,19 +232,13 @@ fn model(value: &str) -> Result<ModelField> {
 
 fn request(available_model: &str) -> Result<AgentLaunchRequest> {
     let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
-    AgentLaunchRequest::new(
-        input,
-        MCP_CONFIG_PATH.to_owned(),
-        vec![model(available_model)?],
-        vec![],
-    )
+    AgentLaunchRequest::new(input, vec![model(available_model)?], vec![])
 }
 
 fn resume_request_for_account(account: &AccountId) -> Result<AgentResumeRequest> {
     let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
     Ok(AgentResumeRequest::new(AgentLaunchRequest::new(
         input,
-        MCP_CONFIG_PATH.to_owned(),
         vec![model(CLAUDE_MODEL)?],
         vec![(CLAUDE_ENV_KEY.to_owned(), account.as_str().to_owned())],
     )?))
@@ -652,6 +650,15 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
     assert_eq!(claude_command.stdin.as_slice(), INSTRUCTIONS.as_bytes());
     assert_eq!(codex_command.stdin.as_slice(), INSTRUCTIONS.as_bytes());
     assert_eq!(claude_command.input.instructions().as_str(), INSTRUCTIONS);
+    let claude_mcp_config = serde_json::json!({
+        "mcpServers": {
+            "gitvane": {
+                "command": "/bin/gitvane-mcp-relay",
+                "args": [RELAY_PORT.to_string()],
+            }
+        }
+    })
+    .to_string();
     let claude_arguments = [
         "-p",
         "--output-format",
@@ -662,7 +669,7 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
         "--fallback-model",
         CLAUDE_MODEL,
         "--mcp-config",
-        MCP_CONFIG_PATH,
+        claude_mcp_config.as_str(),
         "--strict-mcp-config",
         "--setting-sources",
         "user",
@@ -722,7 +729,6 @@ fn guest_environment_is_bounded_and_rejects_unapproved_keys() -> Result<()> {
     let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
     let result = AgentLaunchRequest::new(
         input,
-        MCP_CONFIG_PATH.to_owned(),
         vec![model(CLAUDE_MODEL)?],
         vec![("PATH".to_owned(), "/tmp".to_owned())],
     );
@@ -733,7 +739,6 @@ fn guest_environment_is_bounded_and_rejects_unapproved_keys() -> Result<()> {
     let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
     let wrong_credential = AgentLaunchRequest::new(
         input,
-        MCP_CONFIG_PATH.to_owned(),
         vec![model(CLAUDE_MODEL)?],
         vec![("OPENAI_API_KEY".to_owned(), "sentinel".to_owned())],
     )?;
@@ -882,4 +887,28 @@ fn claude_retry_requires_numeric_error_status() -> Result<()> {
         Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })
     ));
     Ok(())
+}
+
+#[test]
+fn only_terminal_error_records_classify_a_limit_failure() -> Result<()> {
+    let cases = [
+        (CLAUDE_RATE_LIMIT, None),
+        (CLAUDE_TERMINAL_RATE_LIMIT, Some(LimitKind::Rate)),
+        (CODEX_TERMINAL_USAGE_LIMIT, Some(LimitKind::Quota)),
+    ];
+    assert!(!cases.is_empty());
+    for (record, expected) in cases {
+        let actual = terminal_limit_signal_from_cli_output(record)?.map(|signal| signal.kind());
+        assert_eq!(actual, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_terminal_json_is_a_typed_stream_error() {
+    const MALFORMED_TERMINAL_JSON: &[u8] = b"{\"type\":\"result\"";
+    assert!(matches!(
+        terminal_limit_signal_from_cli_output(MALFORMED_TERMINAL_JSON),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })
+    ));
 }

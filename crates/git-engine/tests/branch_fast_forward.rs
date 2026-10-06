@@ -240,7 +240,7 @@ fn worktree_scan_failure_is_refused_with_cause() {
 fn unborn_main_head_on_other_branch_allows_fast_forward() {
     let (root, repo, seed, advanced) = fixture();
     repo.set_head(UNBORN_HEAD_REF).unwrap();
-    assert_eq!(repo.find_reference(UNBORN_HEAD_REF).unwrap_err().code(), ErrorCode::NotFound);
+    assert_eq!(repo.find_reference(UNBORN_HEAD_REF).err().unwrap().code(), ErrorCode::NotFound);
     let worktrees = git_engine::list_worktrees(root.path().to_str().unwrap()).unwrap();
     assert_eq!(worktrees.len(), 1);
     assert!(worktrees[0].branch_name.is_none());
@@ -258,7 +258,7 @@ fn unborn_main_head_on_other_branch_allows_fast_forward() {
 
 #[test]
 fn moved_ref_is_refused_by_up_to_date_confirmation() {
-    let (_, repo, seed, advanced) = fixture();
+    let (_root, repo, seed, advanced) = fixture();
     repo.reference(BRANCH_REF, advanced, true, CONCURRENT_MOVE_MESSAGE).unwrap();
     let error =
         branch_fast_forward_tip::confirm_up_to_date(&repo, BRANCH_REF, BRANCH, seed).unwrap_err();

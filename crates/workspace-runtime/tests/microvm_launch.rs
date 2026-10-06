@@ -1,10 +1,14 @@
 #![cfg(unix)]
 
 use agents::{
-    AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, RunContext, RunHandle,
-    RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    AccountPool, AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, ModelAccount,
+    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
+    SystemAccountPoolClock, SystemLeaseClock,
 };
 use shared_errors::{AgentRunError, Error, MicroVmSessionId};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+};
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt, RunKind,
     RunState,
@@ -17,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use store::{NewMicroVmRecord, open_app_sql_store};
+use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
 use tokio::time::timeout;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
@@ -42,6 +46,45 @@ const SERVICE_AWAIT_TIMEOUT: Duration = Duration::from_secs(10);
 const OUTPUT_EVENT_SEQUENCE: u64 = 1;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const OUTPUT_EVENT_CAPACITY: usize = 1;
+const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000098";
+const MODEL_ACCOUNT_CAP: usize = 1;
+const MODEL_ACCOUNT_TIMESTAMP: i64 = 1;
+
+fn install_model_account(store: Arc<store::SqlStore>) -> (AccountId, String) {
+    let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    let revision = store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(AccountProfile {
+                id: id.clone(),
+                tool: AccountToolKind::Codex,
+                label: GUEST_PROGRAM.to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                created_at_unix_seconds: MODEL_ACCOUNT_TIMESTAMP,
+                updated_at_unix_seconds: MODEL_ACCOUNT_TIMESTAMP,
+            }),
+        )
+        .expect("account added");
+    let registry = store.load_configured_account_registry().expect("configured registry");
+    AccountPool::new_durable(
+        &registry,
+        vec![ModelAccount {
+            id: id.clone(),
+            credential_id: id.clone(),
+            tool: AccountToolKind::Codex,
+            enabled: true,
+            concurrency_cap: MODEL_ACCOUNT_CAP,
+            model_families: vec![GUEST_PROGRAM.to_owned()],
+        }],
+        Arc::new(SystemAccountPoolClock),
+        store,
+    )
+    .expect("durable pool");
+    (id, revision)
+}
 
 #[derive(Default)]
 struct FakeVmRunner {
@@ -291,6 +334,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         )
         .expect("repository grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let (account_id, revision) = install_model_account(Arc::clone(&store));
     let leases = Arc::new(
         LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
     );
@@ -393,4 +437,23 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
     );
     assert_eq!(runner.starts.load(Ordering::SeqCst), EXPECTED_STARTS);
     assert_eq!(runner.stops.load(Ordering::SeqCst), EXPECTED_STOPS);
+    store
+        .mutate_configured_account_registry(revision, AccountRegistryMutation::Remove(account_id))
+        .expect("remove last account");
+    assert!(store.load_model_account_pool_state().expect("pool state").is_none());
+    let request = AgentRunRequest::new(
+        AgentRunId::generate().expect("run ID"),
+        path.to_str().expect("path UTF-8").to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::MicroVm,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).expect("instructions"), vec![])
+            .expect("run input"),
+    )
+    .expect("request");
+    assert!(matches!(
+        services.submit(request).await,
+        Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts })
+    ));
+    assert_eq!(runner.starts.load(Ordering::SeqCst), EXPECTED_STARTS);
 }

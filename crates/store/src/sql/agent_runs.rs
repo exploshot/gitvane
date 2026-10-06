@@ -351,6 +351,7 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
         (Paused | RecoveryBlocked, Queued) => {
             matches!(step, RunStepKind::Admission | RunStepKind::Reconcile)
         }
+        (Running, Queued) => step == RunStepKind::Reconcile,
         (Queued | Preparing | Running | Paused | RecoveryBlocked, Cancelling) => {
             step == RunStepKind::Stop
         }
@@ -671,10 +672,14 @@ impl AgentRunRepository {
                         (current.run.state, next.run.state),
                         (RunState::Queued, RunState::Preparing)
                             | (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                            | (RunState::Running, RunState::Queued)
                     )
                 || matches!(
                     (current.run.state, next.run.state),
-                    (RunState::Paused | RunState::RecoveryBlocked, RunState::Queued)
+                    (
+                        RunState::Paused | RunState::RecoveryBlocked | RunState::Running,
+                        RunState::Queued
+                    )
                 ) && next.run.attempt == current.run.attempt
                 || current.run.worktree_id.is_some()
                     && (current.run.worktree_id != next.run.worktree_id
@@ -711,6 +716,11 @@ impl AgentRunRepository {
                     from: encode(&current.run.state)?,
                     to: encode(&next.run.state)?,
                 }));
+            }
+            if current.run.state == RunState::Running && next.run.state == RunState::Queued {
+                diesel::delete(agent_run_unread_output::table.find(run_id.to_hex()))
+                    .execute(connection)
+                    .map_err(|_| persistence())?;
             }
             if let Some(capacity) = capacity {
                 if current.run.state != RunState::Paused
@@ -827,14 +837,17 @@ impl AgentRunRepository {
     pub fn steps_since(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
-        after_sequence: u64,
+        after_sequence: Option<u64>,
         limit: u32,
     ) -> Result<Vec<AgentRunStep>> {
         Self::get(connection, run_id)?;
         let query_limit = page_limit(limit)? - i64::from(PAGE_PROBE);
-        let rows: Vec<DbAgentRunStep> = agent_run_steps::table
-            .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
-            .filter(agent_run_steps::sequence.gt(positive_i64(after_sequence)?))
+        let mut query =
+            agent_run_steps::table.filter(agent_run_steps::run_id.eq(run_id.to_hex())).into_boxed();
+        if let Some(after) = after_sequence {
+            query = query.filter(agent_run_steps::sequence.gt(positive_i64(after)?));
+        }
+        let rows: Vec<DbAgentRunStep> = query
             .order(agent_run_steps::sequence.asc())
             .limit(query_limit)
             .load(connection)
@@ -999,7 +1012,7 @@ impl SqlStore {
         limit: u32,
     ) -> Result<Vec<AgentRunStep>> {
         self.call(move |connection| {
-            AgentRunRepository::steps_since(connection, run_id, after_sequence, limit)
+            AgentRunRepository::steps_since(connection, run_id, Some(after_sequence), limit)
         })
         .await
         .map_err(typed_store_error)

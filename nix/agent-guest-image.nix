@@ -12,22 +12,26 @@ let
     busybox = busybox;
     claude-code = claudeCode;
     codex = codex;
+    gitvane-egress = egressClient;
     git = git;
+    gitvane-task-service = taskService;
     nodejs = nodejs;
     python3 = python3;
   };
   guestCommands = builtins.fromJSON (builtins.readFile ./guest-commands.json);
+  doorbellCommands = builtins.filter (command: command ? doorbell_prefix) guestCommands;
+  doorbellCommand = if builtins.length doorbellCommands == 1 then builtins.head doorbellCommands else throw "expected one inbox doorbell command";
   commandHeader = pkgs.writeText "gitvane-guest-commands.h" (
     "static const char *const commands[] = { 0, "
     + lib.concatMapStringsSep ", " (command: builtins.toJSON command.path) guestCommands
-    + " };\n"
+    + " };\n#define INBOX_DOORBELL_PROGRAM ${builtins.toJSON doorbellCommand.path}\n#define INBOX_DOORBELL_COMMAND ${builtins.toJSON doorbellCommand.doorbell_prefix}\n"
   );
   mcpRelay = pkgs.pkgsStatic.stdenv.mkDerivation {
     pname = "gitvane-mcp-relay";
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static ${./guest-mcp-relay.c} -o gitvane-mcp-relay
+      $CC -O2 -Wall -Wextra -Werror -static -include ${./guest-inbox.h} ${./guest-mcp-relay.c} -o gitvane-mcp-relay
     '';
     installPhase = ''
       mkdir -p "$out/bin"
@@ -39,13 +43,16 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} -include ${./guest-input.h} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} ${./guest-task-service.c} -o gitvane-task-service
     '';
     installPhase = ''
       mkdir -p "$out/bin"
       cp gitvane-task-service "$out/bin/"
     '';
   };
+  egressClient = pkgs.writeShellScriptBin "gitvane-egress" ''
+    exec /bin/python3 /etc/gitvane/egress.py request "$@"
+  '';
   kernel = pkgs.linux.override {
     structuredExtraConfig = with lib.kernel; {
       DEVTMPFS = yes;
@@ -83,6 +90,7 @@ let
     { name = "codex"; package = codex; }
     { name = "gitvane-mcp-relay"; package = mcpRelay; }
     { name = "gitvane-task-service"; package = taskService; }
+    { name = "gitvane-egress"; package = egressClient; version = "1"; }
   ];
   manifest = pkgs.writeText "guest-manifest.json" (builtins.toJSON {
     arch = system;
@@ -93,7 +101,7 @@ let
     nixpkgsRevision = nixpkgsRevision;
     packages = map (runtime: {
       inherit (runtime) name;
-      version = runtime.package.version;
+      version = runtime.version or runtime.package.version;
       storePath = toString runtime.package;
     }) runtimes;
   });
@@ -143,9 +151,10 @@ PY
         cp -a --no-preserve=ownership "$storePath" root/nix/store/
       done
       cp guest-manifest.json root/etc/gitvane/guest-manifest.json
+      cp ${./guest-egress.py} root/etc/gitvane/egress.py
       cp ${init} root/init
       chmod 0555 root/init
-      printf '::once:/bin/gitvane-task-service\n' > root/etc/inittab
+      printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n' > root/etc/inittab
       ln -s /init root/sbin/init
       ln -s ${busybox}/bin/busybox root/bin/true
       ${lib.concatMapStringsSep "\n      " (command:

@@ -48,7 +48,7 @@ pub struct ScheduledCorpusError {
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledCorpusSnapshot {
     pub generation: u32,
-    pub status: Option<AdvisoryCorpusStatus>,
+    pub outcome: Option<AdvisoryCorpusSyncOutcome>,
     pub error: Option<ScheduledCorpusError>,
 }
 
@@ -65,7 +65,7 @@ impl AdvisorySchedulerStatus {
 
     pub fn record(
         &self,
-        result: &Result<AdvisoryCorpusStatus, IpcError>,
+        result: &Result<AdvisoryCorpusSyncOutcome, IpcError>,
     ) -> shared_errors::Result<ScheduledCorpusSnapshot> {
         let mut latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
         let previous = latest.as_ref().map_or(0, |snapshot| snapshot.generation);
@@ -73,12 +73,12 @@ impl AdvisorySchedulerStatus {
             .checked_add(SCHEDULER_GENERATION_STEP)
             .ok_or_else(|| invalid(SCHEDULER_GENERATION_EXHAUSTED))?;
         let snapshot = match result {
-            Ok(status) => {
-                ScheduledCorpusSnapshot { generation, status: Some(status.clone()), error: None }
+            Ok(outcome) => {
+                ScheduledCorpusSnapshot { generation, outcome: Some(outcome.clone()), error: None }
             }
             Err(error) => ScheduledCorpusSnapshot {
                 generation,
-                status: None,
+                outcome: None,
                 error: Some(ScheduledCorpusError {
                     code: error.code,
                     message: error.message.clone(),
@@ -446,13 +446,13 @@ pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, I
 
 pub async fn sync_advisory_corpus_impl(
     request: SyncAdvisoryCorpusRequest,
-) -> Result<AdvisoryCorpusStatus, IpcError> {
+) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
     sync_advisory_corpus_request(request).await
 }
 
 async fn sync_advisory_corpus_request(
     request: SyncAdvisoryCorpusRequest,
-) -> Result<AdvisoryCorpusStatus, IpcError> {
+) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
     let configured = settings().await?;
     for ecosystem in &request.ecosystems {
         configured.ecosystem_enabled(*ecosystem)?;
@@ -474,7 +474,7 @@ pub fn advisory_corpus_sync_due(
     })
 }
 
-async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusStatus>, IpcError> {
+async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusSyncOutcome>, IpcError> {
     let configured = settings().await?;
     let service = service()?;
     let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
@@ -493,8 +493,22 @@ async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusStatus>, I
         .await
 }
 
+pub fn advisory_corpus_sync_log_lines(outcome: &AdvisoryCorpusSyncOutcome) -> Vec<String> {
+    let ecosystems = outcome
+        .imported
+        .iter()
+        .map(|ecosystem| format!("{}=fresh", ecosystem.name()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut lines = vec![format!("advisory corpus synced: {ecosystems}")];
+    lines.extend(outcome.failures.iter().map(|failure| {
+        format!("advisory corpus sync failed: {}: {}", failure.ecosystem.name(), failure.message)
+    }));
+    lines
+}
+
 pub fn emit_scheduled_sync_result(
-    result: Result<Option<AdvisoryCorpusStatus>, IpcError>,
+    result: Result<Option<AdvisoryCorpusSyncOutcome>, IpcError>,
     status: &AdvisorySchedulerStatus,
     events: &CorpusEventSink,
 ) {
@@ -503,6 +517,14 @@ pub fn emit_scheduled_sync_result(
         Ok(None) => return,
         Err(error) => Err(error),
     };
+    match &result {
+        Ok(synced) => {
+            for line in advisory_corpus_sync_log_lines(synced) {
+                eprintln!("{line}");
+            }
+        }
+        Err(error) => eprintln!("advisory corpus sync failed: {}", error.message),
+    }
     match status.record(&result) {
         Ok(snapshot) => events(&snapshot),
         Err(error) => eprintln!("advisory corpus status recording failed: {error}"),
@@ -522,7 +544,7 @@ pub async fn run_advisory_corpus_scheduler_with<F, Fut>(
     mut sync: F,
 ) where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<Option<AdvisoryCorpusStatus>, IpcError>>,
+    Fut: std::future::Future<Output = Result<Option<AdvisoryCorpusSyncOutcome>, IpcError>>,
 {
     loop {
         if *stop.borrow() {

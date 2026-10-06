@@ -2,10 +2,10 @@ use serde_json::json;
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
-    BusAddress, BusDelivery, BusDeliveryId, BusMcpTool, BusMcpToolRegistrar, BusMessage,
-    BusMessageId, BusMessageKind, BusPage, BusPrincipalId, BusReceipt, BusThreadId,
-    INBOX_ACK_TOOL_NAME, INBOX_LIST_TOOL_NAME, INBOX_READ_TOOL_NAME, MESSAGE_SEND_TOOL_NAME,
-    McpInboxAckRequest, McpInboxListRequest, McpInboxReadRequest, McpMessageSendRequest,
+    BusAddress, BusDelivery, BusDeliveryId, BusMcpTool, BusMcpToolRegistrar, BusMessageId,
+    BusMessageKind, BusPage, BusPrincipalId, BusReceipt, BusThreadId, INBOX_ACK_TOOL_NAME,
+    INBOX_LIST_TOOL_NAME, INBOX_READ_TOOL_NAME, MESSAGE_SEND_TOOL_NAME, McpInboxAckRequest,
+    McpInboxListRequest, McpInboxReadRequest, McpMessageSendRequest, McpMessageSendResponse,
     SendBusMessageRequest,
 };
 use shared_types::ipc_refusal::{IpcAgentBusRefusal, IpcRefusal, refusal};
@@ -55,7 +55,7 @@ fn mcp_tool_registry_pairs_each_name_with_its_request_and_result() {
             (
                 MESSAGE_SEND_TOOL_NAME,
                 std::any::type_name::<McpMessageSendRequest>(),
-                std::any::type_name::<BusMessage>(),
+                std::any::type_name::<McpMessageSendResponse>(),
             ),
         ]
     );

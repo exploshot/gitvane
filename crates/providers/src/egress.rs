@@ -1,17 +1,41 @@
 use std::collections::VecDeque;
+use std::future::Future;
+use std::net::ToSocketAddrs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::Url;
+use reqwest::{
+    Url,
+    header::{AUTHORIZATION, HeaderName, HeaderValue, LOCATION},
+    redirect::Policy,
+};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
-use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
+use shared_types::microvm::{MAX_EGRESS_HOST_BYTES, MAX_SESSION_EVENT_BYTES};
+use shared_types::provider::{ProviderProfile, ProviderTokenKind};
+
+use crate::contract::auth::{
+    ApiCredentialStore, AuthScheme, BoundCredential, GITLAB_PRIVATE_TOKEN_HEADER,
+    OsApiCredentialStore,
+};
+use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
+use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
+use crate::transport::origin::InstanceOrigin;
 
 const NONCE_BYTES: usize = 32;
 pub const MAX_EGRESS_EVENTS: usize = 256;
 const HTTPS_PORT: u16 = 443;
+const MAX_REDIRECTS: usize = 5;
+const RESPONSE_STATUS_BYTES: usize = 2;
+const MAX_RESPONSE_BYTES: usize = MAX_SESSION_EVENT_BYTES - RESPONSE_STATUS_BYTES;
+const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
+const INVALID_EVENT_HOST: &str = "<invalid>";
 const MAX_DNS_LABEL_BYTES: usize = 63;
 const IPV6_GLOBAL_UNICAST_MASK: u16 = 0xe000;
 const IPV6_GLOBAL_UNICAST_PREFIX: u16 = 0x2000;
@@ -48,6 +72,7 @@ pub enum EgressRefusal {
     RedirectNotAllowed,
     Revoked,
     WrongCapability,
+    CredentialUnavailable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +90,7 @@ pub struct EgressEventOverflow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EgressEvent {
     pub session: MicroVmSessionId,
+    pub host: String,
     pub decision: EgressDecision,
 }
 
@@ -89,6 +115,7 @@ impl TryFrom<&[u8]> for GatewayCapability {
     }
 }
 
+#[derive(Clone)]
 pub struct AllowedHost {
     host: String,
     methods: Vec<EgressMethod>,
@@ -111,6 +138,7 @@ impl AllowedHost {
     }
 }
 
+#[derive(Clone)]
 pub struct EgressPolicy {
     hosts: Vec<AllowedHost>,
 }
@@ -128,6 +156,217 @@ impl EgressPolicy {
 pub struct EgressRequest {
     pub url: String,
     pub method: EgressMethod,
+    pub account_id: String,
+}
+
+pub struct EgressResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+pub struct HttpResponse {
+    pub status: u16,
+    pub location: Option<String>,
+    pub body: Vec<u8>,
+}
+
+pub type HttpFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
+
+pub trait HttpTransport: Send + Sync {
+    fn exchange<'a>(
+        &'a self,
+        destination: &'a PinnedDestination,
+        request: &'a EgressRequest,
+        body: &'a [u8],
+        authorization: Option<(HeaderName, HeaderValue)>,
+    ) -> HttpFuture<'a>;
+}
+
+pub struct PinnedHttpsTransport;
+
+impl HttpTransport for PinnedHttpsTransport {
+    fn exchange<'a>(
+        &'a self,
+        destination: &'a PinnedDestination,
+        request: &'a EgressRequest,
+        body: &'a [u8],
+        authorization: Option<(HeaderName, HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        Box::pin(async move {
+            let client = reqwest::Client::builder()
+                .https_only(true)
+                .no_proxy()
+                .redirect(Policy::none())
+                .timeout(REQUEST_TIMEOUT)
+                .resolve(destination.tls_host(), destination.address())
+                .build()
+                .map_err(|_| refused())?;
+            let mut builder = match request.method {
+                EgressMethod::Get => client.get(&request.url),
+                EgressMethod::Post => client.post(&request.url).body(body.to_vec()),
+            };
+            if let Some((name, value)) = authorization {
+                if name != AUTHORIZATION
+                    && name != HeaderName::from_static(GITLAB_PRIVATE_TOKEN_HEADER)
+                {
+                    return Err(refused());
+                }
+                builder = builder.header(name, value);
+            }
+            let mut response = builder.send().await.map_err(|_| refused())?;
+            let status = response.status().as_u16();
+            let location = response
+                .headers()
+                .get(LOCATION)
+                .map(|value| value.to_str().map(str::to_owned).map_err(|_| refused()))
+                .transpose()?;
+            if REDIRECT_STATUSES.contains(&status) && location.is_some() {
+                return Ok(HttpResponse { status, location, body: Vec::new() });
+            }
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|_| refused())? {
+                let length = bytes.len().checked_add(chunk.len()).ok_or_else(refused)?;
+                if length > MAX_RESPONSE_BYTES {
+                    return Err(refused());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(HttpResponse { status, location, body: bytes })
+        })
+    }
+}
+
+pub struct EgressExchange {
+    pub decisions: Vec<EgressEvent>,
+    pub response: Result<EgressResponse>,
+}
+
+pub trait CredentialAttachment: Send + Sync {
+    fn authorization(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>>;
+}
+
+pub struct NoCredentials;
+
+impl CredentialAttachment for NoCredentials {
+    fn authorization(
+        &self,
+        _host: &str,
+        _account_id: &str,
+        _url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        Ok(None)
+    }
+}
+
+struct ProfileCredential {
+    host: String,
+    scope: AccountScope,
+    token_kind: ProviderTokenKind,
+}
+
+pub struct ProfileCredentials {
+    entries: Vec<ProfileCredential>,
+}
+
+impl ProfileCredentials {
+    pub fn from_profiles(profiles: &[ProviderProfile]) -> Result<(EgressPolicy, Self)> {
+        let mut entries = Vec::new();
+        let mut hosts = Vec::new();
+        for profile in profiles {
+            let api = InstanceOrigin::parse(&profile.account.api_origin)?;
+            let web = InstanceOrigin::parse(&profile.account.web_origin)?;
+            if api.port() != HTTPS_PORT
+                || profile.proxy.is_some()
+                || profile.trusted_root_pem.is_some()
+            {
+                return Err(refused());
+            }
+            let scope = AccountScope::new(
+                ProviderInstance::new(
+                    profile.account.kind,
+                    profile.account.deployment,
+                    api.clone(),
+                    web,
+                ),
+                AccountId::new(&profile.account.account_id)?,
+            );
+            if entries.iter().any(|entry: &ProfileCredential| {
+                entry.host == api.host()
+                    && entry.scope.account().as_str() == scope.account().as_str()
+            }) {
+                return Err(refused());
+            }
+            if !hosts.iter().any(|allowed: &AllowedHost| allowed.host() == api.host()) {
+                hosts.push(AllowedHost::new(api.host(), vec![EgressMethod::Get])?);
+            }
+            entries.push(ProfileCredential {
+                host: api.host().to_owned(),
+                scope,
+                token_kind: profile.token_kind,
+            });
+        }
+        Ok((EgressPolicy::new(hosts), Self { entries }))
+    }
+}
+
+impl CredentialAttachment for ProfileCredentials {
+    fn authorization(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        let entry = self
+            .entries
+            .iter()
+            .find(|entry| entry.host == host && entry.scope.account().as_str() == account_id)
+            .ok_or_else(refused)?;
+        let token = match entry.token_kind {
+            ProviderTokenKind::PersonalAccess => OsApiCredentialStore.load(&entry.scope)?,
+            ProviderTokenKind::OAuth => {
+                let envelope = OsOAuthCredentialStore.load(&entry.scope)?;
+                if let Some(expires_at) = envelope.expires_at() {
+                    let now =
+                        SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| refused())?;
+                    let now = i64::try_from(now.as_secs()).map_err(|_| refused())?;
+                    if now >= expires_at {
+                        return Err(refused());
+                    }
+                }
+                envelope.access().to_api_token()?
+            }
+        };
+        let scheme = if entry.token_kind == ProviderTokenKind::OAuth {
+            AuthScheme::Bearer
+        } else {
+            AuthScheme::default_for(entry.scope.instance().kind())
+        };
+        let credential = BoundCredential::new(
+            entry.scope.clone(),
+            entry.scope.instance().origin().clone(),
+            scheme,
+            token,
+        )?;
+        credential.authorize(url).map(Some)
+    }
+}
+
+pub struct SystemResolver;
+
+impl Resolver for SystemResolver {
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>> {
+        let addresses = (host, HTTPS_PORT).to_socket_addrs().map_err(|_| refused())?;
+        let answers: Vec<IpAddr> = addresses.map(|address| address.ip()).collect();
+        if answers.is_empty() {
+            return Err(refused());
+        }
+        Ok(answers)
+    }
 }
 
 pub trait Resolver {
@@ -138,6 +377,122 @@ pub trait Connector {
     type Connection;
 
     fn connect(&self, destination: &PinnedDestination) -> Result<Self::Connection>;
+}
+
+struct ApprovedConnector;
+
+impl Connector for ApprovedConnector {
+    type Connection = ();
+
+    fn connect(&self, _destination: &PinnedDestination) -> Result<()> {
+        Ok(())
+    }
+}
+
+pub struct EgressService {
+    policy: EgressPolicy,
+}
+
+impl EgressService {
+    pub fn new(policy: EgressPolicy) -> Self {
+        Self { policy }
+    }
+
+    pub async fn execute(
+        &self,
+        session: MicroVmSessionId,
+        request: EgressRequest,
+        body: &[u8],
+        resolver: &(impl Resolver + ?Sized),
+        transport: &(impl HttpTransport + ?Sized),
+        credentials: &(impl CredentialAttachment + ?Sized),
+    ) -> Result<EgressExchange> {
+        let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
+        let response = Self::execute_checked(
+            &mut proxy,
+            &nonce,
+            request,
+            body,
+            resolver,
+            transport,
+            credentials,
+        )
+        .await;
+        Ok(EgressExchange { decisions: proxy.events().iter().cloned().collect(), response })
+    }
+
+    async fn execute_checked(
+        proxy: &mut EgressProxy,
+        nonce: &EgressNonce,
+        mut request: EgressRequest,
+        body: &[u8],
+        resolver: &(impl Resolver + ?Sized),
+        transport: &(impl HttpTransport + ?Sized),
+        credentials: &(impl CredentialAttachment + ?Sized),
+    ) -> Result<EgressResponse> {
+        let session = &proxy.session.clone();
+        if body.len() > MAX_REQUEST_BODY_BYTES
+            || (request.method == EgressMethod::Get && !body.is_empty())
+        {
+            proxy.record(
+                &event_host(&request.url),
+                EgressDecision::Refused(EgressRefusal::InvalidRequest),
+            );
+            return Err(refused());
+        }
+        for hop in 0..=MAX_REDIRECTS {
+            let pinned = if hop == 0 {
+                proxy.authorize(session, nonce, &request, resolver)?
+            } else {
+                proxy.authorize_redirect(session, nonce, &request, resolver)?
+            };
+            let url = Url::parse(&request.url).map_err(|_| refused())?;
+            let authorization =
+                match credentials.authorization(pinned.tls_host(), &request.account_id, &url) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        proxy.record(
+                            pinned.tls_host(),
+                            EgressDecision::Refused(EgressRefusal::CredentialUnavailable),
+                        );
+                        return Err(refused());
+                    }
+                };
+            proxy.connect(&pinned, resolver, &ApprovedConnector)?;
+            let reply = match transport.exchange(&pinned, &request, body, authorization).await {
+                Ok(reply) => reply,
+                Err(_) => {
+                    proxy.record(pinned.tls_host(), EgressDecision::ConnectFailed);
+                    return Err(refused());
+                }
+            };
+            if REDIRECT_STATUSES.contains(&reply.status)
+                && let Some(location) = reply.location
+            {
+                if hop == MAX_REDIRECTS || request.method != EgressMethod::Get {
+                    proxy.record(
+                        pinned.tls_host(),
+                        EgressDecision::Refused(EgressRefusal::RedirectNotAllowed),
+                    );
+                    return Err(refused());
+                }
+                let next = match url.join(&location) {
+                    Ok(next) => next,
+                    Err(_) => {
+                        proxy.record(
+                            pinned.tls_host(),
+                            EgressDecision::Refused(EgressRefusal::RedirectNotAllowed),
+                        );
+                        return Err(refused());
+                    }
+                };
+                request.url = next.to_string();
+                continue;
+            }
+            return Ok(EgressResponse { status: reply.status, body: reply.body });
+        }
+        Err(refused())
+    }
 }
 
 pub struct PinnedDestination {
@@ -211,11 +566,11 @@ impl EgressProxy {
         session: &MicroVmSessionId,
         nonce: &EgressNonce,
         request: &EgressRequest,
-        resolver: &impl Resolver,
+        resolver: &(impl Resolver + ?Sized),
     ) -> Result<PinnedDestination> {
         let result = self.authorize_checked(session, nonce, request, resolver, false);
         if let Err(reason) = &result {
-            self.record(EgressDecision::Refused(reason.clone()));
+            self.record(&event_host(&request.url), EgressDecision::Refused(reason.clone()));
         }
         result.map_err(|_| refused())
     }
@@ -225,11 +580,11 @@ impl EgressProxy {
         session: &MicroVmSessionId,
         nonce: &EgressNonce,
         request: &EgressRequest,
-        resolver: &impl Resolver,
+        resolver: &(impl Resolver + ?Sized),
     ) -> Result<PinnedDestination> {
         let result = self.authorize_checked(session, nonce, request, resolver, true);
         if let Err(reason) = &result {
-            self.record(EgressDecision::Refused(reason.clone()));
+            self.record(&event_host(&request.url), EgressDecision::Refused(reason.clone()));
         }
         result.map_err(|_| refused())
     }
@@ -237,19 +592,18 @@ impl EgressProxy {
     pub fn connect<C: Connector>(
         &mut self,
         pinned: &PinnedDestination,
-        resolver: &impl Resolver,
+        resolver: &(impl Resolver + ?Sized),
         connector: &C,
     ) -> Result<C::Connection> {
         if let Err(reason) = self.connect_checked(pinned, resolver) {
-            self.record(EgressDecision::Refused(reason));
+            self.record(pinned.tls_host(), EgressDecision::Refused(reason));
             return Err(refused());
         }
         let result = connector.connect(pinned);
-        self.record(if result.is_ok() {
-            EgressDecision::Allowed
-        } else {
-            EgressDecision::ConnectFailed
-        });
+        self.record(
+            pinned.tls_host(),
+            if result.is_ok() { EgressDecision::Allowed } else { EgressDecision::ConnectFailed },
+        );
         result
     }
 
@@ -258,7 +612,7 @@ impl EgressProxy {
         session: &MicroVmSessionId,
         nonce: &EgressNonce,
         request: &EgressRequest,
-        resolver: &impl Resolver,
+        resolver: &(impl Resolver + ?Sized),
         redirect: bool,
     ) -> std::result::Result<PinnedDestination, EgressRefusal> {
         self.check_identity(session, nonce)?;
@@ -314,7 +668,7 @@ impl EgressProxy {
     fn connect_checked(
         &self,
         pinned: &PinnedDestination,
-        resolver: &impl Resolver,
+        resolver: &(impl Resolver + ?Sized),
     ) -> std::result::Result<(), EgressRefusal> {
         self.check_identity(&pinned.session, &pinned.nonce)?;
         let mut current =
@@ -345,8 +699,12 @@ impl EgressProxy {
         Ok(())
     }
 
-    fn record(&mut self, decision: EgressDecision) {
-        self.events.push(EgressEvent { session: self.session.clone(), decision });
+    fn record(&mut self, host: &str, decision: EgressDecision) {
+        self.events.push(EgressEvent {
+            session: self.session.clone(),
+            host: host.to_owned(),
+            decision,
+        });
     }
 }
 
@@ -412,6 +770,7 @@ impl Gateway {
         };
         self.events.push(EgressEvent {
             session: self.session.clone(),
+            host: INVALID_EVENT_HOST.to_owned(),
             decision: match &result {
                 Ok(_) => EgressDecision::Allowed,
                 Err(reason) => EgressDecision::Refused(reason.clone()),
@@ -431,6 +790,7 @@ impl Gateway {
             };
         self.events.push(EgressEvent {
             session: self.session.clone(),
+            host: INVALID_EVENT_HOST.to_owned(),
             decision: match &result {
                 Ok(_) => EgressDecision::Allowed,
                 Err(reason) => EgressDecision::Refused(reason.clone()),
@@ -446,6 +806,16 @@ impl Gateway {
 
 fn refused() -> Error {
     Error::MicroVmRefused { stage: MicroVmStage::Egress, reason: MicroVmRefusal::EgressDenied }
+}
+
+fn event_host(raw: &str) -> String {
+    match Url::parse(raw) {
+        Ok(url) => match url.host_str() {
+            Some(host) if valid_host(host) => host.to_owned(),
+            _ => INVALID_EVENT_HOST.to_owned(),
+        },
+        Err(_) => INVALID_EVENT_HOST.to_owned(),
+    }
 }
 
 fn valid_host(host: &str) -> bool {

@@ -508,7 +508,7 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
             Some("insufficient_quota"),
             vec![("retry-after", "5")],
             LimitKind::Quota,
-            ResetTime::Absent,
+            estimated_reset(NOW_MS + 5_000),
             false,
         ),
         (
@@ -630,4 +630,21 @@ fn malformed_limit_header_is_rejected_and_non_limit_is_absent() {
             .expect("non-limit")
             .is_none()
     );
+}
+
+#[test]
+fn quota_retry_after_is_preserved_as_estimated_reset() {
+    let cases = [ModelVendor::OpenAi, ModelVendor::Anthropic];
+    assert_eq!(cases.len(), 2);
+    for vendor in cases {
+        let signal = classify_limit(
+            vendor,
+            &headers(&[("retry-after", "5")]),
+            event(StatusCode::BAD_REQUEST, Some("insufficient_quota")),
+        )
+        .expect("classification")
+        .expect("quota");
+        assert_eq!(signal.kind(), LimitKind::Quota);
+        assert_eq!(signal.reset(), estimated_reset(NOW_MS + 5_000));
+    }
 }

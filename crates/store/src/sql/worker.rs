@@ -26,8 +26,8 @@ use crate::secure_fs::{
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusDelivery, StoredBusPageRow,
-    StoredBusRetentionOutcome, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
-    StoredBusSendOutcome, SystemBusClock,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -389,6 +389,96 @@ impl Drop for SqlStore {
 }
 
 impl GuiBusStore {
+    pub async fn register_gui_human(&self) -> Result<String> {
+        let now_ms = self.clock.now_ms()?;
+        self.store
+            .with_state(move |state| bus::register_gui_human(state.connection()?, now_ms))
+            .await
+    }
+
+    pub async fn review_bridge(
+        &self,
+        human_id: String,
+        review_ref: String,
+    ) -> Result<(String, String)> {
+        let now_ms = self.clock.now_ms()?;
+        self.store
+            .with_state(move |state| {
+                bus::review_bridge(state.connection()?, &human_id, &review_ref, now_ms)
+            })
+            .await
+    }
+
+    pub async fn mailbox_mode(&self, human_id: String) -> Result<String> {
+        self.store.with_state(move |state| bus::mailbox_mode(state.connection()?, &human_id)).await
+    }
+
+    pub async fn ack_gui_delivery(
+        &self,
+        human_id: String,
+        delivery_id: String,
+        claim_generation: u64,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.store
+            .with_state(move |state| {
+                bus::ack_gui_delivery(
+                    state.connection()?,
+                    &human_id,
+                    &delivery_id,
+                    claim_generation,
+                    now_ms,
+                )
+            })
+            .await
+    }
+
+    pub async fn read_bus_delivery(
+        &self,
+        recipient_id: String,
+        delivery_id: String,
+    ) -> Result<(StoredBusDelivery, Option<String>)> {
+        self.store
+            .with_state(move |state| {
+                bus::read_bus_delivery(state.connection()?, &recipient_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn sent_bus_message(
+        &self,
+        sender_id: String,
+        message_id: String,
+    ) -> Result<shared_types::agent_bus::BusMessage> {
+        self.store
+            .with_state(move |state| {
+                bus::sent_bus_message(state.connection()?, &sender_id, &message_id)
+            })
+            .await
+    }
+
+    pub async fn bus_delivery_body_bytes(
+        &self,
+        recipient_id: String,
+        delivery_id: String,
+    ) -> Result<usize> {
+        self.store
+            .with_state(move |state| {
+                bus::bus_delivery_body_bytes(state.connection()?, &recipient_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn bind_run_principal(
+        &self,
+        run_id: String,
+        fence: u64,
+    ) -> Result<StoredBusRunPrincipal> {
+        self.store
+            .with_state(move |state| bus::bind_run_principal(state.connection()?, &run_id, fence))
+            .await
+    }
+
     pub async fn close(&self) -> Result<()> {
         self.store.close().await
     }
@@ -439,32 +529,14 @@ impl GuiBusStore {
 
     pub async fn send_validated<F>(
         &self,
-        sender_id: String,
-        thread_id: String,
-        recipient_ids: Vec<String>,
-        parent_id: Option<String>,
-        idempotency_key: String,
-        window_start_ms: i64,
-        now_ms: i64,
+        request: StoredBusSendRequest,
         decide: F,
     ) -> Result<StoredBusSendOutcome>
     where
         F: FnOnce(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
     {
         self.store
-            .with_state(move |state| {
-                bus::send_validated(
-                    state.connection()?,
-                    &sender_id,
-                    &thread_id,
-                    &recipient_ids,
-                    parent_id.as_deref(),
-                    &idempotency_key,
-                    window_start_ms,
-                    now_ms,
-                    decide,
-                )
-            })
+            .with_state(move |state| bus::send_validated(state.connection()?, &request, decide))
             .await
     }
 
@@ -477,6 +549,14 @@ impl GuiBusStore {
         self.store
             .with_state(move |state| {
                 bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn has_pending_bus_delivery(&self, recipient_id: String) -> Result<bool> {
+        self.store
+            .with_state(move |state| {
+                bus::has_pending_bus_delivery(state.connection()?, &recipient_id)
             })
             .await
     }

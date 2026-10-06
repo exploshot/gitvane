@@ -5,6 +5,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcExplorerIconButton from '@/components/atoms/GcExplorerIconButton.vue'
 import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
+import { listAgentWorktreeOwners } from '@/api/agentRuns'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -49,14 +50,16 @@ import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS } from '@/constants/submodules'
 import { STASH_COPY } from '@/constants/stash'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
+import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { StashLoadState } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { BranchRef, DiffFile, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
+import type { AgentRunId, BranchRef, DiffFile, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { DIFF_COPY } from '@/constants/diff'
@@ -144,7 +147,45 @@ const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const repositoryCommands = useRepositoryCommands()
 const { pending: fetchPending, error: fetchError } = repositoryCommands
-const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, loadState, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, loadState, tags, status, worktreeRows, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+const shell = useShellStore()
+const agentRunOwners = ref<Record<string, AgentRunId>>({})
+let ownerGeneration = 0
+watch(() => [repoPath.value, worktreeLoadState.value, JSON.stringify(worktreeRows.value.map(row => row.worktree.path))] as const, async ([path, state]) => {
+  const generation = ++ownerGeneration
+  agentRunOwners.value = {}
+  if (path === null || (state !== 'ready' && state !== 'error')) return
+  try {
+    const snapshot = await listAgentWorktreeOwners(path)
+    if (generation !== ownerGeneration || snapshot.state !== 'available') return
+    const owners: Record<string, AgentRunId> = {}
+    for (const row of snapshot.value.rows) {
+      if (row.availability === 'available' && row.owner?.worktreePath === row.worktree.path) {
+        owners[row.worktree.path] = row.owner.runId
+      }
+    }
+    agentRunOwners.value = owners
+  } catch {
+    if (generation === ownerGeneration) agentRunOwners.value = {}
+  }
+}, { immediate: true })
+async function openOwnerRun(worktreePath: string): Promise<void> {
+  const path = repoPath.value
+  if (path === null) return
+  try {
+    const snapshot = await listAgentWorktreeOwners(path)
+    if (repoPath.value !== path || snapshot.state !== 'available') return
+    const row = snapshot.value.rows.find(candidate => candidate.worktree.path === worktreePath)
+    if (row === undefined || row.availability !== 'available' || row.owner === null || row.owner.worktreePath !== worktreePath) {
+      agentRunOwners.value = Object.fromEntries(Object.entries(agentRunOwners.value).filter(([candidate]) => candidate !== worktreePath))
+      return
+    }
+    agentRunOwners.value = { ...agentRunOwners.value, [worktreePath]: row.owner.runId }
+    shell.openAgentRun(row.owner.runId)
+  } catch {
+    agentRunOwners.value = {}
+  }
+}
 const { entries: prViewEntries, loadState: prViewLoadState } = storeToRefs(useSavedPrViewsStore())
 const { accountId: prViewAccountId, failure: prViewAccountFailure } = useRepositoryProviderAccount(() => repoPath.value)
 const { query: explorerQuery, head, branches, divergence, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
@@ -763,6 +804,9 @@ watch(repoPath, (path) => {
                 <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
                 <GcExplorerWorktreeBadge v-if="row.tree.row.worktree.unavailableReason == null" :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
                   :unloaded="row.tree.row.state === null && row.tree.row.error === null" @inspect="emit('inspectWorktree', $event)" />
+                <GcButton v-if="agentRunOwners[row.tree.row.worktree.path]" size="row"
+                  :data-ui="`explorer-agent-run.${agentRunOwners[row.tree.row.worktree.path]}`"
+                  @click.stop="openOwnerRun(row.tree.row.worktree.path)">{{ AGENT_RUN_COPY.openRun }}</GcButton>
               </div>
             </GcContextMenu>
 

@@ -196,7 +196,11 @@ pub enum IpcAgentRunRefusal {
     RevisionConflict,
     StepConflict,
     Capacity,
+    PoolCooling,
+    PoolNoAccounts,
+    LimitAttemptsExhausted,
     IsolationUnavailable,
+    FilteredWorktreeUnavailable,
     SessionUnavailable,
     LeaseOccupied,
     LeaseFenced,
@@ -222,7 +226,11 @@ impl IpcAgentRunRefusal {
             Self::RevisionConflict => "agent_run_revision_conflict",
             Self::StepConflict => "agent_run_step_conflict",
             Self::Capacity => "agent_run_capacity",
+            Self::PoolCooling => "agent_run_pool_cooling",
+            Self::PoolNoAccounts => "agent_run_pool_no_accounts",
+            Self::LimitAttemptsExhausted => "agent_run_limit_attempts_exhausted",
             Self::IsolationUnavailable => "agent_run_isolation_unavailable",
+            Self::FilteredWorktreeUnavailable => "agent_run_filtered_worktree_unavailable",
             Self::SessionUnavailable => "agent_run_session_unavailable",
             Self::LeaseOccupied => "agent_run_lease_occupied",
             Self::LeaseFenced => "agent_run_lease_fenced",
@@ -250,7 +258,15 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::RevisionConflict { .. } => Self::RevisionConflict,
             shared_errors::AgentRunError::StepConflict { .. } => Self::StepConflict,
             shared_errors::AgentRunError::Capacity => Self::Capacity,
+            shared_errors::AgentRunError::PoolCooling => Self::PoolCooling,
+            shared_errors::AgentRunError::PoolNoAccounts => Self::PoolNoAccounts,
+            shared_errors::AgentRunError::LimitAttemptsExhausted { .. } => {
+                Self::LimitAttemptsExhausted
+            }
             shared_errors::AgentRunError::IsolationUnavailable { .. } => Self::IsolationUnavailable,
+            shared_errors::AgentRunError::FilteredWorktreeUnavailable { .. } => {
+                Self::FilteredWorktreeUnavailable
+            }
             shared_errors::AgentRunError::SessionUnavailable { .. } => Self::SessionUnavailable,
             shared_errors::AgentRunError::LeaseOccupied { .. } => Self::LeaseOccupied,
             shared_errors::AgentRunError::LeaseFenced { .. } => Self::LeaseFenced,
@@ -351,6 +367,7 @@ pub enum IpcDependencyInsightsRefusal {
     OnlineScanDisabled,
     CorpusAbsent,
     CorpusStaleBeyondHorizon,
+    CorpusSyncFailed,
     TokenRequiredButAbsent,
     RequestSuperseded,
     AdvisorySourceUnconfigured,
@@ -406,6 +423,9 @@ impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsights
             shared_errors::DependencyInsightsRejection::CorpusAbsent => Self::CorpusAbsent,
             shared_errors::DependencyInsightsRejection::CorpusStaleBeyondHorizon { .. } => {
                 Self::CorpusStaleBeyondHorizon
+            }
+            shared_errors::DependencyInsightsRejection::CorpusSyncFailed { .. } => {
+                Self::CorpusSyncFailed
             }
             shared_errors::DependencyInsightsRejection::TokenRequiredButAbsent { .. } => {
                 Self::TokenRequiredButAbsent

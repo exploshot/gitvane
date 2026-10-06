@@ -47,9 +47,8 @@ fn ranges_exclude_context_and_anchor_pure_insertions() {
     crate::common::write_file(directory.path(), FILE, EDITED);
     let edited = git_engine::changed_ranges(directory.path().to_str().unwrap(), "HEAD").unwrap();
     assert_eq!(edited.files.len(), 1);
-    assert_eq!(edited.files[0].ranges.len(), 2);
+    assert_eq!(edited.files[0].ranges.len(), 1);
     assert_eq!((edited.files[0].ranges[0].start, edited.files[0].ranges[0].end), (2, 3));
-    assert_eq!((edited.files[0].ranges[1].start, edited.files[0].ranges[1].end), (2, 2));
     crate::common::write_file(directory.path(), FILE, INSERTED);
     let inserted = git_engine::changed_ranges(directory.path().to_str().unwrap(), "HEAD").unwrap();
     assert_eq!(inserted.files.len(), 1);

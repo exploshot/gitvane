@@ -2,9 +2,15 @@ use std::path::PathBuf;
 
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, BranchRemovalRejection, Error, StashMutationRefusal,
-    SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
+    AgentHistoryRejection, AgentRunError, AgentToolingRejection, BranchRemovalRejection, Error,
+    StashMutationRefusal, SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal,
+    SubtreeTrailerRejection,
 };
+
+const FILTERED_PATH_COUNT: usize = 1;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 25;
+const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 4;
+const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
@@ -21,9 +27,25 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         ),
         (AgentRunError::StepConflict { run_id: "run".into() }, IpcErrorCode::AgentRunStepConflict),
         (AgentRunError::Capacity, IpcErrorCode::AgentRunCapacity),
+        (AgentRunError::PoolCooling, IpcErrorCode::AgentRunPoolCooling),
+        (AgentRunError::PoolNoAccounts, IpcErrorCode::AgentRunPoolNoAccounts),
+        (
+            AgentRunError::LimitAttemptsExhausted {
+                run_id: "run".into(),
+                attempts: LIMIT_ATTEMPTS,
+            },
+            IpcErrorCode::AgentRunLimitAttemptsExhausted,
+        ),
         (
             AgentRunError::IsolationUnavailable { required: "microVm".into() },
             IpcErrorCode::AgentRunIsolationUnavailable,
+        ),
+        (
+            AgentRunError::FilteredWorktreeUnavailable {
+                driver: "fixture".into(),
+                path_count: FILTERED_PATH_COUNT,
+            },
+            IpcErrorCode::AgentRunFilteredWorktreeUnavailable,
         ),
         (
             AgentRunError::SessionUnavailable { run_id: "run".into() },
@@ -69,14 +91,45 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     ];
     let mapped =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
-    assert!(mapped >= 21);
-    assert_eq!(cases.len(), mapped);
+    assert!(mapped > 0);
+    assert_eq!(cases.len(), EXPECTED_AGENT_RUN_ERROR_CODE_COUNT);
+    assert_eq!(mapped, EXPECTED_AGENT_RUN_ERROR_CODE_COUNT);
     for (reason, expected) in cases {
         let error = Error::AgentRun { reason };
         let ipc = IpcError::from(&error);
         assert_eq!(ipc.code, expected);
         assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
         assert!(ipc.refusal.expect("agent run refusal").matches_code(error.code()));
+    }
+}
+
+#[test]
+fn agent_history_errors_keep_distinct_typed_ipc_codes() {
+    let cases = [
+        (AgentHistoryRejection::InvalidRequest, IpcErrorCode::AgentHistoryInvalidRequest),
+        (
+            AgentHistoryRejection::ArtifactMissing { artifact_id: "artifact".into() },
+            IpcErrorCode::AgentHistoryArtifactMissing,
+        ),
+        (
+            AgentHistoryRejection::ArtifactDigestMismatch { artifact_id: "artifact".into() },
+            IpcErrorCode::AgentHistoryArtifactDigestMismatch,
+        ),
+        (AgentHistoryRejection::StorageUnavailable, IpcErrorCode::AgentHistoryStorageUnavailable),
+    ];
+    assert_eq!(cases.len(), EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT);
+    assert_eq!(
+        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_history_")).count(),
+        EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT
+    );
+    for (reason, code) in cases {
+        let error = Error::AgentHistory { reason };
+        let ipc = IpcError::from(&error);
+        assert_eq!(ipc.code, code);
+        assert_eq!(
+            serde_json::to_value(code).expect("code serialization").as_str(),
+            Some(error.code())
+        );
     }
 }
 

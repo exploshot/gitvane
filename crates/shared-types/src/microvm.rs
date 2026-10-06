@@ -132,6 +132,10 @@ pub enum EgressDenyReason {
     HostNotAllowed,
     AddressForbidden,
     InvalidRequest,
+    RedirectNotAllowed,
+    ResolutionChanged,
+    CredentialUnavailable,
+    TransportFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -224,6 +228,10 @@ pub enum SessionEvent {
         sequence: u64,
         host: EgressHost,
         reason: EgressDenyReason,
+    },
+    EgressAllowed {
+        sequence: u64,
+        host: EgressHost,
     },
     Exited {
         sequence: u64,

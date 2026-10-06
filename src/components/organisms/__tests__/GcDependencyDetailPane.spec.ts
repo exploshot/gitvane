@@ -7,7 +7,7 @@ import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import * as api from '@/api/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
-import { advisoryCorpusStatus, dependencyInsight, dependencySelection, dependencyComparison, dependencyScope, deferred, scheduledCorpusSnapshot } from '@/api/__tests__/dependencyInsightsFixtures'
+import { advisoryCorpusStatus, dependencyInsight, dependencySelection, dependencyComparison, dependencyScope, deferred, scheduledCorpusSnapshot, corpusSyncOutcome, partialCorpusSyncOutcome } from '@/api/__tests__/dependencyInsightsFixtures'
 import { DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES, DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DependencyDecorations } from '@/constants/dependencyInsights'
 import type { AdvisoryCorpusStatus, DiffHunk, DiffLine } from '@/types/generated/bindings'
@@ -29,6 +29,23 @@ beforeEach(() => {
 })
 
 describe('GcDependencyDetailPane', () => {
+  it('shows a corpus sync action on a never-synced profile after local analysis fails', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    const store = useDependencyInsightsStore()
+    store.detail = { status: 'failed', data: null, message: 'local analysis failed', refusal: null }
+    vi.mocked(api.getAdvisoryCorpusStatus).mockResolvedValue({
+      provenance: { source: 'osvBulkExport', bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent' },
+      recordCount: 0, occupiedBytes: 0, budgetBytes: DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES,
+      countsByEcosystem: [{ ecosystem: 'npm', count: 0 }, { ecosystem: 'cratesIo', count: 0 }],
+    })
+    const wrapper = mount(GcDependencyDetailPane)
+    await flushPromises()
+    expect(wrapper.get('[data-advisory-configuration]').attributes('data-state')).toBe('notConfigured')
+    expect(wrapper.get('[data-sync-corpus]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-sync-corpus]').text()).toContain('Sync')
+    wrapper.unmount()
+  })
   it('loads existing corpus status once when panes open', async () => {
     const pending = deferred<AdvisoryCorpusStatus>()
     vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValue(pending.promise)
@@ -66,13 +83,13 @@ describe('GcDependencyDetailPane', () => {
     await flushPromises()
     expect(wrapper.get('[data-advisory-configuration]').attributes('data-state')).toBe('failed')
     expect(retry.attributes('disabled')).toBeUndefined()
-    const pending = deferred<AdvisoryCorpusStatus>()
+    const pending = deferred<ReturnType<typeof corpusSyncOutcome>>()
     vi.mocked(api.syncAdvisoryCorpus).mockReturnValue(pending.promise)
     await retry.trigger('click')
     expect(api.syncAdvisoryCorpus).toHaveBeenCalledTimes(1)
     await flushPromises()
     expect(retry.attributes('disabled')).toBeDefined()
-    pending.resolve(status)
+    pending.resolve(corpusSyncOutcome(status))
     await flushPromises()
     expect(retry.attributes('disabled')).toBeUndefined()
     wrapper.unmount()
@@ -197,7 +214,7 @@ it('syncs only on explicit action and renders corpus freshness without a securit
   settings.loaded = true
   const data = { provenance: dependencyInsight().provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES,
     countsByEcosystem: [{ ecosystem: 'npm' as const, count: 1 }, { ecosystem: 'cratesIo' as const, count: 2 }] }
-  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(data)
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(corpusSyncOutcome(data))
   const wrapper = mount(GcDependencyDetailPane)
   await flushPromises()
   expect(api.syncAdvisoryCorpus).not.toHaveBeenCalled()
@@ -210,6 +227,40 @@ it('syncs only on explicit action and renders corpus freshness without a securit
   expect(useDependencyInsightsStore().corpus.status).toBe('unknown')
   expect(wrapper.text()).toContain(data.provenance.bundleRevisionSha256)
   expect(wrapper.text()).not.toContain(DEPENDENCY_STATUS_COPY.clear)
+  wrapper.unmount()
+})
+
+it('renders imported ecosystem fresh beside failed ecosystem reason', async () => {
+  const settings = useSettingsStore()
+  settings.loaded = true
+  const outcome = partialCorpusSyncOutcome()
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(outcome)
+  const wrapper = mount(GcDependencyDetailPane)
+  await flushPromises()
+  await wrapper.get('[data-sync-corpus]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-definition-value="corpusFreshness"]').text()).toBe('Partial')
+  expect(wrapper.get('[data-definition-value="corpus-cratesIo"]').text()).toContain('Fresh')
+  expect(wrapper.get('[data-definition-value="corpus-npm"]').text()).toContain('Download failed')
+  expect(wrapper.get('[data-definition-value="corpus-npm"]').text()).toContain('unexpected HTTP status')
+  wrapper.unmount()
+})
+
+it('shows an unsynced selected ecosystem as unavailable after a subset sync', async () => {
+  const settings = useSettingsStore()
+  settings.loaded = true
+  const store = useDependencyInsightsStore()
+  const selected = dependencyInsight()
+  selected.identity.ecosystem = 'cratesIo'
+  store.selection = { ...dependencySelection(), identity: selected.identity }
+  store.detail = { status: 'clear', data: selected, message: null, refusal: null }
+  const outcome = corpusSyncOutcome(advisoryCorpusStatus())
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(outcome)
+  await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: outcome.status.budgetBytes, force: false })
+  expect(store.corpusEcosystems).toHaveLength(1)
+  expect(store.corpus.data?.provenance.freshness).toBe('fresh')
+  const wrapper = mount(GcDependencyDetailPane)
+  expect(wrapper.get('[data-advisory-configuration]').attributes('data-state')).toBe('notConfigured')
   wrapper.unmount()
 })
 

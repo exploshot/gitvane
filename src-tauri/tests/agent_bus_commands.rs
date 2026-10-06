@@ -1,24 +1,12 @@
 use ngg::agent_bus_commands;
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{AgentBusRejection, Error};
-use shared_types::agent_bus::{
-    BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
-    SendBusMessageRequest,
-};
+use shared_types::agent_bus::{BusMessageKind, BusPageRequest, MailboxMode, SendBusMessageRequest};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
-
-fn assert_unavailable<T>(result: Result<T, IpcError>) {
-    let error = match result {
-        Ok(_) => panic!("bus command accepted before IPC wiring"),
-        Err(error) => error,
-    };
-    assert_eq!(error.code, IpcErrorCode::AgentBusStorageUnavailable);
-    assert!(error.refusal.expect("typed refusal").matches_code("agent_bus_storage_unavailable"));
-}
 
 #[test]
 fn bus_rejection_maps_to_ipc() {
@@ -61,57 +49,122 @@ fn bus_rejection_maps_to_ipc() {
 }
 
 #[tokio::test]
-async fn registered_bus_commands_remain_unavailable_until_ipc_wiring() {
+async fn gui_bus_commands_send_read_page_and_persist_mode() {
     let app = tauri::test::mock_app();
     let directory = tempfile::TempDir::new().expect("bus test directory");
     let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
-    assert!(app.manage(BusService::new(sql_store.bus().expect("bus store"))));
+    let service = BusService::new(sql_store.bus().expect("bus store"));
+    let human = service.register_gui_human().await.expect("gui principal");
+    assert!(app.manage(service));
     let state = app.state::<BusService>();
-    let principal = BusPrincipalId("principal-1".to_owned());
-    let delivery_id = BusDeliveryId("delivery-1".to_owned());
-    assert_unavailable(
-        agent_bus_commands::send_bus_message(
-            SendBusMessageRequest {
-                thread_id: BusThreadId("thread-1".to_owned()),
-                recipients: vec![principal.clone()],
-                kind: BusMessageKind::Note,
-                body: "inert text".to_owned(),
-                idempotency_key: "key-1".to_owned(),
-                parent_message_id: None,
-            },
-            state.clone(),
-        )
-        .await,
+    assert_eq!(
+        agent_bus_commands::get_gui_bus_principal(state.clone()).await.expect("principal"),
+        human
     );
-    assert_unavailable(
-        agent_bus_commands::list_bus_inbox(
-            BusPageRequest { recipient: principal.clone(), after_seq: 0, limit: 1 },
-            state.clone(),
-        )
-        .await,
+    assert_eq!(
+        agent_bus_commands::get_bus_mailbox_mode(state.clone()).await.expect("mode"),
+        MailboxMode::Accept
     );
-    assert_unavailable(
-        agent_bus_commands::read_bus_message(delivery_id.clone(), state.clone()).await,
+    let bridge = agent_bus_commands::bridge_review_bus_comment(
+        "provider/thread-1".to_owned(),
+        "comment-1".to_owned(),
+        "review text".to_owned(),
+        state.clone(),
+    )
+    .await
+    .expect("bridge comment");
+    let page = agent_bus_commands::list_bus_inbox(
+        BusPageRequest { recipient: human.clone(), after_seq: 0, limit: 1 },
+        state.clone(),
+    )
+    .await
+    .expect("inbox");
+    assert_eq!(page.rows.len(), 1);
+    let delivery = agent_bus_commands::read_bus_message(page.rows[0].id.clone(), state.clone())
+        .await
+        .expect("delivery");
+    assert_eq!(delivery.message.body, "review text");
+    assert_eq!(delivery.message.sender, bridge.principal_id);
+    let receipt = agent_bus_commands::acknowledge_bus_delivery(
+        delivery.id.clone(),
+        delivery.claim_generation,
+        state.clone(),
+    )
+    .await
+    .expect("acknowledge");
+    assert_eq!(receipt.state, shared_types::agent_bus::DeliveryState::Acked);
+    let reply = agent_bus_commands::send_bus_message(
+        SendBusMessageRequest {
+            thread_id: bridge.thread_id.clone(),
+            recipients: vec![bridge.principal_id.clone()],
+            kind: BusMessageKind::ReviewReply,
+            body: "reply text".to_owned(),
+            idempotency_key: "reply-1".to_owned(),
+            parent_message_id: Some(delivery.message.id),
+        },
+        state.clone(),
+    )
+    .await
+    .expect("reply");
+    assert_eq!(reply.body, "reply text");
+    agent_bus_commands::set_bus_mailbox_mode(human.clone(), MailboxMode::Hold, state.clone())
+        .await
+        .expect("set mode");
+    assert_eq!(
+        agent_bus_commands::get_bus_mailbox_mode(state.clone()).await.expect("persisted mode"),
+        MailboxMode::Hold
     );
-    assert_unavailable(
-        agent_bus_commands::acknowledge_bus_delivery(delivery_id.clone(), 1, state.clone()).await,
-    );
-    assert_unavailable(
-        agent_bus_commands::set_bus_mailbox_mode(
-            principal.clone(),
-            MailboxMode::Hold,
-            state.clone(),
-        )
-        .await,
-    );
-    assert_unavailable(
-        agent_bus_commands::release_held_bus_delivery(delivery_id, state.clone()).await,
-    );
-    let channel = Channel::new(|_| Ok(()));
-    let subscription =
-        agent_bus_commands::subscribe_bus_changes(principal, 0, channel, state.clone())
+    agent_bus_commands::bridge_review_bus_comment(
+        "provider/thread-1".to_owned(),
+        "comment-2".to_owned(),
+        "held review".to_owned(),
+        state.clone(),
+    )
+    .await
+    .expect("held bridge comment");
+    let held_page = agent_bus_commands::list_bus_inbox(
+        BusPageRequest { recipient: human.clone(), after_seq: page.next_seq, limit: 1 },
+        state.clone(),
+    )
+    .await
+    .expect("held inbox");
+    assert_eq!(held_page.rows.len(), 1);
+    assert_eq!(held_page.rows[0].state, shared_types::agent_bus::DeliveryState::Held);
+    agent_bus_commands::release_held_bus_delivery(held_page.rows[0].id.clone(), state.clone())
+        .await
+        .expect("release held");
+    let released =
+        agent_bus_commands::read_bus_message(held_page.rows[0].id.clone(), state.clone())
             .await
-            .expect("subscription");
+            .expect("released delivery");
+    assert_eq!(released.state, shared_types::agent_bus::DeliveryState::Pending);
+    let denied = agent_bus_commands::list_bus_inbox(
+        BusPageRequest { recipient: bridge.principal_id.clone(), after_seq: 0, limit: 1 },
+        state.clone(),
+    )
+    .await;
+    assert!(matches!(denied, Err(IpcError { code: IpcErrorCode::AgentBusGrantDenied, .. })));
+    let invalid = agent_bus_commands::list_bus_inbox(
+        BusPageRequest { recipient: human.clone(), after_seq: 0, limit: 0 },
+        state.clone(),
+    )
+    .await;
+    assert!(matches!(invalid, Err(IpcError { code: IpcErrorCode::AgentBusInvalidReference, .. })));
+    let forbidden_subscription = agent_bus_commands::subscribe_bus_changes(
+        bridge.principal_id.clone(),
+        0,
+        Channel::new(|_| Ok(())),
+        state.clone(),
+    )
+    .await;
+    assert!(matches!(
+        forbidden_subscription,
+        Err(IpcError { code: IpcErrorCode::AgentBusGrantDenied, .. })
+    ));
+    let channel = Channel::new(|_| Ok(()));
+    let subscription = agent_bus_commands::subscribe_bus_changes(human, 0, channel, state.clone())
+        .await
+        .expect("subscription");
     assert_eq!(subscription.initial_seq, 0);
     agent_bus_commands::unsubscribe_bus_changes(subscription.subscription_id, state.clone())
         .await
@@ -122,11 +175,31 @@ async fn registered_bus_commands_remain_unavailable_until_ipc_wiring() {
 }
 
 #[tokio::test]
+async fn review_bridge_reuses_persisted_principal_and_thread() {
+    let directory = tempfile::TempDir::new().expect("bus test directory");
+    let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
+    let first = BusService::new(sql_store.bus().expect("bus store"));
+    let human = first.register_gui_human().await.expect("gui principal");
+    let bridge = first.review_bridge("provider/thread-1".to_owned()).await.expect("bridge");
+    first
+        .set_mailbox_mode_by_human(human.clone(), human.clone(), MailboxMode::Refuse)
+        .await
+        .expect("persist mode");
+    let second = BusService::new(sql_store.bus().expect("bus store"));
+    assert_eq!(second.register_gui_human().await.expect("same gui principal"), human);
+    assert_eq!(second.gui_mailbox_mode().await.expect("restored mode"), MailboxMode::Refuse);
+    assert_eq!(
+        second.review_bridge("provider/thread-1".to_owned()).await.expect("same bridge"),
+        bridge
+    );
+}
+
+#[tokio::test]
 async fn retention_task_stops_and_joins_on_shutdown() {
     let joined = Arc::new(AtomicBool::new(false));
     let observed = Arc::clone(&joined);
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
-    let handle = tokio::spawn(async move {
+    let handle = tauri::async_runtime::spawn(async move {
         while !*stopped.borrow() {
             if stopped.changed().await.is_err() {
                 return;

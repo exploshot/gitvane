@@ -30,6 +30,7 @@ name = "agent-mcp"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "diesel",
  "git-engine",
  "rmcp",
  "serde",
@@ -38,6 +39,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "tempfile",
  "tokio",
  "workspace-runtime",
 ]
@@ -66,6 +68,7 @@ dependencies = [
  "store",
  "tempfile",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -2095,6 +2098,7 @@ dependencies = [
  "serde_json",
  "shared-errors",
  "shared-types",
+ "specta",
  "store",
  "tempfile",
  "tokio",
@@ -4466,6 +4470,7 @@ dependencies = [
 name = "providers"
 version = "0.1.0"
 dependencies = [
+ "agents",
  "getrandom 0.3.4",
  "git-engine",
  "git2",

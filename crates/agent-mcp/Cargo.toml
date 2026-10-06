@@ -20,6 +20,8 @@ tokio = { workspace = true, features = ["io-util", "sync", "time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }
+diesel = { workspace = true }
+tempfile = { workspace = true }
 
 [[test]]
 name = "agent_mcp_integration"

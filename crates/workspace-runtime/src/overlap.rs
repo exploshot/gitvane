@@ -20,7 +20,7 @@ pub struct OverlapIndex {
 }
 
 impl OverlapIndex {
-    pub fn evaluate(
+    pub fn assess_overlaps(
         &mut self,
         repo_path: &str,
         worktrees: &[Worktree],
@@ -96,7 +96,7 @@ impl OverlapIndex {
                     continue;
                 };
                 let base = git_engine::resolve_merge_base(repo_path, left_head, right_head)?;
-                let left_files = load(
+                let left_files = load_changed_ranges(
                     pair.0,
                     &base,
                     &mut cached_diffs,
@@ -104,7 +104,7 @@ impl OverlapIndex {
                     &mut unavailable,
                     &mut truncated,
                 )?;
-                let right_files = load(
+                let right_files = load_changed_ranges(
                     pair.1,
                     &base,
                     &mut cached_diffs,
@@ -160,10 +160,10 @@ impl OverlapIndex {
         let bytes = serde_json::to_vec(&(&entries, &overlaps, &unavailable, &truncated))
             .map_err(|_| Error::Validation { reason: GENERATION_ENCODING.to_owned() })?;
         let generation = format!("{:x}", Sha256::digest(bytes));
-        if let Some(previous) = &self.previous {
-            if previous.generation == generation {
-                return Ok(previous.clone());
-            }
+        if let Some(previous) = &self.previous
+            && previous.generation == generation
+        {
+            return Ok(previous.clone());
         }
         let report = WorktreeOverlapReport { generation, overlaps, unavailable, truncated };
         self.previous = Some(report.clone());
@@ -204,7 +204,7 @@ fn relation(left: &Worktree, right: &Worktree, stacks: &[Stack]) -> OverlapRelat
     result
 }
 
-fn load(
+fn load_changed_ranges(
     owner: &Worktree,
     base: &str,
     cached_diffs: &mut BTreeMap<

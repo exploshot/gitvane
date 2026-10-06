@@ -4,7 +4,8 @@ mod record;
 
 pub use archive::{
     AdvisoryPackages, ArchiveInspection, MAX_ADVISORY_ARCHIVE_ENTRIES,
-    MAX_ADVISORY_COMPRESSION_RATIO, MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES, inspect_archive,
+    MAX_ADVISORY_CENTRAL_DIRECTORY_BYTES, MAX_ADVISORY_COMPRESSION_RATIO,
+    MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES, inspect_archive,
 };
 pub use download::{
     ADVISORY_BUNDLE_DEADLINE_SECONDS, AdvisoryDownload, AdvisoryResponse, AdvisoryTransport,

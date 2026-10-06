@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
 use shared_types::AgentRunId;
+use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_tooling::{
     GitVaneTool, MAX_TOOL_PATCH_BYTES, RunToolGrant, ToolCallInput, ToolCallOutput, ToolCallRecord,
     ToolDecision, ToolDecisionSource, ToolPatch, ToolResult,
@@ -233,6 +234,33 @@ impl ToolExecutor for FakeExecutor {
     async fn execute(&self, _grant: &RunToolGrant, input: ToolCallInput) -> Result<ToolCallOutput> {
         self.0.lock().await.push(input);
         ToolCallOutput::new(ToolResult::RepositoryStatus { clean: true }, false)
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakeBusExecutor(Arc<Mutex<Vec<(BusMcpTool, Value)>>>);
+
+impl ToolExecutor for FakeBusExecutor {
+    async fn execute(
+        &self,
+        _grant: &RunToolGrant,
+        _input: ToolCallInput,
+    ) -> Result<ToolCallOutput> {
+        ToolCallOutput::new(ToolResult::RepositoryStatus { clean: true }, false)
+    }
+
+    async fn authorize_bus(&self, grant: &RunToolGrant, _tool: BusMcpTool) -> Result<bool> {
+        Ok(grant.run_id() == run())
+    }
+
+    async fn execute_bus(
+        &self,
+        _grant: &RunToolGrant,
+        tool: BusMcpTool,
+        arguments: Value,
+    ) -> Result<Value> {
+        self.0.lock().await.push((tool, arguments));
+        Ok(json!({"rows": [], "next_seq": 0, "has_more": false}))
     }
 }
 
@@ -1410,6 +1438,77 @@ async fn allowed_call_reaches_executor_and_is_audited() {
     );
     assert_eq!(records[0].result_sha256(), None);
     assert!(records[1].result_sha256().is_some());
+}
+
+#[tokio::test]
+async fn bus_inbox_call_is_listed_and_audited() {
+    let executor = FakeBusExecutor::default();
+    let audit = FakeAudit::default();
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inbox_list","arguments":{"after_seq":0,"limit":1}}}),
+        ]),
+    );
+    let observed = channel.clone();
+    GitVaneToolServer::new(
+        FakeAuthority::new(ToolDecision::Allowed),
+        executor.clone(),
+        audit.clone(),
+    )
+    .serve_bounded_channel(channel, grant(Vec::new()))
+    .await
+    .unwrap();
+    let replies = observed.replies().await;
+    assert!(replies.len() >= 3);
+    let listed = replies.iter().find(|reply| reply["id"] == 2).expect("tool list");
+    let names = listed["result"]["tools"].as_array().expect("tools");
+    assert_eq!(names.len(), BusMcpTool::ALL.len());
+    assert!(names.iter().any(|tool| tool["name"] == "inbox_list"));
+    let calls = executor.0.lock().await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, BusMcpTool::InboxList);
+    assert_eq!(calls[0].1["limit"], 1);
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].decision(), ToolDecision::Attempted);
+    assert_eq!(records[1].decision(), ToolDecision::Allowed);
+}
+
+#[tokio::test]
+async fn bus_inbox_refuses_other_run_and_audits_denial() {
+    let executor = FakeBusExecutor::default();
+    let audit = FakeAudit::default();
+    let other = AgentRunId::from_bytes(OTHER_RUN_BYTES);
+    let channel = FakeChannel::new(
+        other,
+        vm(),
+        wire(&[
+            hello(other, FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inbox_read","arguments":{"delivery_id":"other-delivery"}}}),
+        ]),
+    );
+    GitVaneToolServer::new(
+        FakeAuthority::new(ToolDecision::Allowed),
+        executor.clone(),
+        audit.clone(),
+    )
+    .serve_bounded_channel(
+        channel,
+        RunToolGrant::new(other, FENCE, DIGEST.to_owned(), Vec::new(), i64::MAX).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(executor.0.lock().await.is_empty());
+    let records = audit.0.lock().await;
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].decision(), ToolDecision::Attempted);
+    assert_eq!(records[1].decision(), ToolDecision::Denied { source: ToolDecisionSource::Broker });
 }
 
 #[tokio::test]

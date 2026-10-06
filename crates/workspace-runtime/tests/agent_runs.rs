@@ -3,20 +3,24 @@
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
-    AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService,
-    MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
+    AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, ApiKeyLane, DirectProcessRunner,
+    LaneDispatcher, LaneLaunch, LeaseService, MAX_LIMIT_ATTEMPTS, MAX_POOL_BACKOFF_MS,
+    MicroVmBackendHandle, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
     RunContext, RunHandle, RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport,
-    RunnerStopVerdict, SystemLeaseClock, apply_run_transition,
+    RunnerStopVerdict, SubscriptionLane, SystemLeaseClock, apply_run_transition,
 };
 use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
+use diesel::sql_types::{BigInt, Binary, Text};
 use git_engine::{
     AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, create_agent_worktree,
     remove_clean_agent_worktree,
 };
-use shared_errors::{AgentRunError, AgentToolingRejection, Error};
+use shared_errors::{AgentRunError, AgentToolingRejection, Error, MicroVmSessionId};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+};
+use shared_types::agent_bus::{
+    BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, SendBusMessageRequest,
 };
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
@@ -24,9 +28,10 @@ use shared_types::agent_runtime::{
     WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
-    AgentRole, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, PositiveTimestamp,
-    ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
+    AgentRole, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, ModelField,
+    PositiveTimestamp, ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
 };
+use shared_types::microvm::{SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
@@ -39,9 +44,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::open_app_sql_store;
+use tokio::sync::{mpsc, watch};
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunGate, RunMcpHost, RunProvenance,
@@ -96,7 +104,9 @@ const DIRTY_ARTIFACT: &str = "dirty-artifact";
 const AGENT_CHECKOUT_DIRECTORY: &str = "checkout";
 const PATH_VARIABLE: &str = "PATH";
 const LIVE_STATE_DEADLINE: Duration = Duration::from_secs(5);
+const TEST_OPERATION_DEADLINE: Duration = Duration::from_secs(30);
 const TEST_RUN_CAPACITY: usize = 2;
+const SUCCESS_EXIT_CODE: u8 = 0;
 const FAILED_EXIT_CODE: u8 = 1;
 const DEFINITION_EXECUTABLE: &str = "./server";
 const DEFINITION_FILE: &str = "server";
@@ -108,24 +118,78 @@ const DEFINITION_EXECUTABLE_MODE: u32 = 0o755;
 const CRASH_PROCESS_ARGUMENT: &str = "read -r task || :; sleep 2";
 const CRASH_PROCESS_EXIT_WAIT: Duration = Duration::from_secs(3);
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
+const FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000096";
+const LAST_FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000097";
 const MODEL_FAMILY: &str = "codex";
+const API_MODEL_ID: &str = "gpt-4.1-mini";
 const MODEL_ACCOUNT_CAP: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const FAILED_PROCESS_ARGUMENT: &str = "read -r task || :; exit 1";
 const FAKE_VENDOR: &str = "fake_vendor";
+const API_KEY_HANDLE: &str = "keychain:api-account";
+const EXPECTED_LANE_DISPATCHES: usize = 1;
+const LIMIT_RETRY_ATTEMPTS: u64 = 1;
+const FAILED_TERMINAL_TRANSITIONS: usize = 6;
+const LIMIT_RECORD: &str = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
+const TERMINAL_LIMIT_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
+const UNRELATED_FAILURE_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
+const LIMIT_MARKER: &str = ".limit-marker";
+const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
+
+struct FailingPoolClock {
+    fail_next: AtomicBool,
+    failed: AtomicBool,
+}
+
+impl AccountPoolClock for FailingPoolClock {
+    fn now_ms(&self) -> shared_errors::Result<i64> {
+        if self.fail_next.swap(false, Ordering::AcqRel) {
+            self.failed.store(true, Ordering::Release);
+            return Err(Error::AgentRun { reason: AgentRunError::Persistence });
+        }
+        agents::SystemAccountPoolClock.now_ms()
+    }
+}
+const INBOX_TEST_BODY: &str = "untrusted guest inbox body";
+const INBOX_TEST_THREAD: &str = "run-doorbell-thread";
+const INBOX_TEST_SENDER: &str = "run-doorbell-human";
+const INBOX_TEST_KEY: &str = "run-doorbell-send";
+const INBOX_TEST_PAGE_LIMIT: u32 = 1;
+const INBOX_TEST_EXPECTED_ROWS: usize = 1;
+const INBOX_TEST_SIGNAL_CAPACITY: usize = 4;
+const INBOX_TEST_CREATED_AT_MS: i64 = 1;
 
 fn model_account_pool() -> Arc<AccountPool> {
-    let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    model_account_pool_for(&[MODEL_ACCOUNT_ID])
+}
+
+fn model_account_pool_for(ids: &[&str]) -> Arc<AccountPool> {
+    model_account_pool_for_clock(ids, Arc::new(agents::SystemAccountPoolClock))
+}
+
+fn model_account_pool_for_clock(
+    ids: &[&str],
+    clock: Arc<dyn AccountPoolClock>,
+) -> Arc<AccountPool> {
+    assert!(!ids.is_empty());
+    let accounts = ids
+        .iter()
+        .map(|id| AccountId::try_from((*id).to_owned()).expect("account ID"))
+        .collect::<Vec<_>>();
     let registry = AccountRegistry::new(
-        vec![AccountProfile {
-            id: id.clone(),
-            tool: AccountToolKind::Codex,
-            label: MODEL_FAMILY.to_owned(),
-            credential: AccountCredentialReference::SubscriptionProfile,
-            enabled: true,
-            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
-            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
-        }],
+        accounts
+            .iter()
+            .map(|id| AccountProfile {
+                id: id.clone(),
+                tool: AccountToolKind::Codex,
+                label: MODEL_FAMILY.to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+                updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            })
+            .collect(),
         Vec::new(),
         Vec::new(),
     )
@@ -133,15 +197,18 @@ fn model_account_pool() -> Arc<AccountPool> {
     Arc::new(
         AccountPool::new(
             &registry,
-            vec![ModelAccount {
-                id: id.clone(),
-                credential_id: id,
-                tool: AccountToolKind::Codex,
-                enabled: true,
-                concurrency_cap: MODEL_ACCOUNT_CAP,
-                model_families: vec![MODEL_FAMILY.to_owned()],
-            }],
-            Arc::new(agents::SystemAccountPoolClock),
+            accounts
+                .into_iter()
+                .map(|id| ModelAccount {
+                    id: id.clone(),
+                    credential_id: id,
+                    tool: AccountToolKind::Codex,
+                    enabled: true,
+                    concurrency_cap: MODEL_ACCOUNT_CAP,
+                    model_families: vec![MODEL_FAMILY.to_owned()],
+                })
+                .collect(),
+            clock,
         )
         .expect("pool"),
     )
@@ -183,9 +250,135 @@ struct ProvenDeadRunner {
     attempt: shared_types::agent_runtime::RunAttempt,
 }
 
+struct DoorbellGuest {
+    run_id: AgentRunId,
+    fence: RepositoryLeaseFence,
+    status: watch::Sender<RunnerLiveness>,
+    events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
+    _event_sender: mpsc::Sender<SessionEvent>,
+    revisions: mpsc::Sender<u64>,
+    first_send_failure: Option<Arc<AtomicUsize>>,
+}
+
+impl MicroVmBackendHandle for DoorbellGuest {
+    fn session_id(&self) -> MicroVmSessionId {
+        MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session id")
+    }
+
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.status.subscribe()
+    }
+
+    fn take_events(&self) -> shared_errors::Result<mpsc::Receiver<SessionEvent>> {
+        self.events
+            .lock()
+            .expect("guest events")
+            .take()
+            .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    }
+
+    fn cancel(&self) {}
+
+    fn stop(&self) -> AgentRunFuture<TeardownReport> {
+        let session_id = self.session_id();
+        Box::pin(async move {
+            Ok(TeardownReport {
+                session_id,
+                guest_stopped: true,
+                sidecars_reaped: true,
+                mounts_released: true,
+                overlay_removed: true,
+                residue: Vec::new(),
+            })
+        })
+    }
+
+    fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        let accepted = run_id == self.run_id && fence == self.fence;
+        let revisions = self.revisions.clone();
+        let fail_first = self
+            .first_send_failure
+            .as_ref()
+            .is_some_and(|attempts| attempts.fetch_add(1, Ordering::AcqRel) == 0);
+        Box::pin(async move {
+            if !accepted {
+                return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
+            }
+            if fail_first {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ProtocolRejected,
+                });
+            }
+            revisions.send(revision).await.map_err(|_| Error::AgentTooling {
+                reason: AgentToolingRejection::ProtocolRejected,
+            })
+        })
+    }
+}
+
+struct DoorbellRunner {
+    revisions: mpsc::Sender<u64>,
+    first_send_failure: Option<Arc<AtomicUsize>>,
+}
+
+impl AgentRunner for DoorbellRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let revisions = self.revisions.clone();
+        let first_send_failure = self.first_send_failure.clone();
+        Box::pin(async move {
+            assert!(context.guest_mcp.is_some());
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (event_sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            let guest = DoorbellGuest {
+                run_id: context.run_id,
+                fence: context.lease_fence,
+                status,
+                events: Mutex::new(Some(events)),
+                _event_sender: event_sender,
+                revisions,
+                first_send_failure,
+            };
+            RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
 struct AdmissionProbeRunner {
     isolation: IsolationClass,
     expected_tools: Vec<GitVaneTool>,
+}
+
+struct RecordingLaneRunner {
+    dispatches: Arc<Mutex<Vec<bool>>>,
 }
 
 #[derive(Default)]
@@ -243,6 +436,42 @@ impl AgentRunner for AdmissionProbeRunner {
         Box::pin(async {
             Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
         })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
+impl AgentRunner for RecordingLaneRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let dispatches = Arc::clone(&self.dispatches);
+        Box::pin(async move {
+            let is_api_lane = matches!(context.lane_launch, Some(LaneLaunch::ApiKey { .. }));
+            dispatches
+                .lock()
+                .map_err(|_| Error::AgentTooling {
+                    reason: AgentToolingRejection::ProtocolRejected,
+                })?
+                .push(is_api_lane);
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+        })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Ok(RunnerLiveness::Unknown) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
     }
 
     fn recover_lost(
@@ -749,6 +978,227 @@ async fn launch_uses_created_worktree_bytes_after_source_executable_changes() {
 }
 
 #[tokio::test]
+async fn inbox_only_launch_registers_a_host_grant_without_optional_servers() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
+    let identity =
+        repository_identity_from_directory(admission.common()).expect("repository identity");
+    let source_path = fixture.path.to_str().expect("source path");
+    let host = Arc::new(RecordingMcpHost::default());
+    let host_service: Arc<dyn RunMcpHost> = host.clone();
+    let services = fixture.services.with_mcp_host(host_service);
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admitted = services
+        .guest_mcp_admission_for_test(
+            run_id,
+            RunKind::Reviewer,
+            identity.as_str(),
+            source_path,
+            &fixture.path,
+            FIRST_FENCE,
+            LIVE_STATE_DEADLINE,
+        )
+        .await
+        .expect("admission")
+        .expect("inbox host");
+    assert!(admitted.activations.is_empty());
+    assert!(admitted.grant.approved_tools().is_empty());
+    let registrations = host.0.lock().expect("MCP registrations");
+    assert_eq!(registrations.len(), EXPECTED_ADMITTED_SERVERS);
+    assert_eq!(registrations[0].0.run_id(), run_id);
+    assert_eq!(registrations[0].1, AgentRole::Reviewer);
+}
+
+#[tokio::test]
+async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure: None }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let stored = fixture.store.get_agent_run(running.run_id).await.expect("stored run");
+    let fence = stored.lease_fence.expect("run fence");
+    let binding = bus.bind_run(running.run_id, fence).await.expect("run principal");
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query(
+        "INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', ?)",
+    )
+    .bind::<Text, _>(INBOX_TEST_SENDER)
+    .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+    .execute(&mut connection)
+    .expect("human principal");
+    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
+        .bind::<Text, _>(INBOX_TEST_THREAD)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("inbox thread");
+    let recipient = BusPrincipalId(running.run_id.to_hex());
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        while !bus.has_subscriber_for_test(&recipient).expect("subscriber state") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("subscription readiness");
+    bus.set_mailbox_mode_by_human(
+        BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+        recipient.clone(),
+        shared_types::agent_bus::MailboxMode::Accept,
+    )
+    .await
+    .expect("accept inbox");
+    let mode_revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("mailbox mode deadline")
+        .expect("mailbox mode doorbell");
+    assert!(mode_revision > 0);
+    let outbound = SendBusMessageRequest {
+        thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+        recipients: vec![recipient.clone()],
+        kind: BusMessageKind::Note,
+        body: INBOX_TEST_BODY.to_owned(),
+        idempotency_key: INBOX_TEST_KEY.to_owned(),
+        parent_message_id: None,
+    };
+    bus.send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
+        .await
+        .expect("send inbox message");
+    let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("delivery deadline")
+        .expect("delivery doorbell");
+    assert!(revision > mode_revision);
+    let page = bus
+        .page(
+            recipient.clone(),
+            BusPageRequest { recipient, after_seq: 0, limit: INBOX_TEST_PAGE_LIMIT },
+        )
+        .await
+        .expect("durable inbox page");
+    assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
+    assert!(!serde_json::to_string(&page).expect("page JSON").contains(INBOX_TEST_BODY));
+    let fetched = bus
+        .claim(
+            BusPrincipalId(running.run_id.to_hex()),
+            binding.owner_instance,
+            fence,
+            Some(page.rows[0].id.clone()),
+        )
+        .await
+        .expect("inbox read")
+        .expect("delivery body");
+    assert_eq!(fetched.body, INBOX_TEST_BODY);
+    assert!(!format!("{revision}").contains(INBOX_TEST_BODY));
+}
+
+#[tokio::test]
+async fn queued_guest_mail_wakes_after_subscription_starts() {
+    queued_guest_mail_reaches_guest(None).await;
+}
+
+#[tokio::test]
+async fn queued_guest_mail_retries_first_doorbell_and_delivers() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(Some(Arc::clone(&attempts))).await;
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+}
+
+async fn queued_guest_mail_reaches_guest(first_send_failure: Option<Arc<AtomicUsize>>) {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let queued = services.admit_queued_for_test(reviewer.clone()).await.expect("queued guest");
+    let recipient = BusPrincipalId(queued.run_id.to_hex());
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, ?), (?, 'human', NULL, ?)")
+        .bind::<Text, _>(&recipient.0)
+        .bind::<Text, _>(&recipient.0)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .bind::<Text, _>(INBOX_TEST_SENDER)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("bus principals");
+    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
+        .bind::<Text, _>(INBOX_TEST_THREAD)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("inbox thread");
+    bus.set_mailbox_mode_by_human(
+        BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+        recipient.clone(),
+        shared_types::agent_bus::MailboxMode::Accept,
+    )
+    .await
+    .expect("accept inbox");
+    let outbound = SendBusMessageRequest {
+        thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
+        recipients: vec![recipient.clone()],
+        kind: BusMessageKind::Note,
+        body: INBOX_TEST_BODY.to_owned(),
+        idempotency_key: INBOX_TEST_KEY.to_owned(),
+        parent_message_id: None,
+    };
+    bus.send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
+        .await
+        .expect("queue inbox message");
+    assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("initial delivery deadline")
+        .expect("initial delivery doorbell");
+    assert!(revision > 0);
+    assert!(bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
+    let page = bus
+        .page(
+            recipient.clone(),
+            BusPageRequest { recipient, after_seq: 0, limit: INBOX_TEST_PAGE_LIMIT },
+        )
+        .await
+        .expect("durable inbox page");
+    assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
+}
+
+#[tokio::test]
 async fn activated_launch_registers_its_grant_with_the_host() {
     let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
     let policy = McpPolicy {
@@ -1076,40 +1526,112 @@ async fn reviewer_run_grant_excludes_stored_author_approval() {
 
 #[tokio::test]
 async fn model_account_lease_releases_on_pause_resume_and_cancel() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut fixture = live_fixture().await;
+        let pool = model_account_pool();
+        fixture.services = fixture.services.with_model_account_policy(
+            Arc::clone(&pool),
+            MODEL_FAMILY.to_owned(),
+            true,
+        );
+        let mut pinned = request(&fixture.path);
+        pinned.input = pinned.input.with_account_pin(
+            AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID"),
+        );
+        let started = fixture.services.submit(pinned).await.expect("start");
+        assert_eq!(started.state, RunState::Running);
+        let stored = fixture.store.get_agent_run(started.run_id).await.expect("stored run");
+        assert_eq!(
+            stored.input.as_ref().and_then(|input| input.account_pin()).map(AccountId::as_str),
+            Some(MODEL_ACCOUNT_ID)
+        );
+        assert_eq!(
+            pool.acquire(&pool_package(AgentRunId::generate().expect("probe ID")))
+                .expect("occupied"),
+            PoolAdmission::Queued
+        );
+        let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+        assert_account_available(&pool);
+        fixture.services.read_validated_output(started.run_id).await.expect("paused output");
+        let resumed =
+            fixture.services.resume(paused.run_id, paused.revision).await.expect("resume");
+        assert_eq!(resumed.state, RunState::Running);
+        assert_eq!(
+            pool.acquire(&pool_package(AgentRunId::generate().expect("probe ID")))
+                .expect("occupied"),
+            PoolAdmission::Queued
+        );
+        let cancelled =
+            fixture.services.cancel(resumed.run_id, resumed.revision).await.expect("cancel");
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        assert_account_available(&pool);
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
     let mut fixture = live_fixture().await;
-    let pool = model_account_pool();
-    fixture.services = fixture.services.with_model_account_policy(
-        Arc::clone(&pool),
-        MODEL_FAMILY.to_owned(),
-        true,
+    let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let profile = AccountProfile {
+        id: account_id.clone(),
+        tool: AccountToolKind::Codex,
+        label: MODEL_FAMILY.to_owned(),
+        credential: AccountCredentialReference::ApiKey { handle: API_KEY_HANDLE.to_owned() },
+        enabled: true,
+        concurrency_cap: MODEL_ACCOUNT_CAP,
+        created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+    };
+    let registry = AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("registry");
+    let pool = Arc::new(
+        AccountPool::new(
+            &registry,
+            vec![ModelAccount {
+                id: account_id.clone(),
+                credential_id: account_id,
+                tool: AccountToolKind::Codex,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![MODEL_FAMILY.to_owned()],
+            }],
+            Arc::new(agents::SystemAccountPoolClock),
+        )
+        .expect("account pool"),
     );
-    let mut pinned = request(&fixture.path);
-    pinned.input = pinned
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry,
+            vec![
+                Box::new(SubscriptionLane) as Box<dyn agents::ModelLaneAdapter>,
+                Box::new(ApiKeyLane::for_account_tools().expect("API lane")),
+            ],
+            fixture._scratch.path().to_path_buf(),
+        )
+        .expect("lane dispatcher"),
+    );
+    let dispatches = Arc::new(Mutex::new(Vec::new()));
+    fixture.services = fixture
+        .services
+        .with_runner_for_test(Arc::new(RecordingLaneRunner { dispatches: Arc::clone(&dispatches) }))
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_lane_dispatcher(dispatcher);
+    let mut request = request(&fixture.path);
+    request.required_isolation = IsolationClass::MicroVm;
+    request.input = request
         .input
-        .with_account_pin(AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID"));
-    let started = fixture.services.submit(pinned).await.expect("start");
-    assert_eq!(started.state, RunState::Running);
-    let stored = fixture.store.get_agent_run(started.run_id).await.expect("stored run");
-    assert_eq!(
-        stored.input.as_ref().and_then(|input| input.account_pin()).map(AccountId::as_str),
-        Some(MODEL_ACCOUNT_ID)
-    );
-    assert_eq!(
-        pool.acquire(&pool_package(AgentRunId::generate().expect("probe ID"))).expect("occupied"),
-        PoolAdmission::Queued
-    );
-    let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
-    assert_account_available(&pool);
-    fixture.services.read_validated_output(started.run_id).await.expect("paused output");
-    let resumed = fixture.services.resume(paused.run_id, paused.revision).await.expect("resume");
-    assert_eq!(resumed.state, RunState::Running);
-    assert_eq!(
-        pool.acquire(&pool_package(AgentRunId::generate().expect("probe ID"))).expect("occupied"),
-        PoolAdmission::Queued
-    );
-    let cancelled =
-        fixture.services.cancel(resumed.run_id, resumed.revision).await.expect("cancel");
-    assert_eq!(cancelled.state, RunState::Cancelled);
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"));
+    let result = fixture.services.submit(request).await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let dispatches = dispatches.lock().expect("recorded lane dispatches");
+    assert!(!dispatches.is_empty());
+    assert_eq!(dispatches.len(), EXPECTED_LANE_DISPATCHES);
+    assert!(dispatches[0]);
     assert_account_available(&pool);
 }
 
@@ -1133,6 +1655,260 @@ async fn model_account_lease_releases_on_completed_and_failed_processes() {
         assert_eq!(settled.state, expected);
         wait_for_account_available(&pool).await;
     }
+}
+
+#[tokio::test]
+async fn rate_limit_immediately_before_exit_cools_the_leased_account() {
+    let argument =
+        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.attempt, started.attempt);
+    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert!(pool.cooling_until(&account).expect("cooling state").is_some());
+}
+
+#[tokio::test]
+async fn successful_exit_after_retry_signal_completes_without_requeue() {
+    let argument =
+        format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {SUCCESS_EXIT_CODE}");
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    assert_eq!(completed.attempt, started.attempt);
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert!(pool.cooling_until(&account).expect("cooling state").is_some());
+}
+
+#[tokio::test]
+async fn historical_retry_before_unrelated_failure_does_not_requeue() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{LIMIT_RECORD}' '{UNRELATED_FAILURE_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.attempt, started.attempt);
+    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    assert!(pool.cooling_until(&account).expect("cooling state").is_some());
+}
+
+#[tokio::test]
+async fn cooling_failure_after_process_exit_settles_and_releases_the_run() {
+    let argument = format!(
+        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; printf '%s\\n' '{LIMIT_RECORD}'; exit {SUCCESS_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let clock = Arc::new(FailingPoolClock {
+        fail_next: AtomicBool::new(false),
+        failed: AtomicBool::new(false),
+    });
+    let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    clock.fail_next.store(true, Ordering::Release);
+    let worktree = started.worktree_path.as_deref().expect("worktree path");
+    std::fs::write(PathBuf::from(worktree).join(LIMIT_MARKER), b"").expect("release process");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert!(clock.failed.load(Ordering::Acquire));
+    assert_eq!(failed.failure, Some(RunFailure::Persistence));
+    assert_eq!(failed.attempt, started.attempt);
+    wait_for_account_available(&pool).await;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            if let Ok(lease) = hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                break lease;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
+}
+
+#[tokio::test]
+async fn repeated_limit_failures_settle_at_attempt_cap() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool =
+        model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID, LAST_FALLBACK_ACCOUNT_ID]);
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.attempt.value(), MAX_LIMIT_ATTEMPTS);
+    assert_eq!(failed.failure, Some(RunFailure::LimitAttemptsExhausted));
+}
+
+#[tokio::test]
+async fn failed_limit_and_retirement_writes_recover_without_losing_the_live_run() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID]);
+    let failures = Arc::new(AtomicUsize::new(FAILED_TERMINAL_TRANSITIONS));
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_terminal_transition_failures_for_test(Arc::clone(&failures));
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::Persistence));
+    assert_eq!(failed.attempt, started.attempt);
+    assert_eq!(failures.load(Ordering::Acquire), 0);
+    wait_for_account_available(&pool).await;
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            if let Ok(lease) = hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                break lease;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
+}
+
+#[tokio::test]
+async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
+    let argument = format!(
+        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let clock = Arc::new(FailingPoolClock {
+        fail_next: AtomicBool::new(false),
+        failed: AtomicBool::new(false),
+    });
+    let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    clock.fail_next.store(true, Ordering::Release);
+    let worktree = started.worktree_path.as_deref().expect("worktree path");
+    std::fs::write(PathBuf::from(worktree).join(LIMIT_MARKER), b"").expect("release process");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        while !clock.failed.load(Ordering::Acquire) {
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("pool failure deadline");
+    wait_for_account_available(&pool).await;
+    let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::Admission));
+    assert_eq!(failed.attempt, started.attempt);
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            if let Ok(lease) = hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                break lease;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
+}
+
+#[tokio::test]
+async fn rate_limit_fallback_lease_relaunches_the_same_run() {
+    let argument = format!(
+        "read -r task || :; if test -e {LIMIT_MARKER}; then rm {LIMIT_MARKER}; exit 0; else printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; touch {LIMIT_MARKER}; exit {FAILED_EXIT_CODE}; fi"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID]);
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
+    assert_eq!(completed.run_id, started.run_id);
+    assert_eq!(completed.attempt.value(), started.attempt.value() + LIMIT_RETRY_ATTEMPTS);
+    let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
+    let second = AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("second account");
+    let first_cooled = pool.cooling_until(&first).expect("first cooling").is_some();
+    let second_cooled = pool.cooling_until(&second).expect("second cooling").is_some();
+    assert_ne!(first_cooled, second_cooled);
+}
+
+#[tokio::test]
+async fn queued_pool_answer_keeps_the_run_queued() {
+    let argument = format!(
+        "read -r task || :; printf '%s\\n' '{TERMINAL_LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}"
+    );
+    let mut fixture = fixture_with_launch(process_config(&argument)).await;
+    let pool = model_account_pool();
+    fixture.services = fixture.services.with_model_account_policy(
+        Arc::clone(&pool),
+        MODEL_FAMILY.to_owned(),
+        true,
+    );
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
+    assert_eq!(started.state, RunState::Running);
+    let queued = wait_for_state(&fixture.services, started.run_id, RunState::Queued).await;
+    assert_eq!(queued.run_id, started.run_id);
+    assert_eq!(queued.attempt.value(), started.attempt.value() + LIMIT_RETRY_ATTEMPTS);
+    assert_eq!(queued.failure, None);
+    let stored = fixture.store.get_agent_run(started.run_id).await.expect("queued record");
+    assert!(stored.owner_instance_id.is_none());
 }
 
 #[tokio::test]
@@ -1302,13 +2078,18 @@ async fn dirty_process_exit_retains_worktree_with_typed_disposition() {
 
 #[tokio::test]
 async fn paused_run_cancel_cleans_its_worktree() {
-    let fixture = live_fixture().await;
-    let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
-    let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
-    let cancelled = fixture.services.cancel(paused.run_id, paused.revision).await.expect("cancel");
-    assert_eq!(cancelled.state, RunState::Cancelled);
-    assert_eq!(cancelled.disposition, WorktreeDisposition::Removed);
-    assert!(!PathBuf::from(cancelled.worktree_path.expect("worktree path")).exists());
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
+        let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+        let cancelled =
+            fixture.services.cancel(paused.run_id, paused.revision).await.expect("cancel");
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        assert_eq!(cancelled.disposition, WorktreeDisposition::Removed);
+        assert!(!PathBuf::from(cancelled.worktree_path.expect("worktree path")).exists());
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
@@ -1687,15 +2468,19 @@ async fn invalid_ids_paths_and_pause_refuse() {
 
 #[tokio::test]
 async fn occupied_repository_lease_queues_until_release() {
-    let fixture = live_fixture().await;
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
-    let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
-        .expect("incumbent lease");
-    let queued = fixture.services.submit(request(&fixture.path)).await.expect("queue run");
-    assert_eq!(queued.state, RunState::Queued);
-    hold.release().expect("release lease");
-    let running = wait_for_state(&fixture.services, queued.run_id, RunState::Running).await;
-    fixture.services.cancel(running.run_id, running.revision).await.expect("cancel run");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+        let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+            .expect("incumbent lease");
+        let queued = fixture.services.submit(request(&fixture.path)).await.expect("queue run");
+        assert_eq!(queued.state, RunState::Queued);
+        hold.release().expect("release lease");
+        let running = wait_for_state(&fixture.services, queued.run_id, RunState::Running).await;
+        fixture.services.cancel(running.run_id, running.revision).await.expect("cancel run");
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
@@ -1716,48 +2501,56 @@ async fn independent_repositories_reach_terminal_states() {
 
 #[tokio::test]
 async fn same_repository_runs_serially() {
-    let fixture = live_fixture().await;
-    let first = fixture.services.submit(request(&fixture.path)).await.expect("first run");
-    assert_eq!(first.state, RunState::Running);
-    let second = fixture.services.submit(request(&fixture.path)).await.expect("second run");
-    assert_eq!(second.state, RunState::Queued);
-    assert_eq!(
-        fixture.services.get(second.run_id).await.expect("queued row").state,
-        RunState::Queued
-    );
-    fixture.services.cancel(first.run_id, first.revision).await.expect("release first run");
-    let running = wait_for_state(&fixture.services, second.run_id, RunState::Running).await;
-    fixture.services.cancel(running.run_id, running.revision).await.expect("cancel second run");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let first = fixture.services.submit(request(&fixture.path)).await.expect("first run");
+        assert_eq!(first.state, RunState::Running);
+        let second = fixture.services.submit(request(&fixture.path)).await.expect("second run");
+        assert_eq!(second.state, RunState::Queued);
+        assert_eq!(
+            fixture.services.get(second.run_id).await.expect("queued row").state,
+            RunState::Queued
+        );
+        fixture.services.cancel(first.run_id, first.revision).await.expect("release first run");
+        let running = wait_for_state(&fixture.services, second.run_id, RunState::Running).await;
+        fixture.services.cancel(running.run_id, running.revision).await.expect("cancel second run");
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]
 async fn concurrency_cap_queues_the_next_repository() {
-    let fixture = live_fixture().await;
-    let second_path = add_repository(&fixture, "second-repository");
-    let third_path = add_repository(&fixture, "third-repository");
-    let services = RunServices::new(
-        Arc::clone(&fixture.scope),
-        Arc::clone(&fixture.store),
-        fixture.scheduler.clone(),
-        Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
-        ),
-        TEST_RUN_CAPACITY,
-        process_config(PROCESS_ARGUMENT),
-    )
-    .expect("bounded services");
-    services.reconcile().await.expect("bounded startup");
-    let first = services.submit(request(&fixture.path)).await.expect("first run");
-    let second = services.submit(request(&second_path)).await.expect("second run");
-    let third = services.submit(request(&third_path)).await.expect("third run");
-    assert_eq!(first.state, RunState::Running);
-    assert_eq!(second.state, RunState::Running);
-    assert_eq!(third.state, RunState::Queued);
-    services.cancel(first.run_id, first.revision).await.expect("release capacity");
-    let running = wait_for_state(&services, third.run_id, RunState::Running).await;
-    services.cancel(second.run_id, second.revision).await.expect("cancel second run");
-    services.cancel(running.run_id, running.revision).await.expect("cancel third run");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let second_path = add_repository(&fixture, "second-repository");
+        let third_path = add_repository(&fixture, "third-repository");
+        let services = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("lease service"),
+            ),
+            TEST_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("bounded services");
+        services.reconcile().await.expect("bounded startup");
+        let first = services.submit(request(&fixture.path)).await.expect("first run");
+        let second = services.submit(request(&second_path)).await.expect("second run");
+        let third = services.submit(request(&third_path)).await.expect("third run");
+        assert_eq!(first.state, RunState::Running);
+        assert_eq!(second.state, RunState::Running);
+        assert_eq!(third.state, RunState::Queued);
+        services.cancel(first.run_id, first.revision).await.expect("release capacity");
+        let running = wait_for_state(&services, third.run_id, RunState::Running).await;
+        services.cancel(second.run_id, second.revision).await.expect("cancel second run");
+        services.cancel(running.run_id, running.revision).await.expect("cancel third run");
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]

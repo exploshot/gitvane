@@ -1,8 +1,10 @@
 use serde::Serialize;
 use shared_errors::{AgentBusRejection, Error, Result};
+use shared_types::AgentRunId;
 use shared_types::agent_bus::{
-    BusDeliveryId, BusDeliverySummary, BusMessageKind, BusPage, BusPageRequest, BusPrincipalId,
-    BusProvenance, BusSubscription, DeliveryState, MailboxMode, SendBusMessageRequest,
+    BusDelivery, BusDeliveryId, BusDeliverySummary, BusMessage, BusMessageKind, BusPage,
+    BusPageRequest, BusPrincipalId, BusProvenance, BusReceipt, BusReviewBridge, BusSubscription,
+    DeliveryState, MailboxMode, SendBusMessageRequest,
 };
 use specta::Type;
 use std::collections::{BTreeSet, HashMap};
@@ -10,8 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
     BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
-    StoredBusDelivery, StoredBusPageRow, StoredBusRecipient, StoredBusSend, StoredBusSendContext,
-    StoredBusSendDecision, StoredBusSendOutcome, SystemBusClock,
+    StoredBusDelivery, StoredBusPageRow, StoredBusRecipient, StoredBusRunPrincipal, StoredBusSend,
+    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
+    SystemBusClock,
 };
 use tokio::sync::watch;
 
@@ -28,6 +31,7 @@ pub const BUS_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
+pub const BUS_MAX_ID_BYTES: usize = 256;
 pub const OVERLAP_GENERATION_CHANGED_EVENT: &str = "worktree-overlap-generation-changed";
 const BUS_ID_BYTES: usize = 16;
 const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
@@ -63,22 +67,140 @@ pub struct BusService {
     clock: Arc<dyn BusClock>,
     signals: Arc<Mutex<BusSignals>>,
     overlap_changes: Arc<watch::Sender<Option<OverlapGenerationChanged>>>,
+    gui_human: Arc<Mutex<Option<BusPrincipalId>>>,
 }
 
 impl BusService {
+    pub async fn bind_run(&self, run_id: AgentRunId, fence: u64) -> Result<StoredBusRunPrincipal> {
+        self.store.bind_run_principal(run_id.to_hex(), fence).await
+    }
+
     pub fn new(store: GuiBusStore) -> Self {
-        Self::with_clock(store, Arc::new(SystemBusClock))
+        Self::clocked(store, Arc::new(SystemBusClock))
     }
 
     #[cfg(feature = "test-support")]
     pub fn with_clock(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
+        Self::clocked(store, clock)
+    }
+
+    fn clocked(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
         let (overlap_changes, _) = watch::channel(None);
         Self {
             store: Arc::new(store),
             clock,
             signals: Arc::new(Mutex::new(BusSignals::new())),
             overlap_changes: Arc::new(overlap_changes),
+            gui_human: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub async fn register_gui_human(&self) -> Result<BusPrincipalId> {
+        let id = BusPrincipalId(self.store.register_gui_human().await?);
+        *self.gui_human.lock().map_err(|_| storage_error())? = Some(id.clone());
+        Ok(id)
+    }
+
+    pub fn gui_human(&self) -> Result<BusPrincipalId> {
+        self.gui_human.lock().map_err(|_| storage_error())?.clone().ok_or_else(storage_error)
+    }
+
+    pub async fn review_bridge(&self, review_ref: String) -> Result<BusReviewBridge> {
+        let human = self.gui_human()?;
+        let (principal_id, thread_id) =
+            self.store.review_bridge(human.0, review_ref.clone()).await?;
+        Ok(BusReviewBridge {
+            principal_id: BusPrincipalId(principal_id),
+            thread_id: shared_types::BusThreadId(thread_id),
+            review_ref,
+        })
+    }
+
+    pub async fn bridge_review_comment(
+        &self,
+        review_ref: String,
+        comment_id: String,
+        body: String,
+    ) -> Result<BusReviewBridge> {
+        if comment_id.is_empty()
+            || comment_id.len() > BUS_MAX_IDEMPOTENCY_KEY_BYTES
+            || comment_id.chars().any(char::is_control)
+        {
+            return Err(reject(AgentBusRejection::InvalidReference));
+        }
+        let bridge = self.review_bridge(review_ref).await?;
+        self.send(
+            bridge.principal_id.clone(),
+            SendBusMessageRequest {
+                thread_id: bridge.thread_id.clone(),
+                recipients: vec![self.gui_human()?],
+                kind: BusMessageKind::ReviewRequest,
+                body,
+                idempotency_key: comment_id,
+                parent_message_id: None,
+            },
+        )
+        .await?;
+        Ok(bridge)
+    }
+
+    pub async fn gui_mailbox_mode(&self) -> Result<MailboxMode> {
+        match self.store.mailbox_mode(self.gui_human()?.0).await?.as_str() {
+            "accept" => Ok(MailboxMode::Accept),
+            "hold" => Ok(MailboxMode::Hold),
+            "refuse" => Ok(MailboxMode::Refuse),
+            _ => Err(storage_error()),
+        }
+    }
+
+    pub async fn read_gui_delivery(&self, delivery_id: BusDeliveryId) -> Result<BusDelivery> {
+        if delivery_id.0.is_empty() || delivery_id.0.len() > BUS_MAX_ID_BYTES {
+            return Err(reject(AgentBusRejection::InvalidReference));
+        }
+        let (row, refusal_reason) =
+            self.store.read_bus_delivery(self.gui_human()?.0, delivery_id.0).await?;
+        Ok(BusDelivery {
+            id: BusDeliveryId(row.delivery_id),
+            message: BusMessage {
+                seq: row.seq,
+                id: row.message_id,
+                thread_id: row.thread_id,
+                sender: BusPrincipalId(row.sender_id),
+                provenance: row.provenance,
+                kind: row.kind,
+                body: row.body,
+                sent_at_ms: row.sent_at_ms,
+            },
+            recipient: BusPrincipalId(row.recipient_id),
+            state: delivery_state(&row.state)?,
+            attempts: row.attempts,
+            claim_generation: row.claim_generation,
+            leased_until_ms: row.leased_until_ms,
+            refusal_reason,
+        })
+    }
+
+    pub async fn ack_gui_delivery(
+        &self,
+        delivery_id: BusDeliveryId,
+        claim_generation: u64,
+    ) -> Result<BusReceipt> {
+        if delivery_id.0.is_empty() || delivery_id.0.len() > BUS_MAX_ID_BYTES {
+            return Err(reject(AgentBusRejection::InvalidReference));
+        }
+        let human = self.gui_human()?;
+        let at_ms = self.clock.now_ms()?;
+        self.store
+            .ack_gui_delivery(human.0.clone(), delivery_id.0.clone(), claim_generation, at_ms)
+            .await?;
+        self.notify(&human.0)?;
+        Ok(BusReceipt { delivery_id, state: DeliveryState::Acked, at_ms })
+    }
+
+    pub async fn send_gui(&self, request: SendBusMessageRequest) -> Result<BusMessage> {
+        let human = self.gui_human()?;
+        let outcome = self.send(human.clone(), request).await?;
+        self.store.sent_bus_message(human.0, outcome.message_id.0).await
     }
 
     pub fn publish_overlap(&self, event: OverlapGenerationChanged) {
@@ -102,13 +224,15 @@ impl BusService {
         let outcome = self
             .store
             .send_validated(
-                authenticated_sender.0.clone(),
-                request.thread_id.0.clone(),
-                recipient_ids,
-                request.parent_message_id.as_ref().map(|id| id.0.clone()),
-                request.idempotency_key.clone(),
-                window_start_ms,
-                now_ms,
+                StoredBusSendRequest {
+                    sender_id: authenticated_sender.0.clone(),
+                    thread_id: request.thread_id.0.clone(),
+                    recipient_ids,
+                    parent_id: request.parent_message_id.as_ref().map(|id| id.0.clone()),
+                    idempotency_key: request.idempotency_key.clone(),
+                    window_start_ms,
+                    now_ms,
+                },
                 move |context| prepare_send(context, authenticated_sender, request, now_ms),
             )
             .await?;
@@ -141,6 +265,14 @@ impl BusService {
             self.notify(&recipient.0)?;
         }
         Ok(claimed)
+    }
+
+    pub async fn delivery_body_bytes(
+        &self,
+        recipient: BusPrincipalId,
+        delivery_id: BusDeliveryId,
+    ) -> Result<usize> {
+        self.store.bus_delivery_body_bytes(recipient.0, delivery_id.0).await
     }
 
     pub async fn ack(
@@ -206,10 +338,10 @@ impl BusService {
         thread: shared_types::BusThreadId,
         expires_at_ms: Option<i64>,
     ) -> Result<()> {
-        if let Some(expires_at_ms) = expires_at_ms {
-            if expires_at_ms <= self.clock.now_ms()? {
-                return Err(reject(AgentBusRejection::InvalidReference));
-            }
+        if let Some(expires_at_ms) = expires_at_ms
+            && expires_at_ms <= self.clock.now_ms()?
+        {
+            return Err(reject(AgentBusRejection::InvalidReference));
         }
         self.store.grant_bus_thread(human.0, sender.0, recipient.0, thread.0, expires_at_ms).await
     }
@@ -274,12 +406,12 @@ impl BusService {
         }
     }
 
-    pub fn subscribe(
+    pub fn subscribe_recipient(
         &self,
         recipient: BusPrincipalId,
         after_seq: i64,
     ) -> Result<(BusSubscription, watch::Receiver<u64>, watch::Receiver<bool>)> {
-        if recipient.0.is_empty() || after_seq < 0 {
+        if recipient.0.is_empty() || recipient.0.len() > BUS_MAX_ID_BYTES || after_seq < 0 {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
@@ -304,6 +436,19 @@ impl BusService {
             .subscriptions
             .insert(subscription_id, SubscriptionSignal { recipient: recipient.0, stop });
         Ok((BusSubscription { subscription_id, initial_seq: after_seq }, changes, stopped))
+    }
+
+    pub(crate) async fn wake_pending_delivery(&self, recipient: BusPrincipalId) -> Result<()> {
+        if self.store.has_pending_bus_delivery(recipient.0.clone()).await? {
+            self.notify(&recipient.0)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn has_subscriber_for_test(&self, recipient: &BusPrincipalId) -> Result<bool> {
+        let signals = self.signals.lock().map_err(|_| storage_error())?;
+        Ok(signals.recipients.get(&recipient.0).is_some_and(|signal| signal.subscribers > 0))
     }
 
     pub fn unsubscribe(&self, subscription_id: u64) -> Result<()> {
@@ -465,7 +610,7 @@ fn validate_page(request: &BusPageRequest) -> Result<()> {
 
 fn page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Result<BusPage> {
     let has_more = rows.len() > limit as usize;
-    let next_seq = match rows.iter().take(limit as usize).last() {
+    let next_seq = match rows.iter().take(limit as usize).next_back() {
         Some(row) => row.seq,
         None => after_seq,
     };
@@ -504,10 +649,16 @@ fn validate_request(request: &SendBusMessageRequest) -> Result<()> {
     if request.recipients.is_empty()
         || request.recipients.len() > BUS_MAX_RECIPIENTS
         || distinct_recipients.len() != request.recipients.len()
-        || request.recipients.iter().any(|id| id.0.is_empty())
+        || request.recipients.iter().any(|id| id.0.is_empty() || id.0.len() > BUS_MAX_ID_BYTES)
         || request.thread_id.0.is_empty()
+        || request.thread_id.0.len() > BUS_MAX_ID_BYTES
         || request.idempotency_key.is_empty()
         || request.idempotency_key.len() > BUS_MAX_IDEMPOTENCY_KEY_BYTES
+        || request.idempotency_key.chars().any(char::is_control)
+        || request
+            .parent_message_id
+            .as_ref()
+            .is_some_and(|id| id.0.is_empty() || id.0.len() > BUS_MAX_ID_BYTES)
     {
         return Err(reject(AgentBusRejection::InvalidReference));
     }

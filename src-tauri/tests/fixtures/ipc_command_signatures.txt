@@ -1,4 +1,7 @@
 async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage, IpcError>> {
+async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
+async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {
+async bridgeReviewBusComment(reviewRef: string, commentId: string, body: string) : Promise<Result<BusReviewBridge, IpcError>> {
 async listBusInbox(request: BusPageRequest) : Promise<Result<BusPage, IpcError>> {
 async readBusMessage(deliveryId: BusDeliveryId) : Promise<Result<BusDelivery, IpcError>> {
 async acknowledgeBusDelivery(deliveryId: BusDeliveryId, claimGeneration: number) : Promise<Result<BusReceipt, IpcError>> {
@@ -8,6 +11,14 @@ async subscribeBusChanges(recipient: BusPrincipalId, afterSeq: number, output: T
 async unsubscribeBusChanges(subscriptionId: number) : Promise<Result<null, IpcError>> {
 async startAgentRun(request: AgentRunRequest) : Promise<Result<AgentRun, IpcError>> {
 async getAgentRun(runId: AgentRunId) : Promise<Result<AgentRun, IpcError>> {
+async getAgentRunDetail(runId: AgentRunId, afterStepSequence: number | null, afterArtifactId: string | null, limit: number) : Promise<Result<AgentRunDetail, IpcError>> {
+async readAgentArtifactChunk(artifactId: string, offset: number, maxBytes: number) : Promise<Result<AgentArtifactChunk, IpcError>> {
+async getModelProviderSnapshot() : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async addModelProviderAccount(profile: AccountProfile, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async removeModelProviderAccount(accountId: string, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async reorderModelProviderAccounts(accountIds: string[], expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async setModelProviderAccountEnabled(accountId: string, enabled: boolean, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
+async setModelProviderAccountConcurrency(accountId: string, concurrencyCap: number, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async getAgentSessionDescription(runId: AgentRunId) : Promise<Result<SessionDescription, IpcError>> {
 async listAgentRuns(repositoryPath: string, cursor: string | null, limit: number) : Promise<Result<AgentRunPage, IpcError>> {
 async getAgentRunReplay(repositoryPath: string, sinceSequence: number) : Promise<Result<AgentRunReplay, IpcError>> {
@@ -281,5 +292,5 @@ async getDependencyInsight(target: DependencyRepositoryTarget, scope: Dependency
 async compareDependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope) : Promise<Result<DependencyComparison, IpcError>> {
 async getAdvisoryCorpusStatus() : Promise<Result<AdvisoryCorpusStatus, IpcError>> {
 async getScheduledAdvisoryCorpusStatus() : Promise<Result<ScheduledCorpusSnapshot | null, IpcError>> {
-async syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest) : Promise<Result<AdvisoryCorpusStatus, IpcError>> {
+async syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest) : Promise<Result<AdvisoryCorpusSyncOutcome, IpcError>> {
 async scanDependenciesOnline(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, visible: DependencyInsightSelector[]) : Promise<Result<DependencyInsightReport, IpcError>> {

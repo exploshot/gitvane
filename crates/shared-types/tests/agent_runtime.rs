@@ -9,6 +9,7 @@ use shared_types::{
 
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
 const WORKTREE_HEX: &str = "fedcba9876543210fedcba9876543210";
+const LIMIT_ATTEMPTS: u64 = 3;
 
 fn run_id() -> AgentRunId {
     AgentRunId::try_from(RUN_HEX.to_owned()).unwrap()
@@ -290,7 +291,11 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::RevisionConflict { run_id: RUN_HEX.into() },
         AgentRunError::StepConflict { run_id: RUN_HEX.into() },
         AgentRunError::Capacity,
+        AgentRunError::PoolCooling,
+        AgentRunError::PoolNoAccounts,
+        AgentRunError::LimitAttemptsExhausted { run_id: RUN_HEX.into(), attempts: LIMIT_ATTEMPTS },
         AgentRunError::IsolationUnavailable { required: "microVm".into() },
+        AgentRunError::FilteredWorktreeUnavailable { driver: "filter".into(), path_count: 1 },
         AgentRunError::SessionUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },
         AgentRunError::LeaseFenced { run_id: RUN_HEX.into(), attempt: 1 },
@@ -319,4 +324,21 @@ fn agent_run_refusals_preserve_code() {
         })
         .collect();
     assert!(offenders.is_empty(), "mismatched IPC codes: {offenders:?}");
+}
+
+#[test]
+fn pool_refusals_match_their_error_codes() {
+    let cases = [
+        (shared_errors::AgentRunError::PoolCooling, IpcAgentRunRefusal::PoolCooling),
+        (shared_errors::AgentRunError::PoolNoAccounts, IpcAgentRunRefusal::PoolNoAccounts),
+    ];
+    let matched = cases
+        .into_iter()
+        .filter(|(reason, expected)| {
+            let error = shared_errors::Error::AgentRun { reason: reason.clone() };
+            let value = refusal(&error).unwrap();
+            value == IpcRefusal::AgentRun { reason: *expected } && value.matches_code(error.code())
+        })
+        .count();
+    assert_eq!(matched, 2);
 }

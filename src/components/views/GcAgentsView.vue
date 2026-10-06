@@ -5,19 +5,27 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcAgentRunRow from '@/components/molecules/GcAgentRunRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
+import GcAgentBusPanel from '@/components/organisms/GcAgentBusPanel.vue'
+import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
 import { AGENT_RUN_COPY, AGENT_RUN_GROUPS } from '@/constants/agentRuns'
 import { AGENT_TOOLING_COPY } from '@/constants/agentTooling'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useRepositoryStore } from '@/stores/repository'
-import type { AgentRunId } from '@/types/generated/bindings'
+import { useShellStore } from '@/stores/shell'
+import type { AgentRunId, BusPrincipalId } from '@/types/generated/bindings'
 import type { AgentRunAction } from '@/stores/agentRuns'
 
 const repository = useRepositoryStore()
 const agentRuns = useAgentRunsStore()
-const selectedRunId = ref<AgentRunId | null>(null)
+const shell = useShellStore()
+defineProps<{ busPrincipalId: BusPrincipalId | null }>()
+const selectedRunId = ref<AgentRunId | null>(shell.agentRunTarget)
+shell.agentRunTarget = null
+let firstRepository = true
 
 watch(() => repository.repoPath, path => {
-  selectedRunId.value = null
+  if (!firstRepository) selectedRunId.value = null
+  firstRepository = false
   void agentRuns.open(path)
 }, { immediate: true })
 onBeforeUnmount(() => { agentRuns.stop() })
@@ -31,6 +39,7 @@ function act(runId: AgentRunId, action: AgentRunAction): void {
 <template>
   <div class="flex h-full min-h-0 flex-col gap-gc-16 overflow-auto" data-ui="agent-runs.view">
     <h1 class="text-gc-16 font-semibold text-tx1">{{ AGENT_RUN_COPY.title }}</h1>
+    <GcAgentBusPanel :principal-id="busPrincipalId ?? null" />
     <GcCard v-if="agentRuns.phase === 'repositoryUnavailable'" data-ui="agent-runs.unavailable">
       <GcEmptyState icon="warning" :line="AGENT_RUN_COPY.unavailable" :detail="AGENT_RUN_COPY.unavailableDetail" />
       <GcButton v-if="repository.repoPath" class="mx-gc-14 mb-gc-12" @click="agentRuns.open(repository.repoPath)">{{ AGENT_RUN_COPY.retry }}</GcButton>
@@ -68,10 +77,15 @@ function act(runId: AgentRunId, action: AgentRunAction): void {
         <ul>
           <li v-for="row in agentRuns.owners" :key="row.worktree.path" class="py-gc-6 text-gc-12 text-tx2">
             <span>{{ row.worktree.path }}</span>
-            <span class="ml-gc-8 text-tx3">{{ row.availability === 'unavailable' || row.worktree.unavailableReason ? AGENT_RUN_COPY.worktreeUnavailable : row.owner?.runId ?? AGENT_RUN_COPY.noOwner }}</span>
+            <span v-if="row.availability === 'unavailable' || row.worktree.unavailableReason" class="ml-gc-8 text-tx3">{{ AGENT_RUN_COPY.worktreeUnavailable }}</span>
+            <GcButton v-else-if="row.owner && agentRuns.runs[row.owner.runId]" size="row"
+              :data-ui="`agent-runs.owner.${row.owner.runId}`" @click="selectedRunId = row.owner.runId">{{ row.owner.runId }}</GcButton>
+            <span v-else class="ml-gc-8 text-tx3">{{ AGENT_RUN_COPY.noOwner }}</span>
           </li>
         </ul>
       </GcCard>
     </template>
+    <GcAgentHistoryPanel v-if="selectedRunId !== null" :key="selectedRunId"
+      :run-id="selectedRunId" :revision="agentRuns.runs[selectedRunId]?.revision ?? 0" />
   </div>
 </template>

@@ -1,0 +1,59 @@
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::agent_runtime::{AgentRun, AgentRunId, AgentRunStep};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentArtifact {
+    pub id: String,
+    pub run_id: AgentRunId,
+    pub step_sequence: Option<u64>,
+    pub kind: String,
+    pub sha256_hex: String,
+    pub size_bytes: u64,
+    pub created_at_ms: i64,
+    pub expires_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentArtifactChunk {
+    pub artifact_id: String,
+    pub offset: u64,
+    pub bytes: Vec<u8>,
+    pub eof: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunDetail {
+    pub run: AgentRun,
+    pub worktree_availability: AgentHistoryWorktreeAvailability,
+    pub steps: Vec<AgentRunStep>,
+    pub artifacts: Vec<AgentArtifact>,
+    pub next_step_sequence: Option<u64>,
+    pub next_artifact_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentHistoryWorktreeAvailability {
+    None,
+    Available,
+    Removed,
+    Missing,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentRetentionPolicy {
+    pub terminal_run_age_ms: i64,
+    pub max_terminal_runs: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentRetentionSweep {
+    pub removed_runs: u32,
+    pub has_more: bool,
+}

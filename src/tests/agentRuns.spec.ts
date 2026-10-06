@@ -3,15 +3,44 @@ import { commands } from '@/types/generated/bindings'
 import {
   AGENT_RUN_SUBSCRIPTION_RENEW_MS,
   AgentRunApiError,
+  getAgentRunDetail,
+  readAgentArtifactChunk,
   subscribeAgentRuns,
 } from '@/api/agentRuns'
+import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = () => undefined } }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { subscribeAgentRuns: vi.fn() } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: {
+  subscribeAgentRuns: vi.fn(), getAgentRunDetail: vi.fn(), readAgentArtifactChunk: vi.fn(),
+} }))
 
 afterEach(() => {
   vi.useRealTimers()
   vi.resetAllMocks()
+})
+
+describe('agent history IPC validation', () => {
+  it('rejects invalid run cursors before IPC', async () => {
+    await expect(getAgentRunDetail(AGENT_TEST_RUN_ID, -1)).rejects.toThrow(RangeError)
+    expect(commands.getAgentRunDetail).not.toHaveBeenCalled()
+  })
+
+  it('rejects a mismatched artifact digest in run detail', async () => {
+    vi.mocked(commands.getAgentRunDetail).mockResolvedValue({ status: 'ok', data: {
+      run: agentRun(), worktreeAvailability: 'none', steps: [],
+      artifacts: [{ id: 'a'.repeat(32), runId: AGENT_TEST_RUN_ID, stepSequence: null,
+        kind: 'log', sha256Hex: 'invalid', sizeBytes: 1, createdAtMs: 1, expiresAtMs: null }],
+      nextStepSequence: null, nextArtifactId: null,
+    } })
+    await expect(getAgentRunDetail(AGENT_TEST_RUN_ID)).rejects.toThrow(RangeError)
+  })
+
+  it('rejects malformed artifact chunk bytes', async () => {
+    vi.mocked(commands.readAgentArtifactChunk).mockResolvedValue({ status: 'ok', data: {
+      artifactId: 'a'.repeat(32), offset: 0, bytes: [256], eof: true,
+    } })
+    await expect(readAgentArtifactChunk('a'.repeat(32), 0)).rejects.toThrow(RangeError)
+  })
 })
 
 describe('agent run subscription renewal', () => {

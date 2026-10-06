@@ -86,6 +86,16 @@ pub enum CoolingUntil {
     Estimated(PositiveTimestamp),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolAccountStatus {
+    pub id: AccountId,
+    pub enabled: bool,
+    pub concurrency_cap: usize,
+    pub model_families: Vec<String>,
+    pub running: usize,
+    pub cooling: Option<CoolingUntil>,
+}
+
 impl CoolingUntil {
     pub fn at_ms(self) -> i64 {
         match self {
@@ -203,6 +213,25 @@ impl Drop for AccountLeaseGuard {
 }
 
 impl AccountPool {
+    pub fn snapshot(&self) -> Result<Vec<PoolAccountStatus>> {
+        let now = self.clock.now_ms()?;
+        self.change(|state| {
+            state.refresh(now);
+            Ok(state
+                .accounts
+                .iter()
+                .map(|entry| PoolAccountStatus {
+                    id: entry.account.id.clone(),
+                    enabled: entry.enabled,
+                    concurrency_cap: entry.account.concurrency_cap,
+                    model_families: entry.account.model_families.clone(),
+                    running: entry.held,
+                    cooling: entry.cooling,
+                })
+                .collect())
+        })
+    }
+
     pub fn new(
         registry: &AccountRegistry,
         accounts: Vec<ModelAccount>,
@@ -358,6 +387,17 @@ impl AccountPool {
         })
     }
 
+    pub fn leased_account(&self, lease: &AccountLease) -> Result<ModelAccount> {
+        let state = self.state.lock().map_err(|_| unavailable())?;
+        state.check_lease(lease)?;
+        state
+            .accounts
+            .iter()
+            .find(|entry| entry.account.id == lease.account_id)
+            .map(|entry| entry.account.clone())
+            .ok_or_else(unavailable)
+    }
+
     pub fn limited(
         &self,
         lease: &AccountLease,
@@ -473,7 +513,6 @@ impl PoolState {
             };
             if stored.account.credential_id != expected.account.credential_id
                 || stored.account.tool != expected.account.tool
-                || stored.held > expected.account.concurrency_cap
             {
                 return Err(unavailable());
             }
@@ -488,6 +527,9 @@ impl PoolState {
             return Err(unavailable());
         }
         self.accounts = updated;
+        self.sticky_accounts.retain(|_, account_id| {
+            self.accounts.iter().any(|entry| &entry.account.id == account_id)
+        });
         self.validate_structure()
     }
 
@@ -518,7 +560,7 @@ impl PoolState {
             }
             let held =
                 self.leases.values().filter(|lease| lease.account_id == entry.account.id).count();
-            if held != entry.held || held > entry.account.concurrency_cap {
+            if held != entry.held {
                 return Err(unavailable());
             }
         }
@@ -577,7 +619,7 @@ impl PoolState {
                 .find(|index| &self.accounts[*index].account.id == pin)
                 .ok_or_else(invalid)?;
             let entry = &self.accounts[index];
-            if entry.cooling.is_some() || entry.held == entry.account.concurrency_cap {
+            if entry.cooling.is_some() || entry.held >= entry.account.concurrency_cap {
                 return Ok(PoolAdmission::Queued);
             }
             index

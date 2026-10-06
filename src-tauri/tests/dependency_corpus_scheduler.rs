@@ -64,7 +64,7 @@ fn advisory_scheduler_records_the_latest_failure_with_a_generation() {
     let latest = status.latest().expect("read scheduler status").expect("status recorded");
     assert_eq!(recorded.generation, 1);
     assert_eq!(latest.generation, recorded.generation);
-    assert_eq!(latest.status, None);
+    assert_eq!(latest.outcome, None);
     assert_eq!(latest.error.expect("failure recorded").message, "scheduled sync failed");
 }
 
@@ -107,7 +107,7 @@ async fn advisory_scheduler_shutdown_cancels_a_pending_download() {
                     let _ = started.send(());
                 }
                 std::future::pending::<
-                    Result<Option<shared_types::AdvisoryCorpusStatus>, ngg::error::IpcError>,
+                    Result<Option<shared_types::AdvisoryCorpusSyncOutcome>, ngg::error::IpcError>,
                 >()
                 .await
             }

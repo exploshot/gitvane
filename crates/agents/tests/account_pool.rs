@@ -11,7 +11,7 @@ use shared_types::agent_tooling::{LimitKind, LimitSignal, PositiveTimestamp, Res
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use store::open_app_sql_store;
+use store::{AccountRegistryMutation, SqlStore, open_app_sql_store};
 
 const FIRST_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
 const SECOND_ACCOUNT: &str = "00000000-0000-0000-0000-000000000002";
@@ -71,6 +71,7 @@ fn definitions() -> (AccountRegistry, Vec<ModelAccount>) {
             label: raw.to_owned(),
             credential: AccountCredentialReference::SubscriptionProfile,
             enabled: true,
+            concurrency_cap: CAP,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
         })
@@ -96,6 +97,19 @@ fn fixture() -> (AccountPool, Arc<FakeClock>) {
     let (registry, accounts) = definitions();
     let pool = AccountPool::new(&registry, accounts, clock.clone()).expect("pool");
     (pool, clock)
+}
+
+fn persist_registry(store: &SqlStore, registry: &AccountRegistry) {
+    assert_eq!(registry.accounts().len(), ACCOUNT_COUNT);
+    let (_, mut revision) = store.load_configured_account_registry_revision().expect("empty");
+    for profile in registry.accounts() {
+        revision = store
+            .mutate_configured_account_registry(
+                revision,
+                AccountRegistryMutation::Add(profile.clone()),
+            )
+            .expect("account persisted");
+    }
 }
 
 fn package(id: u8, pin: Option<&str>, wait_for_cooling: bool) -> PoolPackage {
@@ -277,6 +291,7 @@ fn durable_restart_reconciles_held_leases_against_live_agents() {
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
     let (registry, accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
     let pool = AccountPool::new_durable(&registry, accounts, clock.clone(), store.clone())
         .expect("durable pool");
     let lost = lease(pool.acquire(&package(1, Some(FIRST_ACCOUNT), true)).expect("lost"));
@@ -300,6 +315,7 @@ fn durable_pool_applies_changed_account_capacity_and_enabled_state() {
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
     let (registry, mut accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     let initial =
         AccountPool::new_durable(&registry, accounts.clone(), clock.clone(), store.clone())
@@ -311,6 +327,43 @@ fn durable_pool_applies_changed_account_capacity_and_enabled_state() {
     let restored =
         AccountPool::new_durable(&registry, accounts, clock, store).expect("updated pool");
     assert_eq!(restored.capacity(MODEL_FAMILY).expect("updated capacity"), 1);
+}
+
+#[test]
+fn lowering_cap_below_live_leases_queues_next_admission() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, mut accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    assert_eq!(accounts.len(), ACCOUNT_COUNT);
+    accounts[1].enabled = false;
+    let pool =
+        AccountPool::new_durable(&registry, accounts.clone(), clock.clone(), Arc::clone(&store))
+            .expect("initial pool");
+    let first = lease(
+        pool.acquire(&package(FIRST_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("first lease"),
+    );
+    let second = lease(
+        pool.acquire(&package(SECOND_RUN_ID, Some(FIRST_ACCOUNT), true)).expect("second lease"),
+    );
+    accounts[0].concurrency_cap = 1;
+    let updated = AccountPool::new_durable(&registry, accounts, clock, store).expect("lowered cap");
+    assert_eq!(updated.snapshot().expect("snapshot")[0].running, CAP);
+    assert_eq!(
+        updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("queued"),
+        PoolAdmission::Queued
+    );
+    updated.release(&first).expect("release first");
+    assert_eq!(
+        updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("still queued"),
+        PoolAdmission::Queued
+    );
+    updated.release(&second).expect("release second");
+    assert!(matches!(
+        updated.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("admitted"),
+        PoolAdmission::Leased(_)
+    ));
 }
 
 #[test]
@@ -393,6 +446,7 @@ fn durable_instances_admit_one_last_slot_once() {
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
     let (registry, mut accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[0].concurrency_cap = 1;
     accounts[1].enabled = false;
@@ -416,6 +470,7 @@ fn unconfirmed_stop_keeps_durable_lease_until_reconciliation() {
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
     let (registry, mut accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[0].concurrency_cap = 1;
     accounts[1].enabled = false;

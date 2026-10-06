@@ -9,8 +9,11 @@ import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/cons
 import { REMOTE_CONNECT_FAILURE_SCHEMA_VERSION } from '@/constants/remoteConnect'
 import type {
   AdvisoryCorpusStatus,
+  AdvisoryCorpusSyncOutcome,
   AdvisoryProvenance,
   AgentRun,
+  AgentRunDetail,
+  AgentArtifactChunk,
   AgentRunPage,
   AgentRunReplay,
   AgentWorktreeLease,
@@ -22,6 +25,7 @@ import type {
   BranchIntegrationPreview,
   BranchIntegrationSession,
   BusDelivery,
+  BusReviewBridge,
   BusMessage,
   BusPage,
   BusReceipt,
@@ -67,6 +71,7 @@ import type {
   LocalReviewThreadMutationOutcome,
   MergeLocalPullRequestOutcome,
   MergeConflict,
+  ModelProviderSnapshot,
   McpServerActivation,
   OperationConsequence,
   PatchApplyOutcome,
@@ -182,6 +187,7 @@ const AGENT_RUN: AgentRun = {
 }
 const AGENT_RUN_PAGE: AgentRunPage = { rows: [AGENT_RUN], nextCursor: null }
 const AGENT_RUN_REPLAY: AgentRunReplay = { events: [], nextSequence: 0, gapAfterSequence: null }
+const AGENT_RUN_DETAIL: AgentRunDetail = { run: AGENT_RUN, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null }
 const AGENT_WORKTREE_OWNERS: AgentWorktreeOwnershipSnapshot = { state: 'available', value: { rows: [] } }
 const AGENT_GUEST_MANIFEST_SHA256 = '0'.repeat(64)
 const AGENT_SESSION_DESCRIPTION: SessionDescription = {
@@ -508,6 +514,10 @@ const DEPENDENCY_SELECTION_GENERATION = 1
 const DEPENDENCY_INSIGHTS_PROVENANCE: AdvisoryProvenance = {
   source: 'osvBulkExport', bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent',
 }
+const QA_CORPUS_RECORDS_PER_ECOSYSTEM = 1
+const QA_CORPUS_DIGEST_HEX_LENGTH = 64
+const QA_CORPUS_REVISION = 'a'.repeat(QA_CORPUS_DIGEST_HEX_LENGTH)
+const QA_CORPUS_REQUEST_INVALID = 'Invalid QA advisory corpus request'
 function dependencyInsight(): DependencyInsight {
   return {
     identity: {
@@ -704,7 +714,18 @@ const BUS_DELIVERY: BusDelivery = {
   refusalReason: null,
 }
 
+const MODEL_PROVIDER_SNAPSHOT: ModelProviderSnapshot = {
+  revision: 'qa-model-provider-revision', accounts: [], availableCapacity: 0, coolingCapacity: 0,
+}
+
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  get_gui_bus_principal: (): string => BUS_DELIVERY.recipient,
+  get_bus_mailbox_mode: (): string => 'accept',
+  bridge_review_bus_comment: (args): BusReviewBridge => ({
+    principalId: BUS_DELIVERY.recipient,
+    threadId: BUS_MESSAGE.threadId,
+    reviewRef: typeof args?.reviewRef === 'string' ? args.reviewRef : REVIEW_SCOPE.pullRequestId,
+  }),
   send_bus_message: (): BusMessage => BUS_MESSAGE,
   list_bus_inbox: (): BusPage => ({ rows: [], nextSeq: BUS_INITIAL_SEQUENCE, hasMore: false }),
   read_bus_message: (): BusDelivery => BUS_DELIVERY,
@@ -713,8 +734,16 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   release_held_bus_delivery: (): null => null,
   subscribe_bus_changes: (): BusSubscription => ({ subscriptionId: BUS_SUBSCRIPTION_ID, initialSeq: BUS_INITIAL_SEQUENCE }),
   unsubscribe_bus_changes: (): null => null,
+  get_model_provider_snapshot: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  add_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  remove_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  reorder_model_provider_accounts: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  set_model_provider_account_enabled: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
+  set_model_provider_account_concurrency: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   start_agent_run: (): AgentRun => AGENT_RUN,
   get_agent_run: (): AgentRun => AGENT_RUN,
+  get_agent_run_detail: (): AgentRunDetail => AGENT_RUN_DETAIL,
+  read_agent_artifact_chunk: (args): AgentArtifactChunk => ({ artifactId: args?.artifactId as string, offset: args?.offset as number, bytes: [], eof: true }),
   list_agent_runs: (): AgentRunPage => AGENT_RUN_PAGE,
   get_agent_run_replay: (): AgentRunReplay => AGENT_RUN_REPLAY,
   list_agent_worktree_owners: (): AgentWorktreeOwnershipSnapshot => AGENT_WORKTREE_OWNERS,
@@ -1158,7 +1187,28 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   get_advisory_corpus_status: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
   get_scheduled_advisory_corpus_status: (): null => null,
-  sync_advisory_corpus: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
+  sync_advisory_corpus: (args): AdvisoryCorpusSyncOutcome => {
+    const request = args?.request
+    const selected = typeof request === 'object' && request !== null && 'ecosystems' in request
+      ? request.ecosystems : null
+    if (!Array.isArray(selected) || selected.length === 0
+      || selected.length > DEPENDENCY_INSIGHTS_DEFAULT_ENABLED_ECOSYSTEMS.length
+      || new Set(selected).size !== selected.length
+      || !selected.every(ecosystem => ecosystem === 'npm' || ecosystem === 'cratesIo')) {
+      throw { code: 'validation', message: QA_CORPUS_REQUEST_INVALID } satisfies IpcError
+    }
+    const ecosystems = selected as Ecosystem[]
+    const status: AdvisoryCorpusStatus = { ...advisoryCorpusStatus(),
+      provenance: { source: 'osvBulkExport', bundleRevisionSha256: QA_CORPUS_REVISION,
+        fetchedAtMillis: Date.now(), freshness: 'fresh' },
+      recordCount: ecosystems.length * QA_CORPUS_RECORDS_PER_ECOSYSTEM,
+      occupiedBytes: QA_CORPUS_RECORDS_PER_ECOSYSTEM,
+      countsByEcosystem: ecosystems.map(ecosystem => ({ ecosystem, count: QA_CORPUS_RECORDS_PER_ECOSYSTEM })),
+    }
+    return { status, ecosystems: status.countsByEcosystem.map(row => ({ ecosystem: row.ecosystem,
+      status: { ...status, recordCount: row.count, countsByEcosystem: [row] } })),
+      imported: status.countsByEcosystem.map(row => row.ecosystem), failures: [] }
+  },
   scan_dependencies_online: (args): DependencyInsightReport => dependencyInsightReport(args),
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,

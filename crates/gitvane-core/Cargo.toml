@@ -12,6 +12,7 @@ providers-remote = { workspace = true }
 serde = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
+specta = { workspace = true }
 store = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
 url = { workspace = true }

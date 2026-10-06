@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { DENSITY_OPTIONS, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY } from '@/constants/settings'
+import { DENSITY_OPTIONS, MODEL_PROVIDER_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY } from '@/constants/settings'
 import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -9,11 +9,13 @@ import type { SettingsSection } from '@/constants/settings'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
+import { useModelProvidersStore } from '@/stores/modelProviders'
 
 defineProps<{ section: SettingsSection }>()
 const { density, restoreSessionOnLaunch, savedWorkspaceTabCount, store, application, loaded } = storeToRefs(useSettingsStore())
 const repository = useRepositoryStore()
 const providers = useProvidersStore()
+const modelProviders = useModelProvidersStore()
 const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
 const branchLabel = computed(() => repositoryBranchLabel(
   repository.loadState === 'error' || repository.branchLoadError !== null,
@@ -59,6 +61,14 @@ const sessionEffect = computed(() => {
         <h3>{{ PROVIDER_COPY.title }}</h3>
         <p class="gc-settings-effect-value">{{ providers.accounts.length }}</p>
         <p class="gc-settings-description">{{ providers.accounts.length ? PROVIDER_COPY.account : PROVIDER_COPY.noAccounts }}</p>
+      </section>
+      <section v-else-if="section.id === 'providers'" class="gc-settings-effect-card">
+        <h3>{{ MODEL_PROVIDER_COPY.capacity }}</h3>
+        <template v-if="modelProviders.snapshot">
+          <p class="gc-settings-effect-value">{{ modelProviders.snapshot.availableCapacity }}</p>
+          <p class="gc-settings-description">{{ MODEL_PROVIDER_COPY.coolingCapacity }}: {{ modelProviders.snapshot.coolingCapacity }}</p>
+        </template>
+        <p v-else class="gc-settings-description">{{ MODEL_PROVIDER_COPY.poolStatusUnavailable }}</p>
       </section>
       <section v-else-if="section.id === 'keyboard'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.shortcuts }}</h3>

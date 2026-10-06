@@ -19,6 +19,7 @@ pub mod local_merge_commands;
 pub mod local_pull_request_commands;
 pub mod local_review_thread_commands;
 pub mod oauth_commands;
+pub mod overlap_watch;
 pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
@@ -121,6 +122,9 @@ pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             agent_bus_commands::send_bus_message,
+            agent_bus_commands::get_gui_bus_principal,
+            agent_bus_commands::get_bus_mailbox_mode,
+            agent_bus_commands::bridge_review_bus_comment,
             agent_bus_commands::list_bus_inbox,
             agent_bus_commands::read_bus_message,
             agent_bus_commands::acknowledge_bus_delivery,
@@ -130,6 +134,14 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_bus_commands::unsubscribe_bus_changes,
             agent_run_commands::start_agent_run,
             agent_run_commands::get_agent_run,
+            agent_run_commands::get_agent_run_detail,
+            agent_run_commands::read_agent_artifact_chunk,
+            agent_run_commands::get_model_provider_snapshot,
+            agent_run_commands::add_model_provider_account,
+            agent_run_commands::remove_model_provider_account,
+            agent_run_commands::reorder_model_provider_accounts,
+            agent_run_commands::set_model_provider_account_enabled,
+            agent_run_commands::set_model_provider_account_concurrency,
             agent_run_commands::get_agent_session_description,
             agent_run_commands::list_agent_runs,
             agent_run_commands::get_agent_run_replay,

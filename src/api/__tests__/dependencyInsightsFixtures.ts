@@ -1,4 +1,4 @@
-import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyAnalysisScope, ScheduledCorpusSnapshot } from '@/types/generated/bindings'
+import type { AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, DependencyComparison, DependencyInsight, DependencyAnalysisScope, ScheduledCorpusSnapshot } from '@/types/generated/bindings'
 import type { DependencySelection } from '@/stores/dependencyInsights'
 
 export const FIRST_SCHEDULER_GENERATION = 1
@@ -31,14 +31,42 @@ export function advisoryCorpusStatus(recordCount = 1): AdvisoryCorpusStatus {
     countsByEcosystem: [{ ecosystem: 'npm', count: recordCount }],
   }
 }
+export function corpusSyncOutcome(status: AdvisoryCorpusStatus): AdvisoryCorpusSyncOutcome {
+  return {
+    status,
+    ecosystems: status.countsByEcosystem.map(row => ({ ecosystem: row.ecosystem,
+      status: { ...status, recordCount: row.count, countsByEcosystem: [row] } })),
+    imported: status.countsByEcosystem.map(row => row.ecosystem),
+    failures: [],
+  }
+}
+export function partialCorpusSyncOutcome(): AdvisoryCorpusSyncOutcome {
+  const cargo = advisoryCorpusStatus(2)
+  const absent: AdvisoryCorpusStatus = {
+    ...cargo,
+    provenance: { ...cargo.provenance, bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent' },
+    recordCount: 0,
+    occupiedBytes: 0,
+    countsByEcosystem: [{ ecosystem: 'npm', count: 0 }],
+  }
+  const imported: AdvisoryCorpusStatus = { ...cargo, countsByEcosystem: [{ ecosystem: 'cratesIo', count: cargo.recordCount }] }
+  return {
+    status: { ...absent, recordCount: cargo.recordCount, occupiedBytes: cargo.occupiedBytes,
+      countsByEcosystem: [...absent.countsByEcosystem, ...imported.countsByEcosystem] },
+    ecosystems: [{ ecosystem: 'npm', status: absent }, { ecosystem: 'cratesIo', status: imported }],
+    imported: ['cratesIo'],
+    failures: [{ ecosystem: 'npm', reason: 'download', message: 'unexpected HTTP status' }],
+  }
+}
 export function scheduledCorpusSnapshot(
   status: AdvisoryCorpusStatus | null = advisoryCorpusStatus(),
   generation = FIRST_SCHEDULER_GENERATION,
   message = 'scheduled sync failed',
 ): ScheduledCorpusSnapshot {
   return status === null
-    ? { generation, status: null, error: { code: 'provider', message, refusal: null } }
-    : { generation, status, error: null }
+    ? { generation, outcome: null, error: { code: 'dependency_insights_rejected', message,
+      refusal: { kind: 'dependencyInsights', reason: 'corpusSyncFailed' } } }
+    : { generation, outcome: corpusSyncOutcome(status), error: null }
 }
 export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve: (value: T) => void = () => { throw new Error('Deferred promise not initialized') }

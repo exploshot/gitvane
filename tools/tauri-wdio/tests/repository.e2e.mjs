@@ -127,6 +127,7 @@ async function waitForStagingReady(path, target) {
     const panel = document.querySelector('[data-ui="repo.diff"]')
     return panel?.getAttribute('aria-label') === selectedPath
       && panel.getAttribute('data-staging-ready') === selectedTarget
+      && panel.querySelector('.diff-viewport')?.getAttribute('aria-busy') === 'false'
   }, path, target))
 }
 async function openHistoryPurge() {

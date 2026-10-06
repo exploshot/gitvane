@@ -1,5 +1,8 @@
+use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -8,7 +11,8 @@ use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
 
 use crate::{
     GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME, MAX_WORKER_PROFILE_ARGUMENTS,
-    MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES,
+    MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile,
 };
 
 const REQUEST_MAGIC: &[u8; 4] = b"GVT1";
@@ -29,6 +33,7 @@ const TRUNCATED_BYTES: usize = 9;
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const RESERVED_OUTPUT_UPDATES: usize = 2;
 const COMMAND_SET: &str = include_str!("../../../../nix/guest-commands.json");
+const DOORBELL_RUNTIME: Duration = Duration::from_secs(2);
 pub const OUTPUT_FRAME_DRAIN: Duration = Duration::from_secs(1);
 pub const TRUNCATION_FRAME_DRAIN: Duration = Duration::from_secs(1);
 pub const TERMINAL_FRAME_DRAIN: Duration = Duration::from_secs(1);
@@ -38,6 +43,45 @@ pub const FRAME_DRAIN: Duration =
 #[derive(Deserialize)]
 struct GuestCommand {
     path: String,
+    doorbell_prefix: Option<String>,
+}
+
+pub const DOORBELL_DEADLINE: Duration = DOORBELL_RUNTIME.saturating_add(FRAME_DRAIN);
+
+pub fn encode_inbox_doorbell(revision: u64) -> Result<Vec<u8>> {
+    if revision == 0 {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let commands: Vec<GuestCommand> =
+        serde_json::from_str(COMMAND_SET).map_err(|_| invalid(MicroVmStage::Preflight))?;
+    let mut doorbells = commands.iter().filter(|command| command.doorbell_prefix.is_some());
+    let command = doorbells.next().ok_or_else(|| invalid(MicroVmStage::Preflight))?;
+    if doorbells.next().is_some() {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let prefix =
+        command.doorbell_prefix.as_deref().ok_or_else(|| invalid(MicroVmStage::Preflight))?;
+    if prefix.is_empty() {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let profile = WorkerProcessProfile::new(
+        PathBuf::from(&command.path),
+        vec![OsString::from(format!("{prefix}{revision}"))],
+        Vec::new(),
+    )
+    .map_err(|_| invalid(MicroVmStage::Preflight))?;
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: DOORBELL_RUNTIME,
+            termination_grace: DOORBELL_RUNTIME,
+            drain_deadline: DOORBELL_RUNTIME,
+            output_updates: MIN_WORKER_OUTPUT_UPDATES,
+        },
+    })
+    .map_err(|_| invalid(MicroVmStage::Preflight))?;
+    encode_request(&task)
 }
 
 pub struct GuestTaskProtocol {
@@ -72,6 +116,14 @@ impl GuestTaskProtocol {
     pub fn acknowledge(&mut self, stream: &mut impl Read) -> Result<()> {
         let reply = read_frame(stream, ACKNOWLEDGEMENT.len(), None)
             .map_err(|_| invalid(MicroVmStage::Handshake))?;
+        if reply != ACKNOWLEDGEMENT {
+            return Err(invalid(MicroVmStage::Handshake));
+        }
+        Ok(())
+    }
+
+    pub fn acknowledge_until(&mut self, stream: &mut impl Read, deadline: Instant) -> Result<()> {
+        let reply = read_frame(stream, ACKNOWLEDGEMENT.len(), Some(deadline))?;
         if reply != ACKNOWLEDGEMENT {
             return Err(invalid(MicroVmStage::Handshake));
         }
@@ -154,9 +206,6 @@ impl Default for GuestTaskProtocol {
 }
 
 pub fn supported(task: &GuestTask) -> Result<u8> {
-    if task.profile().is_pinned() {
-        return Err(unsupported());
-    }
     supported_executable(task.profile().executable())
 }
 

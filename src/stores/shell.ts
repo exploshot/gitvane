@@ -8,6 +8,7 @@ import type { SettingsSectionId } from '@/constants/settings'
 import type { ShellView } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
+import type { AgentRunId } from '@/types/generated/bindings'
 
 export interface NavigationEntry {
   view: ShellView
@@ -24,6 +25,7 @@ interface ShellTabState {
 interface ShellStoreState extends ShellTabState {
   settingsSection: SettingsSectionId
   activeView: ShellView
+  agentRunTarget: AgentRunId | null
   navigationRevision: number
   repositoryPickerOpen: boolean
   shortcutsModalOpen: boolean
@@ -52,6 +54,7 @@ export const useShellStore = defineStore('shell', {
   state: (): ShellStoreState => ({
     settingsSection: DEFAULT_SETTINGS_SECTION,
     activeView: 'home',
+    agentRunTarget: null,
     navigationRevision: 0,
     repositoryPickerOpen: false,
     shortcutsModalOpen: false,
@@ -123,6 +126,10 @@ export const useShellStore = defineStore('shell', {
       this.past.push(previous)
       if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
       this.future = []
+    },
+    openAgentRun(runId: AgentRunId): void {
+      this.agentRunTarget = runId
+      this.navigate({ view: 'agents', surface: this.repositorySurface })
     },
     openSettings(section?: SettingsSectionId): void {
       this.settingsSection = section ?? this.settingsSection

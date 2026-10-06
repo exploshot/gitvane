@@ -1,8 +1,11 @@
 import ast
 import importlib.util
 import hashlib
+import io
 import re
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -15,12 +18,41 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 
 
+def additional_count(package, target):
+    matches = [count for owner, name, count in module.ADDITIONAL_TESTS if owner == package and name == target]
+    if len(matches) != 1:
+        raise ValueError(f'{package}/{target}: expected one pin')
+    return matches[0]
+
+
 class LanePopulationTests(unittest.TestCase):
+    def test_gated_declaration_names_share_repin_parser(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[cfg_attr(feature = "extra", test)]
+pub(crate) fn conditional() {}
+#[test]
+fn unconditional() {}
+''')
+            self.assertEqual(module.declared_test_names(source, set()), ['unconditional'])
+            self.assertEqual(module.declared_test_names(source, {'extra'}), ['conditional', 'unconditional'])
+
+    def test_gated_accepts_conditional_visible_test_declaration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[cfg_attr(test, test)]
+pub(crate) fn conditional() {}
+''')
+            with mock.patch.object(module, 'clippy_compiler_artifact_paths', return_value=[str(source)]):
+                module.gated(source, [])
+
     def test_agent_mcp_inventory_matches_source(self):
         root = Path(__file__).resolve().parents[3]
         main = root / 'crates/agent-mcp/tests/agent-mcp/main.rs'
         modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
-        self.assertEqual(modules, ['../relay.rs', '../tools.rs'])
+        self.assertEqual(modules, ['../inbox.rs', '../relay.rs', '../tools.rs'])
         names = []
         for path in modules:
             source = (main.parent / path).resolve()
@@ -44,7 +76,7 @@ class LanePopulationTests(unittest.TestCase):
         files = [(tests / module).resolve() for module in modules]
         self.assertIn('mod linux_backend;', main)
         files.append(tests / 'linux_backend.rs')
-        self.assertEqual(len(files), 11)
+        self.assertEqual(len(files), 13)
         declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
         names = []
         for file in files:
@@ -127,8 +159,7 @@ class LanePopulationTests(unittest.TestCase):
             r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
             source.read_text(),
         )
-        self.assertEqual(len(names), 33)
-        self.assertIn(('agents', 'process', 33), module.ADDITIONAL_TESTS)
+        self.assertEqual(len(names), additional_count('agents', 'process'))
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents/process'],
@@ -142,8 +173,7 @@ class LanePopulationTests(unittest.TestCase):
         )
         self.assertGreater(len(names), 0)
         self.assertIn('cli_limit_resumes_the_same_session_on_another_account', names)
-        self.assertEqual(len(names), 28)
-        self.assertIn(('agents', 'cli_driver', 28), module.ADDITIONAL_TESTS)
+        self.assertEqual(len(names), additional_count('agents', 'cli_driver'))
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents/cli_driver'],
@@ -156,11 +186,25 @@ class LanePopulationTests(unittest.TestCase):
             source.read_text(),
         )
         self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), 8)
-        self.assertIn(('agents', 'run_output', 8), module.ADDITIONAL_TESTS)
+        self.assertEqual(len(names), additional_count('agents', 'run_output'))
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents/run_output'],
+        )
+
+    def test_agent_run_lifecycle_inventory_matches_source(self):
+        source = Path(__file__).resolve().parents[3] / 'crates/agents/tests/run_lifecycle.rs'
+        names = re.findall(
+            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
+            source.read_text(),
+        )
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn('filtered_worktree_refuses_both_runner_isolation_classes_before_launch', names)
+        self.assertEqual(len(names), additional_count('agents', 'run_lifecycle'))
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['agents/run_lifecycle'],
         )
 
     def test_daemon_worker_binding_inventory_matches_source(self):
@@ -171,77 +215,11 @@ class LanePopulationTests(unittest.TestCase):
         )
         self.assertGreater(len(names), 0)
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(len(names), 30)
-        self.assertIn(('daemon-binding', 'worker_binding', 30), module.ADDITIONAL_TESTS)
+        self.assertEqual(len(names), additional_count('daemon-binding', 'worker_binding'))
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['daemon-binding/worker_binding'],
         )
-
-    def test_issue_source_tests_have_counted_targets(self):
-        self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 68))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1975))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1974)
-        self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 168))
-        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
-        self.assertEqual(
-            module.ADDITIONAL_TESTS,
-            (
-                ('gitvane-core', 'stack_land', 27),
-                ('gitvane-core', 'stack_import_binding', 23),
-                ('agents', 'process', 33),
-                ('agents', 'cli_driver', 28),
-                ('agents', 'run_output', 8),
-                ('daemon-binding', 'worker_binding', 30),
-                ('gitvane-daemon', 'daemon_unit', 29),
-                ('gitvane-daemon', 'owned_process', 18),
-            ),
-        )
-        source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_land.rs'
-        names = re.findall(
-            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
-            source.read_text(),
-        )
-        self.assertEqual(len(names), 27)
-        self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
-            module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_land'],
-        )
-        source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/stack_import_binding.rs'
-        names = re.findall(
-            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
-            source.read_text(),
-        )
-        self.assertEqual(len(names), 23)
-        self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
-            module.EXPECTED_NAME_DIGESTS['gitvane-core/stack_import_binding'],
-        )
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 758))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'daac6f988e09a70cd72a4d1a64851033ec8ceb13a3ebafe0eb97dd78cc5653a4')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 757))
-        source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
-        self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 22)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 455))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '11ce9d73ae1b65966f7a393fd0ec2583a6a3390a2e7f95cf5c671b568223dd28')
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 762))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '479010c2b25343c0ce92b8ad3264c2e2507c41ad3389a5b5859743f80c48af32')
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 455))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '11ce9d73ae1b65966f7a393fd0ec2583a6a3390a2e7f95cf5c671b568223dd28')
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 455))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['ngg'], '11ce9d73ae1b65966f7a393fd0ec2583a6a3390a2e7f95cf5c671b568223dd28')
-        self.assertEqual(module.CONSOLIDATED_TESTS['shared-errors'], ('shared_errors_integration', 21))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-errors'], '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 497))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 515))
-        self.assertEqual(module.CONSOLIDATED_TESTS['shared-types'], ('shared_types_integration', 374))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'f1318253a3fefca137dbf58bf66ab694568411356941d8df836cb1d4025027af')
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 497))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 515))
-        self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], ('workspace_runtime_integration', 497))
-        self.assertEqual(module.FEATURE_TESTS, ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 515))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['shared-types'], 'f1318253a3fefca137dbf58bf66ab694568411356941d8df836cb1d4025027af')
 
     def test_daemon_unit_inventory_matches_its_included_tests(self):
         root = Path(__file__).resolve().parents[3]
@@ -257,7 +235,7 @@ class LanePopulationTests(unittest.TestCase):
             )
         ]
         self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), 29)
+        self.assertEqual(len(names), additional_count('gitvane-daemon', 'daemon_unit'))
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
@@ -271,7 +249,7 @@ class LanePopulationTests(unittest.TestCase):
             r'#\[(?:tokio::)?test\]\s*(?:async\s+)?fn\s+(\w+)', body,
         )
         self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), 18)
+        self.assertEqual(len(names), additional_count('gitvane-daemon', 'owned_process'))
         self.assertEqual(len(names), len(set(names)))
         self.assertNotIn('#[ignore', body)
         self.assertEqual(
@@ -287,10 +265,10 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         with mock.patch.object(module, 'assert_discovered') as discovered:
             module.consolidated()
-        self.assertEqual(discovered.call_count, 22)
+        self.assertEqual(discovered.call_count, len(module.CONSOLIDATED_TESTS) + len(module.FILTERED_TESTS) + len(module.ADDITIONAL_TESTS) + 1)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('agent-mcp', 'agent_mcp_integration', 68),
+            ('agent-mcp', *module.CONSOLIDATED_TESTS['agent-mcp']),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(
@@ -302,7 +280,7 @@ class LanePopulationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         cases = (
             ('shared-errors', 'crates/shared-errors/tests/main.rs', 9),
-            ('providers', 'crates/providers/tests/providers/main.rs', 47),
+            ('providers', 'crates/providers/tests/providers/main.rs', 49),
         )
         for package, main_path, expected_modules in cases:
             main = root / main_path
@@ -357,7 +335,6 @@ class LanePopulationTests(unittest.TestCase):
 
     def test_restored_inventory_requires_every_original_test(self):
         names = [f'commit_row_actions::{name}' for name in module.RESTORED_COMMIT_ROW_TESTS]
-        self.assertEqual(len(names), 15)
         module.assert_restored_commit_row_tests(names)
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):
             module.assert_restored_commit_row_tests(names[1:])
@@ -379,7 +356,9 @@ class LanePopulationTests(unittest.TestCase):
         digest = hashlib.sha256(name.rsplit('::', 1)[-1].encode()).hexdigest()
         with mock.patch.object(module, 'cargo', return_value=listing):
             with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'gitvane-cli': digest}):
-                module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
+                with redirect_stdout(io.StringIO()) as output:
+                    module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
+                self.assertIn('gitvane-cli discovered 1 tests', output.getvalue())
 
     def test_removed_graph_test_changes_the_git_engine_inventory_digest(self):
         graph_name = 'graph_pages::filtered_graph_without_matching_direct_parents_draws_no_edges'
@@ -392,7 +371,9 @@ class LanePopulationTests(unittest.TestCase):
         listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
         with mock.patch.object(module, 'cargo', return_value=listing):
             with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
-                module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+                with redirect_stdout(io.StringIO()) as output:
+                    module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+                self.assertIn(f'git-engine discovered {len(names)} tests', output.getvalue())
         names[-1] = 'graph_pages::first_page_parent_does_not_scan_a_resolved_unrelated_branch'
         listing = '\n'.join(f'{name}: test' for name in names)
         listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
@@ -516,3 +497,19 @@ class LanePopulationTests(unittest.TestCase):
             hashlib.sha256('\n'.join(sorted(feature_names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
         )
+
+    def test_artifact_chunk_comes_from_the_hashed_buffer(self):
+        source = (Path(__file__).resolve().parents[3]
+                  / 'crates/store/src/sql/agent_history.rs').read_text()
+        reader = source.split('pub async fn read_agent_artifact_chunk(', 1)[1].split(
+            'pub async fn sweep_agent_retention(', 1)[0]
+        self.assertIn('let actual = digest_hex(&verified);', reader)
+        self.assertIn('let bytes = verified[start..end].to_vec();', reader)
+        self.assertNotIn('SeekFrom::Start', reader)
+
+    def test_artifact_staging_suffix_uses_the_shared_constant(self):
+        source = (Path(__file__).resolve().parents[3]
+                  / 'crates/store/src/sql/agent_history.rs').read_text()
+        writer = source.split('pub async fn write_agent_artifact(', 1)[1].split(
+            'pub async fn read_agent_artifact_chunk(', 1)[0]
+        self.assertIn('format!("{id}{STAGING_SUFFIX}")', writer)

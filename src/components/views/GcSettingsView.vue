@@ -7,7 +7,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vue'
 import GcSettingsSectionContent from '@/components/organisms/GcSettingsSectionContent.vue'
 import GcSettingsLiveEffect from '@/components/organisms/GcSettingsLiveEffect.vue'
-import { SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
+import { MODEL_PROVIDER_COPY, SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
 import type { SettingsSection, SettingsSectionId } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -37,7 +37,7 @@ onMounted(() => {
         class="gc-settings-description"
         role="status"
       >
-        {{ loading ? SETTINGS_COPY.loading : busy ? SETTINGS_COPY.saving : section === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : SETTINGS_COPY.persistedNote }}
+        {{ loading ? SETTINGS_COPY.loading : busy ? SETTINGS_COPY.saving : section === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : section === 'providers' ? MODEL_PROVIDER_COPY.statusNote : SETTINGS_COPY.persistedNote }}
       </span>
       <button
         type="button"

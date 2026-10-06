@@ -1,4 +1,7 @@
-use crate::{AgentBusRejection, AgentRunError, AgentToolingRejection, Error, TransportCause};
+use crate::{
+    AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, Error,
+    TransportCause,
+};
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
@@ -87,7 +90,9 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::PoolCooling } => "agent_run_pool_cooling", Refused,
     Error::AgentRun { reason: AgentRunError::PoolNoAccounts } => "agent_run_pool_no_accounts", Refused,
     Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable } => "agent_run_account_credential_unavailable", Refused,
+    Error::AgentRun { reason: AgentRunError::LimitAttemptsExhausted { .. } } => "agent_run_limit_attempts_exhausted", Refused,
     Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } } => "agent_run_isolation_unavailable", Refused,
+    Error::AgentRun { reason: AgentRunError::FilteredWorktreeUnavailable { .. } } => "agent_run_filtered_worktree_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } } => "agent_run_session_unavailable", NotFound,
     Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } } => "agent_run_lease_occupied", Busy,
     Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } } => "agent_run_lease_fenced", Refused,
@@ -102,6 +107,10 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => "agent_run_stop_unconfirmed", Conflict,
     Error::AgentRun { reason: AgentRunError::Persistence } => "agent_run_persistence", Internal,
     Error::AgentRun { reason: AgentRunError::RandomUnavailable } => "agent_run_random_unavailable", Internal,
+    Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest } => "agent_history_invalid_request", InvalidInput,
+    Error::AgentHistory { reason: AgentHistoryRejection::ArtifactMissing { .. } } => "agent_history_artifact_missing", NotFound,
+    Error::AgentHistory { reason: AgentHistoryRejection::ArtifactDigestMismatch { .. } } => "agent_history_artifact_digest_mismatch", Conflict,
+    Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable } => "agent_history_storage_unavailable", Internal,
     Error::AgentTooling { reason: AgentToolingRejection::Denied } => "agent_tooling_denied", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::StaleGrant } => "agent_tooling_stale_grant", Conflict,
     Error::AgentTooling { reason: AgentToolingRejection::TimedOut } => "agent_tooling_timed_out", Refused,

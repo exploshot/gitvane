@@ -22,7 +22,6 @@ use std::fs::File;
 use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -78,7 +77,6 @@ const STATUS_UNMAPPED: &str = "worker process status has no exit code or signal"
 const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
 const GROUP_RETAINED: &str = "process group outlived the drain deadline; worktree retained";
 const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
-const EXECUTABLE_DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
 
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;
 pub type RawOutputReceiver = Receiver<RawOutputUpdate>;
@@ -508,6 +506,7 @@ fn contained_events(
             | SessionEvent::OutputTruncated { sequence, .. }
             | SessionEvent::OutputFrameLimitExceeded { sequence }
             | SessionEvent::EgressDenied { sequence, .. }
+            | SessionEvent::EgressAllowed { sequence, .. }
             | SessionEvent::Exited { sequence, .. } => *sequence,
         };
         if sequence == 0 || last_sequence.is_some_and(|previous| sequence <= previous) {
@@ -561,6 +560,7 @@ fn contained_events(
             }
             SessionEvent::Exited { outcome, .. } => return contained_outcome(outcome),
             SessionEvent::EgressDenied { .. } => {}
+            SessionEvent::EgressAllowed { .. } => {}
         }
     }
 }
@@ -638,7 +638,6 @@ fn protocol_refusal() -> WorkerError {
 #[derive(Debug, Clone)]
 pub struct WorkerProcessProfile {
     executable: PathBuf,
-    executable_descriptor: Option<Arc<File>>,
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
     working_directory: Option<Arc<File>>,
@@ -654,10 +653,6 @@ impl WorkerProcessProfile {
 
     pub fn environment(&self) -> &[(OsString, OsString)] {
         &self.environment
-    }
-
-    pub fn is_pinned(&self) -> bool {
-        self.executable_descriptor.is_some()
     }
 
     pub fn new(
@@ -678,25 +673,7 @@ impl WorkerProcessProfile {
         {
             return Err(invalid(INVALID_PROFILE));
         }
-        Ok(Self {
-            executable,
-            executable_descriptor: None,
-            arguments,
-            environment,
-            working_directory: None,
-        })
-    }
-
-    pub fn new_pinned(
-        executable: File,
-        arguments: Vec<OsString>,
-        environment: Vec<(OsString, OsString)>,
-    ) -> WorkerResult<Self> {
-        let path =
-            Path::new(EXECUTABLE_DESCRIPTOR_DIRECTORY).join(executable.as_raw_fd().to_string());
-        let mut profile = Self::new(path, arguments, environment)?;
-        profile.executable_descriptor = Some(Arc::new(executable));
-        Ok(profile)
+        Ok(Self { executable, arguments, environment, working_directory: None })
     }
 
     pub fn with_working_directory(mut self, directory: Arc<File>) -> Self {
@@ -1217,11 +1194,11 @@ fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let pinned = Arc::clone(directory);
-    let executable_descriptor = profile.executable_descriptor.as_ref().map(Arc::clone);
+    let working_directory = profile.working_directory.as_ref().map(Arc::clone);
     unsafe {
         command.pre_exec(move || {
-            if let Some(descriptor) = &executable_descriptor {
-                fcntl_setfd(descriptor.as_ref(), rustix::io::FdFlags::empty())
+            if let Some(directory) = &working_directory {
+                fcntl_setfd(directory.as_ref(), rustix::io::FdFlags::empty())
                     .map_err(std::io::Error::from)?;
             }
             fchdir(pinned.as_ref()).map_err(std::io::Error::from)

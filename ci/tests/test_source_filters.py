@@ -62,6 +62,8 @@ class SourceFilters(unittest.TestCase):
         includes = self.ci_array('RUST_SOURCE')
         self.assertNotIn('.claude/hooks/git/pre-push', includes)
         self.assertIn('tools/e2e/**', includes)
+        self.assertIn('nix/guest-inbox.h', includes)
+        self.assertIn('nix/guest-mcp-relay.c', includes)
 
     def test_claude_worktree_directory_and_descendants_are_excluded(self):
         ignores = self.ci_array('SOURCE_IGNORE')

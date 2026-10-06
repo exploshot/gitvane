@@ -10,6 +10,7 @@ const { openRepository, canonicalizeRepositoryPath } = vi.hoisted(() => ({ openR
 vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository, canonicalizeRepositoryPath } }))
 
 const { useOpenRepository } = await import('@/composables/useOpenRepository')
+const { useRepositoryNavigation } = await import('@/composables/useRepositoryNavigation')
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useShellStore } = await import('@/stores/shell')
 const { useWorkspaceStore } = await import('@/stores/workspace')
@@ -161,6 +162,44 @@ describe('useOpenRepository', () => {
 
     expect(load).toHaveBeenCalledTimes(1)
     expect(repository.pendingRepositoryLoad(tabId)).toBeNull()
+    expect(picker.openResult.value).toBe('failed')
+    expect(picker.error.value).toBe(refusal.message)
+    expect(picker.opening.value).toBe(false)
+  })
+
+  it('waits for a ready tab load to finish before settling Open', async () => {
+    const path = '/repositories/late-refusal'
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Repository is not open in this session.' }
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
+    const tabId = useWorkspaceStore().openRepositoryTab(path)
+    const repository = useRepositoryStore()
+    let finish: () => void = () => { throw new Error('Load not started') }
+    vi.spyOn(repository, 'performRepositoryLoad').mockImplementation((repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return new Promise<void>(resolve => {
+        finish = () => {
+          repository.$patch({ loadState: 'error', error: refusal })
+          resolve()
+        }
+      })
+    })
+    const inFlight = repository.loadRepository(path, tabId)
+    const navigation = useRepositoryNavigation()
+
+    expect(await navigation.openPath(path)).toEqual({ status: 'pending' })
+    expect(repository.pendingRepositoryLoad(tabId)).not.toBeNull()
+
+    const picker = useOpenRepository()
+    const opening = picker.openRepository()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(picker.openResult.value).toBe('pending')
+    expect(picker.opening.value).toBe(true)
+
+    finish()
+    await Promise.all([inFlight, opening])
+
     expect(picker.openResult.value).toBe('failed')
     expect(picker.error.value).toBe(refusal.message)
     expect(picker.opening.value).toBe(false)

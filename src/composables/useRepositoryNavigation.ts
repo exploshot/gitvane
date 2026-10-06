@@ -69,8 +69,9 @@ export function useRepositoryNavigation() {
     if (origin !== null) workspace.linkParentTab(tabId, origin)
     const target = repository.resolveTab(tabId)
     if (target === null) return { status: 'unavailable', error: null }
-    const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready'
-    const busy = target.state.loadState === 'loading' || target.state.branchCheckoutPending
+    const pendingLoad = repository.pendingRepositoryLoad(tabId)
+    const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready' && pendingLoad === null
+    const busy = target.state.loadState === 'loading' || target.state.branchCheckoutPending || pendingLoad !== null
     const resuming = opened || busy
     if (!options.deferNavigation) shell.navigate({
       view: 'repository',

@@ -496,6 +496,9 @@ pub enum Error {
     #[error("rename of branch '{branch_name}' refused: {detail}")]
     BranchRenameRefused { branch_name: String, detail: String },
 
+    #[error("fast-forward of branch '{branch_name}' refused: {detail}")]
+    BranchFastForwardRefused { branch_name: String, detail: String },
+
     #[error("branch '{branch_name}' refused: {detail}")]
     BranchMutationRefused { branch_name: String, detail: String },
 

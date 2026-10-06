@@ -214,7 +214,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 43;
-const MUTATION_REGISTRY_VARIANTS: usize = 64;
+const MUTATION_REGISTRY_VARIANTS: usize = 65;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -266,6 +266,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "DeleteBranch",
     "RenameBranch",
     "SetBranchUpstream",
+    "FastForwardBranch",
     "AddRemote",
     "RemoveRemote",
     "RenameRemote",
@@ -281,7 +282,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "DropStash",
     "MergeLocalPullRequest",
 ];
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 19] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 20] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
@@ -301,6 +302,7 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 19] = [
     "AddRemote",
     "RemoveRemote",
     "RenameRemote",
+    "FastForwardBranch",
 ];
 const CUSTOM_ADMITTED_MUTATIONS: [&str; 2] = ["MergeLocalPullRequest", "CleanupBranch"];
 const IPC_TRANSPORT_VARIANTS: [&str; 5] =

@@ -1157,6 +1157,23 @@ pub struct BranchUpstreamRequest {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchFastForwardRequest {
+    pub branch_name: String,
+    pub target: Option<String>,
+    pub expected_tip_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchFastForwardOutcome {
+    pub branch_name: String,
+    pub previous_oid: String,
+    pub target_oid: String,
+    pub up_to_date: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct BranchRenameRequest {

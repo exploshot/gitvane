@@ -1491,6 +1491,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "reset_refused" => Ok(IpcErrorCode::ResetRefused),
         "branch_upstream_refused" => Ok(IpcErrorCode::BranchUpstreamRefused),
         "branch_rename_refused" => Ok(IpcErrorCode::BranchRenameRefused),
+        "branch_fast_forward_refused" => Ok(IpcErrorCode::BranchFastForwardRefused),
         "branch_mutation_refused" => Ok(IpcErrorCode::BranchMutationRefused),
         "tag_exists" => Ok(IpcErrorCode::TagExists),
         "tag_target_invalid" => Ok(IpcErrorCode::TagTargetInvalid),

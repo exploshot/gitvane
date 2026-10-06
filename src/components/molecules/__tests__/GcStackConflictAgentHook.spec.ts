@@ -119,6 +119,26 @@ describe('GcStackConflictAgentHook', () => {
     wrapper.unmount()
   })
 
+  it('restores and accepts a saved proposal without an eligible conflict lane', async () => {
+    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: null })
+    commands.getConflictAgentDraft.mockResolvedValue({
+      status: 'ok', data: { runId: 'a'.repeat(32), proposal: draft },
+    })
+    const wrapper = await mountReady()
+    expect(commands.getConflictAgentDraft).toHaveBeenCalledWith(
+      props.repoPath, props.operationId, props.branchName,
+    )
+    expect(wrapper.find('[data-stack-conflict-agent-start]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-conflict-agent-accept]').exists()).toBe(true)
+    await wrapper.get('[data-stack-conflict-agent-accept]').trigger('click')
+    await flushPromises()
+    expect(commands.acceptConflictAgentProposal).toHaveBeenCalledWith(
+      props.repoPath, props.operationId, props.branchName, 'a'.repeat(32), true,
+    )
+    expect(commands.dispatchConflictAgent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('resumes a dispatched run after remount before its proposal is saved', async () => {
     const first = await mountReady()
     await first.get('[data-stack-conflict-agent-start]').trigger('click')
@@ -135,6 +155,21 @@ describe('GcStackConflictAgentHook', () => {
     )
     expect(remounted.find('[data-stack-conflict-agent-accept]').exists()).toBe(true)
     remounted.unmount()
+  })
+
+  it('resumes a saved run without an eligible conflict lane', async () => {
+    commands.conflictAgentAvailable.mockResolvedValue({ status: 'ok', data: null })
+    commands.getConflictAgentDraft.mockResolvedValue({
+      status: 'ok', data: { runId: 'a'.repeat(32), proposal: null },
+    })
+    const wrapper = await mountReady()
+    expect(commands.getAgentRun).toHaveBeenCalledWith('a'.repeat(32))
+    expect(commands.getConflictAgentProposal).toHaveBeenCalledWith(
+      props.repoPath, props.operationId, props.branchName, 'a'.repeat(32),
+    )
+    expect(wrapper.find('[data-stack-conflict-agent-accept]').exists()).toBe(true)
+    expect(commands.dispatchConflictAgent).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('hides the hook when the paused worktree vanishes before draft retrieval', async () => {

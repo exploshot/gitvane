@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import { STACK_CONFLICT_AGENT_COPY as copy, STACK_CONFLICT_AGENT_POLL_MS } from '@/constants/stackConflictAgent'
@@ -14,6 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{ applied: [] }>()
 
 const available = ref(false)
+const resourceUnavailable = ref(false)
 const busy = ref(false)
 const runId = ref<string | null>(null)
 const draft = ref<ConflictAgentProposal | null>(null)
@@ -21,6 +22,7 @@ const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
 const applied = ref(false)
 const account = ref<{ id: string; model: string } | null>(null)
+const showHook = computed(() => !resourceUnavailable.value && (available.value || runId.value !== null || applied.value))
 let generation = 0
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -31,22 +33,26 @@ function cancelPoll(): void {
 
 async function refreshAvailability(current: number): Promise<void> {
   try {
-    const runtime = await commands.conflictAgentAvailable(props.repoPath)
-    if (current !== generation || runtime.status === 'error' || runtime.data === null) return
     const saved = await commands.getConflictAgentDraft(
       props.repoPath, props.operationId, props.branchName,
     )
     if (current !== generation || saved.status === 'error') return
-    account.value = { id: runtime.data.accountId, model: runtime.data.modelId }
     if (saved.data !== null) {
       runId.value = saved.data.runId
       draft.value = saved.data.proposal
+      if (saved.data.proposal === null) {
+        busy.value = true
+        void poll(current)
+      }
     }
+  } catch {
+    return
+  }
+  try {
+    const runtime = await commands.conflictAgentAvailable(props.repoPath)
+    if (current !== generation || runtime.status === 'error' || runtime.data === null) return
+    account.value = { id: runtime.data.accountId, model: runtime.data.modelId }
     available.value = true
-    if (saved.data !== null && saved.data.proposal === null) {
-      busy.value = true
-      void poll(current)
-    }
   } catch {
     if (current === generation) available.value = false
   }
@@ -56,6 +62,7 @@ watch(() => [props.repoPath, props.operationId, props.branchName] as const, () =
   generation += 1
   cancelPoll()
   available.value = false
+  resourceUnavailable.value = false
   busy.value = false
   runId.value = null
   draft.value = null
@@ -94,6 +101,7 @@ async function poll(current: number): Promise<void> {
         busy.value = false
         if (proposal.error.refusal?.kind === 'conflictAgent' && proposal.error.refusal.reason === 'unavailable') {
           available.value = false
+          resourceUnavailable.value = true
           return
         }
         error.value = copy.failed
@@ -130,6 +138,7 @@ async function start(): Promise<void> {
       busy.value = false
       if (result.error.refusal?.kind === 'conflictAgent' && result.error.refusal.reason === 'unavailable') {
         available.value = false
+        resourceUnavailable.value = true
         return
       }
       error.value = copy.failed
@@ -157,6 +166,7 @@ async function accept(): Promise<void> {
     if (result.status === 'error') {
       if (result.error.refusal?.kind === 'conflictAgent' && result.error.refusal.reason === 'unavailable') {
         available.value = false
+        resourceUnavailable.value = true
         return
       }
       error.value = copy.failed
@@ -187,6 +197,7 @@ async function reject(): Promise<void> {
     if (result.status === 'error') {
       if (result.error.refusal?.kind === 'conflictAgent' && result.error.refusal.reason === 'unavailable') {
         available.value = false
+        resourceUnavailable.value = true
         return
       }
       error.value = copy.failed
@@ -218,8 +229,8 @@ function mergedPreview(resolution: ConflictResolution): string | null {
 </script>
 
 <template>
-  <section v-if="available" data-stack-conflict-agent class="mt-gc-8 rounded-gc-6 border border-bd p-gc-8">
-    <GcButton v-if="draft === null && !applied" data-stack-conflict-agent-start :disabled="busy" @click="start">
+  <section v-if="showHook" data-stack-conflict-agent class="mt-gc-8 rounded-gc-6 border border-bd p-gc-8">
+    <GcButton v-if="draft === null && !applied && (available || busy)" data-stack-conflict-agent-start :disabled="busy" @click="start">
       {{ busy ? copy.running : copy.start }}
     </GcButton>
     <template v-else-if="draft !== null">

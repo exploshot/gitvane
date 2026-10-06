@@ -7,7 +7,8 @@ use shared_errors::{
 };
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 24;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 25;
+const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
@@ -26,6 +27,13 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         (AgentRunError::Capacity, IpcErrorCode::AgentRunCapacity),
         (AgentRunError::PoolCooling, IpcErrorCode::AgentRunPoolCooling),
         (AgentRunError::PoolNoAccounts, IpcErrorCode::AgentRunPoolNoAccounts),
+        (
+            AgentRunError::LimitAttemptsExhausted {
+                run_id: "run".into(),
+                attempts: LIMIT_ATTEMPTS,
+            },
+            IpcErrorCode::AgentRunLimitAttemptsExhausted,
+        ),
         (
             AgentRunError::IsolationUnavailable { required: "microVm".into() },
             IpcErrorCode::AgentRunIsolationUnavailable,

@@ -39,21 +39,27 @@ pub use cli_driver::{
     CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider,
     GuestCommandSpec, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
     MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
-    MAX_GUEST_MCP_CONFIG_PATH_BYTES,
+    MAX_GUEST_MCP_CONFIG_PATH_BYTES, limit_signal_from_cli_output,
+    terminal_limit_signal_from_cli_output,
 };
 mod account_pool;
 pub mod guest_mcp;
 pub mod microvm;
+mod model_lanes;
 mod run_lifecycle;
 pub use account_pool::{
     AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
     DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP, MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount,
     PoolAdmission, PoolPackage, SystemAccountPoolClock,
 };
+pub use model_lanes::{
+    ApiKeyLane, LaneDispatch, LaneDispatcher, LaneHealth, LaneLaunch, LaneObservation,
+    LaneProvenance, LocalInferenceLane, ModelLaneAdapter, SubscriptionLane,
+};
 pub use run_lifecycle::{
-    AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MicroVmBackendHandle,
-    ReconcileObservation, ReconcileReport, RepositoryLeaseScope, RunContext, RunHandle,
-    RunLifecycle, RunTransition, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
+    AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MAX_LIMIT_ATTEMPTS,
+    MicroVmBackendHandle, ReconcileObservation, ReconcileReport, RepositoryLeaseScope, RunContext,
+    RunHandle, RunLifecycle, RunTransition, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
     RunnerOutputFrame, RunnerOutputStream, RunnerStopReport, RunnerStopVerdict,
     apply_run_transition,
 };

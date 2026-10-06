@@ -130,12 +130,17 @@ fn the_account_directory_name_is_derived_from_the_uuid() {
 
 #[test]
 fn credential_references_never_carry_a_secret_value() {
-    let cases: [(AccountCredentialReference, bool); 6] = [
+    let cases: [(AccountCredentialReference, bool); 8] = [
         (AccountCredentialReference::SubscriptionProfile, true),
         (AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() }, true),
         (AccountCredentialReference::ApiKey { handle: "sk-live-secret".to_owned() }, false),
         (AccountCredentialReference::ApiKey { handle: "keychain:".to_owned() }, false),
         (AccountCredentialReference::Endpoint { url: "https://api.example.com".to_owned() }, true),
+        (AccountCredentialReference::Endpoint { url: "http://127.0.0.1:11434".to_owned() }, true),
+        (
+            AccountCredentialReference::Endpoint { url: "http://example.com:11434".to_owned() },
+            false,
+        ),
         (
             AccountCredentialReference::Endpoint {
                 url: "https://user:pass@api.example.com".to_owned(),
@@ -143,7 +148,7 @@ fn credential_references_never_carry_a_secret_value() {
             false,
         ),
     ];
-    assert!(cases.len() >= 6);
+    assert_eq!(cases.len(), 8);
     for (credential, accepted) in cases {
         assert_eq!(credential.validate().is_ok(), accepted, "credential {credential:?}");
     }

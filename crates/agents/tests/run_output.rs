@@ -113,6 +113,7 @@ fn context(path: &Path, text: &str, id: u8) -> RunContext {
                 output_updates: OUTPUT_CAPACITY,
             },
         },
+        lane_launch: None,
         guest_mcp: None,
     }
 }

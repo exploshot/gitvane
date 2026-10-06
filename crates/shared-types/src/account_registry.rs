@@ -159,7 +159,22 @@ fn validate_endpoint_url(url: &str) -> Result<()> {
     let forbidden = url
         .bytes()
         .any(|byte| !byte.is_ascii_graphic() || ENDPOINT_FORBIDDEN_BYTES.contains(&byte));
-    let Some(authority) = url.strip_prefix(ACCOUNT_ENDPOINT_SCHEME_PREFIX) else {
+    let authority = if let Some(authority) = url.strip_prefix(ACCOUNT_ENDPOINT_SCHEME_PREFIX) {
+        authority
+    } else if let Some(authority) = url.strip_prefix("http://") {
+        let socket = authority
+            .trim_end_matches('/')
+            .parse::<std::net::SocketAddr>()
+            .map_err(|_| Rejection::InvalidCredentialReference { field: FIELD_ENDPOINT_URL })?;
+        if !socket.ip().is_loopback()
+            || socket.port() == 0
+            || authority.trim_end_matches('/') != socket.to_string()
+            || authority.matches('/').count() > 1
+        {
+            return Err(Rejection::InvalidCredentialReference { field: FIELD_ENDPOINT_URL });
+        }
+        authority
+    } else {
         return Err(Rejection::InvalidCredentialReference { field: FIELD_ENDPOINT_URL });
     };
     if forbidden || authority.is_empty() {

@@ -3096,6 +3096,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
         },
+        lane_launch: None,
         guest_mcp: Some(GuestMcpAdmission { effective, activations: vec![activation], grant }),
     };
     let runner = MicroVmRunner::new(

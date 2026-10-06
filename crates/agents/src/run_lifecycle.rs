@@ -1,4 +1,5 @@
 use crate::microvm::session::McpHostChannel;
+use crate::model_lanes::LaneLaunch;
 use crate::{
     LeaseService, OwnedProcess, PublicationPermit, RawOutputReceiver, RawOutputUpdate,
     RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLaunch, WorkerTiming, WorktreeHandle,
@@ -291,6 +292,10 @@ impl RunHandleKind {
             Self::MicroVmSession(backend) => backend.cancel(),
         }
     }
+
+    fn observed_liveness(&self, status: RunnerLiveness) -> RunnerLiveness {
+        observed_liveness(self.isolation(), status)
+    }
 }
 
 impl Drop for RunHandle {
@@ -461,11 +466,11 @@ impl RunHandle {
     pub fn terminal_waiter(&self) -> AgentRunFuture<()> {
         let mut status = self.status.clone();
         let run_id = self.run_id;
-        let isolation = self.isolation();
+        let runner = Arc::clone(&self.runner);
         Box::pin(async move {
             loop {
                 let current = *status.borrow_and_update();
-                match observed_liveness(isolation, current) {
+                match runner.observed_liveness(current) {
                     RunnerLiveness::Exited(_) | RunnerLiveness::Fenced => return Ok(()),
                     RunnerLiveness::Unknown => return Err(stop_unconfirmed(run_id)),
                     RunnerLiveness::Alive => {
@@ -518,6 +523,7 @@ pub struct RunContext {
     pub input: AgentRunInput,
     pub timing: WorkerTiming,
     pub launch: WorkerProcessLaunch,
+    pub lane_launch: Option<LaneLaunch>,
     pub guest_mcp: Option<GuestMcpAdmission>,
 }
 
@@ -567,6 +573,11 @@ impl AgentRunner for DirectProcessRunner {
             if context.guest_mcp.is_some() {
                 return Err(Error::AgentTooling {
                     reason: AgentToolingRejection::ServerActivationRejected,
+                });
+            }
+            if context.lane_launch.is_some() {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
                 });
             }
             let run_id = context.run_id;
@@ -746,8 +757,11 @@ pub enum RunTransition {
     Failed(RunFailure),
     RecoveryBlocked(RunFailure),
     Requeued,
+    RetryAfterLimit,
     Cleanup(WorktreeDisposition),
 }
+
+pub const MAX_LIMIT_ATTEMPTS: u64 = 3;
 
 pub fn apply_run_transition(
     current: &AgentRunRecord,
@@ -787,6 +801,7 @@ pub fn apply_run_transition(
             (RecoveryBlocked, RunStepKind::Reconcile)
         }
         (Queued | RecoveryBlocked, RunTransition::Requeued) => (Queued, RunStepKind::Reconcile),
+        (Running, RunTransition::RetryAfterLimit) => (Queued, RunStepKind::Reconcile),
         (Completed | Failed | Cancelled, RunTransition::Cleanup(_)) => {
             (from, RunStepKind::WorktreeCleanup)
         }
@@ -871,6 +886,20 @@ pub fn apply_run_transition(
             if next.run.worktree_id.is_some() {
                 next.run.disposition = WorktreeDisposition::Active;
             }
+        }
+        RunTransition::RetryAfterLimit => {
+            if next.run.attempt.value() >= MAX_LIMIT_ATTEMPTS {
+                return Err(run_error(AgentRunError::LimitAttemptsExhausted {
+                    run_id: next.run.run_id.to_hex(),
+                    attempts: next.run.attempt.value(),
+                }));
+            }
+            next.run.attempt = increment_attempt(next.run.attempt)?;
+            next.run.actual_isolation = None;
+            next.lease_id = None;
+            next.lease_fence = None;
+            next.owner_instance_id = None;
+            next.run.failure = None;
         }
         RunTransition::Paused | RunTransition::Cancelled | RunTransition::Completed => {
             next.run.failure = None;
@@ -1706,6 +1735,7 @@ impl RunLifecycle {
         if !matches!(
             current.run.state,
             RunState::Pausing
+                | RunState::Running
                 | RunState::Paused
                 | RunState::Cancelling
                 | RunState::Completed
@@ -2042,7 +2072,7 @@ impl RunLifecycle {
             let mut status_open = true;
             let mut stop_open = true;
             loop {
-                let liveness = observed_liveness(isolation, *status.borrow_and_update());
+                let liveness = runner_handle.observed_liveness(*status.borrow_and_update());
                 let terminal =
                     matches!(liveness, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced);
                 let micro_vm_stopped =

@@ -9,6 +9,7 @@ use shared_types::{
 
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
 const WORKTREE_HEX: &str = "fedcba9876543210fedcba9876543210";
+const LIMIT_ATTEMPTS: u64 = 3;
 
 fn run_id() -> AgentRunId {
     AgentRunId::try_from(RUN_HEX.to_owned()).unwrap()
@@ -292,6 +293,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::Capacity,
         AgentRunError::PoolCooling,
         AgentRunError::PoolNoAccounts,
+        AgentRunError::LimitAttemptsExhausted { run_id: RUN_HEX.into(), attempts: LIMIT_ATTEMPTS },
         AgentRunError::IsolationUnavailable { required: "microVm".into() },
         AgentRunError::SessionUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },

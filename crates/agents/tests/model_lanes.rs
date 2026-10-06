@@ -1,0 +1,349 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use agents::{
+    AccountPool, AgentLaunchRequest, ApiKeyLane, CodexLocalProvider, LaneDispatcher, LaneLaunch,
+    LaneObservation, LocalInferenceLane, ModelAccount, ModelLaneAdapter, PoolPackage,
+    SubscriptionLane, SystemAccountPoolClock,
+};
+use providers::model_lanes::ModelRunOutcome;
+use providers::model_tooling::ModelVendor;
+use shared_errors::Result;
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+};
+use shared_types::agent_runtime::{AgentRunId, AgentRunInput, BoundedText};
+use shared_types::agent_tooling::{
+    AgentStreamEvent, LimitKind, LimitSignal, ModelField, ModelLane, ResetTime,
+};
+
+const SUBSCRIPTION_ID: &str = "00000000-0000-0000-0000-000000000001";
+const API_ID: &str = "00000000-0000-0000-0000-000000000002";
+const LOCAL_ID: &str = "00000000-0000-0000-0000-000000000003";
+const CODEX_ID: &str = "00000000-0000-0000-0000-000000000004";
+const MODEL: &str = "test-model";
+const INPUT: &str = "Review the patch";
+const MCP_CONFIG: &str = "/run/gitvane/mcp.json";
+const API_ENDPOINT: &str = "https://api.example.com/";
+const LOCAL_ENDPOINT: &str = "http://127.0.0.1:11434";
+const HANDLE: &str = "keychain:account-two";
+const NO_RESET_SOURCE: &str = "stub";
+const ACCOUNT_TIME: i64 = 1;
+const ACCOUNT_CAP: usize = 1;
+const EXPECTED_ACCOUNTS: usize = 3;
+const EXPECTED_LANES: usize = 3;
+
+fn id(raw: &str) -> AccountId {
+    AccountId::try_from(raw.to_owned()).expect("account id")
+}
+
+fn profile(
+    raw: &str,
+    tool: AccountToolKind,
+    credential: AccountCredentialReference,
+) -> AccountProfile {
+    AccountProfile {
+        id: id(raw),
+        tool,
+        label: raw.to_owned(),
+        credential,
+        enabled: true,
+        created_at_unix_seconds: ACCOUNT_TIME,
+        updated_at_unix_seconds: ACCOUNT_TIME,
+    }
+}
+
+fn request() -> Result<AgentLaunchRequest> {
+    let input = AgentRunInput::new(BoundedText::new(INPUT.to_owned())?, Vec::new())?;
+    AgentLaunchRequest::new(
+        input,
+        MCP_CONFIG.to_owned(),
+        vec![ModelField::new(MODEL.to_owned())?],
+        Vec::new(),
+    )
+}
+
+fn adapters() -> Vec<Box<dyn ModelLaneAdapter>> {
+    vec![
+        Box::new(SubscriptionLane),
+        Box::new(
+            ApiKeyLane::new(API_ENDPOINT.to_owned(), ModelVendor::OpenAi).expect("API endpoint"),
+        ),
+        Box::new(local_lane()),
+    ]
+}
+
+fn local_lane() -> LocalInferenceLane {
+    LocalInferenceLane::new(CodexLocalProvider::Ollama)
+}
+
+#[test]
+fn subscription_profiles_isolate_claude_and_codex_environments() {
+    let root = tempfile::tempdir().expect("profile root");
+    let profiles = [
+        profile(
+            SUBSCRIPTION_ID,
+            AccountToolKind::ClaudeCode,
+            AccountCredentialReference::SubscriptionProfile,
+        ),
+        profile(CODEX_ID, AccountToolKind::Codex, AccountCredentialReference::SubscriptionProfile),
+    ];
+    assert_eq!(profiles.len(), 2);
+    let lane = SubscriptionLane;
+    let model = ModelField::new(MODEL.to_owned()).expect("model");
+    let mut paths = Vec::new();
+    for profile in &profiles {
+        let path = root.path().join(profile.directory_name());
+        std::fs::create_dir(&path).expect("profile directory");
+        let LaneLaunch::Subscription(command) = lane
+            .prepare(profile, &model, &request().expect("request"), root.path())
+            .expect("launch")
+        else {
+            panic!("subscription launch");
+        };
+        assert_eq!(command.environment.len(), 1);
+        assert_eq!(command.environment[0].1, path.to_string_lossy());
+        let expected_key = match profile.tool {
+            AccountToolKind::ClaudeCode => "CLAUDE_CONFIG_DIR",
+            AccountToolKind::Codex => "CODEX_HOME",
+        };
+        assert_eq!(command.environment[0].0, expected_key);
+        paths.push(path);
+    }
+    assert_eq!(paths.len(), 2);
+    assert_ne!(paths[0], paths[1]);
+}
+
+#[test]
+fn subscription_refuses_missing_and_symlinked_profile_directories() {
+    let root = tempfile::tempdir().expect("profile root");
+    let profile = profile(
+        SUBSCRIPTION_ID,
+        AccountToolKind::ClaudeCode,
+        AccountCredentialReference::SubscriptionProfile,
+    );
+    let model = ModelField::new(MODEL.to_owned()).expect("model");
+    assert!(
+        SubscriptionLane
+            .prepare(&profile, &model, &request().expect("request"), root.path())
+            .is_err()
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.path(), root.path().join(profile.directory_name()))
+            .expect("symlink");
+        assert!(
+            SubscriptionLane
+                .prepare(&profile, &model, &request().expect("request"), root.path())
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn api_key_lane_carries_only_the_registry_handle() {
+    let profile = profile(
+        API_ID,
+        AccountToolKind::Codex,
+        AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
+    );
+    let lane = ApiKeyLane::new(API_ENDPOINT.to_owned(), ModelVendor::OpenAi).expect("lane");
+    let model = ModelField::new(MODEL.to_owned()).expect("model");
+    let LaneLaunch::ApiKey { handle, input, endpoint, .. } = lane
+        .prepare(&profile, &model, &request().expect("request"), Path::new("/"))
+        .expect("launch")
+    else {
+        panic!("API launch");
+    };
+    assert_eq!(handle, HANDLE);
+    assert_eq!(input, INPUT);
+    assert_eq!(endpoint, API_ENDPOINT);
+    assert!(!format!("{profile:?}").contains("sk-secret"));
+    let unavailable = ModelField::new("unavailable".to_owned()).expect("model");
+    assert!(
+        lane.prepare(&profile, &unavailable, &request().expect("request"), Path::new("/")).is_err()
+    );
+}
+
+#[test]
+fn local_lane_refuses_non_loopback_endpoints() {
+    let model = ModelField::new(MODEL.to_owned()).expect("model");
+    let invalid =
+        ["http://example.com:11434", "http://127.0.0.1:11434/path", "https://127.0.0.1:11434"];
+    assert_eq!(invalid.len(), EXPECTED_LANES);
+    for endpoint in invalid {
+        let profile = profile(
+            LOCAL_ID,
+            AccountToolKind::Codex,
+            AccountCredentialReference::Endpoint { url: endpoint.to_owned() },
+        );
+        assert!(
+            local_lane()
+                .prepare(&profile, &model, &request().expect("request"), Path::new("/"))
+                .is_err()
+        );
+    }
+    let local = profile(
+        LOCAL_ID,
+        AccountToolKind::Codex,
+        AccountCredentialReference::Endpoint { url: LOCAL_ENDPOINT.to_owned() },
+    );
+    assert_eq!(LocalInferenceLane::new(CodexLocalProvider::LmStudio).vendor(&local), "lmstudio");
+    assert!(matches!(
+        local_lane().prepare(&local, &model, &request().expect("request"), Path::new("/")),
+        Ok(LaneLaunch::Local { .. })
+    ));
+    let unavailable = ModelField::new("unavailable".to_owned()).expect("model");
+    assert!(
+        local_lane()
+            .prepare(&local, &unavailable, &request().expect("request"), Path::new("/"))
+            .is_err()
+    );
+}
+
+#[test]
+fn lane_limit_observation_preserves_absent_reset_and_local_has_no_cap() {
+    let signal = LimitSignal::new(LimitKind::Rate, ResetTime::Absent, NO_RESET_SOURCE.to_owned())
+        .expect("signal");
+    let cli = AgentStreamEvent::Limit(signal.clone());
+    let provider = ModelRunOutcome::Limited(signal.clone());
+    assert_eq!(SubscriptionLane.limit(LaneObservation::Cli(&cli)), Some(signal.clone()));
+    assert_eq!(
+        ApiKeyLane::new(API_ENDPOINT.to_owned(), ModelVendor::OpenAi)
+            .expect("lane")
+            .limit(LaneObservation::Provider(&provider)),
+        Some(signal.clone())
+    );
+    assert_eq!(local_lane().limit(LaneObservation::Provider(&provider)), None);
+    assert_eq!(signal.reset(), ResetTime::Absent);
+}
+
+#[test]
+fn pool_dispatch_selects_each_lane_from_the_leased_registry_account() {
+    let root = tempfile::tempdir().expect("profile root");
+    let profiles = vec![
+        profile(
+            SUBSCRIPTION_ID,
+            AccountToolKind::ClaudeCode,
+            AccountCredentialReference::SubscriptionProfile,
+        ),
+        profile(
+            API_ID,
+            AccountToolKind::Codex,
+            AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
+        ),
+        profile(
+            LOCAL_ID,
+            AccountToolKind::Codex,
+            AccountCredentialReference::Endpoint { url: LOCAL_ENDPOINT.to_owned() },
+        ),
+    ];
+    assert_eq!(profiles.len(), EXPECTED_ACCOUNTS);
+    std::fs::create_dir(root.path().join(profiles[0].directory_name())).expect("profile directory");
+    let accounts = profiles
+        .iter()
+        .map(|profile| ModelAccount {
+            id: profile.id.clone(),
+            credential_id: profile.id.clone(),
+            tool: profile.tool,
+            enabled: true,
+            concurrency_cap: ACCOUNT_CAP,
+            model_families: vec![MODEL.to_owned()],
+        })
+        .collect();
+    let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new()).expect("registry");
+    let pool = Arc::new(
+        AccountPool::new(&registry, accounts, Arc::new(SystemAccountPoolClock)).expect("pool"),
+    );
+    let dispatcher =
+        LaneDispatcher::new(pool.clone(), registry, adapters(), root.path().to_path_buf())
+            .expect("dispatcher");
+    let expected = [
+        (SUBSCRIPTION_ID, ModelLane::SubscriptionCli, "anthropic"),
+        (API_ID, ModelLane::ApiKey, "openai"),
+        (LOCAL_ID, ModelLane::LocalInference, "ollama"),
+    ];
+    assert_eq!(expected.len(), EXPECTED_LANES);
+    let model = ModelField::new(MODEL.to_owned()).expect("model");
+    for (raw, lane, vendor) in expected {
+        let package = PoolPackage::new(
+            AgentRunId::generate().expect("run id"),
+            MODEL.to_owned(),
+            Some(id(raw)),
+            false,
+        )
+        .expect("package");
+        let mut dispatch = dispatcher
+            .dispatch(&package, &model, &request().expect("request"))
+            .expect("dispatch")
+            .expect("lease");
+        assert_eq!(dispatch.lane, lane);
+        assert_eq!(dispatch.lease.lease().expect("lease").account_id, id(raw));
+        assert_eq!(dispatch.provenance.account_id, id(raw));
+        assert_eq!(dispatch.provenance.vendor, vendor);
+        assert_eq!(dispatch.provenance.model, MODEL);
+        assert!(!dispatch.provenance.version.is_empty());
+        assert!(!format!("{:?}", dispatch.provenance).contains(HANDLE));
+        dispatch.lease.release().expect("release");
+    }
+}
+
+#[test]
+fn dispatch_refuses_model_outside_package_family_and_releases_lease() {
+    let profile = profile(
+        API_ID,
+        AccountToolKind::Codex,
+        AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
+    );
+    let registry =
+        AccountRegistry::new(vec![profile.clone()], Vec::new(), Vec::new()).expect("registry");
+    let account = ModelAccount {
+        id: profile.id.clone(),
+        credential_id: profile.id.clone(),
+        tool: profile.tool,
+        enabled: true,
+        concurrency_cap: ACCOUNT_CAP,
+        model_families: vec![MODEL.to_owned()],
+    };
+    let pool = Arc::new(
+        AccountPool::new(&registry, vec![account], Arc::new(SystemAccountPoolClock)).expect("pool"),
+    );
+    let dispatcher = LaneDispatcher::new(
+        pool,
+        registry,
+        vec![Box::new(
+            ApiKeyLane::new(API_ENDPOINT.to_owned(), ModelVendor::OpenAi).expect("adapter"),
+        )],
+        Path::new("/").to_path_buf(),
+    )
+    .expect("dispatcher");
+    let package = PoolPackage::new(
+        AgentRunId::generate().expect("run id"),
+        MODEL.to_owned(),
+        Some(profile.id),
+        false,
+    )
+    .expect("package");
+    let wrong_model = ModelField::new("other-model".to_owned()).expect("model");
+    let input =
+        AgentRunInput::new(BoundedText::new(INPUT.to_owned()).expect("instructions"), Vec::new())
+            .expect("input");
+    let launch_request = AgentLaunchRequest::new(
+        input,
+        MCP_CONFIG.to_owned(),
+        vec![ModelField::new(MODEL.to_owned()).expect("model"), wrong_model.clone()],
+        Vec::new(),
+    )
+    .expect("request");
+    let error = match dispatcher.dispatch(&package, &wrong_model, &launch_request) {
+        Err(error) => error,
+        Ok(_) => panic!("model mismatch accepted"),
+    };
+    assert_eq!(error.code(), "agent_tooling_model_rejected");
+    assert!(
+        dispatcher
+            .dispatch(&package, &ModelField::new(MODEL.to_owned()).expect("model"), &launch_request)
+            .expect("second dispatch")
+            .is_some()
+    );
+}

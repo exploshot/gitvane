@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use git_engine::AgentWorktreeIdentity;
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -29,8 +29,8 @@ use tokio::sync::{mpsc, watch};
 
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
-    AgentRunFuture, AgentRunner, MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle,
-    RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
+    AgentRunFuture, AgentRunner, LaneLaunch, MicroVmBackendHandle, RepositoryLeaseFence,
+    RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
 };
 use crate::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
@@ -2950,6 +2950,14 @@ impl AgentRunner for MicroVmRunner {
                     MicroVmStage::Preflight,
                     MicroVmRefusal::InsufficientIsolation,
                 ));
+            }
+            if matches!(
+                context.lane_launch.as_ref(),
+                Some(LaneLaunch::ApiKey { .. } | LaneLaunch::Local { .. })
+            ) {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
+                });
             }
             let description = SessionDescription::new(
                 context.run_id,

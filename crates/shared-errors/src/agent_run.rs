@@ -16,6 +16,8 @@ pub enum AgentRunError {
     PoolCooling,
     #[error("no model accounts are configured")]
     PoolNoAccounts,
+    #[error("agent run {run_id} exhausted its limit attempts after {attempts} starts")]
+    LimitAttemptsExhausted { run_id: String, attempts: u64 },
     #[error("required agent run isolation {required} is unavailable")]
     IsolationUnavailable { required: String },
     #[error("agent worktree requires filter {driver} for {path_count} paths")]

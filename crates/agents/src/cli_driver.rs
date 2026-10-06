@@ -7,7 +7,7 @@ use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_tooling::{
-    AgentStreamEvent, CliSessionId, LimitSignal, ModelField, ToolIdentifier,
+    AgentStreamEvent, CliSessionId, LimitKind, LimitSignal, ModelField, ResetTime, ToolIdentifier,
 };
 
 pub const CLAUDE_CODE_CLI_VERSION: &str = "2.1.286";
@@ -23,12 +23,17 @@ const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const GUEST_MCP_RELAY: &str = "/bin/gitvane-mcp-relay";
 const CLAUDE_SOURCE: &str = "claude_code";
+const CODEX_SOURCE: &str = "codex";
 const CLAUDE_BUILTIN_SERVER: &str = "claude";
 const CODEX_BUILTIN_SERVER: &str = "codex";
 const RATE_LIMIT_STATUS: u64 = 429;
+const CLAUDE_API_RETRY_MARKER: &[u8] = b"\"api_retry\"";
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const CODEX_ENV_KEY: &str = "OPENAI_API_KEY";
-const GUEST_ENVIRONMENT_KEYS: &[&str] = &[CLAUDE_ENV_KEY, CODEX_ENV_KEY];
+pub const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
+pub const CODEX_HOME_KEY: &str = "CODEX_HOME";
+const GUEST_ENVIRONMENT_KEYS: &[&str] =
+    &[CLAUDE_ENV_KEY, CODEX_ENV_KEY, CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY];
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -53,6 +58,84 @@ fn event_value(bytes: &[u8]) -> Result<Value> {
         return Err(stream_rejected());
     }
     serde_json::from_slice(bytes).map_err(|_| stream_rejected())
+}
+
+fn claude_api_retry_signal(status: u64) -> Result<Option<LimitSignal>> {
+    if status == RATE_LIMIT_STATUS {
+        Ok(Some(LimitSignal::new(LimitKind::Rate, ResetTime::Absent, CLAUDE_SOURCE.to_owned())?))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>> {
+    let mut signal = None;
+    for line in bytes.split(|byte| *byte == b'\n') {
+        if !line.windows(CLAUDE_API_RETRY_MARKER.len()).any(|part| part == CLAUDE_API_RETRY_MARKER)
+        {
+            continue;
+        }
+        let value = event_value(line)?;
+        if field(&value, "type")? != "system" || field(&value, "subtype")? != "api_retry" {
+            return Err(stream_rejected());
+        }
+        let status =
+            value.get("error_status").and_then(Value::as_u64).ok_or_else(stream_rejected)?;
+        if let Some(limited) = claude_api_retry_signal(status)? {
+            signal = Some(limited);
+        }
+    }
+    Ok(signal)
+}
+
+pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>> {
+    let value = serde_json::from_slice::<Value>(bytes).map_err(|_| stream_rejected())?;
+    let (kind, source) = match value.get("type").and_then(Value::as_str) {
+        Some("result") if !claude_result(&value, bytes)?.0 => {
+            match value.get("error_status").and_then(Value::as_u64) {
+                Some(RATE_LIMIT_STATUS) => (Some(LimitKind::Rate), CLAUDE_SOURCE),
+                _ => (None, CLAUDE_SOURCE),
+            }
+        }
+        Some("turn.failed" | "error") => {
+            let model = ModelField::new(CODEX_SOURCE.to_owned())?;
+            if !matches!(
+                codex_record(&model, bytes)?,
+                Some(AgentStreamEvent::Completed { success: false })
+            ) {
+                return Ok(None);
+            }
+            match value.get("error").and_then(|error| error.get("code")).and_then(Value::as_str) {
+                Some("rate_limit_exceeded") => (Some(LimitKind::Rate), CODEX_SOURCE),
+                Some("usage_limit_exceeded") => (Some(LimitKind::Quota), CODEX_SOURCE),
+                _ => (None, CODEX_SOURCE),
+            }
+        }
+        _ => (None, CLAUDE_SOURCE),
+    };
+    kind.map(|kind| LimitSignal::new(kind, ResetTime::Absent, source.to_owned())).transpose()
+}
+
+fn claude_result(value: &Value, bytes: &[u8]) -> Result<(bool, CliSessionId)> {
+    let is_error = value.get("is_error").and_then(Value::as_bool).ok_or_else(stream_rejected)?;
+    let session = CliSessionId::new(field(value, "session_id")?.to_owned())?;
+    let success = match field(value, "subtype")? {
+        "success" => !is_error,
+        "error_during_execution"
+        | "error_max_turns"
+        | "error_max_budget_usd"
+        | "error_max_structured_output_retries"
+            if is_error =>
+        {
+            false
+        }
+        "error_during_execution"
+        | "error_max_turns"
+        | "error_max_budget_usd"
+        | "error_max_structured_output_retries" => return Err(stream_rejected()),
+        _ => return Err(unknown_event(bytes)),
+    };
+    Ok((success, session))
 }
 
 fn started(model_id: &ModelField, version: &str, session_id: &str) -> Result<AgentStreamEvent> {
@@ -101,17 +184,10 @@ fn claude_record(
                     .get("error_status")
                     .and_then(Value::as_u64)
                     .ok_or_else(stream_rejected)?;
-                if status == RATE_LIMIT_STATUS {
-                    let signal: LimitSignal = serde_json::from_value(serde_json::json!({
-                        "kind": "rate",
-                        "reset": "absent",
-                        "source": CLAUDE_SOURCE,
-                    }))
-                    .map_err(|_| stream_rejected())?;
-                    Ok(vec![AgentStreamEvent::Limit(signal)])
-                } else {
-                    Ok(Vec::new())
-                }
+                Ok(claude_api_retry_signal(status)?
+                    .map(AgentStreamEvent::Limit)
+                    .into_iter()
+                    .collect())
             }
             _ => Err(unknown_event(bytes)),
         },
@@ -148,25 +224,8 @@ fn claude_record(
             Ok(Vec::new())
         }
         "result" => {
-            let is_error =
-                value.get("is_error").and_then(Value::as_bool).ok_or_else(stream_rejected)?;
-            terminal_session = Some(CliSessionId::new(field(&value, "session_id")?.to_owned())?);
-            let success = match field(&value, "subtype")? {
-                "success" => !is_error,
-                "error_during_execution"
-                | "error_max_turns"
-                | "error_max_budget_usd"
-                | "error_max_structured_output_retries"
-                    if is_error =>
-                {
-                    false
-                }
-                "error_during_execution"
-                | "error_max_turns"
-                | "error_max_budget_usd"
-                | "error_max_structured_output_retries" => return Err(stream_rejected()),
-                _ => return Err(unknown_event(bytes)),
-            };
+            let (success, session) = claude_result(&value, bytes)?;
+            terminal_session = Some(session);
             Ok(vec![AgentStreamEvent::Completed { success }])
         }
         _ => Err(unknown_event(bytes)),
@@ -255,6 +314,19 @@ impl AgentLaunchRequest {
     pub fn input(&self) -> &AgentRunInput {
         &self.input
     }
+
+    pub fn with_environment(&self, environment: Vec<(String, String)>) -> Result<Self> {
+        Self::new(
+            self.input.clone(),
+            self.mcp_config_path.clone(),
+            self.available_models.clone(),
+            environment,
+        )
+    }
+
+    pub fn supports_model(&self, model: &ModelField) -> bool {
+        self.available_models.contains(model)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -291,14 +363,19 @@ pub trait AgentCliDriver: Send + Sync {
 }
 
 fn checked_model(model_id: &ModelField, request: &AgentLaunchRequest) -> Result<()> {
-    if !request.available_models.contains(model_id) {
+    if !request.supports_model(model_id) {
         return Err(rejected(AgentToolingRejection::ModelUnavailable));
     }
     Ok(())
 }
 
 fn checked_environment(request: &AgentLaunchRequest, allowed_key: &str) -> Result<()> {
-    if request.environment.iter().any(|(key, _)| key != allowed_key) {
+    let config_key = match allowed_key {
+        CLAUDE_ENV_KEY => CLAUDE_CONFIG_DIR_KEY,
+        CODEX_ENV_KEY => CODEX_HOME_KEY,
+        _ => return Err(rejected(AgentToolingRejection::ProtocolRejected)),
+    };
+    if request.environment.iter().any(|(key, _)| key != allowed_key && key != config_key) {
         return Err(rejected(AgentToolingRejection::ProtocolRejected));
     }
     Ok(())

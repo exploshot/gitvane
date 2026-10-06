@@ -387,9 +387,11 @@ pub fn classify_limit(
             return Err(refused(AgentToolingRejection::ProtocolRejected));
         }
     }
-    let reset = if kind != LimitKind::Rate {
+    let reset = if kind == LimitKind::SpendCap {
         ResetTime::Absent
-    } else if let Some(raw) = headers.get(reset_header) {
+    } else if kind == LimitKind::Rate
+        && let Some(raw) = headers.get(reset_header)
+    {
         let value = raw.to_str().map_err(|_| refused(AgentToolingRejection::ProtocolRejected))?;
         if value.len() > MAX_LIMIT_EVENT_BYTES {
             return Err(refused(AgentToolingRejection::ProtocolRejected));

@@ -1,11 +1,11 @@
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseError, LeaseId, LeaseService,
-    PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence,
-    RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope,
-    RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness,
-    RunnerStopReport, RunnerStopVerdict, SystemLeaseClock, WorkerProcessLaunch,
-    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
-    apply_run_transition,
+    MAX_LIMIT_ATTEMPTS, PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord,
+    RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit,
+    RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle,
+    RunTransition, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
@@ -663,6 +663,19 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
         .expect("reconciled");
     assert_eq!(failed.run.state, RunState::Failed);
     assert_eq!(failed.run.failure, Some(RunFailure::RunnerLost));
+}
+
+#[test]
+fn limit_retry_at_attempt_cap_returns_typed_failure() {
+    let mut running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    running.run.attempt = RunAttempt::new(MAX_LIMIT_ATTEMPTS);
+    let result = apply_run_transition(&running, &RunTransition::RetryAfterLimit, NEXT_TIME);
+    assert!(matches!(
+        result,
+        Err(Error::AgentRun {
+            reason: AgentRunError::LimitAttemptsExhausted { attempts, .. },
+        }) if attempts == MAX_LIMIT_ATTEMPTS
+    ));
 }
 
 #[test]

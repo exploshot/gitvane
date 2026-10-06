@@ -64,7 +64,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 534)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': 'f8338b2d5dccdffdca234c48eb4c52f63e360eb8aa1df6ae70024b056f7f0301',
-    'git-engine': 'ebdeee0ab31ae78ba4bd893f45096ed69b8d45aa5c0451a60692e4a44fd693fe',
+    'git-engine': '1d0959edac6dc0c3cdca87184a6ded9d1698d53c6c26401470d04d15416cc00a',
     'agents': '78d0140611c5e11b4aefc1db3f839f81805ee9685568ac24d6bf625d33fdcd20',
     'ngg': '92bb5573421ea5db326c7b8d8cfdcd2c5404e3bd60249efc6282a255e1f73ec5',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
@@ -86,7 +86,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': '334fb1f17fad88e4934dfe86ef9df23f30ca40b95b9444e3c21488c6c5cba2a7',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1971),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1978),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 766),
 }
 REQUIRED_TEST_NAMES = {

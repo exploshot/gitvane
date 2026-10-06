@@ -101,6 +101,15 @@ interface RepositoryRefreshEntry {
 
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
 const repositoryDiffReads = new WeakMap<object, ReturnType<typeof createLatestReadQueue<symbol>>>()
+const repositoryLoads = new WeakMap<object, Map<TabId, Promise<void>>>()
+
+function loadEntries(store: object): Map<TabId, Promise<void>> {
+  const existing = repositoryLoads.get(store)
+  if (existing !== undefined) return existing
+  const created = new Map<TabId, Promise<void>>()
+  repositoryLoads.set(store, created)
+  return created
+}
 
 function diffReads(store: object): ReturnType<typeof createLatestReadQueue<symbol>> {
   const existing = repositoryDiffReads.get(store)
@@ -1734,8 +1743,20 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null || tab.state.repoPath !== repoPath) return
       tab.state.commitIndexError = null
     },
-    async loadRepository(repoPath: string, tabId: TabId | null = null): Promise<void> {
+    loadRepository(repoPath: string, tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
+      if (scope === null) return Promise.resolve()
+      const entries = loadEntries(toRaw(this))
+      const result = this.performRepositoryLoad(repoPath, scope).finally(() => {
+        if (entries.get(scope) === result) entries.delete(scope)
+      })
+      entries.set(scope, result)
+      return result
+    },
+    pendingRepositoryLoad(tabId: TabId): Promise<void> | null {
+      return loadEntries(toRaw(this)).get(tabId) ?? null
+    },
+    async performRepositoryLoad(repoPath: string, scope: TabId): Promise<void> {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       tab.state.branchCheckoutError = null

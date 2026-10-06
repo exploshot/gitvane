@@ -1,10 +1,13 @@
-import { ref, toRef } from 'vue'
+import { ref, toRef, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
+import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 
 export function useOpenRepository() {
@@ -12,6 +15,60 @@ export function useOpenRepository() {
   const opening = toRef(useShellStore(), 'repositoryPickerOpen')
   const error = ref<string | null>(null)
   const openResult = ref<'idle' | 'pending' | 'opened' | 'cancelled' | 'failed'>('idle')
+
+  async function waitForRepository(path: string): Promise<OpenRepositoryPathResult> {
+    const workspace = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const repoPath = canonicalRepositoryPath(path)
+    const tabId = workspace.repositoryTabFor(repoPath)?.id
+    if (tabId === undefined) return { status: 'unavailable', error: null }
+    const selectedTabId: string = tabId
+
+    function settled(): OpenRepositoryPathResult | null {
+      const tab = repository.resolveTab(selectedTabId)
+      if (workspace.tabFor(selectedTabId)?.repoPath !== repoPath || tab === null || tab.state.repoPath !== repoPath) {
+        return { status: 'unavailable', error: null }
+      }
+      if (tab.state.loadState === 'loading' || tab.state.branchCheckoutPending) return null
+      if (tab.state.loadState === 'ready') return { status: 'opened' }
+      return { status: 'unavailable', error: tab.state.error }
+    }
+
+    let pending = repository.pendingRepositoryLoad(selectedTabId)
+    while (pending !== null) {
+      let failed = false
+      try {
+        await pending
+      } catch {
+        failed = true
+      }
+      const next = repository.pendingRepositoryLoad(selectedTabId)
+      if (next !== null && next !== pending) {
+        pending = next
+        continue
+      }
+      if (failed) {
+        const tab = repository.resolveTab(selectedTabId)
+        return { status: 'unavailable', error: tab?.state.repoPath === repoPath ? tab.state.error : null }
+      }
+      const result = settled()
+      if (result !== null) return result
+      break
+    }
+
+    return new Promise(resolve => {
+      const stop = watch(settled, result => {
+        if (result === null) return
+        stop()
+        resolve(result)
+      })
+      const result = settled()
+      if (result !== null) {
+        stop()
+        resolve(result)
+      }
+    })
+  }
 
   async function openRepository(expectedPath?: string): Promise<void> {
     if (opening.value) return
@@ -49,8 +106,9 @@ export function useOpenRepository() {
           return
         }
       }
-      const loaded = await openPath(expectedPath === undefined ? endpoint.path : expectedPath)
-      if (loaded.status === 'pending') return
+      const path = expectedPath === undefined ? endpoint.path : expectedPath
+      const opened = await openPath(path)
+      const loaded = opened.status === 'pending' ? await waitForRepository(path) : opened
       if (loaded.status === 'unavailable') {
         error.value = loaded.error?.message ?? REPOSITORY_COPY.unavailableDetail
         openResult.value = 'failed'

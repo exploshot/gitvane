@@ -104,7 +104,7 @@ describe('useOpenRepository', () => {
     expect(picker.opening.value).toBe(false)
   })
 
-  it('keeps Open pending when the selected repository is already loading', async () => {
+  it('settles Open as opened when an existing repository load succeeds', async () => {
     const path = '/repositories/loading'
     openRepository.mockResolvedValue(ok({ kind: 'local', path }))
     useWorkspaceStore().openRepositoryTab(path)
@@ -112,12 +112,58 @@ describe('useOpenRepository', () => {
     repository.$patch({ repoPath: path, loadState: 'loading' })
     const load = vi.spyOn(repository, 'loadRepository')
     const picker = useOpenRepository()
+    const opening = picker.openRepository()
 
-    await picker.openRepository()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(useShellStore().activeView).toBe('repository')
+    expect(picker.openResult.value).toBe('pending')
+    expect(picker.opening.value).toBe(true)
+    repository.loadState = 'ready'
+    await opening
 
     expect(load).not.toHaveBeenCalled()
-    expect(picker.openResult.value).toBe('pending')
+    expect(picker.openResult.value).toBe('opened')
     expect(picker.error.value).toBeNull()
+    expect(picker.opening.value).toBe(false)
+  })
+
+  it('settles Open as failed when an existing repository load fails', async () => {
+    const path = '/repositories/loading'
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Repository is not open in this session.' }
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
+    const tabId = useWorkspaceStore().openRepositoryTab(path)
+    const repository = useRepositoryStore()
+    let finish: () => void = () => { throw new Error('Load not started') }
+    const load = vi.spyOn(repository, 'performRepositoryLoad').mockImplementation((repoPath) => {
+      repository.$patch({ repoPath, loadState: 'loading' })
+      return new Promise<void>(resolve => {
+        finish = () => {
+          repository.$patch({ loadState: 'error', error: refusal })
+          resolve()
+        }
+      })
+    })
+    const inFlight = repository.loadRepository(path, tabId)
+    const picker = useOpenRepository()
+    const opening = picker.openRepository()
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(useShellStore().activeView).toBe('repository')
+    expect(repository.pendingRepositoryLoad(tabId)).not.toBeNull()
+    repository.loadState = 'ready'
+    await Promise.resolve()
+    expect(picker.openResult.value).toBe('pending')
+    expect(picker.opening.value).toBe(true)
+    finish()
+    await Promise.all([inFlight, opening])
+
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(repository.pendingRepositoryLoad(tabId)).toBeNull()
+    expect(picker.openResult.value).toBe('failed')
+    expect(picker.error.value).toBe(refusal.message)
+    expect(picker.opening.value).toBe(false)
   })
 
   it('leaves the current repository and view unchanged on cancellation', async () => {

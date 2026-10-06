@@ -135,6 +135,15 @@ const TERMINAL_LIMIT_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_du
 const UNRELATED_FAILURE_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
 const LIMIT_MARKER: &str = ".limit-marker";
 const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
+const POOL_CLOCK_MS: i64 = 1_700_000_000_000;
+
+struct FrozenPoolClock;
+
+impl AccountPoolClock for FrozenPoolClock {
+    fn now_ms(&self) -> shared_errors::Result<i64> {
+        Ok(POOL_CLOCK_MS)
+    }
+}
 
 struct FailingPoolClock {
     fail_next: AtomicBool,
@@ -147,7 +156,7 @@ impl AccountPoolClock for FailingPoolClock {
             self.failed.store(true, Ordering::Release);
             return Err(Error::AgentRun { reason: AgentRunError::Persistence });
         }
-        agents::SystemAccountPoolClock.now_ms()
+        FrozenPoolClock.now_ms()
     }
 }
 const INBOX_TEST_BODY: &str = "untrusted guest inbox body";
@@ -164,7 +173,7 @@ fn model_account_pool() -> Arc<AccountPool> {
 }
 
 fn model_account_pool_for(ids: &[&str]) -> Arc<AccountPool> {
-    model_account_pool_for_clock(ids, Arc::new(agents::SystemAccountPoolClock))
+    model_account_pool_for_clock(ids, Arc::new(FrozenPoolClock))
 }
 
 fn model_account_pool_for_clock(
@@ -227,21 +236,54 @@ fn assert_account_available(pool: &AccountPool) {
     pool.release(&lease).expect("release probe");
 }
 
-async fn wait_for_account_available(pool: &AccountPool) {
-    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+async fn wait_for_account_available(pool: &AccountPool, services: &RunServices) {
+    let changes = services.state_notifications_for_test();
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         loop {
+            let notified = changes.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let run_id = AgentRunId::generate().expect("probe ID");
             match pool.acquire(&pool_package(run_id)).expect("probe account") {
                 PoolAdmission::Leased(lease) => {
                     pool.release(&lease).expect("release probe");
                     break;
                 }
-                PoolAdmission::Queued => tokio::time::sleep(QUEUED_RETRY_WAIT).await,
+                PoolAdmission::Queued => notified.await,
             }
         }
     })
     .await
     .expect("account release deadline");
+}
+
+async fn wait_for_repository_release(fixture: &Fixture) {
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let changes = fixture.services.state_notifications_for_test();
+    let lease = tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        loop {
+            let notified = changes.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            match hold_repository_lease(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&admission),
+                OWNER,
+                TASK_REF,
+            ) {
+                Ok(lease) => break lease,
+                Err(
+                    Error::WorktreeOccupiedByAgent { .. } | Error::RepositoryLeasePending { .. },
+                ) => {
+                    notified.await;
+                }
+                Err(error) => panic!("repository lease probe failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("repository lease release deadline");
+    lease.release().expect("release probe");
 }
 
 struct ProvenDeadRunner {
@@ -626,13 +668,17 @@ async fn wait_for_state(
     run_id: AgentRunId,
     state: RunState,
 ) -> shared_types::agent_runtime::AgentRun {
-    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+    let changes = services.state_notifications_for_test();
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         loop {
+            let notified = changes.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let run = services.get(run_id).await.expect("run state");
             if run.state == state {
                 break run;
             }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+            notified.await;
         }
     })
     .await
@@ -643,13 +689,17 @@ async fn wait_for_removed_completion(
     services: &RunServices,
     run_id: AgentRunId,
 ) -> shared_types::agent_runtime::AgentRun {
-    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+    let changes = services.state_notifications_for_test();
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         loop {
+            let notified = changes.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let run = services.get(run_id).await.expect("run state");
             if run.state == RunState::Completed && run.disposition == WorktreeDisposition::Removed {
                 break run;
             }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+            notified.await;
         }
     })
     .await
@@ -1572,7 +1622,16 @@ async fn model_account_lease_releases_on_pause_resume_and_cancel() {
 
 #[tokio::test]
 async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
-    let mut fixture = live_fixture().await;
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest launch profile");
+    let mut fixture = fixture_with_launch(launch).await;
     let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
     let profile = AccountProfile {
         id: account_id.clone(),
@@ -1711,7 +1770,7 @@ async fn model_account_lease_releases_on_completed_and_failed_processes() {
         let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
         let settled = wait_for_state(&fixture.services, started.run_id, expected).await;
         assert_eq!(settled.state, expected);
-        wait_for_account_available(&pool).await;
+        wait_for_account_available(&pool, &fixture.services).await;
     }
 }
 
@@ -1797,24 +1856,8 @@ async fn cooling_failure_after_process_exit_settles_and_releases_the_run() {
     assert!(clock.failed.load(Ordering::Acquire));
     assert_eq!(failed.failure, Some(RunFailure::Persistence));
     assert_eq!(failed.attempt, started.attempt);
-    wait_for_account_available(&pool).await;
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
-    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-        loop {
-            if let Ok(lease) = hold_repository_lease(
-                Arc::clone(&fixture.scope),
-                Arc::clone(&admission),
-                OWNER,
-                TASK_REF,
-            ) {
-                break lease;
-            }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await
-    .expect("repository lease release deadline");
-    lease.release().expect("release probe");
+    wait_for_account_available(&pool, &fixture.services).await;
+    wait_for_repository_release(&fixture).await;
 }
 
 #[tokio::test]
@@ -1853,24 +1896,8 @@ async fn failed_limit_and_retirement_writes_recover_without_losing_the_live_run(
     assert_eq!(failed.failure, Some(RunFailure::Persistence));
     assert_eq!(failed.attempt, started.attempt);
     assert_eq!(failures.load(Ordering::Acquire), 0);
-    wait_for_account_available(&pool).await;
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
-    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-        loop {
-            if let Ok(lease) = hold_repository_lease(
-                Arc::clone(&fixture.scope),
-                Arc::clone(&admission),
-                OWNER,
-                TASK_REF,
-            ) {
-                break lease;
-            }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await
-    .expect("repository lease release deadline");
-    lease.release().expect("release probe");
+    wait_for_account_available(&pool, &fixture.services).await;
+    wait_for_repository_release(&fixture).await;
 }
 
 #[tokio::test]
@@ -1884,43 +1911,28 @@ async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
         failed: AtomicBool::new(false),
     });
     let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
-    fixture.services = fixture.services.with_model_account_policy(
-        Arc::clone(&pool),
-        MODEL_FAMILY.to_owned(),
-        true,
-    );
+    let gate = Arc::new(RunGate {
+        reached: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_before_limit_pool_for_test(Arc::clone(&gate));
     let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
-    clock.fail_next.store(true, Ordering::Release);
     let worktree = started.worktree_path.as_deref().expect("worktree path");
     std::fs::write(PathBuf::from(worktree).join(LIMIT_MARKER), b"").expect("release process");
-    tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-        while !clock.failed.load(Ordering::Acquire) {
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await
-    .expect("pool failure deadline");
-    wait_for_account_available(&pool).await;
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
+        .await
+        .expect("limit settlement deadline");
+    clock.fail_next.store(true, Ordering::Release);
+    gate.release.notify_one();
     let failed = wait_for_state(&fixture.services, started.run_id, RunState::Failed).await;
+    assert!(clock.failed.load(Ordering::Acquire));
+    wait_for_account_available(&pool, &fixture.services).await;
     assert_eq!(failed.failure, Some(RunFailure::Admission));
     assert_eq!(failed.attempt, started.attempt);
-    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
-    let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-        loop {
-            if let Ok(lease) = hold_repository_lease(
-                Arc::clone(&fixture.scope),
-                Arc::clone(&admission),
-                OWNER,
-                TASK_REF,
-            ) {
-                break lease;
-            }
-            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
-        }
-    })
-    .await
-    .expect("repository lease release deadline");
-    lease.release().expect("release probe");
+    wait_for_repository_release(&fixture).await;
 }
 
 #[tokio::test]

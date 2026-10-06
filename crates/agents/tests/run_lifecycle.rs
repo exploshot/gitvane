@@ -455,6 +455,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
             lease_fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
             repository_path: repository_text.to_owned(),
             worktree_handle,
+            account_lease: None,
             owner: OWNER.to_owned(),
             task: TASK.to_owned(),
             input: AgentRunInput::new(

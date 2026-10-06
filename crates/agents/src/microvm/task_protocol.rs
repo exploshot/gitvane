@@ -1,14 +1,18 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 
+use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
 
-use crate::{GuestTask, MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT};
+use crate::{
+    GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME, MAX_WORKER_PROFILE_ARGUMENTS,
+    MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES,
+};
 
 const REQUEST_MAGIC: &[u8; 4] = b"GVT1";
 const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
-const HEADER_BYTES: usize = 11;
+const HEADER_BYTES: usize = 17;
 const PREFIX_BYTES: usize = 4;
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
 const MAX_REPLY_BYTES: usize = 16 * 1024 + 1;
@@ -21,17 +25,41 @@ const EXIT_KIND: u8 = 3;
 const TRUNCATED_KIND: u8 = 4;
 const TRUNCATED_BYTES: usize = 9;
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
-const COMMANDS: [&str; 7] =
-    ["/bin/cat", "/bin/claude", "/bin/codex", "/bin/git", "/bin/node", "/bin/python3", "/bin/sh"];
+const RESERVED_OUTPUT_UPDATES: usize = 2;
+const COMMAND_SET: &str = include_str!("../../../../nix/guest-commands.json");
+
+#[derive(Deserialize)]
+struct GuestCommand {
+    path: String,
+}
 
 pub struct GuestTaskProtocol {
     sequence: u64,
     output_bytes: usize,
+    output_frames: usize,
+    output_frame_limit: usize,
 }
 
 impl GuestTaskProtocol {
     pub fn new() -> Self {
-        Self { sequence: 0, output_bytes: 0 }
+        Self {
+            sequence: 0,
+            output_bytes: 0,
+            output_frames: 0,
+            output_frame_limit: MAX_WORKER_OUTPUT_UPDATES - RESERVED_OUTPUT_UPDATES,
+        }
+    }
+
+    pub fn with_output_updates(updates: usize) -> Result<Self> {
+        if !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&updates) {
+            return Err(invalid(MicroVmStage::Preflight));
+        }
+        Ok(Self {
+            sequence: 0,
+            output_bytes: 0,
+            output_frames: 0,
+            output_frame_limit: updates - RESERVED_OUTPUT_UPDATES,
+        })
     }
 
     pub fn acknowledge(&mut self, stream: &mut impl Read) -> Result<()> {
@@ -54,6 +82,13 @@ impl GuestTaskProtocol {
         let kind = *frame.first().ok_or_else(|| invalid(MicroVmStage::Stream))?;
         match kind {
             STDOUT_KIND | STDERR_KIND if frame.len() > 1 => {
+                self.output_frames = self
+                    .output_frames
+                    .checked_add(1)
+                    .ok_or_else(|| invalid(MicroVmStage::Stream))?;
+                if self.output_frames > self.output_frame_limit {
+                    return Err(invalid(MicroVmStage::Stream));
+                }
                 let bytes = frame[1..].to_vec();
                 self.output_bytes = self
                     .output_bytes
@@ -114,11 +149,27 @@ pub fn supported(task: &GuestTask) -> Result<u8> {
 }
 
 pub fn supported_executable(executable: &std::path::Path) -> Result<u8> {
-    COMMANDS
-        .iter()
-        .position(|command| executable == std::path::Path::new(*command))
-        .and_then(|index| u8::try_from(index + 1).ok())
-        .ok_or_else(unsupported)
+    let commands: Vec<GuestCommand> =
+        serde_json::from_str(COMMAND_SET).map_err(|_| invalid(MicroVmStage::Preflight))?;
+    if commands.is_empty() || commands.len() > usize::from(u8::MAX) {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let mut selected = None;
+    for (index, command) in commands.iter().enumerate() {
+        let path = std::path::Path::new(&command.path);
+        if !path.is_absolute()
+            || !path.components().all(|component| {
+                matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
+            })
+            || commands[..index].iter().any(|previous| previous.path == command.path)
+        {
+            return Err(invalid(MicroVmStage::Preflight));
+        }
+        if path == executable {
+            selected = Some(u8::try_from(index + 1).map_err(|_| invalid(MicroVmStage::Preflight))?);
+        }
+    }
+    selected.ok_or_else(unsupported)
 }
 
 pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
@@ -126,7 +177,16 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
     let profile = task.profile();
     if profile.arguments().len() > MAX_WORKER_PROFILE_ARGUMENTS
         || profile.environment().len() > MAX_WORKER_PROFILE_ENVIRONMENT
+        || task.limits().max_runtime.is_zero()
+        || task.limits().max_runtime > MAX_WORKER_PROCESS_RUNTIME
+        || !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES)
+            .contains(&task.limits().output_updates)
     {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    let runtime_millis = u32::try_from(task.limits().max_runtime.as_millis())
+        .map_err(|_| invalid(MicroVmStage::Preflight))?;
+    if runtime_millis == 0 {
         return Err(invalid(MicroVmStage::Preflight));
     }
     let input = match task.input() {
@@ -147,6 +207,12 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
     );
     body.extend_from_slice(
         &u32::try_from(input.len()).map_err(|_| invalid(MicroVmStage::Preflight))?.to_be_bytes(),
+    );
+    body.extend_from_slice(&runtime_millis.to_be_bytes());
+    body.extend_from_slice(
+        &u16::try_from(task.limits().output_updates)
+            .map_err(|_| invalid(MicroVmStage::Preflight))?
+            .to_be_bytes(),
     );
     for argument in profile.arguments() {
         append_field(&mut body, argument.as_bytes())?;

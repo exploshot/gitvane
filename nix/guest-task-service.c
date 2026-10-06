@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <linux/vm_sockets.h>
 
@@ -21,14 +22,12 @@
 #define MAX_ARGUMENTS 64
 #define MAX_ENVIRONMENT 64
 #define MAX_VALUE_BYTES 4096
-#define HEADER_BYTES 11
+#define HEADER_BYTES 17
+#define MAX_OUTPUT_UPDATES 256
+#define RESERVED_OUTPUT_UPDATES 2
+#define MAX_RUNTIME_MS (24U * 60U * 60U * 1000U)
 #define POLL_INTERVAL_MS 100
 #define TASK_ROOT "/worktree"
-
-static const char *const commands[] = {
-    NULL, "/bin/cat", "/bin/claude", "/bin/codex", "/bin/git",
-    "/bin/node", "/bin/python3", "/bin/sh"
-};
 
 struct task {
     const char *program;
@@ -36,6 +35,8 @@ struct task {
     char *environment[MAX_ENVIRONMENT + 1];
     uint8_t *input;
     uint32_t input_length;
+    uint32_t runtime_ms;
+    uint16_t output_updates;
 };
 
 static uint16_t number16(const uint8_t *bytes)
@@ -145,7 +146,12 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
     task->program = commands[bytes[4]];
     task->arguments[0] = (char *)task->program;
     task->input_length = number32(bytes + 7);
-    if (task->input_length > MAX_INPUT_BYTES) {
+    task->runtime_ms = number32(bytes + 11);
+    task->output_updates = number16(bytes + 15);
+    if (task->input_length > MAX_INPUT_BYTES
+        || task->runtime_ms == 0 || task->runtime_ms > MAX_RUNTIME_MS
+        || task->output_updates <= RESERVED_OUTPUT_UPDATES
+        || task->output_updates > MAX_OUTPUT_UPDATES) {
         return -1;
     }
     uint8_t *cursor = bytes + HEADER_BYTES;
@@ -206,7 +212,8 @@ static int residue(pid_t leader)
     return found;
 }
 
-static int output(int channel, uint8_t kind, int fd, uint32_t *sent, uint64_t *dropped)
+static int output(int channel, uint8_t kind, int fd, uint32_t *sent,
+    uint16_t *frames, uint16_t frame_limit, uint64_t *dropped)
 {
     uint8_t frame[OUTPUT_CHUNK_BYTES + 1];
     ssize_t count = read(fd, frame + 1, OUTPUT_CHUNK_BYTES);
@@ -217,6 +224,9 @@ static int output(int channel, uint8_t kind, int fd, uint32_t *sent, uint64_t *d
         return count == 0 ? 0 : -1;
     }
     size_t allowed = MAX_OUTPUT_BYTES - *sent;
+    if (*frames >= frame_limit) {
+        allowed = 0;
+    }
     if ((size_t)count < allowed) {
         allowed = (size_t)count;
     }
@@ -226,6 +236,7 @@ static int output(int channel, uint8_t kind, int fd, uint32_t *sent, uint64_t *d
             return -1;
         }
         *sent += (uint32_t)allowed;
+        (*frames)++;
     }
     uint64_t excess = (uint64_t)count - allowed;
     if (UINT64_MAX - *dropped < excess) {
@@ -252,6 +263,13 @@ static int execute(int channel, const struct task *task)
         return -1;
     }
     if (send_frame(channel, "ACK1", 4) != 0) {
+        close(input[0]); close(input[1]);
+        close(standard[0]); close(standard[1]);
+        close(error[0]); close(error[1]);
+        return -1;
+    }
+    struct timespec started;
+    if (clock_gettime(CLOCK_MONOTONIC, &started) != 0) {
         close(input[0]); close(input[1]);
         close(standard[0]); close(standard[1]);
         close(error[0]); close(error[1]);
@@ -291,9 +309,28 @@ static int execute(int channel, const struct task *task)
         return -1;
     }
     uint32_t input_offset = 0, sent = 0;
+    uint16_t frames = 0;
+    uint16_t frame_limit = task->output_updates - RESERVED_OUTPUT_UPDATES;
     uint64_t dropped = 0;
     int input_open = 1, standard_open = 1, error_open = 1, status = 0, exited = 0;
+    int timed_out = 0;
+    uint64_t started_ms = (uint64_t)started.tv_sec * 1000 + started.tv_nsec / 1000000;
     while (!exited || standard_open || error_open) {
+        int wait_ms = POLL_INTERVAL_MS;
+        if (!exited && !timed_out) {
+            struct timespec now;
+            if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) { return -1; }
+            uint64_t now_ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+            uint64_t elapsed_ms = now_ms - started_ms;
+            if (elapsed_ms >= task->runtime_ms) {
+                if (getpgid(child) == child
+                    && kill(-child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
+                if (kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
+                timed_out = 1;
+            } else if (task->runtime_ms - elapsed_ms < (uint64_t)wait_ms) {
+                wait_ms = (int)(task->runtime_ms - elapsed_ms);
+            }
+        }
         if (!exited) {
             pid_t result = waitpid(child, &status, WNOHANG);
             if (result == child) {
@@ -315,7 +352,7 @@ static int execute(int channel, const struct task *task)
             { .fd = standard_open ? standard[0] : -1, .events = POLLIN },
             { .fd = error_open ? error[0] : -1, .events = POLLIN }
         };
-        int ready = poll(streams, 3, POLL_INTERVAL_MS);
+        int ready = poll(streams, 3, wait_ms);
         if (ready < 0 && errno == EINTR) { continue; }
         if (ready < 0) { return -1; }
         if (input_open && input_offset < task->input_length
@@ -331,12 +368,12 @@ static int execute(int channel, const struct task *task)
             close(input[1]); input_open = 0;
         }
         if (standard_open && streams[1].revents & (POLLIN | POLLHUP)) {
-            int result = output(channel, 1, standard[0], &sent, &dropped);
+            int result = output(channel, 1, standard[0], &sent, &frames, frame_limit, &dropped);
             if (result < 0) { return -1; }
             if (result == 0) { close(standard[0]); standard_open = 0; }
         }
         if (error_open && streams[2].revents & (POLLIN | POLLHUP)) {
-            int result = output(channel, 2, error[0], &sent, &dropped);
+            int result = output(channel, 2, error[0], &sent, &frames, frame_limit, &dropped);
             if (result < 0) { return -1; }
             if (result == 0) { close(error[0]); error_open = 0; }
         }

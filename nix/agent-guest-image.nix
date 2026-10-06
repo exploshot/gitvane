@@ -8,6 +8,20 @@ let
   python3 = pkgs.python3;
   claudeCode = pkgsUnstable.claude-code;
   codex = pkgsUnstable.codex;
+  commandPackages = {
+    busybox = busybox;
+    claude-code = claudeCode;
+    codex = codex;
+    git = git;
+    nodejs = nodejs;
+    python3 = python3;
+  };
+  guestCommands = builtins.fromJSON (builtins.readFile ./guest-commands.json);
+  commandHeader = pkgs.writeText "gitvane-guest-commands.h" (
+    "static const char *const commands[] = { 0, "
+    + lib.concatMapStringsSep ", " (command: builtins.toJSON command.path) guestCommands
+    + " };\n"
+  );
   mcpRelay = pkgs.pkgsStatic.stdenv.mkDerivation {
     pname = "gitvane-mcp-relay";
     version = "1";
@@ -25,7 +39,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} ${./guest-task-service.c} -o gitvane-task-service
     '';
     installPhase = ''
       mkdir -p "$out/bin"
@@ -133,14 +147,10 @@ PY
       chmod 0555 root/init
       printf '::once:/bin/gitvane-task-service\n' > root/etc/inittab
       ln -s /init root/sbin/init
-      ln -s ${busybox}/bin/sh root/bin/sh
-      ln -s ${busybox}/bin/cat root/bin/cat
       ln -s ${busybox}/bin/busybox root/bin/true
-      ln -s ${git}/bin/git root/bin/git
-      ln -s ${nodejs}/bin/node root/bin/node
-      ln -s ${python3}/bin/python3 root/bin/python3
-      ln -s ${claudeCode}/bin/claude root/bin/claude
-      ln -s ${codex}/bin/codex root/bin/codex
+      ${lib.concatMapStringsSep "\n      " (command:
+        "ln -s ${commandPackages.${command.package}}/${command.target} root${command.path}"
+      ) guestCommands}
       ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
       ln -s ${taskService}/bin/gitvane-task-service root/bin/gitvane-task-service
       find root -exec touch -h -d @${sourceDateEpoch} {} +

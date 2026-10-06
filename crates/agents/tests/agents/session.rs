@@ -289,6 +289,14 @@ fn contained_task_with_runtime(max_runtime: Duration) -> GuestTask {
 }
 
 fn contained_task_with_drain(max_runtime: Duration, drain_deadline: Duration) -> GuestTask {
+    contained_task_with_output_updates(max_runtime, drain_deadline, CONTAINED_OUTPUT_CAPACITY)
+}
+
+fn contained_task_with_output_updates(
+    max_runtime: Duration,
+    drain_deadline: Duration,
+    output_updates: usize,
+) -> GuestTask {
     let profile =
         WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
             .expect("profile");
@@ -299,7 +307,7 @@ fn contained_task_with_drain(max_runtime: Duration, drain_deadline: Duration) ->
             max_runtime,
             termination_grace: CONTAINED_WAIT,
             drain_deadline,
-            output_updates: CONTAINED_OUTPUT_CAPACITY,
+            output_updates,
         },
     })
     .expect("task")
@@ -779,6 +787,82 @@ async fn guest_output_and_exit_map_without_loss() {
         completion.outcome.expect("wait"),
         WorkerOutcome::Exited { code: TEST_EXIT_CODE as u8 }
     );
+}
+
+#[tokio::test]
+async fn contained_completion_refuses_when_guest_exceeds_profile_runtime() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (_sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
+    let (backend, _, _, _) = contained_backend(true, events, clean_contained_report(), None, false);
+    let (worker, _output) = start_owned_contained_worker(
+        service,
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task_with_runtime(CONTAINED_TIMEOUT_WAIT),
+        backend,
+    )
+    .expect("start");
+    worker.wait_started(CONTAINED_WAIT).expect("guest started");
+    let completion =
+        tokio::time::timeout(CONTAINED_WAIT, worker.wait()).await.expect("runtime deadline");
+    assert!(completion.teardown_confirmed);
+    assert!(matches!(
+        completion.outcome,
+        Err(shared_errors::WorkerProcessWaitError {
+            error: WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Stream,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            }),
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
+async fn contained_completion_refuses_output_expansion_beyond_profile_updates() {
+    let fixture = Fixture::new(None);
+    let (service, worktree) = contained_service(&fixture);
+    let (sender, events) = tokio::sync::mpsc::channel(CONTAINED_OUTPUT_CAPACITY);
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: FIRST_EVENT_SEQUENCE,
+            bytes: EventBytes::try_from(
+                vec![b'\xff'; shared_types::remote_workers::MAX_WORKER_OUTPUT_CHUNK_BYTES],
+            )
+            .expect("guest output"),
+        })
+        .await
+        .expect("send output");
+    let (backend, _, _, _) = contained_backend(true, events, clean_contained_report(), None, false);
+    let (worker, mut output) = start_owned_contained_worker(
+        service,
+        worktree,
+        CONTAINED_OWNER,
+        CONTAINED_TASK,
+        contained_timing(),
+        contained_task_with_output_updates(CONTAINED_RUNTIME, CONTAINED_WAIT, 3),
+        backend,
+    )
+    .expect("start");
+    let completion =
+        tokio::time::timeout(CONTAINED_WAIT, worker.wait()).await.expect("bounded completion");
+    assert!(completion.teardown_confirmed);
+    assert!(matches!(
+        completion.outcome,
+        Err(shared_errors::WorkerProcessWaitError {
+            error: WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Stream,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            }),
+            ..
+        })
+    ));
+    assert!(matches!(output.try_recv(), Ok(WorkerOutputUpdate::Chunk { .. })));
+    assert!(matches!(output.try_recv(), Ok(WorkerOutputUpdate::Chunk { .. })));
+    assert!(output.try_recv().is_err());
 }
 
 #[tokio::test]

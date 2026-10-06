@@ -199,10 +199,11 @@ impl ContainedWorkerSession for NativeWorkerSession {
             let stream = Arc::clone(&self.stream);
             let id = self.id.clone();
             let state = Arc::clone(&self.state);
+            let output_updates = task.limits().output_updates;
             let (sender, receiver) = mpsc::channel(EVENT_QUEUE_CAPACITY);
             let _reader = std::thread::Builder::new()
                 .name(TASK_READER_NAME.to_owned())
-                .spawn(move || read_worker_events(stream, state, id, sender))
+                .spawn(move || read_worker_events(stream, state, id, output_updates, sender))
                 .map_err(|_| failed(MicroVmStage::Stream, &self.id))?;
             self.events = Some(receiver);
             Ok(())
@@ -240,9 +241,16 @@ fn read_worker_events(
     stream: Arc<Mutex<Box<dyn VmStream>>>,
     state: Arc<Mutex<WorkerVmState>>,
     id: MicroVmSessionId,
+    output_updates: usize,
     sender: mpsc::Sender<Result<SessionEvent>>,
 ) {
-    let mut protocol = GuestTaskProtocol::new();
+    let mut protocol = match GuestTaskProtocol::with_output_updates(output_updates) {
+        Ok(protocol) => protocol,
+        Err(error) => {
+            let _sent = sender.blocking_send(Err(error));
+            return;
+        }
+    };
     forward_worker_events(
         || {
             let frame = lock(&stream, &id)

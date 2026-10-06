@@ -169,6 +169,42 @@ describe('agent bus store', () => {
     expect(mocks.listBusInbox.mock.lastCall?.[0].afterSeq).toBe(AGENT_BUS_PAGE_LIMIT)
   })
 
+  it('revalidates middle pages on a change signal and removes expired messages', async () => {
+    const bus = useAgentBusStore()
+    const history = Array.from({ length: AGENT_BUS_PAGE_LIMIT * 3 }, (_, index) => incomingAt(index + 1))
+    mockPagedHistory(history)
+    let changed: (() => void) | undefined
+    mocks.subscribeBusChanges.mockImplementation(async (_principal: string, _seq: number, onChange: () => void) => {
+      changed = onChange
+      return vi.fn().mockResolvedValue(undefined)
+    })
+    await bus.open(principal)
+    await bus.loadMore()
+    await bus.loadMore()
+    expect(bus.rows).toHaveLength(AGENT_BUS_PAGE_LIMIT * 3)
+
+    const acknowledgedSeq = AGENT_BUS_PAGE_LIMIT + 25
+    const expiredSeq = AGENT_BUS_PAGE_LIMIT * 2
+    const acknowledged = incomingAt(acknowledgedSeq)
+    history.splice(acknowledgedSeq - 1, 1, {
+      ...acknowledged,
+      delivery: { ...acknowledged.delivery, state: 'acked' },
+    })
+    history.splice(expiredSeq - 1, 1)
+    history.push(incomingAt(AGENT_BUS_PAGE_LIMIT * 3 + 1))
+    changed?.()
+
+    await vi.waitFor(() => {
+      expect(bus.rows.find(row => row.message.seq === acknowledgedSeq)?.delivery?.state).toBe('acked')
+      expect(bus.rows.some(row => row.message.seq === expiredSeq)).toBe(false)
+    })
+    expect(bus.rows).toHaveLength(AGENT_BUS_PAGE_LIMIT * 3)
+    expect(mocks.listBusInbox.mock.calls.map(([request]) => request.afterSeq)).toEqual([
+      0, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_PAGE_LIMIT * 2,
+      0, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_PAGE_LIMIT * 2 + 1,
+    ])
+  })
+
   it('removes expired messages when the refreshed mailbox is empty', async () => {
     const bus = useAgentBusStore()
     let changed: (() => void) | undefined

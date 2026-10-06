@@ -112,20 +112,27 @@ export const useAgentBusStore = defineStore('agentBus', () => {
     if (ongoing !== null) await ongoing
     if (!current(principal, epoch)) return
     const request = (async () => {
+      const historyCursor = nextSeq.value
       const [first, recent] = await Promise.all([
         listBusInbox({ recipient: principal, afterSeq: AGENT_BUS_INITIAL_SEQUENCE, limit: AGENT_BUS_PAGE_LIMIT }),
         listRecentBusInbox(principal, AGENT_BUS_PAGE_LIMIT),
       ])
       if (!current(principal, epoch)) return
-      const loaded = historyRows.value.length > 0
-      historyRows.value = first.rows.length === 0 ? []
-        : [...first.rows, ...historyRows.value.filter(row => row.message.seq > first.nextSeq)]
+      const loaded = historyCursor > AGENT_BUS_INITIAL_SEQUENCE
+      const refreshed = [...first.rows]
+      let page = first
+      while (loaded && page.hasMore && page.nextSeq < historyCursor) {
+        page = await listBusInbox({ recipient: principal, afterSeq: page.nextSeq, limit: AGENT_BUS_PAGE_LIMIT })
+        if (!current(principal, epoch)) return
+        refreshed.push(...page.rows)
+      }
+      historyRows.value = refreshed
       recentRows.value = recent.rows
-      if (!loaded || first.rows.length === 0) {
+      if (!loaded) {
         nextSeq.value = first.nextSeq
-        hasMore.value = first.hasMore
       }
       const oldestRecent = recent.rows[0]
+      hasMore.value = loaded ? hasMore.value && page.hasMore : first.hasMore
       if (!hasMore.value && oldestRecent !== undefined && oldestRecent.message.seq > nextSeq.value) {
         const probe = await listBusInbox({ recipient: principal, afterSeq: nextSeq.value, limit: AGENT_BUS_PROBE_LIMIT })
         if (!current(principal, epoch)) return

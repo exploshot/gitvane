@@ -3,6 +3,7 @@ from unittest.mock import patch
 import ast
 import hashlib
 import importlib.util
+import glob
 import re
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ EXPECTED_MODULES = {
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
+MIN_PATH_MODULES = 500
 ACCOUNT_POOL_TEST_COUNT = 21
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
@@ -65,13 +67,41 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('Cargo.lock', includes)
         self.assertIn('tools/tauri-wdio/README.md', includes)
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
-        self.assertIn('crates/git-engine/src/branch_fast_forward_tip.rs', includes)
+        self.assertIn('crates/**/src/**', includes)
         self.assertGreaterEqual(len(EXPECTED_MODULES), MIN_CONSOLIDATED_CRATES)
         for crate, (directory, _) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 self.assertIn(f'{crate}/Cargo.toml', includes)
                 self.assertIn(f'{crate}/tests/*.rs', includes)
                 self.assertIn(f'{crate}/tests/{directory}/main.rs', includes)
+
+    def test_every_rust_test_path_module_is_mounted(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        declaration = re.findall(r'^const CI_TEST_SOURCE = (\[[^\]]+\])$', source, re.MULTILINE)
+        self.assertEqual(len(declaration), 1)
+        includes = ast.literal_eval(declaration[0])
+        mounted = {
+            Path(path).resolve()
+            for pattern in includes
+            for path in glob.glob(str(ROOT / pattern), recursive=True)
+            if Path(path).is_file()
+        }
+        sources = list((ROOT / 'crates').glob('**/tests/**/*.rs'))
+        sources.extend((ROOT / 'src-tauri/tests').rglob('*.rs'))
+        targets = set()
+        for source_path in sources:
+            if source_path.resolve() not in mounted:
+                continue
+            items = repin.tokens(source_path.read_text())
+            for index in range(len(items) - 8):
+                if items[index:index + 4] != ['#', '[', 'path', '=']:
+                    continue
+                if items[index + 5] != ']' or items[index + 6] != 'mod' or items[index + 8] != ';':
+                    continue
+                target = (source_path.parent / ast.literal_eval(items[index + 4])).resolve()
+                targets.add(target)
+        self.assertGreaterEqual(len(targets), MIN_PATH_MODULES)
+        self.assertEqual({target for target in targets if target not in mounted}, set())
 
     def test_every_former_crate_root_is_in_the_single_target(self):
         self.assertGreaterEqual(len(EXPECTED_MODULES), MIN_CONSOLIDATED_CRATES)

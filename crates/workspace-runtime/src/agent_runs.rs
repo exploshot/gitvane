@@ -988,9 +988,7 @@ impl RunServices {
             };
             let request =
                 AgentLaunchRequest::new(input, vec![model.clone()], command.environment.clone())?;
-            let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-            let current = account_lease.as_ref().ok_or_else(persistence)?.lease()?;
-            let tool = pool.leased_account(current)?.tool;
+            let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
             let driver: Box<dyn AgentCliDriver> = match tool {
                 AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
                 AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
@@ -1413,9 +1411,8 @@ impl RunServices {
             Ok((running, handle, host_mcp)) => {
                 let handle = Arc::new(handle);
                 let cli_session_context = subscription_cli.then(|| {
-                    let pool = self.current_account_pool()?.ok_or_else(persistence)?;
                     let lease = account_lease.as_ref().ok_or_else(persistence)?;
-                    let tool = pool.leased_account(lease.lease()?)?.tool;
+                    let tool = lease.leased_account()?.tool;
                     let model = prepared
                         .input
                         .as_ref()
@@ -2725,9 +2722,7 @@ impl RunServices {
             let model = command.input.provider_model().cloned().ok_or_else(|| {
                 run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() })
             })?;
-            let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-            let lease = account_lease.as_ref().ok_or_else(persistence)?.lease()?;
-            let tool = pool.leased_account(lease)?.tool;
+            let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
             let driver: Box<dyn AgentCliDriver> = match tool {
                 AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model.clone())),
                 AccountToolKind::Codex => Box::new(CodexDriver::new(model.clone(), None)),

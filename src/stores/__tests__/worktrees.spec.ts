@@ -180,6 +180,7 @@ describe('repository worktree slice', () => {
     'stops the lazy status drain when its %s owner changes', async (change) => {
       const store = useRepositoryStore()
       store.registerTab('lazy-owner')
+      store.activateTab('lazy-owner')
       store.$patch({ repoPath: current.path, loadState: 'ready', status })
       await store.loadWorktrees(null, true)
       const pending = deferred<Result<{ path: string; state: WorktreeState; error: null }[], IpcError>>()

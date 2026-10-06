@@ -488,7 +488,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 134] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 131] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -691,9 +691,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 134] = [
     ("src/local_pull_request_commands.rs", "SqlStore::get"),
     ("src/local_pull_request_commands.rs", "SqlStore::list"),
     ("src/provider_commands.rs", "ProviderService::resolve_live_remote_branch_review"),
-    ("src/pull_request_commands.rs", "list_cached_pull_requests_for_connection"),
-    ("src/pull_request_commands.rs", "list_cached_pull_requests_for_provider"),
-    ("src/review_analysis_commands.rs", "resolve_review_pull_request_id_impl"),
 ];
 
 #[test]
@@ -820,6 +817,7 @@ fn local_agent_review_command_block(universe: &Universe, command: &str) -> Block
 #[test]
 fn local_review_and_author_engine_helpers_have_unique_names() {
     let library = scan_library();
+    let sites = engine_helper_sites();
     for name in [
         "open_author_pull_request",
         "position_author_worktree",
@@ -828,7 +826,10 @@ fn local_review_and_author_engine_helpers_have_unique_names() {
         "list_admitted_local_agent_reviews",
         "settle_admitted_local_agent_suggestion",
     ] {
-        assert_eq!(library.definitions.get(name), Some(&1), "{name} must be unambiguous");
+        let matches: Vec<_> =
+            sites.iter().filter(|(_, function)| function.as_str() == name).collect();
+        assert_eq!(matches.len(), 1, "{name} must have one audited site");
+        assert_eq!(library.definitions.get(matches[0]), Some(&1));
     }
 }
 
@@ -1114,8 +1115,61 @@ thread_local! {
 
 // see NGG-475
 struct CoreEngineSurface {
-    functions: BTreeSet<String>,
+    functions: BTreeSet<(String, String)>,
     modules: BTreeSet<String>,
+}
+
+#[derive(Default, Clone)]
+struct CoreImports {
+    functions: BTreeMap<String, (String, String)>,
+    modules: BTreeMap<String, String>,
+    roots: BTreeSet<String>,
+}
+
+impl CoreImports {
+    fn add(&mut self, tree: &syn::UseTree) {
+        let mut leaves = Vec::new();
+        use_leaves(tree, &mut Vec::new(), &mut leaves);
+        for leaf in leaves {
+            let Some(alias) = leaf.name else { continue };
+            match (leaf.path.as_slice(), leaf.source_name.as_deref()) {
+                ([], Some(CORE_CRATE)) => {
+                    self.roots.insert(alias);
+                }
+                ([root, module], Some(CORE_SELF)) if root == CORE_CRATE => {
+                    self.modules.insert(alias, module.clone());
+                }
+                ([root], Some(module)) if root == CORE_CRATE => {
+                    self.modules.insert(alias, module.to_owned());
+                }
+                ([root, module], Some(name)) if root == CORE_CRATE => {
+                    self.functions.insert(alias, (module.clone(), name.to_owned()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn resolve(&self, segments: &[String]) -> Option<(String, String)> {
+        match segments {
+            [name] => self.functions.get(name).cloned(),
+            [module, name] => self.modules.get(module).map(|source| (source.clone(), name.clone())),
+            [root, module, name] if root == CORE_CRATE || self.roots.contains(root) => {
+                Some((module.clone(), name.clone()))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn core_imports(file: &File) -> CoreImports {
+    let mut imports = CoreImports::default();
+    for item in &file.items {
+        if let syn::Item::Use(item) = item {
+            imports.add(&item.tree);
+        }
+    }
+    imports
 }
 
 struct CoreReach<'a> {
@@ -1344,7 +1398,7 @@ fn core_engine_surface() -> CoreEngineSurface {
     }
     CoreEngineSurface {
         modules: engine.iter().map(|(module, _)| module.clone()).collect(),
-        functions: engine.into_iter().map(|(_, name)| name).collect(),
+        functions: engine,
     }
 }
 
@@ -1393,9 +1447,11 @@ impl<'ast> Visit<'ast> for CoreMethods<'_> {
 #[derive(Default)]
 struct EngineScan {
     expanding_helpers: BTreeSet<String>,
+    core_imports: CoreImports,
     engine_sites: usize,
     chokepoint_sites: usize,
     calls: BTreeSet<String>,
+    call_paths: BTreeSet<Vec<String>>,
     dispatches: bool,
     engine_bindings: BTreeSet<String>,
 }
@@ -1409,8 +1465,19 @@ impl EngineScan {
 
     // see NGG-291
     fn of_body(signature: &Signature, block: &Block) -> Self {
-        let mut scan =
-            Self { engine_bindings: engine_typed_parameters(signature), ..Self::default() };
+        Self::of_body_with_imports(signature, block, CoreImports::default())
+    }
+
+    fn of_body_with_imports(
+        signature: &Signature,
+        block: &Block,
+        core_imports: CoreImports,
+    ) -> Self {
+        let mut scan = Self {
+            engine_bindings: engine_typed_parameters(signature),
+            core_imports,
+            ..Self::default()
+        };
         scan.scan_generic_bounds(signature);
         scan.visit_block(block);
         scan
@@ -1442,6 +1509,7 @@ impl EngineScan {
         assert!(self.expanding_helpers.insert(name.to_owned()), "recursive helper {name}");
         let mut nested = EngineScan {
             expanding_helpers: self.expanding_helpers.clone(),
+            core_imports: self.core_imports.clone(),
             ..EngineScan::default()
         };
         nested.visit_block(body);
@@ -1449,6 +1517,7 @@ impl EngineScan {
         self.chokepoint_sites += nested.chokepoint_sites;
         self.dispatches |= nested.dispatches;
         self.calls.extend(nested.calls);
+        self.call_paths.extend(nested.call_paths);
         self.expanding_helpers.remove(name);
     }
 }
@@ -1514,7 +1583,12 @@ impl<'ast> Visit<'ast> for EngineScan {
                     self.expand_helper(name, body);
                     true
                 });
-            if !expanded && !admitted && CORE_ENGINE.with(|core| core.functions.contains(name)) {
+            if !expanded
+                && !admitted
+                && self.core_imports.resolve(&segments).is_some_and(|reference| {
+                    CORE_ENGINE.with(|core| core.functions.contains(&reference))
+                })
+            {
                 self.engine_sites += 1;
             }
         }
@@ -1529,6 +1603,11 @@ impl<'ast> Visit<'ast> for EngineScan {
         if let Some(name) = &callee {
             self.calls.insert(name.clone());
         }
+        if let Expr::Path(path) = call.func.as_ref() {
+            self.call_paths.insert(
+                path.path.segments.iter().map(|segment| segment.ident.to_string()).collect(),
+            );
+        }
         let chokepoint = callee.as_deref().is_some_and(|name| CHOKEPOINTS.contains(&name))
             || admitted_status_call(call);
         if chokepoint {
@@ -1539,6 +1618,7 @@ impl<'ast> Visit<'ast> for EngineScan {
             if chokepoint && matches!(argument, Expr::Closure(_)) {
                 let mut nested = EngineScan {
                     expanding_helpers: self.expanding_helpers.clone(),
+                    core_imports: self.core_imports.clone(),
                     ..EngineScan::default()
                 };
                 nested.visit_expr(argument);
@@ -1550,6 +1630,7 @@ impl<'ast> Visit<'ast> for EngineScan {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.core_imports.add(&item.tree);
         if shadows_core_engine(&item.tree) {
             self.engine_sites += 1;
         }
@@ -1647,28 +1728,29 @@ fn receiver_binding(receiver: &Expr) -> Option<String> {
 #[derive(Default)]
 struct LibraryScan {
     sites: BTreeSet<(String, String)>,
-    definitions: BTreeMap<String, usize>,
+    definitions: BTreeMap<(String, String), usize>,
     chokepoint_sites: usize,
 }
 
 struct ModuleScan<'a> {
     file: String,
     enclosing: Vec<String>,
+    core_imports: CoreImports,
     library: &'a mut LibraryScan,
 }
 
 impl ModuleScan<'_> {
     fn record(&mut self, name: String, signature: &Signature, block: &Block) {
-        *self.library.definitions.entry(name.clone()).or_insert(0) += 1;
-        let scan = EngineScan::of_body(signature, block);
-        self.library.chokepoint_sites += scan.chokepoint_sites;
-        if scan.engine_sites == 0 {
-            return;
-        }
         let qualified = match self.enclosing.last() {
             Some(owner) => format!("{owner}{QUALIFIER_SEPARATOR}{name}"),
             None => name,
         };
+        *self.library.definitions.entry((self.file.clone(), qualified.clone())).or_insert(0) += 1;
+        let scan = EngineScan::of_body_with_imports(signature, block, self.core_imports.clone());
+        self.library.chokepoint_sites += scan.chokepoint_sites;
+        if scan.engine_sites == 0 {
+            return;
+        }
         self.library.sites.insert((self.file.clone(), qualified));
     }
 }
@@ -1755,8 +1837,11 @@ fn shadows_core_engine(tree: &syn::UseTree) -> bool {
                 .imported_module()
                 .is_some_and(|module| CORE_ENGINE.with(|core| core.modules.contains(module)));
         let engine_function = leaf.source_name.as_ref().is_some_and(|name| {
-            CORE_ENGINE.with(|core| core.functions.contains(name))
-                && (leaf.renamed || STACK_HELPER_BODIES.with(|helpers| helpers.contains_key(name)))
+            CORE_ENGINE.with(|core| {
+                leaf.imported_module().is_some_and(|module| {
+                    core.functions.contains(&(module.to_owned(), name.clone()))
+                })
+            }) && (leaf.renamed || STACK_HELPER_BODIES.with(|helpers| helpers.contains_key(name)))
         });
         engine_module || engine_function
     })
@@ -1867,7 +1952,12 @@ fn scan_library() -> LibraryScan {
     let mut library = LibraryScan::default();
     for file in library_sources() {
         let parsed = parse(&file);
-        let mut module = ModuleScan { file, enclosing: Vec::new(), library: &mut library };
+        let mut module = ModuleScan {
+            file,
+            enclosing: Vec::new(),
+            core_imports: core_imports(&parsed),
+            library: &mut library,
+        };
         module.visit_file(&parsed);
     }
     library
@@ -1877,6 +1967,7 @@ struct Universe {
     registered: BTreeSet<String>,
     commands: BTreeMap<String, (Signature, Block)>,
     files: BTreeSet<String>,
+    command_files: BTreeMap<String, String>,
 }
 
 fn universe() -> Universe {
@@ -1918,7 +2009,11 @@ fn universe() -> Universe {
         commands.extend(items.items);
     }
 
-    Universe { registered, commands, files: expected.keys().cloned().collect() }
+    let command_files = expected
+        .iter()
+        .flat_map(|(file, names)| names.iter().map(|name| (name.clone(), file.clone())))
+        .collect();
+    Universe { registered, commands, files: expected.keys().cloned().collect(), command_files }
 }
 
 fn takes_repository_path(signature: &Signature) -> bool {
@@ -2032,6 +2127,86 @@ fn engine_helper_names() -> BTreeSet<String> {
         .filter_map(|(_, function)| function.rsplit(QUALIFIER_SEPARATOR).next())
         .map(str::to_owned)
         .collect()
+}
+
+fn engine_helper_sites() -> BTreeSet<(String, String)> {
+    ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT
+        .iter()
+        .filter(|(_, function)| *function != ENGINE_IMPORT_SITE)
+        .map(|(file, function)| ((*file).to_owned(), (*function).to_owned()))
+        .collect()
+}
+
+fn imported_engine_helpers(
+    source: &File,
+    sites: &BTreeSet<(String, String)>,
+) -> BTreeMap<String, (String, String)> {
+    let mut imports = BTreeMap::new();
+    for item in &source.items {
+        let syn::Item::Use(item) = item else { continue };
+        let mut leaves = Vec::new();
+        use_leaves(&item.tree, &mut Vec::new(), &mut leaves);
+        for leaf in leaves {
+            let (Some(alias), Some(source_name)) = (leaf.name, leaf.source_name) else {
+                continue;
+            };
+            let file = match leaf.path.first().map(String::as_str) {
+                Some("crate") if leaf.path.len() > 1 => {
+                    format!("{SOURCE_ROOT}/{}{MODULE_FILE_SUFFIX}", leaf.path[1..].join("/"))
+                }
+                Some("workspace_runtime") if leaf.path.len() > 1 => format!(
+                    "{RUNTIME_SOURCE_ROOT}/{}{MODULE_FILE_SUFFIX}",
+                    leaf.path[1..].join("/")
+                ),
+                _ => continue,
+            };
+            let direct = (file.clone(), source_name.clone());
+            let method_owner = format!("{source_name}{QUALIFIER_SEPARATOR}");
+            if sites.contains(&direct)
+                || sites.iter().any(|(site_file, function)| {
+                    site_file == &file && function.starts_with(&method_owner)
+                })
+            {
+                imports.insert(alias, direct);
+            }
+        }
+    }
+    imports
+}
+
+fn called_engine_helper(
+    command_file: &str,
+    call: &[String],
+    imports: &BTreeMap<String, (String, String)>,
+    sites: &BTreeSet<(String, String)>,
+) -> Option<String> {
+    let name = call.last()?;
+    let location = match call {
+        [_] => {
+            imports.get(name).cloned().unwrap_or_else(|| (command_file.to_owned(), name.clone()))
+        }
+        [module, _] => {
+            if let Some((file, owner)) = imports.get(module) {
+                (file.clone(), format!("{owner}{QUALIFIER_SEPARATOR}{name}"))
+            } else {
+                let direct = format!("{SOURCE_ROOT}/{module}{MODULE_FILE_SUFFIX}");
+                if crate_file(&direct).is_file() {
+                    (direct, name.clone())
+                } else {
+                    (command_file.to_owned(), format!("{module}{QUALIFIER_SEPARATOR}{name}"))
+                }
+            }
+        }
+        [root, module, _] if root == "crate" => {
+            (format!("{SOURCE_ROOT}/{module}{MODULE_FILE_SUFFIX}"), name.clone())
+        }
+        [root, module, owner, _] if root == "crate" => (
+            format!("{SOURCE_ROOT}/{module}{MODULE_FILE_SUFFIX}"),
+            format!("{owner}{QUALIFIER_SEPARATOR}{name}"),
+        ),
+        _ => return None,
+    };
+    sites.contains(&location).then_some(location.1)
 }
 
 fn engine_callable_site_count() -> usize {
@@ -2686,9 +2861,39 @@ fn verified_admitted_identity_core_commands(universe: &Universe) -> BTreeSet<Str
 
 #[test]
 fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
+    let imported_helper = "resolve_review_pull_request_id_impl";
+    let synthetic_sites =
+        BTreeSet::from([(REVIEW_ANALYSIS_SOURCE.to_owned(), imported_helper.to_owned())]);
+    let imported_source: File = syn::parse_quote! {
+        use crate::review_analysis_commands::resolve_review_pull_request_id_impl as resolve;
+    };
+    let imported = imported_engine_helpers(&imported_source, &synthetic_sites);
+    assert_eq!(
+        called_engine_helper(
+            "src/agent_run_commands.rs",
+            &["resolve".to_owned()],
+            &imported,
+            &synthetic_sites,
+        ),
+        Some(imported_helper.to_owned())
+    );
+    assert_eq!(
+        called_engine_helper(
+            "src/agent_run_commands.rs",
+            &[imported_helper.to_owned()],
+            &BTreeMap::new(),
+            &synthetic_sites,
+        ),
+        None
+    );
     let universe = universe();
     let admitted_identity_core = verified_admitted_identity_core_commands(&universe);
-    let helpers = engine_helper_names();
+    let helpers = engine_helper_sites();
+    let helper_imports: BTreeMap<_, _> = universe
+        .files
+        .iter()
+        .map(|file| (file.clone(), imported_engine_helpers(&parse(file), &helpers)))
+        .collect();
     let ipc = parse(IPC_COMMAND_MODULE);
     let ipc_helpers = free_functions(&ipc);
     for (command, helper, validator, argument) in PRE_GRANT_INPUT_VALIDATORS {
@@ -2767,13 +2972,19 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
         if scan.engine_sites > 0 && !admitted_identity_core.contains(name) {
             escaping.push(format!("{name} names {GIT_ENGINE} outside a chokepoint closure"));
         }
-        for helper in scan.calls.intersection(&helpers) {
+        let command_file = universe.command_files.get(name).expect("registered command module");
+        let imports = helper_imports.get(command_file).expect("registered command imports");
+        for helper in scan
+            .call_paths
+            .iter()
+            .filter_map(|call| called_engine_helper(command_file, call, imports, &helpers))
+        {
             if name.as_str() == RECENT_REPOSITORY_DISCOVERY_COMMAND
-                && helper.as_str() == RECENT_REPOSITORY_DISCOVERY_HELPER
+                && helper == RECENT_REPOSITORY_DISCOVERY_HELPER
             {
                 recent_repository_discovery.insert((name.clone(), helper.clone()));
             } else if !PRE_GRANT_INPUT_VALIDATORS.iter().any(|(command, validator_helper, _, _)| {
-                name.as_str() == *command && helper.as_str() == *validator_helper
+                name.as_str() == *command && helper == *validator_helper
             }) {
                 escaping
                     .push(format!("{name} calls the engine-reaching helper `{helper}` directly"));
@@ -3358,7 +3569,7 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
          root and pinned request instead of a user checkout grant"
     );
 
-    let helpers = engine_helper_names();
+    let helpers = engine_helper_sites();
     assert_eq!(
         helpers.len(),
         engine_callable_site_count(),
@@ -3373,8 +3584,7 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
         .collect();
     assert!(
         ambiguous.is_empty(),
-        "these engine-reaching helpers are ambiguous or absent: {ambiguous:?}; this audit \
-         recognises calls by name and requires exactly one definition for every helper"
+        "these engine-reaching helpers are ambiguous or absent by module path: {ambiguous:?}"
     );
 }
 
@@ -5401,6 +5611,7 @@ fn gitvane_core_engine_calls_are_traced_inside_and_outside_dispatch_closures() {
     assert!(functions.len() >= CORE_ENGINE_FUNCTION_FLOOR);
     assert!(modules.contains(CORE_STACK_MODULE));
     let guarded: Block = syn::parse_quote!({
+        use gitvane_core::review_drafts::resolve_review_draft_anchors;
         run_repository_operation(None, repo, move |workdir| {
             resolve_review_draft_anchors(workdir, base_oid, head_oid, requests)
         })
@@ -5423,6 +5634,11 @@ fn gitvane_core_engine_calls_are_traced_inside_and_outside_dispatch_closures() {
     let non_engine: Block =
         syn::parse_quote!({ gitvane_core::stack_commands::path_to_utf8_owned(path) });
     assert_eq!(EngineScan::of_block(&non_engine).engine_sites, 0);
+    let provider_identity: Block = syn::parse_quote!({
+        use gitvane_core::provider_commands::repository_identity;
+        repository_identity(scope, repository)
+    });
+    assert_eq!(EngineScan::of_block(&provider_identity).engine_sites, 0);
     let shadowing: [syn::ItemUse; 6] = [
         syn::parse_quote!(
             use gitvane_core::stack_commands::apply_stack_restack_impl;
@@ -5543,9 +5759,9 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
     let sources = library_sources();
     for (file, helper) in ADMISSION_HELPERS {
         assert_eq!(
-            library.definitions.get(helper).copied(),
+            library.definitions.get(&(file.to_owned(), helper.to_owned())).copied(),
             Some(1),
-            "admission helper {helper} is recognised by name and must be defined exactly once"
+            "admission helper {helper} must be defined exactly once in {file}"
         );
         let body = ADMISSION_HELPER_BODIES.with(|helpers| helpers.get(helper).cloned());
         let Some(body) = body else { panic!("admission helper {helper} was not loaded") };

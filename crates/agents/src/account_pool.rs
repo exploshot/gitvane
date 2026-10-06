@@ -156,6 +156,10 @@ impl AccountLeaseGuard {
         self.lease.as_ref().ok_or_else(invalid)
     }
 
+    pub fn leased_account(&self) -> Result<ModelAccount> {
+        self.pool.leased_account(self.lease()?)
+    }
+
     pub fn resume(&mut self, package: &PoolPackage) -> Result<PoolAdmission> {
         if self.lease.is_some() || package.run_id != self.run_id {
             return Err(invalid());

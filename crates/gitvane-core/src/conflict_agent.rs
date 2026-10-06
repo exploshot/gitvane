@@ -1,7 +1,8 @@
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
-use shared_errors::{AgentHistoryRejection, ConflictAgentRefusal, Error, Result};
+use shared_errors::{AgentHistoryRejection, AgentRunError, ConflictAgentRefusal, Error, Result};
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
@@ -10,14 +11,13 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::ModelField;
 use shared_types::{
     ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentProposal,
-    StackOperation, StackOperationState,
+    StackOperation,
 };
 use store::SqlStore;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::conflict_agent::{
-    ConflictAgentAdmission, accept_conflict_agent_proposal, bundle_for_paused_node,
-    proposal_from_output,
+    ConflictAgentAdmission, bundle_for_paused_node, proposal_from_output, verified_paused_node,
 };
 
 use crate::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
@@ -46,15 +46,51 @@ fn repository_identity(repository: &ConflictAgentAdmission) -> Result<String> {
         .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))
 }
 
-fn paused_worktree<'a>(operation: &'a StackOperation, branch_name: &str) -> Result<&'a str> {
-    let StackOperationState::Paused { pauses } = &operation.state else {
+async fn cancel_dispatched_run(
+    store: &SqlStore,
+    services: &RunServices,
+    run_id: AgentRunId,
+) -> Result<()> {
+    loop {
+        let current = store.get_agent_run(run_id).await?.run;
+        if matches!(
+            current.state,
+            RunState::Completed | RunState::Failed | RunState::Cancelled | RunState::Cancelling
+        ) {
+            return Ok(());
+        }
+        match services.cancel(run_id, current.revision).await {
+            Ok(_) => return Ok(()),
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => continue,
+            Err(error @ Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } }) => {
+                let latest = store.get_agent_run(run_id).await?.run;
+                if matches!(
+                    latest.state,
+                    RunState::Completed | RunState::Failed | RunState::Cancelled
+                ) {
+                    return Ok(());
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+pub async fn reconcile_dispatched_draft<F, Fut>(
+    store: &SqlStore,
+    run_id: AgentRunId,
+    cancel: F,
+) -> Result<()>
+where
+    F: FnOnce(AgentRunId) -> Fut,
+    Fut: Future<Output = Result<()>>,
+{
+    cancel(run_id).await?;
+    if !store::settle_conflict_agent_draft(store, run_id, false).await? {
         return Err(refused(ConflictAgentRefusal::Unavailable));
-    };
-    pauses
-        .iter()
-        .find(|pause| pause.branch_name == branch_name)
-        .map(|pause| pause.worktree_path.as_str())
-        .ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))
+    }
+    Ok(())
 }
 
 pub fn validate_dispatch_bundle_size(bundle: &ConflictAgentBundle) -> Result<()> {
@@ -110,7 +146,16 @@ pub async fn bundle(
         get_stack_operation_impl(&STACK_SERVICES, store, repository.identity_path()?, operation_id)
             .await
             .map_err(operation_error)?;
-    bundle_for_paused_node(repository.canonical()?, &operation, branch_name)
+    let bundle = bundle_for_paused_node(repository.canonical()?, &operation, branch_name)?;
+    finish_bundle_read(repository, bundle)
+}
+
+pub fn finish_bundle_read(
+    repository: &ConflictAgentAdmission,
+    bundle: ConflictAgentBundle,
+) -> Result<ConflictAgentBundle> {
+    repository.validate()?;
+    Ok(bundle)
 }
 
 pub struct PausedNodeTarget<'a> {
@@ -159,8 +204,18 @@ pub async fn dispatch(
     )?;
     repository.validate()?;
     let run = services.submit(request).await?;
-    store::record_conflict_agent_run(store, repository_id, run.run_id, bundle).await?;
-    repository.validate()?;
+    let recorded = store::record_conflict_agent_run(store, repository_id, run.run_id, bundle).await;
+    if let Err(error) = recorded {
+        cancel_dispatched_run(store, services, run.run_id).await?;
+        return Err(error);
+    }
+    if let Err(error) = repository.validate() {
+        reconcile_dispatched_draft(store, run.run_id, |run_id| {
+            cancel_dispatched_run(store, services, run_id)
+        })
+        .await?;
+        return Err(error);
+    }
     Ok(run)
 }
 
@@ -300,15 +355,19 @@ pub fn accept(
     proposal: ConflictAgentProposal,
     accepted: bool,
 ) -> Result<()> {
-    let current = bundle_for_paused_node(repository_path, operation, &bundle.node().branch_name)?;
-    if current != *bundle {
-        return Err(refused(ConflictAgentRefusal::NodeMismatch));
+    verified_paused_node(repository_path, operation, &bundle.node().branch_name)?
+        .accept(bundle, proposal, accepted)
+}
+
+pub async fn settle_accepted_draft(
+    store: &SqlStore,
+    repository: &ConflictAgentAdmission,
+    run_id: AgentRunId,
+) -> Result<()> {
+    if !store::settle_conflict_agent_draft(store, run_id, true).await? {
+        return Err(refused(ConflictAgentRefusal::Unavailable));
     }
-    let resolutions = accept_conflict_agent_proposal(bundle, proposal, accepted)?;
-    git_engine::resolve_merge_conflicts(
-        paused_worktree(operation, &bundle.node().branch_name)?,
-        &resolutions,
-    )
+    repository.validate()
 }
 
 pub async fn accept_stored(
@@ -343,9 +402,5 @@ pub async fn accept_stored(
     }
     let proposal = draft.proposal.ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))?;
     accept(repository.canonical()?, &operation, &draft.bundle, proposal, accepted)?;
-    repository.validate()?;
-    if !store::settle_conflict_agent_draft(store, run_id, true).await? {
-        return Err(refused(ConflictAgentRefusal::Unavailable));
-    }
-    Ok(())
+    settle_accepted_draft(store, repository, run_id).await
 }

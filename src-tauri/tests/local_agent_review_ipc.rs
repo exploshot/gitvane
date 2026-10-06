@@ -1,7 +1,59 @@
+use git2::{Oid, Repository, Signature, Time};
 use ngg::error::{IpcError, IpcErrorCode};
-use ngg::local_agent_review_commands::classify_local_agent_review_admission;
+use ngg::ipc::dispatch::{
+    GrantSource, grant_repository_to_scope, remove_repository_grant,
+    repository_identity_from_directory,
+};
+use ngg::local_agent_review_commands::{
+    classify_local_agent_review_admission, start_admitted_local_agent_review,
+};
 use shared_errors::Error;
-use shared_types::local_agent_review::LocalAgentReviewAvailability;
+use shared_types::agent_runtime::AgentRunRequest;
+use shared_types::local_agent_review::{
+    LocalAgentReviewAvailability, LocalAgentReviewOutcome, StartLocalAgentReviewRequest,
+};
+use shared_types::{LocalPullRequestId as SharedLocalPullRequestId, LocalPullRequestRevisionOid};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use workspace_runtime::local_agent_review::LocalReviewer;
+
+const REVIEW_ID: &str = "revocation-review";
+const REVIEW_FILE: &str = "fixture.txt";
+const FILE_MODE: i32 = 0o100644;
+const REVIEW_OUTPUT: &str = r#"{"dependencyAudit":"Dependency status unknown.","apiAudit":"API change checked.","suggestions":[]}"#;
+
+struct RevokingReviewer {
+    identity: String,
+    revoke: bool,
+}
+
+impl LocalReviewer for RevokingReviewer {
+    fn review<'a>(
+        &'a self,
+        _request: AgentRunRequest,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.revoke {
+                assert!(remove_repository_grant(&self.identity)?);
+            }
+            Ok(Some(REVIEW_OUTPUT.to_owned()))
+        })
+    }
+}
+
+fn review_commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
+    let blob = repository.blob(content.as_bytes()).expect("blob");
+    let mut builder = repository.treebuilder(None).expect("tree builder");
+    builder.insert(REVIEW_FILE, blob, FILE_MODE).expect("tree entry");
+    let tree = repository.find_tree(builder.write().expect("tree id")).expect("tree");
+    let parents = parent.map(|oid| vec![repository.find_commit(oid).expect("parent")]);
+    let parents = parents.as_deref().unwrap_or(&[]);
+    let parents = parents.iter().collect::<Vec<_>>();
+    let signature =
+        Signature::new("Fixture", "fixture@example.test", &Time::new(1, 0)).expect("signature");
+    repository.commit(None, &signature, &signature, "fixture", &tree, &parents).expect("commit")
+}
 
 #[test]
 fn admission_preserves_distinct_unavailable_states_and_unrelated_errors() {
@@ -20,4 +72,61 @@ fn admission_preserves_distinct_unavailable_states_and_unrelated_errors() {
     ));
     let error = classify_local_agent_review_admission(unrelated).expect_err("unrelated failure");
     assert_eq!(error.code, IpcErrorCode::Validation);
+}
+
+#[tokio::test]
+async fn grant_revoked_during_review_blocks_post_review_read_and_report_save() {
+    let repository_directory = tempfile::tempdir().expect("repository directory");
+    let canonical = repository_directory.path().canonicalize().expect("canonical repository");
+    let repository = Repository::init(&canonical).expect("repository");
+    let base = review_commit(&repository, None, "old\n");
+    let head = review_commit(&repository, Some(base), "new\n");
+    let path = canonical.to_str().expect("repository path").to_owned();
+    let created = git_engine::create_local_pull_request(
+        &path,
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+            title: "review".to_owned(),
+            base: base.to_string(),
+            head: head.to_string(),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("create review");
+    let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
+        panic!("review creation refused")
+    };
+    let identity = repository_identity_from_directory(&canonical).expect("identity");
+    let identity_text = identity.as_str().to_owned();
+    grant_repository_to_scope(identity, &canonical, GrantSource::UserDialog).expect("grant");
+    let store_directory = tempfile::tempdir().expect("store directory");
+    let store = Arc::new(store::open_app_sql_store(store_directory.path()).expect("store"));
+    let request = StartLocalAgentReviewRequest {
+        repository_path: path.clone(),
+        local_pull_request_id: SharedLocalPullRequestId::new(REVIEW_ID),
+        expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid),
+    };
+    let available = start_admitted_local_agent_review(
+        &RevokingReviewer { identity: identity_text.clone(), revoke: false },
+        Arc::clone(&store),
+        request.clone(),
+    )
+    .await
+    .expect("available review");
+    assert!(matches!(available, LocalAgentReviewOutcome::Available(_)));
+    let outcome = start_admitted_local_agent_review(
+        &RevokingReviewer { identity: identity_text, revoke: true },
+        Arc::clone(&store),
+        request,
+    )
+    .await
+    .expect("typed outcome");
+    assert!(matches!(
+        outcome,
+        LocalAgentReviewOutcome::Unavailable(LocalAgentReviewAvailability::RepositoryUnavailable)
+    ));
+    let saved = store::list_local_agent_reviews(&store, path, REVIEW_ID.to_owned(), i64::MIN)
+        .await
+        .expect("saved reports");
+    assert_eq!(saved.len(), 1);
 }

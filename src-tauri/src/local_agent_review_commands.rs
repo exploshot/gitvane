@@ -7,7 +7,7 @@ use shared_types::local_agent_review::{
 };
 use tauri::State;
 use workspace_runtime::agent_runs::RunServices;
-use workspace_runtime::local_agent_review;
+use workspace_runtime::local_agent_review::{self, LocalReviewer};
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
@@ -54,9 +54,18 @@ pub async fn get_local_agent_review_capability(
 #[tauri::command]
 #[specta::specta]
 pub async fn start_local_agent_review(
-    mut request: StartLocalAgentReviewRequest,
+    request: StartLocalAgentReviewRequest,
     services: State<'_, Arc<RunServices>>,
     store: State<'_, Arc<store::SqlStore>>,
+) -> Result<LocalAgentReviewOutcome, IpcError> {
+    start_admitted_local_agent_review(services.inner().as_ref(), Arc::clone(store.inner()), request)
+        .await
+}
+
+pub async fn start_admitted_local_agent_review(
+    reviewer: &dyn LocalReviewer,
+    store: Arc<store::SqlStore>,
+    mut request: StartLocalAgentReviewRequest,
 ) -> Result<LocalAgentReviewOutcome, IpcError> {
     if let Err(error) =
         run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
@@ -71,18 +80,38 @@ pub async fn start_local_agent_review(
         Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
     };
     request.repository_path = path;
-    match local_agent_review::start_local_agent_review(
-        services.inner().as_ref(),
-        store.inner().as_ref(),
-        request,
-    )
+    let repository_path = request.repository_path.clone();
+    let prepared =
+        match run_repository_operation(repository_path.clone(), GitOperationKind::Read, move || {
+            local_agent_review::prepare_local_agent_review(request)
+        })
+        .await
+        {
+            Ok(Ok(prepared)) => prepared,
+            Ok(Err(reason)) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+            Err(error) => return unavailable_review(error),
+        };
+    let reviewed = reviewer.review(prepared.run_request()).await;
+    match run_repository_operation(repository_path, GitOperationKind::Read, move || {
+        block_on(local_agent_review::complete_local_agent_review(
+            store.as_ref(),
+            prepared,
+            reviewed,
+        ))
+    })
     .await
     {
         Ok(outcome) => Ok(outcome),
-        Err(_) => Ok(LocalAgentReviewOutcome::Unavailable(
-            LocalAgentReviewAvailability::StorageUnavailable,
-        )),
+        Err(error) => unavailable_review(error),
     }
+}
+
+fn unavailable_review(error: IpcError) -> Result<LocalAgentReviewOutcome, IpcError> {
+    let reason = match classify_local_agent_review_admission(error) {
+        Ok(reason) => reason,
+        Err(_) => LocalAgentReviewAvailability::StorageUnavailable,
+    };
+    Ok(LocalAgentReviewOutcome::Unavailable(reason))
 }
 
 #[tauri::command]

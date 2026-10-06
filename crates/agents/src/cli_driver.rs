@@ -306,12 +306,7 @@ impl AgentLaunchRequest {
     }
 
     pub fn with_environment(&self, environment: Vec<(String, String)>) -> Result<Self> {
-        Self::new(
-            self.input.clone(),
-            self.mcp_config_path.clone(),
-            self.available_models.clone(),
-            environment,
-        )
+        Self::new(self.input.clone(), self.available_models.clone(), environment)
     }
 
     pub fn supports_model(&self, model: &ModelField) -> bool {

@@ -6,6 +6,9 @@ use shared_errors::{
     SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
 };
 
+const FILTERED_PATH_COUNT: usize = 1;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 24;
+
 #[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
@@ -26,6 +29,13 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         (
             AgentRunError::IsolationUnavailable { required: "microVm".into() },
             IpcErrorCode::AgentRunIsolationUnavailable,
+        ),
+        (
+            AgentRunError::FilteredWorktreeUnavailable {
+                driver: "fixture".into(),
+                path_count: FILTERED_PATH_COUNT,
+            },
+            IpcErrorCode::AgentRunFilteredWorktreeUnavailable,
         ),
         (
             AgentRunError::SessionUnavailable { run_id: "run".into() },
@@ -71,9 +81,9 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     ];
     let mapped =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
-    assert!(!cases.is_empty());
-    assert!(mapped >= cases.len());
-    assert_eq!(cases.len(), mapped);
+    assert!(mapped > 0);
+    assert_eq!(cases.len(), EXPECTED_AGENT_RUN_ERROR_CODE_COUNT);
+    assert_eq!(mapped, EXPECTED_AGENT_RUN_ERROR_CODE_COUNT);
     for (reason, expected) in cases {
         let error = Error::AgentRun { reason };
         let ipc = IpcError::from(&error);

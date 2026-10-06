@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 23;
+const EXPECTED_RUN_ERRORS: usize = 24;
 
 #[test]
 fn agent_run_errors_have_distinct_codes_and_classes() {
@@ -32,6 +32,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
         (
             AgentRunError::IsolationUnavailable { required: "microVm".into() },
             "agent_run_isolation_unavailable",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::FilteredWorktreeUnavailable { driver: "lfs".into(), path_count: 1 },
+            "agent_run_filtered_worktree_unavailable",
             ErrorClass::Refused,
         ),
         (

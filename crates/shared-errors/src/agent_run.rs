@@ -18,6 +18,8 @@ pub enum AgentRunError {
     PoolNoAccounts,
     #[error("required agent run isolation {required} is unavailable")]
     IsolationUnavailable { required: String },
+    #[error("agent worktree requires filter {driver} for {path_count} paths")]
+    FilteredWorktreeUnavailable { driver: String, path_count: usize },
     #[error("agent run {run_id} has no recorded microVM session")]
     SessionUnavailable { run_id: String },
     #[error("repository lease is occupied by {owner} on task {task_id}")]

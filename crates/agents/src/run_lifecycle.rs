@@ -6,7 +6,8 @@ use crate::{
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, create_agent_worktree, identify_agent_worktree,
-    inspect_agent_worktree, remove_clean_agent_worktree, repository_identity,
+    inspect_agent_worktree, refuse_filtered_agent_worktree, remove_clean_agent_worktree,
+    repository_identity,
 };
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, LeaseError, MicroVmRefusal, MicroVmStage, Result,
@@ -1180,6 +1181,28 @@ impl RunLifecycle {
             &RepositoryLeaseScope { repository_path: &context.repository_path, permit },
         )
         .await?;
+        let worktree_path = context.worktree.canonical_path.clone();
+        let filter_check =
+            tokio::task::spawn_blocking(move || refuse_filtered_agent_worktree(&worktree_path))
+                .await
+                .map_err(|_| persistence())?;
+        match filter_check {
+            Err(
+                error @ Error::AgentRun {
+                    reason: AgentRunError::FilteredWorktreeUnavailable { .. },
+                },
+            ) => {
+                self.transition(
+                    run_id,
+                    revision,
+                    RunTransition::Failed(RunFailure::IsolationUnavailable),
+                    now_ms,
+                )
+                .await?;
+                return Err(error);
+            }
+            result => result?,
+        }
         let handle = self.start_with_fence(&current, permit, context).await?;
         match self
             .transition(run_id, revision, RunTransition::Started(self.runner.isolation()), now_ms)

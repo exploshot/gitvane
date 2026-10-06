@@ -485,6 +485,13 @@ impl LaneDispatcher {
             model: model.as_str().to_owned(),
             version: adapter.version(profile),
         };
+        self.pool.record_lane(
+            lease.lease()?,
+            adapter.lane(),
+            provenance.vendor,
+            &provenance.model,
+            provenance.version,
+        )?;
         Ok(LaneDispatch { lease, lane: adapter.lane(), provenance, launch })
     }
 }

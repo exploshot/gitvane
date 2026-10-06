@@ -112,6 +112,33 @@ diesel::table! {
 }
 
 diesel::table! {
+    model_pool_bindings (run_id, generation) {
+        run_id -> Text,
+        generation -> BigInt,
+        account_id -> Text,
+        model -> Nullable<Text>,
+        lane -> Nullable<Text>,
+        vendor -> Nullable<Text>,
+        version -> Nullable<Text>,
+        taken_at_ms -> Nullable<BigInt>,
+        released_at_ms -> Nullable<BigInt>,
+        limit_kind -> Nullable<Text>,
+        limit_source -> Nullable<Text>,
+        reset_kind -> Nullable<Text>,
+        reset_at_ms -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    model_pool_capacity_samples (id) {
+        id -> Integer,
+        observed_at_ms -> BigInt,
+        eligible_slots -> BigInt,
+        cooling_slots -> BigInt,
+    }
+}
+
+diesel::table! {
     agent_runs (run_id) {
         run_id -> Text,
         run_group_id -> Text,
@@ -1018,6 +1045,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     mcp_tool_approvals,
     agent_runs,
     model_account_pool_state,
+    model_pool_bindings,
+    model_pool_capacity_samples,
     agent_run_steps,
     agent_artifacts,
     agent_run_provenance,

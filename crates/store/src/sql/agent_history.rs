@@ -21,7 +21,9 @@ use shared_types::agent_runtime::{AgentRun, AgentRunId, WorktreeDisposition};
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRepository};
 use crate::sql::error::{sql_err, write_transaction};
-use crate::sql::schema::{agent_artifacts, agent_runs, bus_principals, microvm_sessions};
+use crate::sql::schema::{
+    agent_artifacts, agent_runs, bus_principals, microvm_sessions, model_pool_bindings,
+};
 use crate::sql::worker::SqlStore;
 
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -503,6 +505,8 @@ impl SqlStore {
                     ))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                 diesel::delete(microvm_sessions::table.filter(microvm_sessions::run_id.eq_any(&selected)))
+                    .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                diesel::delete(model_pool_bindings::table.filter(model_pool_bindings::run_id.eq_any(&selected)))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                 let removed = diesel::delete(agent_runs::table.filter(agent_runs::run_id.eq_any(&selected)))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;

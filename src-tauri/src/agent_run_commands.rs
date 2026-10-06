@@ -16,9 +16,11 @@ use shared_types::agent_runtime::{
     AgentWorktreeOwnershipSnapshot,
 };
 use shared_types::microvm::SessionDescription;
+use shared_types::model_pool_history::ModelPoolObservability;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
@@ -215,6 +217,22 @@ pub async fn get_agent_run_detail(
         .detail(run_id, after_step_sequence, after_artifact_id, limit)
         .await
         .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_model_pool_observability(
+    run_id: AgentRunId,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<ModelPoolObservability, IpcError> {
+    let clock_error = || {
+        IpcError::from(Error::AgentHistory {
+            reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
+        })
+    };
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| clock_error())?;
+    let now_ms = i64::try_from(elapsed.as_millis()).map_err(|_| clock_error())?;
+    store.get_model_pool_observability(run_id, now_ms).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

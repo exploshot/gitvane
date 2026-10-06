@@ -1,5 +1,5 @@
 use diesel::prelude::*;
-use diesel::sql_types::{Binary, Integer, Text};
+use diesel::sql_types::{BigInt, Binary, Integer, Text};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{AccountRegistryRejection as Rejection, AgentRunError, Error, Result};
@@ -7,6 +7,9 @@ use shared_types::account_registry::{
     AccountId, AccountProfile, AccountRegistry, AccountSelection, RepositoryAccountOverride,
     ToolAccountSelection,
 };
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_tooling::ModelLane;
+use shared_types::agent_tooling::{LimitKind, LimitSignal, ModelField, ResetTime};
 
 use crate::account_registry;
 use crate::sql::error::write_transaction;
@@ -20,6 +23,19 @@ const REGISTRY_KEY: &str = "current";
 const REGISTRY_ENCODING_VERSION: u8 = 1;
 const FIELD_ACCOUNTS: &str = "accounts";
 const REGISTRY_MUTATION_OPERATION: &str = "model_account_registry_mutation";
+const POOL_HISTORY_OPERATION: &str = "model_pool_history";
+const POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
+const POOL_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
+pub const DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 1_000;
+pub const MAX_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 10_000;
+
+#[derive(Clone)]
+pub struct PoolTransitionContext {
+    pub observed_at_ms: i64,
+    pub model: Option<String>,
+    pub signal: Option<LimitSignal>,
+    pub max_capacity_samples: u32,
+}
 
 pub enum AccountRegistryMutation {
     Add(AccountProfile),
@@ -43,7 +59,19 @@ struct RegistryRow {
     payload: Vec<u8>,
 }
 
-#[derive(Deserialize)]
+#[derive(QueryableByName)]
+struct LaneRow {
+    #[diesel(sql_type = diesel::sql_types::Nullable<Text>)]
+    lane: Option<String>,
+    #[diesel(sql_type = diesel::sql_types::Nullable<Text>)]
+    vendor: Option<String>,
+    #[diesel(sql_type = diesel::sql_types::Nullable<Text>)]
+    model: Option<String>,
+    #[diesel(sql_type = diesel::sql_types::Nullable<Text>)]
+    version: Option<String>,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
 struct PoolLeaseGuard {
     account_id: AccountId,
     generation: u64,
@@ -53,11 +81,17 @@ struct PoolLeaseGuard {
 struct PoolAccountGuard {
     account: PoolModelAccountGuard,
     held: usize,
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    cooling: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
 struct PoolModelAccountGuard {
     id: AccountId,
+    #[serde(default)]
+    concurrency_cap: usize,
 }
 
 #[derive(Deserialize)]
@@ -223,7 +257,164 @@ fn persistence() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
 }
 
+fn limit_kind(kind: LimitKind) -> &'static str {
+    match kind {
+        LimitKind::Rate => "rate",
+        LimitKind::SpendCap => "spend_cap",
+        LimitKind::Quota => "quota",
+        LimitKind::Unknown => "unknown",
+    }
+}
+
+fn reset_kind(reset: ResetTime) -> &'static str {
+    match reset {
+        ResetTime::Stated { .. } => "stated",
+        ResetTime::Estimated { .. } => "estimated",
+        ResetTime::Absent => "absent",
+    }
+}
+
+fn record_pool_transition(
+    connection: &mut diesel::SqliteConnection,
+    prior: Option<&PoolStateGuard>,
+    proposed: &PoolStateGuard,
+    context: &PoolTransitionContext,
+) -> Result<()> {
+    if context.observed_at_ms <= 0
+        || context.max_capacity_samples == 0
+        || context.max_capacity_samples > MAX_POOL_CAPACITY_SAMPLE_LIMIT
+    {
+        return Err(persistence());
+    }
+    let reset_at_ms = context.signal.as_ref().and_then(|signal| match signal.reset() {
+        ResetTime::Stated { at_ms } | ResetTime::Estimated { at_ms } => Some(at_ms.value()),
+        ResetTime::Absent => None,
+    });
+    for (run_id, lease) in prior.into_iter().flat_map(|state| &state.leases) {
+        if proposed.leases.get(run_id) == Some(lease) {
+            continue;
+        }
+        let generation = i64::try_from(lease.generation).map_err(|_| persistence())?;
+        let changed = diesel::sql_query(
+            "UPDATE model_pool_bindings SET released_at_ms = ?, limit_kind = ?, limit_source = ?, reset_kind = ?, reset_at_ms = ? WHERE run_id = ? AND generation = ? AND released_at_ms IS NULL",
+        )
+        .bind::<BigInt, _>(context.observed_at_ms)
+        .bind::<diesel::sql_types::Nullable<Text>, _>(context.signal.as_ref().map(|signal| limit_kind(signal.kind())))
+        .bind::<diesel::sql_types::Nullable<Text>, _>(context.signal.as_ref().map(LimitSignal::source))
+        .bind::<diesel::sql_types::Nullable<Text>, _>(context.signal.as_ref().map(|signal| reset_kind(signal.reset())))
+        .bind::<diesel::sql_types::Nullable<BigInt>, _>(reset_at_ms)
+        .bind::<Text, _>(run_id)
+        .bind::<BigInt, _>(generation)
+        .execute(connection)
+        .map_err(|_| persistence())?;
+        if changed != 1 {
+            return Err(persistence());
+        }
+    }
+    for (run_id, lease) in &proposed.leases {
+        if prior.is_some_and(|state| state.leases.get(run_id) == Some(lease)) {
+            continue;
+        }
+        let model = context.model.as_ref().ok_or_else(persistence)?;
+        ModelField::new(model.clone())?;
+        let generation = i64::try_from(lease.generation).map_err(|_| persistence())?;
+        diesel::sql_query(
+            "INSERT INTO model_pool_bindings (run_id, generation, account_id, model, taken_at_ms) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<BigInt, _>(generation)
+        .bind::<Text, _>(lease.account_id.as_str())
+        .bind::<Text, _>(model)
+        .bind::<BigInt, _>(context.observed_at_ms)
+        .execute(connection)
+        .map_err(|_| persistence())?;
+    }
+    let (eligible, cooling) = proposed.accounts.iter().filter(|entry| entry.enabled).try_fold(
+        (0usize, 0usize),
+        |(eligible, cooling), entry| {
+            let free = entry.account.concurrency_cap.saturating_sub(entry.held);
+            if entry.cooling.is_some() {
+                Ok::<_, Error>((eligible, cooling.checked_add(free).ok_or_else(persistence)?))
+            } else {
+                Ok::<_, Error>((eligible.checked_add(free).ok_or_else(persistence)?, cooling))
+            }
+        },
+    )?;
+    diesel::sql_query(
+        "INSERT INTO model_pool_capacity_samples (observed_at_ms, eligible_slots, cooling_slots) VALUES (?, ?, ?)",
+    )
+    .bind::<BigInt, _>(context.observed_at_ms)
+    .bind::<BigInt, _>(i64::try_from(eligible).map_err(|_| persistence())?)
+    .bind::<BigInt, _>(i64::try_from(cooling).map_err(|_| persistence())?)
+    .execute(connection)
+    .map_err(|_| persistence())?;
+    diesel::sql_query(
+        "DELETE FROM model_pool_capacity_samples WHERE id NOT IN (SELECT id FROM model_pool_capacity_samples ORDER BY id DESC LIMIT ?)",
+    )
+    .bind::<BigInt, _>(i64::from(context.max_capacity_samples))
+    .execute(connection)
+    .map_err(|_| persistence())?;
+    Ok(())
+}
+
 impl SqlStore {
+    pub fn annotate_model_pool_binding(
+        &self,
+        run_id: AgentRunId,
+        generation: u64,
+        account_id: AccountId,
+        lane: ModelLane,
+        vendor: String,
+        model: String,
+        version: String,
+    ) -> Result<()> {
+        ModelField::new(model.clone())?;
+        ModelField::new(version.clone())?;
+        if !matches!(vendor.as_str(), "anthropic" | "openai" | "other" | "ollama" | "lmstudio") {
+            return Err(persistence());
+        }
+        let lane = match lane {
+            ModelLane::SubscriptionCli => "subscription_cli",
+            ModelLane::ApiKey => "api_key",
+            ModelLane::LocalInference => "local_inference",
+        };
+        let generation = i64::try_from(generation).map_err(|_| persistence())?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE model_pool_bindings SET lane = ?, vendor = ?, model = ?, version = ? WHERE run_id = ? AND generation = ? AND account_id = ? AND lane IS NULL",
+            )
+            .bind::<Text, _>(lane)
+            .bind::<Text, _>(&vendor)
+            .bind::<Text, _>(&model)
+            .bind::<Text, _>(&version)
+            .bind::<Text, _>(run_id.to_hex())
+            .bind::<BigInt, _>(generation)
+            .bind::<Text, _>(account_id.as_str())
+            .execute(connection)
+            .map_err(|_| persistence())?;
+            if changed == 0 {
+                let existing: LaneRow = diesel::sql_query(
+                    "SELECT lane, vendor, model, version FROM model_pool_bindings WHERE run_id = ? AND generation = ? AND account_id = ?",
+                )
+                .bind::<Text, _>(run_id.to_hex())
+                .bind::<BigInt, _>(generation)
+                .bind::<Text, _>(account_id.as_str())
+                .get_result(connection)
+                .map_err(|_| persistence())?;
+                if existing.lane.as_deref() != Some(lane)
+                    || existing.vendor.as_deref() != Some(vendor.as_str())
+                    || existing.model.as_deref() != Some(model.as_str())
+                    || existing.version.as_deref() != Some(version.as_str())
+                {
+                    return Err(persistence());
+                }
+            } else if changed != 1 {
+                return Err(persistence());
+            }
+            Ok(())
+        })
+    }
+
     pub fn load_configured_account_registry(&self) -> Result<AccountRegistry> {
         self.load_configured_account_registry_revision().map(|(registry, _)| registry)
     }
@@ -323,6 +514,15 @@ impl SqlStore {
         expected: Option<String>,
         state_json: String,
     ) -> Result<bool> {
+        self.compare_model_account_pool_state_observed(expected, state_json, None)
+    }
+
+    pub fn compare_model_account_pool_state_observed(
+        &self,
+        expected: Option<String>,
+        state_json: String,
+        context: Option<PoolTransitionContext>,
+    ) -> Result<bool> {
         if state_json.is_empty() || state_json.len() > MAX_STATE_BYTES {
             return Err(persistence());
         }
@@ -347,7 +547,7 @@ impl SqlStore {
                         return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
                     }
                 }
-                let changed = match expected {
+                let changed = match expected.as_ref() {
                     Some(previous) => diesel::sql_query(
                         "UPDATE model_account_pool_state SET state_json = ? WHERE record_key = ? AND state_json = ?",
                     )
@@ -363,6 +563,11 @@ impl SqlStore {
                     .execute(connection),
                 }
                 .map_err(|_| persistence())?;
+                if changed == 1 {
+                    if let Some(context) = &context {
+                        record_pool_transition(connection, prior.as_ref(), &proposed, context)?;
+                    }
+                }
                 Ok(changed == 1)
             })
         })

@@ -17,7 +17,8 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000083";
+const LATEST_VERSION: &str = "00000000000086";
+const ARTIFACT_VERSION: &str = "00000000000081";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
 const SETTLEMENT_VERSION: &str = "00000000000077";
 const INPUT_VERSION: &str = "00000000000073";
@@ -115,7 +116,7 @@ fn artifacts_migration_81_is_additive_and_reversible() {
     let run = record(36, REPOSITORY, 10);
     AgentRunRepository::insert(&mut connection, &run).expect("existing run");
     let applied = connection.run_next_migration(MIGRATIONS).expect("artifact migration");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(applied.to_string(), ARTIFACT_VERSION);
     let after = user_table_names(&mut connection);
     assert_eq!(after.len(), before.len() + 1);
     assert!(after.iter().any(|table| table == ARTIFACT_TABLE));
@@ -124,7 +125,7 @@ fn artifacts_migration_81_is_additive_and_reversible() {
         run
     );
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("artifact rollback");
-    assert_eq!(reverted.to_string(), LATEST_VERSION);
+    assert_eq!(reverted.to_string(), ARTIFACT_VERSION);
     assert_eq!(user_table_names(&mut connection), before);
 }
 

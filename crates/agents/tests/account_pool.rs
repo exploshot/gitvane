@@ -11,7 +11,9 @@ use shared_types::agent_tooling::{LimitKind, LimitSignal, PositiveTimestamp, Res
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use store::{AccountRegistryMutation, SqlStore, open_app_sql_store};
+use store::{
+    AccountRegistryMutation, MAX_POOL_CAPACITY_SAMPLE_LIMIT, SqlStore, open_app_sql_store,
+};
 
 const FIRST_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
 const SECOND_ACCOUNT: &str = "00000000-0000-0000-0000-000000000002";
@@ -19,6 +21,7 @@ const MODEL_FAMILY: &str = "claude";
 const NOW_MS: i64 = 10_000;
 const RESET_MS: i64 = 20_000;
 const CAP: usize = 2;
+const SAMPLE_LIMIT: u32 = 2;
 const ACCOUNT_COUNT: usize = 2;
 const RUN_ID_BYTES: usize = 16;
 const FIRST_RUN_ID: u8 = 1;
@@ -56,6 +59,22 @@ impl AccountPoolClock for FakeClock {
     fn now_ms(&self) -> Result<i64> {
         Ok(self.0.load(Ordering::SeqCst))
     }
+}
+
+#[test]
+fn capacity_sample_retention_requires_a_positive_bound() {
+    let (registry, accounts) = definitions();
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let pool = AccountPool::new(&registry, accounts, clock).expect("pool");
+    assert!(pool.with_capacity_sample_limit(0).is_err());
+    let (registry, accounts) = definitions();
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let pool = AccountPool::new(&registry, accounts, clock).expect("pool");
+    assert!(pool.with_capacity_sample_limit(MAX_POOL_CAPACITY_SAMPLE_LIMIT + 1).is_err());
+    let (registry, accounts) = definitions();
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let pool = AccountPool::new(&registry, accounts, clock).expect("pool");
+    assert!(pool.with_capacity_sample_limit(SAMPLE_LIMIT).is_ok());
 }
 
 fn account_id(raw: &str) -> AccountId {

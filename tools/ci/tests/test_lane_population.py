@@ -350,7 +350,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIn('unread_outputs_refuse_dispatch_at_retention_capacity', names)
         self.assertIn('deterministic_stream_preserves_every_output_byte', names)
         self.assertIn('failed_start_releases_pending_capacity_without_unread_output', names)
-        self.assertIn('unconfirmed_start_retains_output_capacity_until_stop_is_proven', names)
+        self.assertIn('unconfirmed_start_retains_output_capacity_without_safe_recovery', names)
         self.assertIn('cancelled_resume_before_transition_leaves_paused_capacity_free', names)
         self.assertIn('cancelled_resume_after_transition_recovers_queued_reservation', names)
         self.assertIn('cancelled_resume_requeues_when_runner_has_no_recovery_record', names)

@@ -1,3 +1,4 @@
+use crate::common;
 use shared_types::{
     LocalCheckDefinition, LocalCheckRunRefusal, LocalCheckStatus, LocalCommitOid,
     LocalPullRequestId, LocalRepositoryIdentity, PutLocalCheckDefinitionRequest,
@@ -16,9 +17,13 @@ const AUTHOR: &str = "GitVane";
 const EMAIL: &str = "checks@gitvane.invalid";
 const TITLE: &str = "Check fixture";
 const TIMEOUT_SECS: u64 = 60;
+const ISOLATED_TEST: &str = "local_checks_ipc::local_check_ipc_missing_vm_does_not_record_run";
 
 #[tokio::test]
 async fn local_check_ipc_missing_vm_does_not_record_run() {
+    if common::delegated_to_isolated_process(ISOLATED_TEST) {
+        return;
+    }
     let root = tempfile::tempdir().expect("temporary root");
     let path = root.path().join("repository");
     let repository = git2::Repository::init(&path).expect("repository");

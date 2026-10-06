@@ -76,8 +76,10 @@ impl MicroVmBackendHandle for FakeVmHandle {
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
         let session_id = self.session_id.clone();
         let stops = Arc::clone(&self.stops);
+        let status = self.status.clone();
         Box::pin(async move {
             stops.fetch_add(1, Ordering::SeqCst);
+            status.send_replace(RunnerLiveness::Fenced);
             Ok(TeardownReport {
                 session_id,
                 guest_stopped: true,

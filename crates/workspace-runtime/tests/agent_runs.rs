@@ -1001,7 +1001,12 @@ async fn replay_pages_events_beyond_the_capacity() {
     let fixture = fixture().await;
     let path = fixture.path.to_str().expect("UTF-8 path").to_owned();
     for _ in 0..=AGENT_RUN_REPLAY_CAPACITY {
-        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+        let queued = fixture
+            .services
+            .admit_queued_for_test(request(&fixture.path))
+            .await
+            .expect("queued run");
+        fixture.services.cancel(queued.run_id, queued.revision).await.expect("cancel queued run");
     }
     let first = fixture
         .services

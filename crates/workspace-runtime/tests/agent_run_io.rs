@@ -482,7 +482,7 @@ async fn failed_start_releases_pending_capacity_without_unread_output() {
 }
 
 #[tokio::test]
-async fn unconfirmed_start_retains_output_capacity_until_stop_is_proven() {
+async fn unconfirmed_start_retains_output_capacity_without_safe_recovery() {
     const OUTPUT_CAPACITY: usize = 1;
     let fixture = fixture().await;
     let services =
@@ -522,14 +522,12 @@ async fn unconfirmed_start_retains_output_capacity_until_stop_is_proven() {
     restarted.reconcile().await.expect("dead runner reconciliation");
     assert_eq!(
         fixture.store.get_agent_run(run.run_id).await.expect("settled run").run.state,
-        RunState::Failed
+        RunState::RecoveryBlocked
     );
-    fixture
-        .store
-        .reserve_agent_run_pending_output(other.run_id, OUTPUT_CAPACITY)
-        .await
-        .expect("proven dead runner released capacity");
-    fixture.store.release_agent_run_pending_output(other.run_id).await.expect("release probe");
+    assert!(matches!(
+        fixture.store.reserve_agent_run_pending_output(other.run_id, OUTPUT_CAPACITY).await,
+        Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
+    ));
 }
 
 #[tokio::test]

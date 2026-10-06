@@ -23,12 +23,19 @@ const MICROVM_MIGRATION_VERSION: &str = "00000000000063";
 const OAUTH_MIGRATION_VERSION: &str = "00000000000064";
 const SESSION_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_sessions') ORDER BY cid";
 const RESIDUE_COLUMNS: &str = "SELECT name FROM pragma_table_info('microvm_residue') ORDER BY cid";
+const ROLLED_BACK_RUN: &str = "SELECT task_ref FROM agent_runs WHERE run_id = ?";
 const MICROVM_TABLES: [&str; 2] = ["microvm_sessions", "microvm_residue"];
 
 #[derive(QueryableByName)]
 struct ColumnName {
     #[diesel(sql_type = Text)]
     name: String,
+}
+
+#[derive(QueryableByName)]
+struct RolledBackRun {
+    #[diesel(sql_type = Text)]
+    task_ref: String,
 }
 
 fn agent_run(seed: u8) -> AgentRunRecord {
@@ -133,15 +140,20 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
             .count(),
         0
     );
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survived rollback"),
-        run
-    );
+    let surviving: RolledBackRun = diesel::sql_query(ROLLED_BACK_RUN)
+        .bind::<Text, _>(run.run.run_id.to_hex())
+        .get_result(&mut connection)
+        .expect("run survived rollback");
+    assert_eq!(surviving.task_ref, run.task_ref);
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply microvm migration");
     assert_eq!(applied.to_string(), MICROVM_MIGRATION_VERSION);
     let applied_oauth = connection.run_next_migration(MIGRATIONS).expect("apply oauth migration");
     assert_eq!(applied_oauth.to_string(), OAUTH_MIGRATION_VERSION);
     connection.run_pending_migrations(MIGRATIONS).expect("restore later migrations");
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run after migration"),
+        run
+    );
     assert_eq!(user_table_names(&mut connection), full_tables);
     assert!(
         MicroVmRepository::list_unsettled_microvms(&mut connection)

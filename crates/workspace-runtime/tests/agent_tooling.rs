@@ -1,3 +1,4 @@
+use agents::guest_mcp::effective_configuration_digest;
 use agents::{RepositoryLeaseFence, RunTransition, apply_run_transition};
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -149,6 +150,14 @@ async fn workspace_fixture() -> WorkspaceFixture {
         current = next;
     }
     assert_eq!(current.run.state, RunState::Running);
+    let digest = effective_configuration_digest(&effective(&[DIFF_NAME])).expect("tool digest");
+    store::set_tool_approval_policy_digest(
+        store.as_ref(),
+        repository_identity_from_directory(&main).expect("repository identity").as_str(),
+        &digest,
+    )
+    .await
+    .expect("activate tool policy");
     WorkspaceFixture { _hold: hold, scope, store, main, linked, _scratch: scratch }
 }
 

@@ -1,5 +1,5 @@
 use agents::{
-    MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES, MIN_WORKER_OUTPUT_UPDATES,
+    MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
 use serde::Deserialize;
@@ -22,7 +22,7 @@ const WORKER_TTL: Duration = Duration::from_secs(3600);
 const WORKER_HEARTBEAT: Duration = Duration::from_secs(1);
 const WORKER_RUNTIME: Duration = Duration::from_secs(3600);
 const WORKER_STOP_WINDOW: Duration = Duration::from_secs(5);
-const WORKER_OUTPUT_UPDATES: usize = MIN_WORKER_OUTPUT_UPDATES;
+const WORKER_OUTPUT_UPDATES: usize = MAX_WORKER_OUTPUT_UPDATES;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 const THIRD_PARTY_TASK_PREFIXES: &[&str] =
     &["provider", "pr", "review", "github", "gitlab", "thirdparty"];

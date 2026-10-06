@@ -60,7 +60,6 @@ struct DbAgentRun {
     worktree_admin_identity: Option<String>,
     kind: String,
     task_ref: String,
-    input_json: Option<String>,
     state: String,
     required_isolation: String,
     actual_isolation: Option<String>,
@@ -74,6 +73,7 @@ struct DbAgentRun {
     created_at_ms: i64,
     updated_at_ms: i64,
     ended_at_ms: Option<i64>,
+    input_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Queryable)]

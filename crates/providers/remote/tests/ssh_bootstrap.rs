@@ -35,6 +35,7 @@ const SIDECAR_BYTES: &[u8] = b"#!/bin/sh\nexit 0\n";
 const GRANTED_AT: i64 = 1;
 const RENEWED_AT: i64 = 2;
 const PREPARED_FILE_MODE: u32 = 0o600;
+const PREPARED_DIRECTORY_MODE: u32 = 0o700;
 
 fn resource_target() -> shared_types::daemon_artifact::DaemonArtifactTarget {
     match std::env::consts::ARCH {
@@ -305,8 +306,11 @@ async fn direct_bundle_launch_refuses_daemon_only_token() {
 async fn cancelled_prepared_runtime_is_discarded_before_staging_cleanup() {
     let fixture = Fixture::new("normal", HELPER);
     let staged = fixture.staged().await;
-    let runtime_base = PathBuf::from(format!("/tmp/gv-{}", unsafe { libc::getuid() }));
-    let runtime = tempfile::Builder::new().prefix("gv-").tempdir_in(runtime_base).unwrap();
+    let runtime_base = PathBuf::from(format!("/tmp/gv-{}", rustix::process::geteuid().as_raw()));
+    let runtime = tempfile::Builder::new().prefix("gv-").tempdir_in(&runtime_base).unwrap();
+    fs::set_permissions(runtime.path(), fs::Permissions::from_mode(PREPARED_DIRECTORY_MODE))
+        .unwrap();
+    assert!(runtime.path().starts_with(&runtime_base));
     for name in ["token", "config.json"] {
         let path = runtime.path().join(name);
         fs::write(&path, b"prepared").unwrap();
@@ -314,7 +318,7 @@ async fn cancelled_prepared_runtime_is_discarded_before_staging_cleanup() {
     }
     let directory = runtime.path().to_str().unwrap().to_owned();
     let result = cancel_prepared_runtime(staged, &directory).await;
-    assert!(matches!(result, Err(RemoteConnectError::Cancelled)));
+    assert!(matches!(&result, Err(RemoteConnectError::Cancelled)), "{result:?}");
     assert!(!runtime.path().exists());
     assert!(fixture.stages().is_empty());
 }

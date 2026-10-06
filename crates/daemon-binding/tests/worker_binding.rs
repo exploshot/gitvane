@@ -1041,7 +1041,7 @@ async fn revoked_grant_cancels_its_worker_and_still_delivers_one_terminal() -> T
 }
 
 #[tokio::test]
-async fn remote_worker_revocation_waits_for_clean_vm_stop() -> TestResult {
+async fn remote_worker_revocation_retains_lease_until_clean_vm_stop() -> TestResult {
     let gate = Arc::new(Notify::new());
     let stopping = Arc::new(AtomicBool::new(false));
     let backend: Arc<dyn ContainedWorkerBackend> =
@@ -1060,9 +1060,9 @@ async fn remote_worker_revocation_waits_for_clean_vm_stop() -> TestResult {
     .await?;
     let held = daemon.leases.snapshot()?;
     assert_eq!(held.len(), 1);
-    assert!(!revocation.is_finished());
-    gate.notify_one();
     assert!(revocation.await??);
+    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    gate.notify_one();
     let frames = daemon.until_terminal(&lease).await?;
     assert_eq!(frames.len(), 1);
     assert!(daemon.leases.snapshot()?.is_empty());

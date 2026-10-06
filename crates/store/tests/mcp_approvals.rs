@@ -377,6 +377,7 @@ fn activation_definition_change_revokes_approval_in_the_same_transaction() {
         .expect("scope set");
     let first = activation(REPOSITORY, DIGEST, UPDATED_AT_MS);
     runtime.block_on(set_server_activation(&store, &first)).expect("first activation");
+    activate(&runtime, &store, DIGEST);
     let stored = approval(ToolApprovalScope::PerRepository, GitVaneTool::CommitDiff);
     runtime.block_on(put_tool_approval(&store, REPOSITORY, &stored)).expect("approval stored");
     let changed = activation(REPOSITORY, CHANGED_DIGEST, LATER_UPDATED_AT_MS);

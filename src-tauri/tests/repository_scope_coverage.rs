@@ -307,6 +307,11 @@ const IPC_TRANSPORT_VARIANTS: [&str; 5] =
     ["Fetch", "PullAbortingConflicts", "Push", "PushRefspec", "DeleteRemoteBranch"];
 const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["Pull"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
+const RUN_LOCAL_CHECKS_COMMAND: &str = "run_local_checks";
+const RUN_LOCAL_CHECKS_DELEGATE: &str = "run_local_checks_with_runtime";
+const LOCAL_CHECK_COMMANDS_SOURCE: &str = "src/local_check_commands.rs";
+const LOCAL_CHECK_REQUEST_ARGUMENT: &str = "request";
+const LOCAL_CHECK_CHOKEPOINT: &str = "run_custom_repository_mutation";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
 const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 6] = [
@@ -451,7 +456,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 82] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 81] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -471,7 +476,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 82] = [
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "classify"),
     ("../crates/workspace-runtime/src/review_inventory.rs", "use"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_one"),
-    ("../crates/workspace-runtime/src/local_checks.rs", "run_local_check_suite"),
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
     // see NGG-285
@@ -1941,6 +1945,33 @@ fn dispatched_commands(universe: &Universe) -> BTreeSet<String> {
         .collect()
 }
 
+fn verified_local_check_command(universe: &Universe) -> EngineScan {
+    let (_, block) = universe
+        .commands
+        .get(RUN_LOCAL_CHECKS_COMMAND)
+        .expect("local check command must remain registered");
+    let [syn::Stmt::Expr(Expr::Await(awaited), None)] = block.stmts.as_slice() else {
+        panic!("local check command must await its delegate as its entire body");
+    };
+    let Expr::Call(call) = awaited.base.as_ref() else {
+        panic!("local check command must call its delegate directly");
+    };
+    assert_eq!(called_name(&call.func).as_deref(), Some(RUN_LOCAL_CHECKS_DELEGATE));
+    assert!(
+        call.args.iter().any(|argument| forwards_binding(argument, LOCAL_CHECK_REQUEST_ARGUMENT)),
+        "local check command must forward the scoped request"
+    );
+    let source = parse(LOCAL_CHECK_COMMANDS_SOURCE);
+    let functions = free_functions(&source);
+    let delegate =
+        functions.get(RUN_LOCAL_CHECKS_DELEGATE).expect("local check delegate must remain defined");
+    let scan = EngineScan::of_body(&delegate.sig, &delegate.block);
+    assert_eq!(scan.engine_sites, 0);
+    assert!(scan.calls.contains(LOCAL_CHECK_CHOKEPOINT));
+    assert!(scan.dispatches, "local check delegate must retain repository grant admission");
+    scan
+}
+
 #[test]
 fn every_registered_command_resolves_to_the_module_that_defines_it() {
     let universe = universe();
@@ -2245,6 +2276,8 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     );
     dispatched.extend(delegated);
     dispatched.extend(verified_agent_run_scoped_commands(&universe));
+    verified_local_check_command(&universe);
+    dispatched.insert(RUN_LOCAL_CHECKS_COMMAND.to_owned());
 
     let unscoped: Vec<&String> = scoped.difference(&dispatched).collect();
     assert!(
@@ -2293,7 +2326,11 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
         let (_, block) = universe.commands.get(name).unwrap_or_else(|| {
             panic!("{name} must remain registered for Local PR mutation admission")
         });
-        let calls = EngineScan::of_block(block);
+        let calls = if name == RUN_LOCAL_CHECKS_COMMAND {
+            verified_local_check_command(&universe)
+        } else {
+            EngineScan::of_block(block)
+        };
         let wrapper = if name == MERGE_LOCAL_PULL_REQUEST_COMMAND {
             "run_custom_repository_identity_mutation"
         } else {
@@ -2468,6 +2505,8 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
 
     let mut dispatched = dispatched_commands(&universe);
     dispatched.extend(verified_agent_run_scoped_commands(&universe));
+    verified_local_check_command(&universe);
+    dispatched.insert(RUN_LOCAL_CHECKS_COMMAND.to_owned());
     let repository_provider_link_source = parse("src/repository_provider_link_commands.rs");
     let helpers = free_functions(&repository_provider_link_source);
     for name in &scoped_target {

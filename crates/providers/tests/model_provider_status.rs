@@ -55,11 +55,11 @@ async fn completed_probe_is_available_before_a_later_probe_times_out() {
         (1, Ok(true))
     });
     let deadline = Instant::now() + PROBE_DEADLINE;
-    assert_eq!(
+    assert!(matches!(
         next_probe_result(&mut tasks, deadline).await.expect("completed"),
         Some((0, Ok(true)))
-    );
-    assert_eq!(next_probe_result(&mut tasks, deadline).await.expect("timeout"), None);
+    ));
+    assert!(next_probe_result(&mut tasks, deadline).await.expect("timeout").is_none());
 }
 
 #[tokio::test]

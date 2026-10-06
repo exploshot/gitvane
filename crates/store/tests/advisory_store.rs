@@ -141,6 +141,27 @@ fn corpus_refuses_combined_budget_without_evicting_installed_ecosystem() {
 }
 
 #[test]
+fn corpus_budget_stops_grouping_before_consuming_the_iterator() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut store =
+        AdvisoryStore::open_with_budget(dir.path(), MIN_ADVISORY_CORPUS_BYTES).expect("open");
+    let consumed = std::cell::Cell::new(0usize);
+    let packages = (0..OVERSIZED_CORPUS_RECORDS).map(|index| {
+        consumed.set(consumed.get() + 1);
+        Ok(package(index, true))
+    });
+    let error = store
+        .replace_ecosystem(Ecosystem::Npm, &revision(FIRST_DIGEST_BYTE), FETCHED_AT, packages, &[])
+        .expect_err("grouping budget");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights { reason: DependencyInsightsRejection::BundleOverBudget { .. } }
+    ));
+    assert!(consumed.get() > 0);
+    assert!(consumed.get() < OVERSIZED_CORPUS_RECORDS);
+}
+
+#[test]
 fn stale_bundle_past_freshness_horizon_reports_stale() {
     let dir = TempDir::new().expect("tempdir");
     let mut store = AdvisoryStore::open(dir.path()).expect("open");
@@ -896,6 +917,40 @@ fn rejected_markers_and_advisories_match_normalized_registry_names() {
 }
 
 #[test]
+fn equivalent_raw_marker_names_publish_one_identifier() {
+    const IDENTIFIER: &str = "OSV-equivalent";
+    const NAMES: [&str; 2] = ["foo_bar", "foo-bar"];
+    assert!(!NAMES.is_empty());
+    let dir = TempDir::new().expect("tempdir");
+    let mut state =
+        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
+    let mut corpus_store = AdvisoryStore::open(dir.path()).expect("corpus");
+    let markers: Vec<_> = NAMES
+        .into_iter()
+        .map(|name| shared_types::RejectedAdvisoryPackage {
+            ecosystem: Ecosystem::CratesIo,
+            name: name.into(),
+            identifier: IDENTIFIER.into(),
+            reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
+        })
+        .collect();
+    corpus_store
+        .replace_ecosystem(
+            Ecosystem::CratesIo,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(1, false),
+            &markers,
+        )
+        .expect("publish markers");
+    corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
+    let found = corpus_store
+        .rejected_identifiers(&mut state, Ecosystem::CratesIo, NAMES[0], FETCHED_AT)
+        .expect("markers");
+    assert_eq!(found, vec![IDENTIFIER.to_owned()]);
+}
+
+#[test]
 fn equivalent_raw_names_merge_ranges_into_one_advisory_finding() {
     const FIRST_NAME: &str = "foo_bar";
     const SECOND_NAME: &str = "foo-bar";
@@ -1057,8 +1112,11 @@ fn normalized_name_migration_from_populated_schema_three_preserves_lookups() {
     const SCHEMA_THREE_ROWS: &str = r#"INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES ('cratesIo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1000000);
 INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES ('cratesIo', 'GHSA-schema-three', 'schema three', '{"kind":"unavailable"}', '[]', 'CC0-1.0', 0);
 INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES ('cratesIo', 'GHSA-schema-three', 'MiXeD_Name', '["2.0.0"]', '[]');
+INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES ('cratesIo', 'GHSA-schema-three', 'mixed-name', '["3.0.0"]', '["1.0.0"]');
 INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES ('cratesIo', 'GHSA-schema-three', 'MiXeD_Name', 0, '0', '2.0.0', '"semver"', NULL, NULL);
-INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES ('cratesIo', 'MIXED_NAME', 'OSV-schema-three', 'advisoryRecordInvalid');"#;
+INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES ('cratesIo', 'GHSA-schema-three', 'mixed-name', 0, '2.0.0', '3.0.0', '"semver"', NULL, NULL);
+INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES ('cratesIo', 'MIXED_NAME', 'OSV-schema-three', 'advisoryRecordInvalid');
+INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES ('cratesIo', 'mixed-name', 'OSV-schema-three', 'advisoryRecordInvalid');"#;
     const SCHEMA_THREE_HISTORY: &str = "CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO __diesel_schema_migrations (version) VALUES ('00000000000001'), ('00000000000002'), ('00000000000003');";
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join(ADVISORY_DATABASE_FILE_NAME);
@@ -1087,7 +1145,9 @@ INSERT INTO rejected_packages (ecosystem, name, identifier, reason_code) VALUES 
         .expect("migrated advisory lookup");
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].identifier.primary, ADVISORY_IDENTIFIER);
-    assert_eq!(findings[0].affected_ranges.len(), 1);
+    assert_eq!(findings[0].affected_ranges.len(), 2);
+    assert_eq!(findings[0].fixed_versions, vec!["2.0.0", "3.0.0"]);
+    assert_eq!(findings[0].affected_versions, vec!["1.0.0"]);
     let markers = corpus_store
         .rejected_identifiers(&mut state, Ecosystem::CratesIo, NORMALIZED_NAME, FETCHED_AT)
         .expect("migrated marker lookup");

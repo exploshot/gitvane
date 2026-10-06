@@ -103,6 +103,7 @@ impl AdvisoryStore {
                 queries::insert_provenance(connection, ecosystem, revision, fetched_at_millis)?;
                 let mut population = 0;
                 let mut grouped = BTreeMap::new();
+                let mut grouped_bytes = 0u64;
                 for package in packages {
                     population += 1;
                     if population > MAX_CORPUS_PACKAGES {
@@ -116,9 +117,22 @@ impl AdvisoryStore {
                     );
                     match grouped.entry(key) {
                         Entry::Vacant(entry) => {
+                            grouped_bytes = grouped_bytes
+                                .checked_add(records::grouped_package_bytes(&package)?)
+                                .ok_or_else(|| invalid(records::COUNT_EXCEEDED))?;
+                            check_budget(grouped_bytes, budget)?;
                             entry.insert(package);
                         }
-                        Entry::Occupied(mut entry) => records::merge(entry.get_mut(), package)?,
+                        Entry::Occupied(mut entry) => {
+                            let before = records::grouped_package_bytes(entry.get())?;
+                            records::merge(entry.get_mut(), package)?;
+                            let after = records::grouped_package_bytes(entry.get())?;
+                            grouped_bytes = grouped_bytes
+                                .checked_sub(before)
+                                .and_then(|bytes| bytes.checked_add(after))
+                                .ok_or_else(|| invalid(records::COUNT_EXCEEDED))?;
+                            check_budget(grouped_bytes, budget)?;
+                        }
                     }
                 }
                 if population == 0 {
@@ -128,7 +142,16 @@ impl AdvisoryStore {
                     queries::insert_package(connection, ecosystem, package)?;
                     check_budget(queries::occupied_bytes(connection)?, budget)?;
                 }
+                let mut inserted_markers = std::collections::BTreeSet::new();
                 for marker in markers {
+                    let key = (
+                        marker.ecosystem.name(),
+                        records::normalized_package_name(marker.ecosystem, &marker.name),
+                        marker.identifier.as_str(),
+                    );
+                    if !inserted_markers.insert(key) {
+                        continue;
+                    }
                     queries::insert_marker(connection, marker)?;
                     check_budget(queries::occupied_bytes(connection)?, budget)?;
                 }

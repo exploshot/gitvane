@@ -37,6 +37,16 @@ pub(super) fn normalized_package_name(ecosystem: Ecosystem, name: &str) -> Strin
     }
 }
 
+pub(super) fn grouped_package_bytes(package: &AdvisoryPackage) -> Result<u64> {
+    let serialized = serde_json::to_vec(&package.finding).map_err(super::database_error)?;
+    let bytes = serialized
+        .len()
+        .checked_add(package.name.len())
+        .and_then(|bytes| bytes.checked_add(package.finding.identifier.primary.len()))
+        .ok_or_else(|| invalid(COUNT_EXCEEDED))?;
+    u64::try_from(bytes).map_err(super::database_error)
+}
+
 pub(super) fn revision(value: &str) -> Result<()> {
     if value.len() != ADVISORY_BUNDLE_DIGEST_HEX_LENGTH
         || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -140,9 +150,9 @@ pub(super) fn validate_markers(
     for marker in markers {
         validate_marker(ecosystem, marker)?;
         let name = normalized_package_name(ecosystem, &marker.name);
-        let count = counts.entry(name).or_insert(0usize);
-        *count += 1;
-        if *count > shared_types::MAX_ADVISORY_FINDINGS {
+        let identifiers: &mut std::collections::BTreeSet<&str> = counts.entry(name).or_default();
+        identifiers.insert(marker.identifier.as_str());
+        if identifiers.len() > shared_types::MAX_ADVISORY_FINDINGS {
             return Err(invalid(COUNT_EXCEEDED));
         }
     }

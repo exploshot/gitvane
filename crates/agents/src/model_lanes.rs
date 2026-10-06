@@ -464,9 +464,6 @@ impl LaneDispatcher {
         if !account.model_families.iter().any(|family| family == &package.model_family) {
             return Err(rejected(AgentToolingRejection::ModelRejected));
         }
-        if !request.supports_model(model) {
-            return Err(rejected(AgentToolingRejection::ModelRejected));
-        }
         let profile = self
             .registry
             .accounts()
@@ -480,6 +477,9 @@ impl LaneDispatcher {
             .ok_or_else(|| rejected(AgentToolingRejection::ModelUnavailable))?;
         if adapter.health(profile)? != LaneHealth::Ready {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
+        }
+        if !request.supports_model(model) {
+            return Err(rejected(AgentToolingRejection::ModelRejected));
         }
         let launch = adapter.prepare(profile, model, request, &self.profile_root)?;
         let provenance = LaneProvenance {

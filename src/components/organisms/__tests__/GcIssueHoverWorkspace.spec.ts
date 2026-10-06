@@ -311,11 +311,25 @@ describe('workspace issue integration', () => {
     await pill.trigger('keydown', { key: 'Enter' }); expect(selected).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/one', 'work', 'NGG-1')
-    await wrapper.get('[data-ref-column]').trigger('mouseenter'); await nextTick()
-    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
-    await wrapper.get('[data-commit-row-select]').trigger('mouseenter')
+    const rowSurfaces = ['[data-ref-column]', '[data-commit-row]', '[data-graph-column="author"]',
+      '[data-graph-column="when"]', '[data-graph-column="sha"]', '[data-commit-row-select]']
+    expect(rowSurfaces.length).toBeGreaterThan(0)
+    for (const surface of rowSurfaces) {
+      await wrapper.get(surface).trigger('mouseenter')
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
+      expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+      expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+    }
+    pill.element.focus()
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
+    expect(document.querySelectorAll('[data-issue-hovercard]')).toHaveLength(1)
+    expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+    await pill.trigger('mouseleave')
+    expect(document.querySelectorAll('[data-issue-hovercard]')).toHaveLength(1)
+    pill.element.blur()
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.closeDelayMs); await flushPromises()
     expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+    expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
     await wrapper.get('[data-commit-row-select]').trigger('click')
     expect(selected).toHaveBeenCalledWith(childCommit.sha)
   })

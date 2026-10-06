@@ -17,6 +17,7 @@ import { COMMIT_GRAPH_SHORT_SHA_LENGTH, COMMIT_ROW_HEIGHT_PX } from '@/constants
 import { COMMIT_ACTION_IDS, isEmittedCommitAction } from '@/constants/commitActions'
 import type { CommitActionRequest } from '@/constants/commitActions'
 import { ROOT_COMMIT_PARENT_COUNT } from '@/constants/historyActions'
+import { COMMIT_HOVER_KEYS, commitHovercardId } from '@/constants/commitHover'
 import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_SELECT_ATTRIBUTE, GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_TRIGGER_ATTRIBUTE } from '@/constants/graphRefMenu'
@@ -31,14 +32,14 @@ const props = withDefaults(defineProps<{
   worktreePaths?: readonly string[]; worktreeBranches?: readonly GraphRefWorktree[]; repositoryKey?: string | null
   contextKey?: string | null; activeRefSha?: string | null; pinnedRef?: string | null
   dimmed?: boolean; highlighted?: boolean; hoverOrigin?: boolean; reorderModifierHeld?: boolean
-  refActionPending?: boolean; refActionError?: string | null
+  refActionPending?: boolean; refActionError?: string | null; commitCardOpen?: boolean
 }>(), {
   widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), worktreePaths: () => [], worktreeBranches: () => [],
   repositoryKey: null, contextKey: null, pinnedRef: null, refActionPending: false, refActionError: null,
 })
 const emit = defineEmits<{
   hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
-  commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null]; issueHover: []
+  commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null]; commitCardFocus: [anchor: HTMLElement]; issueHover: []
 }>()
 
 const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
@@ -189,6 +190,12 @@ function onRowClick(event: MouseEvent): void {
 function onCommitEnter(event: Event): void {
   if (event.currentTarget instanceof HTMLElement) emit('commitHover', event.currentTarget)
 }
+function onCommitCardKeydown(event: KeyboardEvent): void {
+  if (event.key !== COMMIT_HOVER_KEYS.open || !event.altKey || !(event.currentTarget instanceof HTMLElement)) return
+  event.preventDefault()
+  event.stopPropagation()
+  emit('commitCardFocus', event.currentTarget)
+}
 
 const { labels: menuLabels, unavailable } = CONTEXT_MENU_COPY
 const primaryRef = computed(() => props.refs[0] ?? null)
@@ -289,7 +296,8 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       </button>
     </span>
     <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
-      :aria-label="commit.summary" :aria-current="selected ? 'true' : undefined" @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)"
+      :aria-label="commit.summary" :aria-current="selected ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
+      @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)" @keydown="onCommitCardKeydown"
       class="row-start-1 col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
       :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
       <span aria-hidden="true" />

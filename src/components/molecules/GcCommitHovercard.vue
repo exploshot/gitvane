@@ -7,12 +7,12 @@ import { relativeLong } from '@/composables/useRelativeTime'
 import { signatureInitials, signatureLabel } from '@/composables/useSignature'
 import { refLabel, refTone } from '@/composables/useRefTone'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
-import { COMMIT_HOVER, COMMIT_HOVER_COPY as copy } from '@/constants/commitHover'
+import { COMMIT_HOVER, COMMIT_HOVER_COPY as copy, commitHovercardId } from '@/constants/commitHover'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { UI_LOCALE } from '@/constants/locale'
 import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
 
-const props = defineProps<{ commit: CommitNode; refs: readonly BranchRef[]; now: number; anchor: HTMLElement; issueId: string | null }>()
+const props = defineProps<{ commit: CommitNode; refs: readonly BranchRef[]; now: number; anchor: HTMLElement; issueId: string | null; focusOnOpen: boolean }>()
 const emit = defineEmits<{ dismiss: []; enter: []; leave: [event: MouseEvent | FocusEvent]; openIssue: [] }>()
 const panel = ref<HTMLElement | null>(null)
 const left = ref(ISSUE_HOVER.margin as number)
@@ -42,6 +42,7 @@ async function position(): Promise<void> {
   top.value = coordinates.top
   ready.value = true
 }
+watch([ready, () => props.focusOnOpen], ([visible, focus]) => { if (visible && focus) panel.value?.focus() })
 let resize: ResizeObserver | null = null
 watch(panel, element => {
   resize?.disconnect()
@@ -54,7 +55,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
 
 <template>
   <Teleport to="body">
-    <section ref="panel" role="dialog" :aria-label="copy.label" tabindex="-1" data-commit-hovercard
+    <section :id="commitHovercardId(commit.sha)" ref="panel" role="dialog" :aria-label="copy.label" tabindex="-1" data-commit-hovercard
       class="rounded-gc-8 border border-bd bg-panel text-gc-12 text-tx shadow-2xl focus-visible:outline focus-visible:outline-ac"
       :style="{ position: 'fixed', zIndex: ISSUE_HOVER.layer, left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maximumHeight}px`, overflow: 'auto', overflowWrap: 'anywhere', visibility: ready ? 'visible' : 'hidden' }"
       @mouseenter="emit('enter')" @focusin="emit('enter')" @mouseleave="emit('leave', $event)" @focusout="emit('leave', $event)">

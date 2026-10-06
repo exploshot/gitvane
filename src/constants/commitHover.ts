@@ -6,6 +6,8 @@ export const COMMIT_HOVER = {
   bodyMaxHeightPx: 144,
 } as const
 
+export const COMMIT_HOVER_KEYS = { open: 'ArrowDown', shortcut: 'Alt+ArrowDown', dismiss: 'Escape' } as const
+
 export const COMMIT_HOVER_COPY = {
   label: 'Commit details',
   author: 'Author',
@@ -18,3 +20,5 @@ export const COMMIT_HOVER_COPY = {
   invalidDate: 'Date unavailable',
   rootCommit: 'Root commit',
 } as const
+
+export function commitHovercardId(sha: string): string { return `commit-hovercard-${sha}` }

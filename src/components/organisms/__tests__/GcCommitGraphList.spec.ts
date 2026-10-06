@@ -759,6 +759,30 @@ it('mounts one delayed commit hovercard for the active row', async () => {
   expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
 })
 
+it('dismisses the commit card and document listeners when its filtered row disappears', async () => {
+  vi.useFakeTimers()
+  const commit = makeCommit(401)
+  const wrapper = mountList([commit], new Map([[commit.sha, [makeBranch('topic', commit.sha)]]]), true)
+  await wrapper.setProps({ query: 'topic' })
+  const button = wrapper.get('[data-commit-row-select]')
+  const add = vi.spyOn(document, 'addEventListener')
+  await button.trigger('mouseenter')
+  await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs)
+  await nextTick()
+  expect(document.querySelectorAll('[data-commit-hovercard]')).toHaveLength(1)
+  const keydownListener = add.mock.calls.find(([name]) => name === 'keydown')?.[1]
+  const scrollListener = add.mock.calls.find(([name, , capture]) => name === 'scroll' && capture === true)?.[1]
+  expect(keydownListener).toBeDefined()
+  expect(scrollListener).toBeDefined()
+  const remove = vi.spyOn(document, 'removeEventListener')
+  await wrapper.setProps({ refsBySha: new Map() })
+  expect(wrapper.findAllComponents(GcCommitGraphRow)).toHaveLength(0)
+  expect(button.element.isConnected).toBe(false)
+  expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+  expect(remove).toHaveBeenCalledWith('keydown', keydownListener)
+  expect(remove).toHaveBeenCalledWith('scroll', scrollListener, true)
+})
+
 it('preserves WIP keyboard inspection and clears hover when the WIP identity is recycled', async () => {
   vi.useFakeTimers()
   const commits = [makeCommit(1), makeCommit(2)]

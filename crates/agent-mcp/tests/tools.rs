@@ -31,8 +31,10 @@ struct FakeSource {
     responses: Arc<Mutex<VecDeque<ReadResult>>>,
     operations: Arc<Mutex<Vec<ReadOperation>>>,
     entered: Arc<Notify>,
+    authorization_entered: Arc<Notify>,
     dropped: Arc<AtomicBool>,
     delay: Duration,
+    authorization_delay: Duration,
 }
 
 struct ReadGuard(Arc<AtomicBool>);
@@ -49,8 +51,10 @@ impl FakeSource {
             responses: Arc::new(Mutex::new(responses.into())),
             operations: Arc::new(Mutex::new(Vec::new())),
             entered: Arc::new(Notify::new()),
+            authorization_entered: Arc::new(Notify::new()),
             dropped: Arc::new(AtomicBool::new(false)),
             delay: Duration::ZERO,
+            authorization_delay: Duration::ZERO,
         }
     }
 
@@ -58,10 +62,19 @@ impl FakeSource {
         self.delay = STALLED_READ;
         self
     }
+
+    fn authorization_delayed(mut self) -> Self {
+        self.authorization_delay = STALLED_READ;
+        self
+    }
 }
 
 impl ToolReadSource for FakeSource {
     async fn authorize(&self, _grant: &RunToolGrant, _tool: GitVaneTool) -> Result<ToolDecision> {
+        if !self.authorization_delay.is_zero() {
+            self.authorization_entered.notify_one();
+            tokio::time::sleep(self.authorization_delay).await;
+        }
         Ok(ToolDecision::Allowed)
     }
 
@@ -189,10 +202,27 @@ async fn cancellation_interrupts_a_stalled_read() {
 }
 
 #[tokio::test]
-async fn cancellation_waiter_observes_a_preexisting_cancel() {
-    let broker = ToolBroker::new(FakeSource::new(Vec::new()), NORMAL_DEADLINE).unwrap();
+async fn cancellation_interrupts_stalled_authorization() {
+    let source = FakeSource::new(Vec::new()).authorization_delayed();
+    let entered = Arc::clone(&source.authorization_entered);
+    let broker = Arc::new(ToolBroker::new(source.clone(), MAX_TOOL_DEADLINE).unwrap());
+    let call_broker = Arc::clone(&broker);
+    let call = tokio::spawn(async move {
+        dispatch_tool_call(
+            &call_broker,
+            &grant(vec![GitVaneTool::RepositoryStatus]),
+            input("repository_status", json!({})),
+        )
+        .await
+    });
+    entered.notified().await;
     broker.cancel();
-    tokio::time::timeout(NORMAL_DEADLINE, broker.cancellation()).await.unwrap();
+    let result = tokio::time::timeout(NORMAL_DEADLINE, call).await.unwrap().unwrap();
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::Cancelled })
+    ));
+    assert!(source.operations.lock().await.is_empty());
 }
 
 #[tokio::test]

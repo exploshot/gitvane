@@ -59,7 +59,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 445)
 EXPECTED_NAME_DIGESTS = {
-    'agent-mcp': 'ad33a8527db86a4c820d5faf99b8ad80de5fc40186bdae25ce5dd6c2f7505698',
+    'agent-mcp': '59363052ec9d6a5f6e84f7bb1f22af23794d37a806580528f1ce7a996c70f4b2',
     'git-engine': '62efc0239f42ee2bfe821111c36d95906d45cad753aa86d1c4966d55555c0be3',
     'agents': 'c6ed5689a453a9da41fe16d60cdf2a22a0f869838456e7f8552ca554ac54c05e',
     'ngg': 'badeeb63747dd602bd6be97cd98f514a9bb01d415a6390ba7f6eb21cbc130b0d',

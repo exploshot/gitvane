@@ -743,6 +743,52 @@ fn cleanup_requires_a_verified_pending_removal_and_cannot_reopen_removed_identit
 }
 
 #[tokio::test]
+async fn completed_author_keeps_a_clean_worktree_for_pull_request_publication() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let repository_path = scratch.path().join("repository");
+    let repo = git2::Repository::init(&repository_path).expect("repository initializes");
+    std::fs::write(repository_path.join(INITIAL_FILE), INITIAL_CONTENT).expect("initial file");
+    let mut index = repo.index().expect("index opens");
+    index.add_path(Path::new(INITIAL_FILE)).expect("file stages");
+    index.write().expect("index writes");
+    let tree = repo.find_tree(index.write_tree().expect("tree writes")).expect("tree opens");
+    let signature = git2::Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature");
+    repo.commit(Some("HEAD"), &signature, &signature, INITIAL_COMMIT_MESSAGE, &tree, &[])
+        .expect("initial commit");
+    let repository_id = repo.commondir().canonicalize().expect("common directory");
+    let repository_text = repository_path.to_str().expect("repository path");
+    let worktree = git_engine::create_agent_worktree(repository_text, run_id(), worktree_id())
+        .expect("agent worktree opens");
+    let mut terminal = record(
+        RunState::Completed,
+        repository_id.to_str().expect("common path"),
+        Some(worktree.canonical_path.to_str().expect("worktree path")),
+    );
+    terminal.run.kind = RunKind::Author;
+    terminal.run.disposition = WorktreeDisposition::Active;
+    terminal.worktree_admin_identity = Some(worktree.admin_identity);
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    store.insert_agent_run(terminal).await.expect("terminal run inserts");
+    let lease = Arc::new(permit(
+        &repository_id,
+        worktree.canonical_path.parent().expect("run directory"),
+        FIRST_FENCE,
+    ));
+    let cleaned = fenced_lifecycle(store)
+        .cleanup(
+            run_id(),
+            0,
+            RepositoryLeaseScope { repository_path: repository_text, permit: &lease },
+            RunnerStopReport::fenced_for_test(run_id(), RunAttempt::new(1)),
+            NEXT_TIME,
+        )
+        .await
+        .expect("cleanup succeeds");
+    assert_eq!(cleaned.run.disposition, WorktreeDisposition::CleanRemovable);
+    assert!(worktree.canonical_path.exists());
+}
+
+#[tokio::test]
 async fn orphan_recovery_refuses_an_unmatched_worktree() {
     let scratch = tempfile::tempdir().expect("scratch");
     let repository_path = scratch.path().join("repository");

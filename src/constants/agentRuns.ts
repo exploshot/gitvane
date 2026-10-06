@@ -1,6 +1,10 @@
 import type { AgentRun } from '@/types/generated/bindings'
 
 export const AGENT_RUN_PAGE_LIMIT = 100
+export const AGENT_AUTHOR_TASK_PREFIX = 'author:'
+export const AGENT_AUTHOR_REVISION_PREFIX = 'local-pr:'
+export const AGENT_AUTHOR_RUN_ID_PATTERN = /-/g
+export const AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES = 65_536
 
 export const AGENT_RUN_GROUPS = ['queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
 export type AgentRunGroup = typeof AGENT_RUN_GROUPS[number]
@@ -31,6 +35,20 @@ export const AGENT_RUN_COPY = {
   worktrees: 'Worktree ownership',
   worktreeUnavailable: 'Worktree unavailable',
   noOwner: 'Unowned',
+  authorTitle: 'Agent as author',
+  authorInstructions: 'Task instructions',
+  authorCommitInstruction: 'Commit the completed change in this isolated worktree.',
+  authorFeedbackInstruction: 'Address the human review feedback at',
+  authorStart: 'Start author run',
+  authorStarted: 'Author run started. A committed result will open a local pull request.',
+  authorUnavailable: 'An available repository and checked out branch are required.',
+  authorFailed: 'The author run could not start.',
+  authorInstructionsTooLong: 'Task instructions are too long.',
+  authorTitleTooLong: 'The pull request title is too long.',
+  publish: 'Open local pull request',
+  publishTitle: 'Pull request title',
+  publishFailed: 'The committed agent result is unavailable or the pull request changed.',
+  publishSucceeded: 'Local pull request opened or revised.',
   pause: 'Pause',
   resume: 'Resume',
   cancel: 'Cancel',

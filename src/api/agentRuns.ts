@@ -1,9 +1,13 @@
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import type { AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot, AuthorArtifact } from '@/types/generated/bindings'
 
 export class AgentRunApiError extends IpcApiError {}
+
+export async function getAgentAuthorArtifact(runId: AgentRunId): Promise<AuthorArtifact> {
+  return unwrapIpc(await commands.getAgentAuthorArtifact(runId), AgentRunApiError)
+}
 
 export const AGENT_RUN_SUBSCRIPTION_RENEW_MS = 25_000
 const AGENT_RUN_SUBSCRIPTION_ERROR = 'Agent run subscription renewal failed'

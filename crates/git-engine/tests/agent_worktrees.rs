@@ -134,6 +134,49 @@ fn assert_changed(error: Error) {
     assert!(matches!(error, Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }));
 }
 
+#[test]
+fn committed_author_head_requires_a_clean_descendant_and_can_be_repositioned() {
+    let fixture = Fixture::new();
+    let base = Repository::open(fixture.repo())
+        .expect("repository opens")
+        .head()
+        .expect("head exists")
+        .target()
+        .expect("head target")
+        .to_string();
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("agent worktree opens");
+    assert!(git_engine::committed_agent_worktree_head(fixture.repo(), &identity, &base).is_err());
+    std::fs::write(identity.canonical_path.join(DIRTY_FILE), DIRTY_CONTENT)
+        .expect("worktree changes");
+    assert!(git_engine::committed_agent_worktree_head(fixture.repo(), &identity, &base).is_err());
+    let repo = Repository::open(&identity.canonical_path).expect("worktree opens");
+    let mut index = repo.index().expect("index opens");
+    index.add_path(std::path::Path::new(DIRTY_FILE)).expect("file stages");
+    index.write().expect("index writes");
+    let tree_id = index.write_tree().expect("tree writes");
+    let tree = repo.find_tree(tree_id).expect("tree opens");
+    let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature constructs");
+    let parent =
+        repo.find_commit(git2::Oid::from_str(&base).expect("base parses")).expect("parent opens");
+    let head = repo
+        .commit(Some("HEAD"), &author, &author, "agent change", &tree, &[&parent])
+        .expect("agent commit succeeds");
+    assert_eq!(
+        git_engine::committed_agent_worktree_head(fixture.repo(), &identity, &base)
+            .expect("clean descendant is publishable"),
+        head.to_string()
+    );
+    git_engine::position_agent_worktree(fixture.repo(), &identity, &base)
+        .expect("clean worktree repositions");
+    assert!(git_engine::committed_agent_worktree_head(fixture.repo(), &identity, &base).is_err());
+    let current = repo.head().expect("head exists").peel_to_commit().expect("head commit");
+    let empty_tree = current.tree().expect("base tree opens");
+    repo.commit(Some("HEAD"), &author, &author, "empty change", &empty_tree, &[&current])
+        .expect("empty commit succeeds");
+    assert!(git_engine::committed_agent_worktree_head(fixture.repo(), &identity, &base).is_err());
+}
+
 #[cfg(unix)]
 fn assert_root_refused(error: Error, path: &std::path::Path, reason: &'static str) {
     assert!(matches!(

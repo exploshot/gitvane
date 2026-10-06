@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use git2::{AttrCheckFlags, AttrValue, ErrorCode, Repository};
+use git2::{AttrCheckFlags, AttrValue, ErrorCode, Oid, Repository, build::CheckoutBuilder};
 use shared_errors::{AgentRunError, Error};
 use shared_types::{AgentRunId, WorktreeId};
 
@@ -232,6 +232,56 @@ pub fn create_agent_worktree(
             rollback_created_worktree(&repo, &root, run_id, &run_handle, &name),
         )),
     }
+}
+
+pub fn position_agent_worktree(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+    base_oid: &str,
+) -> Result<(), Error> {
+    let inspection = inspect_agent_worktree(repo_path, identity)?;
+    if inspection.dirty || inspection.locked {
+        return Err(invalid_request());
+    }
+    let oid = Oid::from_str(base_oid).map_err(|_| invalid_request())?;
+    let repo = open_repository_worktree(&identity.canonical_path, "position_agent_worktree")?;
+    let commit =
+        repo.find_commit(oid).map_err(|error| git_err("position_agent_worktree", error))?;
+    let mut checkout = CheckoutBuilder::new();
+    checkout.safe().disable_filters(true);
+    repo.checkout_tree(commit.as_object(), Some(&mut checkout))
+        .map_err(|error| git_err("position_agent_worktree", error))?;
+    repo.set_head_detached(oid).map_err(|error| git_err("position_agent_worktree", error))?;
+    Ok(())
+}
+
+pub fn committed_agent_worktree_head(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+    base_oid: &str,
+) -> Result<String, Error> {
+    let inspection = inspect_agent_worktree(repo_path, identity)?;
+    if inspection.dirty || inspection.locked {
+        return Err(invalid_request());
+    }
+    let base = Oid::from_str(base_oid).map_err(|_| invalid_request())?;
+    let repo = open_repository_worktree(&identity.canonical_path, "committed_agent_worktree_head")?;
+    let base_commit =
+        repo.find_commit(base).map_err(|error| git_err("committed_agent_worktree_head", error))?;
+    let head = repo
+        .head()
+        .map_err(|error| git_err("committed_agent_worktree_head", error))?
+        .peel_to_commit()
+        .map_err(|error| git_err("committed_agent_worktree_head", error))?;
+    if head.id() == base
+        || head.tree_id() == base_commit.tree_id()
+        || !repo
+            .graph_descendant_of(head.id(), base)
+            .map_err(|error| git_err("committed_agent_worktree_head", error))?
+    {
+        return Err(invalid_request());
+    }
+    Ok(head.id().to_string())
 }
 
 pub fn identify_agent_worktree(

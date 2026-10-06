@@ -133,6 +133,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_bus_commands::subscribe_bus_changes,
             agent_bus_commands::unsubscribe_bus_changes,
             agent_run_commands::start_agent_run,
+            agent_run_commands::get_agent_author_artifact,
             agent_run_commands::get_agent_run,
             agent_run_commands::get_model_provider_snapshot,
             agent_run_commands::add_model_provider_account,

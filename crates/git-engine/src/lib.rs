@@ -78,9 +78,9 @@ pub use agent_snapshot::{
 };
 pub use agent_worktrees::{
     AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection, agent_worktree_path,
-    create_agent_worktree, identify_agent_worktree, inspect_agent_worktree,
-    inspect_agent_worktree_pinned, refuse_filtered_agent_worktree, remove_clean_agent_worktree,
-    validate_agent_worktree_directory,
+    committed_agent_worktree_head, create_agent_worktree, identify_agent_worktree,
+    inspect_agent_worktree, inspect_agent_worktree_pinned, position_agent_worktree,
+    refuse_filtered_agent_worktree, remove_clean_agent_worktree, validate_agent_worktree_directory,
 };
 pub use branch_fast_forward::fast_forward_branch;
 pub use branch_integration::{

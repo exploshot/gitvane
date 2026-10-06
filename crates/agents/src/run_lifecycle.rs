@@ -16,7 +16,7 @@ use shared_errors::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
-    RunState, RunStepKind, RunStepState, WorktreeDisposition,
+    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
@@ -219,6 +219,18 @@ pub struct RunnerStopReport {
 }
 
 impl RunnerStopReport {
+    #[cfg(feature = "test-support")]
+    pub fn fenced_for_test(run_id: AgentRunId, attempt: RunAttempt) -> Self {
+        Self {
+            run_id,
+            attempt,
+            verdict: RunnerStopVerdict::Fenced,
+            publication_settled: true,
+            teardown: None,
+            unconfirmed_residue: Vec::new(),
+        }
+    }
+
     pub fn confirmed(&self) -> bool {
         let termination =
             matches!(self.verdict, RunnerStopVerdict::Exited(_) | RunnerStopVerdict::Fenced);
@@ -1706,6 +1718,18 @@ impl RunLifecycle {
                     run_id,
                     revision,
                     RunTransition::Cleanup(WorktreeDisposition::RetainedDirty),
+                    now_ms,
+                )
+                .await
+            }
+            Ok(_)
+                if current.run.kind == RunKind::Author
+                    && current.run.state == RunState::Completed =>
+            {
+                self.transition(
+                    run_id,
+                    revision,
+                    RunTransition::Cleanup(WorktreeDisposition::CleanRemovable),
                     now_ms,
                 )
                 .await

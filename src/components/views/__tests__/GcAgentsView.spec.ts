@@ -6,19 +6,32 @@ import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { AGENT_TEST_REPOSITORY, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
   listAgentWorktreeOwners: vi.fn(), subscribeAgentRuns: vi.fn(),
   pauseAgentRun: vi.fn(), resumeAgentRun: vi.fn(), cancelAgentRun: vi.fn(),
+  startAgentRun: vi.fn(), getAgentAuthorArtifact: vi.fn(),
+}))
+
+const commands = vi.hoisted(() => ({
+  openLocalPullRequest: vi.fn(), createLocalPullRequest: vi.fn(), advanceLocalPullRequest: vi.fn(),
 }))
 
 vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(commands) }
+})
 
 enableAutoUnmount(afterEach)
+afterEach(() => { vi.unstubAllGlobals() })
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset()
+  for (const mock of Object.values(commands)) mock.mockReset()
   mocks.listAgentRuns.mockResolvedValue({ rows: [agentRun()], nextCursor: null })
   mocks.getAgentRunReplay.mockResolvedValue(agentReplay())
   mocks.listAgentWorktreeOwners.mockResolvedValue(agentOwners())
@@ -26,6 +39,7 @@ beforeEach(() => {
   mocks.pauseAgentRun.mockResolvedValue(agentRun({ state: 'paused', revision: 5 }))
   mocks.resumeAgentRun.mockResolvedValue(agentRun({ state: 'running', revision: 6 }))
   mocks.cancelAgentRun.mockResolvedValue(agentRun({ state: 'cancelled', revision: 7 }))
+  commands.openLocalPullRequest.mockResolvedValue({ status: 'ok', data: { kind: 'Missing' } })
 })
 
 function mountView(path: string | null = AGENT_TEST_REPOSITORY) {
@@ -33,10 +47,81 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY) {
   const repository = useRepositoryStore(pinia)
   repository.repoPath = path
   const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
-  return { wrapper, repository }
+  return { wrapper, repository, pinia }
 }
 
 describe('GcAgentsView', () => {
+  it('starts an isolated author run at the checked out commit', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-0000-0000-000000000001' })
+    const { wrapper, repository } = mountView()
+    repository.branches = [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
+      remoteName: null, targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 }]
+    mocks.startAgentRun.mockResolvedValue(agentRun({ kind: 'author' }))
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-author.title"]').setValue('Agent change')
+    await wrapper.get('[data-ui="agent-author.instructions"]').setValue('Implement the change and commit it')
+    await wrapper.get('[data-ui="agent-author.start"]').trigger('click')
+    await flushPromises()
+    expect(mocks.startAgentRun).toHaveBeenCalledWith(expect.objectContaining({
+      repositoryPath: AGENT_TEST_REPOSITORY,
+      kind: 'author', taskRef: `author:${'a'.repeat(40)}:Agent change`, requiredIsolation: 'microVm',
+    }))
+  })
+
+  it('publishes a completed author commit through local pull request IPC', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
+    mocks.getAgentAuthorArtifact.mockResolvedValue({ kind: 'New', data: {
+      id: 'local-run', title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40),
+    } })
+    commands.createLocalPullRequest.mockResolvedValue({ status: 'ok', data: { kind: 'Refused', data: { reason: { kind: 'Busy' } } } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).trigger('click')
+    await flushPromises()
+    expect(commands.createLocalPullRequest).toHaveBeenCalledWith({
+      repository_path: AGENT_TEST_REPOSITORY,
+      id: 'local-run', title: 'Agent change',
+      base: { kind: 'Commit', data: { oid: 'a'.repeat(40) } },
+      head: { kind: 'Commit', data: { oid: 'b'.repeat(40) } },
+    })
+    expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishFailed)
+  })
+
+  it('advances an existing local pull request with the reviewed revision guard', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
+    mocks.getAgentAuthorArtifact.mockResolvedValue({ kind: 'Revision', data: {
+      id: 'local-review', expected_revision_oid: 'c'.repeat(40), head_oid: 'd'.repeat(40),
+    } })
+    commands.advanceLocalPullRequest.mockResolvedValue({ status: 'ok', data: { kind: 'Refused', data: { reason: { kind: 'Changed' } } } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).trigger('click')
+    await flushPromises()
+    expect(commands.advanceLocalPullRequest).toHaveBeenCalledWith({
+      repository_path: AGENT_TEST_REPOSITORY,
+      id: 'local-review', expected_revision_oid: 'c'.repeat(40),
+      head: { kind: 'Commit', data: { oid: 'd'.repeat(40) } },
+    })
+    expect(wrapper.text()).toContain(AGENT_RUN_COPY.publishFailed)
+  })
+
+  it('opens an automatically published local pull request without creating it twice', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
+    mocks.getAgentAuthorArtifact.mockResolvedValue({ kind: 'New', data: {
+      id: 'local-run', title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40),
+    } })
+    const record = { id: 'local-run', title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40) }
+    commands.openLocalPullRequest.mockResolvedValue({ status: 'ok', data: { kind: 'Found', data: { record } } })
+    const { wrapper, pinia } = mountView()
+    const open = vi.spyOn(useWorkspaceStore(pinia), 'openLocalReviewTab').mockReturnValue('local-tab')
+    vi.spyOn(useShellStore(pinia), 'navigate').mockImplementation(() => undefined)
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).trigger('click')
+    await flushPromises()
+    expect(open).toHaveBeenCalledWith({ repoPath: AGENT_TEST_REPOSITORY, localPullRequestId: 'local-run' }, 'Agent change')
+    expect(commands.createLocalPullRequest).not.toHaveBeenCalled()
+  })
+
   it('passes the current revision to pause, resume and cancel IPC actions', async () => {
     const { wrapper } = mountView()
     await flushPromises()

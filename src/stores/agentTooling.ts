@@ -1,0 +1,194 @@
+import { computed, ref } from 'vue'
+import { defineStore } from 'pinia'
+import {
+  approveRunToolGrant, getToolApprovalScope, listRunToolCalls, previewRunToolGrant,
+  setMcpServerActivation, setToolApprovalScope,
+} from '@/api/agentTooling'
+import { AGENT_TOOLING_COPY } from '@/constants/agentTooling'
+import type {
+  AgentRunId, GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview,
+  ToolApprovalScope, ToolCallRecord,
+} from '@/types/generated/bindings'
+
+export const useAgentToolingStore = defineStore('agentTooling', () => {
+  const repositoryPath = ref<string | null>(null)
+  const runId = ref<AgentRunId | null>(null)
+  const scope = ref<ToolApprovalScope | null>(null)
+  const preview = ref<RunToolGrantPreview | null>(null)
+  const grant = ref<RunToolGrant | null>(null)
+  const calls = ref<ToolCallRecord[]>([])
+  const activation = ref<McpServerActivation | null>(null)
+  const busy = ref(false)
+  const loading = ref(false)
+  const error = ref<string | null>(null)
+  const previewError = ref<string | null>(null)
+  const auditError = ref<string | null>(null)
+  const scopeError = ref<string | null>(null)
+  let generation = 0
+  let previewRequest = 0
+  let auditRequest = 0
+  let scopeRequest = 0
+
+  const grantState = computed<'absent' | 'stale' | 'expired' | 'current'>(() => {
+    if (grant.value === null) return 'absent'
+    if (preview.value === null || grant.value.runId !== preview.value.runId
+      || grant.value.fence !== preview.value.fence
+      || grant.value.configurationDigest !== preview.value.configurationDigest) return 'stale'
+    if (grant.value.expiresAtMs <= Date.now()) return 'expired'
+    return 'current'
+  })
+
+  function current(path: string, selectedRun: AgentRunId | null, epoch: number): boolean {
+    return generation === epoch && repositoryPath.value === path && runId.value === selectedRun
+  }
+
+  function reset(): void {
+    generation += 1
+    previewRequest += 1
+    auditRequest += 1
+    scopeRequest += 1
+    repositoryPath.value = null
+    runId.value = null
+    scope.value = null
+    preview.value = null
+    grant.value = null
+    calls.value = []
+    activation.value = null
+    busy.value = false
+    loading.value = false
+    error.value = null
+    previewError.value = null
+    auditError.value = null
+    scopeError.value = null
+  }
+
+  async function refreshPreview(): Promise<void> {
+    const path = repositoryPath.value
+    const selectedRun = runId.value
+    if (path === null || selectedRun === null) return
+    const epoch = generation
+    const request = ++previewRequest
+    preview.value = null
+    previewError.value = null
+    try {
+      const result = await previewRunToolGrant(path, selectedRun)
+      if (!current(path, selectedRun, epoch) || request !== previewRequest) return
+      if (result.runId !== selectedRun) throw new Error(AGENT_TOOLING_COPY.failed)
+      preview.value = result
+    } catch (reason) {
+      if (current(path, selectedRun, epoch) && request === previewRequest) previewError.value = String(reason)
+    }
+  }
+
+  async function refreshCalls(): Promise<void> {
+    const path = repositoryPath.value
+    const selectedRun = runId.value
+    if (path === null || selectedRun === null) return
+    const epoch = generation
+    const request = ++auditRequest
+    calls.value = []
+    auditError.value = null
+    try {
+      const result = await listRunToolCalls(path, selectedRun)
+      if (!current(path, selectedRun, epoch) || request !== auditRequest) return
+      if (result.some(call => call.runId !== selectedRun)) throw new Error(AGENT_TOOLING_COPY.failed)
+      calls.value = result
+    } catch (reason) {
+      if (current(path, selectedRun, epoch) && request === auditRequest) auditError.value = String(reason)
+    }
+  }
+
+  async function refreshScope(): Promise<void> {
+    const epoch = generation
+    const request = ++scopeRequest
+    scope.value = null
+    scopeError.value = null
+    try {
+      const result = await getToolApprovalScope()
+      if (generation === epoch && request === scopeRequest) scope.value = result
+    } catch (reason) {
+      if (generation === epoch && request === scopeRequest) scopeError.value = String(reason)
+    }
+  }
+
+  async function open(path: string | null, selectedRun: AgentRunId | null): Promise<void> {
+    if (repositoryPath.value === path && runId.value === selectedRun) return
+    reset()
+    if (path === null) return
+    repositoryPath.value = path
+    runId.value = selectedRun
+    const epoch = generation
+    loading.value = true
+    await Promise.all([refreshScope(), refreshPreview(), refreshCalls()])
+    if (current(path, selectedRun, epoch)) loading.value = false
+  }
+
+  async function changeScope(next: ToolApprovalScope): Promise<void> {
+    if (busy.value || scope.value === null) return
+    const epoch = generation
+    busy.value = true
+    error.value = null
+    try {
+      const result = await setToolApprovalScope(next)
+      if (generation === epoch) scope.value = result
+    } catch (reason) {
+      if (generation === epoch) error.value = String(reason)
+    } finally {
+      if (generation === epoch) busy.value = false
+    }
+  }
+
+  async function approve(tools: GitVaneTool[]): Promise<void> {
+    const path = repositoryPath.value
+    const selectedRun = runId.value
+    const inspected = preview.value
+    if (busy.value || path === null || selectedRun === null || inspected === null || tools.length === 0
+      || tools.some(tool => !inspected.policyDecisions.some(row => row.tool === tool && row.decision === 'allowed'))) return
+    const epoch = generation
+    busy.value = true
+    error.value = null
+    grant.value = null
+    try {
+      const result = await approveRunToolGrant(path, selectedRun, tools)
+      if (!current(path, selectedRun, epoch)) return
+      if (result.runId !== selectedRun || result.fence !== inspected.fence
+        || result.configurationDigest !== inspected.configurationDigest) throw new Error(AGENT_TOOLING_COPY.grantStale)
+      grant.value = result
+    } catch (reason) {
+      if (current(path, selectedRun, epoch)) error.value = String(reason)
+    } finally {
+      if (current(path, selectedRun, epoch)) busy.value = false
+    }
+  }
+
+  async function setActivation(serverId: string, definitionDigest: string, active: boolean): Promise<void> {
+    const path = repositoryPath.value
+    if (busy.value || path === null) return
+    const epoch = generation
+    const selectedRun = runId.value
+    busy.value = true
+    error.value = null
+    activation.value = null
+    try {
+      const result = await setMcpServerActivation(path, serverId, definitionDigest, active)
+      if (!current(path, selectedRun, epoch)) return
+      if (result.serverId !== serverId || result.definitionDigest !== definitionDigest || result.active !== active) {
+        throw new Error(AGENT_TOOLING_COPY.failed)
+      }
+      activation.value = result
+      preview.value = null
+      grant.value = null
+      await refreshPreview()
+    } catch (reason) {
+      if (generation === epoch) error.value = String(reason)
+    } finally {
+      if (generation === epoch) busy.value = false
+    }
+  }
+
+  return {
+    repositoryPath, runId, scope, preview, grant, grantState, calls, activation,
+    busy, loading, error, previewError, auditError, scopeError,
+    open, reset, refreshScope, refreshPreview, refreshCalls, changeScope, approve, setActivation,
+  }
+})

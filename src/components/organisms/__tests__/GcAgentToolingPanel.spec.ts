@@ -1,0 +1,126 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
+import { AGENT_TOOLING_COPY as copy } from '@/constants/agentTooling'
+import { useAgentToolingStore } from '@/stores/agentTooling'
+import type { RunToolGrantPreview, ToolCallRecord } from '@/types/generated/bindings'
+
+const ipc = vi.hoisted(() => ({
+  previewRunToolGrant: vi.fn(), approveRunToolGrant: vi.fn(), listRunToolCalls: vi.fn(),
+  setMcpServerActivation: vi.fn(), getToolApprovalScope: vi.fn(), setToolApprovalScope: vi.fn(),
+}))
+vi.mock('@/api/agentTooling', () => ipc)
+
+const repositoryPath = '/repos/example'
+const runId = 'a'.repeat(32)
+const digestA = 'a'.repeat(64)
+const digestB = 'b'.repeat(64)
+const futureExpiryMs = 60_000
+const preview: RunToolGrantPreview = {
+  runId, fence: 1, server: 'gitvane', configurationDigest: digestA,
+  roleTemplate: { role: 'author', tools: ['repository_status', 'commit_diff', 'commit_proposal'] },
+  policyDecisions: [
+    { tool: 'repository_status', decision: 'allowed' },
+    { tool: 'commit_diff', decision: { denied: { source: 'repositoryPolicy' } } },
+    { tool: 'commit_proposal', decision: 'allowed' },
+  ],
+}
+
+function panel() {
+  const pinia = createPinia()
+  const wrapper = mount(GcAgentToolingPanel, { props: { repositoryPath, runId }, global: { plugins: [pinia] } })
+  return { wrapper, store: useAgentToolingStore(pinia) }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  ipc.getToolApprovalScope.mockResolvedValue('global')
+  ipc.previewRunToolGrant.mockResolvedValue(preview)
+  ipc.listRunToolCalls.mockResolvedValue([])
+  ipc.setToolApprovalScope.mockImplementation(async scope => scope)
+  ipc.approveRunToolGrant.mockResolvedValue({ runId, fence: 1, configurationDigest: digestA,
+    approvedTools: ['repository_status'], expiresAtMs: Date.now() + futureExpiryMs })
+  ipc.setMcpServerActivation.mockImplementation(async (_path, serverId, definitionDigest, active) => ({
+    repositoryIdentity: 'repository', serverId, definitionDigest, active, updatedAtMs: Date.now(),
+  }))
+})
+
+describe('agent tooling panel', () => {
+  it('shows policy denial and defaults approval scope to Global', async () => {
+    const { wrapper } = panel()
+    await flushPromises()
+    expect(ipc.previewRunToolGrant).toHaveBeenCalledWith(repositoryPath, runId)
+    expect(wrapper.get('[data-ui="agent-tooling.scope-select"]').element).toHaveProperty('value', 'global')
+    expect(wrapper.get('[data-ui="agent-tooling.decision.commit_diff"]').text()).toBe('Denied: Repository policy')
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(2)
+    await wrapper.get('[data-ui="agent-tooling.scope-select"]').setValue('per_run')
+    await flushPromises()
+    expect(ipc.setToolApprovalScope).toHaveBeenCalledWith('per_run')
+    wrapper.unmount()
+  })
+
+  it('marks an issued grant stale after its configuration digest changes', async () => {
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('input[aria-label="Repository status"]').setValue(true)
+    await wrapper.get('[data-ui="agent-tooling.approve"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-tooling.grant-state"]').text()).toBe(copy.grantCurrent)
+    ipc.previewRunToolGrant.mockResolvedValueOnce({ ...preview, configurationDigest: digestB })
+    await store.refreshPreview()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-tooling.grant-state"]').text()).toBe(copy.grantStale)
+    wrapper.unmount()
+  })
+
+  it('requires another activation after the entered definition digest changes', async () => {
+    const { wrapper } = panel()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-tooling.server-id"]').setValue('server.one')
+    await wrapper.get('[data-ui="agent-tooling.definition-digest"]').setValue(digestA)
+    await wrapper.get('[data-ui="agent-tooling.activate"]').trigger('click')
+    await flushPromises()
+    expect(ipc.setMcpServerActivation).toHaveBeenCalledWith(repositoryPath, 'server.one', digestA, true)
+    expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationCurrent)
+    expect(wrapper.get('[data-ui="agent-tooling.recorded-digest"]').text()).toContain(digestA)
+    await wrapper.get('[data-ui="agent-tooling.definition-digest"]').setValue(digestB)
+    expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationStale)
+    expect(wrapper.get('[data-ui="agent-tooling.recorded-digest"]').text()).toContain(digestA)
+    await wrapper.get('[data-ui="agent-tooling.activate"]').trigger('click')
+    await flushPromises()
+    expect(ipc.setMcpServerActivation).toHaveBeenLastCalledWith(repositoryPath, 'server.one', digestB, true)
+    expect(wrapper.get('[data-ui="agent-tooling.activation-state"]').text()).toBe(copy.activationCurrent)
+    wrapper.unmount()
+  })
+
+  it('renders injected text inert and excludes raw call arguments from the audit', async () => {
+    const injected = '<img src=x onerror=alert(1)>'
+    const call = { runId, fence: 1, sequence: 1, server: injected, tool: 'repository_status',
+      decision: { denied: { source: 'userApproval' } }, argumentSha256: digestA, resultSha256: null,
+      elapsedMs: 2, arguments: 'SECRET_ARGUMENT' } as ToolCallRecord
+    ipc.previewRunToolGrant.mockResolvedValueOnce({ ...preview, server: injected })
+    ipc.listRunToolCalls.mockResolvedValueOnce([call])
+    const { wrapper } = panel()
+    await flushPromises()
+    expect(wrapper.text()).toContain(injected)
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.html()).not.toContain('onerror=alert(1)>')
+    expect(wrapper.get('[data-ui="agent-tooling.audit"]').text()).not.toContain('SECRET_ARGUMENT')
+    expect(wrapper.get('[data-ui="agent-tooling.audit"]').text()).toContain(digestA)
+    wrapper.unmount()
+  })
+
+  it('approves only selected policy allowed tools and never applies a proposal', async () => {
+    const { wrapper } = panel()
+    await flushPromises()
+    await wrapper.get('input[aria-label="Commit proposal"]').setValue(true)
+    await wrapper.get('[data-ui="agent-tooling.approve"]').trigger('click')
+    await flushPromises()
+    expect(ipc.approveRunToolGrant).toHaveBeenCalledWith(repositoryPath, runId, ['commit_proposal'])
+    expect(wrapper.find('[data-ui="agent-tooling.proposals"] button').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-tooling.proposals"]').text()).toContain(copy.proposalDetail)
+    wrapper.unmount()
+  })
+})

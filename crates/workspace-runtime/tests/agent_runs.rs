@@ -1636,6 +1636,64 @@ async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
 }
 
 #[tokio::test]
+async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
+    let mut fixture = live_fixture().await;
+    let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let profile = AccountProfile {
+        id: account_id.clone(),
+        tool: AccountToolKind::Codex,
+        label: MODEL_FAMILY.to_owned(),
+        credential: AccountCredentialReference::ApiKey { handle: API_KEY_HANDLE.to_owned() },
+        enabled: true,
+        concurrency_cap: MODEL_ACCOUNT_CAP,
+        created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+    };
+    let registry = AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("registry");
+    let pool = Arc::new(
+        AccountPool::new(
+            &registry,
+            vec![ModelAccount {
+                id: account_id.clone(),
+                credential_id: account_id,
+                tool: AccountToolKind::Codex,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![MODEL_FAMILY.to_owned()],
+            }],
+            Arc::new(agents::SystemAccountPoolClock),
+        )
+        .expect("account pool"),
+    );
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry,
+            vec![Box::new(SubscriptionLane)],
+            fixture._scratch.path().to_path_buf(),
+        )
+        .expect("lane dispatcher"),
+    );
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_lane_dispatcher(dispatcher);
+    let mut request = request(&fixture.path);
+    request.input = request
+        .input
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"));
+    let run_id = request.run_id;
+    assert!(matches!(
+        fixture.services.submit(request).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let failed = fixture.services.get(run_id).await.expect("settled run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::Admission));
+    assert_account_available(&pool);
+}
+
+#[tokio::test]
 async fn model_account_lease_releases_on_completed_and_failed_processes() {
     let cases = [
         (SHORT_PROCESS_ARGUMENT, RunState::Completed),
@@ -1947,8 +2005,13 @@ async fn trusted_profile_dispatches_and_live_handle_pauses_resumes_and_cancels()
     assert_eq!(started.state, RunState::Running);
     assert_eq!(started.attempt.value(), 1);
     assert!(started.worktree_id.is_some());
-    let paused =
-        fixture.services.pause(started.run_id, started.revision).await.expect("pause process");
+    let paused = tokio::time::timeout(
+        TEST_OPERATION_DEADLINE,
+        fixture.services.pause(started.run_id, started.revision),
+    )
+    .await
+    .expect("pause process deadline")
+    .expect("pause process");
     assert_eq!(paused.state, RunState::Paused);
     fixture.services.read_validated_output(started.run_id).await.expect("paused output");
     let resumed =
@@ -1956,8 +2019,13 @@ async fn trusted_profile_dispatches_and_live_handle_pauses_resumes_and_cancels()
     assert_eq!(resumed.state, RunState::Running);
     assert_eq!(resumed.attempt.value(), 2);
     assert_eq!(resumed.worktree_id, started.worktree_id);
-    let cancelled =
-        fixture.services.cancel(resumed.run_id, resumed.revision).await.expect("cancel process");
+    let cancelled = tokio::time::timeout(
+        TEST_OPERATION_DEADLINE,
+        fixture.services.cancel(resumed.run_id, resumed.revision),
+    )
+    .await
+    .expect("cancel process deadline")
+    .expect("cancel process");
     assert_eq!(cancelled.state, RunState::Cancelled);
     assert_eq!(cancelled.disposition, WorktreeDisposition::Removed);
     assert!(!PathBuf::from(cancelled.worktree_path.expect("worktree path")).exists());
@@ -2704,7 +2772,13 @@ async fn startup_reconciliation_keeps_queued_run_and_does_not_abort() {
     );
     hold.release().expect("release lease");
     let running = wait_for_state(&fixture.services, run.run_id, RunState::Running).await;
-    fixture.services.cancel(running.run_id, running.revision).await.expect("cancel run");
+    tokio::time::timeout(
+        TEST_OPERATION_DEADLINE,
+        fixture.services.cancel(running.run_id, running.revision),
+    )
+    .await
+    .expect("cancel run deadline")
+    .expect("cancel run");
 }
 
 #[tokio::test]

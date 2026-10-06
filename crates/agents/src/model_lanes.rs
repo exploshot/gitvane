@@ -478,6 +478,9 @@ impl LaneDispatcher {
         if adapter.health(profile)? != LaneHealth::Ready {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
         }
+        if !request.supports_model(model) {
+            return Err(rejected(AgentToolingRejection::ModelRejected));
+        }
         let launch = adapter.prepare(profile, model, request, &self.profile_root)?;
         let provenance = LaneProvenance {
             account_id: lease.lease()?.account_id.clone(),

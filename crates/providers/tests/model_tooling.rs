@@ -508,7 +508,7 @@ fn limit_reset_provenance_and_spend_cap_are_distinct() {
             Some("insufficient_quota"),
             vec![("retry-after", "5")],
             LimitKind::Quota,
-            ResetTime::Absent,
+            estimated_reset(NOW_MS + 5_000),
             false,
         ),
         (

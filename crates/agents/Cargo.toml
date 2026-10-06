@@ -14,7 +14,6 @@ test-support = []
 [dependencies]
 base64 = { workspace = true }
 git-engine = { workspace = true }
-providers = { workspace = true }
 getrandom = { workspace = true }
 rustix = { workspace = true, features = ["fs", "pipe", "process"] }
 libc = { workspace = true }

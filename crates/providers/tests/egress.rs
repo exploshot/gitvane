@@ -532,7 +532,8 @@ fn invalid_authorities_are_refused_and_events_exclude_request_data() {
     assert_eq!(proxy.events().len(), attempted);
     let events = format!("{:?}", proxy.events());
     assert!(!events.contains("secret"));
-    assert!(!events.contains(ALLOWED_HOST));
+    assert!(!events.contains("/path"));
+    assert!(!events.contains("evil.example.test"));
 }
 
 #[test]

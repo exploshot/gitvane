@@ -15,7 +15,7 @@ EXPECTED_MODULES = {
     'src-tauri': ('ngg', 77),
     'crates/providers': ('providers', 49),
     'crates/shared-types': ('shared-types', 54),
-    'crates/workspace-runtime': ('workspace-runtime', 48),
+    'crates/workspace-runtime': ('workspace-runtime', 47),
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
@@ -66,8 +66,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertEqual(len(names), 18)
         self.assertIn('#[path = "../account_pool.rs"]\nmod account_pool;', main)
         self.assertEqual(population.CONSOLIDATED_TESTS['agents'][1], 193)
-        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 516)
-        self.assertEqual(population.FEATURE_TESTS[3], 534)
+        self.assertEqual(population.CONSOLIDATED_TESTS['workspace-runtime'][1], 514)
+        self.assertEqual(population.FEATURE_TESTS[3], 532)
         self.assertEqual(population.CONSOLIDATED_TESTS['store'][1], 767)
         self.assertEqual(len(set(names)), len(names))
 

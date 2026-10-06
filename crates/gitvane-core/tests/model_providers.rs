@@ -1,11 +1,11 @@
 use agents::{AccountPool, PoolAdmission, PoolPackage, SystemAccountPoolClock};
+use gitvane_core::model_providers::{ModelProviderAvailability, mutate, snapshot};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
 use shared_types::agent_runtime::AgentRunId;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, open_app_sql_store};
-use workspace_runtime::model_providers::{ModelProviderAvailability, mutate, snapshot};
 
 const ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000097";
 const ACCOUNT_TIMESTAMP: i64 = 1;

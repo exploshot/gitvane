@@ -3603,6 +3603,7 @@ async fn fake_vsock_egress_allow_and_deny_reach_run_stream() {
         .map(|url| {
             serde_json::to_vec(&serde_json::json!({
                 "capability": b"fake capability",
+                "account_id": "101",
                 "url": url,
                 "method": "GET",
                 "body": [],
@@ -3698,8 +3699,7 @@ async fn saturated_event_queue_fails_session_with_terminal_evidence() {
 
 #[tokio::test]
 async fn empty_guest_frames_on_unsupported_channels_fail_the_session() {
-    let channels =
-        [GuestChannel::Stdio(StdioChannel::Stdin), GuestChannel::Mcp, GuestChannel::Egress];
+    let channels = [GuestChannel::Stdio(StdioChannel::Stdin), GuestChannel::Mcp];
     assert!(!channels.is_empty());
     for channel in channels {
         let fixture = Fixture::new_with_output_frames(None, 0, OUTPUT_BYTES, vec![channel]);

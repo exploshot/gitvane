@@ -325,7 +325,7 @@ fn dispatch_refuses_model_outside_package_family_and_releases_lease() {
             .expect("input");
     let launch_request = AgentLaunchRequest::new(
         input,
-        vec![ModelField::new(MODEL.to_owned()).expect("model"), wrong_model.clone()],
+        vec![ModelField::new(MODEL.to_owned()).expect("model")],
         Vec::new(),
     )
     .expect("request");

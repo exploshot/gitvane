@@ -42,8 +42,6 @@ mod lease_gate;
 mod local_checks;
 #[path = "../microvm_launch.rs"]
 mod microvm_launch;
-#[path = "../model_providers.rs"]
-mod model_providers;
 #[path = "../mutations.rs"]
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]

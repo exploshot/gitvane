@@ -7,6 +7,7 @@ use agents::{
     SubscriptionLane, SystemAccountPoolClock,
 };
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
+use gitvane_core::model_providers::ModelProviderSnapshot;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind};
 use shared_types::agent_runtime::{
@@ -24,7 +25,6 @@ use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
-use workspace_runtime::model_providers::ModelProviderSnapshot;
 
 const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
@@ -163,7 +163,7 @@ pub async fn get_model_provider_snapshot(
     let snapshot = crate::ipc::blocking_ipc({
         let store = Arc::clone(&store);
         let profile_root = profile_root.clone();
-        move || workspace_runtime::model_providers::snapshot(store, &profile_root)
+        move || gitvane_core::model_providers::snapshot(store, &profile_root)
     })
     .await?;
     probe_availability(store, snapshot).await
@@ -197,7 +197,7 @@ async fn probe_availability(
             &profile.credential
         {
             account.availability =
-                workspace_runtime::model_providers::ModelProviderAvailability::Unreachable;
+                gitvane_core::model_providers::ModelProviderAvailability::Unreachable;
             probes.push((index, url.clone()));
         }
     }
@@ -215,15 +215,15 @@ async fn probe_availability(
         match providers::model_provider_status::next_probe_result(&mut tasks, deadline).await? {
             Some((index, Ok(true))) => {
                 snapshot.accounts[index].availability =
-                    workspace_runtime::model_providers::ModelProviderAvailability::Ready;
+                    gitvane_core::model_providers::ModelProviderAvailability::Ready;
             }
             Some((index, Err(_))) => {
                 snapshot.accounts[index].availability =
-                    workspace_runtime::model_providers::ModelProviderAvailability::Unavailable;
+                    gitvane_core::model_providers::ModelProviderAvailability::Unavailable;
             }
             Some((index, Ok(false))) => {
                 snapshot.accounts[index].availability =
-                    workspace_runtime::model_providers::ModelProviderAvailability::Unreachable;
+                    gitvane_core::model_providers::ModelProviderAvailability::Unreachable;
             }
             None => break,
         }
@@ -236,8 +236,8 @@ async fn probe_availability(
                 && account.cooling.is_none()
                 && matches!(
                     account.availability,
-                    workspace_runtime::model_providers::ModelProviderAvailability::Ready
-                        | workspace_runtime::model_providers::ModelProviderAvailability::SignedIn
+                    gitvane_core::model_providers::ModelProviderAvailability::Ready
+                        | gitvane_core::model_providers::ModelProviderAvailability::SignedIn
                 )
         })
         .try_fold(0usize, |capacity, account| {
@@ -254,8 +254,8 @@ async fn probe_availability(
                 && account.cooling.is_some()
                 && matches!(
                     account.availability,
-                    workspace_runtime::model_providers::ModelProviderAvailability::Ready
-                        | workspace_runtime::model_providers::ModelProviderAvailability::SignedIn
+                    gitvane_core::model_providers::ModelProviderAvailability::Ready
+                        | gitvane_core::model_providers::ModelProviderAvailability::SignedIn
                 )
         })
         .try_fold(0usize, |capacity, account| capacity.checked_add(account.concurrency_cap))
@@ -276,12 +276,7 @@ async fn mutate_model_provider(
         let store = Arc::clone(&store);
         let profile_root = profile_root.clone();
         move || {
-            workspace_runtime::model_providers::mutate(
-                store,
-                &profile_root,
-                expected_revision,
-                mutation,
-            )
+            gitvane_core::model_providers::mutate(store, &profile_root, expected_revision, mutation)
         }
     })
     .await?;

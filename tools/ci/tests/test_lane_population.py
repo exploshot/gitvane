@@ -128,7 +128,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1954))
         self.assertEqual(module.CONSOLIDATED_TESTS['agents'], ('agents_integration', 139))
-        self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 62))
+        self.assertEqual(module.CONSOLIDATED_TESTS['agent-mcp'], ('agent_mcp_integration', 65))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1953)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 22))
         self.assertEqual(
@@ -188,7 +188,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 19)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('agent-mcp', 'agent_mcp_integration', 62),
+            ('agent-mcp', 'agent_mcp_integration', 65),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

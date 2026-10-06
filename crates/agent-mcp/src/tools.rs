@@ -53,13 +53,18 @@ fn patch_for_file(path: &str, file: DiffFile) -> Result<ToolPatch> {
     for hunk in file.hunks {
         add_patch_text(&mut patch, &hunk.header)?;
         for line in hunk.lines {
+            let raw = std::str::from_utf8(&line.raw_content)
+                .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+            if !raw.ends_with('\n') {
+                return Err(rejected(AgentToolingRejection::RejectedResult));
+            }
             let prefix = match line.origin {
                 DiffLineOrigin::Context => " ",
                 DiffLineOrigin::Addition => "+",
                 DiffLineOrigin::Deletion => "-",
             };
             add_patch_text(&mut patch, prefix)?;
-            add_patch_text(&mut patch, &line.content)?;
+            add_patch_text(&mut patch, raw)?;
         }
     }
     ToolPatch::new(patch)

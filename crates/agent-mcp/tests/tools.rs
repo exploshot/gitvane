@@ -189,6 +189,13 @@ async fn cancellation_interrupts_a_stalled_read() {
 }
 
 #[tokio::test]
+async fn cancellation_waiter_observes_a_preexisting_cancel() {
+    let broker = ToolBroker::new(FakeSource::new(Vec::new()), NORMAL_DEADLINE).unwrap();
+    broker.cancel();
+    tokio::time::timeout(NORMAL_DEADLINE, broker.cancellation()).await.unwrap();
+}
+
+#[tokio::test]
 async fn path_traversal_is_refused_before_a_read() {
     let paths = ["../outside", "folder/../outside", "/outside", "folder\\outside"];
     assert_eq!(paths.len(), 4);
@@ -248,6 +255,56 @@ async fn diff_content_remains_inert_text() {
         other => panic!("unexpected result: {other:?}"),
     }
     assert_eq!(source.operations.lock().await.len(), 2);
+}
+
+#[tokio::test]
+async fn commit_diff_rejects_non_utf8_and_missing_newline_evidence() {
+    let raw_cases: [&[u8]; 2] = [b"change", b"\xff\n"];
+    assert!(!raw_cases.is_empty());
+    for raw in raw_cases {
+        let mut file = match diff("file.txt", "change\n") {
+            ReadResult::DiffFile(file) => file,
+            other => panic!("unexpected read result: {other:?}"),
+        };
+        file.hunks[0].lines[0].raw_content = raw.to_vec();
+        let source = FakeSource::new(vec![status(BASE_OID), ReadResult::DiffFile(file)]);
+        let broker = ToolBroker::new(source, NORMAL_DEADLINE).unwrap();
+        let result = dispatch_tool_call(
+            &broker,
+            &grant(vec![GitVaneTool::CommitDiff]),
+            input("commit_diff", json!({"path": "file.txt"})),
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(Error::AgentTooling { reason: AgentToolingRejection::RejectedResult })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn commit_diff_uses_raw_line_bytes() {
+    let mut file = match diff("file.txt", "spoof\n") {
+        ReadResult::DiffFile(file) => file,
+        other => panic!("unexpected read result: {other:?}"),
+    };
+    file.hunks[0].lines[0].raw_content = b"actual\n".to_vec();
+    let source = FakeSource::new(vec![status(BASE_OID), ReadResult::DiffFile(file)]);
+    let broker = ToolBroker::new(source, NORMAL_DEADLINE).unwrap();
+    let output = dispatch_tool_call(
+        &broker,
+        &grant(vec![GitVaneTool::CommitDiff]),
+        input("commit_diff", json!({"path": "file.txt"})),
+    )
+    .await
+    .unwrap();
+    match output.content() {
+        ToolResult::CommitDiff { patch } => {
+            assert!(patch.as_str().contains("+actual\n"));
+            assert!(!patch.as_str().contains("spoof"));
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
 }
 
 #[tokio::test]

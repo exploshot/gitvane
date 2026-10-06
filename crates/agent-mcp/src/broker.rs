@@ -150,6 +150,18 @@ impl<S: ToolReadSource> ToolBroker<S> {
         self.cancelled.store(true, Ordering::Release);
         self.cancel_sender.send_replace(true);
     }
+
+    pub fn cancellation(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut receiver = self.cancel_sender.subscribe();
+        async move {
+            loop {
+                let is_cancelled = *receiver.borrow_and_update();
+                if is_cancelled || receiver.changed().await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 pub async fn dispatch_tool_call<S: ToolReadSource>(
@@ -161,6 +173,7 @@ pub async fn dispatch_tool_call<S: ToolReadSource>(
         .checked_add(broker.deadline)
         .ok_or_else(|| rejected(AgentToolingRejection::LimitExceeded))?;
     let checkpoint = ReadCheckpoint { deadline, cancelled: Arc::clone(&broker.cancelled) };
+    let cancellation = broker.cancellation();
     checkpoint.check()?;
     if now_ms()? >= grant.expires_at_ms() {
         return Err(rejected(AgentToolingRejection::StaleGrant));
@@ -169,7 +182,6 @@ pub async fn dispatch_tool_call<S: ToolReadSource>(
     if !grant.approved_tools().contains(&tool) {
         return Err(rejected(AgentToolingRejection::Denied));
     }
-    let mut cancelled = broker.cancel_sender.subscribe();
     let operation = async {
         let decision = broker.source.authorize(grant, tool).await?;
         checkpoint.check()?;
@@ -187,7 +199,7 @@ pub async fn dispatch_tool_call<S: ToolReadSource>(
     };
     tokio::select! {
         biased;
-        _ = cancelled.changed() => Err(rejected(AgentToolingRejection::Cancelled)),
+        _ = cancellation => Err(rejected(AgentToolingRejection::Cancelled)),
         result = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), operation) => {
             result.map_err(|_| rejected(AgentToolingRejection::TimedOut))?
         }

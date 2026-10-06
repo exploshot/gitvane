@@ -28,6 +28,8 @@ const TIMESTAMP: i64 = 1_790_000_000_000;
 const CHUNK_BYTES: usize = 31;
 const MIN_FIXTURE_RECORDS: u64 = 1;
 const MIN_PATH_CASES: usize = 6;
+const ACCEPTED_RATIO_RECORDS: usize = 50;
+const REJECTED_RATIO_RECORDS: usize = 49;
 
 struct Body {
     chunks: VecDeque<Vec<u8>>,
@@ -100,6 +102,45 @@ fn bundle(name: &str, bytes: &[u8], method: zip::CompressionMethod) -> Vec<u8> {
 
 fn valid_bundle() -> Vec<u8> {
     bundle(RECORD_NAME, RECORD, zip::CompressionMethod::Stored)
+}
+
+fn mixed_bundle(records: usize) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..records {
+        writer
+            .start_file(
+                format!("record-{index}.json"),
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+            )
+            .expect("entry");
+        writer.write_all(if index == 0 { &b"{}"[..] } else { RECORD }).expect("content");
+    }
+    writer.finish().expect("finish").into_inner()
+}
+
+async fn normalized_fixture(
+    record: serde_json::Value,
+    ecosystem: Ecosystem,
+) -> Vec<shared_types::dependency_insights::AdvisoryPackage> {
+    let bytes = bundle(
+        RECORD_NAME,
+        &serde_json::to_vec(&record).expect("fixture JSON"),
+        zip::CompressionMethod::Stored,
+    );
+    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
+    let mut options = request(None);
+    options.ecosystem = ecosystem;
+    let AdvisoryDownload::Staged(mut staged) =
+        download_bundle(&transport, &ValidatorCache::new().expect("cache"), options)
+            .await
+            .expect("download")
+    else {
+        panic!("staged fixture expected");
+    };
+    let packages: Vec<_> =
+        staged.packages().expect("verified archive").collect::<Result<_>>().expect("packages");
+    assert!(!packages.is_empty());
+    packages
 }
 
 fn request(previous: Option<&AdvisoryProvenance>) -> BundleRequest<'_> {
@@ -496,6 +537,7 @@ async fn invalid_ranges_and_conflicting_licences_refuse_ingestion() {
 fn inspection_rejects_records_without_a_normalizable_licence() {
     let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
     record.as_object_mut().expect("object").remove("license").expect("license");
+    record["id"] = serde_json::json!("OTHER-1234");
     let bytes = bundle(
         RECORD_NAME,
         &serde_json::to_vec(&record).expect("json"),
@@ -505,6 +547,139 @@ fn inspection_rejects_records_without_a_normalizable_licence() {
     assert!(inspection.accepted_records + inspection.rejected_records >= MIN_FIXTURE_RECORDS);
     assert_eq!(inspection.accepted_records, 0);
     assert_eq!(inspection.rejected_records, 1);
+}
+
+#[tokio::test]
+async fn ghsa_without_licence_uses_source_attribution() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record.as_object_mut().expect("object").remove("license").expect("license");
+    let packages = normalized_fixture(record, Ecosystem::Npm).await;
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].finding.source_licence, "CC-BY-4.0");
+}
+
+#[tokio::test]
+async fn rustsec_without_licence_uses_source_attribution() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["id"] = serde_json::json!("RUSTSEC-2026-0001");
+    record.as_object_mut().expect("object").remove("license").expect("license");
+    let packages = normalized_fixture(record, Ecosystem::Npm).await;
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].finding.source_licence, "CC0-1.0");
+}
+
+#[tokio::test]
+async fn duplicate_affected_package_unites_ranges_and_versions() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["affected"].as_array_mut().expect("affected").push(serde_json::json!({
+        "package": {"ecosystem": "npm", "name": "public-package"},
+        "versions": ["2.5.0"],
+        "ranges": [{"type": "SEMVER", "events": [
+            {"introduced": "2.0.0"}, {"fixed": "3.0.0"}
+        ]}]
+    }));
+    let packages = normalized_fixture(record, Ecosystem::Npm).await;
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].finding.affected_ranges.len(), 2);
+    assert_eq!(packages[0].finding.affected_versions, ["2.5.0"]);
+    assert_eq!(packages[0].finding.fixed_versions, ["1.0.0", "3.0.0"]);
+}
+
+#[tokio::test]
+async fn multiple_severity_vectors_choose_v4_then_lexical_vector() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["severity"] = serde_json::json!([
+        {"type": "CVSS_V3", "score": "CVSS:3.1/Z"},
+        {"type": "CVSS_V4", "score": "CVSS:4.0/Z"},
+        {"type": "CVSS_V4", "score": "CVSS:4.0/A"}
+    ]);
+    let packages = normalized_fixture(record, Ecosystem::Npm).await;
+    assert_eq!(packages.len(), 1);
+    assert_eq!(
+        packages[0].finding.severity,
+        shared_types::AdvisorySeverity::Known {
+            scale: shared_types::AdvisorySeverityScale::Cvss4,
+            vector: "CVSS:4.0/A".into(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn foreign_ecosystem_affected_entry_is_skipped() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["affected"][0]["package"]["ecosystem"] = serde_json::json!("crates.io");
+    record["affected"].as_array_mut().expect("affected").push(serde_json::json!({
+        "package": {"ecosystem": "npm", "name": "foreign-package"},
+        "versions": ["1.0.0"]
+    }));
+    let packages = normalized_fixture(record, Ecosystem::CratesIo).await;
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].name, "public-package");
+}
+
+#[test]
+fn record_without_matching_ecosystem_is_counted_as_rejected() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["affected"][0]["package"]["ecosystem"] = serde_json::json!("crates.io");
+    let bytes = bundle(
+        RECORD_NAME,
+        &serde_json::to_vec(&record).expect("fixture JSON"),
+        zip::CompressionMethod::Stored,
+    );
+    let inspection = inspect_archive(Cursor::new(bytes), Ecosystem::Npm).expect("inspection");
+    assert_eq!(inspection.accepted_records + inspection.rejected_records, 1);
+    assert_eq!(inspection.rejected_records, 1);
+}
+
+#[tokio::test]
+async fn ecosystem_range_keeps_two_part_version_text() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["affected"][0]["package"]["ecosystem"] = serde_json::json!("crates.io");
+    record["affected"][0]["package"]["name"] = serde_json::json!("gix");
+    record["affected"][0]["ranges"] = serde_json::json!([{
+        "type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "0.62"}]
+    }]);
+    let packages = normalized_fixture(record, Ecosystem::CratesIo).await;
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].name, "gix");
+    assert_eq!(packages[0].finding.affected_ranges[0].fixed.as_deref(), Some("0.62"));
+}
+
+#[tokio::test]
+async fn bounded_rejections_publish_every_accepted_record() {
+    let bytes = mixed_bundle(ACCEPTED_RATIO_RECORDS);
+    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
+    let AdvisoryDownload::Staged(mut staged) =
+        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
+            .await
+            .expect("download")
+    else {
+        panic!("staged archive expected");
+    };
+    assert_eq!(staged.inspection.accepted_records, (ACCEPTED_RATIO_RECORDS - 1) as u64);
+    assert_eq!(staged.inspection.rejected_records, 1);
+    assert_eq!(staged.inspection.rejection_samples.len(), 1);
+    assert_eq!(staged.provenance.freshness, AdvisoryFreshness::Fresh);
+    let packages: Vec<_> =
+        staged.packages().expect("verified").collect::<Result<_>>().expect("accepted");
+    assert_eq!(packages.len(), ACCEPTED_RATIO_RECORDS - 1);
+}
+
+#[tokio::test]
+async fn excess_rejections_keep_bundle_invalid() {
+    let bytes = mixed_bundle(REJECTED_RATIO_RECORDS);
+    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
+    let AdvisoryDownload::Staged(mut staged) =
+        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
+            .await
+            .expect("download")
+    else {
+        panic!("staged archive expected");
+    };
+    assert_eq!(staged.inspection.accepted_records, (REJECTED_RATIO_RECORDS - 1) as u64);
+    assert_eq!(staged.inspection.rejected_records, 1);
+    assert_eq!(staged.provenance.freshness, AdvisoryFreshness::Invalid);
+    assert!(staged.packages().is_err());
 }
 
 #[tokio::test]

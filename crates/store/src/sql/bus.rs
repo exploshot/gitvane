@@ -315,10 +315,19 @@ pub(crate) fn insert_bus_outbox(
     connection: &mut SqliteConnection,
     send: StoredBusSend,
 ) -> Result<StoredBusSendOutcome> {
+    write_transaction(connection, SEND_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
+        insert_bus_outbox_in_transaction(connection, send)
+    })
+}
+
+fn insert_bus_outbox_in_transaction(
+    connection: &mut SqliteConnection,
+    send: StoredBusSend,
+) -> Result<StoredBusSendOutcome> {
     if send.body.len() > BUS_MESSAGE_MAX_BODY_BYTES {
         return Err(Error::AgentBus { reason: AgentBusRejection::BodyTooLarge });
     }
-    let outcome = connection.immediate_transaction::<_, SqlTransactionError, _>(|connection| {
+    let outcome = (|| -> core::result::Result<StoredBusSendOutcome, SqlTransactionError> {
         let digest = digest(&send);
         let existing = diesel::sql_query(
             "SELECT id, seq, thread_id, kind, body, body_digest, parent_message_id FROM bus_messages WHERE sender_id = ? AND idempotency_key = ?",
@@ -334,7 +343,9 @@ pub(crate) fn insert_bus_outbox(
                 || message.body_digest != digest
                 || message.parent_message_id != send.parent_message_id.map(|id| id.0)
             {
-                return Err(Error::AgentBus { reason: AgentBusRejection::DuplicateKeyConflict }.into());
+                return Err(
+                    Error::AgentBus { reason: AgentBusRejection::DuplicateKeyConflict }.into()
+                );
             }
             return Ok(StoredBusSendOutcome {
                 message_id: BusMessageId(message.id),
@@ -361,8 +372,14 @@ pub(crate) fn insert_bus_outbox(
         let distinct_recipients: BTreeSet<&str> =
             send.recipients.iter().map(|row| row.principal_id.as_str()).collect();
         for recipient_id in distinct_recipients {
-            let recipient = send.recipients.iter().find(|row| row.principal_id == recipient_id)
-                .ok_or_else(|| SqlTransactionError::Domain(bus_storage_error("recipient disappeared during outbox insert")))?;
+            let recipient =
+                send.recipients.iter().find(|row| row.principal_id == recipient_id).ok_or_else(
+                    || {
+                        SqlTransactionError::Domain(bus_storage_error(
+                            "recipient disappeared during outbox insert",
+                        ))
+                    },
+                )?;
             diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, refusal_reason) VALUES (?, ?, ?, ?, ?, ?)")
                 .bind::<Text, _>(new_id().map_err(SqlTransactionError::Domain)?)
                 .bind::<Text, _>(&send.id.0)
@@ -372,8 +389,12 @@ pub(crate) fn insert_bus_outbox(
                 .bind::<Nullable<Text>, _>(&recipient.refusal_reason)
                 .execute(connection)?;
         }
-        Ok(StoredBusSendOutcome { message_id: BusMessageId(row.id), seq: row.seq, duplicate: false })
-    });
+        Ok(StoredBusSendOutcome {
+            message_id: BusMessageId(row.id),
+            seq: row.seq,
+            duplicate: false,
+        })
+    })();
     unwrap_transaction(SEND_OPERATION, SQL_DATABASE_SUBJECT, outcome)
 }
 
@@ -732,7 +753,7 @@ where
         )?;
         match decide(context)? {
             StoredBusSendDecision::Existing(outcome) => Ok(outcome),
-            StoredBusSendDecision::Send(send) => insert_bus_outbox(connection, send),
+            StoredBusSendDecision::Send(send) => insert_bus_outbox_in_transaction(connection, send),
         }
     })
 }
@@ -885,7 +906,7 @@ pub(crate) fn sweep_bus_retention(
     connection: &mut SqliteConnection,
     cutoff_ms: i64,
 ) -> Result<u32> {
-    let changed = diesel::sql_query("DELETE FROM bus_messages WHERE seq IN (SELECT m.seq FROM bus_messages m WHERE m.sent_at_ms < ? AND EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id) AND NOT EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND (d.state IN ('pending', 'held', 'leased') OR (d.state = 'acked' AND (d.acked_at_ms IS NULL OR d.acked_at_ms >= ?)))) AND NOT EXISTS (SELECT 1 FROM bus_messages child WHERE child.parent_message_id = m.id) ORDER BY m.seq LIMIT ?)")
+    let changed = diesel::sql_query("DELETE FROM bus_messages WHERE seq IN (SELECT m.seq FROM bus_messages m WHERE m.sent_at_ms < ? AND EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id) AND NOT EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND (d.state IN ('pending', 'held', 'leased', 'dead') OR (d.state = 'acked' AND (d.acked_at_ms IS NULL OR d.acked_at_ms >= ?)))) AND NOT EXISTS (SELECT 1 FROM bus_messages child WHERE child.parent_message_id = m.id) ORDER BY m.seq LIMIT ?)")
         .bind::<BigInt, _>(cutoff_ms)
         .bind::<BigInt, _>(cutoff_ms)
         .bind::<BigInt, _>(i64::from(BUS_RETENTION_BATCH_SIZE))

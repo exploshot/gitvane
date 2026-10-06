@@ -106,8 +106,15 @@ async fn registered_bus_commands_remain_unavailable_until_ipc_wiring() {
         agent_bus_commands::release_held_bus_delivery(delivery_id, state.clone()).await,
     );
     let channel = Channel::new(|_| Ok(()));
-    assert_unavailable(
-        agent_bus_commands::subscribe_bus_changes(principal, 0, channel, state.clone()).await,
-    );
-    assert_unavailable(agent_bus_commands::unsubscribe_bus_changes(1, state).await);
+    let subscription =
+        agent_bus_commands::subscribe_bus_changes(principal, 0, channel, state.clone())
+            .await
+            .expect("subscription");
+    assert_eq!(subscription.initial_seq, 0);
+    agent_bus_commands::unsubscribe_bus_changes(subscription.subscription_id, state.clone())
+        .await
+        .expect("unsubscribe");
+    let rejected =
+        agent_bus_commands::unsubscribe_bus_changes(subscription.subscription_id, state).await;
+    assert!(matches!(rejected, Err(IpcError { code: IpcErrorCode::AgentBusInvalidReference, .. })));
 }

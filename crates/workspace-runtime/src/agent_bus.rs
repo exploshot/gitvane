@@ -1,15 +1,17 @@
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::agent_bus::{
     BusDeliveryId, BusDeliverySummary, BusMessageKind, BusPage, BusPageRequest, BusPrincipalId,
-    BusProvenance, DeliveryState, MailboxMode, SendBusMessageRequest,
+    BusProvenance, BusSubscription, DeliveryState, MailboxMode, SendBusMessageRequest,
 };
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use store::{
     BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
     StoredBusDelivery, StoredBusPageRow, StoredBusRecipient, StoredBusSend, StoredBusSendContext,
     StoredBusSendDecision, StoredBusSendOutcome, SystemBusClock,
 };
+use tokio::sync::watch;
 
 pub const BUS_MAX_RECIPIENTS: usize = 16;
 pub const BUS_DEFAULT_PENDING_CAP: u32 = 50;
@@ -19,23 +21,39 @@ pub const BUS_SEND_WINDOW_MS: i64 = 60_000;
 pub const BUS_LEASE_MS: u64 = 60_000;
 pub const BUS_MAX_PAGE: u32 = 100;
 pub const BUS_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 const BUS_ID_BYTES: usize = 16;
+const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
+const INITIAL_REVISION: u64 = 0;
+const INITIAL_SUBSCRIPTION_ID: u64 = 0;
 
+struct BusSignals {
+    next_subscription_id: u64,
+    recipients: HashMap<String, watch::Sender<u64>>,
+    subscriptions: HashMap<u64, watch::Sender<bool>>,
+}
+
+#[derive(Clone)]
 pub struct BusService {
-    store: GuiBusStore,
+    store: Arc<GuiBusStore>,
     clock: Arc<dyn BusClock>,
+    signals: Arc<Mutex<BusSignals>>,
 }
 
 impl BusService {
     pub fn new(store: GuiBusStore) -> Self {
-        Self { store, clock: Arc::new(SystemBusClock) }
+        Self {
+            store: Arc::new(store),
+            clock: Arc::new(SystemBusClock),
+            signals: Arc::new(Mutex::new(BusSignals::new())),
+        }
     }
 
     #[cfg(feature = "test-support")]
     pub fn with_clock(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
-        Self { store, clock }
+        Self { store: Arc::new(store), clock, signals: Arc::new(Mutex::new(BusSignals::new())) }
     }
 
     pub async fn send(
@@ -47,7 +65,9 @@ impl BusService {
         let now_ms = self.clock.now_ms()?;
         let window_start_ms = now_ms.checked_sub(BUS_SEND_WINDOW_MS).ok_or_else(storage_error)?;
         let recipient_ids: Vec<String> = request.recipients.iter().map(|id| id.0.clone()).collect();
-        self.store
+        let notified = recipient_ids.clone();
+        let outcome = self
+            .store
             .send_validated(
                 authenticated_sender.0.clone(),
                 request.thread_id.0.clone(),
@@ -58,7 +78,13 @@ impl BusService {
                 now_ms,
                 move |context| prepare_send(context, authenticated_sender, request, now_ms),
             )
-            .await
+            .await?;
+        if !outcome.duplicate {
+            for recipient in notified {
+                self.notify(&recipient)?;
+            }
+        }
+        Ok(outcome)
     }
 
     pub async fn claim(
@@ -68,15 +94,20 @@ impl BusService {
         fence: u64,
         delivery_id: Option<BusDeliveryId>,
     ) -> Result<Option<StoredBusDelivery>> {
-        self.store
+        let claimed = self
+            .store
             .claim_bus_delivery(StoredBusClaim {
-                recipient_id: recipient.0,
+                recipient_id: recipient.0.clone(),
                 delivery_id: delivery_id.map(|id| id.0),
                 owner_instance,
                 fence,
                 lease_ms: BUS_LEASE_MS,
             })
-            .await
+            .await?;
+        if claimed.is_some() {
+            self.notify(&recipient.0)?;
+        }
+        Ok(claimed)
     }
 
     pub async fn ack(
@@ -90,12 +121,13 @@ impl BusService {
         self.store
             .ack_bus_delivery(StoredBusAck {
                 delivery_id: delivery_id.0,
-                recipient_id: recipient.0,
+                recipient_id: recipient.0.clone(),
                 owner_instance,
                 fence,
                 claim_generation,
             })
-            .await
+            .await?;
+        self.notify(&recipient.0)
     }
 
     pub async fn release_held_by_human(
@@ -103,7 +135,11 @@ impl BusService {
         human: BusPrincipalId,
         delivery_id: BusDeliveryId,
     ) -> Result<bool> {
-        self.store.release_held_bus_delivery(human.0, delivery_id.0).await
+        let released = self.store.release_held_bus_delivery(human.0, delivery_id.0).await?;
+        if released {
+            self.notify_all()?;
+        }
+        Ok(released)
     }
 
     pub async fn set_mailbox_mode_by_human(
@@ -120,12 +156,13 @@ impl BusService {
         self.store
             .set_bus_mailbox_mode(
                 human.0,
-                principal.0,
+                principal.0.clone(),
                 mode.to_owned(),
                 BUS_DEFAULT_PENDING_CAP,
                 self.clock.now_ms()?,
             )
-            .await
+            .await?;
+        self.notify(&principal.0)
     }
 
     pub async fn grant_thread_by_human(
@@ -174,7 +211,79 @@ impl BusService {
     pub async fn sweep_retention(&self) -> Result<u32> {
         let cutoff_ms =
             self.clock.now_ms()?.checked_sub(BUS_RETENTION_MS).ok_or_else(storage_error)?;
-        self.store.sweep_bus_retention(cutoff_ms).await
+        let swept = self.store.sweep_bus_retention(cutoff_ms).await?;
+        if swept > 0 {
+            self.notify_all()?;
+        }
+        Ok(swept)
+    }
+
+    pub async fn run_retention_sweeps(&self, interval: Duration) -> Result<()> {
+        if interval.is_zero() {
+            return Err(reject(AgentBusRejection::InvalidReference));
+        }
+        let mut ticks = tokio::time::interval(interval);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            self.sweep_retention().await?;
+        }
+    }
+
+    pub fn subscribe(
+        &self,
+        recipient: BusPrincipalId,
+        after_seq: i64,
+    ) -> Result<(BusSubscription, watch::Receiver<u64>, watch::Receiver<bool>)> {
+        if recipient.0.is_empty() || after_seq < 0 {
+            return Err(reject(AgentBusRejection::InvalidReference));
+        }
+        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        signals.next_subscription_id =
+            signals.next_subscription_id.checked_add(1).ok_or_else(storage_error)?;
+        let subscription_id = signals.next_subscription_id;
+        let changes = signals
+            .recipients
+            .entry(recipient.0)
+            .or_insert_with(|| watch::channel(INITIAL_REVISION).0)
+            .subscribe();
+        let (stop, stopped) = watch::channel(false);
+        signals.subscriptions.insert(subscription_id, stop);
+        Ok((BusSubscription { subscription_id, initial_seq: after_seq }, changes, stopped))
+    }
+
+    pub fn unsubscribe(&self, subscription_id: u64) -> Result<()> {
+        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        let stop = signals
+            .subscriptions
+            .remove(&subscription_id)
+            .ok_or_else(|| reject(AgentBusRejection::InvalidReference))?;
+        stop.send_replace(true);
+        Ok(())
+    }
+
+    pub fn finish_subscription(&self, subscription_id: u64) -> Result<()> {
+        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        signals.subscriptions.remove(&subscription_id);
+        Ok(())
+    }
+
+    fn notify(&self, recipient: &str) -> Result<()> {
+        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        if let Some(revision) = signals.recipients.get_mut(recipient) {
+            let next = revision.borrow().checked_add(1).ok_or_else(storage_error)?;
+            revision.send_replace(next);
+        }
+        Ok(())
+    }
+
+    fn notify_all(&self) -> Result<()> {
+        let mut signals = self.signals.lock().map_err(|_| storage_error())?;
+        for revision in signals.recipients.values_mut() {
+            let next = revision.borrow().checked_add(1).ok_or_else(storage_error)?;
+            revision.send_replace(next);
+        }
+        Ok(())
     }
 
     pub async fn reconcile_startup(&self) -> Result<u32> {
@@ -185,6 +294,16 @@ impl BusService {
             if expired < BUS_STARTUP_EXPIRY_BATCH {
                 return Ok(total);
             }
+        }
+    }
+}
+
+impl BusSignals {
+    fn new() -> Self {
+        Self {
+            next_subscription_id: INITIAL_SUBSCRIPTION_ID,
+            recipients: HashMap::new(),
+            subscriptions: HashMap::new(),
         }
     }
 }
@@ -241,7 +360,7 @@ fn prepare_send(
         let mode = match recipient.mailbox_mode.as_deref() {
             Some("accept") => "accept",
             Some("hold") => "hold",
-            Some("refuse") => return Err(reject(AgentBusRejection::MailboxRefused)),
+            Some("refuse") => "refuse",
             None if same_group => "accept",
             None => "hold",
             Some(_) => return Err(reject(AgentBusRejection::StorageUnavailable)),
@@ -250,13 +369,18 @@ fn prepare_send(
             Some(cap) => cap,
             None => BUS_DEFAULT_PENDING_CAP,
         };
-        if recipient.queued >= pending_cap {
+        if mode != "refuse" && recipient.queued >= pending_cap {
             return Err(reject(AgentBusRejection::QueueFull));
         }
         recipients.push(StoredBusRecipient {
             principal_id: recipient.principal_id,
-            state: if mode == "hold" { "held" } else { "pending" }.to_owned(),
-            refusal_reason: None,
+            state: match mode {
+                "hold" => "held",
+                "refuse" => "refused",
+                _ => "pending",
+            }
+            .to_owned(),
+            refusal_reason: (mode == "refuse").then(|| MAILBOX_REFUSAL_REASON.to_owned()),
         });
     }
     Ok(StoredBusSendDecision::Send(StoredBusSend {

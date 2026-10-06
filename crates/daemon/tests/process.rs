@@ -22,6 +22,7 @@ const LOG_ABBREV: i32 = 12;
 const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
 const MISSING_WORKER_IMAGE: &str =
     "worker microVM unavailable: microVM refused at artifact: invalid guest digest";
+const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const HOST_AGENT_SOCKET_MODE: u32 = 0o600;
 struct Running(Child);
 impl Drop for Running {
@@ -53,17 +54,32 @@ fn spawn(root: &std::path::Path) -> Running {
     spawn_with_agent(root, None)
 }
 fn spawn_with_agent(root: &Path, agent: Option<&Path>) -> Running {
+    Running(daemon_command(root, agent).spawn().unwrap())
+}
+fn daemon_command(root: &Path, agent: Option<&Path>) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"));
     command
         .arg(root.canonicalize().unwrap())
         .env("HOME", root.canonicalize().unwrap())
         .env_remove("SSH_AUTH_SOCK")
+        .env_remove(RESOURCE_DIRECTORY_ENV)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(agent) = agent {
         command.env("SSH_AUTH_SOCK", agent);
     }
-    Running(command.spawn().unwrap())
+    command
+}
+#[test]
+fn daemon_spawn_clears_inherited_resource_dir() {
+    let root = setup();
+    let command = daemon_command(root.path(), None);
+    let resource_overrides: Vec<_> = command
+        .get_envs()
+        .filter(|(name, _)| *name == std::ffi::OsStr::new(RESOURCE_DIRECTORY_ENV))
+        .collect();
+    assert_eq!(resource_overrides.len(), 1);
+    assert!(resource_overrides[0].1.is_none());
 }
 fn configure_host_agent(root: &Path) -> UnixListener {
     let home = root.canonicalize().unwrap();

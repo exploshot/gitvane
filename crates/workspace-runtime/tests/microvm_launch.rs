@@ -9,7 +9,9 @@ use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt, RunKind,
     RunState,
 };
-use shared_types::microvm::{GuestArchitecture, SessionDescription, TeardownReport};
+use shared_types::microvm::{
+    GuestArchitecture, GuestExit, SessionDescription, SessionEvent, TeardownReport,
+};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,6 +39,9 @@ const TASK_REF: &str = "fixture-task";
 const EXPECTED_STARTS: usize = 2;
 const EXPECTED_STOPS: usize = 3;
 const SERVICE_AWAIT_TIMEOUT: Duration = Duration::from_secs(10);
+const OUTPUT_EVENT_SEQUENCE: u64 = 1;
+const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
+const OUTPUT_EVENT_CAPACITY: usize = 1;
 
 #[derive(Default)]
 struct FakeVmRunner {
@@ -67,7 +72,13 @@ impl MicroVmBackendHandle for FakeVmHandle {
         &self,
     ) -> shared_errors::Result<tokio::sync::mpsc::Receiver<shared_types::microvm::SessionEvent>>
     {
-        let (_sender, receiver) = tokio::sync::mpsc::channel(1);
+        let (sender, receiver) = tokio::sync::mpsc::channel(OUTPUT_EVENT_CAPACITY);
+        sender
+            .try_send(SessionEvent::Exited {
+                sequence: OUTPUT_EVENT_SEQUENCE,
+                outcome: GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE },
+            })
+            .expect("fake VM terminal output");
         Ok(receiver)
     }
 

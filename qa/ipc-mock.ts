@@ -1161,7 +1161,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   cancel_local_clone: (): CloneCancelOutcome => ({ jobId: '', accepted: false }),
   prepare_remote_deployment_consent: (): RemoteDeploymentConsentRequest => ({
     schemaVersion: 0, host: '', user: null, port: 0, remoteStagingPath: '',
-    remoteExecutableName: '', remoteRuntimePath: '', artifacts: [],
+    remoteExecutableName: '', remoteRuntimePath: '', artifacts: [], resources: [],
     runsAsInvokingSshUser: false, stagingRemovedAfterLaunch: false,
     stagingMayRemainAfterInterruptedUpload: false,
   }),

@@ -90,9 +90,11 @@ fn record(connection: &mut SqliteConnection, seed: u8) -> NewMicroVmRecord {
 fn migration_down_and_up_preserves_existing_agent_runs() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let full_tables = user_table_names(&mut connection);
+    assert!(!full_tables.is_empty());
     revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let run = agent_run(8);
-    AgentRunRepository::insert(&mut connection, &run).expect("insert agent run");
+    crate::sql_agent_runs::seed_run_before_input(&mut connection, &run);
     let new = NewMicroVmRecord {
         session: SessionDescription::new(
             run.run.run_id,
@@ -115,7 +117,6 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
         &[TeardownResidue { kind: ResidueKind::Overlay, identifier: "overlay-8".to_owned() }],
     )
     .expect("residue before rollback");
-    let full_tables = user_table_names(&mut connection);
     revert_after(&mut connection, OAUTH_MIGRATION_VERSION);
     let before_tables = user_table_names(&mut connection);
     assert_eq!(

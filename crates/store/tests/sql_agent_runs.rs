@@ -101,7 +101,10 @@ fn encoded<T: serde::Serialize>(value: T) -> String {
     value.as_str().expect("string run field").to_owned()
 }
 
-fn seed_run_before_input(connection: &mut diesel::SqliteConnection, record: &AgentRunRecord) {
+pub(crate) fn seed_run_before_input(
+    connection: &mut diesel::SqliteConnection,
+    record: &AgentRunRecord,
+) {
     use diesel::sql_types::{BigInt, Text};
 
     let inserted = diesel::sql_query(LEGACY_RUN_INSERT)

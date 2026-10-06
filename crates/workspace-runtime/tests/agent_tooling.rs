@@ -153,7 +153,9 @@ async fn workspace_fixture() -> WorkspaceFixture {
     let digest = effective_configuration_digest(&effective(&[DIFF_NAME])).expect("tool digest");
     store::set_tool_approval_policy_digest(
         store.as_ref(),
-        repository_identity_from_directory(&main).expect("repository identity").as_str(),
+        repository_identity_from_directory(scope.admit(&linked).expect("admission").common())
+            .expect("repository identity")
+            .as_str(),
         &digest,
     )
     .await

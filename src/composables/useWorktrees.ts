@@ -49,6 +49,9 @@ export const IPC_ERROR_CODES = [
   'agent_run_step_conflict', 'agent_run_capacity', 'agent_run_isolation_unavailable', 'agent_run_lease_occupied',
   'agent_run_lease_fenced', 'agent_run_worktree_changed', 'agent_run_runner_lost', 'agent_run_stop_unconfirmed',
   'agent_run_persistence', 'agent_run_random_unavailable', 'agent_run_session_unavailable',
+  'agent_run_input_unavailable', 'agent_run_artifact_reference_required',
+  'agent_run_output_terminal_missing', 'agent_run_output_invalid', 'agent_run_output_unread',
+  'agent_run_output_retention_capacity',
 ] as const satisfies readonly IpcErrorCode[]
 
 // NGG-221: fails typecheck the moment a Rust IpcErrorCode variant

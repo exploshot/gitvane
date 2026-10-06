@@ -207,9 +207,9 @@ async fn mixed_send_identifies_only_refusing_recipient() {
 async fn recipient_subscription_signals_committed_send_without_body() {
     let fixture = fixture();
     let (subscription, mut changes, stopped) =
-        fixture.service.subscribe(principal(RECIPIENT), 0).expect("subscribe");
+        fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("subscribe");
     let (other_subscription, other_changes, _) =
-        fixture.service.subscribe(principal(OTHER), 0).expect("subscribe other");
+        fixture.service.subscribe_recipient(principal(OTHER), 0).expect("subscribe other");
     assert_eq!(subscription.initial_seq, 0);
     assert_eq!(*changes.borrow(), 0);
     let publisher = fixture.service.clone();
@@ -282,9 +282,9 @@ async fn hold_requires_explicit_human_release() {
 async fn release_signals_only_delivery_recipient() {
     let fixture = fixture();
     let (target, mut target_changes, _) =
-        fixture.service.subscribe(principal(OTHER), 0).expect("target");
+        fixture.service.subscribe_recipient(principal(OTHER), 0).expect("target");
     let (unrelated, unrelated_changes, _) =
-        fixture.service.subscribe(principal(RECIPIENT), 0).expect("unrelated");
+        fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("unrelated");
     fixture.service.send(principal(HUMAN), request(OTHER, "release-signal")).await.expect("send");
     target_changes.changed().await.expect("send signal");
     let page = fixture
@@ -314,12 +314,12 @@ fn signal_capacity_reclaims_last_subscription_and_refuses_new_recipient() {
     for index in 0..BUS_MAX_SIGNAL_RECIPIENTS {
         let (subscription, _, _) = fixture
             .service
-            .subscribe(principal(&format!("recipient-{index}")), 0)
+            .subscribe_recipient(principal(&format!("recipient-{index}")), 0)
             .expect("admit recipient");
         subscriptions.push(subscription.subscription_id);
     }
     assert_eq!(subscriptions.len(), BUS_MAX_SIGNAL_RECIPIENTS);
-    let rejected = fixture.service.subscribe(principal("overflow"), 0);
+    let rejected = fixture.service.subscribe_recipient(principal("overflow"), 0);
     assert!(matches!(
         rejected,
         Err(Error::AgentBus { reason: AgentBusRejection::SubscriptionCapacity })
@@ -327,13 +327,13 @@ fn signal_capacity_reclaims_last_subscription_and_refuses_new_recipient() {
     let first = subscriptions.remove(0);
     fixture.service.unsubscribe(first).expect("release capacity");
     let (replacement, _, _) =
-        fixture.service.subscribe(principal("replacement"), 0).expect("replacement");
+        fixture.service.subscribe_recipient(principal("replacement"), 0).expect("replacement");
     fixture.service.finish_subscription(replacement.subscription_id).expect("finish replacement");
     for id in subscriptions {
         fixture.service.finish_subscription(id).expect("finish");
     }
     let (again, _, _) =
-        fixture.service.subscribe(principal("again"), 0).expect("capacity restored");
+        fixture.service.subscribe_recipient(principal("again"), 0).expect("capacity restored");
     fixture.service.unsubscribe(again.subscription_id).expect("cleanup");
 }
 
@@ -342,12 +342,14 @@ fn signal_capacity_refuses_repeated_subscriptions_to_one_recipient() {
     let fixture = fixture();
     let mut subscriptions = Vec::new();
     for _ in 0..BUS_MAX_LIVE_SUBSCRIPTIONS {
-        let (subscription, _, _) =
-            fixture.service.subscribe(principal(RECIPIENT), 0).expect("admit subscription");
+        let (subscription, _, _) = fixture
+            .service
+            .subscribe_recipient(principal(RECIPIENT), 0)
+            .expect("admit subscription");
         subscriptions.push(subscription.subscription_id);
     }
     assert_eq!(subscriptions.len(), BUS_MAX_LIVE_SUBSCRIPTIONS);
-    let rejected = fixture.service.subscribe(principal(RECIPIENT), 0);
+    let rejected = fixture.service.subscribe_recipient(principal(RECIPIENT), 0);
     assert!(matches!(
         rejected,
         Err(Error::AgentBus { reason: AgentBusRejection::SubscriptionCapacity })
@@ -355,7 +357,7 @@ fn signal_capacity_refuses_repeated_subscriptions_to_one_recipient() {
     let first = subscriptions.remove(0);
     fixture.service.unsubscribe(first).expect("release capacity");
     let (replacement, _, _) =
-        fixture.service.subscribe(principal(RECIPIENT), 0).expect("replacement");
+        fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("replacement");
     fixture.service.finish_subscription(replacement.subscription_id).expect("finish replacement");
     for id in subscriptions {
         fixture.service.finish_subscription(id).expect("finish");
@@ -365,9 +367,10 @@ fn signal_capacity_refuses_repeated_subscriptions_to_one_recipient() {
 #[tokio::test]
 async fn recipient_signal_survives_until_last_subscription_finishes() {
     let fixture = fixture();
-    let (first, _, _) = fixture.service.subscribe(principal(RECIPIENT), 0).expect("first");
+    let (first, _, _) =
+        fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("first");
     let (second, mut changes, _) =
-        fixture.service.subscribe(principal(RECIPIENT), 0).expect("second");
+        fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("second");
     fixture.service.unsubscribe(first.subscription_id).expect("first ends");
     fixture
         .service
@@ -377,7 +380,7 @@ async fn recipient_signal_survives_until_last_subscription_finishes() {
     changes.changed().await.expect("remaining subscriber signalled");
     fixture.service.finish_subscription(second.subscription_id).expect("last ends");
     let (replacement, _, _) =
-        fixture.service.subscribe(principal(RECIPIENT), 0).expect("new signal");
+        fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("new signal");
     fixture.service.unsubscribe(replacement.subscription_id).expect("cleanup");
 }
 
@@ -469,9 +472,9 @@ async fn retention_deletes_in_batches_and_keeps_undelivered() {
 async fn retention_signals_only_deleted_delivery_recipients() {
     let mut fixture = fixture();
     let (target, mut target_changes, _) =
-        fixture.service.subscribe(principal(RECIPIENT), 0).expect("target");
+        fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("target");
     let (unrelated, unrelated_changes, _) =
-        fixture.service.subscribe(principal(OTHER), 0).expect("unrelated");
+        fixture.service.subscribe_recipient(principal(OTHER), 0).expect("unrelated");
     let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
     diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('scoped-old', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'scoped-key', 0, ?)")
         .bind::<BigInt, _>(old_time).execute(&mut fixture.connection).expect("old message");

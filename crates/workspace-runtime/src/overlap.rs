@@ -96,7 +96,7 @@ impl OverlapIndex {
                     continue;
                 };
                 let base = git_engine::resolve_merge_base(repo_path, left_head, right_head)?;
-                let left_files = load(
+                let left_files = load_changed_ranges(
                     pair.0,
                     &base,
                     &mut cached_diffs,
@@ -104,7 +104,7 @@ impl OverlapIndex {
                     &mut unavailable,
                     &mut truncated,
                 )?;
-                let right_files = load(
+                let right_files = load_changed_ranges(
                     pair.1,
                     &base,
                     &mut cached_diffs,
@@ -204,7 +204,7 @@ fn relation(left: &Worktree, right: &Worktree, stacks: &[Stack]) -> OverlapRelat
     result
 }
 
-fn load(
+fn load_changed_ranges(
     owner: &Worktree,
     base: &str,
     cached_diffs: &mut BTreeMap<

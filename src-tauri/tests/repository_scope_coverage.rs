@@ -482,7 +482,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 87] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     ("../crates/workspace-runtime/src/overlap.rs", "OverlapIndex::evaluate"),
-    ("../crates/workspace-runtime/src/overlap.rs", "load"),
+    ("../crates/workspace-runtime/src/overlap.rs", "load_changed_ranges"),
     // see NGG-974
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "use"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "classify"),

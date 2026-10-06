@@ -280,7 +280,7 @@ impl BusService {
         }
     }
 
-    pub fn subscribe(
+    pub fn subscribe_recipient(
         &self,
         recipient: BusPrincipalId,
         after_seq: i64,

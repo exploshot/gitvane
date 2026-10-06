@@ -112,7 +112,8 @@ pub async fn subscribe_bus_changes(
     output: Channel<BusChanged>,
     state: State<'_, BusService>,
 ) -> Result<BusSubscription, IpcError> {
-    let (subscription, mut changes, mut stopped) = state.subscribe(recipient, after_seq)?;
+    let (subscription, mut changes, mut stopped) =
+        state.subscribe_recipient(recipient, after_seq)?;
     let service = state.inner().clone();
     let subscription_id = subscription.subscription_id;
     tauri::async_runtime::spawn(async move {

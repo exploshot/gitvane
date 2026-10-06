@@ -12,7 +12,7 @@ use shared_errors::{AgentRunError, Error};
 use shared_types::{AgentRunId, WorktreeId};
 
 use crate::repository::git_err;
-use crate::repository::{open_repository, repository_identity};
+use crate::repository::{open_repository, open_repository_worktree, repository_identity};
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
     add_detached_agent_worktree, get_worktree_state, prune_agent_worktree_registration,
@@ -73,7 +73,7 @@ pub struct AgentWorktreeInspection {
 }
 
 pub fn refuse_filtered_agent_worktree(path: &Path) -> Result<(), Error> {
-    let repo = Repository::open(path).map_err(|error| git_err(FILTER_OPERATION, error))?;
+    let repo = open_repository_worktree(path, FILTER_OPERATION)?;
     let index = repo.index().map_err(|error| git_err(FILTER_OPERATION, error))?;
     let config = repo.config().map_err(|error| git_err(FILTER_OPERATION, error))?;
     let mut affected = BTreeMap::<String, usize>::new();

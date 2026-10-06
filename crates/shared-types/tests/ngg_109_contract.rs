@@ -1075,6 +1075,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         }
     );
     check_input!(
+        BranchFastForwardRequest,
+        BranchFastForwardRequest {
+            branch_name: "topic".into(),
+            target: Some("main".into()),
+            expected_tip_oid: Some("a".repeat(40)),
+        }
+    );
+    check_input!(
         RevertRequest,
         RevertRequest { commit_oid: "d".repeat(40), mainline_parent_index: Some(1) }
     );

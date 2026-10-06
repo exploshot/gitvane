@@ -9,6 +9,16 @@ export const AGENT_HISTORY_INVALID_RESPONSE = 'Invalid agent history response'
 export const AGENT_HISTORY_INVALID_ARTIFACT = 'Invalid artifact read'
 export const AGENT_HISTORY_INVALID_ARTIFACT_RESPONSE = 'Invalid artifact response'
 export const AGENT_HISTORY_WORKTREE_AVAILABILITY = ['none', 'available', 'removed', 'missing', 'unavailable'] as const
+export const AGENT_AUTHOR_TASK_PREFIX = 'author:'
+export const AGENT_AUTHOR_REVISION_PREFIX = 'local-pr:'
+export const AGENT_AUTHOR_RUN_ID_PATTERN = /-/g
+export const AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES = 65_536
+export const AGENT_AUTHOR_ARTIFACT_OID_PATTERN = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/
+export const AGENT_AUTHOR_ARTIFACT_RUN_ID_PATTERN = /^[0-9a-f]{32}$/
+export const AGENT_AUTHOR_ARTIFACT_CONTROL_PATTERN = /[\x00-\x1f\x7f]/
+export const AGENT_AUTHOR_ARTIFACT_UNAVAILABLE_REASONS = [
+  'WorktreeMissing', 'WorktreeChanged', 'RepositoryUnavailable',
+] as const
 
 export const AGENT_RUN_GROUPS = ['queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
 export type AgentRunGroup = typeof AGENT_RUN_GROUPS[number]
@@ -55,6 +65,22 @@ export const AGENT_RUN_COPY = {
   downloadFailed: 'Artifact could not be downloaded.',
   worktreeRemoved: 'Worktree removed',
   worktreeMissing: 'Worktree missing',
+  authorTitle: 'Agent as author',
+  authorInstructions: 'Task instructions',
+  authorCommitInstruction: 'Commit the completed change in this isolated worktree.',
+  authorFeedbackInstruction: 'Address the human review feedback at',
+  authorStart: 'Start author run',
+  authorStarted: 'Author run started. A committed result will open a local pull request.',
+  authorUnavailable: 'An available repository and checked out branch are required.',
+  authorFailed: 'The author run could not start.',
+  authorInstructionsTooLong: 'Task instructions are too long.',
+  authorTitleTooLong: 'The pull request title is too long.',
+  publish: 'Open local pull request',
+  publishTitle: 'Pull request title',
+  publishFailed: 'The committed agent result is unavailable or the pull request changed.',
+  publishUnavailable: 'The committed agent result is no longer available.',
+  invalidArtifact: 'The agent result could not be verified.',
+  publishSucceeded: 'Local pull request opened or revised.',
   pause: 'Pause',
   resume: 'Resume',
   cancel: 'Cancel',

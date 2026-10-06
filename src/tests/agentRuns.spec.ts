@@ -1,17 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commands } from '@/types/generated/bindings'
+import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
 import {
   AGENT_RUN_SUBSCRIPTION_RENEW_MS,
   AgentRunApiError,
   getAgentRunDetail,
   readAgentArtifactChunk,
+  InvalidAuthorArtifactError,
+  getAgentAuthorArtifact,
   subscribeAgentRuns,
 } from '@/api/agentRuns'
 import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = () => undefined } }))
 vi.mock('@/types/generated/bindings', () => ({ commands: {
-  subscribeAgentRuns: vi.fn(), getAgentRunDetail: vi.fn(), readAgentArtifactChunk: vi.fn(),
+  subscribeAgentRuns: vi.fn(), getAgentRunDetail: vi.fn(), readAgentArtifactChunk: vi.fn(), getAgentAuthorArtifact: vi.fn(),
 } }))
 
 afterEach(() => {
@@ -40,6 +43,43 @@ describe('agent history IPC validation', () => {
       artifactId: 'a'.repeat(32), offset: 0, bytes: [256], eof: true,
     } })
     await expect(readAgentArtifactChunk('a'.repeat(32), 0)).rejects.toThrow(RangeError)
+  })
+})
+
+describe('author artifact validation', () => {
+  const runId = '0123456789abcdef0123456789abcdef'
+  const valid = { kind: 'New', data: {
+    id: `local-${runId}`, title: 'Agent change', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(64),
+  } }
+
+  it('accepts a matching run and SHA-256 committed artifact', async () => {
+    vi.mocked(commands.getAgentAuthorArtifact).mockResolvedValue({ status: 'ok', data: valid as never })
+    await expect(getAgentAuthorArtifact(runId)).resolves.toEqual(valid)
+  })
+
+  it('rejects an invalid requested run ID before accepting an artifact', async () => {
+    vi.mocked(commands.getAgentAuthorArtifact).mockResolvedValue({ status: 'ok', data: valid as never })
+    await expect(getAgentAuthorArtifact('invalid-run')).rejects.toBeInstanceOf(InvalidAuthorArtifactError)
+  })
+
+  it.each([
+    ['unknown variant', { kind: 'Other', data: valid.data }],
+    ['different run', { kind: 'New', data: { ...valid.data, id: 'local-other' } }],
+    ['invalid head', { kind: 'New', data: { ...valid.data, head_oid: 'not-an-oid' } }],
+    ['empty title', { kind: 'New', data: { ...valid.data, title: ' ' } }],
+    ['oversized title', { kind: 'New', data: { ...valid.data, title: 'x'.repeat(LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH + 1) } }],
+    ['invalid revision', { kind: 'Revision', data: {
+      id: 'local-review', expected_revision_oid: 'broken', head_oid: 'b'.repeat(40),
+    } }],
+  ])('rejects %s with a typed error', async (_name, artifact) => {
+    vi.mocked(commands.getAgentAuthorArtifact).mockResolvedValue({ status: 'ok', data: artifact as never })
+    await expect(getAgentAuthorArtifact(runId)).rejects.toBeInstanceOf(InvalidAuthorArtifactError)
+  })
+
+  it('accepts a typed unavailable artifact without mutation fields', async () => {
+    const artifact = { kind: 'Unavailable', data: { reason: 'WorktreeMissing' } }
+    vi.mocked(commands.getAgentAuthorArtifact).mockResolvedValue({ status: 'ok', data: artifact as never })
+    await expect(getAgentAuthorArtifact(runId)).resolves.toEqual(artifact)
   })
 })
 

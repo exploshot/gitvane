@@ -1,5 +1,7 @@
 #[path = "../admitted_reads.rs"]
 mod admitted_reads;
+#[path = "../agent_author.rs"]
+mod agent_author;
 #[path = "../agent_bus.rs"]
 mod agent_bus;
 #[path = "../agent_history.rs"]

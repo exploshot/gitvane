@@ -1,11 +1,11 @@
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseError, LeaseId, LeaseService,
-    MAX_LIMIT_ATTEMPTS, PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord,
-    RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit,
-    RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle,
-    RunTransition, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, apply_run_transition,
+    MAX_LIMIT_ATTEMPTS, PublicationPermit, RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation,
+    RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
+    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
+    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness, RunnerStopReport,
+    RunnerStopVerdict, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
@@ -740,6 +740,131 @@ fn cleanup_requires_a_verified_pending_removal_and_cannot_reopen_removed_identit
         ),
         Err(Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } })
     ));
+}
+
+#[tokio::test]
+async fn completed_author_keeps_a_clean_worktree_for_pull_request_publication() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let repository_path = scratch.path().join("repository");
+    let repo = git2::Repository::init(&repository_path).expect("repository initializes");
+    std::fs::write(repository_path.join(INITIAL_FILE), INITIAL_CONTENT).expect("initial file");
+    let mut index = repo.index().expect("index opens");
+    index.add_path(Path::new(INITIAL_FILE)).expect("file stages");
+    index.write().expect("index writes");
+    let tree = repo.find_tree(index.write_tree().expect("tree writes")).expect("tree opens");
+    let signature = git2::Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature");
+    repo.commit(Some("HEAD"), &signature, &signature, INITIAL_COMMIT_MESSAGE, &tree, &[])
+        .expect("initial commit");
+    let repository_id = repo.commondir().canonicalize().expect("common directory");
+    let repository_text = repository_path.to_str().expect("repository path");
+    let worktree = git_engine::create_agent_worktree(repository_text, run_id(), worktree_id())
+        .expect("agent worktree opens");
+    let mut terminal = record(
+        RunState::Completed,
+        repository_id.to_str().expect("common path"),
+        Some(worktree.canonical_path.to_str().expect("worktree path")),
+    );
+    terminal.run.kind = RunKind::Author;
+    terminal.run.disposition = WorktreeDisposition::Active;
+    terminal.worktree_admin_identity = Some(worktree.admin_identity);
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    store.insert_agent_run(terminal).await.expect("terminal run inserts");
+    let lease = Arc::new(permit(
+        &repository_id,
+        worktree.canonical_path.parent().expect("run directory"),
+        FIRST_FENCE,
+    ));
+    let cleaned = fenced_lifecycle(store)
+        .cleanup(
+            run_id(),
+            0,
+            RepositoryLeaseScope { repository_path: repository_text, permit: &lease },
+            RunnerStopReport::fenced_for_test(run_id(), RunAttempt::new(1)),
+            NEXT_TIME,
+        )
+        .await
+        .expect("cleanup succeeds");
+    assert_eq!(cleaned.run.disposition, WorktreeDisposition::CleanRemovable);
+    assert!(worktree.canonical_path.exists());
+    retained_author_cleanup(false).await;
+    retained_author_cleanup(true).await;
+}
+
+async fn retained_author_cleanup(dirty_oldest: bool) {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let repository_path = scratch.path().join("repository");
+    let repo = git2::Repository::init(&repository_path).expect("repository initializes");
+    std::fs::write(repository_path.join(INITIAL_FILE), INITIAL_CONTENT).expect("initial file");
+    let mut index = repo.index().expect("index opens");
+    index.add_path(Path::new(INITIAL_FILE)).expect("file stages");
+    index.write().expect("index writes");
+    let tree = repo.find_tree(index.write_tree().expect("tree writes")).expect("tree opens");
+    let signature = git2::Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature");
+    repo.commit(Some("HEAD"), &signature, &signature, INITIAL_COMMIT_MESSAGE, &tree, &[])
+        .expect("initial commit");
+    let repository_id = repo.commondir().canonicalize().expect("common directory");
+    let repository_text = repository_path.to_str().expect("repository path");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    let population = RETAINED_AUTHOR_WORKTREE_LIMIT + 1;
+    let mut worktrees = Vec::new();
+    for ordinal in 1..=population {
+        let run_id = AgentRunId::from_bytes([ordinal as u8; 16]);
+        let worktree_id = WorktreeId::from_bytes([(ordinal + population) as u8; 16]);
+        let worktree = git_engine::create_agent_worktree(repository_text, run_id, worktree_id)
+            .expect("agent worktree opens");
+        let mut terminal = record(
+            RunState::Completed,
+            repository_id.to_str().expect("common path"),
+            Some(worktree.canonical_path.to_str().expect("worktree path")),
+        );
+        terminal.run.run_id = run_id;
+        terminal.run.worktree_id = Some(worktree_id);
+        terminal.run.kind = RunKind::Author;
+        terminal.run.disposition = if ordinal == population {
+            WorktreeDisposition::Active
+        } else {
+            WorktreeDisposition::CleanRemovable
+        };
+        terminal.run.created_at_ms = FIRST_TIME + ordinal as i64;
+        terminal.run.updated_at_ms = FIRST_TIME + ordinal as i64;
+        terminal.ended_at_ms = Some(FIRST_TIME + ordinal as i64);
+        terminal.worktree_admin_identity = Some(worktree.admin_identity);
+        store.insert_agent_run(terminal).await.expect("terminal run inserts");
+        worktrees.push(worktree.canonical_path);
+    }
+    assert_eq!(worktrees.len(), population);
+    if dirty_oldest {
+        std::fs::write(worktrees[0].join("uncommitted.txt"), INITIAL_CONTENT)
+            .expect("oldest worktree dirtied");
+    }
+    let latest = AgentRunId::from_bytes([population as u8; 16]);
+    let lease = Arc::new(permit(
+        &repository_id,
+        worktrees[population - 1].parent().expect("run directory"),
+        FIRST_FENCE,
+    ));
+    let cleaned = fenced_lifecycle(Arc::clone(&store))
+        .cleanup(
+            latest,
+            0,
+            RepositoryLeaseScope { repository_path: repository_text, permit: &lease },
+            RunnerStopReport::fenced_for_test(latest, RunAttempt::new(1)),
+            NEXT_TIME + population as i64,
+        )
+        .await
+        .expect("cleanup succeeds");
+    assert_eq!(cleaned.run.disposition, WorktreeDisposition::CleanRemovable);
+    let oldest = store.get_agent_run(AgentRunId::from_bytes([1; 16])).await.expect("oldest run");
+    if dirty_oldest {
+        assert_eq!(oldest.run.disposition, WorktreeDisposition::RetainedDirty);
+        assert!(worktrees[0].exists());
+    } else {
+        assert_eq!(oldest.run.disposition, WorktreeDisposition::Removed);
+        assert!(!worktrees[0].exists());
+    }
+    for path in worktrees.iter().skip(1) {
+        assert!(path.exists());
+    }
 }
 
 #[tokio::test]

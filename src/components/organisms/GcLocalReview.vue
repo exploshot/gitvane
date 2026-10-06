@@ -11,6 +11,10 @@ import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_COPY } from '@/constants/diff'
+import { AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES, AGENT_AUTHOR_REVISION_PREFIX, AGENT_AUTHOR_RUN_ID_PATTERN } from '@/constants/agentRuns'
+import { AGENT_RUN_COPY } from '@/constants/agentRuns'
+import { startAgentRun } from '@/api/agentRuns'
+import { useShellStore } from '@/stores/shell'
 import type { LocalMergeConfirmationOperation } from '@/constants/destructiveConfirmation'
 import {
   LOCAL_PULL_REQUEST_COPY as copy,
@@ -23,6 +27,10 @@ import type { LocalMergeStrategy } from '@/types/generated/bindings'
 
 const props = defineProps<{ review: LocalReviewState; tabId: string }>()
 const localPullRequests = useLocalPullRequestsStore()
+const shell = useShellStore()
+const revisionPending = ref<string | null>(null)
+const revisionError = ref<string | null>(null)
+const revisionNotice = ref<string | null>(null)
 const historyPurge = useHistoryPurgeStore()
 const replies = reactive<Record<string, string>>({})
 const targetBranch = ref('')
@@ -51,6 +59,44 @@ async function reply(threadId: string): Promise<void> {
 
 function resolve(threadId: string, resolved: boolean): void {
   void localPullRequests.resolveThread(props.tabId, threadId, resolved)
+}
+
+async function revise(threadId: string): Promise<void> {
+  const record = props.review.record
+  const thread = props.review.threads.find(item => item.id === threadId)
+  if (record === null || record.state !== 'open' || thread === undefined || revisionPending.value !== null) {
+    revisionError.value = copy.revisionUnavailable
+    return
+  }
+  const humanComments = thread.comments.filter(comment => comment.author.kind === 'human')
+  if (humanComments.length === 0) {
+    revisionError.value = copy.revisionUnavailable
+    return
+  }
+  const instructions = `${AGENT_RUN_COPY.authorFeedbackInstruction} ${thread.anchor.filePath}:${thread.anchor.lineStart}\n${humanComments.map(comment => comment.body).join('\n')}\n\n${AGENT_RUN_COPY.authorCommitInstruction}`
+  if (new TextEncoder().encode(instructions).length > AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES) {
+    revisionError.value = copy.revisionUnavailable
+    return
+  }
+  revisionPending.value = threadId
+  revisionError.value = null
+  revisionNotice.value = null
+  try {
+    await startAgentRun({
+      runId: crypto.randomUUID().replace(AGENT_AUTHOR_RUN_ID_PATTERN, ''),
+      repositoryPath: props.review.identity.repoPath,
+      kind: 'author',
+      taskRef: `${AGENT_AUTHOR_REVISION_PREFIX}${record.id}:${record.revision_oid}:${record.head_oid}`,
+      requiredIsolation: 'microVm',
+      input: { instructions, contextRefs: [], providerModel: null, accountPin: null },
+    })
+    revisionNotice.value = copy.revisionStarted
+    shell.navigate({ view: 'agents', surface: shell.repositorySurface })
+  } catch {
+    revisionError.value = copy.revisionFailed
+  } finally {
+    revisionPending.value = null
+  }
 }
 
 function openMerge(strategy: LocalMergeStrategy): void {
@@ -125,6 +171,8 @@ watch(() => props.tabId, () => {
     </div>
     <div v-else-if="review.section === 'comments'" class="local-review-section" data-ui="local-review.comments">
       <pre v-if="review.threadsError" role="alert" data-ui="local-review.comments-refusal">{{ review.threadsError }}</pre>
+      <p v-if="revisionError" role="alert" data-ui="local-review.revision-error">{{ revisionError }}</p>
+      <p v-if="revisionNotice" role="status" data-ui="local-review.revision-notice">{{ revisionNotice }}</p>
       <p v-if="!review.threadsLoading && review.threads.length === 0">{{ copy.noComments }}</p>
       <article v-for="thread in review.threads" :key="thread.id" class="local-review-thread" data-ui="local-review.thread">
         <p class="font-mono">{{ thread.anchor.filePath }}:{{ thread.anchor.lineStart }}</p>
@@ -135,6 +183,8 @@ watch(() => props.tabId, () => {
           <GcButton data-ui="local-review.resolve" @click="resolve(thread.id, !thread.resolved)">
             {{ thread.resolved ? copy.reopen : copy.resolve }}
           </GcButton>
+          <GcButton :disabled="revisionPending !== null || review.record?.state !== 'open' || !thread.comments.some(comment => comment.author.kind === 'human')"
+            :data-ui="`local-review.revise.${thread.id}`" @click="revise(thread.id)">{{ copy.reviseWithAgent }}</GcButton>
         </div>
       </article>
     </div>

@@ -16,7 +16,7 @@ use shared_errors::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
-    RunState, RunStepKind, RunStepState, WorktreeDisposition,
+    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
@@ -219,6 +219,18 @@ pub struct RunnerStopReport {
 }
 
 impl RunnerStopReport {
+    #[cfg(feature = "test-support")]
+    pub fn fenced_for_test(run_id: AgentRunId, attempt: RunAttempt) -> Self {
+        Self {
+            run_id,
+            attempt,
+            verdict: RunnerStopVerdict::Fenced,
+            publication_settled: true,
+            teardown: None,
+            unconfirmed_residue: Vec::new(),
+        }
+    }
+
     pub fn confirmed(&self) -> bool {
         let termination =
             matches!(self.verdict, RunnerStopVerdict::Exited(_) | RunnerStopVerdict::Fenced);
@@ -1045,6 +1057,8 @@ pub struct RunLifecycle {
     runner: Arc<dyn AgentRunner>,
 }
 
+pub const RETAINED_AUTHOR_WORKTREE_LIMIT: usize = 3;
+
 impl RunLifecycle {
     pub fn new(store: Arc<SqlStore>, runner: Arc<dyn AgentRunner>) -> Self {
         Self { store, runner }
@@ -1710,6 +1724,22 @@ impl RunLifecycle {
                 )
                 .await
             }
+            Ok(_)
+                if current.run.kind == RunKind::Author
+                    && current.run.state == RunState::Completed =>
+            {
+                let retained = self
+                    .transition(
+                        run_id,
+                        revision,
+                        RunTransition::Cleanup(WorktreeDisposition::CleanRemovable),
+                        now_ms,
+                    )
+                    .await?;
+                self.prune_author_worktrees(&retained, scope.permit, scope.repository_path, now_ms)
+                    .await?;
+                Ok(retained)
+            }
             Ok(_) => {
                 let pending = self
                     .transition(
@@ -1743,6 +1773,91 @@ impl RunLifecycle {
             }
             Err(error) => Err(error),
         }
+    }
+
+    async fn prune_author_worktrees<P: RepositoryLeasePermit + Sync + 'static>(
+        &self,
+        current: &AgentRunRecord,
+        permit: &Arc<P>,
+        repository_path: &str,
+        now_ms: i64,
+    ) -> Result<()> {
+        let mut cursor = None;
+        let mut retained = 0;
+        loop {
+            let page = self
+                .store
+                .list_agent_runs(current.run.repository_id.clone(), cursor, AGENT_RUN_PAGE_LIMIT)
+                .await?;
+            let (rows, next_cursor) = page.into_parts();
+            for run in rows {
+                if run.kind != RunKind::Author
+                    || run.state != RunState::Completed
+                    || run.disposition != WorktreeDisposition::CleanRemovable
+                {
+                    continue;
+                }
+                let record = self.store.get_agent_run(run.run_id).await?;
+                if record.run.repository_id != current.run.repository_id
+                    || record.run.disposition != WorktreeDisposition::CleanRemovable
+                {
+                    continue;
+                }
+                retained += 1;
+                if retained <= RETAINED_AUTHOR_WORKTREE_LIMIT {
+                    continue;
+                }
+                let identity = match self.worktree_identity(&record) {
+                    Ok(identity) => identity,
+                    Err(_) => {
+                        self.transition(
+                            run.run_id,
+                            record.run.revision,
+                            RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                            now_ms.max(record.run.updated_at_ms),
+                        )
+                        .await?;
+                        continue;
+                    }
+                };
+                let repository_path = repository_path.to_owned();
+                let outcome = self
+                    .with_publication(current, permit, move || {
+                        let inspection = inspect_agent_worktree(&repository_path, &identity);
+                        match inspection {
+                            Ok(inspection) if inspection.locked => {
+                                Ok(WorktreeDisposition::RetainedUnknown)
+                            }
+                            Ok(inspection) if inspection.dirty => {
+                                Ok(WorktreeDisposition::RetainedDirty)
+                            }
+                            Ok(inspection) if inspection.identity_matches => {
+                                match remove_clean_agent_worktree(&repository_path, &identity) {
+                                    Ok(()) => Ok(WorktreeDisposition::Removed),
+                                    Err(Error::WorktreeRemoveDirty { .. }) => {
+                                        Ok(WorktreeDisposition::RetainedDirty)
+                                    }
+                                    Err(_) => Ok(WorktreeDisposition::RetainedUnknown),
+                                }
+                            }
+                            Ok(_) | Err(_) => Ok(WorktreeDisposition::RetainedUnknown),
+                        }
+                    })
+                    .await?;
+                self.transition(
+                    run.run_id,
+                    record.run.revision,
+                    RunTransition::Cleanup(outcome),
+                    now_ms.max(record.run.updated_at_ms),
+                )
+                .await?;
+            }
+            match next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        Ok(())
     }
 
     pub async fn stop<P: RepositoryLeasePermit>(

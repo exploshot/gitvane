@@ -1,3 +1,7 @@
+use crate::agent_author::{
+    AuthorArtifact, AuthorArtifactUnavailableReason, GitAuthor, author_artifact,
+    prepare_author_worktree, publish_author,
+};
 use crate::agent_bus::BusService;
 use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use crate::jobs::{GitScheduler, MutationInterruption};
@@ -1484,6 +1488,25 @@ impl RunServices {
                                 return;
                             }
                             entry.account_lease = None;
+                            if settled.run.kind == RunKind::Author
+                                && settled.run.state == RunState::Completed
+                            {
+                                let repository_path = entry.repository_path.clone();
+                                let record = settled.clone();
+                                match tokio::task::spawn_blocking(move || {
+                                    publish_author(&repository_path, &record, &GitAuthor)
+                                })
+                                .await
+                                {
+                                    Ok(Ok(_)) => {}
+                                    Ok(Err(error)) => {
+                                        eprintln!("agent author publication unavailable: {error}");
+                                    }
+                                    Err(error) => {
+                                        eprintln!("agent author publication stopped: {error}");
+                                    }
+                                }
+                            }
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
                                 Ok(_) => {
                                     entries.remove(&run_id);
@@ -1648,6 +1671,7 @@ impl RunServices {
     ) -> Result<(AgentRunRecord, RunHandle, Option<(RunToolGrant, EffectiveConfiguration)>)> {
         let RunGrant { permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
+        let needs_position = prepared.run.worktree_id.is_none();
         let prepared = if prepared.run.worktree_id.is_some() {
             prepared
         } else {
@@ -1669,6 +1693,9 @@ impl RunServices {
             ),
             admin_identity: prepared.worktree_admin_identity.clone().ok_or_else(persistence)?,
         };
+        if needs_position && prepared.run.kind == RunKind::Author {
+            prepare_author_worktree(&repository_path, &identity, &prepared.task_ref, &GitAuthor)?;
+        }
         let (_, inspected_directory) = inspect_agent_worktree_pinned(&repository_path, &identity)
             .map_err(|_| {
             run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
@@ -1753,6 +1780,29 @@ impl RunServices {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
         Ok(record.run)
+    }
+
+    pub async fn get_author_artifact(&self, run_id: AgentRunId) -> Result<AuthorArtifact> {
+        let record = self.store.get_agent_run(run_id).await?;
+        if self.admit_record(&record).is_err() {
+            return Ok(AuthorArtifact::Unavailable {
+                reason: AuthorArtifactUnavailableReason::RepositoryUnavailable,
+            });
+        }
+        let repository_path = match self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))
+        {
+            Ok(path) => path.to_str().ok_or_else(persistence)?.to_owned(),
+            Err(_) => {
+                return Ok(AuthorArtifact::Unavailable {
+                    reason: AuthorArtifactUnavailableReason::RepositoryUnavailable,
+                });
+            }
+        };
+        tokio::task::spawn_blocking(move || author_artifact(&repository_path, &record, &GitAuthor))
+            .await
+            .map_err(|_| persistence())?
     }
 
     pub async fn read_validated_output(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {

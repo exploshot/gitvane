@@ -1,3 +1,4 @@
+pub mod agent_author;
 pub mod agent_bus;
 pub mod agent_history;
 pub mod agent_leases;

@@ -22,6 +22,7 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
+use workspace_runtime::agent_author::AuthorArtifact;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
@@ -175,6 +176,15 @@ pub async fn start_agent_run(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRun, IpcError> {
     services.submit(request).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_agent_author_artifact(
+    run_id: AgentRunId,
+    services: State<'_, Arc<RunServices>>,
+) -> std::result::Result<AuthorArtifact, IpcError> {
+    services.get_author_artifact(run_id).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

@@ -57,6 +57,45 @@ fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
 }
 
 #[test]
+fn mcp_advertises_review_tab_link_operations_with_pair_arguments() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1543, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() >= 2);
+    for (name, arguments) in [
+        ("pr.link.bind", &["repo_path", "connection_id", "remote_id"][..]),
+        ("pr.link.review-tab", &["connection_id", "remote_id"][..]),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).expect("review tab tool");
+        let required = tool["inputSchema"]["required"].as_array().expect("required arguments");
+        assert_eq!(required.len(), arguments.len());
+        for argument in arguments {
+            assert!(required.contains(&json!(argument)), "{name} missing {argument}");
+        }
+    }
+}
+
+#[test]
+fn mcp_review_tab_bind_refuses_a_repository_outside_the_selected_scope() {
+    let selected = common::repository();
+    let other = common::repository();
+    let mut server = Server::start(&selected.path);
+    let reply = call_tool(
+        &mut server,
+        1545,
+        "pr.link.bind",
+        json!({
+            "repo_path": other.path.to_str().expect("other repository path"),
+            "connection_id": "connection",
+            "remote_id": "remote",
+        }),
+    );
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_eq!(reply["result"]["structuredContent"]["code"], "repository_not_in_session");
+}
+
+#[test]
 fn branch_integration_tools_are_advertised_with_confirmation() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

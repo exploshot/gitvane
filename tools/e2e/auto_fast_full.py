@@ -19,8 +19,8 @@ RUNTIME_BUDGET_SECONDS = 60
 COMMAND_LIMIT_SECONDS = 15
 POLL_SECONDS = 0.1
 CLEANUP_BUDGET_SECONDS = 10
-FINAL_CLEANUP_RESERVE_SECONDS = 2
-CONFIRMING_AUDIT_RESERVE_SECONDS = 1
+FINAL_CLEANUP_RESERVE_SECONDS = 3
+FINAL_CLEANUP_PHASE_COUNT = 3
 LOCAL_DOCKER_CONTEXT = 'default'
 LOCAL_DOCKER_ENDPOINT_PREFIX = 'unix:///'
 SSH_USER = 'root'
@@ -176,8 +176,10 @@ def remove_container(name, deadline):
 def cleanup_container(name, deadline):
     remaining_budget = max(0, deadline - time.monotonic())
     final_cleanup_budget = min(FINAL_CLEANUP_RESERVE_SECONDS, remaining_budget / 2)
+    phase_budget = final_cleanup_budget / FINAL_CLEANUP_PHASE_COUNT
     retry_deadline = deadline - final_cleanup_budget
-    removal_deadline = deadline - min(CONFIRMING_AUDIT_RESERVE_SECONDS, final_cleanup_budget / 2)
+    final_audit_deadline = retry_deadline + phase_budget
+    removal_deadline = deadline - phase_budget
     removed = False
     try:
         removed = remove_container(name, retry_deadline)
@@ -203,7 +205,7 @@ def cleanup_container(name, deadline):
         remaining = retry_deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(POLL_SECONDS, remaining))
-    remaining = audit_container(name, removal_deadline)
+    remaining = audit_container(name, final_audit_deadline)
     if remaining:
         try:
             remove_container(name, removal_deadline)

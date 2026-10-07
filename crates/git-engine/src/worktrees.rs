@@ -164,6 +164,10 @@ struct RemovalQuarantine {
     staging_inode: u64,
     quarantine_device: u64,
     quarantine_inode: u64,
+    #[serde(default)]
+    stage_token_identity: Option<(u64, u64)>,
+    #[serde(default)]
+    sidecar_identity: Option<(u64, u64)>,
 }
 
 struct ValidatedRemovalProvenance {
@@ -1459,8 +1463,7 @@ fn record_removal_quarantine(
     marker: &Path,
     provenance: &RemovalProvenance,
     path: &Path,
-    staged: (u64, u64),
-    quarantine: (u64, u64),
+    identity: crate::staged_directory_removal::StagedQuarantineIdentity,
 ) -> std::io::Result<()> {
     use std::io::Write;
 
@@ -1468,10 +1471,12 @@ fn record_removal_quarantine(
     let mut record = provenance.clone();
     record.quarantine = Some(RemovalQuarantine {
         path: path.to_path_buf(),
-        staging_device: staged.0,
-        staging_inode: staged.1,
-        quarantine_device: quarantine.0,
-        quarantine_inode: quarantine.1,
+        staging_device: identity.staged.0,
+        staging_inode: identity.staged.1,
+        quarantine_device: identity.quarantine.0,
+        quarantine_inode: identity.quarantine.1,
+        stage_token_identity: identity.stage_token,
+        sidecar_identity: identity.sidecar,
     });
     let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
     if bytes.len() as u64 > MAX_REMOVAL_PROVENANCE_BYTES {
@@ -1739,8 +1744,12 @@ fn recover_staged_removals(
                 crate::staged_directory_removal::reconcile_staged_directory_quarantine(
                     &provenance.staging_directory,
                     &quarantine.path,
-                    (quarantine.staging_device, quarantine.staging_inode),
-                    (quarantine.quarantine_device, quarantine.quarantine_inode),
+                    crate::staged_directory_removal::StagedQuarantineIdentity {
+                        staged: (quarantine.staging_device, quarantine.staging_inode),
+                        quarantine: (quarantine.quarantine_device, quarantine.quarantine_inode),
+                        stage_token: quarantine.stage_token_identity,
+                        sidecar: quarantine.sidecar_identity,
+                    },
                     REMOVAL_PROVENANCE_FILE,
                     MACOS_FINDER_FILE,
                 )
@@ -1779,13 +1788,12 @@ fn recover_staged_removals(
                         REMOVAL_PROVENANCE_FILE,
                         MACOS_FINDER_FILE,
                         validated.staging_identity,
-                        |path, staged, quarantine| {
+                        |path, identity| {
                             record_removal_quarantine(
                                 &marker,
                                 &validated.provenance,
                                 path,
-                                staged,
-                                quarantine,
+                                identity,
                             )
                         },
                     );
@@ -1812,8 +1820,12 @@ fn recover_staged_removals(
                     crate::staged_directory_removal::reconcile_staged_directory_quarantine(
                         &recorded.staging_directory,
                         &quarantine.path,
-                        (quarantine.staging_device, quarantine.staging_inode),
-                        (quarantine.quarantine_device, quarantine.quarantine_inode),
+                        crate::staged_directory_removal::StagedQuarantineIdentity {
+                            staged: (quarantine.staging_device, quarantine.staging_inode),
+                            quarantine: (quarantine.quarantine_device, quarantine.quarantine_inode),
+                            stage_token: quarantine.stage_token_identity,
+                            sidecar: quarantine.sidecar_identity,
+                        },
                         REMOVAL_PROVENANCE_FILE,
                         MACOS_FINDER_FILE,
                     )
@@ -1921,6 +1933,12 @@ fn read_removal_provenance(
                 || quarantine.staging_inode == 0
                 || quarantine.quarantine_device == 0
                 || quarantine.quarantine_inode == 0
+                || quarantine
+                    .stage_token_identity
+                    .is_some_and(|(device, inode)| device == 0 || inode == 0)
+                || quarantine
+                    .sidecar_identity
+                    .is_some_and(|(device, inode)| device == 0 || inode == 0)
         })
     {
         return Ok(None);

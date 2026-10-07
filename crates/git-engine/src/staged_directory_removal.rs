@@ -32,6 +32,15 @@ const STAGED_DIRECTORY_CHANGED: &str = "staged directory changed during removal"
 #[cfg(unix)]
 const SNAPSHOT_ROOT_QUARANTINE_NAME: &str = "root";
 
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+pub struct StagedQuarantineIdentity {
+    pub staged: (u64, u64),
+    pub quarantine: (u64, u64),
+    pub stage_token: Option<(u64, u64)>,
+    pub sidecar: Option<(u64, u64)>,
+}
+
 #[derive(Clone, Copy)]
 pub enum SnapshotKind {
     Directory,
@@ -701,7 +710,7 @@ pub fn remove_staged_directory_without_checkout_recorded(
     provenance_name: &str,
     sidecar_name: &str,
     expected_identity: (u64, u64),
-    record_quarantine: impl FnMut(&Path, (u64, u64), (u64, u64)) -> io::Result<()>,
+    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
 ) -> io::Result<bool> {
     remove_staged_directory_without_checkout_bound_with(
         path,
@@ -746,7 +755,7 @@ pub fn remove_staged_directory_without_checkout_recorded_with(
     path: &Path,
     provenance_name: &str,
     sidecar_name: &str,
-    record_quarantine: impl FnMut(&Path, (u64, u64), (u64, u64)) -> io::Result<()>,
+    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
     remove_file: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
     remove_dir: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
 ) -> io::Result<bool> {
@@ -767,7 +776,7 @@ fn remove_staged_directory_without_checkout_bound_with(
     provenance_name: &str,
     sidecar_name: &str,
     expected_identity: Option<(u64, u64)>,
-    mut record_quarantine: impl FnMut(&Path, (u64, u64), (u64, u64)) -> io::Result<()>,
+    mut record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
     mut remove_file: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
     mut remove_dir: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
 ) -> io::Result<bool> {
@@ -878,12 +887,17 @@ fn remove_staged_directory_without_checkout_bound_with(
     let mut token = std::fs::File::from(token);
     std::io::Write::write_all(&mut token, staged_name.as_bytes())?;
     token.sync_all()?;
+    let stage_token_metadata = fstat(&token).map_err(io::Error::from)?;
     std::fs::File::from(created_quarantine).sync_all()?;
     std::fs::File::open(parent_path)?.sync_all()?;
     if let Err(error) = record_quarantine(
         &quarantine_path,
-        (staged_metadata.st_dev, staged_metadata.st_ino),
-        (bound_metadata.st_dev, bound_metadata.st_ino),
+        StagedQuarantineIdentity {
+            staged: (staged_metadata.st_dev, staged_metadata.st_ino),
+            quarantine: (bound_metadata.st_dev, bound_metadata.st_ino),
+            stage_token: Some((stage_token_metadata.st_dev, stage_token_metadata.st_ino)),
+            sidecar: sidecar_identity,
+        },
     ) {
         remove_empty_quarantine(&parent, &quarantine_directory, quarantine_name, staged_name)?;
         return Err(error);
@@ -1097,10 +1111,28 @@ pub enum QuarantineReconciliation {
 pub fn reconcile_staged_directory_quarantine(
     staged: &Path,
     quarantine: &Path,
-    expected_staged: (u64, u64),
-    expected_quarantine: (u64, u64),
+    expected: StagedQuarantineIdentity,
     provenance_name: &str,
     sidecar_name: &str,
+) -> io::Result<QuarantineReconciliation> {
+    reconcile_staged_directory_quarantine_with(
+        staged,
+        quarantine,
+        expected,
+        provenance_name,
+        sidecar_name,
+        |parent, name| unlinkat(parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from),
+    )
+}
+
+#[cfg(unix)]
+pub fn reconcile_staged_directory_quarantine_with(
+    staged: &Path,
+    quarantine: &Path,
+    expected: StagedQuarantineIdentity,
+    provenance_name: &str,
+    sidecar_name: &str,
+    remove_dir: impl FnOnce(&OwnedFd, &OsStr) -> io::Result<()>,
 ) -> io::Result<QuarantineReconciliation> {
     let parent_path = staged.parent().ok_or(io::ErrorKind::InvalidInput)?;
     if quarantine.parent() != Some(parent_path) {
@@ -1117,7 +1149,7 @@ pub fn reconcile_staged_directory_quarantine(
         Err(error) => return Err(error.into()),
     };
     let original = match statat(&parent, staged_name, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(metadata) if (metadata.st_dev, metadata.st_ino) == expected_staged => {
+        Ok(metadata) if (metadata.st_dev, metadata.st_ino) == expected.staged => {
             Some(openat(&parent, staged_name, flags, Mode::empty()).map_err(io::Error::from)?)
         }
         Ok(_) => return Ok(QuarantineReconciliation::Unrecovered),
@@ -1139,7 +1171,7 @@ pub fn reconcile_staged_directory_quarantine(
         Err(error) => return Err(error.into()),
     };
     let quarantine_metadata = fstat(&quarantine_dir).map_err(io::Error::from)?;
-    if (quarantine_metadata.st_dev, quarantine_metadata.st_ino) != expected_quarantine {
+    if (quarantine_metadata.st_dev, quarantine_metadata.st_ino) != expected.quarantine {
         return Ok(QuarantineReconciliation::Unrecovered);
     }
     if !provenance_matches(&quarantine_dir, QUARANTINE_STAGE_TOKEN_FILE, staged_name)? {
@@ -1157,15 +1189,26 @@ pub fn reconcile_staged_directory_quarantine(
         let metadata = snapshot_stat(&quarantine_dir, name)?;
         let file_type = FileType::from_raw_mode(metadata.st_mode);
         if name == staged_name && file_type.is_dir() {
-            if (metadata.st_dev, metadata.st_ino) != expected_staged || original.is_some() {
+            if (metadata.st_dev, metadata.st_ino) != expected.staged || original.is_some() {
                 return Ok(QuarantineReconciliation::Unrecovered);
             }
             moved_staged = true;
         } else if name == OsStr::new(provenance_name) && file_type.is_file() {
             moved_provenance = true;
         } else if name == OsStr::new(sidecar_name) && file_type.is_file() {
+            if expected.sidecar != Some((metadata.st_dev, metadata.st_ino)) {
+                return Ok(QuarantineReconciliation::Unrecovered);
+            }
             moved_sidecar = true;
         } else if name != OsStr::new(QUARANTINE_STAGE_TOKEN_FILE) || !file_type.is_file() {
+            return Ok(QuarantineReconciliation::Unrecovered);
+        }
+    }
+    if moved_sidecar {
+        let stage_token = snapshot_stat(&quarantine_dir, OsStr::new(QUARANTINE_STAGE_TOKEN_FILE))?;
+        if expected.stage_token != Some((stage_token.st_dev, stage_token.st_ino))
+            || !FileType::from_raw_mode(stage_token.st_mode).is_file()
+        {
             return Ok(QuarantineReconciliation::Unrecovered);
         }
     }
@@ -1176,7 +1219,7 @@ pub fn reconcile_staged_directory_quarantine(
     };
     if let Some(stage_dir) = &stage_dir {
         let metadata = fstat(stage_dir).map_err(io::Error::from)?;
-        if (metadata.st_dev, metadata.st_ino) != expected_staged {
+        if (metadata.st_dev, metadata.st_ino) != expected.staged {
             return Ok(QuarantineReconciliation::Unrecovered);
         }
         let stage_token = provenance_matches(stage_dir, provenance_name, staged_name)?;
@@ -1214,6 +1257,17 @@ pub fn reconcile_staged_directory_quarantine(
             {
                 return Ok(QuarantineReconciliation::Unrecovered);
             }
+            let restored_sidecar = snapshot_stat(stage_dir, OsStr::new(sidecar_name))?;
+            if expected.sidecar != Some((restored_sidecar.st_dev, restored_sidecar.st_ino)) {
+                restore_snapshot_entry(
+                    stage_dir,
+                    OsStr::new(sidecar_name),
+                    &quarantine_dir,
+                    OsStr::new(sidecar_name),
+                    quarantine,
+                )?;
+                return Ok(QuarantineReconciliation::Unrecovered);
+            }
         }
         if moved_staged
             && restore_snapshot_entry(
@@ -1237,10 +1291,16 @@ pub fn reconcile_staged_directory_quarantine(
         }
         Err(error) => return Err(error.into()),
     };
-    if (current_quarantine.st_dev, current_quarantine.st_ino) != expected_quarantine {
+    if (current_quarantine.st_dev, current_quarantine.st_ino) != expected.quarantine {
         return Ok(QuarantineReconciliation::Unrecovered);
     }
-    match remove_empty_quarantine(&parent, &quarantine_dir, quarantine_name, staged_name) {
+    match remove_empty_quarantine_with(
+        &parent,
+        &quarantine_dir,
+        quarantine_name,
+        staged_name,
+        remove_dir,
+    ) {
         Ok(()) => {
             std::fs::File::open(parent_path)?.sync_all()?;
             Ok(if stage_dir.is_some() {
@@ -1270,11 +1330,51 @@ fn remove_empty_quarantine(
     quarantine_name: &OsStr,
     staged_name: &OsStr,
 ) -> io::Result<()> {
+    remove_empty_quarantine_with(
+        parent,
+        quarantine,
+        quarantine_name,
+        staged_name,
+        |parent, name| unlinkat(parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from),
+    )
+}
+
+#[cfg(unix)]
+fn remove_empty_quarantine_with(
+    parent: &OwnedFd,
+    quarantine: &OwnedFd,
+    quarantine_name: &OsStr,
+    staged_name: &OsStr,
+    remove_dir: impl FnOnce(&OwnedFd, &OsStr) -> io::Result<()>,
+) -> io::Result<()> {
     if !provenance_matches(quarantine, QUARANTINE_STAGE_TOKEN_FILE, staged_name)? {
         return Err(io::ErrorKind::InvalidData.into());
     }
     unlinkat(quarantine, QUARANTINE_STAGE_TOKEN_FILE, AtFlags::empty()).map_err(io::Error::from)?;
-    unlinkat(parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)
+    match remove_dir(parent, quarantine_name) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let token = openat(
+                quarantine,
+                QUARANTINE_STAGE_TOKEN_FILE,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )
+            .map_err(io::Error::from)?;
+            let mut token = std::fs::File::from(token);
+            std::io::Write::write_all(&mut token, staged_name.as_bytes())?;
+            token.sync_all()?;
+            let directory = openat(
+                quarantine,
+                ".",
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(io::Error::from)?;
+            std::fs::File::from(directory).sync_all()?;
+            Err(error)
+        }
+    }
 }
 
 #[cfg(unix)]

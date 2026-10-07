@@ -813,7 +813,7 @@ async fn a_rebase_merged_upstream_has_an_ipc_anchor_verdict_but_an_untouched_one
     assert!(matches!(operation.state, StackOperationState::Paused { .. }));
     assert!(!operation.merge_base_collapses.is_empty());
     assert_eq!(operation.merge_base_collapses[0].collapse.anchor_verdict, rebased_verdict);
-    drop(store);
+    release_store(store).await;
     let restarted = sql_store_fixture(store_directory.path()).await;
     let fetched = ngg::stack_commands::get_stack_operation_impl(
         &restarted,

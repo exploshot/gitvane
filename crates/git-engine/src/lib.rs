@@ -253,6 +253,7 @@ pub use stash::{
 pub use status::{
     MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot,
     get_repository_status, get_status_snapshot, get_status_snapshot_with_checkpoint,
+    ignored_worktree_top_level_paths,
 };
 pub use submodules::{
     init_submodule, inspect_submodule, list_submodules, remove_submodule, sync_submodule_url,

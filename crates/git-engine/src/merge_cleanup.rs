@@ -70,7 +70,12 @@ pub struct MergeCleanupCandidate {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum BranchCleanupCondition {
     Head,
-    Hygiene { base_ref: String, base_tip_oid: String, verdict: Box<BranchHygieneVerdict> },
+    Hygiene {
+        base_ref: String,
+        base_tip_oid: String,
+        verdict: Box<BranchHygieneVerdict>,
+        include_ignored: bool,
+    },
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {
@@ -777,7 +782,7 @@ pub fn cleanup_branch(
                 return Err(refused(&candidate.branch_name, NOT_MERGED));
             }
         }
-        BranchCleanupCondition::Hygiene { base_ref, base_tip_oid, verdict } => {
+        BranchCleanupCondition::Hygiene { base_ref, base_tip_oid, verdict, .. } => {
             let base_reference = repo
                 .resolve_reference_from_short_name(base_ref)
                 .map_err(|error| git_err(OPERATION, error))?;
@@ -810,7 +815,8 @@ pub fn cleanup_branch(
             }
         }
     }
-    let allow_ignored = matches!(condition, BranchCleanupCondition::Hygiene { .. });
+    let allow_ignored =
+        matches!(condition, BranchCleanupCondition::Hygiene { include_ignored: true, .. });
     let worktrees = list_worktrees(repo_path)?;
     let mut bound = None;
     for worktree in &worktrees {

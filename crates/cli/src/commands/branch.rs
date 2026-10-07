@@ -7,11 +7,7 @@ use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardRequest, BranchRenameRequest,
     BranchUpstreamRequest,
 };
-use std::collections::HashMap;
-use std::path::Path;
-use workspace_runtime::branch_hygiene::{
-    BranchCleanupAction, BranchCleanupDecision, BranchCleanupSkipReason,
-};
+use workspace_runtime::branch_hygiene::{BranchCleanupAction, BranchCleanupSkipReason};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -45,8 +41,8 @@ enum CleanupChange {
     Worktree {
         #[serde(rename = "worktreePath")]
         worktree_path: String,
-        #[serde(rename = "bytesReclaimed", skip_serializing_if = "Option::is_none")]
-        logical_bytes_reclaimed: Option<u64>,
+        #[serde(rename = "logicalBytesEstimate", skip_serializing_if = "Option::is_none")]
+        logical_bytes_estimate: Option<u64>,
     },
     Branch {
         #[serde(rename = "branchName")]
@@ -58,7 +54,12 @@ enum CleanupChange {
 #[serde(rename_all = "camelCase")]
 struct CleanupSkip {
     branch_name: String,
+    code: &'static str,
     reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ignored_paths: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -77,7 +78,7 @@ impl HygieneCleanupResult {
         report: Option<shared_types::BranchHygieneReport>,
         report_error: Option<String>,
         actions: Vec<BranchCleanupAction>,
-        worktree_bytes: &HashMap<String, u64>,
+        worktree_bytes: &std::collections::HashMap<String, u64>,
     ) -> Self {
         let mut result = Self {
             removed: Vec::new(),
@@ -89,19 +90,35 @@ impl HygieneCleanupResult {
         for action in actions {
             match action {
                 BranchCleanupAction::Skip { branch_name, reason } => {
-                    result.skipped.push(CleanupSkip { branch_name, reason: reason.to_string() })
+                    let ignored_paths = match &reason {
+                        BranchCleanupSkipReason::Ignored(paths) => Some(paths.clone()),
+                        _ => None,
+                    };
+                    let detail = match &reason {
+                        BranchCleanupSkipReason::MeasurementUnavailable(detail) => {
+                            Some(detail.clone())
+                        }
+                        _ => None,
+                    };
+                    result.skipped.push(CleanupSkip {
+                        branch_name,
+                        code: reason.code(),
+                        reason: reason.to_string(),
+                        detail,
+                        ignored_paths,
+                    })
                 }
                 BranchCleanupAction::WouldRemoveWorktree { worktree_path } => result
                     .planned
-                    .push(CleanupChange::Worktree { worktree_path, logical_bytes_reclaimed: None }),
+                    .push(CleanupChange::Worktree { worktree_path, logical_bytes_estimate: None }),
                 BranchCleanupAction::WouldRemoveBranch { branch_name } => {
                     result.planned.push(CleanupChange::Branch { branch_name })
                 }
                 BranchCleanupAction::RemovedWorktree { worktree_path } => {
-                    let logical_bytes_reclaimed = worktree_bytes.get(&worktree_path).copied();
+                    let logical_bytes_estimate = worktree_bytes.get(&worktree_path).copied();
                     result
                         .removed
-                        .push(CleanupChange::Worktree { worktree_path, logical_bytes_reclaimed })
+                        .push(CleanupChange::Worktree { worktree_path, logical_bytes_estimate })
                 }
                 BranchCleanupAction::RemovedBranch { branch_name } => {
                     result.removed.push(CleanupChange::Branch { branch_name })
@@ -136,13 +153,13 @@ impl HygieneCleanupResult {
 impl CleanupChange {
     fn line(&self, verb: &str) -> String {
         match self {
-            Self::Worktree { worktree_path, logical_bytes_reclaimed: Some(bytes) } => {
+            Self::Worktree { worktree_path, logical_bytes_estimate: Some(bytes) } => {
                 format!(
-                    "{verb} worktree {} ({bytes} bytes reclaimed)",
+                    "{verb} worktree {} ({bytes} logical bytes estimated)",
                     views::sanitize(worktree_path)
                 )
             }
-            Self::Worktree { worktree_path, logical_bytes_reclaimed: None } => {
+            Self::Worktree { worktree_path, logical_bytes_estimate: None } => {
                 format!("{verb} worktree {}", views::sanitize(worktree_path))
             }
             Self::Branch { branch_name } => {
@@ -162,6 +179,12 @@ pub enum BranchCommand {
         cleanup: bool,
         #[arg(help = "Show cleanup actions without applying them", long, requires = "cleanup")]
         dry_run: bool,
+        #[arg(
+            help = "Include worktrees containing ignored files in cleanup",
+            long,
+            requires = "cleanup"
+        )]
+        include_ignored: bool,
     },
     #[command(about = LIST_ABOUT)]
     List,
@@ -206,14 +229,14 @@ pub enum BranchCommand {
 
 pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        BranchCommand::Hygiene { base, cleanup, dry_run } => {
+        BranchCommand::Hygiene { base, cleanup, dry_run, include_ignored } => {
             let local = target.local()?;
             let path = local.path().to_str().ok_or_else(|| shared_errors::Error::Validation {
                 reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
             })?;
             let report = workspace_runtime::branch_hygiene::classify(path, &base)?;
             if cleanup {
-                cleanup_branches(target, path, report, dry_run).await
+                cleanup_branches(target, path, report, dry_run, include_ignored).await
             } else {
                 Output::new(HYGIENE_COMMAND, &report, views::branch_hygiene(&report))
             }
@@ -236,20 +259,13 @@ async fn cleanup_branches(
     repo_path: &str,
     report: shared_types::BranchHygieneReport,
     dry_run: bool,
+    include_ignored: bool,
 ) -> Result<Output, Failure> {
-    let mut worktree_bytes = HashMap::new();
-    if !dry_run {
-        for decision in workspace_runtime::branch_hygiene::cleanup_plan(&report) {
-            if let BranchCleanupDecision::Remove { worktree_path: Some(path), .. } = decision {
-                let bytes =
-                    workspace_runtime::branch_hygiene::worktree_disk_bytes(Path::new(&path))?;
-                worktree_bytes.insert(path, bytes);
-            }
-        }
-    }
     let run = workspace_runtime::branch_hygiene::execute_cleanup(
         &report,
         dry_run,
+        include_ignored,
+        workspace_runtime::branch_hygiene::worktree_logical_bytes,
         |operation| async move {
             let result = target.mutate(operation.clone()).await?;
             match result {
@@ -260,7 +276,7 @@ async fn cleanup_branches(
         |error: &Failure| {
             if error.class() == shared_errors::ErrorClass::Refused {
                 Some(match error.code() {
-                    WORKTREE_REMOVE_IGNORED_CODE => BranchCleanupSkipReason::Ignored,
+                    WORKTREE_REMOVE_IGNORED_CODE => BranchCleanupSkipReason::Ignored(Vec::new()),
                     WORKTREE_REMOVE_DIRTY_CODE => BranchCleanupSkipReason::Dirty,
                     WORKTREE_REMOVE_LOCKED_CODE => BranchCleanupSkipReason::Locked,
                     _ => BranchCleanupSkipReason::Refused(error.message()),
@@ -284,7 +300,7 @@ async fn cleanup_branches(
         post_report,
         report_error.as_ref().map(ToString::to_string),
         run.actions,
-        &worktree_bytes,
+        &run.worktree_logical_bytes,
     );
     let text = result.text();
     let output = Output::new(HYGIENE_COMMAND, &result, text.clone())?;

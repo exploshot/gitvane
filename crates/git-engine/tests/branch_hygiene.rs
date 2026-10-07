@@ -384,6 +384,7 @@ fn cleanup_removes_patch_equivalent_landed_branch() {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
         verdict: Box::new(classified.verdict.clone()),
+        include_ignored: false,
     };
 
     let result = git_engine::cleanup_branch(
@@ -1103,6 +1104,7 @@ fn cleanup_rejects_a_branch_advanced_after_classification() {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
         verdict: Box::new(classified.verdict.clone()),
+        include_ignored: false,
     };
     let result = git_engine::cleanup_branch(
         scratch.path(),

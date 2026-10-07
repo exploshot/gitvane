@@ -302,6 +302,7 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
         verdict: Box::new(finished.verdict.clone()),
+        include_ignored: true,
     };
     let error = git_engine::cleanup_merged_branch(
         path_text,

@@ -28,6 +28,7 @@ const STATUS_HASH_CHUNK_BYTES: usize = 64 * 1024;
 const STATUS_SNAPSHOT_PATH_LIMIT: &str = "status snapshot requests exceed the path limit";
 const STATUS_SNAPSHOT_HASH_LIMIT: &str = "status snapshot requests exceed the hash byte limit";
 const STATUS_SNAPSHOT_FILE_CHANGED: &str = "working file changed while hashing its status";
+const IGNORED_STATUS_PATH_EMPTY: &str = "ignored status path is empty";
 
 enum UntrackedFilesMode {
     No,
@@ -223,6 +224,33 @@ pub(crate) fn worktree_ignored_path_count(repo: &Repository) -> Result<usize, Er
     let statuses =
         repo.statuses(Some(&mut options)).map_err(|error| git_err(STATUSES_OPERATION, error))?;
     Ok(statuses.iter().filter(|entry| entry.status().contains(Status::IGNORED)).count())
+}
+
+pub fn ignored_worktree_top_level_paths(worktree_path: &str) -> Result<Vec<String>, Error> {
+    let repo = open_repository(worktree_path)?;
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).include_ignored(true).recurse_ignored_dirs(true);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|error| git_err(STATUSES_OPERATION, error))?;
+    let mut paths = BTreeSet::new();
+    for entry in statuses.iter().filter(|entry| entry.status().contains(Status::IGNORED)) {
+        let path = std::str::from_utf8(entry.path_bytes()).map_err(|error| Error::Git {
+            operation: STATUSES_OPERATION,
+            detail: error.to_string(),
+        })?;
+        let top_level = path.split('/').next().ok_or_else(|| Error::Git {
+            operation: STATUSES_OPERATION,
+            detail: IGNORED_STATUS_PATH_EMPTY.to_owned(),
+        })?;
+        if top_level.is_empty() {
+            return Err(Error::Git {
+                operation: STATUSES_OPERATION,
+                detail: IGNORED_STATUS_PATH_EMPTY.to_owned(),
+            });
+        }
+        paths.insert(top_level.to_owned());
+    }
+    Ok(paths.into_iter().collect())
 }
 
 pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Error> {

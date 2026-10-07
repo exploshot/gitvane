@@ -438,9 +438,9 @@ fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
 }
 
 #[test]
-fn branch_hygiene_cleanup_removes_ignored_only_worktree_and_reports_reclaimed_bytes() {
+fn branch_hygiene_cleanup_requires_ignored_opt_in_and_reports_logical_byte_estimate() {
     let fixture = common::repository();
-    std::fs::write(fixture.repo.path().join("info/exclude"), "build-output/\n").unwrap();
+    std::fs::write(fixture.repo.path().join("info/exclude"), "build-output/\n.env\n").unwrap();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch("landed-ignored", &head_commit, false).unwrap();
     let worktree = fixture.temp.path().join("landed-ignored-worktree");
@@ -451,16 +451,29 @@ fn branch_hygiene_cleanup_removes_ignored_only_worktree_and_reports_reclaimed_by
     let ignored = worktree.join("build-output");
     std::fs::create_dir(&ignored).unwrap();
     std::fs::write(ignored.join("artifact"), vec![b'x'; IGNORED_BUILD_BYTES]).unwrap();
+    std::fs::write(worktree.join(".env"), "secret\n").unwrap();
     let worktree_population = fixture.repo.worktrees().unwrap().len();
     assert!(worktree_population >= 1);
 
-    let (exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    let (skip_exit, skip_reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(skip_exit, 0, "{skip_reply}");
+    let skipped = skip_reply["result"]["skipped"].as_array().unwrap();
+    assert!(skipped.len() >= 1);
+    assert!(skipped.iter().any(|skip| skip["branchName"] == "landed-ignored"
+        && skip["code"] == "ignoredContent"
+        && skip["ignoredPaths"] == serde_json::json!([".env", "build-output"])));
+    assert!(worktree.join(".env").is_file());
+    assert!(fixture.repo.find_branch("landed-ignored", BranchType::Local).is_ok());
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--include-ignored"]);
     assert_eq!(exit, 0, "{reply}");
     let removed = reply["result"]["removed"].as_array().unwrap();
     assert!(removed.len() >= 2);
     assert!(removed.iter().any(|change| change["kind"] == "worktree"
         && change["worktreePath"] == worktree_text
-        && change["bytesReclaimed"].as_u64().unwrap() >= IGNORED_BUILD_BYTES as u64));
+        && change["logicalBytesEstimate"].as_u64().unwrap() >= IGNORED_BUILD_BYTES as u64
+        && change["bytesReclaimed"].is_null()));
     assert!(
         removed
             .iter()

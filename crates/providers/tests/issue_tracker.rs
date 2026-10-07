@@ -127,6 +127,22 @@ fn project_default_is_open_and_other_custom_unresolved_state_is_in_progress() {
 }
 
 #[test]
+fn known_active_default_states_remain_in_progress() {
+    let mut value = issue();
+    value["customFields"][0]["projectCustomField"] =
+        json!({"defaultValues": [{"id": "state-active"}]});
+    value["customFields"][0]["value"]["id"] = json!("state-active");
+    value["customFields"][0]["value"]["isResolved"] = json!(false);
+    for name in ["In Progress", "In Review", "Implementation", "In Testing"] {
+        value["customFields"][0]["value"]["name"] = json!(name);
+        assert_eq!(
+            parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
+            shared_types::TrackerStateCategory::InProgress
+        );
+    }
+}
+
+#[test]
 fn hovercard_links_subtasks_periods_and_comments_are_parsed() {
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &issue()).unwrap();
     assert_eq!(preview.linked_issues.len(), 1);

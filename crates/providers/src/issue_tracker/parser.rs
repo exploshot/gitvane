@@ -21,6 +21,7 @@ const MAX_DESCRIPTION_EXCERPT_BYTES: usize = 4_096;
 const DESCRIPTION_EXCERPT_LINES: usize = 3;
 const STATE: &str = "State";
 const OPEN_STATE_NAMES: &[&str] = &["Open", "Submitted", "New", "To do", "Reopened"];
+const ACTIVE_STATE_NAMES: &[&str] = &["In Progress", "In Review", "Implementation", "In Testing"];
 const PRIORITY: &str = "Priority";
 const ISSUE_TYPE: &str = "Type";
 const ASSIGNEE: &str = "Assignee";
@@ -156,7 +157,9 @@ fn state_category(
             is_default |= state_id.as_deref() == Some(default_id.as_str());
         }
     }
-    Ok(if is_default || OPEN_STATE_NAMES.iter().any(|open| name.eq_ignore_ascii_case(open)) {
+    let is_open_name = OPEN_STATE_NAMES.iter().any(|open| name.eq_ignore_ascii_case(open));
+    let is_active_name = ACTIVE_STATE_NAMES.iter().any(|active| name.eq_ignore_ascii_case(active));
+    Ok(if is_open_name || (is_default && !is_active_name) {
         TrackerStateCategory::Open
     } else {
         TrackerStateCategory::InProgress

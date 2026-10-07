@@ -1,8 +1,9 @@
 use crate::error::IpcError;
 use shared_errors::{AgentBusRejection, Error};
+use shared_types::AgentRunId;
 use shared_types::agent_bus::{
-    BusChanged, BusConversationPage, BusDelivery, BusDeliveryId, BusMessage, BusPageRequest,
-    BusPrincipalId, BusReceipt, BusReviewBridge, BusSubscription, MailboxMode,
+    BusChanged, BusConversationPage, BusDelivery, BusDeliveryId, BusMailbox, BusMessage,
+    BusPageRequest, BusPrincipalId, BusReceipt, BusReviewBridge, BusSubscription, MailboxMode,
     SendBusMessageRequest,
 };
 use tauri::State;
@@ -66,6 +67,26 @@ pub async fn get_gui_bus_principal(
 #[specta::specta]
 pub async fn get_bus_mailbox_mode(state: State<'_, BusService>) -> Result<MailboxMode, IpcError> {
     Ok(state.gui_mailbox_mode().await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_agent_bus_mailboxes(
+    run_id: AgentRunId,
+    state: State<'_, BusService>,
+) -> Result<Vec<BusMailbox>, IpcError> {
+    Ok(state.run_mailboxes(run_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_agent_bus_mailbox_mode(
+    run_id: AgentRunId,
+    principal_id: BusPrincipalId,
+    mode: MailboxMode,
+    state: State<'_, BusService>,
+) -> Result<(), IpcError> {
+    Ok(state.set_run_mailbox_mode(run_id, principal_id, mode).await?)
 }
 
 #[tauri::command]

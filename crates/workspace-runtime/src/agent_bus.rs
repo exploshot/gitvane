@@ -3,9 +3,9 @@ use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
     BusConversationEntry, BusConversationPage, BusConversationReceipt, BusDelivery, BusDeliveryId,
-    BusDeliverySummary, BusMessage, BusMessageKind, BusPage, BusPageRequest, BusPrincipalId,
-    BusProvenance, BusReceipt, BusReviewBridge, BusSubscription, DeliveryState, MailboxMode,
-    SendBusMessageRequest,
+    BusDeliverySummary, BusMailbox, BusMessage, BusMessageKind, BusPage, BusPageRequest,
+    BusPrincipalId, BusPrincipalKind, BusProvenance, BusReceipt, BusReviewBridge, BusSubscription,
+    DeliveryState, MailboxMode, SendBusMessageRequest,
 };
 use specta::Type;
 use std::collections::{BTreeSet, HashMap};
@@ -147,12 +147,53 @@ impl BusService {
     }
 
     pub async fn gui_mailbox_mode(&self) -> Result<MailboxMode> {
-        match self.store.mailbox_mode(self.gui_human()?.0).await?.as_str() {
-            "accept" => Ok(MailboxMode::Accept),
-            "hold" => Ok(MailboxMode::Hold),
-            "refuse" => Ok(MailboxMode::Refuse),
-            _ => Err(storage_error()),
+        mailbox_mode(&self.store.mailbox_mode(self.gui_human()?.0).await?)
+    }
+
+    pub async fn run_mailboxes(&self, run_id: AgentRunId) -> Result<Vec<BusMailbox>> {
+        self.store
+            .run_mailboxes(self.gui_human()?.0, run_id.to_hex())
+            .await?
+            .into_iter()
+            .map(|row| {
+                let kind = match row.kind.as_str() {
+                    "agent_run" => BusPrincipalKind::AgentRun,
+                    "agent_session" => BusPrincipalKind::AgentSession,
+                    _ => return Err(storage_error()),
+                };
+                Ok(BusMailbox {
+                    principal_id: BusPrincipalId(row.principal_id),
+                    kind,
+                    mode: mailbox_mode(&row.mode)?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn set_run_mailbox_mode(
+        &self,
+        run_id: AgentRunId,
+        principal: BusPrincipalId,
+        mode: MailboxMode,
+    ) -> Result<()> {
+        if !self
+            .run_mailboxes(run_id)
+            .await?
+            .iter()
+            .any(|mailbox| mailbox.principal_id == principal)
+        {
+            return Err(reject(AgentBusRejection::GrantDenied));
         }
+        self.store
+            .set_run_mailbox_mode(
+                self.gui_human()?.0,
+                run_id.to_hex(),
+                principal.0.clone(),
+                mode_name(mode).to_owned(),
+                self.clock.now_ms()?,
+            )
+            .await?;
+        self.notify(&principal.0)
     }
 
     pub async fn read_gui_delivery(&self, delivery_id: BusDeliveryId) -> Result<BusDelivery> {
@@ -319,16 +360,11 @@ impl BusService {
         principal: BusPrincipalId,
         mode: MailboxMode,
     ) -> Result<()> {
-        let mode = match mode {
-            MailboxMode::Accept => "accept",
-            MailboxMode::Hold => "hold",
-            MailboxMode::Refuse => "refuse",
-        };
         self.store
             .set_bus_mailbox_mode(
                 human.0,
                 principal.0.clone(),
-                mode.to_owned(),
+                mode_name(mode).to_owned(),
                 BUS_DEFAULT_PENDING_CAP,
                 self.clock.now_ms()?,
             )
@@ -540,6 +576,23 @@ impl BusService {
                 return Ok(total);
             }
         }
+    }
+}
+
+fn mailbox_mode(mode: &str) -> Result<MailboxMode> {
+    match mode {
+        "accept" => Ok(MailboxMode::Accept),
+        "hold" => Ok(MailboxMode::Hold),
+        "refuse" => Ok(MailboxMode::Refuse),
+        _ => Err(storage_error()),
+    }
+}
+
+fn mode_name(mode: MailboxMode) -> &'static str {
+    match mode {
+        MailboxMode::Accept => "accept",
+        MailboxMode::Hold => "hold",
+        MailboxMode::Refuse => "refuse",
     }
 }
 

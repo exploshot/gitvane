@@ -10,10 +10,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 309
-BASELINE_COMMAND_COUNT = 309
+COMMAND_COUNT = 311
+BASELINE_COMMAND_COUNT = 311
 PRIOR_COMMAND_COUNT = 301
 NEW_COMMANDS = (
+    "getAgentBusMailboxes",
+    "setAgentBusMailboxMode",
     "conflictAgentAvailable",
     "getConflictAgentBundle",
     "dispatchConflictAgent",

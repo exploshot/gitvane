@@ -59,6 +59,14 @@ pub enum MailboxMode {
     Refuse,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BusMailbox {
+    pub principal_id: BusPrincipalId,
+    pub kind: BusPrincipalKind,
+    pub mode: MailboxMode,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum DeliveryState {

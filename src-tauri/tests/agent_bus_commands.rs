@@ -1,6 +1,10 @@
+use diesel::prelude::*;
+use diesel::sql_types::Text;
 use ngg::agent_bus_commands;
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{AgentBusRejection, Error};
+use shared_types::AgentRunId;
+use shared_types::agent_bus::BusPrincipalId;
 use shared_types::agent_bus::{BusMessageKind, BusPageRequest, MailboxMode, SendBusMessageRequest};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +14,62 @@ use workspace_runtime::agent_bus::BusService;
 
 const CONVERSATION_PAGE_LIMIT: u32 = 10;
 const EXPECTED_CONVERSATION_ROWS: usize = 2;
+
+#[derive(QueryableByName)]
+struct StoredMode {
+    #[diesel(sql_type = Text)]
+    mode: String,
+}
+
+#[tokio::test]
+async fn gui_cannot_change_unowned_or_retired_mailbox() {
+    let app = tauri::test::mock_app();
+    let directory = tempfile::TempDir::new().expect("bus test directory");
+    let run_id = AgentRunId::from_bytes([5; 16]);
+    let other_run = AgentRunId::from_bytes([6; 16]);
+    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
+        .expect("bus SQL database");
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session'), (?, 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, NULL)")
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(other_run.to_hex())
+        .execute(&mut connection)
+        .expect("run population");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms, retired_at_ms) VALUES (?, 'agent_run', ?, NULL, 1, NULL), (?, 'agent_run', ?, NULL, 1, NULL), ('retired-session', 'agent_session', ?, 'session', 1, 2)")
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(other_run.to_hex())
+        .bind::<Text, _>(other_run.to_hex())
+        .bind::<Text, _>(run_id.to_hex())
+        .execute(&mut connection)
+        .expect("principal population");
+    connection.batch_execute("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, 'accept', 50, 1 FROM bus_principals")
+        .expect("mailbox population");
+    let service = BusService::new(
+        Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"))
+            .bus()
+            .expect("bus"),
+    );
+    service.register_gui_human().await.expect("GUI human");
+    assert!(app.manage(service));
+    let state = app.state::<BusService>();
+    for principal_id in
+        [BusPrincipalId(other_run.to_hex()), BusPrincipalId("retired-session".to_owned())]
+    {
+        let result = agent_bus_commands::set_agent_bus_mailbox_mode(
+            run_id,
+            principal_id.clone(),
+            MailboxMode::Refuse,
+            state.clone(),
+        )
+        .await;
+        assert!(matches!(result, Err(IpcError { code: IpcErrorCode::AgentBusGrantDenied, .. })));
+        let stored = diesel::sql_query("SELECT mode FROM bus_mailboxes WHERE principal_id = ?")
+            .bind::<Text, _>(&principal_id.0)
+            .get_result::<StoredMode>(&mut connection)
+            .expect("unchanged mode");
+        assert_eq!(stored.mode, "accept");
+    }
+}
 
 #[test]
 fn bus_rejection_maps_to_ipc() {

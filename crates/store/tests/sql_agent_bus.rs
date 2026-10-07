@@ -56,6 +56,24 @@ fn binding_run_principal_requires_live_fence_and_owner() {
     assert_eq!(binding.principal_id, MCP_RUN_ID);
     assert_eq!(binding.owner_instance, OWNER_A);
     assert_eq!(table_count(&mut connection, "bus_principals"), EXPECTED_ONE);
+    assert_eq!(table_count(&mut connection, "bus_mailboxes"), EXPECTED_ONE);
+}
+
+#[test]
+fn binding_run_refreshes_current_session_owner() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner-a', 'active', 1, 1, 'session'); INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES ('session-principal', 'agent_session', '0123456789abcdef0123456789abcdef', 'session', 1);")
+        .expect("session population");
+    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    runtime()
+        .block_on(bus.bind_run_principal(MCP_RUN_ID.to_owned(), OWNER_FENCE))
+        .expect("bind run and session");
+    let owned: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals WHERE id = 'session-principal' AND owner_instance = 'owner-a' AND owner_fence = 1")
+        .get_result::<CountRow>(&mut connection)
+        .expect("session owner population")
+        .count;
+    assert_eq!(owned, EXPECTED_ONE);
 }
 
 struct TestClock(AtomicI64);

@@ -2,6 +2,7 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use shared_errors::{AgentBusRejection, Error};
+use shared_types::AgentRunId;
 use shared_types::agent_bus::{
     BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, DeliveryState,
     MailboxMode, SendBusMessageRequest,
@@ -27,6 +28,7 @@ const THREAD: &str = "thread";
 const OWNER: &str = "owner";
 const FENCE: u64 = 1;
 const EXPECTED_ONE: i64 = 1;
+const EXPECTED_REFUSED_RECEIPTS: i64 = 5;
 const RECENT_PAGE_LIMIT: u32 = 2;
 const RETENTION_ROWS: i64 = 257;
 const SCHEDULER_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
@@ -186,6 +188,93 @@ async fn opt_out_refuses_send() {
     assert_eq!(repeated.message_id, receipt.message_id);
     assert!(repeated.duplicate);
     assert_eq!(repeated.refusals, receipt.refusals);
+}
+
+#[tokio::test]
+async fn run_and_session_mailbox_opt_out_survives_reopen() {
+    let directory = TempDir::new().expect("temp directory");
+    let run_id = AgentRunId::from_bytes([7; 16]);
+    let run_principal = run_id.to_hex();
+    let session_principal = "agent-session-test";
+    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group-one', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session-test')")
+        .bind::<Text, _>(&run_principal)
+        .execute(&mut connection)
+        .expect("run population");
+    assert_eq!(count(&mut connection, "agent_runs"), 1);
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1), (?, 'agent_session', ?, 1)")
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(session_principal)
+        .bind::<Text, _>(&run_principal)
+        .execute(&mut connection)
+        .expect("principal population");
+    diesel::sql_query("UPDATE bus_principals SET session_id = 'session-test' WHERE id = ?")
+        .bind::<Text, _>(session_principal)
+        .execute(&mut connection)
+        .expect("session identity");
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES ('run-sender', 'group-one', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES ('sender', 'agent_run', 'run-sender', 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('thread', 'note', 1);")
+        .expect("sender population");
+    assert_eq!(count(&mut connection, "bus_principals"), 3);
+    connection.batch_execute("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, 'accept', 50, 1 FROM bus_principals WHERE kind IN ('agent_run', 'agent_session')")
+        .expect("mailboxes");
+    drop(connection);
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
+    let service = BusService::new(store.bus().expect("bus"));
+    service.register_gui_human().await.expect("GUI principal");
+    let mailboxes = service.run_mailboxes(run_id).await.expect("run mailboxes");
+    assert_eq!(mailboxes.len(), 2);
+    for mailbox in &mailboxes {
+        service
+            .set_run_mailbox_mode(run_id, mailbox.principal_id.clone(), MailboxMode::Refuse)
+            .await
+            .expect("opt out");
+        let receipt = service
+            .send(principal(SENDER), request(&mailbox.principal_id.0, &mailbox.principal_id.0))
+            .await
+            .expect("refused send");
+        assert_eq!(receipt.refusals.len(), 1);
+        assert_eq!(receipt.refusals[0].kind, StoredBusRefusalKind::MailboxRefused);
+    }
+    store.close().await.expect("close store");
+    drop(service);
+    drop(store);
+    let reopened = Arc::new(open_app_sql_store(directory.path()).expect("reopened GUI store"));
+    let service = BusService::new(reopened.bus().expect("reopened bus"));
+    service.register_gui_human().await.expect("reopened GUI principal");
+    let persisted = service.run_mailboxes(run_id).await.expect("persisted modes");
+    assert_eq!(persisted.len(), 2);
+    assert!(persisted.iter().all(|mailbox| mailbox.mode == MailboxMode::Refuse));
+    for mailbox in &persisted {
+        let receipt = service
+            .send(
+                principal(SENDER),
+                request(&mailbox.principal_id.0, &format!("reopen-{}", mailbox.principal_id.0)),
+            )
+            .await
+            .expect("persisted refusal");
+        assert_eq!(receipt.refusals.len(), 1);
+        assert_eq!(receipt.refusals[0].kind, StoredBusRefusalKind::MailboxRefused);
+    }
+    service
+        .set_run_mailbox_mode(run_id, persisted[0].principal_id.clone(), MailboxMode::Accept)
+        .await
+        .expect("accept one inbox");
+    let final_modes = service.run_mailboxes(run_id).await.expect("independent modes");
+    assert_eq!(final_modes[0].mode, MailboxMode::Accept);
+    assert_eq!(final_modes[1].mode, MailboxMode::Refuse);
+    let accepted = service
+        .send(principal(SENDER), request(&final_modes[0].principal_id.0, "accepted-again"))
+        .await
+        .expect("accepted send");
+    assert!(accepted.refusals.is_empty());
+    let refused = service
+        .send(principal(SENDER), request(&final_modes[1].principal_id.0, "still-refused"))
+        .await
+        .expect("other inbox still refused");
+    assert_eq!(refused.refusals.len(), 1);
+    let mut history = open_migrated(&sql_database_path(directory.path())).expect("receipt history");
+    assert_eq!(state_count(&mut history, "refused"), EXPECTED_REFUSED_RECEIPTS);
 }
 
 #[tokio::test]

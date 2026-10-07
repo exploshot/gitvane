@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
+import { AgentBusApiError } from '@/api/agentBus'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
@@ -22,11 +23,23 @@ const mocks = vi.hoisted(() => ({
   startAgentRun: vi.fn(), getAgentAuthorArtifact: vi.fn(),
 }))
 
+const busMocks = vi.hoisted(() => ({
+  getAgentBusMailboxes: vi.fn(), setAgentBusMailboxMode: vi.fn(),
+  listBusInbox: vi.fn(), listRecentBusInbox: vi.fn(), sendBusMessage: vi.fn(),
+  getBusMailboxMode: vi.fn(), releaseHeldBusDelivery: vi.fn(), setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
+}))
+
 const commands = vi.hoisted(() => ({
   openLocalPullRequest: vi.fn(), createLocalPullRequest: vi.fn(), advanceLocalPullRequest: vi.fn(),
 }))
 
 vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
+vi.mock('@/api/agentBus', () => ({
+  ...busMocks,
+  AgentBusApiError: class extends Error {
+    constructor(readonly ipcError: { code: string; message: string }) { super(ipcError.message) }
+  },
+}))
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
   return { commands: buildIpcCommands(commands) }
@@ -36,6 +49,9 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.unstubAllGlobals() })
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset()
+  for (const mock of Object.values(busMocks)) mock.mockReset()
+  busMocks.getAgentBusMailboxes.mockResolvedValue([])
+  busMocks.setAgentBusMailboxMode.mockResolvedValue(undefined)
   for (const mock of Object.values(commands)) mock.mockReset()
   mocks.listAgentRuns.mockResolvedValue({ rows: [agentRun()], nextCursor: null })
   mocks.getAgentRunReplay.mockResolvedValue(agentReplay())
@@ -58,6 +74,28 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: str
 }
 
 describe('GcAgentsView', () => {
+  it('agents_view_changes_selected_inbox_mode', async () => {
+    const runId = agentRun().runId
+    busMocks.getAgentBusMailboxes.mockResolvedValue([
+      { principalId: runId, kind: 'agentRun', mode: 'accept' },
+      { principalId: 'session-principal', kind: 'agentSession', mode: 'hold' },
+    ])
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledWith(runId)
+    expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentSession"]').element as HTMLSelectElement).value).toBe('hold')
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentSession"]').setValue('refuse')
+    await flushPromises()
+    expect(busMocks.setAgentBusMailboxMode).toHaveBeenCalledWith(runId, 'session-principal', 'refuse')
+    busMocks.setAgentBusMailboxMode.mockRejectedValueOnce(new AgentBusApiError({ code: 'agent_bus_grant_denied', message: 'denied' } as ConstructorParameters<typeof AgentBusApiError>[0]))
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('refuse')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeDenied)
+    expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
+  })
+
   it('starts an isolated author run at the checked out commit', async () => {
     vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-0000-0000-000000000001' })
     const { wrapper, repository } = mountView()

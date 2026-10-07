@@ -18,7 +18,8 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000086";
+const LATEST_VERSION: &str = "00000000000088";
+const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000086";
 const WAITING_PREVIOUS_VERSION: &str = "00000000000082";
 const WAITING_VERSION: &str = "00000000000083";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
@@ -91,7 +92,7 @@ fn waiting_migration_83_is_additive_and_reversible() {
 }
 
 #[test]
-fn waiting_account_reset_and_resume_session_survive_reopen() {
+fn session_principal_follows_run_transition_and_survives_reopen() {
     let directory = scratch();
     let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
     let run_id = run.run.run_id;
@@ -148,6 +149,72 @@ fn waiting_account_reset_and_resume_session_survive_reopen() {
         stored.resume_session_id.as_ref().map(CliSessionId::as_str),
         Some(RESUME_SESSION_ID)
     );
+    let session_principals: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.kind = 'agent_session' AND p.session_id = ? AND p.retired_at_ms IS NULL AND m.mode = 'accept'")
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(RESUME_SESSION_ID)
+        .get_result::<RowCount>(&mut reopened)
+        .expect("session principal population")
+        .count;
+    assert_eq!(session_principals, 1);
+    let (mut failed, step) =
+        advance(&stored, RunState::Failed, RunStepKind::Reconcile, WAITING_STEP_SEQUENCE + 1);
+    failed.resume_session_id = None;
+    failed.run.waiting_reset_at_ms = None;
+    failed.run.failure = Some(RunFailure::Persistence);
+    AgentRunRepository::transition(&mut reopened, run_id, stored.run.revision, &failed, &step)
+        .expect("retire session");
+    let retired: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals WHERE run_id = ? AND kind = 'agent_session' AND retired_at_ms IS NOT NULL")
+        .bind::<Text, _>(run_id.to_hex())
+        .get_result::<RowCount>(&mut reopened)
+        .expect("retired session population")
+        .count;
+    assert_eq!(retired, 1);
+}
+
+#[test]
+fn agent_session_inbox_migration_88_backfills_without_resetting_modes() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, SESSION_INBOX_PREVIOUS_VERSION);
+    let run_id = AgentRunId::from_bytes([28; 16]).to_hex();
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', ?, 'local_task', 'task', 'idle', 'direct_process', 0, 0, 'none', 1, 2, ?)")
+        .bind::<Text, _>(&run_id)
+        .bind::<Text, _>(REPOSITORY)
+        .bind::<Text, _>(RESUME_SESSION_ID)
+        .execute(&mut connection)
+        .expect("pre-migration session");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1)")
+        .bind::<Text, _>(&run_id)
+        .bind::<Text, _>(&run_id)
+        .execute(&mut connection)
+        .expect("pre-migration run principal");
+    let applied = connection.run_next_migration(MIGRATIONS).expect("session inbox migration");
+    assert_eq!(applied.to_string(), LATEST_VERSION);
+    let active: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.session_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'accept'")
+        .bind::<Text, _>(&run_id)
+        .bind::<Text, _>(RESUME_SESSION_ID)
+        .get_result::<RowCount>(&mut connection)
+        .expect("backfilled inbox population")
+        .count;
+    assert_eq!(active, 1);
+    let run_mailbox: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.kind = 'agent_run' AND m.mode = 'accept'")
+        .bind::<Text, _>(&run_id)
+        .get_result::<RowCount>(&mut connection)
+        .expect("backfilled run mailbox population")
+        .count;
+    assert_eq!(run_mailbox, 1);
+    diesel::sql_query("UPDATE bus_mailboxes SET mode = 'refuse' WHERE principal_id IN (SELECT id FROM bus_principals WHERE run_id = ? AND kind = 'agent_session')")
+        .bind::<Text, _>(&run_id)
+        .execute(&mut connection)
+        .expect("change persisted mode");
+    connection.revert_last_migration(MIGRATIONS).expect("revert session index");
+    connection.run_next_migration(MIGRATIONS).expect("reapply session migration");
+    let persisted: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'refuse'")
+        .bind::<Text, _>(&run_id)
+        .get_result::<RowCount>(&mut connection)
+        .expect("persisted inbox population")
+        .count;
+    assert_eq!(persisted, 1);
 }
 
 #[derive(QueryableByName)]

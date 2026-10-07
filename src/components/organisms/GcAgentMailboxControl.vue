@@ -1,0 +1,79 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { AgentBusApiError, getAgentBusMailboxes, setAgentBusMailboxMode } from '@/api/agentBus'
+import GcCard from '@/components/atoms/GcCard.vue'
+import { AGENT_BUS_COPY } from '@/constants/agentBus'
+import type { AgentRunId, BusMailbox, MailboxMode } from '@/types/generated/bindings'
+
+const props = defineProps<{ runId: AgentRunId }>()
+const mailboxes = ref<BusMailbox[]>([])
+const pending = ref<string | null>(null)
+const loading = ref(true)
+const failure = ref<string | null>(null)
+const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
+let generation = 0
+
+watch(() => props.runId, async runId => {
+  const current = ++generation
+  mailboxes.value = []
+  pending.value = null
+  loading.value = true
+  failure.value = null
+  try {
+    const loaded = await getAgentBusMailboxes(runId)
+    if (generation === current) mailboxes.value = loaded
+  } catch (reason) {
+    if (generation === current) failure.value = failureText(reason)
+  } finally {
+    if (generation === current) loading.value = false
+  }
+}, { immediate: true })
+
+function failureText(reason: unknown): string {
+  if (reason instanceof AgentBusApiError) {
+    if (reason.ipcError.code === 'agent_bus_grant_denied') return AGENT_BUS_COPY.modeChangeDenied
+    if (reason.ipcError.code === 'agent_bus_unknown_principal' || reason.ipcError.code === 'agent_bus_storage_unavailable') {
+      return AGENT_BUS_COPY.modeChangeUnavailable
+    }
+  }
+  return AGENT_BUS_COPY.modeChangeFailed
+}
+
+async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
+  const select = event.target
+  if (!(select instanceof HTMLSelectElement)) return
+  const mode = select.value
+  if (mode !== 'accept' && mode !== 'hold' && mode !== 'refuse') return
+  const runId = props.runId
+  const current = generation
+  pending.value = mailbox.principalId
+  failure.value = null
+  try {
+    await setAgentBusMailboxMode(runId, mailbox.principalId, mode)
+    if (generation === current) mailbox.mode = mode
+  } catch (reason) {
+    if (generation === current) {
+      select.value = mailbox.mode
+      failure.value = failureText(reason)
+    }
+  } finally {
+    if (generation === current) pending.value = null
+  }
+}
+</script>
+
+<template>
+  <GcCard class="p-gc-14" data-ui="agent-mailboxes.panel">
+    <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.runMailboxes }}</h2>
+    <p v-if="loading" role="status">{{ AGENT_BUS_COPY.loading }}</p>
+    <p v-if="failure" role="alert" data-ui="agent-mailboxes.refusal">{{ failure }}</p>
+    <p v-if="mailboxes.length === 0 && failure === null && !loading" role="status" data-ui="agent-mailboxes.unavailable">{{ AGENT_BUS_COPY.noRunMailbox }}</p>
+    <label v-for="mailbox in mailboxes" :key="mailbox.principalId" class="block text-gc-12 text-tx2">
+      {{ mailbox.kind === 'agentRun' ? AGENT_BUS_COPY.runMailbox : AGENT_BUS_COPY.sessionMailbox }}
+      <select :value="mailbox.mode" :disabled="pending !== null" :data-ui="`agent-mailboxes.mode.${mailbox.kind}`"
+        @change="changeMode(mailbox, $event)">
+        <option v-for="mode in modes" :key="mode" :value="mode">{{ AGENT_BUS_COPY[mode] }}</option>
+      </select>
+    </label>
+  </GcCard>
+</template>

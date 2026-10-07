@@ -26,6 +26,8 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 const DEFAULT_FIXTURES: CommandFixtures = {
   getGuiBusPrincipal: notFixtured('getGuiBusPrincipal'),
   getBusMailboxMode: notFixtured('getBusMailboxMode'),
+  getAgentBusMailboxes: notFixtured('getAgentBusMailboxes'),
+  setAgentBusMailboxMode: notFixtured('setAgentBusMailboxMode'),
   bridgeReviewBusComment: notFixtured('bridgeReviewBusComment'),
   sendBusMessage: notFixtured('sendBusMessage'),
   listBusInbox: notFixtured('listBusInbox'),

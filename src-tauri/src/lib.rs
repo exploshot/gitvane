@@ -126,6 +126,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_bus_commands::send_bus_message,
             agent_bus_commands::get_gui_bus_principal,
             agent_bus_commands::get_bus_mailbox_mode,
+            agent_bus_commands::get_agent_bus_mailboxes,
+            agent_bus_commands::set_agent_bus_mailbox_mode,
             agent_bus_commands::bridge_review_bus_comment,
             agent_bus_commands::list_bus_inbox,
             agent_bus_commands::read_bus_message,

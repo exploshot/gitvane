@@ -26,9 +26,9 @@ use crate::secure_fs::{
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusConversationRow, StoredBusDelivery,
-    StoredBusPageRow, StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend,
-    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
-    SystemBusClock,
+    StoredBusMailbox, StoredBusPageRow, StoredBusRetentionOutcome, StoredBusRunPrincipal,
+    StoredBusSend, StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome,
+    StoredBusSendRequest, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -414,6 +414,16 @@ impl GuiBusStore {
         self.store.with_state(move |state| bus::mailbox_mode(state.connection()?, &human_id)).await
     }
 
+    pub async fn run_mailboxes(
+        &self,
+        human_id: String,
+        run_id: String,
+    ) -> Result<Vec<StoredBusMailbox>> {
+        self.store
+            .with_state(move |state| bus::run_mailboxes(state.connection()?, &human_id, &run_id))
+            .await
+    }
+
     pub async fn ack_gui_delivery(
         &self,
         human_id: String,
@@ -635,6 +645,28 @@ impl GuiBusStore {
                     &principal_id,
                     &mode,
                     pending_cap,
+                    changed_at_ms,
+                )
+            })
+            .await
+    }
+
+    pub async fn set_run_mailbox_mode(
+        &self,
+        human_id: String,
+        run_id: String,
+        principal_id: String,
+        mode: String,
+        changed_at_ms: i64,
+    ) -> Result<()> {
+        self.store
+            .with_state(move |state| {
+                bus::set_run_mailbox_mode(
+                    state.connection()?,
+                    &human_id,
+                    &run_id,
+                    &principal_id,
+                    &mode,
                     changed_at_ms,
                 )
             })

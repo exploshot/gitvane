@@ -7,7 +7,9 @@ use clap::Subcommand;
 use gitvane_core::agent_tooling::{SharedMcpHost, tooling_service};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use gitvane_core::model_providers::{self, MODEL_PROVIDER_PROFILE_DIRECTORY};
+use serde::Serialize;
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error};
+use shared_types::ConflictAgentLane;
 use shared_types::agent_runtime::AgentRunId;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -46,6 +48,13 @@ const ACCEPTED_TEXT: &str = "accepted";
 const PENDING_TEXT: &str = "pending";
 const READY_TEXT: &str = "ready";
 const MAX_HUMAN_FIELD_CHARS: usize = 160;
+
+#[derive(Serialize)]
+#[serde(tag = "status", content = "lane", rename_all = "camelCase")]
+enum ConflictAvailability {
+    Available(ConflictAgentLane),
+    Unavailable,
+}
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum ConflictCommand {
@@ -109,6 +118,10 @@ pub enum ConflictCommand {
 
 pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local().map_err(|_| unavailable())?;
+    if matches!(&command, ConflictCommand::Available | ConflictCommand::Dispatch { .. }) {
+        let services = initialize_host_for_local(local).await?;
+        return run_with_services(command, local, Some(services.as_ref())).await;
+    }
     run_with_services(command, local, None).await
 }
 
@@ -119,15 +132,18 @@ pub async fn run_with_services(
 ) -> Result<Output, Failure> {
     let repository = admit(local)?;
     if matches!(&command, ConflictCommand::Available) {
-        let lane = match services {
-            Some(services) => available_lane(services).await?,
-            None => None,
+        let services = services.ok_or_else(host_unavailable)?;
+        let availability = match available_lane(services).await? {
+            Some(lane) => ConflictAvailability::Available(lane),
+            None => ConflictAvailability::Unavailable,
         };
-        let text = match &lane {
-            Some(lane) => format!("{}\t{}", field(&lane.account_id), field(&lane.model_id)),
-            None => UNAVAILABLE_TEXT.to_owned(),
+        let text = match &availability {
+            ConflictAvailability::Available(lane) => {
+                format!("{}\t{}", field(&lane.account_id), field(&lane.model_id))
+            }
+            ConflictAvailability::Unavailable => UNAVAILABLE_TEXT.to_owned(),
         };
-        return Output::new(AVAILABLE_COMMAND, &lane, text);
+        return Output::new(AVAILABLE_COMMAND, &availability, text);
     }
     if matches!(&command, ConflictCommand::Dispatch { .. }) && services.is_none() {
         return Err(host_unavailable());
@@ -264,6 +280,10 @@ async fn available_lane(
 pub async fn initialize_host(global: &GlobalArgs) -> Result<Arc<RunServices>, Failure> {
     let target = Target::open(global).await.map_err(|_| unavailable())?;
     let local = target.local().map_err(|_| unavailable())?;
+    initialize_host_for_local(local).await
+}
+
+async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Failure> {
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     let repository_id = local.common_directory().to_str().ok_or_else(host_unavailable)?;

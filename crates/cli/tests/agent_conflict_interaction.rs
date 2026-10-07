@@ -14,7 +14,6 @@ use store::AgentRunRecord;
 const OPERATION_ID: &str = "missing-operation";
 const BRANCH_NAME: &str = "feature/conflict";
 const RUN_ID: &str = "09090909090909090909090909090909";
-const HOST_UNAVAILABLE_CODE: &str = "agent_run_isolation_unavailable";
 const CONFLICT_REFUSED_CODE: &str = "conflict_agent_refused";
 const STACK_ID: &str = "conflict-stack";
 const FEATURE_BRANCH: &str = "feature";
@@ -244,8 +243,8 @@ fn conflict_available_returns_typed_unavailable_lane() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let body = reply(&output);
     assert_eq!(body["command"], "agent.conflict.available");
-    assert!(body["result"].is_null());
-    assert!(!fixture.temp.path().join("app-data").exists());
+    assert_eq!(body["result"], serde_json::json!({"status": "unavailable"}));
+    assert!(fixture.temp.path().join("app-data").exists());
 }
 
 #[test]
@@ -254,11 +253,11 @@ fn conflict_available_reads_shared_provider_snapshot_for_persistent_host() {
     assert!(source.contains("services.conflict_model_family()?"));
     assert!(source.contains("model_providers::snapshot_with_probe("));
     assert!(source.contains("conflict_agent::eligible_conflict_lane(&snapshot, &family)"));
-    assert!(source.contains("Some(services) => available_lane(services).await?"));
+    assert!(source.contains("initialize_host_for_local(local).await?"));
 }
 
 #[test]
-fn conflict_dispatch_refuses_without_persistent_host_and_preserves_checkout() {
+fn conflict_dispatch_uses_persistent_host_and_preserves_checkout() {
     let fixture = common::repository();
     let tracked = fixture.path.join(common::TRACKED);
     let original = std::fs::read(&tracked).unwrap();
@@ -266,13 +265,13 @@ fn conflict_dispatch_refuses_without_persistent_host_and_preserves_checkout() {
     let json = command(&fixture, &arguments, true);
     assert!(!json.status.success());
     let body = reply(&json);
-    assert_eq!(body["code"], HOST_UNAVAILABLE_CODE);
+    assert_eq!(body["code"], CONFLICT_REFUSED_CODE);
     assert_eq!(body["class"], "refused");
     let human = command(&fixture, &arguments, false);
     assert!(!human.status.success());
-    assert!(String::from_utf8_lossy(&human.stderr).contains("persistent conflict agent run host"));
+    assert!(String::from_utf8_lossy(&human.stderr).contains("conflict agent"));
     assert_eq!(std::fs::read(&tracked).unwrap(), original);
-    assert!(!fixture.temp.path().join("app-data").exists());
+    assert!(fixture.temp.path().join("app-data").exists());
 }
 
 #[test]

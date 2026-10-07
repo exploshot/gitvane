@@ -383,9 +383,15 @@ fn rejects_empty_value(arg: &Arg) -> bool {
 
 fn numeric_arg(arg: &clap::Arg) -> bool {
     let parser = arg.get_value_parser().type_id();
-    parser == clap::builder::ValueParser::from(clap::value_parser!(u32)).type_id()
+    signed_numeric_arg(arg)
+        || parser == clap::builder::ValueParser::from(clap::value_parser!(u32)).type_id()
         || parser == clap::builder::ValueParser::from(clap::value_parser!(u64)).type_id()
         || parser == clap::builder::ValueParser::from(clap::value_parser!(usize)).type_id()
+}
+
+fn signed_numeric_arg(arg: &clap::Arg) -> bool {
+    arg.get_value_parser().type_id()
+        == clap::builder::ValueParser::from(clap::value_parser!(i64)).type_id()
 }
 
 async fn process(
@@ -779,6 +785,11 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
                             .to_owned(),
                     );
                 }
+            }
+            _ if signed_numeric_arg(arg) => {
+                words.push(
+                    value.as_i64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_string(),
+                );
             }
             _ if numeric_arg(arg) => {
                 words.push(

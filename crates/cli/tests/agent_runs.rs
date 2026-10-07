@@ -25,6 +25,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::model_pool_history::ModelPoolObservability;
 use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -73,6 +74,8 @@ const UNAVAILABLE_AUTHOR_RUN_SEED: u8 = 46;
 const CLAIMED_CANCEL_RUN_SEED: u8 = 47;
 const MOVED_REPOSITORY: &str = "moved-repository";
 const HEADLESS_IDEMPOTENT_RUN_SEED: u8 = 48;
+const RECORDED_RUN_SEED: u8 = 49;
+const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 
 struct RunFixture {
     repository: common::Fixture,
@@ -232,18 +235,60 @@ fn agent_run_control_requires_a_revision_and_rejects_invalid_values() {
 }
 
 #[test]
-fn stale_agent_run_id_preserves_typed_failure() {
+fn headless_show_reports_host_unavailable() {
     let fixture = common::repository();
+    let runtime_base = fixture.temp.path().join("empty-runtime-base");
+    std::fs::create_dir(&runtime_base).unwrap();
+    std::fs::set_permissions(&runtime_base, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")
         .arg(&fixture.path)
         .arg("--json")
         .args(["agent", "run", "show", RUN_ID])
         .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .env("GITVANE_DAEMON_RUNTIME_BASE", &runtime_base)
+        .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
         .output()
         .unwrap();
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&reply, "agent_run_not_found", "not_found");
+    assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+}
+
+#[tokio::test]
+async fn headless_show_list_and_replay_refuse_recorded_runs() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]);
+    let started = run_command(
+        &fixture,
+        RunCommand::Start {
+            request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
+        },
+    )
+    .await;
+    let run: AgentRun = serde_json::from_value(started.result).unwrap();
+    assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run, run);
+    let runtime_base = fixture.repository.temp.path().join("empty-runtime-base");
+    std::fs::create_dir(&runtime_base).unwrap();
+    std::fs::set_permissions(&runtime_base, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
+    let run_id_text = run_id.to_hex();
+    for arguments in [vec!["show", &run_id_text], vec!["list"], vec!["replay"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.repository.path)
+            .arg("--json")
+            .args(["agent", "run"])
+            .args(arguments)
+            .env("GITVANE_DATA_DIR", &fixture.root)
+            .env("GITVANE_DAEMON_RUNTIME_BASE", &runtime_base)
+            .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
+            .output()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+    }
+    fixture.services.cancel(run_id, run.revision).await.unwrap();
 }
 
 #[test]

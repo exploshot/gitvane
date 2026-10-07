@@ -1,15 +1,14 @@
 use agents::ContainedWorkerBackend;
 use agents::microvm::overlay::ScratchRoot;
-use agents::microvm::protocol::HOST_NONCE_BYTES;
 use agents::microvm::session::{
-    GatewayEgressRequest, GatewayFuture, GuestTransport, MicroVmRunner, MicroVmWorkerBackend,
-    NativeGuestTransport, NativeSessionBackend, ResourceLimits, SessionArtifacts, SessionGateway,
-    SessionServices, SqlSessionRecords, SystemSessionClock,
+    GuestTransport, MicroVmRunner, MicroVmWorkerBackend, NativeGuestTransport,
+    NativeSessionBackend, ResourceLimits, SessionArtifacts, SessionGateway, SessionServices,
+    SqlSessionRecords, SystemSessionClock,
 };
 use flate2::read::GzDecoder;
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::guest_manifest::decode_guest_manifest;
 use shared_types::microvm::GuestArchitecture;
 use std::fs::{self, File};
@@ -43,38 +42,6 @@ const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_RUNTIME: Duration = Duration::from_secs(3600);
-
-pub struct NoEgressGateway;
-
-impl SessionGateway for NoEgressGateway {
-    fn issue(&self, _session: &MicroVmSessionId, _nonce: &[u8], _revision: u64) -> Result<Vec<u8>> {
-        let mut capability = [0; HOST_NONCE_BYTES];
-        getrandom::fill(&mut capability).map_err(|_| Error::MicroVmRefused {
-            stage: MicroVmStage::Egress,
-            reason: MicroVmRefusal::EgressDenied,
-        })?;
-        Ok(capability.to_vec())
-    }
-
-    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
-        Ok(())
-    }
-
-    fn request(
-        &self,
-        _session: MicroVmSessionId,
-        _nonce: [u8; HOST_NONCE_BYTES],
-        _revision: u64,
-        _request: GatewayEgressRequest,
-    ) -> GatewayFuture<'_> {
-        Box::pin(async {
-            Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Egress,
-                reason: MicroVmRefusal::EgressDenied,
-            })
-        })
-    }
-}
 
 pub struct MicroVmBundle {
     architecture: GuestArchitecture,

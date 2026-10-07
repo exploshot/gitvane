@@ -124,10 +124,10 @@ pub async fn get_agent_run_detail(
     after_step_sequence: Option<u64>,
     after_artifact_id: Option<String>,
     limit: u32,
-    app: AppHandle,
+    _app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> std::result::Result<AgentRunDetail, IpcError> {
-    let root = app.path().app_data_dir().map_err(|_| {
+    let root = workspace_runtime::app_data::app_data_dir().map_err(|_| {
         IpcError::from(Error::AgentHistory {
             reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
         })
@@ -155,10 +155,10 @@ pub async fn read_agent_artifact_chunk(
     artifact_id: String,
     offset: u64,
     max_bytes: u32,
-    app: AppHandle,
+    _app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> std::result::Result<AgentArtifactChunk, IpcError> {
-    let root = app.path().app_data_dir().map_err(|_| {
+    let root = workspace_runtime::app_data::app_data_dir().map_err(|_| {
         IpcError::from(Error::AgentHistory {
             reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
         })

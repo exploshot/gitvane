@@ -246,7 +246,14 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
     ) {
         match Remote::discover_for_repository(local.path()).await? {
             Some(remote) => return run_remote(command, &Target::Remote(Box::new(remote))).await,
-            None if matches!(&command, RunCommand::Start { .. }) => {
+            None if matches!(
+                &command,
+                RunCommand::Start { .. }
+                    | RunCommand::Show { .. }
+                    | RunCommand::List { .. }
+                    | RunCommand::Replay { .. }
+            ) =>
+            {
                 return Err(host_unavailable());
             }
             None => {}

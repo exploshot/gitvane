@@ -632,21 +632,29 @@ impl Remote {
         };
         let mut selected = None;
         for runtime in candidates {
-            if !private_runtime_directory(&runtime)? {
+            if !matches!(private_runtime_directory(&runtime), Ok(true)) {
                 continue;
             }
             let stream = match UnixStream::connect(runtime.join(SOCKET_NAME)).await {
                 Ok(stream) => stream,
                 Err(_) => continue,
             };
-            let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
-            let client = Client::connect_private_stream(
+            let token = match read_token(&runtime.join(TOKEN_NAME)) {
+                Ok(token) => token,
+                Err(_) => continue,
+            };
+            let secret = AuthSecret::from_bytes(token);
+            let client = match Client::connect_private_stream(
                 stream,
                 &secret,
                 hello()?,
                 TransportLimits::default(),
             )
-            .await?;
+            .await
+            {
+                Ok(client) => client,
+                Err(_) => continue,
+            };
             let mut matches = client
                 .repository_grants()
                 .repositories

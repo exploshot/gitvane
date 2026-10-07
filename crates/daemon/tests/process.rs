@@ -12,7 +12,7 @@ use shared_types::remote_protocol::{
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
@@ -26,6 +26,13 @@ const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const HOST_AGENT_SOCKET_MODE: u32 = 0o600;
 const DAEMON_RUN_SEED: u8 = 91;
+const LIFECYCLE_RUN_SEED: u8 = 92;
+const GUEST_RESOURCE_DIRECTORY_ENV: &str = "GITVANE_TEST_GUEST_RESOURCE_DIR";
+const AGENT_RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
+const AGENT_LOCAL_TASK_REFS_ENV: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
+const LIFECYCLE_TASK_REF: &str = "daemon-fixture";
+const GUEST_DEADLINE: Duration = Duration::from_secs(60);
+const PRIVATE_DATA_MODE: u32 = 0o700;
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -253,6 +260,120 @@ async fn daemon_agent_run_start_without_guest_reports_typed_unavailable() {
     assert!(data.exists());
     daemon.kill().unwrap();
     daemon.wait().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires GITVANE_TEST_GUEST_RESOURCE_DIR with a runnable guest and virtualization"]
+async fn daemon_process_starts_pauses_resumes_cancels_and_fences_guest_run() {
+    let root = setup();
+    let resource = PathBuf::from(std::env::var_os(GUEST_RESOURCE_DIRECTORY_ENV).unwrap());
+    let data = root.path().join("app-data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(PRIVATE_DATA_MODE)).unwrap();
+    workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&resource, &data).unwrap();
+    let profiles = serde_json::json!({
+        "local-task": {
+            "program": "/bin/sh",
+            "arguments": ["-c", "sleep 3600"],
+            "environment_allowlist": ["PATH"],
+            "guest_program": "codex"
+        }
+    });
+    let mut daemon = Running(
+        daemon_command(root.path(), None)
+            .env("GITVANE_DATA_DIR", &data)
+            .env(RESOURCE_DIRECTORY_ENV, &resource)
+            .env(AGENT_RUNNER_PROFILES_ENV, serde_json::to_string(&profiles).unwrap())
+            .env(AGENT_LOCAL_TASK_REFS_ENV, serde_json::to_string(&[LIFECYCLE_TASK_REF]).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+    let run_id = AgentRunId::from_bytes([LIFECYCLE_RUN_SEED; 16]);
+    let request = AgentRunRequest::new(
+        run_id,
+        root.path().join("repository").to_str().unwrap().to_owned(),
+        RunKind::LocalTask,
+        LIFECYCLE_TASK_REF.to_owned(),
+        IsolationClass::MicroVm,
+        AgentRunInput::new(
+            BoundedText::new("Wait for cancellation".to_owned()).unwrap(),
+            Vec::new(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let started = tokio::time::timeout(
+        GUEST_DEADLINE,
+        gv_remote(
+            root.path(),
+            &["agent", "run", "start", "--request", &serde_json::to_string(&request).unwrap()],
+        ),
+    )
+    .await
+    .unwrap();
+    let running: shared_types::agent_runtime::AgentRun =
+        serde_json::from_value(started["result"].clone()).unwrap();
+    assert_eq!(running.state, shared_types::agent_runtime::RunState::Running);
+    let store = store::open_peer_sql_store(&data).unwrap();
+    let stale_fence = store.get_agent_run(run_id).await.unwrap().lease_fence.unwrap();
+    let run_id_text = run_id.to_hex();
+    let paused = gv_remote(
+        root.path(),
+        &["agent", "run", "pause", &run_id_text, "--revision", &running.revision.to_string()],
+    )
+    .await;
+    let paused: shared_types::agent_runtime::AgentRun =
+        serde_json::from_value(paused["result"].clone()).unwrap();
+    assert_eq!(paused.state, shared_types::agent_runtime::RunState::Paused);
+    let resumed = gv_remote(
+        root.path(),
+        &["agent", "run", "resume", &run_id_text, "--revision", &paused.revision.to_string()],
+    )
+    .await;
+    let resumed: shared_types::agent_runtime::AgentRun =
+        serde_json::from_value(resumed["result"].clone()).unwrap();
+    assert_eq!(resumed.state, shared_types::agent_runtime::RunState::Running);
+    assert_ne!(store.get_agent_run(run_id).await.unwrap().lease_fence, Some(stale_fence));
+    let cli = Cli::try_parse_from([
+        "gv",
+        "--remote",
+        root.path().to_str().unwrap(),
+        "--grant",
+        "Fixture repository",
+        "agent",
+        "run",
+        "show",
+        &run_id_text,
+    ])
+    .unwrap();
+    let target = gitvane_cli::Target::open(&cli.global).await.unwrap();
+    let stale = target
+        .agent_run(workspace_runtime::agent_run_remote::AgentRunOperation::Cancel {
+            run_id,
+            revision: resumed.revision,
+            expected_fence: Some(stale_fence),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "agent_run_lease_fenced");
+    let cancelled = gv_remote(
+        root.path(),
+        &["agent", "run", "cancel", &run_id_text, "--revision", &resumed.revision.to_string()],
+    )
+    .await;
+    let cancelled: shared_types::agent_runtime::AgentRun =
+        serde_json::from_value(cancelled["result"].clone()).unwrap();
+    assert_eq!(cancelled.state, shared_types::agent_runtime::RunState::Cancelled);
 }
 
 #[tokio::test]

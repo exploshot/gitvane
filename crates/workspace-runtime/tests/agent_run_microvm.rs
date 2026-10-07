@@ -1,49 +1,22 @@
-use agents::microvm::protocol::HOST_NONCE_BYTES;
-use agents::microvm::session::{GatewayEgressMethod, GatewayEgressRequest, SessionGateway};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use workspace_runtime::agent_run_microvm::{MicroVmBundle, NoEgressGateway};
+use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
 const DISK_BYTES: &[u8] = b"fixture-rootfs";
 const WRITABLE_MODE_BITS: u32 = 0o222;
-const SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TAMPERED_DISK_MODE: u32 = 0o600;
 #[cfg(target_os = "linux")]
 const SIDECAR_BYTES: &[u8] = b"fixture-sidecar";
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-
-#[tokio::test]
-async fn daemon_gateway_denies_guest_egress() {
-    let gateway = NoEgressGateway;
-    let session = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
-    let nonce = [1; HOST_NONCE_BYTES];
-    let capability = gateway.issue(&session, &nonce, 1).expect("capability");
-    assert_eq!(capability.len(), HOST_NONCE_BYTES);
-    let request = GatewayEgressRequest {
-        capability,
-        url: "https://example.invalid".to_owned(),
-        method: GatewayEgressMethod::Get,
-        account_id: "fixture".to_owned(),
-        body: Vec::new(),
-    };
-    let result = gateway.request(session, nonce, 1, request).await;
-    assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Egress,
-            reason: MicroVmRefusal::EgressDenied
-        })
-    ));
 }
 
 fn compressed_disk() -> Vec<u8> {

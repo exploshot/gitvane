@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use shared_errors::Error;
-use workspace_runtime::overlap::{OverlapCoordinator, OverlapRequest};
+use workspace_runtime::overlap::{MAX_IDLE_OVERLAP_SEQUENCES, OverlapCoordinator, OverlapRequest};
 
 const REPOSITORY: &str = "coalescing-repository";
 const LINKED_ALIAS: &str = "linked-worktree";
 const REQUEST_COUNT: usize = 16;
-const CLOSED_REPOSITORY_COUNT: usize = 32;
+const CLOSED_REPOSITORY_COUNT: usize = MAX_IDLE_OVERLAP_SEQUENCES * 2;
 const MAX_ASSESSMENTS: usize = 2;
 
 fn request(coordinator: &OverlapCoordinator, alias: &str) -> OverlapRequest {
@@ -69,12 +69,12 @@ async fn linked_worktree_aliases_share_one_repository_assessment() {
     assert!(matches!(first.checkpoint(), Err(Error::JobCancelled { .. })));
     drop(assessment);
     let _linked_assessment = linked.enter().await.unwrap();
-    assert_eq!(coordinator.retained_counts().unwrap(), (1, 2));
+    assert_eq!(coordinator.retained_counts().unwrap(), (1, 2, 0));
     coordinator.invalidate(REPOSITORY).unwrap();
     assert!(matches!(linked.checkpoint(), Err(Error::JobCancelled { .. })));
     drop(first);
     drop(linked);
-    assert_eq!(coordinator.retained_counts().unwrap(), (0, 0));
+    assert_eq!(coordinator.retained_counts().unwrap(), (0, 0, 0));
 }
 
 #[tokio::test]
@@ -93,17 +93,51 @@ async fn slower_identity_lookup_cannot_supersede_a_newer_request() {
 }
 
 #[test]
-fn closed_repositories_release_coordinator_entries_and_aliases() {
+fn closed_repositories_release_entries_and_aliases_while_unrelated_lookup_is_pending() {
     let coordinator = OverlapCoordinator::default();
-    let active = request(&coordinator, REPOSITORY);
+    let unrelated = coordinator.begin(REPOSITORY).unwrap();
     for index in 0..CLOSED_REPOSITORY_COUNT {
         let path = format!("closed-repository-{index}");
         let pending = coordinator.begin(&path).unwrap();
         let closed = pending.request(&path, PathBuf::from(path.as_str())).unwrap();
         drop(closed);
+        let counts = coordinator.retained_counts().unwrap();
+        assert_eq!((counts.0, counts.1), (0, 0));
+        assert!(counts.2 <= MAX_IDLE_OVERLAP_SEQUENCES);
     }
-    assert_eq!(coordinator.retained_counts().unwrap(), (1, 1));
-    active.checkpoint().unwrap();
-    drop(active);
-    assert_eq!(coordinator.retained_counts().unwrap(), (0, 0));
+    drop(unrelated);
+    assert_eq!(coordinator.retained_counts().unwrap(), (0, 0, 0));
+}
+
+#[test]
+fn evicted_idle_sequence_still_rejects_a_stale_lookup() {
+    let coordinator = OverlapCoordinator::default();
+    let stale = coordinator.begin(REPOSITORY).unwrap();
+    let newest = request(&coordinator, LINKED_ALIAS);
+    drop(newest);
+    for index in 0..CLOSED_REPOSITORY_COUNT {
+        let path = format!("closed-repository-{index}");
+        let closed =
+            coordinator.begin(&path).unwrap().request(&path, PathBuf::from(path.as_str())).unwrap();
+        drop(closed);
+    }
+    assert_eq!(coordinator.retained_counts().unwrap().2, MAX_IDLE_OVERLAP_SEQUENCES);
+    assert!(matches!(
+        stale.request(REPOSITORY, PathBuf::from(REPOSITORY)),
+        Err(Error::JobCancelled { .. })
+    ));
+}
+
+#[test]
+fn invalidation_cancels_a_pending_alias_after_its_repository_is_evicted() {
+    let coordinator = OverlapCoordinator::default();
+    let closed = request(&coordinator, REPOSITORY);
+    let pending = coordinator.begin(REPOSITORY).unwrap();
+    drop(closed);
+    assert_eq!(coordinator.retained_counts().unwrap().0, 0);
+    coordinator.invalidate(REPOSITORY).unwrap();
+    assert!(matches!(
+        pending.request(REPOSITORY, PathBuf::from(REPOSITORY)),
+        Err(Error::JobCancelled { .. })
+    ));
 }

@@ -12,6 +12,7 @@ use shared_types::{
 
 const MAX_ACTIVE_WORKTREES: usize = 128;
 const MAX_CACHED_DIFF_BYTES: usize = 512 * 1024;
+pub const MAX_IDLE_OVERLAP_SEQUENCES: usize = 128;
 const INVALID_WORKTREE: &str = "worktree is not registered with the repository";
 const GENERATION_ENCODING: &str = "overlap generation cannot be encoded";
 const REPOSITORY_OPEN_OPERATION: &str = "open";
@@ -30,7 +31,16 @@ pub struct OverlapCoordinator {
 struct OverlapCoordinatorState {
     repositories: HashMap<PathBuf, Arc<OverlapRepository>>,
     aliases: HashMap<String, PathBuf>,
-    pending: usize,
+    pending: BTreeSet<u32>,
+    pending_aliases: HashMap<String, PendingAlias>,
+    idle_sequences: HashMap<PathBuf, u32>,
+    evicted_sequence: u32,
+}
+
+#[derive(Default)]
+struct PendingAlias {
+    sequence: u32,
+    count: usize,
 }
 
 #[derive(Default)]
@@ -48,21 +58,28 @@ pub struct OverlapRequest {
 
 pub struct OverlapBegin {
     state: Arc<Mutex<OverlapCoordinatorState>>,
+    alias: String,
     sequence: u32,
 }
 
 impl OverlapCoordinator {
     pub fn begin(&self, repo_path: &str) -> Result<OverlapBegin, Error> {
-        let sequence = self.next_sequence()?;
         let mut state = self.state.lock().map_err(|_| coordinator_error())?;
-        cancel_alias(&state, repo_path, sequence);
-        state.pending += 1;
-        Ok(OverlapBegin { state: Arc::clone(&self.state), sequence })
+        let sequence = self.next_sequence()?;
+        cancel_alias(&mut state, repo_path, sequence);
+        state.pending.insert(sequence);
+        let alias = state.pending_aliases.entry(repo_path.to_owned()).or_default();
+        alias.sequence = alias.sequence.max(sequence);
+        alias.count += 1;
+        Ok(OverlapBegin { state: Arc::clone(&self.state), alias: repo_path.to_owned(), sequence })
     }
 
     pub fn invalidate(&self, repo_path: &str) -> Result<(), Error> {
+        let mut state = self.state.lock().map_err(|_| coordinator_error())?;
         let sequence = self.next_sequence()?;
-        self.cancel_alias(repo_path, sequence)
+        cancel_alias(&mut state, repo_path, sequence);
+        prune_idle(&mut state, None);
+        Ok(())
     }
 
     fn next_sequence(&self) -> Result<u32, Error> {
@@ -72,22 +89,26 @@ impl OverlapCoordinator {
             .map_err(|_| Error::Validation { reason: OVERLAP_SEQUENCE_EXHAUSTED.to_owned() })
     }
 
-    fn cancel_alias(&self, repo_path: &str, sequence: u32) -> Result<(), Error> {
-        let mut state = self.state.lock().map_err(|_| coordinator_error())?;
-        cancel_alias(&state, repo_path, sequence);
-        prune_idle(&mut state, None);
-        Ok(())
-    }
-
-    pub fn retained_counts(&self) -> Result<(usize, usize), Error> {
+    pub fn retained_counts(&self) -> Result<(usize, usize, usize), Error> {
         let state = self.state.lock().map_err(|_| coordinator_error())?;
-        Ok((state.repositories.len(), state.aliases.len()))
+        Ok((state.repositories.len(), state.aliases.len(), state.idle_sequences.len()))
     }
 }
 
 impl OverlapBegin {
     pub fn request(self, repo_path: &str, common: PathBuf) -> Result<OverlapRequest, Error> {
         let mut state = self.state.lock().map_err(|_| coordinator_error())?;
+        if state
+            .pending_aliases
+            .get(&self.alias)
+            .is_some_and(|alias| alias.sequence > self.sequence)
+            || state.idle_sequences.get(&common).is_some_and(|sequence| *sequence > self.sequence)
+            || (!state.repositories.contains_key(&common)
+                && !state.idle_sequences.contains_key(&common)
+                && self.sequence <= state.evicted_sequence)
+        {
+            return Err(superseded(self.sequence));
+        }
         let repository = state
             .repositories
             .entry(common.clone())
@@ -97,6 +118,7 @@ impl OverlapBegin {
             return Err(superseded(self.sequence));
         }
         let repository = Arc::clone(repository);
+        state.idle_sequences.remove(&common);
         state.aliases.insert(repo_path.to_owned(), common);
         Ok(OverlapRequest { repository, state: Arc::clone(&self.state), sequence: self.sequence })
     }
@@ -105,7 +127,13 @@ impl OverlapBegin {
 impl Drop for OverlapBegin {
     fn drop(&mut self) {
         let result = self.state.lock().map_err(|_| coordinator_error()).map(|mut state| {
-            state.pending -= 1;
+            state.pending.remove(&self.sequence);
+            if let Some(alias) = state.pending_aliases.get_mut(&self.alias) {
+                alias.count -= 1;
+                if alias.count == 0 {
+                    state.pending_aliases.remove(&self.alias);
+                }
+            }
             prune_idle(&mut state, None);
         });
         if let Err(error) = result {
@@ -125,7 +153,10 @@ impl Drop for OverlapRequest {
     }
 }
 
-fn cancel_alias(state: &OverlapCoordinatorState, repo_path: &str, sequence: u32) {
+fn cancel_alias(state: &mut OverlapCoordinatorState, repo_path: &str, sequence: u32) {
+    if let Some(alias) = state.pending_aliases.get_mut(repo_path) {
+        alias.sequence = alias.sequence.max(sequence);
+    }
     if let Some(repository) =
         state.aliases.get(repo_path).and_then(|identity| state.repositories.get(identity))
     {
@@ -134,14 +165,36 @@ fn cancel_alias(state: &OverlapCoordinatorState, repo_path: &str, sequence: u32)
 }
 
 fn prune_idle(state: &mut OverlapCoordinatorState, releasing: Option<&Arc<OverlapRepository>>) {
-    if state.pending != 0 {
-        return;
-    }
-    state.repositories.retain(|_, repository| {
+    let oldest_pending = state.pending.first().copied();
+    let OverlapCoordinatorState { repositories, aliases, idle_sequences, evicted_sequence, .. } =
+        state;
+    repositories.retain(|identity, repository| {
         let retained = usize::from(releasing.is_some_and(|value| Arc::ptr_eq(value, repository)));
-        Arc::strong_count(repository) > 1 + retained
+        if Arc::strong_count(repository) > 1 + retained {
+            return true;
+        }
+        let sequence = repository.sequence.load(Ordering::Acquire);
+        if oldest_pending.is_some_and(|pending| pending < sequence) {
+            idle_sequences.insert(identity.clone(), sequence);
+        }
+        false
     });
-    state.aliases.retain(|_, identity| state.repositories.contains_key(identity));
+    aliases.retain(|_, identity| repositories.contains_key(identity));
+    if let Some(oldest_pending) = oldest_pending {
+        idle_sequences.retain(|_, sequence| *sequence > oldest_pending);
+        while idle_sequences.len() > MAX_IDLE_OVERLAP_SEQUENCES {
+            if let Some((identity, sequence)) =
+                idle_sequences.iter().min_by_key(|(_, sequence)| *sequence)
+            {
+                *evicted_sequence = (*evicted_sequence).max(*sequence);
+                let identity = identity.clone();
+                idle_sequences.remove(&identity);
+            }
+        }
+    } else {
+        idle_sequences.clear();
+        *evicted_sequence = 0;
+    }
 }
 
 impl OverlapRequest {

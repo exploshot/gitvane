@@ -6,6 +6,8 @@ use agents::{
 };
 use clap::Parser;
 use common::assert_failure;
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
 use gitvane_cli::{
     Cli,
     commands::agent::{ModelCommand, RunCommand, model_with_store, run_with_services},
@@ -54,6 +56,16 @@ const FIRST_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
 const SECOND_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000096";
 const TEST_ACCOUNT_TIMESTAMP: i64 = 1;
 const INCREASED_CONCURRENCY: usize = 3;
+const ARTIFACT_PAGE_FILLER_COUNT: usize = store::AGENT_RUN_PAGE_LIMIT as usize;
+const LATE_ARTIFACT_ID: &str = "ffffffffffffffffffffffffffffffff";
+const LATE_ARTIFACT_INSERT: &str = "INSERT INTO agent_artifacts (id, run_id, kind, relative_path, sha256_hex, size_bytes, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)";
+const PAGED_ARTIFACT_KIND: &str = "paged-artifact";
+const PAGED_ARTIFACT_BYTES: &[u8] = b"paged artifact";
+const FOREIGN_RUN_SEED: u8 = 41;
+const PAGED_ARTIFACT_RUN_SEED: u8 = 42;
+const LIVE_OWNER_RUN_SEED: u8 = 43;
+const QUEUED_CANCEL_RUN_SEED: u8 = 44;
+const NO_ACCOUNTS_RUN_SEED: u8 = 45;
 
 struct RunFixture {
     repository: common::Fixture,
@@ -285,6 +297,7 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
         ModelCommand::Pool { run_id: run.run_id.to_hex() },
         Arc::clone(&fixture.store),
         &fixture.root,
+        Some(&fixture.local),
     )
     .await
     .unwrap();
@@ -421,6 +434,155 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     assert!(fixture.runner.stops.load(Ordering::SeqCst) >= 2);
 }
 
+#[tokio::test]
+async fn run_scoped_commands_refuse_another_repository_before_read_or_control() {
+    let fixture = run_fixture().await;
+    let other = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]);
+    let queued = other.services.admit_queued_for_test(request_for(&other, run_id)).await.unwrap();
+    let record = other.store.get_agent_run(run_id).await.unwrap();
+    fixture.store.insert_agent_run(record).await.unwrap();
+    let commands = [
+        RunCommand::Show { run_id: run_id.to_hex() },
+        RunCommand::Detail {
+            run_id: run_id.to_hex(),
+            after_step_sequence: None,
+            after_artifact_id: None,
+            limit: 10,
+        },
+        RunCommand::Artifact {
+            run_id: run_id.to_hex(),
+            artifact_id: LATE_ARTIFACT_ID.to_owned(),
+            offset: 0,
+            max_bytes: ARTIFACT_CHUNK_BYTES,
+        },
+        RunCommand::Artifact {
+            run_id: run_id.to_hex(),
+            artifact_id: LATE_ARTIFACT_ID.to_owned(),
+            offset: 0,
+            max_bytes: ARTIFACT_CHUNK_BYTES + 1,
+        },
+        RunCommand::Author { run_id: run_id.to_hex() },
+        RunCommand::Session { run_id: run_id.to_hex() },
+        RunCommand::Cancel { run_id: run_id.to_hex(), revision: queued.revision },
+        RunCommand::Pause { run_id: run_id.to_hex(), revision: queued.revision },
+        RunCommand::Resume { run_id: run_id.to_hex(), revision: queued.revision },
+    ];
+    for command in commands {
+        let error = run_with_services(
+            command,
+            &fixture.local,
+            Arc::clone(&fixture.store),
+            fixture.root.clone(),
+            &fixture.services,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code(), "repository_not_in_session");
+    }
+    let error = model_with_store(
+        ModelCommand::Pool { run_id: run_id.to_hex() },
+        Arc::clone(&fixture.store),
+        &fixture.root,
+        Some(&fixture.local),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), "repository_not_in_session");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.repository.path)
+        .arg("--json")
+        .args(["agent", "model", "pool", &run_id.to_hex()])
+        .env("GITVANE_DATA_DIR", &fixture.root)
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "repository_not_in_session", "refused");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.repository.path)
+        .arg("--json")
+        .args(["agent", "run", "cancel", &run_id.to_hex(), "--revision"])
+        .arg(queued.revision.to_string())
+        .env("GITVANE_DATA_DIR", &fixture.root)
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "repository_not_in_session", "refused");
+    assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run, queued);
+}
+
+#[tokio::test]
+async fn artifact_after_first_detail_page_is_read_by_its_run_id() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([PAGED_ARTIFACT_RUN_SEED; 16]);
+    let run = fixture.services.admit_queued_for_test(request_for(&fixture, run_id)).await.unwrap();
+    let history = AgentHistoryService::new(Arc::clone(&fixture.store), fixture.root.clone());
+    let source = history
+        .record_artifact(
+            run_id,
+            None,
+            PAGED_ARTIFACT_KIND.to_owned(),
+            PAGED_ARTIFACT_BYTES.to_vec(),
+            run.created_at_ms,
+        )
+        .await
+        .unwrap();
+    let artifact_root = fixture.root.join("agent-artifacts");
+    let database = store::sql_database_path(&fixture.root);
+    let mut connection =
+        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
+    let mut inserted = 0;
+    let mut candidate = 0;
+    while inserted < ARTIFACT_PAGE_FILLER_COUNT {
+        let id = format!("{candidate:032x}");
+        candidate += 1;
+        if id == source.id {
+            continue;
+        }
+        std::fs::copy(artifact_root.join(&source.id), artifact_root.join(&id)).unwrap();
+        diesel::sql_query(LATE_ARTIFACT_INSERT)
+            .bind::<Text, _>(&id)
+            .bind::<Text, _>(run_id.to_hex())
+            .bind::<Text, _>(PAGED_ARTIFACT_KIND)
+            .bind::<Text, _>(&id)
+            .bind::<Text, _>(&source.sha256_hex)
+            .bind::<BigInt, _>(i64::try_from(source.size_bytes).unwrap())
+            .bind::<BigInt, _>(run.created_at_ms)
+            .execute(&mut connection)
+            .unwrap();
+        inserted += 1;
+    }
+    std::fs::copy(artifact_root.join(&source.id), artifact_root.join(LATE_ARTIFACT_ID)).unwrap();
+    diesel::sql_query(LATE_ARTIFACT_INSERT)
+        .bind::<Text, _>(LATE_ARTIFACT_ID)
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(PAGED_ARTIFACT_KIND)
+        .bind::<Text, _>(LATE_ARTIFACT_ID)
+        .bind::<Text, _>(&source.sha256_hex)
+        .bind::<BigInt, _>(i64::try_from(source.size_bytes).unwrap())
+        .bind::<BigInt, _>(run.created_at_ms)
+        .execute(&mut connection)
+        .unwrap();
+    let first = history.detail(run_id, None, None, store::AGENT_RUN_PAGE_LIMIT).await.unwrap();
+    assert_eq!(first.artifacts.len(), ARTIFACT_PAGE_FILLER_COUNT);
+    assert!(first.next_artifact_id.is_some());
+    assert!(!first.artifacts.iter().any(|artifact| artifact.id == LATE_ARTIFACT_ID));
+    let output = run_command(
+        &fixture,
+        RunCommand::Artifact {
+            run_id: run_id.to_hex(),
+            artifact_id: LATE_ARTIFACT_ID.to_owned(),
+            offset: 0,
+            max_bytes: ARTIFACT_CHUNK_BYTES,
+        },
+    )
+    .await;
+    let chunk: AgentArtifactChunk = serde_json::from_value(output.result).unwrap();
+    assert_eq!(chunk.bytes, PAGED_ARTIFACT_BYTES);
+}
+
 #[test]
 fn model_snapshot_works_without_a_repository() {
     let directory = tempfile::tempdir().unwrap();
@@ -470,7 +632,7 @@ async fn headless_start_reports_unavailable_without_persisting_a_run() {
     let root = fixture.temp.path().join("app-data");
     let store = Arc::new(open_app_sql_store(&root).unwrap());
     let initial =
-        model_with_store(ModelCommand::Snapshot, Arc::clone(&store), &root).await.unwrap();
+        model_with_store(ModelCommand::Snapshot, Arc::clone(&store), &root, None).await.unwrap();
     let added = model_with_store(
         ModelCommand::Add {
             profile: serde_json::to_string(&profile(FIRST_ACCOUNT_ID, "first")).unwrap(),
@@ -478,6 +640,7 @@ async fn headless_start_reports_unavailable_without_persisting_a_run() {
         },
         Arc::clone(&store),
         &root,
+        None,
     )
     .await
     .unwrap();
@@ -514,6 +677,101 @@ async fn headless_start_reports_unavailable_without_persisting_a_run() {
     ));
 }
 
+#[tokio::test]
+async fn headless_start_without_accounts_reports_host_unavailable() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("app-data");
+    let run_id = AgentRunId::from_bytes([NO_ACCOUNTS_RUN_SEED; 16]);
+    let request = AgentRunRequest::new(
+        run_id,
+        fixture.path.to_str().unwrap().to_owned(),
+        RunKind::Reviewer,
+        TASK_REF.to_owned(),
+        IsolationClass::MicroVm,
+        AgentRunInput::new(BoundedText::new("Review changes".to_owned()).unwrap(), Vec::new())
+            .unwrap(),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["agent", "run", "start", "--request"])
+        .arg(serde_json::to_string(&request).unwrap())
+        .env("GITVANE_DATA_DIR", &root)
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+    assert!(!root.exists());
+}
+
+#[tokio::test]
+async fn headless_controls_refuse_live_owner_and_resume_without_mutating() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([LIVE_OWNER_RUN_SEED; 16]);
+    let started = run_command(
+        &fixture,
+        RunCommand::Start {
+            request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
+        },
+    )
+    .await;
+    let running: AgentRun = serde_json::from_value(started.result).unwrap();
+    for action in ["pause", "cancel"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.repository.path)
+            .arg("--json")
+            .args(["agent", "run", action, &run_id.to_hex(), "--revision"])
+            .arg(running.revision.to_string())
+            .env("GITVANE_DATA_DIR", &fixture.root)
+            .output()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+        assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run, running);
+    }
+    let paused =
+        tokio::time::timeout(TEST_DEADLINE, fixture.services.pause(run_id, running.revision))
+            .await
+            .unwrap()
+            .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.repository.path)
+        .arg("--json")
+        .args(["agent", "run", "resume", &run_id.to_hex(), "--revision"])
+        .arg(paused.revision.to_string())
+        .env("GITVANE_DATA_DIR", &fixture.root)
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+    assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run, paused);
+    fixture.services.cancel(run_id, paused.revision).await.unwrap();
+}
+
+#[tokio::test]
+async fn headless_cancel_accepts_only_admitted_unowned_queued_run() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([QUEUED_CANCEL_RUN_SEED; 16]);
+    let queued =
+        fixture.services.admit_queued_for_test(request_for(&fixture, run_id)).await.unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.repository.path)
+        .arg("--json")
+        .args(["agent", "run", "cancel", &run_id.to_hex(), "--revision"])
+        .arg(queued.revision.to_string())
+        .env("GITVANE_DATA_DIR", &fixture.root)
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "success", "{reply}");
+    assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run.state, RunState::Cancelled);
+}
+
 fn profile(id: &str, label: &str) -> AccountProfile {
     AccountProfile {
         id: AccountId::try_from(id.to_owned()).unwrap(),
@@ -532,7 +790,8 @@ async fn model_account_order_and_concurrency_persist_through_cli_commands() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let store = Arc::new(open_app_sql_store(root).unwrap());
-    let initial = model_with_store(ModelCommand::Snapshot, Arc::clone(&store), root).await.unwrap();
+    let initial =
+        model_with_store(ModelCommand::Snapshot, Arc::clone(&store), root, None).await.unwrap();
     assert!(initial.result["accounts"].as_array().unwrap().is_empty());
     let initial_revision = initial.result["revision"].as_str().unwrap().to_owned();
     let first = model_with_store(
@@ -542,6 +801,7 @@ async fn model_account_order_and_concurrency_persist_through_cli_commands() {
         },
         Arc::clone(&store),
         root,
+        None,
     )
     .await
     .unwrap();
@@ -553,6 +813,7 @@ async fn model_account_order_and_concurrency_persist_through_cli_commands() {
         },
         Arc::clone(&store),
         root,
+        None,
     )
     .await
     .unwrap();
@@ -564,6 +825,7 @@ async fn model_account_order_and_concurrency_persist_through_cli_commands() {
         },
         Arc::clone(&store),
         root,
+        None,
     )
     .await
     .unwrap();
@@ -579,6 +841,7 @@ async fn model_account_order_and_concurrency_persist_through_cli_commands() {
         },
         Arc::clone(&store),
         root,
+        None,
     )
     .await
     .unwrap();
@@ -592,6 +855,7 @@ async fn model_account_order_and_concurrency_persist_through_cli_commands() {
         },
         Arc::clone(&store),
         root,
+        None,
     )
     .await
     .unwrap_err();

@@ -203,6 +203,23 @@ fn worktree_availability(run: &AgentRun) -> AgentHistoryWorktreeAvailability {
 }
 
 impl SqlStore {
+    pub async fn agent_artifact_run_id(&self, artifact_id: String) -> Result<AgentRunId> {
+        if !valid_artifact_id(&artifact_id) {
+            return Err(invalid());
+        }
+        self.call(move |connection| {
+            let run_id = agent_artifacts::table
+                .find(artifact_id.clone())
+                .select(agent_artifacts::run_id)
+                .first::<String>(connection)
+                .optional()
+                .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
+                .ok_or_else(|| missing(&artifact_id))?;
+            AgentRunId::try_from(run_id).map_err(|_| unavailable())
+        })
+        .await
+    }
+
     async fn prune_orphan_artifacts(
         &self,
         root: &Path,

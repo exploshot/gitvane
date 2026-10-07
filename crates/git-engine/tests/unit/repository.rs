@@ -1,5 +1,7 @@
 #![cfg(test)]
 
+#[cfg(target_os = "macos")]
+use super::pinned_repository_config_after_pin;
 use super::{
     across_filesystem_enabled, observed_ref_target, open_repository, open_repository_directory,
     open_repository_worktree, repository_directories, subprocess_git_directory,
@@ -32,6 +34,8 @@ const GIT_DIR_SELECTION_TEST_ENV: &str = "GITVANE_GIT_DIR_SELECTION_TEST";
 const GIT_DIR_SELECTION_TEST_NAME: &str =
     "repository::tests::bound_open_accepts_git_dir_selection_with_different_inferred_workdir";
 const ISOLATED_TEST_MARKER: &str = "1";
+const SELECTED_REMOTE_NAME: &str = "origin";
+const SELECTED_REMOTE_URL: &str = "https://example.test/selected.git";
 
 #[test]
 fn bound_open_accepts_git_dir_selection_with_different_inferred_workdir() {
@@ -57,6 +61,7 @@ fn bound_open_accepts_git_dir_selection_with_different_inferred_workdir() {
     let checkout = root.path().join("checkout");
     std::fs::create_dir(&checkout).expect("selected checkout");
     let inferred = git2::Repository::init(root.path().join("inferred")).expect("Git directory");
+    inferred.remote(SELECTED_REMOTE_NAME, SELECTED_REMOTE_URL).expect("selected remote");
     let git_dir = inferred.path().canonicalize().expect("selected Git directory");
     let inferred_workdir = git2::Repository::open(&git_dir)
         .expect("open Git directory")
@@ -70,15 +75,31 @@ fn bound_open_accepts_git_dir_selection_with_different_inferred_workdir() {
     let checkout_text = checkout.to_str().expect("checkout path");
     let admitted = super::repository_metadata(checkout_text).expect("admitted metadata");
     assert_eq!(admitted.gitdir(), git_dir);
+    let directory = std::fs::File::open(&checkout).expect("selected checkout directory");
+    let unrelated = std::fs::File::open(root.path()).expect("unrelated directory");
 
     with_repository_binding(&checkout, &admitted, || {
         let repository = open_repository(checkout_text)?;
         assert_eq!(repository.workdir().expect("selected workdir"), checkout);
         assert_eq!(repository.path().canonicalize().expect("opened Git directory"), git_dir);
+        let remotes = crate::remotes::list_remotes_pinned(&directory)?;
+        assert_eq!(remotes.len(), 1);
+        assert_eq!(remotes[0].name, SELECTED_REMOTE_NAME);
+        assert_eq!(remotes[0].sanitized_url, SELECTED_REMOTE_URL);
+        assert!(matches!(
+            crate::remotes::list_remotes_pinned(&unrelated),
+            Err(Error::Validation { .. })
+        ));
         Ok(())
     })
     .expect("bound selected checkout");
 }
+#[cfg(target_os = "macos")]
+const PINNED_REMOTE_URL: &str = "https://example.test/admitted.git";
+#[cfg(target_os = "macos")]
+const REPLACEMENT_REMOTE_URL: &str = "https://example.test/replacement.git";
+#[cfg(target_os = "macos")]
+const PINNED_REMOTE_URL_KEY: &str = "remote.origin.url";
 
 #[test]
 fn discovery_across_filesystem_accepts_git_boolean_values() {
@@ -697,4 +718,32 @@ fn bound_open_rejects_sibling_worktree_replaced_at_same_checkout_path() {
         Ok(())
     })
     .expect("bound replacement check");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pinned_config_keeps_admitted_git_directory_after_path_swap() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let original = git2::Repository::init(&checkout).expect("admitted repository");
+    original.remote("origin", PINNED_REMOTE_URL).expect("admitted remote");
+    let admitted = repository_directories(&original).expect("admitted metadata");
+    let directory = std::fs::File::open(&checkout).expect("pinned checkout");
+
+    let observed = with_repository_binding(&checkout, &admitted, || {
+        pinned_repository_config_after_pin(
+            &directory,
+            || {
+                std::fs::rename(checkout.join(".git"), root.path().join("admitted.git"))
+                    .expect("move admitted Git directory");
+                let replacement =
+                    git2::Repository::init(&checkout).expect("replacement repository");
+                replacement.remote("origin", REPLACEMENT_REMOTE_URL).expect("replacement remote");
+                Ok(())
+            },
+            |config| Ok(config.get_string(PINNED_REMOTE_URL_KEY).expect("pinned remote URL")),
+        )
+    })
+    .expect("pinned configuration");
+    assert_eq!(observed, PINNED_REMOTE_URL);
 }

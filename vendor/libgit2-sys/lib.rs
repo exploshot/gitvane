@@ -2351,6 +2351,11 @@ extern "C" {
         out: *mut *mut git_repository,
         opts: *mut git_repository_new_options,
     ) -> c_int;
+    pub fn git_repository_new_config_context(
+        out: *mut *mut git_repository,
+        gitdir: *const c_char,
+        head: *const c_char,
+    ) -> c_int;
     pub fn git_repository_free(repo: *mut git_repository);
     pub fn git_repository_open(repo: *mut *mut git_repository, path: *const c_char) -> c_int;
     pub fn git_repository_open_bare(repo: *mut *mut git_repository, path: *const c_char) -> c_int;

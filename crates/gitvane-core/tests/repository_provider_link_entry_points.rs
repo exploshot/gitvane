@@ -102,6 +102,51 @@ fn relink_discovery_reports_unavailable_when_checkout_changes_after_admission_va
 
 #[cfg(unix)]
 #[test]
+fn relink_discovery_uses_checked_directory_when_checkout_swaps_before_git_open() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let checkout = directory.path().join(REPLACED_CHECKOUT);
+    let displaced = directory.path().join(DISPLACED_CHECKOUT);
+    let foreign = directory.path().join("foreign");
+    let repository = git2::Repository::init(&checkout).expect("repository initialized");
+    repository.remote(REMOTE_NAME, REMOTE_URL).expect("remote configured");
+    let replacement = git2::Repository::init(&foreign).expect("foreign repository initialized");
+    replacement.remote(REMOTE_NAME, FOREIGN_REMOTE_URL).expect("foreign remote configured");
+    let expected_git_dir = repository.path().canonicalize().expect("git directory");
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&checkout).expect("checkout identity");
+    scope
+        .grant_repository_identity(identity, &checkout, GrantSource::UserDialog)
+        .expect("checkout granted");
+    let admission = scope.admit(&checkout).expect("checkout admitted");
+    drop(repository);
+    drop(replacement);
+
+    let remotes = admission
+        .with_checked_directory(|checked_directory| {
+            std::fs::rename(&checkout, &displaced).expect("admitted checkout displaced");
+            std::fs::rename(&foreign, &checkout).expect("foreign checkout installed");
+            git_engine::list_remotes_pinned(checked_directory)
+        })
+        .expect("pinned remotes discovered");
+    assert_eq!(remotes.len(), 1);
+    assert_eq!(remotes[0].name, REMOTE_NAME);
+    assert_eq!(remotes[0].sanitized_url, REMOTE_URL);
+    assert!(matches!(
+        discover_admitted_repository_link(&admission, &expected_git_dir),
+        Err(Error::RepositoryPathUnavailable { path }) if path == checkout
+    ));
+
+    std::fs::rename(&checkout, &foreign).expect("foreign checkout restored");
+    std::fs::rename(&displaced, &checkout).expect("admitted checkout restored");
+    let restored =
+        checked_admitted_repository_link_discovery(&scope, &admission, &expected_git_dir)
+            .expect("restored checkout discovered");
+    assert_eq!(restored.identities.len(), 1);
+    assert_eq!(restored.identities[0].full_path, "team/project");
+}
+
+#[cfg(unix)]
+#[test]
 fn relink_recheck_refuses_replaced_worktree_with_the_original_git_directory() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let checkout = directory.path().join(REPLACED_CHECKOUT);

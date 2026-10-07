@@ -1,6 +1,8 @@
 use crate::validation::canonical_input_path;
 #[cfg(unix)]
 use flate2::{Compression, write::ZlibEncoder};
+#[cfg(not(target_os = "macos"))]
+use git2::RepositoryOpenFlags;
 use git2::{ErrorCode, ObjectType, Oid, Repository, Worktree};
 use shared_errors::Error;
 use std::cell::RefCell;
@@ -33,11 +35,12 @@ const REPOSITORY_METADATA_OPERATION: &str = "repository_metadata";
 const REPOSITORY_METADATA_CHANGED: &str = "repository metadata changed during the Git operation";
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const OPEN_OPERATION: &str = "open";
+#[cfg(unix)]
 const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
 const INDEX_FILE_NAME: &str = "index";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
 #[cfg(unix)]
-const RETAINED_SEQUENCER_GIT_DIRECTORY: &str = ".git";
+const GIT_DIRECTORY_ENTRY: &str = ".git";
 #[cfg(unix)]
 const LOCAL_CHECK_HEAD: &str = "HEAD";
 #[cfg(unix)]
@@ -296,6 +299,18 @@ impl LocalCheckCacheRepository {
         local_check_cache_error(&self.path, error.to_string())
     }
 }
+#[cfg(unix)]
+const PINNED_REPOSITORY_BINDING_REQUIRED: &str = "pinned repository requires a binding";
+#[cfg(target_os = "macos")]
+const PINNED_CONFIG_FILE: &str = "config";
+#[cfg(target_os = "macos")]
+const PINNED_HEAD_FILE: &str = "HEAD";
+#[cfg(target_os = "macos")]
+const MAX_PINNED_HEAD_BYTES: usize = 4096;
+#[cfg(target_os = "macos")]
+const PINNED_WORKTREE_CONFIG_FILE: &str = "config.worktree";
+#[cfg(target_os = "macos")]
+const WORKTREE_CONFIG_KEY: &str = "extensions.worktreeconfig";
 
 #[derive(PartialEq, Eq)]
 struct RepositorySelection {
@@ -812,6 +827,215 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
     Ok(repository)
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn open_pinned_repository(directory: &std::fs::File) -> Result<Repository, Error> {
+    let expected = REPOSITORY_BINDING.with(|binding| {
+        binding.borrow().as_ref().cloned().ok_or_else(|| Error::Validation {
+            reason: PINNED_REPOSITORY_BINDING_REQUIRED.to_owned(),
+        })
+    })?;
+    let gitdir = pinned_gitdir(directory, &expected)?;
+    let path = pinned_file_path(&gitdir);
+    let repository = Repository::open_ext(
+        &path,
+        RepositoryOpenFlags::NO_SEARCH | RepositoryOpenFlags::NO_DOTGIT,
+        &[] as &[&OsStr],
+    )
+    .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    let actual = repository_directories(&repository)?;
+    if actual.gitdir_identity != expected.metadata.gitdir_identity
+        || actual.common_identity != expected.metadata.common_identity
+    {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    Ok(repository)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn with_pinned_repository_config<T>(
+    directory: &std::fs::File,
+    operation: impl FnOnce(&git2::Config) -> Result<T, Error>,
+) -> Result<T, Error> {
+    pinned_repository_config_after_pin(directory, || Ok(()), operation)
+}
+
+#[cfg(target_os = "macos")]
+fn pinned_repository_config_after_pin<T>(
+    directory: &std::fs::File,
+    after_pin: impl FnOnce() -> Result<(), Error>,
+    operation: impl FnOnce(&git2::Config) -> Result<T, Error>,
+) -> Result<T, Error> {
+    use git2::ConfigLevel;
+    use rustix::fs::{Mode, OFlags, openat};
+    use std::io::Read;
+
+    let expected = REPOSITORY_BINDING.with(|binding| {
+        binding.borrow().as_ref().cloned().ok_or_else(|| Error::Validation {
+            reason: PINNED_REPOSITORY_BINDING_REQUIRED.to_owned(),
+        })
+    })?;
+    let gitdir = pinned_gitdir(directory, &expected)?;
+    let common = if expected.metadata.gitdir_identity == expected.metadata.common_identity {
+        gitdir.try_clone().map_err(repository_metadata_io)?
+    } else {
+        let common = std::fs::File::open(expected.metadata.common())
+            .map_err(|error| repository_directory_error(expected.metadata.common(), error))?;
+        if file_identity(&common)? != expected.metadata.common_identity {
+            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        }
+        common
+    };
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let config_file = std::fs::File::from(
+        openat(&common, PINNED_CONFIG_FILE, flags, Mode::empty()).map_err(|error| {
+            repository_directory_error(
+                &expected.metadata.common().join(PINNED_CONFIG_FILE),
+                error.into(),
+            )
+        })?,
+    );
+    let head_file = std::fs::File::from(
+        openat(&gitdir, PINNED_HEAD_FILE, flags, Mode::empty()).map_err(|error| {
+            repository_directory_error(
+                &expected.metadata.gitdir().join(PINNED_HEAD_FILE),
+                error.into(),
+            )
+        })?,
+    );
+    let mut head = String::new();
+    head_file
+        .take((MAX_PINNED_HEAD_BYTES + 1) as u64)
+        .read_to_string(&mut head)
+        .map_err(repository_metadata_io)?;
+    if head.len() > MAX_PINNED_HEAD_BYTES {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    after_pin()?;
+    let repository = Repository::config_context(expected.metadata.gitdir(), &head)
+        .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    let mut config =
+        git2::Config::new().map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    add_config_file_with_repository(
+        &mut config,
+        &repository,
+        git2::Config::find_global(),
+        ConfigLevel::Global,
+    )?;
+    add_config_file_with_repository(
+        &mut config,
+        &repository,
+        git2::Config::find_xdg(),
+        ConfigLevel::XDG,
+    )?;
+    add_config_file_with_repository(
+        &mut config,
+        &repository,
+        git2::Config::find_system(),
+        ConfigLevel::System,
+    )?;
+    config
+        .add_file_with_repo(&pinned_file_path(&config_file), ConfigLevel::Local, true, &repository)
+        .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    let worktree_config = match config.get_bool(WORKTREE_CONFIG_KEY) {
+        Ok(true) => match openat(&gitdir, PINNED_WORKTREE_CONFIG_FILE, flags, Mode::empty()) {
+            Ok(file) => Some(std::fs::File::from(file)),
+            Err(rustix::io::Errno::NOENT) => None,
+            Err(error) => return Err(repository_metadata_io(error)),
+        },
+        Ok(false) => None,
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(REPOSITORY_METADATA_OPERATION, error)),
+    };
+    if let Some(file) = worktree_config.as_ref() {
+        config
+            .add_file_with_repo(&pinned_file_path(file), ConfigLevel::Worktree, true, &repository)
+            .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    }
+    operation(&config)
+}
+
+#[cfg(target_os = "macos")]
+fn add_config_file_with_repository(
+    config: &mut git2::Config,
+    repository: &Repository,
+    path: Result<PathBuf, git2::Error>,
+    level: git2::ConfigLevel,
+) -> Result<(), Error> {
+    match path {
+        Ok(path) => config
+            .add_file_with_repo(&path, level, true, repository)
+            .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+        Err(error) => Err(git_err(REPOSITORY_METADATA_OPERATION, error)),
+    }
+}
+
+#[cfg(unix)]
+fn pinned_gitdir(
+    directory: &std::fs::File,
+    binding: &RepositoryBinding,
+) -> Result<std::fs::File, Error> {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    let metadata = &binding.metadata;
+    let identity = file_identity(directory)?;
+    if identity == metadata.gitdir_identity {
+        return directory.try_clone().map_err(repository_metadata_io);
+    }
+    if metadata.workdir_identity != Some(identity) {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    let selected = REPOSITORY_SELECTION.get().is_some_and(|selection| {
+        selection.root == binding.resolved_workdir
+            && selection.git_dir.as_deref() == Some(metadata.gitdir())
+    });
+    if selected {
+        let gitdir = std::fs::File::open(metadata.gitdir())
+            .map_err(|error| repository_directory_error(metadata.gitdir(), error))?;
+        if file_identity(&gitdir)? != metadata.gitdir_identity {
+            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        }
+        return Ok(gitdir);
+    }
+    let entry = std::fs::File::from(
+        openat(
+            directory,
+            GIT_DIRECTORY_ENTRY,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| {
+            repository_directory_error(
+                &binding.resolved_workdir.join(GIT_DIRECTORY_ENTRY),
+                error.into(),
+            )
+        })?,
+    );
+    let entry_metadata = entry.metadata().map_err(repository_metadata_io)?;
+    let gitdir = if entry_metadata.is_dir() {
+        entry
+    } else if entry_metadata.is_file() {
+        std::fs::File::open(metadata.gitdir())
+            .map_err(|error| repository_directory_error(metadata.gitdir(), error))?
+    } else {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    };
+    if file_identity(&gitdir)? != metadata.gitdir_identity {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    Ok(gitdir)
+}
+
+#[cfg(unix)]
+fn pinned_file_path(file: &std::fs::File) -> PathBuf {
+    Path::new(FD_DIRECTORY_PREFIX).join(file.as_raw_fd().to_string())
+}
+
+#[cfg(unix)]
+fn repository_metadata_io(error: impl std::fmt::Display) -> Error {
+    Error::Repo { operation: REPOSITORY_METADATA_OPERATION, path: None, detail: error.to_string() }
+}
+
 pub(crate) fn open_repository_directory(
     path: &Path,
     operation: &'static str,
@@ -1055,7 +1279,7 @@ pub(crate) fn with_admitted_worktree<T>(
             let repository = crate::rebase::open_sequencer_repository(&requested, operation)?;
             let metadata = repository_directories(&repository)?;
             if metadata.workdir_identity != Some(requested_identity)
-                || metadata.gitdir != requested.join(RETAINED_SEQUENCER_GIT_DIRECTORY)
+                || metadata.gitdir != requested.join(GIT_DIRECTORY_ENTRY)
                 || metadata.common != metadata.gitdir
             {
                 return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });

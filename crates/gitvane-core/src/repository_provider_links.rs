@@ -662,15 +662,24 @@ pub fn repository_link_discovery(
     repo_path: &Path,
     canonical_git_dir: &Path,
 ) -> shared_errors::Result<RepositoryLinkDiscovery> {
+    let repo_path = repo_path
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?;
+    let remotes = git_engine::list_remotes(repo_path)?;
+    repository_link_discovery_from_remotes(canonical_git_dir, &remotes)
+}
+
+fn repository_link_discovery_from_remotes(
+    canonical_git_dir: &Path,
+    remotes: &[git_engine::RemoteEntry],
+) -> shared_errors::Result<RepositoryLinkDiscovery> {
     let utf8 = |path: &Path| {
         path.to_str()
             .map(str::to_string)
             .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
     };
     let canonical_git_dir = utf8(canonical_git_dir)?;
-    let repo_path = utf8(repo_path)?;
-    let remotes = git_engine::list_remotes(&repo_path)?;
-    let (identities, failures) = partition_remote_identities(&remotes);
+    let (identities, failures) = partition_remote_identities(remotes);
     Ok(RepositoryLinkDiscovery { canonical_git_dir, identities, failures })
 }
 
@@ -703,15 +712,14 @@ pub fn discover_admitted_repository_link(
     expected_git_dir: &Path,
 ) -> shared_errors::Result<RepositoryLinkDiscovery> {
     admission
-        .with_binding(|| {
-            let repo_path = admission.canonical();
-            let unavailable =
-                || Error::RepositoryPathUnavailable { path: admission.local().to_path_buf() };
-            let directory = std::fs::File::open(repo_path).map_err(|_| unavailable())?;
-            if !admission.matches_directory(&directory).map_err(|_| unavailable())? {
-                return Err(unavailable());
+        .with_checked_directory(|directory| {
+            if admission.common() != expected_git_dir {
+                return Err(Error::Validation {
+                    reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_string(),
+                });
             }
-            checked_repository_link_discovery(repo_path, admission.common(), expected_git_dir)
+            let remotes = git_engine::list_remotes_pinned(directory)?;
+            repository_link_discovery_from_remotes(admission.common(), &remotes)
         })
         .map_err(|error| match error {
             Error::Validation { .. } | Error::Repo { .. } | Error::RepositoryNotFound { .. } => {

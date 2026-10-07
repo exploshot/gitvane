@@ -41,6 +41,9 @@ const BACKLOG_LEASE_MILLIS: i64 = 1;
 const NO_LEASED_DELIVERIES: i64 = 0;
 const MCP_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const ACKED_STATE: &str = "acked";
+const CORRUPT_ACKED_AT_MS: i64 = -1;
+const RETENTION_CUTOFF_MS: i64 = BASE_TIME + 1;
+const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
 
 #[test]
 fn binding_run_principal_requires_live_fence_and_owner() {
@@ -435,6 +438,37 @@ fn corrupt_acknowledged_delivery_is_rejected_after_reopen() {
         runtime.block_on(reopened.read_bus_delivery(RECIPIENT_ID.to_owned(), delivery_id));
     assert!(matches!(delivery, Err(Error::Store { .. })));
     runtime.block_on(reopened.close()).expect("close SQL worker");
+}
+
+#[test]
+fn retention_rejects_negative_ack_timestamp_after_reopen_without_deleting_receipt() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let runtime = runtime();
+    let worker = worker(&directory, &clock);
+    let (_, delivery_id) = acknowledged_gui_delivery(&worker, &runtime);
+    runtime.block_on(worker.close()).expect("close SQL worker");
+    drop(worker);
+
+    let changed = diesel::sql_query("UPDATE bus_deliveries SET acked_at_ms = ? WHERE id = ?")
+        .bind::<diesel::sql_types::BigInt, _>(CORRUPT_ACKED_AT_MS)
+        .bind::<diesel::sql_types::Text, _>(&delivery_id)
+        .execute(&mut open(&directory))
+        .expect("corrupt acknowledged receipt");
+    assert_eq!(changed, EXPECTED_ONE as usize);
+
+    let reopened = self::worker(&directory, &clock);
+    let swept = runtime.block_on(reopened.sweep_bus_retention(RETENTION_CUTOFF_MS));
+    assert!(matches!(swept, Err(Error::Store { operation: RETENTION_OPERATION, .. })));
+    let receipt =
+        runtime.block_on(reopened.read_bus_delivery(RECIPIENT_ID.to_owned(), delivery_id));
+    assert!(matches!(receipt, Err(Error::Store { .. })));
+    runtime.block_on(reopened.close()).expect("close SQL worker");
+
+    let mut connection = open(&directory);
+    assert_eq!(table_count(&mut connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
 }
 
 #[test]

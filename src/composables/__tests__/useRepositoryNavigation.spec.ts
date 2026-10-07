@@ -201,6 +201,43 @@ describe('useRepositoryNavigation', () => {
     expect(shell.managingWorktrees).toBe(true)
   })
 
+  it('restores a saved file after a renewed commit diff fails and a retry validates it', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const alternateFile = { ...diffFile, oldPath: ALTERNATE_FILE_PATH, newPath: ALTERNATE_FILE_PATH }
+    const diffFailure: IpcError = { code: 'diff', message: 'Diff temporarily unavailable' }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+      selectedSha: childCommit.sha, selectedPath: ALTERNATE_FILE_PATH })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, commitGraph: [childCommit] })
+      return { status: 'ready' }
+    })
+    const listDiffFiles = vi.spyOn(commands, 'listDiffFiles')
+      .mockResolvedValueOnce({ status: 'error', error: diffFailure })
+      .mockResolvedValueOnce({ status: 'ok', data: [diffFile, alternateFile] })
+    const getDiffFile = vi.spyOn(commands, 'getDiffFile').mockImplementation(async (_repo, _target, path) => ({
+      status: 'ok', data: path === ALTERNATE_FILE_PATH ? alternateFile : diffFile,
+    }))
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBeNull()
+    expect(repository.commitDiffFileSummaries).toHaveLength(0)
+    expect(repository.commitDiffLoadState).toBe('error')
+    expect(repository.commitDiffError).toEqual(diffFailure)
+
+    await repository.retryCommitDiff(tabId)
+
+    expect(listDiffFiles).toHaveBeenCalledTimes(2)
+    expect(repository.commitDiffLoadState).toBe('ready')
+    expect(repository.selectedPath).toBe(ALTERNATE_FILE_PATH)
+    expect(repository.commitDiffFiles).toEqual([alternateFile])
+    expect(getDiffFile).toHaveBeenCalledTimes(1)
+    expect(getDiffFile).toHaveBeenCalledWith(SLOW_REPO,
+      { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, ALTERNATE_FILE_PATH)
+  })
+
   it.each([
     { renewedFiles: ['first.ts', ALTERNATE_FILE_PATH], expectedPath: ALTERNATE_FILE_PATH },
     { renewedFiles: ['first.ts'], expectedPath: 'first.ts' },

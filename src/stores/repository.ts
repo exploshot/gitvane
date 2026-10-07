@@ -207,6 +207,7 @@ export interface RepositoryTabHandles {
   diffFileGeneration: number
   commitDiffFileGeneration: number
   pathSelectionGeneration: number
+  pendingCommitPath: string | null
   diffGeneration: number
   commitDiffGeneration: number
   loadGeneration: number
@@ -301,6 +302,7 @@ function initialTabHandles(): RepositoryTabHandles {
     diffFileGeneration: 0,
     commitDiffFileGeneration: 0,
     pathSelectionGeneration: 0,
+    pendingCommitPath: null,
     diffGeneration: 0,
     commitDiffGeneration: 0,
     loadGeneration: 0,
@@ -373,6 +375,7 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     diffFileGeneration: source.diffFileGeneration,
     commitDiffFileGeneration: source.commitDiffFileGeneration,
     pathSelectionGeneration: source.pathSelectionGeneration,
+    pendingCommitPath: source.pendingCommitPath,
     diffGeneration: source.diffGeneration,
     commitDiffGeneration: source.commitDiffGeneration,
     loadGeneration: source.loadGeneration,
@@ -1434,6 +1437,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.commitDiffLoadState = 'idle'
       tab.state.commitDiffError = null
       tab.state.selectedPath = null
+      tab.handles.pendingCommitPath = null
     },
     selectUncommitted(tabId: TabId | null = null): void {
       const scope = tabId ?? this.activeTabId
@@ -1461,7 +1465,14 @@ export const useRepositoryStore = defineStore('repository', {
         return
       }
       tab.state.selectedSha = sha
+      tab.handles.pendingCommitPath = null
       await this.loadCommitDiff(scope)
+    },
+    retainCommitPathForRetry(path: string, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null || tab.state.selectedSha === null || tab.state.commitDiffLoadState !== 'error'
+        || tab.state.commitDiffFileSummaries.length !== 0) return
+      tab.handles.pendingCommitPath = path
     },
     async selectPath(path: string, tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
@@ -1473,6 +1484,7 @@ export const useRepositoryStore = defineStore('repository', {
         return
       }
       ++tab.handles.pathSelectionGeneration
+      tab.handles.pendingCommitPath = null
       tab.state.selectedPath = path
       await this.hydrateDiffFile('commit', scope)
     },
@@ -1566,6 +1578,7 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
+      const pendingCommitPath = tab.handles.pendingCommitPath
       this.resetCommitDiff(scope)
       const owner = tab.handles.diffReadOwner.commit
       const generation = tab.handles.commitDiffGeneration
@@ -1573,6 +1586,7 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       const commit = selectedCommitOf(tab.state)
       if (repoPath === null || commit === undefined) return
+      tab.handles.pendingCommitPath = pendingCommitPath
       const current = (): RepositoryTabSlice | null => {
         const live = this.resolveTab(scope)
         return live !== null && live.handles.diffReadOwner.commit === owner && generation === live.handles.commitDiffGeneration
@@ -1594,7 +1608,11 @@ export const useRepositoryStore = defineStore('repository', {
           }
           live.state.commitDiffFileSummaries = markRaw(result.data.map(({ oldPath, newPath, status }) => ({ oldPath, newPath, status })))
           const first = result.data[0]
-          live.state.selectedPath = first === undefined ? null : diffFilePath(first)
+          const restored = pendingCommitPath === null ? undefined
+            : result.data.find(file => diffFilePath(file) === pendingCommitPath)
+          const selected = restored ?? first
+          live.state.selectedPath = selected === undefined ? null : diffFilePath(selected)
+          live.handles.pendingCommitPath = null
           live.state.commitDiffLoadState = 'ready'
           if (live.state.selectedPath !== null) await this.hydrateDiffFile('commit', scope, false, true)
         } catch (reason: unknown) {

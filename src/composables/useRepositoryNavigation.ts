@@ -243,10 +243,13 @@ export function useRepositoryNavigation() {
               if (selected !== null && selected.state.repoPath === repoPath && selected.state.loadState === 'ready'
                 && selected.handles.loadGeneration === restoredGeneration
                 && selected.handles.pathSelectionGeneration === fileSelectionGeneration
-                && selected.state.selectedSha === selectedNode.sha && selection.selectedPath !== null
-                && selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {
-                await repository.selectPath(selection.selectedPath, tabId)
-                if (repository.resolveTab(tabId)?.state.selectedPath !== selection.selectedPath) restoreHistoryAllowed = false
+                && selected.state.selectedSha === selectedNode.sha && selection.selectedPath !== null) {
+                if (selected.state.commitDiffLoadState === 'error' && selected.state.commitDiffFileSummaries.length === 0) {
+                  repository.retainCommitPathForRetry(selection.selectedPath, tabId)
+                } else if (selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {
+                  await repository.selectPath(selection.selectedPath, tabId)
+                  if (repository.resolveTab(tabId)?.state.selectedPath !== selection.selectedPath) restoreHistoryAllowed = false
+                }
               }
             }
             const historyTab = stillCurrent()

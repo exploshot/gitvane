@@ -204,9 +204,11 @@ fn gv_review_peer_reopens_immediately_while_gui_owner_holds_lock() {
     let output =
         invoke(&fixture, &["review", "draft", "reconcile", "--review-draft-id", "missing"], true);
     assert!(output.stderr.is_empty());
-    assert_ne!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_NOT_FOUND)));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["status"], "failure");
+    assert_eq!(reply["code"], "record_not_found");
+    assert_eq!(reply["class"], "not_found");
     assert!(reply.get("result").is_none());
     drop(store::open_peer_sql_store(&data_dir).unwrap());
     assert!(matches!(

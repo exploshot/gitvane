@@ -103,7 +103,7 @@ impl From<ScopeValue> for ToolApprovalScope {
 
 pub async fn run(command: ToolCommand, target: &Target) -> Result<Output, Failure> {
     let local = match target {
-        Target::Local(local) => local,
+        Target::Local(local) => local.as_ref(),
         Target::Remote(_) => {
             return Err(
                 Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }.into()

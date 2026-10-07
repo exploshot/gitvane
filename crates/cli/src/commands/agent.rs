@@ -325,7 +325,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         }
     };
     let local = match target {
-        Target::Local(local) => local,
+        Target::Local(local) => local.as_ref(),
         Target::Remote(_) => return run_remote(command, target).await,
     };
     if matches!(
@@ -661,7 +661,7 @@ pub async fn model(command: ModelCommand, global: &GlobalArgs) -> Result<Output,
         None
     };
     let local = match target.as_ref() {
-        Some(Target::Local(local)) => Some(local),
+        Some(Target::Local(local)) => Some(local.as_ref()),
         Some(Target::Remote(_)) => return Err(remote_unavailable()),
         None => None,
     };

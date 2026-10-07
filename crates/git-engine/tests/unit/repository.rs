@@ -9,6 +9,57 @@ const DIRECT_REF: &str = "refs/heads/direct";
 const SYMBOLIC_REF: &str = "refs/heads/symbolic";
 const MISSING_REF: &str = "refs/heads/missing";
 const OPERATION: &str = "test_observe_ref";
+const GIT_DIR_SELECTION_TEST_ENV: &str = "GITVANE_GIT_DIR_SELECTION_TEST";
+const GIT_DIR_SELECTION_TEST_NAME: &str =
+    "repository::tests::bound_open_accepts_git_dir_selection_with_different_inferred_workdir";
+const ISOLATED_TEST_MARKER: &str = "1";
+
+#[test]
+fn bound_open_accepts_git_dir_selection_with_different_inferred_workdir() {
+    if std::env::var_os(GIT_DIR_SELECTION_TEST_ENV).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", GIT_DIR_SELECTION_TEST_NAME, "--nocapture"])
+            .env(GIT_DIR_SELECTION_TEST_ENV, ISOLATED_TEST_MARKER)
+            .env_remove(super::GIT_DIR_ENV)
+            .env_remove(super::GIT_WORK_TREE_ENV)
+            .output()
+            .expect("isolated test process");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+        return;
+    }
+
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    std::fs::create_dir(&checkout).expect("selected checkout");
+    let inferred = git2::Repository::init(root.path().join("inferred")).expect("Git directory");
+    let git_dir = inferred.path().canonicalize().expect("selected Git directory");
+    let inferred_workdir = git2::Repository::open(&git_dir)
+        .expect("open Git directory")
+        .workdir()
+        .expect("workdir")
+        .to_path_buf();
+    assert_ne!(inferred_workdir.canonicalize().expect("inferred workdir"), checkout);
+
+    unsafe { std::env::set_var(super::GIT_DIR_ENV, &git_dir) };
+    super::configure_repository_selection(&checkout, true).expect("select Git directory");
+    let checkout_text = checkout.to_str().expect("checkout path");
+    let admitted = super::repository_metadata(checkout_text).expect("admitted metadata");
+    assert_eq!(admitted.gitdir(), git_dir);
+
+    with_repository_binding(&checkout, &admitted, || {
+        let repository = open_repository(checkout_text)?;
+        assert_eq!(repository.workdir().expect("selected workdir"), checkout);
+        assert_eq!(repository.path().canonicalize().expect("opened Git directory"), git_dir);
+        Ok(())
+    })
+    .expect("bound selected checkout");
+}
 
 #[test]
 fn discovery_across_filesystem_accepts_git_boolean_values() {

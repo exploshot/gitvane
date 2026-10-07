@@ -386,6 +386,9 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
         path: Some(open_path.to_path_buf()),
         detail: err.message().to_string(),
     })?;
+    if selection.is_some_and(|selection| selection.git_dir.is_some()) {
+        repository.set_workdir(&path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;
+    }
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
@@ -393,9 +396,6 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
         }
         Ok(())
     })?;
-    if selection.is_some_and(|selection| selection.git_dir.is_some()) {
-        repository.set_workdir(&path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;
-    }
     if let Some(index_file) = selection.and_then(|selection| selection.index_file.as_ref()) {
         let mut index = git2::Index::open(index_file).map_err(|error| Error::Repo {
             operation: INDEX_OPERATION,

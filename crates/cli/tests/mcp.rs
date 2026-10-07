@@ -24,6 +24,48 @@ use std::time::{Duration, Instant};
 const OVERSIZED_FRAME_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const OVERSIZED_FRAME_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const INLINE_PATCH_BYTES: usize = 70 * 1024;
+const FILE_PATCH_BYTES: usize = 300 * 1024;
+const PREVIOUS_MCP_FRAME_BYTES: usize = 65_536;
+
+#[test]
+fn mcp_patch_apply_accepts_large_inline_and_file_inputs() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let stdin = server.send(&json!({
+        "jsonrpc": "2.0", "id": 0, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"input_file": "-", "yes": true}}
+    }));
+    assert_eq!(stdin["error"]["code"], -32602);
+    let patch = format!(
+        "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+{}\n",
+        "x".repeat(FILE_PATCH_BYTES)
+    );
+    let input = fixture.temp.path().join("mcp.patch");
+    std::fs::write(&input, &patch).unwrap();
+    let from_file = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"input_file": input.to_str().unwrap(), "yes": true}}
+    }));
+    assert_eq!(from_file["result"]["isError"], false, "{from_file}");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(),
+        format!("one\n{}\n", "x".repeat(FILE_PATCH_BYTES))
+    );
+    let original = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.reset(&original, git2::ResetType::Hard, None).unwrap();
+    let inline = patch.replace(&"x".repeat(FILE_PATCH_BYTES), &"y".repeat(INLINE_PATCH_BYTES));
+    assert!(inline.len() > PREVIOUS_MCP_FRAME_BYTES);
+    let from_inline = server.send(&json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"patch": inline, "yes": true}}
+    }));
+    assert_eq!(from_inline["result"]["isError"], false, "{from_inline}");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(),
+        format!("one\n{}\n", "y".repeat(INLINE_PATCH_BYTES))
+    );
+}
 
 struct Server {
     child: Child,
@@ -1144,6 +1186,20 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
     assert_eq!(advertised, expected.len());
     let patch = tools.iter().find(|tool| tool["name"] == "git.patch.apply").unwrap();
     assert_eq!(patch["inputSchema"]["properties"]["yes"]["type"], "boolean");
+    for (name, inline) in [
+        ("git.file.save", "request"),
+        ("git.patch.apply", "patch"),
+        ("git.conflicts.resolve-plan", "resolutions"),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert!(schema_accepts(&tool["inputSchema"], &json!({(inline): "text"})));
+        assert!(schema_accepts(&tool["inputSchema"], &json!({"input_file": "/tmp/input"})));
+        assert!(!schema_accepts(&tool["inputSchema"], &json!({})));
+        assert!(!schema_accepts(
+            &tool["inputSchema"],
+            &json!({(inline): "text", "input_file": "/tmp/input"})
+        ));
+    }
     let refused = server.send(&json!({
         "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
         "params": {"name": "git.patch.apply", "arguments": {"patch": "invalid"}}

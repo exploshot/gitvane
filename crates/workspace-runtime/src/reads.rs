@@ -111,6 +111,9 @@ pub enum ReadOperation {
         seed_filter: Option<GraphSeedFilter>,
     },
     Branches {},
+    BranchHygiene {
+        base_ref: String,
+    },
     Tags {},
     ResolveRevision {
         revision: String,
@@ -204,6 +207,7 @@ pub enum ReadResult {
 
     CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
+    BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
     ResolveRevision(String),
     ResolveMergeBase(String),
@@ -260,6 +264,7 @@ impl ReadOperation {
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
+            Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::Tags { .. } => "list_tags",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::ResolveMergeBase { .. } => "resolve_merge_base",
@@ -313,6 +318,7 @@ impl ReadOperation {
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
             Self::Branches { .. } => GitOperationKind::Read,
+            Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
@@ -414,6 +420,7 @@ impl ReadResult {
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (Self::Branches(_), ReadOperation::Branches { .. })
+                | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
@@ -740,6 +747,9 @@ fn dispatch_read(
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
         ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
+        ReadOperation::BranchHygiene { base_ref } => {
+            Ok(ReadResult::BranchHygiene(crate::branch_hygiene::classify(path, &base_ref)?))
+        }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
         ReadOperation::ResolveRevision { revision } => {
             git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)

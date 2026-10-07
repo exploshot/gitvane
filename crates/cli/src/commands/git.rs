@@ -10,6 +10,8 @@ use shared_types::{
     ConflictResolution, DestructiveOperation, DiffContextRequest, DiffTarget, HistoryEdit,
     PatchApplyRequest, RebasePause, RebasePlan, WorkingFileRead, WorkingFileSaveRequest,
 };
+use std::io::Read;
+use std::path::PathBuf;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -63,6 +65,18 @@ const HUNK_ID_HELP: &str = "Digest checked id from gv diff --hunks";
 const CONFIRM_HELP: &str = "Confirm after reviewing the plan or diff";
 const BASE_HELP: &str = "First commit object id";
 const HEAD_HELP: &str = "Second commit object id";
+const INPUT_FILE_HELP: &str = "Read input from a file, or - for standard input";
+const INPUT_OPERATION: &str = "cli_input";
+const INPUT_TOO_LARGE: &str = "input exceeds the command limit";
+const INPUT_NOT_UTF8: &str = "input is not UTF-8";
+const JSON_OVERHEAD_BYTES: usize = 1024 * 1024;
+const JSON_STRING_ESCAPE_MULTIPLIER: usize = 6;
+const JSON_BYTE_ARRAY_MULTIPLIER: usize = 4;
+const FILE_SAVE_INPUT_BYTES: usize =
+    JSON_STRING_ESCAPE_MULTIPLIER * git_engine::MAX_EDIT_BYTES + JSON_OVERHEAD_BYTES;
+const CONFLICT_INPUT_BYTES: usize =
+    JSON_BYTE_ARRAY_MULTIPLIER * git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES + JSON_OVERHEAD_BYTES;
+const STDIN_PATH: &str = "-";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum GitCommand {
@@ -112,8 +126,10 @@ pub enum FileCommand {
     },
     #[command(about = FILE_SAVE_ABOUT)]
     Save {
-        #[arg(help = JSON_HELP, value_parser = parse_text)]
-        request: String,
+        #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        request: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "request", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
     },
     #[command(about = FILE_IGNORE_ABOUT)]
     Ignore {
@@ -126,8 +142,10 @@ pub enum FileCommand {
 pub enum PatchCommand {
     #[command(about = PATCH_APPLY_ABOUT)]
     Apply {
-        #[arg(help = PATCH_HELP, value_parser = parse_text)]
-        patch: String,
+        #[arg(help = PATCH_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        patch: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "patch", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
         #[arg(long, help = CONFIRM_HELP)]
         yes: bool,
     },
@@ -213,8 +231,10 @@ pub enum RebasePlanCommand {
 pub enum ConflictPlanCommand {
     #[command(about = CONFLICTS_RESOLVE_ABOUT)]
     ResolvePlan {
-        #[arg(help = JSON_HELP, value_parser = parse_text)]
-        resolutions: String,
+        #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        resolutions: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "resolutions", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
         #[arg(long, help = CONFIRM_HELP)]
         yes: bool,
     },
@@ -223,6 +243,46 @@ pub enum ConflictPlanCommand {
 fn json_request<T: DeserializeOwned>(value: &str) -> Result<T, Failure> {
     serde_json::from_str(value)
         .map_err(|error| Error::Validation { reason: format!("{INVALID_JSON}: {error}") }.into())
+}
+
+fn read_input(
+    value: Option<String>,
+    file: Option<PathBuf>,
+    limit: usize,
+) -> Result<String, Failure> {
+    let text = match (value, file) {
+        (Some(value), None) => value,
+        (None, Some(path)) if path.to_str() == Some(STDIN_PATH) => {
+            read_bounded(std::io::stdin().lock(), limit)?
+        }
+        (None, Some(path)) => {
+            let source = std::fs::File::open(&path).map_err(|error| Error::Repo {
+                operation: INPUT_OPERATION,
+                path: Some(path),
+                detail: error.to_string(),
+            })?;
+            read_bounded(source, limit)?
+        }
+        _ => return Err(Error::Validation { reason: INVALID_JSON.to_owned() }.into()),
+    };
+    if text.len() > limit {
+        return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
+    }
+    Ok(text)
+}
+
+fn read_bounded(source: impl Read, limit: usize) -> Result<String, Failure> {
+    let mut bytes = Vec::new();
+    source.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|error| Error::Repo {
+        operation: INPUT_OPERATION,
+        path: None,
+        detail: error.to_string(),
+    })?;
+    if bytes.len() > limit {
+        return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| Error::Validation { reason: INPUT_NOT_UTF8.to_owned() }.into())
 }
 
 fn confirmed(yes: bool) -> Result<(), Failure> {
@@ -266,9 +326,10 @@ async fn file(command: FileCommand, target: &Target) -> Result<Output, Failure> 
             };
             Output::new(FILE_READ, &file, text)
         }
-        FileCommand::Save { request } => {
+        FileCommand::Save { request, input_file } => {
+            let request = read_input(request, input_file, FILE_SAVE_INPUT_BYTES)?;
             let mut request: WorkingFileSaveRequest = json_request(&request)?;
-            request.path = target.path_argument(&request.path)?;
+            request.path = target.repository_path_argument(&request.path)?;
             let result = target.mutate(MutationOperation::SaveWorkingFile { request }).await?;
             let MutationResult::SaveWorkingFile(saved) = result else {
                 return Err(result_mismatch(FILE_SAVE));
@@ -290,8 +351,9 @@ async fn file(command: FileCommand, target: &Target) -> Result<Output, Failure> 
 
 async fn patch(command: PatchCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        PatchCommand::Apply { patch, yes } => {
+        PatchCommand::Apply { patch, input_file, yes } => {
             confirmed(yes)?;
+            let patch = read_input(patch, input_file, git_engine::MAX_PATCH_BYTES)?;
             let result = target
                 .mutate(MutationOperation::ApplyPatch {
                     request: PatchApplyRequest { patch_text: patch },
@@ -421,11 +483,12 @@ async fn rebase(command: RebasePlanCommand, target: &Target) -> Result<Output, F
 }
 
 async fn conflicts(command: ConflictPlanCommand, target: &Target) -> Result<Output, Failure> {
-    let ConflictPlanCommand::ResolvePlan { resolutions, yes } = command;
+    let ConflictPlanCommand::ResolvePlan { resolutions, input_file, yes } = command;
     confirmed(yes)?;
+    let resolutions = read_input(resolutions, input_file, CONFLICT_INPUT_BYTES)?;
     let mut resolutions: Vec<ConflictResolution> = json_request(&resolutions)?;
     for resolution in &mut resolutions {
-        resolution.path = target.path_argument(&resolution.path)?;
+        resolution.path = target.repository_path_argument(&resolution.path)?;
     }
     let paths: Vec<_> = resolutions.iter().map(|resolution| resolution.path.clone()).collect();
     let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;

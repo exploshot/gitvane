@@ -4,12 +4,26 @@ use gitvane_cli::{Cli, Command};
 use serde_json::{Value, json};
 use shared_types::{RebaseAction, RebasePlan};
 use std::fs;
+use std::io::Write;
 use std::path::Path;
+use std::process::{Command as ProcessCommand, Stdio};
 
 const TRACKED: &str = common::TRACKED;
 const CHANGED: &str = "two\n";
 const RESOLVED: &str = "resolved\n";
 const EXPECTED_IPC_COMMANDS: usize = 17;
+const LARGE_INPUT_BYTES: usize = 300 * 1024;
+
+fn json_from_directory(directory: &Path, arguments: &[&str]) -> (i32, Value) {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(directory)
+        .arg("--json")
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
 
 fn commit(fixture: &common::Fixture, content: &str, message: &str) -> git2::Oid {
     fs::write(fixture.path.join(TRACKED), content).unwrap();
@@ -102,6 +116,62 @@ fn file_read_save_ignore_and_path_traversal_have_typed_results() {
 }
 
 #[test]
+fn file_save_uses_repository_relative_path_from_subdirectory_read() {
+    let fixture = common::repository();
+    let subdirectory = fixture.path.join("nested");
+    fs::create_dir(&subdirectory).unwrap();
+    let (read_exit, read) =
+        json_from_directory(&subdirectory, &["git", "file", "read", "../tracked.txt"]);
+    assert_eq!(read_exit, 0, "{read}");
+    assert_eq!(read["result"]["path"], TRACKED);
+    let request = json!({
+        "path": read["result"]["path"],
+        "content": CHANGED,
+        "version": read["result"]["version"]
+    })
+    .to_string();
+    let (save_exit, saved) = json_from_directory(&subdirectory, &["git", "file", "save", &request]);
+    assert_eq!(save_exit, 0, "{saved}");
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), CHANGED);
+    assert!(!subdirectory.join(TRACKED).exists());
+}
+
+#[test]
+fn file_save_reads_large_request_from_file_and_stdin() {
+    let fixture = common::repository();
+    let (read_exit, read) = json_in(&fixture.path, ["git", "file", "read", TRACKED]);
+    assert_eq!(read_exit, 0, "{read}");
+    let content = "x".repeat(LARGE_INPUT_BYTES);
+    let request =
+        json!({"path": TRACKED, "content": content, "version": read["result"]["version"]})
+            .to_string();
+    assert!(request.len() > LARGE_INPUT_BYTES);
+    let input = fixture.temp.path().join("save.json");
+    fs::write(&input, &request).unwrap();
+    let (save_exit, saved) =
+        json_in(&fixture.path, ["git", "file", "save", "--input-file", input.to_str().unwrap()]);
+    assert_eq!(save_exit, 0, "{saved}");
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), content);
+    let (read_exit, read) = json_in(&fixture.path, ["git", "file", "read", TRACKED]);
+    assert_eq!(read_exit, 0, "{read}");
+    let next = json!({"path": TRACKED, "content": CHANGED, "version": read["result"]["version"]})
+        .to_string();
+    let mut child = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["git", "file", "save", "--input-file", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(next.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stdout));
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), CHANGED);
+}
+
+#[test]
 fn patch_round_trip_and_confirmation_show_paths_and_exact_json() {
     let fixture = common::repository();
     let changed = commit(&fixture, CHANGED, "change");
@@ -129,6 +199,36 @@ fn patch_round_trip_and_confirmation_show_paths_and_exact_json() {
     assert_eq!(apply_exit, 0, "{applied}");
     assert_eq!(applied["result"]["appliedPaths"], json!([TRACKED]));
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), CHANGED);
+}
+
+#[test]
+fn patch_apply_reads_large_bounded_patch_from_file() {
+    let fixture = common::repository();
+    let changed = format!("one\n{}\n", "x".repeat(LARGE_INPUT_BYTES));
+    let oid = commit(&fixture, &changed, "large patch");
+    let (patch_exit, patch_reply) =
+        json_in(&fixture.path, ["git", "patch", "from-commit", &oid.to_string()]);
+    assert_eq!(patch_exit, 0, "{patch_reply}");
+    let patch = patch_reply["result"].as_str().unwrap();
+    let diff = &patch[patch.find("diff --git").unwrap()..];
+    assert!(diff.len() > LARGE_INPUT_BYTES);
+    let input = fixture.temp.path().join("large.patch");
+    fs::write(&input, diff).unwrap();
+    let initial = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.reset(&initial, git2::ResetType::Hard, None).unwrap();
+    let (apply_exit, applied) = json_in(
+        &fixture.path,
+        ["git", "patch", "apply", "--input-file", input.to_str().unwrap(), "--yes"],
+    );
+    assert_eq!(apply_exit, 0, "{applied}");
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), changed);
+    fs::write(&input, vec![b'x'; git_engine::MAX_PATCH_BYTES + 1]).unwrap();
+    let (oversized_exit, oversized) = json_in(
+        &fixture.path,
+        ["git", "patch", "apply", "--input-file", input.to_str().unwrap(), "--yes"],
+    );
+    assert_eq!(oversized_exit, 2, "{oversized}");
+    common::assert_failure(&oversized, "validation", "invalid_input");
 }
 
 #[test]
@@ -277,7 +377,7 @@ fn rebase_conflict_resolves_merged_hunk_and_continues_plan() {
 }
 
 #[test]
-fn conflict_plan_preserves_independent_hunk_choices() {
+fn conflict_plan_from_subdirectory_reads_large_merged_content_file() {
     let fixture = common::repository();
     let original = (0..30).map(|index| format!("line {index}\n")).collect::<String>();
     let base = commit(&fixture, &original, "base");
@@ -293,19 +393,30 @@ fn conflict_plan_preserves_independent_hunk_choices() {
     checkout(&fixture, "ours");
     let annotated = fixture.repo.find_annotated_commit(theirs_oid).unwrap();
     fixture.repo.merge(&[&annotated], None, None).unwrap();
-    let (list_exit, list) = json_in(&fixture.path, ["conflicts", "list"]);
+    let subdirectory = fixture.path.join("nested");
+    fs::create_dir(&subdirectory).unwrap();
+    let (list_exit, list) = json_from_directory(&subdirectory, &["conflicts", "list"]);
     assert_eq!(list_exit, 0, "{list}");
     let conflicts = list["result"]["data"].as_array().unwrap();
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0]["hunks"].as_array().unwrap().len(), 2);
-    let merged = original.replace("line 2\n", "ours 2\n").replace("line 25\n", "theirs 25\n");
+    let merged = format!(
+        "{}{}\n",
+        original.replace("line 2\n", "ours 2\n").replace("line 25\n", "theirs 25\n"),
+        "x".repeat(LARGE_INPUT_BYTES)
+    );
     let plan = json!([{
-        "path": TRACKED,
+        "path": conflicts[0]["path"],
         "choice": {"kind": "merged", "content": merged.as_bytes()}
     }])
     .to_string();
-    let (resolve_exit, resolved) =
-        json_in(&fixture.path, ["git", "conflicts", "resolve-plan", &plan, "--yes"]);
+    assert!(plan.len() > LARGE_INPUT_BYTES);
+    let input = fixture.temp.path().join("resolve-plan.json");
+    fs::write(&input, plan).unwrap();
+    let (resolve_exit, resolved) = json_from_directory(
+        &subdirectory,
+        &["git", "conflicts", "resolve-plan", "--input-file", input.to_str().unwrap(), "--yes"],
+    );
     assert_eq!(resolve_exit, 0, "{resolved}");
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), merged);
     assert!(!fixture.repo.index().unwrap().has_conflicts());

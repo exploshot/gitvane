@@ -12,7 +12,11 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
-pub const MAX_LINE_BYTES: usize = 65_536;
+const MCP_BYTE_ARRAY_JSON_MULTIPLIER: usize = 4;
+const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
+pub const MAX_LINE_BYTES: usize = MCP_BYTE_ARRAY_JSON_MULTIPLIER
+    * git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES
+    + MCP_FRAME_OVERHEAD_BYTES;
 pub const MAX_ARGUMENTS: usize = 64;
 const MIN_EMITTED_VALUES: usize = 1;
 const MAX_FORCE_FLAGS: usize = 2;
@@ -34,6 +38,12 @@ const TOO_MANY_ARGUMENTS: &str = "too many tool arguments";
 const INVALID_COMMAND: &str = "invalid command arguments";
 const INVALID_FRAME: &str = "invalid JSON-RPC frame";
 const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
+const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
+const FILE_SAVE_TOOL: &str = "git.file.save";
+const PATCH_APPLY_TOOL: &str = "git.patch.apply";
+const CONFLICT_RESOLVE_TOOL: &str = "git.conflicts.resolve-plan";
+const INPUT_FILE_ARG: &str = "input_file";
+const STDIN_PATH: &str = "-";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
@@ -242,6 +252,21 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
                 .collect::<Vec<_>>()
         );
     }
+    let source = match tool {
+        FILE_SAVE_TOOL => Some("request"),
+        PATCH_APPLY_TOOL => Some("patch"),
+        CONFLICT_RESOLVE_TOOL => Some("resolutions"),
+        _ => None,
+    };
+    if let Some(source) = source {
+        let source_clause =
+            json!({"anyOf": [{"required": [source]}, {"required": [INPUT_FILE_ARG]}]});
+        if let Some(all_of) = schema["allOf"].as_array_mut() {
+            all_of.push(source_clause);
+        } else {
+            schema["allOf"] = json!([source_clause]);
+        }
+    }
     let mut conflicts = BTreeMap::new();
     for arg in command.get_arguments() {
         for other in command.get_arg_conflicts_with(arg) {
@@ -418,6 +443,9 @@ async fn call(
     let Some(tool) = tools.iter().find(|tool| tool.name == call.name) else {
         return Ok(rpc_error(id, INVALID_PARAMS, UNKNOWN_TOOL));
     };
+    if call.arguments.get(INPUT_FILE_ARG).and_then(Value::as_str) == Some(STDIN_PATH) {
+        return Ok(rpc_error(id, INVALID_PARAMS, MCP_STDIN_UNAVAILABLE));
+    }
     let arguments = match tool_arguments(tool, &call.arguments) {
         Ok(arguments) => arguments,
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),

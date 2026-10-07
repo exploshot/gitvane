@@ -265,7 +265,7 @@ pub use watch_paths::{
     repository_watch_paths, repository_watch_relevance,
 };
 pub use workdir_paths::{VerifiedWorkdirFile, resolve_workdir_file, resolve_workdir_file_for_open};
-pub use working_file::{read_working_file, save_working_file};
+pub use working_file::{MAX_EDIT_BYTES, read_working_file, save_working_file};
 pub use worktrees::{
     MAX_WORKTREE_STATE_PATHS, WorktreePlacement, add_detached_worktree, add_worktree,
     add_worktree_at_revision, add_worktree_at_revision_with_placement, add_worktree_from_start,

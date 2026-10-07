@@ -226,14 +226,18 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             hygiene_mutation(command, target).await
         }
         BranchCommand::Hygiene { command: None, base, cleanup, dry_run } => {
-            let local = target.local()?;
-            let path = local.path().to_str().ok_or_else(|| shared_errors::Error::Validation {
-                reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
-            })?;
-            let report = workspace_runtime::branch_hygiene::classify(path, &base)?;
             if cleanup {
+                let local = target.local()?;
+                let path = local.path().to_str().ok_or_else(|| {
+                    shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
+                })?;
+                let report = workspace_runtime::branch_hygiene::classify(path, &base)?;
                 cleanup_branches(target, path, report, dry_run).await
             } else {
+                let result = target.read(ReadOperation::BranchHygiene { base_ref: base }).await?;
+                let ReadResult::BranchHygiene(report) = result else {
+                    return Err(result_mismatch(HYGIENE_COMMAND));
+                };
                 Output::new(HYGIENE_COMMAND, &report, views::branch_hygiene(&report))
             }
         }

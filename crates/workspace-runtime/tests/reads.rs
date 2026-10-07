@@ -233,6 +233,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let operations = vec![
         ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Branches {},
+        ReadOperation::BranchHygiene { base_ref: "HEAD".into() },
         ReadOperation::Tags {},
         ReadOperation::ResolveRevision { revision: "HEAD".into() },
         ReadOperation::ResolveMergeBase {
@@ -335,6 +336,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             }
             ReadResult::CommitGraph(nodes) => assert_eq!(nodes.len(), 1),
             ReadResult::Branches(branches) => assert!(!branches.is_empty()),
+            ReadResult::BranchHygiene(report) => assert_eq!(report.base_ref, "HEAD"),
             ReadResult::Tags(tags) => assert!(tags.is_empty()),
             ReadResult::ResolveRevision(oid) => {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())

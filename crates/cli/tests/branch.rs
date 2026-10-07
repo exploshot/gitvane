@@ -1,12 +1,16 @@
 use crate::common;
 
+use clap::Parser;
 use common::{assert_failure, assert_success, gv_in, json_in};
 use git2::BranchType;
+use gitvane_cli::commands::branch::{BranchCommand, HygieneCommand};
+use gitvane_cli::{Cli, Command as CliCommand};
 use std::process::Command;
 
 const FAST_FORWARD_BRANCH: &str = "topic";
 const FAST_FORWARD_TARGET: &str = "base";
 const FAST_FORWARD_MESSAGE: &str = "advance";
+const IGNORED_BUILD_BYTES: usize = 37;
 
 fn fast_forward_fixture() -> (common::Fixture, git2::Oid) {
     let fixture = common::repository();
@@ -362,6 +366,37 @@ fn create_unmerged_branch(fixture: &common::Fixture, name: &str) {
 }
 
 #[test]
+fn branch_hygiene_parses_cleanup_opt_in_and_removal_subcommand() {
+    let cleanup =
+        Cli::try_parse_from(["gv", "branch", "hygiene", "--cleanup", "--include-ignored"]).unwrap();
+    assert!(matches!(
+        cleanup.command,
+        CliCommand::Branch {
+            command: BranchCommand::Hygiene {
+                command: None,
+                cleanup: true,
+                include_ignored: true,
+                ..
+            }
+        }
+    ));
+
+    let removal =
+        Cli::try_parse_from(["gv", "branch", "hygiene", "remove", "HEAD", "{}", "--yes"]).unwrap();
+    assert!(matches!(
+        removal.command,
+        CliCommand::Branch {
+            command: BranchCommand::Hygiene {
+                command: Some(HygieneCommand::Remove { yes: true, .. }),
+                cleanup: false,
+                include_ignored: false,
+                ..
+            }
+        }
+    ));
+}
+
+#[test]
 fn branch_hygiene_plain_lists_each_json_entry_with_its_verdict_and_newline() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
@@ -434,6 +469,81 @@ fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
             .find_branch("landed-clean", BranchType::Local)
             .is_err()
     );
+}
+
+#[test]
+fn branch_hygiene_cleanup_requires_ignored_opt_in_and_reports_logical_byte_estimate() {
+    let fixture = common::repository();
+    std::fs::write(fixture.repo.path().join("info/exclude"), "build-output/\n.env\n").unwrap();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-ignored", &head_commit, false).unwrap();
+    let worktree = fixture.temp.path().join("landed-ignored-worktree");
+    let worktree_text = worktree.to_str().unwrap();
+    let (add_exit, add_reply) =
+        json_in(&fixture.path, ["worktree", "add", worktree_text, "--branch", "landed-ignored"]);
+    assert_eq!(add_exit, 0, "{add_reply}");
+    let ignored = worktree.join("build-output");
+    std::fs::create_dir(&ignored).unwrap();
+    std::fs::write(ignored.join("artifact"), vec![b'x'; IGNORED_BUILD_BYTES]).unwrap();
+    std::fs::write(worktree.join(".env"), "secret\n").unwrap();
+    let worktree_population = fixture.repo.worktrees().unwrap().len();
+    assert!(worktree_population >= 1);
+
+    let (skip_exit, skip_reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(skip_exit, 0, "{skip_reply}");
+    let skipped = skip_reply["result"]["skipped"].as_array().unwrap();
+    assert!(skipped.len() >= 1);
+    assert!(skipped.iter().any(|skip| skip["branchName"] == "landed-ignored"
+        && skip["code"] == "ignoredContent"
+        && skip["ignoredPaths"] == serde_json::json!([".env", "build-output"])));
+    assert!(worktree.join(".env").is_file());
+    assert!(fixture.repo.find_branch("landed-ignored", BranchType::Local).is_ok());
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--include-ignored"]);
+    assert_eq!(exit, 0, "{reply}");
+    let removed = reply["result"]["removed"].as_array().unwrap();
+    assert!(removed.len() >= 2);
+    assert!(removed.iter().any(|change| change["kind"] == "worktree"
+        && change["worktreePath"] == worktree_text
+        && change["logicalBytesEstimate"].as_u64().unwrap() >= IGNORED_BUILD_BYTES as u64
+        && change["bytesReclaimed"].is_null()));
+    assert!(
+        removed
+            .iter()
+            .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-ignored")
+    );
+    assert!(!worktree.exists());
+    assert!(fixture.repo.find_branch("landed-ignored", BranchType::Local).is_err());
+}
+
+#[test]
+fn branch_hygiene_cleanup_reports_unavailable_bytes_for_missing_worktree() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-missing", &head_commit, false).unwrap();
+    let worktree = fixture.temp.path().join("landed-missing-worktree");
+    let worktree_text = worktree.to_str().unwrap();
+    let (add_exit, add_reply) =
+        json_in(&fixture.path, ["worktree", "add", worktree_text, "--branch", "landed-missing"]);
+    assert_eq!(add_exit, 0, "{add_reply}");
+    std::fs::remove_dir_all(&worktree).unwrap();
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+
+    let (exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    let removed = reply["result"]["removed"].as_array().unwrap();
+    assert!(removed.len() >= 2);
+    assert!(removed.iter().any(|change| change["kind"] == "worktree"
+        && change["worktreePath"] == worktree_text
+        && change.get("logicalBytesEstimate") == Some(&serde_json::Value::Null)));
+    assert!(
+        removed
+            .iter()
+            .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-missing")
+    );
+    assert!(fixture.repo.find_branch("landed-missing", BranchType::Local).is_err());
 }
 
 #[test]

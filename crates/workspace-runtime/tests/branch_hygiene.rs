@@ -47,6 +47,18 @@ fn binding(cleanliness: BranchWorktreeCleanliness, locked: bool) -> BranchWorktr
     }
 }
 
+#[test]
+fn missing_worktree_byte_measurement_reports_unavailable() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let missing = root.path().join("missing-worktree");
+    let error = workspace_runtime::branch_hygiene::worktree_logical_bytes(&missing)
+        .expect_err("missing worktree bytes are unavailable");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Worktree { operation: "measure_worktree_bytes", .. }
+    ));
+}
+
 #[tokio::test]
 async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_entries() {
     let mut main = binding(BranchWorktreeCleanliness::Clean, false);
@@ -66,7 +78,7 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
         ],
     };
     assert!(report.entries.len() >= 7);
-    let plan = cleanup_plan(&report);
+    let plan = cleanup_plan(&report, false);
     assert!(plan.len() >= 7);
     for (branch_name, reason) in [
         ("head", BranchCleanupSkipReason::Head),
@@ -89,6 +101,8 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
     let dry = workspace_runtime::branch_hygiene::execute_cleanup(
         &report,
         true,
+        false,
+        |_| Ok(0),
         |_| async { Err::<shared_types::MergeCleanup, ()>(()) },
         |_| None,
     )
@@ -99,6 +113,8 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
     let run = workspace_runtime::branch_hygiene::execute_cleanup(
         &report,
         false,
+        false,
+        |_| Ok(0),
         |operation| {
             mutations.push(operation);
             async {
@@ -145,7 +161,7 @@ fn cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches() {
         entries: vec![patch, tree],
     };
     assert!(report.entries.len() >= 2);
-    let plan = cleanup_plan(&report);
+    let plan = cleanup_plan(&report, false);
     assert_eq!(plan.len(), 3);
     assert!(
         plan[..2].iter().all(|decision| matches!(decision, BranchCleanupDecision::Remove { .. }))
@@ -170,6 +186,8 @@ async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
     let run = workspace_runtime::branch_hygiene::execute_cleanup(
         &report,
         false,
+        false,
+        |_| Ok(0),
         |_| {
             calls += 1;
             let index = calls;
@@ -201,13 +219,18 @@ async fn cleanup_records_a_refusal_and_processes_the_next_branch() {
         base_ref: "main".to_owned(),
         base_ref_name: "refs/heads/main".to_owned(),
         base_tip_oid: "base-tip".to_owned(),
-        entries: vec![entry("refused", false, None), entry("next", false, None)],
+        entries: vec![
+            entry("refused", false, Some(binding(BranchWorktreeCleanliness::Clean, false))),
+            entry("next", false, None),
+        ],
     };
     assert!(report.entries.len() >= 2);
     let mut calls = 0;
     let run = workspace_runtime::branch_hygiene::execute_cleanup(
         &report,
         false,
+        false,
+        |_| Ok(0),
         |_| {
             calls += 1;
             let index = calls;
@@ -231,6 +254,68 @@ async fn cleanup_records_a_refusal_and_processes_the_next_branch() {
     assert!(run.actions.len() >= 2);
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "refused" && reason == &BranchCleanupSkipReason::Refused("tip moved".to_owned()))));
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "next")));
+    assert!(!run.worktree_logical_bytes.contains_key("/tmp/worktree"));
+}
+
+#[tokio::test]
+async fn cleanup_removes_unmeasurable_worktree_and_independent_candidate() {
+    let mut unreadable = binding(BranchWorktreeCleanliness::Clean, false);
+    unreadable.path = "/tmp/unreadable-worktree".to_owned();
+    let mut readable = binding(BranchWorktreeCleanliness::Clean, false);
+    readable.path = "/tmp/readable-worktree".to_owned();
+    let report = BranchHygieneReport {
+        base_ref: "main".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "base-tip".to_owned(),
+        entries: vec![
+            entry("unreadable", false, Some(unreadable)),
+            entry("readable", false, Some(readable)),
+        ],
+    };
+    assert!(report.entries.len() >= 2);
+    let mut mutations = Vec::new();
+    let run = workspace_runtime::branch_hygiene::execute_cleanup(
+        &report,
+        false,
+        false,
+        |path| {
+            if path.ends_with("unreadable-worktree") {
+                Err(shared_errors::Error::Worktree {
+                    operation: "measure_worktree_bytes",
+                    detail: "permission denied".to_owned(),
+                })
+            } else {
+                Ok(42)
+            }
+        },
+        |operation| {
+            let removed_path = match &operation {
+                workspace_runtime::mutations::MutationOperation::CleanupBranch {
+                    candidate,
+                    ..
+                } if candidate.branch_name == "unreadable" => "/tmp/unreadable-worktree",
+                _ => "/tmp/readable-worktree",
+            };
+            mutations.push(operation);
+            async move {
+                Ok::<_, ()>(shared_types::MergeCleanup {
+                    branch_deleted: true,
+                    worktree_removed: Some(removed_path.to_owned()),
+                    skipped_reason: None,
+                })
+            }
+        },
+        |_| None,
+    )
+    .await;
+    assert!(run.error.is_none());
+    assert_eq!(mutations.len(), 2);
+    assert!(mutations.iter().any(|operation| matches!(operation, workspace_runtime::mutations::MutationOperation::CleanupBranch { candidate, condition: git_engine::BranchCleanupCondition::Hygiene { include_ignored: false, .. } } if candidate.branch_name == "unreadable")));
+    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedWorktree { worktree_path } if worktree_path == "/tmp/unreadable-worktree")));
+    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "unreadable")));
+    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "readable")));
+    assert_eq!(run.worktree_logical_bytes.get("/tmp/readable-worktree"), Some(&42));
+    assert!(!run.worktree_logical_bytes.contains_key("/tmp/unreadable-worktree"));
 }
 
 #[test]
@@ -303,7 +388,7 @@ fn cleanup_plan_includes_a_missing_registered_worktree() {
     let topic = report.entries.iter().find(|entry| entry.branch_name == "topic").unwrap();
     assert_eq!(topic.worktrees.len(), 1);
     assert!(topic.worktrees[0].prunable);
-    let plan = cleanup_plan(&report);
+    let plan = cleanup_plan(&report, false);
     assert!(!plan.is_empty());
     assert!(plan.iter().any(|decision| matches!(decision, BranchCleanupDecision::Remove { branch_name, worktree_path: Some(path), .. } if branch_name == "topic" && path == worktree_path_text)));
 }
@@ -342,7 +427,7 @@ fn cleanup_from_linked_checkout_skips_main_worktree_and_keeps_later_candidate() 
     assert!(report.entries.len() >= 3);
     let topic = report.entries.iter().find(|entry| entry.branch_name == "topic").unwrap();
     assert!(topic.worktrees.iter().any(|worktree| worktree.is_main));
-    let plan = cleanup_plan(&report);
+    let plan = cleanup_plan(&report, false);
     assert!(plan.len() >= 3);
     assert!(plan.contains(&BranchCleanupDecision::Skip {
         branch_name: "topic".to_owned(),
@@ -352,7 +437,7 @@ fn cleanup_from_linked_checkout_skips_main_worktree_and_keeps_later_candidate() 
 }
 
 #[tokio::test]
-async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
+async fn ignored_only_landed_worktree_needs_opt_in_and_previews_secret_path() {
     let root = tempfile::tempdir().unwrap();
     let repository_path = root.path().join("repository");
     let repository = git2::Repository::init(&repository_path).unwrap();
@@ -391,24 +476,34 @@ async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
     assert_eq!(topic.worktree_dirty, Some(true));
     assert_eq!(topic.worktrees.len(), 1);
     assert_eq!(topic.worktrees[0].cleanliness, BranchWorktreeCleanliness::Ignored);
-    let plan = cleanup_plan(&report);
+    let plan = cleanup_plan(&report, false);
     assert!(!plan.is_empty());
     assert!(plan.contains(&BranchCleanupDecision::Skip {
         branch_name: "topic".to_owned(),
-        reason: BranchCleanupSkipReason::Ignored,
+        reason: BranchCleanupSkipReason::Ignored(vec![".env".to_owned()]),
     }));
     let dry = workspace_runtime::branch_hygiene::execute_cleanup(
         &report,
         true,
+        false,
+        |_| Ok(0),
         |_| async { Err::<shared_types::MergeCleanup, ()>(()) },
         |_| None,
     )
     .await;
     assert!(dry.error.is_none());
     assert!(!dry.actions.is_empty());
-    assert!(dry.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "topic" && reason == &BranchCleanupSkipReason::Ignored)));
+    assert!(dry.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "topic" && reason == &BranchCleanupSkipReason::Ignored(vec![".env".to_owned()]))));
     assert!(ignored_path.is_file());
     assert!(repository.find_branch("topic", git2::BranchType::Local).is_ok());
+    let opted_in_plan = cleanup_plan(&report, true);
+    assert!(opted_in_plan.iter().any(
+        |decision| matches!(decision, BranchCleanupDecision::Remove {
+        branch_name,
+        worktree_path: Some(path),
+        ..
+    } if branch_name == "topic" && path == worktree_path_text)
+    ));
 
     let candidate = git_engine::MergeCleanupCandidate {
         branch_name: "topic".to_owned(),
@@ -418,6 +513,21 @@ async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
         verdict: Box::new(topic.verdict.clone()),
+        include_ignored: false,
+    };
+    let refused = git_engine::cleanup_branch(
+        repository_path_text,
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(refused, Err(shared_errors::Error::WorktreeRemoveIgnored { .. })));
+    assert!(ignored_path.is_file());
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: Box::new(topic.verdict.clone()),
+        include_ignored: true,
     };
     let actual = git_engine::cleanup_branch(
         repository_path_text,
@@ -425,6 +535,8 @@ async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
         &condition,
         git_engine::GitEnvironmentPolicy::HonourCaller,
     );
-    assert!(matches!(actual, Err(shared_errors::Error::WorktreeRemoveIgnored { count: 1, .. })));
-    assert!(ignored_path.is_file());
+    assert!(actual.is_ok(), "{actual:?}");
+    assert!(!ignored_path.exists());
+    assert!(!worktree_path.exists());
+    assert!(repository.find_branch("topic", git2::BranchType::Local).is_err());
 }

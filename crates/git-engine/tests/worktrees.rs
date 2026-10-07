@@ -76,6 +76,22 @@ const HEAD_FILE: &str = "HEAD";
 const CORRUPT_WORKTREE_HEAD: &str = "invalid head\n";
 const CHECKOUT_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
+const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
+const STAGED_CHECKOUT_DIRECTORY: &str = "checkout";
+const REMOVAL_PROVENANCE_FILE: &str = "provenance";
+const UNRECOVERABLE_STAGE_NAME: &str = "gitvane-worktree-removal-unrecoverable";
+const RECOVERABLE_STAGE_NAME: &str = "gitvane-worktree-removal-recoverable";
+const INVALID_UTF8_GITLINK: &[u8] = &[0xff];
+const EXPECTED_REMOVAL_MARKER_COUNT: usize = 2;
+#[cfg(unix)]
+const CHECKOUT_LEASE_FILE: &str = "gitvane-checkout.lock";
+#[cfg(unix)]
+const WORKTREE_LEASE_OBSERVATION_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+#[cfg(unix)]
+const WORKTREE_LEASE_RELEASE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const STAGED_DELETE_FIXTURE_FILES: usize = 1000;
+const CONCURRENT_STAGED_WRITES: usize = 32;
 const DIFFERENT_WORKTREE_DIRECTORY: &str = "checkout-with-different-name";
 const SAVED_ADMIN_DIRECTORY: &str = "saved-registration";
 #[cfg(unix)]
@@ -516,6 +532,7 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
 
     assert!(!checkout.exists());
     assert!(!admin.exists());
+    assert!(!fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY).exists());
     assert_eq!(fixture.repo.worktrees().expect("worktree names must list").len(), 0);
     let checkout_entries = std::fs::read_dir(&fixture.path)
         .expect("checkout parent must be readable")
@@ -537,6 +554,332 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
             .iter()
             .any(|entry| { entry.file_name().to_string_lossy().starts_with(ADMIN_STAGING_PREFIX) })
     );
+}
+
+#[test]
+fn remove_worktree_stages_beside_checkout_under_a_different_directory_root() {
+    let fixture = build_fixture("remove-outside-root");
+    let checkout_root = tempfile::tempdir().expect("checkout root must be creatable");
+    let checkout = checkout_root.path().join(FEATURE_WORKTREE_PATH);
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        checkout.to_str().expect("checkout path must be UTF-8"),
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::OutsideRepository,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("external worktree must be created");
+    assert_ne!(checkout_root.path(), fixture.repo.commondir().parent().unwrap());
+
+    git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("external worktree must be removed");
+
+    let staging_root = checkout_root.path().join(REMOVAL_STAGING_DIRECTORY);
+    assert!(!checkout.exists());
+    assert!(staging_root.is_dir());
+    assert!(std::fs::read_dir(&staging_root).unwrap().next().is_none());
+    assert!(!fixture.repo.commondir().join(REMOVAL_STAGING_DIRECTORY).exists());
+}
+
+#[test]
+fn remove_staged_directory_retries_after_injected_directory_not_empty_with_concurrent_writer() {
+    let fixture = build_fixture("remove-staged-retry");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}retry"));
+    std::fs::create_dir(&staged).unwrap();
+    for index in 0..STAGED_DELETE_FIXTURE_FILES {
+        std::fs::write(staged.join(format!("file-{index}")), b"fixture").unwrap();
+    }
+    assert!(std::fs::read_dir(&staged).unwrap().count() > 1);
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn({
+        let staged = staged.clone();
+        move || {
+            for index in 0..CONCURRENT_STAGED_WRITES {
+                if std::fs::write(staged.join(format!("finder-{index}.DS_Store")), b"finder")
+                    .is_ok()
+                    && index == 0
+                {
+                    started_tx.send(()).unwrap();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    });
+    started_rx.recv().unwrap();
+    let mut attempts = 0;
+    git_engine::staged_directory_removal::remove_staged_directory_with(&staged, |path| {
+        attempts += 1;
+        if attempts == 1 {
+            Err(std::io::Error::from(std::io::ErrorKind::DirectoryNotEmpty))
+        } else {
+            std::fs::remove_dir_all(path)
+        }
+    })
+    .unwrap();
+    writer.join().unwrap();
+
+    assert!(attempts > 1);
+    assert!(!staged.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_worktree_waits_for_repository_lease() {
+    let fixture = build_fixture("remove-waits-for-lease");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open(fixture.repo.commondir().join(CHECKOUT_LEASE_FILE))
+        .unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    let repo_path = repo_path(&fixture).to_string();
+    let checkout = added.worktree.path;
+    let worker_checkout = checkout.clone();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (result_tx, result_rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        result_tx.send(git_engine::remove_worktree(&repo_path, &worker_checkout, 0)).unwrap();
+    });
+    started_rx.recv().unwrap();
+
+    assert!(matches!(
+        result_rx.recv_timeout(WORKTREE_LEASE_OBSERVATION_DELAY),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    ));
+    drop(lock);
+    result_rx.recv_timeout(WORKTREE_LEASE_RELEASE_TIMEOUT).unwrap().unwrap();
+    worker.join().unwrap();
+
+    assert!(!Path::new(&checkout).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_lists_legacy_staging_without_deleting_it_or_a_forged_marker_target() {
+    const REMOVAL_PROVENANCE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
+    let fixture = build_fixture("prune-legacy-finder-staging");
+    let staged = fixture
+        .path
+        .parent()
+        .unwrap()
+        .join(format!("{CHECKOUT_STAGING_PREFIX}legacy-{}", process::id()));
+    let _cleanup = RemoveDirectory(staged.clone());
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(staged.join(".DS_Store"), b"finder").unwrap();
+    assert_eq!(std::fs::read_dir(&staged).unwrap().count(), 1);
+    let empty = fixture
+        .path
+        .parent()
+        .unwrap()
+        .join(format!("{CHECKOUT_STAGING_PREFIX}empty-{}", process::id()));
+    let _empty_cleanup = RemoveDirectory(empty.clone());
+    std::fs::create_dir(&empty).unwrap();
+    let admin_staged = fixture.repo.commondir().join(format!("{ADMIN_STAGING_PREFIX}unmarked"));
+    std::fs::create_dir(&admin_staged).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let forged_dir = outside
+        .path()
+        .join(REMOVAL_STAGING_DIRECTORY)
+        .join(format!("{CHECKOUT_STAGING_PREFIX}forged"));
+    let forged = forged_dir.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::create_dir_all(&forged).unwrap();
+    std::fs::write(forged.join("keep"), b"unrelated").unwrap();
+    std::fs::write(forged_dir.join(REMOVAL_PROVENANCE_FILE), REMOVAL_PROVENANCE_TOKEN).unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(forged_dir.file_name().unwrap());
+    std::fs::write(
+        &marker,
+        format!(
+            "{}\n{REMOVAL_PROVENANCE_TOKEN}\n{}",
+            forged.display(),
+            fixture.repo.commondir().display()
+        ),
+    )
+    .unwrap();
+
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert!(pruned.pruned_registrations.is_empty());
+    assert_eq!(
+        pruned.unrecovered_staged_paths,
+        vec![empty.to_string_lossy().into_owned(), staged.to_string_lossy().into_owned()]
+    );
+    assert!(staged.exists());
+    assert!(empty.exists());
+    assert!(admin_staged.exists());
+    assert!(forged.join("keep").exists());
+    assert!(marker.exists());
+}
+
+#[test]
+fn prune_removes_validated_staging_parent_and_marker_after_checkout_disappears() {
+    let fixture = build_fixture("prune-finished-staged-delete");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree created");
+    let checkout = Path::new(&added.worktree.path);
+    let staging_root = checkout.parent().unwrap().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir_all(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    std::fs::write(stage.join(".DS_Store"), b"finder").unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(token);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": fixture.repo.commondir().canonicalize().unwrap(),
+            "original_checkout": checkout,
+            "admin": admin,
+            "staging_directory": stage,
+            "token": token,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(checkout).unwrap();
+    assert!(stage.is_dir());
+    assert!(marker.is_file());
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert_eq!(result.pruned_registrations.len(), EXPECTED_PRUNED_WORKTREE_COUNT);
+    assert!(!stage.exists());
+    assert!(!marker.exists());
+    assert!(!recovery.exists());
+}
+
+fn assert_prune_continues_after_unrecoverable_staged_gitlink(
+    fixture_name: &str,
+    gitlink_contents: Option<&[u8]>,
+) {
+    let fixture = build_fixture(fixture_name);
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree created");
+    let checkout = PathBuf::from(added.worktree.path);
+    let staging_root = checkout.parent().unwrap().join(REMOVAL_STAGING_DIRECTORY);
+    let unrecoverable = staging_root.join(UNRECOVERABLE_STAGE_NAME);
+    let recoverable = staging_root.join(RECOVERABLE_STAGE_NAME);
+    std::fs::create_dir_all(&unrecoverable).unwrap();
+    std::fs::create_dir(&recoverable).unwrap();
+    let staged_checkout = unrecoverable.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::rename(&checkout, &staged_checkout).unwrap();
+    let gitlink = staged_checkout.join(GITLINK_FILE);
+    match gitlink_contents {
+        Some(contents) => std::fs::write(&gitlink, contents).unwrap(),
+        None => std::fs::remove_file(&gitlink).unwrap(),
+    }
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    for stage in [&unrecoverable, &recoverable] {
+        let token = stage.file_name().unwrap().to_str().unwrap();
+        std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+        std::fs::write(
+            recovery.join(token),
+            serde_json::to_vec(&serde_json::json!({
+                "repository_identity": fixture.repo.commondir().canonicalize().unwrap(),
+                "original_checkout": &checkout,
+                "admin": &admin,
+                "staging_directory": stage,
+                "token": token,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    assert!(unrecoverable.join(STAGED_CHECKOUT_DIRECTORY).is_dir());
+    assert!(recoverable.is_dir());
+    assert_eq!(std::fs::read_dir(&recovery).unwrap().count(), EXPECTED_REMOVAL_MARKER_COUNT);
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert_eq!(result.pruned_registrations.len(), EXPECTED_PRUNED_WORKTREE_COUNT);
+    assert_eq!(result.unrecovered_staged_paths, vec![unrecoverable.to_string_lossy().into_owned()]);
+    assert!(unrecoverable.join(STAGED_CHECKOUT_DIRECTORY).is_dir());
+    assert!(recovery.join(UNRECOVERABLE_STAGE_NAME).is_file());
+    assert!(!recoverable.exists());
+    assert!(!recovery.join(RECOVERABLE_STAGE_NAME).exists());
+}
+
+#[test]
+fn prune_reports_staged_checkout_with_missing_gitlink_and_recovers_other_marker() {
+    assert_prune_continues_after_unrecoverable_staged_gitlink("prune-missing-staged-gitlink", None);
+}
+
+#[test]
+fn prune_reports_staged_checkout_with_invalid_gitlink_and_recovers_other_marker() {
+    assert_prune_continues_after_unrecoverable_staged_gitlink(
+        "prune-invalid-staged-gitlink",
+        Some(INVALID_UTF8_GITLINK),
+    );
+}
+
+#[test]
+fn prune_retains_staging_marker_with_foreign_repository_identity() {
+    let fixture = build_fixture("prune-foreign-removal-marker");
+    let outside = tempfile::tempdir().unwrap();
+    let staging_root = outside.path().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(token);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": outside.path(),
+            "original_checkout": outside.path().join("checkout"),
+            "admin": fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join("missing"),
+            "staging_directory": stage,
+            "token": token,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(stage.is_dir());
+    assert!(marker.is_file());
+
+    git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert!(stage.is_dir());
+    assert!(marker.is_file());
 }
 
 #[test]
@@ -859,14 +1202,15 @@ fn prune_worktrees_removes_prunable_worktree_metadata() {
 
     let pruned = git_engine::prune_worktrees(repo_path(&fixture)).expect("worktrees must prune");
     assert_population_and_count(
-        pruned.len(),
+        pruned.pruned_registrations.len(),
         EXPECTED_PRUNED_WORKTREE_COUNT,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
     );
     assert_eq!(
-        pruned[0].path,
+        pruned.pruned_registrations[0].path,
         worktree_path(&fixture, PRUNABLE_WORKTREE_PATH).to_string_lossy().into_owned()
     );
+    assert!(pruned.unrecovered_staged_paths.is_empty());
 
     let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
     assert_population_and_count(

@@ -188,7 +188,7 @@ function mountRow(branch: BranchRef) {
   return mount(GcExplorerRefRow, { props: { branch }, global: { stubs: { teleport: true } } })
 }
 
-it('deletes a linked branch from its context menu and offers undo', async () => {
+it.each(['clean', 'ignored'])('deletes a %s linked branch from its context menu and offers undo', async cleanliness => {
   primeStore()
   const repository = useRepositoryStore()
   vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
@@ -199,7 +199,7 @@ it('deletes a linked branch from its context menu and offers undo', async () => 
   const verdict = { kind: 'landed', evidence: { equivalence: 'reachable', baseTipOid: headBranch.targetSha, matched: [] } }
   commands.classifyBranchHygiene.mockResolvedValue({ status: 'ok', data: { entries: [{
     branchName: localBranch.name, tipOid: localBranch.targetSha, verdict,
-    worktrees: [{ path: worktreePath, isCurrent: false, locked: false, cleanliness: 'clean' }],
+    worktrees: [{ path: worktreePath, isCurrent: false, locked: false, cleanliness }],
   }] } })
   commands.removeBranchAndWorktree.mockResolvedValue({ status: 'ok', data: {
     branchName: localBranch.name, removedWorktreePath: worktreePath, backupRef: 'refs/ngg/branch-removal/topic',

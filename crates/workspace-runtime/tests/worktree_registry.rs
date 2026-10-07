@@ -307,8 +307,9 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     std::fs::remove_dir_all(&stale.worktree.path).unwrap();
     let pruned =
         mutate!(MutationOperation::PruneWorktrees {}).unwrap().into_prune_worktrees().unwrap();
-    assert_eq!(pruned.len(), 1);
-    assert_eq!(pruned[0].path, stale.worktree.path);
+    assert_eq!(pruned.pruned_registrations.len(), 1);
+    assert_eq!(pruned.pruned_registrations[0].path, stale.worktree.path);
+    assert!(pruned.unrecovered_staged_paths.is_empty());
 }
 
 #[tokio::test]

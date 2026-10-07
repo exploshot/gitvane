@@ -720,6 +720,36 @@ fn a_landed_branch_with_a_clean_worktree_removes_both_together() {
 }
 
 #[test]
+fn a_landed_branch_with_an_ignored_only_worktree_is_removed() {
+    let scratch = init_repo("removal-landed-ignored-worktree");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    std::fs::write(scratch.repo.path().join("info/exclude"), "build-output/\n").unwrap();
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        CLEAN_WORKTREE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let ignored = Path::new(&state.worktree.path).join("build-output");
+    std::fs::create_dir(&ignored).unwrap();
+    std::fs::write(ignored.join("artifact"), b"build output").unwrap();
+
+    let outcome = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(CLEAN_WORKTREE_BRANCH, root, landed_verdict(root)),
+    )
+    .unwrap();
+
+    assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
+    assert!(!Path::new(&state.worktree.path).exists());
+    assert!(scratch.repo.find_branch(CLEAN_WORKTREE_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
 fn a_branch_that_recomputes_as_superseded_is_removed() {
     let scratch = init_repo("removal-superseded-classified");
     let history = superseded_history(&scratch, SUPERSEDED_BRANCH);

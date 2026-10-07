@@ -888,6 +888,7 @@ pub async fn prune_worktrees(
     )
     .await?
     .into_prune_worktrees()
+    .map(|result| result.pruned_registrations)
     .map_err(IpcError::from)
 }
 

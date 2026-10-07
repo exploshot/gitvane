@@ -20,6 +20,7 @@ const LIST_COMMAND: &str = "worktree.list";
 const ADD_COMMAND: &str = "worktree.add";
 const REMOVE_COMMAND: &str = "worktree.remove";
 const PRUNE_COMMAND: &str = "worktree.prune";
+const UNRECOVERED_STAGED_DIRECTORY: &str = "Unrecovered staged directory";
 const LOCK_COMMAND: &str = "worktree.lock";
 const UNLOCK_COMMAND: &str = "worktree.unlock";
 
@@ -251,10 +252,14 @@ fn echo_worktree_argument(failure: Failure, argument: &str) -> Failure {
 
 async fn prune(target: &Target) -> Result<Output, Failure> {
     let result = target.mutate(MutationOperation::PruneWorktrees {}).await?;
-    let MutationResult::PruneWorktrees(worktrees) = &result else {
+    let MutationResult::PruneWorktrees(pruned) = &result else {
         return Err(result_mismatch(PRUNE_COMMAND));
     };
-    Output::new(PRUNE_COMMAND, &result, views::worktrees(worktrees))
+    let mut human = views::worktrees(&pruned.pruned_registrations);
+    for path in &pruned.unrecovered_staged_paths {
+        human.push_str(&format!("{UNRECOVERED_STAGED_DIRECTORY} {}\n", views::sanitize(path)));
+    }
+    Output::new(PRUNE_COMMAND, &result, human)
 }
 
 async fn lock(target: &Target, path: String, reason: Option<String>) -> Result<Output, Failure> {

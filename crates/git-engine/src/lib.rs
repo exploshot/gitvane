@@ -54,6 +54,7 @@ mod review_diff;
 mod revision;
 mod stack_push;
 mod stack_submission;
+pub mod staged_directory_removal;
 mod staging;
 mod stash;
 mod status;
@@ -255,6 +256,7 @@ pub use stash::{
 pub use status::{
     MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot,
     get_repository_status, get_status_snapshot, get_status_snapshot_with_checkpoint,
+    ignored_worktree_top_level_paths,
 };
 pub use submodules::{
     init_submodule, inspect_submodule, list_submodules, remove_submodule, submodule_update_source,
@@ -273,11 +275,12 @@ pub use watch_paths::{
 pub use workdir_paths::{VerifiedWorkdirFile, resolve_workdir_file, resolve_workdir_file_for_open};
 pub use working_file::{MAX_EDIT_BYTES, read_working_file, save_working_file};
 pub use worktrees::{
-    MAX_WORKTREE_STATE_PATHS, WorktreePlacement, add_detached_worktree, add_worktree,
-    add_worktree_at_revision, add_worktree_at_revision_with_placement, add_worktree_from_start,
-    add_worktree_from_start_with_placement, add_worktree_with_placement, get_worktree_state,
-    get_worktree_states, list_worktrees, preview_worktree_removal_with_branch, prune_worktrees,
-    remove_worktree, remove_worktree_with_branch, set_worktree_lock, validate_worktree_state_paths,
+    MAX_WORKTREE_STATE_PATHS, WorktreePlacement, WorktreePruneResult, add_detached_worktree,
+    add_worktree, add_worktree_at_revision, add_worktree_at_revision_with_placement,
+    add_worktree_from_start, add_worktree_from_start_with_placement, add_worktree_with_placement,
+    get_worktree_state, get_worktree_states, list_worktrees, preview_worktree_removal_with_branch,
+    prune_worktrees, remove_worktree, remove_worktree_with_branch, set_worktree_lock,
+    validate_worktree_state_paths,
 };
 
 mod history_stream;

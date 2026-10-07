@@ -1682,6 +1682,26 @@ fn false_flag_does_not_conflict_with_a_commit_selector() {
 }
 
 #[test]
+fn branch_hygiene_mcp_input_exposes_and_forwards_ignored_opt_in() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 201, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let hygiene = tools.iter().find(|tool| tool["name"] == "branch.hygiene").unwrap();
+    assert_eq!(hygiene["inputSchema"]["properties"]["include_ignored"]["type"], "boolean");
+    let arguments = json!({"cleanup": true, "include_ignored": true});
+    assert!(schema_accepts(&hygiene["inputSchema"], &arguments));
+    let (_, expected) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--include-ignored"]);
+    let actual = server.send(&json!({
+        "jsonrpc": "2.0", "id": 202, "method": "tools/call",
+        "params": {"name": "branch.hygiene", "arguments": arguments}
+    }));
+    assert_eq!(actual["result"]["structuredContent"], expected);
+}
+
+#[test]
 fn empty_path_arrays_are_rejected_like_clap() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

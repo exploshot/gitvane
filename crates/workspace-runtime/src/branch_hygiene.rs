@@ -1,14 +1,59 @@
 use crate::mutations::MutationOperation;
 use git_engine::{BranchCleanupCondition, MergeCleanupCandidate};
+use shared_errors::Error;
 use shared_errors::Result as SharedResult;
 use shared_types::{
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchWorktreeCleanliness,
-    MergeCleanup,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchRemovalOutcome,
+    BranchRemovalRequest, BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup,
 };
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
+use std::path::Path;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+const MEASURE_OPERATION: &str = "measure_worktree_bytes";
+const WORKTREE_SIZE_OVERFLOW: &str = "worktree byte count exceeds u64";
+
+pub fn worktree_logical_bytes(path: &Path) -> SharedResult<u64> {
+    let mut pending = vec![path.to_path_buf()];
+    let mut bytes = 0_u64;
+    while let Some(current) = pending.pop() {
+        let metadata = match std::fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Error::Worktree {
+                    operation: MEASURE_OPERATION,
+                    detail: format!("{}: {error}", current.display()),
+                });
+            }
+            Err(error) => {
+                return Err(Error::Worktree {
+                    operation: MEASURE_OPERATION,
+                    detail: format!("{}: {error}", current.display()),
+                });
+            }
+        };
+        if metadata.is_dir() {
+            for entry in std::fs::read_dir(&current).map_err(|error| Error::Worktree {
+                operation: MEASURE_OPERATION,
+                detail: format!("{}: {error}", current.display()),
+            })? {
+                let entry = entry.map_err(|error| Error::Worktree {
+                    operation: MEASURE_OPERATION,
+                    detail: format!("{}: {error}", current.display()),
+                })?;
+                pending.push(entry.path());
+            }
+        } else {
+            bytes = bytes.checked_add(metadata.len()).ok_or_else(|| Error::Worktree {
+                operation: MEASURE_OPERATION,
+                detail: WORKTREE_SIZE_OVERFLOW.to_owned(),
+            })?;
+        }
+    }
+    Ok(bytes)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchCleanupSkipReason {
@@ -18,7 +63,7 @@ pub enum BranchCleanupSkipReason {
     CurrentWorktree,
     Locked,
     Dirty,
-    Ignored,
+    Ignored(Vec<String>),
     StatusUnavailable,
     MultipleWorktrees,
     TipUnavailable,
@@ -34,13 +79,31 @@ impl fmt::Display for BranchCleanupSkipReason {
             Self::CurrentWorktree => "current worktree",
             Self::Locked => "locked",
             Self::Dirty => "dirty",
-            Self::Ignored => "ignored",
+            Self::Ignored(_) => "ignored",
             Self::StatusUnavailable => "status unavailable",
             Self::MultipleWorktrees => "multiple worktrees",
             Self::TipUnavailable => "tip unavailable",
             Self::Refused(reason) => reason,
         };
         formatter.write_str(reason)
+    }
+}
+
+impl BranchCleanupSkipReason {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Head => "head",
+            Self::Base => "base",
+            Self::MainWorktree => "mainWorktree",
+            Self::CurrentWorktree => "currentWorktree",
+            Self::Locked => "locked",
+            Self::Dirty => "dirty",
+            Self::Ignored(_) => "ignoredContent",
+            Self::StatusUnavailable => "statusUnavailable",
+            Self::MultipleWorktrees => "multipleWorktrees",
+            Self::TipUnavailable => "tipUnavailable",
+            Self::Refused(_) => "refused",
+        }
     }
 }
 
@@ -69,6 +132,7 @@ pub enum BranchCleanupAction {
 
 pub struct BranchCleanupRun<E> {
     pub actions: Vec<BranchCleanupAction>,
+    pub worktree_logical_bytes: HashMap<String, u64>,
     pub error: Option<E>,
 }
 
@@ -80,12 +144,27 @@ pub fn classify(repo_path: &str, base_ref: &str) -> SharedResult<BranchHygieneRe
     )
 }
 
-pub fn cleanup_plan(report: &BranchHygieneReport) -> Vec<BranchCleanupDecision> {
+pub fn remove(
+    repo_path: &str,
+    base_ref: &str,
+    request: &BranchRemovalRequest,
+) -> SharedResult<BranchRemovalOutcome> {
+    git_engine::remove_branch_and_worktree(repo_path, base_ref, request)
+}
+
+pub fn undo(repo_path: &str, branch_name: &str) -> SharedResult<BranchRemovalUndo> {
+    git_engine::undo_branch_removal(repo_path, branch_name)
+}
+
+pub fn cleanup_plan(
+    report: &BranchHygieneReport,
+    include_ignored: bool,
+) -> Vec<BranchCleanupDecision> {
     let mut decisions: Vec<_> = report
         .entries
         .iter()
         .filter(|entry| is_removable_verdict(&entry.verdict))
-        .map(|entry| cleanup_decision(entry, &report.base_ref_name))
+        .map(|entry| cleanup_decision(entry, &report.base_ref_name, include_ignored))
         .collect();
     if let Some(base_branch) = report.base_ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         && !report.entries.iter().any(|entry| entry.branch_name == base_branch)
@@ -98,9 +177,11 @@ pub fn cleanup_plan(report: &BranchHygieneReport) -> Vec<BranchCleanupDecision> 
     decisions
 }
 
-pub async fn execute_cleanup<F, Fut, E, R>(
+pub async fn execute_cleanup<F, Fut, E, R, M>(
     report: &BranchHygieneReport,
     dry_run: bool,
+    include_ignored: bool,
+    mut measure: M,
     mut mutate: F,
     refusal_reason: R,
 ) -> BranchCleanupRun<E>
@@ -108,9 +189,11 @@ where
     F: FnMut(MutationOperation) -> Fut,
     Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
     R: Fn(&E) -> Option<BranchCleanupSkipReason>,
+    M: FnMut(&Path) -> SharedResult<u64>,
 {
     let mut actions = Vec::new();
-    for decision in cleanup_plan(report) {
+    let mut worktree_logical_bytes = HashMap::new();
+    for decision in cleanup_plan(report, include_ignored) {
         match decision {
             BranchCleanupDecision::Skip { branch_name, reason } => {
                 actions.push(BranchCleanupAction::Skip { branch_name, reason });
@@ -124,17 +207,25 @@ where
                     actions.push(BranchCleanupAction::WouldRemoveBranch { branch_name });
                     continue;
                 }
+                let measured_bytes =
+                    worktree_path.as_deref().and_then(|path| measure(Path::new(path)).ok());
                 let operation = MutationOperation::CleanupBranch {
                     candidate: MergeCleanupCandidate { branch_name: branch_name.clone(), tip_oid },
                     condition: BranchCleanupCondition::Hygiene {
                         base_ref: report.base_ref.clone(),
                         base_tip_oid: report.base_tip_oid.clone(),
                         verdict,
+                        include_ignored,
                     },
                 };
                 match mutate(operation).await {
                     Ok(outcome) => {
                         if let Some(path) = outcome.worktree_removed {
+                            if worktree_path.as_deref() == Some(path.as_str())
+                                && let Some(bytes) = measured_bytes
+                            {
+                                worktree_logical_bytes.insert(path.clone(), bytes);
+                            }
                             actions
                                 .push(BranchCleanupAction::RemovedWorktree { worktree_path: path });
                         }
@@ -143,20 +234,39 @@ where
                         }
                     }
                     Err(error) => {
-                        if let Some(reason) = refusal_reason(&error) {
+                        if let Some(mut reason) = refusal_reason(&error) {
+                            if matches!(reason, BranchCleanupSkipReason::Ignored(_))
+                                && let Some(path) = &worktree_path
+                            {
+                                reason = match git_engine::ignored_worktree_top_level_paths(path) {
+                                    Ok(paths) => BranchCleanupSkipReason::Ignored(paths),
+                                    Err(_) => BranchCleanupSkipReason::StatusUnavailable,
+                                };
+                            }
                             actions.push(BranchCleanupAction::Skip { branch_name, reason });
                         } else {
-                            return BranchCleanupRun { actions, error: Some(error) };
+                            return BranchCleanupRun {
+                                actions,
+                                worktree_logical_bytes,
+                                error: Some(error),
+                            };
                         }
                     }
                 }
             }
         }
     }
-    BranchCleanupRun { actions, error: None }
+    BranchCleanupRun { actions, worktree_logical_bytes, error: None }
 }
 
-fn cleanup_decision(entry: &BranchHygieneEntry, base_ref_name: &str) -> BranchCleanupDecision {
+fn cleanup_decision(
+    entry: &BranchHygieneEntry,
+    base_ref_name: &str,
+    include_ignored: bool,
+) -> BranchCleanupDecision {
+    let ignored_worktree = entry.worktrees.iter().find(|worktree| {
+        !include_ignored && worktree.cleanliness == BranchWorktreeCleanliness::Ignored
+    });
     let reason = if entry.is_head {
         Some(BranchCleanupSkipReason::Head)
     } else if format!("{LOCAL_BRANCH_REF_PREFIX}{}", entry.branch_name) == base_ref_name {
@@ -173,12 +283,11 @@ fn cleanup_decision(entry: &BranchHygieneEntry, base_ref_name: &str) -> BranchCl
         .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Dirty)
     {
         Some(BranchCleanupSkipReason::Dirty)
-    } else if entry
-        .worktrees
-        .iter()
-        .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Ignored)
-    {
-        Some(BranchCleanupSkipReason::Ignored)
+    } else if let Some(worktree) = ignored_worktree {
+        Some(match git_engine::ignored_worktree_top_level_paths(&worktree.path) {
+            Ok(paths) => BranchCleanupSkipReason::Ignored(paths),
+            Err(_) => BranchCleanupSkipReason::StatusUnavailable,
+        })
     } else if entry.worktrees.iter().any(|worktree| {
         worktree.cleanliness == BranchWorktreeCleanliness::Unavailable && !worktree.prunable
     }) {

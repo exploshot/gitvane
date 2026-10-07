@@ -571,13 +571,48 @@ fn worktree_prune_removes_administrative_files_for_a_missing_directory() {
     let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
-    let pruned = reply["result"]["data"].as_array().unwrap();
+    let pruned = reply["result"]["data"]["prunedRegistrations"].as_array().unwrap();
     let expected_population = 1;
     assert_eq!(pruned.len(), expected_population);
     assert_eq!(pruned[0]["path"], path);
+    assert_eq!(reply["result"]["data"]["unrecoveredStagedPaths"], serde_json::json!([]));
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert!(repo.find_worktree("wt-prune").is_err());
+}
+
+#[test]
+fn worktree_prune_lists_unrecovered_staging_without_deleting_it() {
+    const STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+    const STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
+    const STAGED_FILE: &str = "artifact";
+
+    let fixture = common::repository();
+    let staging_dir =
+        fixture.temp.path().join(STAGING_DIRECTORY).join(format!("{STAGING_PREFIX}fixture"));
+    std::fs::create_dir_all(&staging_dir).unwrap();
+    std::fs::write(staging_dir.join(STAGED_FILE), b"fixture").unwrap();
+    let legacy = fixture.temp.path().join(format!("{STAGING_PREFIX}legacy"));
+    std::fs::create_dir(&legacy).unwrap();
+    std::fs::write(legacy.join(STAGED_FILE), b"legacy").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["prunedRegistrations"], serde_json::json!([]));
+    assert_eq!(data["unrecoveredStagedPaths"], serde_json::json!([legacy, staging_dir]));
+    assert!(legacy.join(STAGED_FILE).exists());
+    assert!(staging_dir.join(STAGED_FILE).exists());
+
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let human = String::from_utf8(output.stdout).unwrap();
+    assert!(human.contains(&format!("Unrecovered staged directory {}", legacy.display())));
+    assert!(human.contains(&format!("Unrecovered staged directory {}", staging_dir.display())));
+    assert!(legacy.join(STAGED_FILE).exists());
+    assert!(staging_dir.join(STAGED_FILE).exists());
 }
 
 #[test]

@@ -70,6 +70,7 @@ async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
             base: Some("HEAD".to_owned()),
             cleanup: false,
             dry_run: false,
+            include_ignored: false,
         },
         &target,
     )
@@ -94,6 +95,7 @@ async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
             base: None,
             cleanup: false,
             dry_run: false,
+            include_ignored: false,
         },
         &target,
     )

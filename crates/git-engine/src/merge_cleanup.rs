@@ -60,6 +60,10 @@ const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
 #[cfg(unix)]
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 
+#[cfg(test)]
+#[path = "../tests/unit/merge_cleanup.rs"]
+mod tests;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MergeCleanupCandidate {
@@ -70,7 +74,12 @@ pub struct MergeCleanupCandidate {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum BranchCleanupCondition {
     Head,
-    Hygiene { base_ref: String, base_tip_oid: String, verdict: Box<BranchHygieneVerdict> },
+    Hygiene {
+        base_ref: String,
+        base_tip_oid: String,
+        verdict: Box<BranchHygieneVerdict>,
+        include_ignored: bool,
+    },
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {
@@ -126,6 +135,19 @@ fn refuse_worktree_cleanup_blocker(path: &str, blocker: CleanupWorktreeBlocker) 
         CleanupWorktreeBlocker::Ignored { count } => {
             Error::WorktreeRemoveIgnored { worktree_path: path.to_owned(), count }
         }
+    }
+}
+
+fn check_cleanup_worktree(
+    linked: &Repository,
+    path: &str,
+    environment: GitEnvironmentPolicy,
+    allow_ignored: bool,
+) -> Result<(), Error> {
+    match cleanup_worktree_blocker(linked, environment)? {
+        Some(CleanupWorktreeBlocker::Ignored { .. }) if allow_ignored => Ok(()),
+        Some(blocker) => Err(refuse_worktree_cleanup_blocker(path, blocker)),
+        None => Ok(()),
     }
 }
 
@@ -298,19 +320,8 @@ fn copy_checkout(
     Ok(entries)
 }
 
-fn remove_snapshot_checkout(
-    root: &std::path::Path,
-    entries: &[SnapshotEntry],
-) -> Result<(), Error> {
-    for entry in entries.iter().rev() {
-        let path = root.join(&entry.relative);
-        let result = match entry.kind {
-            SnapshotKind::Directory => std::fs::remove_dir(path),
-            SnapshotKind::File | SnapshotKind::Symlink => std::fs::remove_file(path),
-        };
-        result.map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    }
-    std::fs::remove_dir(root)
+fn remove_snapshot_checkout(root: &std::path::Path) -> Result<(), Error> {
+    crate::staged_directory_removal::remove_staged_directory_with(root, std::fs::remove_dir_all)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
@@ -764,7 +775,7 @@ pub fn cleanup_branch(
                 return Err(refused(&candidate.branch_name, NOT_MERGED));
             }
         }
-        BranchCleanupCondition::Hygiene { base_ref, base_tip_oid, verdict } => {
+        BranchCleanupCondition::Hygiene { base_ref, base_tip_oid, verdict, .. } => {
             let base_reference = repo
                 .resolve_reference_from_short_name(base_ref)
                 .map_err(|error| git_err(OPERATION, error))?;
@@ -797,6 +808,8 @@ pub fn cleanup_branch(
             }
         }
     }
+    let allow_ignored =
+        matches!(condition, BranchCleanupCondition::Hygiene { include_ignored: true, .. });
     let worktrees = list_worktrees(repo_path)?;
     let mut bound = None;
     for worktree in &worktrees {
@@ -831,9 +844,7 @@ pub fn cleanup_branch(
             if state.worktree.locked {
                 return Err(Error::WorktreeRemoveLocked { worktree_path: worktree.path.clone() });
             }
-            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
-                return Err(refuse_worktree_cleanup_blocker(&worktree.path, blocker));
-            }
+            check_cleanup_worktree(&linked, &worktree.path, environment, allow_ignored)?;
             if bound.is_some() {
                 return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
             }
@@ -870,9 +881,7 @@ pub fn cleanup_branch(
             if linked.state() != RepositoryState::Clean {
                 return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
             }
-            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
-                return Err(refuse_worktree_cleanup_blocker(path, blocker));
-            }
+            check_cleanup_worktree(&linked, path, environment, allow_ignored)?;
             linked.set_head_detached(tip).map_err(|error| git_err(OPERATION, error))
         })();
         if let Err(error) = preparation {
@@ -927,9 +936,7 @@ pub fn cleanup_branch(
         }
         let removal = (|| -> Result<(), Error> {
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
-            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
-                return Err(refuse_worktree_cleanup_blocker(path, blocker));
-            }
+            check_cleanup_worktree(&linked, path, environment, allow_ignored)?;
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -960,7 +967,7 @@ pub fn cleanup_branch(
             return Err(error);
         }
         let removal = (|| -> Result<(), Error> {
-            remove_snapshot_checkout(&recovery, &entries)?;
+            remove_snapshot_checkout(&recovery)?;
             let directory = recovery.parent().ok_or_else(|| Error::Git {
                 operation: OPERATION,
                 detail: OPERATION_ACTIVE.to_owned(),

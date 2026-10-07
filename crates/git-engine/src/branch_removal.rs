@@ -11,7 +11,7 @@ use crate::{
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     validation::local_branch_name_is_valid,
-    worktrees::{get_worktree_state, list_worktrees, remove_worktree},
+    worktrees::{get_worktree_state, list_worktrees, remove_ignored_only_worktree},
 };
 
 // see NGG-445
@@ -143,7 +143,7 @@ pub fn remove_branch_and_worktree(
 
     let removed_worktree_path = match &bound_worktree {
         Some(worktree) => {
-            remove_worktree(repo_path, &worktree.path, 0)?;
+            remove_ignored_only_worktree(repo_path, &worktree.path)?;
             Some(worktree.path.clone())
         }
         None => None,

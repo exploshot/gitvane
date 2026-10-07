@@ -136,6 +136,60 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
     checkout.release().expect("release checkout");
 }
 
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn released_run_lease_unlocks_retained_checkout_coordination() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let _repository = git2::Repository::init(root.path()).expect("repository initialized");
+    let path = root.path().canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let admission = Arc::new(scope.admit(&path).expect("repository admission"));
+    let leases = Arc::new(
+        LeaseService::new(2, Arc::new(SystemLeaseClock::default())).expect("lease service"),
+    );
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let run_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
+
+    let run = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .expect("run lease");
+    let inherited = run
+        .clone_coordination_guard_for_test()
+        .expect("duplicate coordination descriptor")
+        .expect("run coordination descriptor");
+    run.release().expect("release run lease");
+    let checkout = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("checkout after release with retained descriptor");
+    assert!(inherited.metadata().is_ok());
+    checkout.release().expect("release checkout");
+
+    let run = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .expect("run lease");
+    let inherited = run
+        .clone_coordination_guard_for_test()
+        .expect("duplicate coordination descriptor")
+        .expect("run coordination descriptor");
+    drop(run);
+    let checkout = hold_repository_lease(scope, admission, REQUESTER_OWNER, INCUMBENT_TASK)
+        .expect("checkout after drop with retained descriptor");
+    assert!(inherited.metadata().is_ok());
+    checkout.release().expect("release checkout");
+}
+
 fn assert_handoff_parse_child_refuses(executable: &Path, descriptor: &str, fence: &str) {
     let output = Command::new(executable)
         .args(["--exact", HANDOFF_PARSE_TEST_NAME, "--nocapture"])

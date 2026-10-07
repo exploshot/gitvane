@@ -353,7 +353,7 @@ pub struct RepositoryLocalLeasePermit {
     backend: RepositoryLocalLeaseBackend,
     grant: RepositoryLeaseGrant,
     lock: File,
-    _coordination_guard: Option<File>,
+    coordination_guard: Option<File>,
     control: File,
     instance: String,
     lock_id: Id,
@@ -414,6 +414,10 @@ impl RepositoryLocalLeasePermit {
         rustix::io::fcntl_setfd(&handoff.descriptor, rustix::io::FdFlags::empty()).map_err(io)?;
         Ok(handoff)
     }
+    #[cfg(feature = "lease-test-support")]
+    pub fn clone_coordination_guard_for_test(&self) -> LeaseResult<Option<File>> {
+        self.coordination_guard.as_ref().map(|file| file.try_clone().map_err(state)).transpose()
+    }
     pub fn in_process_handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
         self.backend.validate()?;
         let descriptor = self.lock.try_clone().map_err(state)?;
@@ -439,6 +443,9 @@ impl Drop for RepositoryLocalLeasePermit {
         unlock_during_drop(&self.control, &self.backend);
         if !self.inherited {
             unlock_during_drop(&self.lock, &self.backend);
+        }
+        if let Some(coordination_guard) = &self.coordination_guard {
+            unlock_during_drop(coordination_guard, &self.backend);
         }
     }
 }
@@ -536,10 +543,13 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
         }
         let validation = self.backend.validate();
         let close = self.close_record(true);
-        let release = match close {
-            Ok(()) => flock(&self.lock, FlockOperation::Unlock).map_err(io),
-            Err(error) => Err(error),
-        };
+        let release = close.and_then(|()| {
+            flock(&self.lock, FlockOperation::Unlock).map_err(io)?;
+            if let Some(coordination_guard) = &self.coordination_guard {
+                flock(coordination_guard, FlockOperation::Unlock).map_err(io)?;
+            }
+            Ok(())
+        });
         match validation {
             Ok(()) => release,
             Err(error) => Err(error),
@@ -726,7 +736,7 @@ impl RepositoryLocalLeaseBackend {
             backend: self.copy(),
             grant: RepositoryLeaseGrant::new(self.common.clone(), record)?,
             lock,
-            _coordination_guard: coordination_guard,
+            coordination_guard,
             control,
             instance: state.instance,
             lock_id: state.lock,
@@ -776,7 +786,7 @@ impl RepositoryLocalLeaseBackend {
             backend: self.copy(),
             grant,
             lock,
-            _coordination_guard: None,
+            coordination_guard: None,
             control,
             instance: state.instance,
             lock_id: state.lock,

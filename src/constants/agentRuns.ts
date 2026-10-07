@@ -4,6 +4,7 @@ export const AGENT_RUN_PAGE_LIMIT = 100
 export const AGENT_HISTORY_CHUNK_MAX_BYTES = 64 * 1024
 export const AGENT_HISTORY_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 export const AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS = 60_000
+export const AGENT_POOL_OBSERVABILITY_REFRESH_MS = 15_000
 export const AGENT_HISTORY_INVALID_CURSOR = 'Invalid agent history cursor or limit'
 export const AGENT_HISTORY_INVALID_RESPONSE = 'Invalid agent history response'
 export const AGENT_HISTORY_INVALID_ARTIFACT = 'Invalid artifact read'
@@ -89,7 +90,7 @@ export const AGENT_RUN_COPY = {
   poolReleased: 'Released',
   poolActive: 'Active',
   poolUnknown: 'Unknown',
-  poolRequeued: 'Requeued due to',
+  poolLimitRecorded: 'Recorded limit',
   poolLimitSource: 'Source',
   poolReset: 'Reset',
   poolResetAbsent: 'Reset time unavailable',

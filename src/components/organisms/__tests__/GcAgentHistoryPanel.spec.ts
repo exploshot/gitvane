@@ -1,12 +1,14 @@
-import { mount, flushPromises } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount, flushPromises } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
-import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_RUN_COPY } from '@/constants/agentRuns'
+import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_POOL_OBSERVABILITY_REFRESH_MS, AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 import type { ModelPoolObservability } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({ getAgentRunDetail: vi.fn(), getModelPoolObservability: vi.fn(), readAgentArtifactChunk: vi.fn() }))
 vi.mock('@/api/agentRuns', () => mocks)
+enableAutoUnmount(afterEach)
+afterEach(() => { vi.useRealTimers() })
 
 const TAKEN_AT_MS = Date.UTC(2026, 9, 7, 9)
 const RESET_AT_MS = Date.UTC(2026, 9, 7, 10)
@@ -60,11 +62,11 @@ describe('GcAgentHistoryPanel', () => {
     expect(reopened.findAll('[data-ui="agent-history.pool-bindings"] li')).toHaveLength(3)
     expect(reopened.get('[data-ui="agent-history.pool-bindings"]').text()).toContain('claude')
     expect(reopened.get('[data-ui="agent-history.pool-bindings"]').text()).toContain(AGENT_RUN_COPY.poolLanes.subscriptionCli)
-    expect(reopened.get('[data-ui="agent-history.pool-requeue.1"]').text()).toContain(AGENT_RUN_COPY.poolLimitKinds.rate)
-    expect(reopened.get('[data-ui="agent-history.pool-requeue.2"]').text()).toContain(AGENT_RUN_COPY.poolLimitKinds.spendCap)
-    expect(reopened.get('[data-ui="agent-history.pool-requeue.1"]').text()).toContain('vendor_limit')
-    expect(reopened.get('[data-ui="agent-history.pool-requeue.1"]').text()).toContain(new Date(RESET_AT_MS).toLocaleString('en'))
-    expect(reopened.findAll('[data-ui^="agent-history.pool-requeue."]')).toHaveLength(2)
+    expect(reopened.get('[data-ui="agent-history.pool-limit.1"]').text()).toContain(AGENT_RUN_COPY.poolLimitKinds.rate)
+    expect(reopened.get('[data-ui="agent-history.pool-limit.2"]').text()).toContain(AGENT_RUN_COPY.poolLimitKinds.spendCap)
+    expect(reopened.get('[data-ui="agent-history.pool-limit.1"]').text()).toContain('vendor_limit')
+    expect(reopened.get('[data-ui="agent-history.pool-limit.1"]').text()).toContain(new Date(RESET_AT_MS).toLocaleString('en'))
+    expect(reopened.findAll('[data-ui^="agent-history.pool-limit."]')).toHaveLength(2)
     const accounts = reopened.findAll('[data-ui="agent-history.pool-accounts"] li')
     expect(accounts).toHaveLength(3)
     expect(accounts[0].text()).toContain(ACCOUNT_IDS[0])
@@ -76,6 +78,59 @@ describe('GcAgentHistoryPanel', () => {
     expect(samples).toHaveLength(2)
     expect(samples[0].text()).toContain(`${AGENT_RUN_COPY.poolEligible}: 3`)
     expect(samples[1].text()).toContain(`${AGENT_RUN_COPY.poolCooling}: 2`)
+  })
+
+  it('records a completed run limit without claiming a requeue', async () => {
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run: agentRun({ state: 'completed' }), worktreeAvailability: 'none', steps: [], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null,
+    })
+    mocks.getModelPoolObservability.mockResolvedValueOnce({ available: {
+      ...persistedPool.available, bindings: [persistedPool.available.bindings[0]],
+    } })
+    const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
+    await flushPromises()
+    const limit = wrapper.get('[data-ui="agent-history.pool-bindings"] li').text()
+    expect(limit).toContain(AGENT_RUN_COPY.poolLimitRecorded)
+    expect(limit).not.toContain('Requeued')
+    expect(wrapper.findAll('[data-ui="agent-history.pool-bindings"] li')).toHaveLength(1)
+  })
+
+  it('refreshes pool-wide activity while the selected run is unchanged', async () => {
+    vi.useFakeTimers()
+    const changedPool: ModelPoolObservability = { available: {
+      ...persistedPool.available,
+      accounts: persistedPool.available.accounts.map((account, index) =>
+        index === 0 ? { ...account, leaseCount: 4 } : account),
+      capacity: [
+        { observedAtMs: TAKEN_AT_MS + 3, eligibleSlots: 4, coolingSlots: 0 },
+        ...persistedPool.available.capacity,
+      ],
+    } }
+    let resolveRefresh: (value: ModelPoolObservability) => void = () => { throw new Error('pool refresh missing') }
+    mocks.getModelPoolObservability.mockResolvedValueOnce(persistedPool)
+      .mockImplementationOnce(() => new Promise<ModelPoolObservability>(resolve => { resolveRefresh = resolve }))
+      .mockResolvedValueOnce('unavailable')
+    const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-history.pool-accounts"]').text()).toContain(`${AGENT_RUN_COPY.poolLeases}: 1`)
+    await vi.advanceTimersByTimeAsync(AGENT_POOL_OBSERVABILITY_REFRESH_MS)
+    expect(mocks.getModelPoolObservability).toHaveBeenCalledTimes(2)
+    expect(mocks.getAgentRunDetail).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="agent-history.pool-ready"]').text()).toContain(`${AGENT_RUN_COPY.poolLeases}: 1`)
+    await vi.advanceTimersByTimeAsync(AGENT_POOL_OBSERVABILITY_REFRESH_MS)
+    expect(mocks.getModelPoolObservability).toHaveBeenCalledTimes(2)
+    resolveRefresh(changedPool)
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="agent-history.pool-accounts"] li')[0].text()).toContain(`${AGENT_RUN_COPY.poolLeases}: 4`)
+    expect(wrapper.findAll('[data-ui="agent-history.pool-capacity"] li')[2].text()).toContain(`${AGENT_RUN_COPY.poolEligible}: 4`)
+    await vi.advanceTimersByTimeAsync(AGENT_POOL_OBSERVABILITY_REFRESH_MS)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-history.pool-unavailable"]').text()).toContain(AGENT_RUN_COPY.poolUnavailable)
+    expect(wrapper.find('[data-ui="agent-history.pool-ready"]').exists()).toBe(false)
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(AGENT_POOL_OBSERVABILITY_REFRESH_MS)
+    expect(mocks.getModelPoolObservability).toHaveBeenCalledTimes(3)
   })
 
   it('keeps run history visible when pool history is unavailable and retries the pool read', async () => {

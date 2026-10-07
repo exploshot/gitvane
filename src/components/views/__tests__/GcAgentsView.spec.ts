@@ -8,6 +8,7 @@ import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_RUN_COPY, AGENT_RUN_PAGE_LIMIT, AG
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useAgentRunsStore } from '@/stores/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -139,6 +140,48 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
     expect(wrapper.get('.agents-flow-list').text()).not.toContain(foreign.runId)
     expect(wrapper.get('.agents-flow-main').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+  })
+
+  it('shows an unavailable recorded log for an unlisted deep-linked run', async () => {
+    const unlistedId = '00000000000000000000000000000002'
+    const { wrapper } = mountView(AGENT_TEST_REPOSITORY, unlistedId)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(mocks.getAgentRunDetail).not.toHaveBeenCalledWith(unlistedId, null, null)
+  })
+
+  it('hides cached run detail, publication and flow rows after a subscription failure', async () => {
+    const run = agentRun({ kind: 'author', state: 'completed' })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
+    const { wrapper, pinia } = mountView(AGENT_TEST_REPOSITORY, run.runId)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(run.runId)
+    expect(wrapper.find(`[data-ui="agent-author.publish.${run.runId}"]`).exists()).toBe(true)
+
+    const subscriptionFailure = mocks.subscribeAgentRuns.mock.calls[0][4] as (error: Error) => void
+    subscriptionFailure(new Error('subscription failed'))
+    await flushPromises()
+
+    const store = useAgentRunsStore(pinia)
+    expect(store.phase).toBe('error')
+    expect(store.runs[run.runId]).toBeDefined()
+    expect(wrapper.get('[data-ui="agent-runs.error"]').text()).toContain(AGENT_RUN_COPY.failed)
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.find('[data-ui="agent-history.ready"]').exists()).toBe(false)
+    expect(wrapper.find(`[data-ui="agent-author.publish.${run.runId}"]`).exists()).toBe(false)
+    expect(wrapper.find(`[data-ui="agent-workspace.run.${run.runId}"]`).exists()).toBe(false)
+    expect(wrapper.find('[data-run-id]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-workspace.open-worktree"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="agent-workspace.view-flow"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-ui="agent-workspace.ownership.toggle"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logUnavailable)
+    await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
+    expect(wrapper.get('.agents-flow-list').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('.agents-flow-list').text()).not.toContain(run.runId)
+    expect(wrapper.get('.agents-flow-main').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.map"]').text()).toContain(AGENT_RUN_COPY.unavailable)
   })
 
   it('reads recorded log artifacts into Output and filters Raw log lines', async () => {

@@ -80,7 +80,7 @@ const mapY = ref(0)
 let mapDrag: { x: number; y: number; left: number; top: number } | null = null
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
 const historyPanel = ref<InstanceType<typeof GcAgentHistoryPanel> | null>(null)
-const selectedRun = computed(() => selectedRunId.value === null || repository.repoPath === null
+const selectedRun = computed(() => agentRuns.phase !== 'ready' || selectedRunId.value === null || repository.repoPath === null
   || agentRuns.repositoryPath !== repository.repoPath ? null : agentRuns.runs[selectedRunId.value] ?? null)
 const selectedRunUnavailable = computed(() => selectedRunId.value !== null
   && agentRuns.phase !== 'loading' && selectedRun.value === null)
@@ -93,7 +93,8 @@ const receipts = computed(() => agentBus.rows.filter(row => row.delivery !== nul
 const completedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'succeeded').length ?? 0)
 const failedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'failed').length ?? 0)
 const artifactBytes = computed(() => detail.value?.artifacts.reduce((total, artifact) => total + artifact.sizeBytes, 0) ?? 0)
-const runList = computed(() => Object.values(agentRuns.runs).sort((a, b) => b.createdAtMs - a.createdAtMs))
+const runList = computed(() => agentRuns.phase === 'ready'
+  ? Object.values(agentRuns.runs).sort((a, b) => b.createdAtMs - a.createdAtMs) : [])
 const matchingRuns = computed(() => {
   const query = runQuery.value.trim().toLocaleLowerCase()
   return query.length === 0 ? runList.value : runList.value.filter(run =>
@@ -111,6 +112,7 @@ const latestUpdateText = computed(() => {
 const consoleLines = computed(() => {
   if (consoleTab.value === 'comments') return AGENT_WORKBENCH_COPY.commentsUnlinked
   if (selectedRunId.value === null) return AGENT_WORKBENCH_COPY.logUnavailable
+  if (selectedRunUnavailable.value) return AGENT_WORKBENCH_COPY.logUnavailable
   if (history.value.phase === 'unavailable' || history.value.phase === 'error') return AGENT_WORKBENCH_COPY.logUnavailable
   if (history.value.phase === 'loading') return AGENT_WORKBENCH_COPY.logLoading
   if (recordedLog.value.phase === 'loading') return AGENT_WORKBENCH_COPY.logLoading
@@ -628,7 +630,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 </section>
               </template>
             </div>
-            <div class="agents-rail-footer">
+            <div v-if="agentRuns.phase === 'ready'" class="agents-rail-footer">
               <button
                 type="button"
                 class="agents-ownership-toggle"
@@ -1042,7 +1044,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             </div>
           </div>
           <GcEmptyState
-            v-if="agentRuns.phase === 'repositoryUnavailable'"
+            v-if="agentRuns.phase === 'repositoryUnavailable' || agentRuns.phase === 'error'"
             icon="warning"
             :line="AGENT_RUN_COPY.unavailable"
           />

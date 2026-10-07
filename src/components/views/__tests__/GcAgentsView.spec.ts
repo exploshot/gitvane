@@ -5,6 +5,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { AGENT_RUN_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import type { AgentRun } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
@@ -484,6 +485,74 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
     expect(shell.activeView).toBe('home')
     expect(workspace.activeTabId).toBe(reviewTabId)
+  })
+
+  it.each([
+    ['loadState', 'repository_not_in_session'],
+    ['refreshState', 'repository_path_unavailable'],
+  ] as const)('shows an unavailable return target when the originating tab has a %s failure after mount', async (failureState, code) => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const repository = useRepositoryStore(pinia)
+    const shell = useShellStore(pinia)
+    const originTabId = workspace.openRepositoryTab(AGENT_TEST_REPOSITORY)
+    repository.repoPath = AGENT_TEST_REPOSITORY
+    repository.loadState = 'ready'
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    workspace.openRepositoryTab(OTHER_REPOSITORY)
+    repository.repoPath = OTHER_REPOSITORY
+    const reviewTabId = workspace.openLocalReviewTab({ repoPath: AGENT_TEST_REPOSITORY, localPullRequestId: LOCAL_REVIEW_ID }, 'Review one')
+    shell.navigate({ view: 'review', surface: shell.repositorySurface })
+    shell.openAgentRun(agentRun().runId)
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToRepository)
+    const originState = repository.resolveTab(originTabId)!.state
+    originState[failureState] = 'error'
+    if (failureState === 'loadState') originState.error = { code, message: AGENT_WORKSPACE_COPY.repositoryUnavailable }
+    else originState.refreshError = { code, message: AGENT_WORKSPACE_COPY.repositoryUnavailable }
+    await flushPromises()
+
+    expect(workspace.tabFor(originTabId)?.available).toBe(true)
+    expect(originState.repoPath).toBe(AGENT_TEST_REPOSITORY)
+    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(shell.activeView).toBe('home')
+    expect(workspace.activeTabId).toBe(reviewTabId)
+  })
+
+  it('returns to the repository after a recoverable refresh error on the originating tab', async () => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const repository = useRepositoryStore(pinia)
+    const shell = useShellStore(pinia)
+    const originTabId = workspace.openRepositoryTab(AGENT_TEST_REPOSITORY)
+    repository.repoPath = AGENT_TEST_REPOSITORY
+    repository.loadState = 'ready'
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    workspace.openRepositoryTab(OTHER_REPOSITORY)
+    repository.repoPath = OTHER_REPOSITORY
+    workspace.openLocalReviewTab({ repoPath: AGENT_TEST_REPOSITORY, localPullRequestId: LOCAL_REVIEW_ID }, 'Review one')
+    shell.navigate({ view: 'review', surface: shell.repositorySurface })
+    shell.openAgentRun(agentRun().runId)
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToRepository)
+    const originState = repository.resolveTab(originTabId)!.state
+    originState.refreshState = 'error'
+    originState.refreshError = { code: 'validation', message: REFRESH_COPY.invalid }
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="agent-workspace.return-unavailable"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToRepository)
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(workspace.activeTabId).toBe(originTabId)
+    expect(repository.repoPath).toBe(AGENT_TEST_REPOSITORY)
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositorySurface).toBe('rebase')
   })
 
   it('keeps historical run surfaces open when the repository disappears and returns home', async () => {

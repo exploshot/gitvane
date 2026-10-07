@@ -60,6 +60,10 @@ const RETENTION_FANOUT_DELIVERY_PREFIX: &str = "retention-fanout-delivery-";
 const RETENTION_FANOUT_RECEIPTS: i64 = BUS_RETENTION_BATCH_SIZE as i64 * 2 + EXPECTED_ONE;
 const RETENTION_FANOUT_SCAN_START_SWEEPS: usize = 3;
 const RETENTION_FANOUT_DELETE_SWEEPS: usize = 3;
+const RETENTION_CHILD_MESSAGE_ID: &str = "retention-child-message";
+const RETENTION_ROGUE_CHILD_MESSAGE_ID: &str = "retention-rogue-child-message";
+const RETENTION_CHILD_HOP_COUNT: i64 = 1;
+const RETENTION_DELETE_PHASE: &str = "delete";
 const RETENTION_INITIAL_PREFIX: &str = "retention-initial-";
 const RETENTION_STALLED_PREFIX: &str = "retention-stalled-";
 const RETENTION_STREAM_PREFIX: &str = "retention-stream-";
@@ -782,6 +786,215 @@ fn retention_bounds_high_fanout_receipts_across_reopen_and_validates_before_dele
 }
 
 #[test]
+fn retention_hides_partially_deleted_message_and_rejects_child_between_sweeps() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    seed(&mut connection);
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let runtime = runtime();
+    let worker = worker(&directory, &clock);
+    let human_id = runtime.block_on(worker.register_gui_human()).expect("register GUI human");
+    diesel::sql_query("WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter WHERE value < ?) INSERT INTO bus_principals (id, kind, created_at_ms) SELECT ? || value, 'agent_run', 1 FROM counter")
+        .bind::<diesel::sql_types::BigInt, _>(RETENTION_FANOUT_RECEIPTS)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_PRINCIPAL_PREFIX)
+        .execute(&mut connection)
+        .expect("insert fanout principals");
+    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES (?, ?, ?, 'human', 'note', 'body', 'digest', ?, 0, ?)")
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_MESSAGE_ID)
+        .bind::<diesel::sql_types::Text, _>(THREAD_ID)
+        .bind::<diesel::sql_types::Text, _>(&human_id)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_MESSAGE_ID)
+        .bind::<diesel::sql_types::BigInt, _>(RETENTION_EARLIER_SENT_AT_MS)
+        .execute(&mut connection)
+        .expect("insert fanout message");
+    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT ? || id, ?, (SELECT seq FROM bus_messages WHERE id = ?), id, 'acked', ? FROM bus_principals WHERE id LIKE ? || '%'")
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_DELIVERY_PREFIX)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_MESSAGE_ID)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_MESSAGE_ID)
+        .bind::<diesel::sql_types::BigInt, _>(RETENTION_EARLIER_SENT_AT_MS)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_PRINCIPAL_PREFIX)
+        .execute(&mut connection)
+        .expect("insert fanout receipts");
+    assert!(RETENTION_FANOUT_RECEIPTS > i64::from(BUS_RETENTION_BATCH_SIZE));
+    assert_eq!(table_count(&mut connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), RETENTION_FANOUT_RECEIPTS);
+
+    assert_eq!(
+        runtime
+            .block_on(worker.gui_conversation_page(
+                human_id.clone(),
+                RETENTION_START_SEQ,
+                EXPECTED_ONE as u32,
+            ))
+            .expect("conversation before deletion")
+            .len(),
+        EXPECTED_ONE as usize
+    );
+    for _ in 0..RETENTION_FANOUT_SCAN_START_SWEEPS {
+        let result = runtime
+            .block_on(worker.sweep_bus_retention(RETENTION_CUTOFF_MS))
+            .expect("scan fanout receipts");
+        assert_eq!(result.deleted, 0);
+        assert!(result.recipients.is_empty());
+    }
+    let deleting = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_retention_cursor WHERE receipt_message_id = ? AND receipt_phase = ?")
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_MESSAGE_ID)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_DELETE_PHASE)
+        .get_result::<CountRow>(&mut connection)
+        .expect("delete phase population");
+    assert_eq!(deleting.count, EXPECTED_ONE);
+    let first = runtime
+        .block_on(worker.sweep_bus_retention(RETENTION_CUTOFF_MS))
+        .expect("delete first receipt page");
+    assert_eq!(first.deleted, 0);
+    assert_eq!(first.recipients.len(), BUS_RETENTION_BATCH_SIZE as usize);
+    assert_eq!(
+        table_count(&mut connection, "bus_deliveries"),
+        RETENTION_FANOUT_RECEIPTS - i64::from(BUS_RETENTION_BATCH_SIZE)
+    );
+    runtime.block_on(worker.close()).expect("close worker between delete pages");
+    drop(worker);
+
+    let receipt = diesel::sql_query(
+        "SELECT id, recipient_id FROM bus_deliveries WHERE message_id = ? ORDER BY id LIMIT 1",
+    )
+    .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_MESSAGE_ID)
+    .get_result::<DeliveryIdRow>(&mut connection)
+    .expect("remaining receipt");
+    let reopened = self::worker(&directory, &clock);
+    assert!(matches!(
+        runtime.block_on(
+            reopened.sent_bus_message(human_id.clone(), RETENTION_FANOUT_MESSAGE_ID.to_owned())
+        ),
+        Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference })
+    ));
+    assert!(matches!(
+        runtime
+            .block_on(reopened.read_bus_delivery(receipt.recipient_id.clone(), receipt.id.clone())),
+        Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference })
+    ));
+    assert!(matches!(
+        runtime.block_on(
+            reopened.bus_delivery_body_bytes(receipt.recipient_id.clone(), receipt.id.clone())
+        ),
+        Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference })
+    ));
+    assert!(
+        runtime
+            .block_on(reopened.gui_conversation_page(
+                human_id.clone(),
+                RETENTION_START_SEQ,
+                EXPECTED_ONE as u32,
+            ))
+            .expect("conversation while deleting")
+            .is_empty()
+    );
+    assert!(
+        runtime
+            .block_on(reopened.gui_recent_conversation_page(human_id.clone(), EXPECTED_ONE as u32))
+            .expect("recent conversation while deleting")
+            .is_empty()
+    );
+    assert!(
+        runtime
+            .block_on(reopened.bus_page(
+                receipt.recipient_id.clone(),
+                RETENTION_START_SEQ,
+                EXPECTED_ONE as u32,
+            ))
+            .expect("page while deleting")
+            .is_empty()
+    );
+    let owner = diesel::sql_query(
+        "UPDATE bus_principals SET owner_instance = ?, owner_fence = ? WHERE id = ?",
+    )
+    .bind::<diesel::sql_types::Text, _>(OWNER_A)
+    .bind::<diesel::sql_types::BigInt, _>(OWNER_FENCE as i64)
+    .bind::<diesel::sql_types::Text, _>(&receipt.recipient_id)
+    .execute(&mut connection)
+    .expect("bind receipt owner");
+    assert_eq!(owner, EXPECTED_ONE as usize);
+    let pending = diesel::sql_query(
+        "UPDATE bus_deliveries SET state = 'pending', acked_at_ms = NULL WHERE id = ?",
+    )
+    .bind::<diesel::sql_types::Text, _>(&receipt.id)
+    .execute(&mut connection)
+    .expect("mark remaining receipt pending");
+    assert_eq!(pending, EXPECTED_ONE as usize);
+    assert_eq!(
+        runtime
+            .block_on(reopened.newest_pending_bus_delivery(receipt.recipient_id.clone()))
+            .expect("newest pending while deleting"),
+        None
+    );
+    let claim_result = runtime.block_on(reopened.claim_bus_delivery(StoredBusClaim {
+        recipient_id: receipt.recipient_id.clone(),
+        delivery_id: Some(receipt.id.clone()),
+        owner_instance: OWNER_A.to_owned(),
+        fence: OWNER_FENCE,
+        lease_ms: LEASE_MILLIS,
+    }));
+    assert!(claim_result.expect("claim while deleting").is_none());
+    let restored = diesel::sql_query(
+        "UPDATE bus_deliveries SET state = 'acked', acked_at_ms = ? WHERE id = ?",
+    )
+    .bind::<diesel::sql_types::BigInt, _>(RETENTION_EARLIER_SENT_AT_MS)
+    .bind::<diesel::sql_types::Text, _>(&receipt.id)
+    .execute(&mut connection)
+    .expect("restore remaining receipt");
+    assert_eq!(restored, EXPECTED_ONE as usize);
+    let mut child = send(vec![RECIPIENT_ID], RETENTION_CHILD_MESSAGE_ID);
+    child.parent_message_id = Some(BusMessageId(RETENTION_FANOUT_MESSAGE_ID.to_owned()));
+    child.idempotency_key = RETENTION_CHILD_MESSAGE_ID.to_owned();
+    let rejected = runtime.block_on(reopened.insert_bus_outbox(child));
+    assert!(matches!(
+        rejected,
+        Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference })
+    ));
+    let mut replay = send(vec![RECIPIENT_ID], RETENTION_FANOUT_MESSAGE_ID);
+    replay.sender_id = human_id;
+    replay.provenance = BusProvenance::Human;
+    replay.idempotency_key = RETENTION_FANOUT_MESSAGE_ID.to_owned();
+    let rejected_replay = runtime.block_on(reopened.insert_bus_outbox(replay));
+    assert!(matches!(
+        rejected_replay,
+        Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference })
+    ));
+    assert_eq!(table_count(&mut connection, "bus_messages"), EXPECTED_ONE);
+    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, parent_message_id, hop_count, sent_at_ms) VALUES (?, ?, ?, 'agent', 'note', 'body', 'digest', ?, ?, ?, ?)")
+        .bind::<diesel::sql_types::Text, _>(RETENTION_ROGUE_CHILD_MESSAGE_ID)
+        .bind::<diesel::sql_types::Text, _>(THREAD_ID)
+        .bind::<diesel::sql_types::Text, _>(SENDER_ID)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_ROGUE_CHILD_MESSAGE_ID)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_MESSAGE_ID)
+        .bind::<diesel::sql_types::BigInt, _>(RETENTION_CHILD_HOP_COUNT)
+        .bind::<diesel::sql_types::BigInt, _>(BASE_TIME)
+        .execute(&mut connection)
+        .expect("insert direct child outside bus API");
+    let interrupted = runtime.block_on(reopened.sweep_bus_retention(RETENTION_CUTOFF_MS));
+    assert!(matches!(interrupted, Err(Error::Store { operation: RETENTION_OPERATION, .. })));
+    let still_deleting = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_retention_cursor WHERE receipt_message_id = ? AND receipt_phase = ?")
+        .bind::<diesel::sql_types::Text, _>(RETENTION_FANOUT_MESSAGE_ID)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_DELETE_PHASE)
+        .get_result::<CountRow>(&mut connection)
+        .expect("delete phase after direct child");
+    assert_eq!(still_deleting.count, EXPECTED_ONE);
+    let removed = diesel::sql_query("DELETE FROM bus_messages WHERE id = ?")
+        .bind::<diesel::sql_types::Text, _>(RETENTION_ROGUE_CHILD_MESSAGE_ID)
+        .execute(&mut connection)
+        .expect("remove direct child");
+    assert_eq!(removed, EXPECTED_ONE as usize);
+    for _ in EXPECTED_ONE as usize..RETENTION_FANOUT_DELETE_SWEEPS {
+        runtime
+            .block_on(reopened.sweep_bus_retention(RETENTION_CUTOFF_MS))
+            .expect("finish receipt deletion");
+    }
+    assert_eq!(table_count(&mut connection, "bus_messages"), 0);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), 0);
+    runtime.block_on(reopened.close()).expect("close reopened worker");
+}
+
+#[test]
 fn retention_rejects_negative_ack_timestamp_after_reopen_without_deleting_receipt() {
     let directory = scratch();
     seed(&mut open(&directory));
@@ -1317,6 +1530,14 @@ fn filesystem_classifier_fails_closed() {
 struct CountRow {
     #[diesel(sql_type = diesel::sql_types::BigInt)]
     count: i64,
+}
+
+#[derive(QueryableByName)]
+struct DeliveryIdRow {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    id: String,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    recipient_id: String,
 }
 
 #[derive(QueryableByName)]

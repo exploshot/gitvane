@@ -307,8 +307,9 @@ pub(crate) fn read_bus_delivery(
     recipient_id: &str,
     delivery_id: &str,
 ) -> Result<(StoredBusDelivery, Option<String>)> {
-    let row = diesel::sql_query("SELECT d.id AS delivery_id, m.seq, m.id AS message_id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.state, d.attempts, d.claim_generation, d.leased_until_ms, d.acked_at_ms, d.refusal_reason FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.id = ? AND d.recipient_id = ?")
+    let row = diesel::sql_query("SELECT d.id AS delivery_id, m.seq, m.id AS message_id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.state, d.attempts, d.claim_generation, d.leased_until_ms, d.acked_at_ms, d.refusal_reason FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.id = ? AND d.recipient_id = ? AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = m.id AND c.receipt_phase = ?)")
         .bind::<Text, _>(delivery_id).bind::<Text, _>(recipient_id)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
         .get_result::<ReadDeliveryRow>(connection).optional()
         .map_err(sql_err(READ_OPERATION, SQL_DATABASE_SUBJECT))?
         .ok_or(Error::AgentBus { reason: AgentBusRejection::InvalidReference })?;
@@ -362,8 +363,9 @@ pub(crate) fn sent_bus_message(
     sender_id: &str,
     message_id: &str,
 ) -> Result<shared_types::agent_bus::BusMessage> {
-    let row = diesel::sql_query("SELECT seq, id, thread_id, sender_id, provenance, kind, body, sent_at_ms FROM bus_messages WHERE id = ? AND sender_id = ?")
+    let row = diesel::sql_query("SELECT m.seq, m.id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms FROM bus_messages m WHERE m.id = ? AND m.sender_id = ? AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = m.id AND c.receipt_phase = ?)")
         .bind::<Text, _>(message_id).bind::<Text, _>(sender_id)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
         .get_result::<SentMessageRow>(connection).optional()
         .map_err(sql_err(READ_OPERATION, SQL_DATABASE_SUBJECT))?
         .ok_or(Error::AgentBus { reason: AgentBusRejection::InvalidReference })?;
@@ -415,10 +417,11 @@ pub(crate) fn gui_conversation_page(
     limit: u32,
 ) -> Result<Vec<StoredBusConversationRow>> {
     require_human(connection, human_id)?;
-    let messages = diesel::sql_query("SELECT m.seq, m.id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms FROM bus_messages m WHERE m.seq > ? AND (m.sender_id = ? OR EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?)) ORDER BY m.seq LIMIT ?")
+    let messages = diesel::sql_query("SELECT m.seq, m.id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms FROM bus_messages m WHERE m.seq > ? AND (m.sender_id = ? OR EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?)) AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = m.id AND c.receipt_phase = ?) ORDER BY m.seq LIMIT ?")
         .bind::<BigInt, _>(after_seq)
         .bind::<Text, _>(human_id)
         .bind::<Text, _>(human_id)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
         .bind::<BigInt, _>(i64::from(limit))
         .load::<SentMessageRow>(connection)
         .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -431,9 +434,10 @@ pub(crate) fn gui_recent_conversation_page(
     limit: u32,
 ) -> Result<Vec<StoredBusConversationRow>> {
     require_human(connection, human_id)?;
-    let messages = diesel::sql_query("SELECT m.seq, m.id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms FROM bus_messages m WHERE m.sender_id = ? OR EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?) ORDER BY m.seq DESC LIMIT ?")
+    let messages = diesel::sql_query("SELECT m.seq, m.id, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms FROM bus_messages m WHERE (m.sender_id = ? OR EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND d.recipient_id = ?)) AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = m.id AND c.receipt_phase = ?) ORDER BY m.seq DESC LIMIT ?")
         .bind::<Text, _>(human_id)
         .bind::<Text, _>(human_id)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
         .bind::<BigInt, _>(i64::from(limit))
         .load::<SentMessageRow>(connection)
         .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -501,9 +505,10 @@ pub(crate) fn bus_delivery_body_bytes(
     recipient_id: &str,
     delivery_id: &str,
 ) -> Result<usize> {
-    let row = diesel::sql_query("SELECT length(CAST(m.body AS BLOB)) AS body_bytes FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.id = ? AND d.recipient_id = ?")
+    let row = diesel::sql_query("SELECT length(CAST(m.body AS BLOB)) AS body_bytes FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.id = ? AND d.recipient_id = ? AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = m.id AND c.receipt_phase = ?)")
         .bind::<Text, _>(delivery_id)
         .bind::<Text, _>(recipient_id)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
         .get_result::<BodySizeRow>(connection)
         .optional()
         .map_err(sql_err(BODY_SIZE_OPERATION, SQL_DATABASE_SUBJECT))?
@@ -824,6 +829,22 @@ fn refusal_receipts(
         .collect())
 }
 
+fn ensure_bus_message_available(
+    connection: &mut SqliteConnection,
+    message_id: &str,
+    operation: &'static str,
+) -> Result<()> {
+    let row = diesel::sql_query("SELECT EXISTS(SELECT 1 FROM bus_retention_cursor WHERE receipt_message_id = ? AND receipt_phase = ?) AS count")
+        .bind::<Text, _>(message_id)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
+        .get_result::<CountRow>(connection)
+        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+    if row.count != 0 {
+        return Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference });
+    }
+    Ok(())
+}
+
 #[derive(QueryableByName)]
 struct PageRow {
     #[diesel(sql_type = Text)]
@@ -862,6 +883,9 @@ fn insert_bus_outbox_in_transaction(
     if send.body.len() > BUS_MESSAGE_MAX_BODY_BYTES {
         return Err(Error::AgentBus { reason: AgentBusRejection::BodyTooLarge });
     }
+    if let Some(parent_message_id) = &send.parent_message_id {
+        ensure_bus_message_available(connection, &parent_message_id.0, SEND_OPERATION)?;
+    }
     let outcome = (|| -> core::result::Result<StoredBusSendOutcome, SqlTransactionError> {
         let digest = digest(&send);
         let existing = diesel::sql_query(
@@ -872,6 +896,8 @@ fn insert_bus_outbox_in_transaction(
         .get_result::<MessageKey>(connection)
         .optional()?;
         if let Some(message) = existing {
+            ensure_bus_message_available(connection, &message.id, SEND_OPERATION)
+                .map_err(SqlTransactionError::Domain)?;
             if message.thread_id != send.thread_id.0
                 || message.kind != message_kind(&send.kind)
                 || message.body != send.body
@@ -962,12 +988,13 @@ pub(crate) fn claim_bus_delivery(
             return Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost }.into());
         }
         expire_in_transaction(connection, now_ms, BUS_CLAIM_EXPIRY_BATCH_SIZE)?;
-        let row = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.seq, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.attempts, d.claim_generation FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND (d.state = 'pending' OR (d.state = 'leased' AND d.leased_until_ms <= ? AND d.attempts < ?)) AND (? IS NULL OR d.id = ?) ORDER BY d.message_seq LIMIT 1")
+        let row = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.seq, m.thread_id, m.sender_id, m.provenance, m.kind, m.body, m.sent_at_ms, d.recipient_id, d.attempts, d.claim_generation FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND (d.state = 'pending' OR (d.state = 'leased' AND d.leased_until_ms <= ? AND d.attempts < ?)) AND (? IS NULL OR d.id = ?) AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = m.id AND c.receipt_phase = ?) ORDER BY d.message_seq LIMIT 1")
             .bind::<Text, _>(&claim.recipient_id)
             .bind::<BigInt, _>(now_ms)
             .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
             .bind::<Nullable<Text>, _>(&claim.delivery_id)
             .bind::<Nullable<Text>, _>(&claim.delivery_id)
+            .bind::<Text, _>(RETENTION_DELETE_PHASE)
             .get_result::<ClaimRow>(connection)
             .optional()?;
         let Some(row) = row else { return Ok(None) };
@@ -1169,6 +1196,7 @@ pub(crate) fn send_context(
     .ok_or(Error::AgentBus { reason: AgentBusRejection::UnknownThread })?;
     let parent_hops = match parent_id.as_deref() {
         Some(parent_id) => {
+            ensure_bus_message_available(connection, parent_id, CONTEXT_OPERATION)?;
             let row = diesel::sql_query(
                 "SELECT hop_count FROM bus_messages WHERE id = ? AND thread_id = ?",
             )
@@ -1196,6 +1224,7 @@ pub(crate) fn send_context(
         .map_err(sql_err(CONTEXT_OPERATION, SQL_DATABASE_SUBJECT))?;
     let existing = match existing {
         Some(row) => {
+            ensure_bus_message_available(connection, &row.id, CONTEXT_OPERATION)?;
             let recipients = diesel::sql_query("SELECT recipient_id FROM bus_deliveries WHERE message_id = ? ORDER BY recipient_id")
                 .bind::<Text, _>(&row.id)
                 .load::<RecipientIdRow>(connection)
@@ -1300,8 +1329,9 @@ pub(crate) fn newest_pending_bus_delivery(
     connection: &mut SqliteConnection,
     recipient_id: &str,
 ) -> Result<Option<i64>> {
-    let row = diesel::sql_query("SELECT MAX(message_seq) AS latest_seq FROM bus_deliveries WHERE recipient_id = ? AND state = 'pending'")
+    let row = diesel::sql_query("SELECT MAX(d.message_seq) AS latest_seq FROM bus_deliveries d WHERE d.recipient_id = ? AND d.state = 'pending' AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = d.message_id AND c.receipt_phase = ?)")
         .bind::<Text, _>(recipient_id)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
         .get_result::<PendingRow>(connection)
         .map_err(sql_err(PENDING_OPERATION, SQL_DATABASE_SUBJECT))?;
     Ok(row.latest_seq)
@@ -1325,12 +1355,13 @@ fn load_bus_page(
     limit: u32,
     held_only: bool,
 ) -> Result<Vec<StoredBusPageRow>> {
-    let rows = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.kind, d.state, d.acked_at_ms, m.sent_at_ms, m.seq FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND m.seq > ? AND ((? = 1 AND d.state = 'held') OR (? = 0 AND (d.state != 'held' OR d.recipient_id = ?))) ORDER BY m.seq LIMIT ?")
+    let rows = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.kind, d.state, d.acked_at_ms, m.sent_at_ms, m.seq FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND m.seq > ? AND ((? = 1 AND d.state = 'held') OR (? = 0 AND (d.state != 'held' OR d.recipient_id = ?))) AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = m.id AND c.receipt_phase = ?) ORDER BY m.seq LIMIT ?")
         .bind::<Text, _>(recipient_id)
         .bind::<BigInt, _>(after_seq)
         .bind::<Integer, _>(i32::from(held_only))
         .bind::<Integer, _>(i32::from(held_only))
         .bind::<Text, _>(GUI_PRINCIPAL_ID)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
         .bind::<BigInt, _>(i64::from(limit))
         .load::<PageRow>(connection)
         .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -1798,8 +1829,7 @@ fn sweep_large_retention_message(
             if receipts.iter().any(|receipt| !retention_receipt_eligible(receipt, cutoff_ms))
                 || retention_has_children(connection, message_id)?
             {
-                advance_retention_cursor(connection, end, high_water)?;
-                return Ok(StoredBusRetentionOutcome { deleted: 0, recipients: Vec::new() });
+                return Err(retention_cursor_error());
             }
             let mut recipients = BTreeSet::new();
             if let Some(last) = receipts.last() {

@@ -239,6 +239,7 @@ async fn oversized_run_list_returns_typed_pages_with_a_resumable_cursor() {
             run_command(&fixture, RunCommand::List { cursor, limit: store::AGENT_RUN_PAGE_LIMIT })
                 .await;
         assert!(serde_json::to_vec(&output.result).unwrap().len() <= MAX_JSON_RESULT_BYTES);
+        let text = output.text.clone();
         let page: AgentRunPage = serde_json::from_value(output.result).unwrap();
         assert!(!page.rows().is_empty());
         if page_count == 0 {
@@ -250,6 +251,13 @@ async fn oversized_run_list_returns_typed_pages_with_a_resumable_cursor() {
         page_count += 1;
         assert!(page_count <= expected);
         cursor = page.next_cursor().map(str::to_owned);
+        match cursor.as_deref() {
+            Some(next) => {
+                let expected = format!("more: --cursor {next}");
+                assert_eq!(text.lines().last(), Some(expected.as_str()));
+            }
+            None => assert!(!text.contains("more: --cursor ")),
+        }
         if cursor.is_none() {
             break;
         }
@@ -284,6 +292,13 @@ fn oversized_ownership_returns_typed_pages_with_a_resumable_cursor() {
         let output = owners_output(snapshot.clone(), cursor).unwrap();
         assert!(serde_json::to_vec(&output.result).unwrap().len() <= MAX_JSON_RESULT_BYTES);
         let next = output.result["value"]["nextCursor"].as_str().map(str::to_owned);
+        match next.as_deref() {
+            Some(value) => {
+                let expected = format!("more: --cursor {value}");
+                assert_eq!(output.text.lines().last(), Some(expected.as_str()));
+            }
+            None => assert!(!output.text.contains("more: --cursor ")),
+        }
         let page: AgentWorktreeOwnershipSnapshot = serde_json::from_value(output.result).unwrap();
         let AgentWorktreeOwnershipSnapshot::Available { rows } = page else {
             panic!("available ownership page reported unavailable");
@@ -317,6 +332,38 @@ fn oversized_ownership_returns_typed_pages_with_a_resumable_cursor() {
         AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path }
             if repository_path == "/missing"
     ));
+}
+
+#[test]
+fn oversized_ownership_reason_is_truncated_in_a_typed_row() {
+    let original_reason = "é".repeat(MAX_JSON_RESULT_BYTES);
+    let snapshot = AgentWorktreeOwnershipSnapshot::Available {
+        rows: vec![AgentWorktreeOwnership {
+            worktree: Worktree {
+                path: "/oversized-reason".to_owned(),
+                branch_name: None,
+                head_oid: None,
+                locked: true,
+                lock_reason: Some(original_reason.clone()),
+                prunable: false,
+                unavailable_reason: None,
+            },
+            owner: None,
+            availability: AgentWorktreeAvailability::Available,
+        }],
+    };
+    let output = owners_output(snapshot, None).unwrap();
+    assert_bounded(&output);
+    assert_eq!(output.result["value"]["rows"][0]["truncated"], true);
+    assert!(output.result["value"]["nextCursor"].is_null());
+    let page: AgentWorktreeOwnershipSnapshot = serde_json::from_value(output.result).unwrap();
+    let AgentWorktreeOwnershipSnapshot::Available { rows } = page else {
+        panic!("available ownership page reported unavailable");
+    };
+    assert_eq!(rows.len(), 1);
+    let reason = rows[0].worktree.lock_reason.as_deref().unwrap();
+    assert!(reason.len() < original_reason.len());
+    assert!(original_reason.starts_with(reason));
 }
 
 #[test]

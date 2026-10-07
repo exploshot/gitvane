@@ -36,7 +36,9 @@ const ARTIFACT_CHUNK_BYTES: u32 = 8 * 1024;
 const MAX_HUMAN_ROWS: usize = PAGE_LIMIT as usize;
 const MAX_HUMAN_FIELD_CHARS: usize = 160;
 const MAX_JSON_RESULT_BYTES: usize = 120 * 1024;
+const MAX_OWNERSHIP_FIELD_BYTES: usize = 8 * 1024;
 const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
+const MORE_CURSOR_PREFIX: &str = "more: --cursor ";
 const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 const OWNERS_CURSOR_INVALID: &str = "agent worktree ownership cursor is invalid";
 const RUN_CURSOR_SEPARATOR: char = ':';
@@ -384,7 +386,7 @@ pub async fn run_with_services(
                 .map(run_line)
                 .collect::<Vec<_>>()
                 .join("\n");
-            bounded_output(LIST_COMMAND, &page, text)
+            bounded_output(LIST_COMMAND, &page, paged_text(text, page.next_cursor()))
         }
         RunCommand::Replay { since_sequence } => {
             let replay = services.replay_events_since(repository, since_sequence).await?;
@@ -666,10 +668,19 @@ fn bounded_run_page(page: AgentRunPage) -> Result<AgentRunPage, Failure> {
 }
 
 #[derive(Serialize)]
+struct OwnershipRow {
+    #[serde(flatten)]
+    ownership: AgentWorktreeOwnership,
+    truncated: bool,
+    #[serde(skip)]
+    cursor: String,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase", tag = "state", content = "value")]
 enum OwnershipPage<'a> {
     Available {
-        rows: &'a [AgentWorktreeOwnership],
+        rows: &'a [OwnershipRow],
         #[serde(rename = "nextCursor")]
         next_cursor: Option<String>,
     },
@@ -703,33 +714,80 @@ pub fn owners_output(
     let start = cursor
         .as_deref()
         .map_or(0, |value| rows.partition_point(|row| row.worktree.path.as_str() <= value));
-    let mut rows = rows.into_iter().skip(start).take(MAX_HUMAN_ROWS).collect::<Vec<_>>();
+    let mut rows = rows
+        .into_iter()
+        .skip(start)
+        .take(MAX_HUMAN_ROWS)
+        .map(bounded_ownership_row)
+        .collect::<Vec<_>>();
     loop {
         let end = start + rows.len();
         let next_cursor = if end < total {
-            Some(rows.last().ok_or_else(result_too_large)?.worktree.path.clone())
+            Some(rows.last().ok_or_else(result_too_large)?.cursor.clone())
         } else {
             None
         };
-        let page = OwnershipPage::Available { rows: &rows, next_cursor };
+        let page = OwnershipPage::Available { rows: &rows, next_cursor: next_cursor.clone() };
         if serialized_result_size(&page)? <= MAX_JSON_RESULT_BYTES {
             let text = rows
                 .iter()
                 .map(|row| {
                     format!(
                         "{}\t{}",
-                        field(&row.worktree.path),
-                        row.owner.as_ref().map_or_else(String::new, |owner| owner.run_id.to_hex())
+                        field(&row.ownership.worktree.path),
+                        row.ownership
+                            .owner
+                            .as_ref()
+                            .map_or_else(String::new, |owner| owner.run_id.to_hex())
                     )
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            return bounded_output(OWNERS_COMMAND, &page, text);
+            return bounded_output(OWNERS_COMMAND, &page, paged_text(text, next_cursor.as_deref()));
         }
         rows.pop();
         if rows.is_empty() {
             return Err(result_too_large());
         }
+    }
+}
+
+fn bounded_ownership_row(mut ownership: AgentWorktreeOwnership) -> OwnershipRow {
+    let cursor = ownership.worktree.path.clone();
+    let mut truncated = truncate_ownership_field(&mut ownership.worktree.path);
+    for field in [
+        &mut ownership.worktree.branch_name,
+        &mut ownership.worktree.head_oid,
+        &mut ownership.worktree.lock_reason,
+    ] {
+        if let Some(value) = field {
+            truncated |= truncate_ownership_field(value);
+        }
+    }
+    if let Some(owner) = &mut ownership.owner {
+        truncated |= truncate_ownership_field(&mut owner.repository_id);
+        truncated |= truncate_ownership_field(&mut owner.worktree_path);
+    }
+    OwnershipRow { ownership, truncated, cursor }
+}
+
+fn truncate_ownership_field(value: &mut String) -> bool {
+    if value.len() <= MAX_OWNERSHIP_FIELD_BYTES {
+        return false;
+    }
+    let mut end = MAX_OWNERSHIP_FIELD_BYTES;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value.truncate(end);
+    true
+}
+
+fn paged_text(text: String, next_cursor: Option<&str>) -> String {
+    match next_cursor {
+        Some(cursor) if text.is_empty() => format!("{MORE_CURSOR_PREFIX}{cursor}"),
+        Some(cursor) => format!("{text}\n{MORE_CURSOR_PREFIX}{cursor}"),
+        None => text,
     }
 }
 

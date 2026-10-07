@@ -1,4 +1,5 @@
 import argparse
+import ctypes
 import hashlib
 import json
 import math
@@ -11,7 +12,6 @@ import socket
 import stat
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -30,6 +30,9 @@ FIXTURE_TRANSFER_TIMEOUT_SECONDS = 3600
 AUDIT_TIMEOUT_SECONDS = 15
 HOST_PROCESS_AUDIT_TIMEOUT_SECONDS = 5
 HOST_PROCESS_AUDIT_POLL_SECONDS = 0.05
+PR_SET_CHILD_SUBREAPER = 36
+SUBREAPER_ENABLED = 1
+PROC_ROOT = Path('/proc')
 PORT_RESERVATION_ATTEMPTS = 32
 PORT_OWNER_BYTES = 16
 BUNDLE_SCHEMA_VERSION = 1
@@ -131,80 +134,106 @@ def reject_transfer_links(root):
                 raise RuntimeError(f'scale transfer contains a special file: {path}')
 
 
-def descendants(processes, roots, known):
-    entries = {}
-    for line in processes.splitlines():
-        parts = line.split(None, 4)
-        if len(parts) >= 4 and all(value.isdigit() for value in parts[:3]):
-            entries[int(parts[0])] = (int(parts[1]), int(parts[2]), line)
-    if not entries:
-        raise RuntimeError('host process audit found no process population')
-    tracked = set(roots) | set(known)
-    changed = True
-    while changed:
-        before = len(tracked)
-        tracked.update(pid for pid, (parent, group, _) in entries.items()
-                       if parent in tracked or group in roots)
-        changed = len(tracked) != before
-    return tracked, [line for pid, (_, _, line) in entries.items() if pid in tracked]
+class ProcessContainmentError(RuntimeError):
+    pass
 
 
-class ProcessTracker:
-    def __init__(self):
-        self.roots = []
-        self.known = set()
-        self.error = None
-        self.lock = threading.Lock()
-        self.stop_event = threading.Event()
-        self.thread = threading.Thread(target=self.watch, daemon=True)
-        self.thread.start()
+class ProbeDescendantsError(RuntimeError):
+    def __init__(self, pids):
+        super().__init__(f'probe descendants remain after shutdown: {pids}')
+        self.cleaned = False
 
-    def append(self, pid):
-        with self.lock:
-            self.roots.append(pid)
-            self.known.add(pid)
-        try:
-            self.scan()
-        except Exception as error:
-            self.error = error
 
-    def scan(self):
-        result = subprocess.run(['ps', '-axo', 'pid=,ppid=,pgid=,comm=,args='],
-                                capture_output=True, text=True, check=False,
-                                timeout=HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
-        if result.returncode:
-            raise RuntimeError('host descendant sampler failed')
-        self.snapshot(result.stdout)
+def enable_subreaper():
+    if platform.system() != 'Linux':
+        raise ProcessContainmentError('host process containment requires Linux')
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        result = libc.prctl(PR_SET_CHILD_SUBREAPER, SUBREAPER_ENABLED, 0, 0, 0)
+    except (AttributeError, OSError) as error:
+        raise ProcessContainmentError(f'could not enable child subreaper: {error}') from error
+    if result != 0:
+        raise ProcessContainmentError(
+            f'could not enable child subreaper: {os.strerror(ctypes.get_errno())}')
 
-    def snapshot(self, processes):
-        with self.lock:
-            tracked, offenders = descendants(processes, self.roots, self.known)
-            self.known.update(tracked)
-            return offenders
 
-    def watch(self):
-        while not self.stop_event.wait(HOST_PROCESS_AUDIT_POLL_SECONDS):
-            with self.lock:
-                active = bool(self.roots)
-            if not active:
+def descendant_pids(parents, root):
+    if root not in parents:
+        raise ProcessContainmentError('host process audit could not find the driver')
+    found = set()
+    pending = {root}
+    while pending:
+        children = {pid for pid, parent in parents.items() if parent in pending and pid != root}
+        children.difference_update(found)
+        found.update(children)
+        pending = children
+    return sorted(found)
+
+
+def host_descendants():
+    parents = {}
+    try:
+        paths = list(PROC_ROOT.iterdir())
+        for path in paths:
+            if not path.name.isdigit():
                 continue
             try:
-                self.scan()
-            except Exception as error:
-                self.error = error
-                return
+                status = (path / 'status').read_text()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            parent = next((line.split(':', 1)[1].strip() for line in status.splitlines()
+                           if line.startswith('PPid:')), None)
+            if parent is None or not parent.isdigit():
+                raise ProcessContainmentError(f'host process audit found invalid PPid: {path}')
+            parents[int(path.name)] = int(parent)
+    except OSError as error:
+        raise ProcessContainmentError(f'host process audit failed: {error}') from error
+    return descendant_pids(parents, os.getpid())
 
-    def stop(self):
-        self.stop_event.set()
-        self.thread.join(timeout=HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
-        if self.thread.is_alive():
-            raise RuntimeError('host descendant sampler did not stop')
-        if self.error is not None:
-            raise self.error
+
+def reap_children():
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
+
+
+def wait_for_descendants(timeout):
+    deadline = time.monotonic() + timeout
+    while True:
+        reap_children()
+        remaining = host_descendants()
+        remaining_seconds = deadline - time.monotonic()
+        if not remaining or remaining_seconds <= 0:
+            return remaining
+        time.sleep(min(HOST_PROCESS_AUDIT_POLL_SECONDS, remaining_seconds))
+
+
+def signal_descendants(pids, signal_number):
+    for pid in pids:
+        try:
+            os.kill(pid, signal_number)
+        except ProcessLookupError:
+            pass
+
+
+def stop_descendants(pids):
+    signal_descendants(pids, signal.SIGTERM)
+    remaining = wait_for_descendants(HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
+    deadline = time.monotonic() + HOST_PROCESS_AUDIT_TIMEOUT_SECONDS
+    while remaining:
+        signal_descendants(remaining, signal.SIGKILL)
+        remaining = wait_for_descendants(HOST_PROCESS_AUDIT_POLL_SECONDS)
+        if time.monotonic() >= deadline:
+            return
 
 
 class ScaleRunner:
     def __init__(self, args):
+        enable_subreaper()
         self.args = args
         self.state_dir = Path(os.environ.get('GITVANE_REMOTE_VM_STATE_DIR',
                                              Path.home() / '.local/state/gitvane-remote-vm')).resolve()
@@ -215,14 +244,12 @@ class ScaleRunner:
         self.environment = dict(os.environ, GITVANE_REMOTE_VM_STATE_DIR=str(self.state_dir),
                                 GITVANE_REMOTE_VM_PORT_OWNER=self.owner)
         self.boot_attempted = False
-        self.probe_groups = ProcessTracker()
 
     def command(self, argv, timeout, input_text=None, environment=None, track_process_group=False):
         if track_process_group:
             process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, text=True, env=environment,
                                        start_new_session=True)
-            self.probe_groups.append(process.pid)
             try:
                 stdout, stderr = process.communicate(input=input_text, timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -370,7 +397,7 @@ class ScaleRunner:
     def run_ui(self):
         if self.repository_identity() != self.fixture_identity:
             raise RuntimeError('local scale fixture identity changed before UI probe')
-        auto_scale_ui.run_started(self.args.repository, self.args.app_binary, self.probe_groups)
+        auto_scale_ui.run_started(self.args.repository, self.args.app_binary)
 
     def audit_guest(self):
         self.command([sys.executable, str(VM), 'ssh', '--port', str(self.port),
@@ -392,30 +419,45 @@ class ScaleRunner:
         self.reservation.unlink()
 
     def audit_host(self):
-        processes = ''
-        self.probe_groups.stop()
-        if self.boot_attempted or self.probe_groups.roots:
-            deadline = time.monotonic() + HOST_PROCESS_AUDIT_TIMEOUT_SECONDS
-            while True:
+        offenders = wait_for_descendants(HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
+        failure = None
+        if offenders:
+            failure = ProbeDescendantsError(offenders)
+            try:
+                stop_descendants(offenders)
+            except Exception as error:
+                failure.add_note(f'host descendant cleanup failed: {error}')
+            try:
+                remaining = wait_for_descendants(0)
+                if remaining:
+                    signal_descendants(remaining, signal.SIGKILL)
+                    remaining = wait_for_descendants(HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
+                    if remaining:
+                        failure.add_note(f'host descendants survived cleanup: {remaining}')
+            except Exception as error:
+                failure.add_note(f'final host descendant audit failed: {error}')
+                remaining = offenders
+        try:
+            if self.boot_attempted:
+                if self.run_dir.exists():
+                    raise RuntimeError(f'headless QEMU run directory remains: {self.run_dir}')
                 processes = self.command(['ps', '-axo', 'pid=,ppid=,pgid=,comm=,args='],
                                          HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
-                offenders = self.probe_groups.snapshot(processes)
-                if not offenders:
-                    break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise RuntimeError(f'probe descendants remain after shutdown: {offenders}')
-                time.sleep(min(HOST_PROCESS_AUDIT_POLL_SECONDS, remaining))
-        if self.boot_attempted:
-            if self.run_dir.exists():
-                raise RuntimeError(f'headless QEMU run directory remains: {self.run_dir}')
-            token = str(self.run_dir / 'overlay.qcow2')
-            if any(token in line and re.search(r'\bqemu', line, re.IGNORECASE)
-                   for line in processes.splitlines()):
-                raise RuntimeError('headless QEMU process remains after shutdown')
-        staging = list(Path.home().glob('.gitvane-stage-*'))
-        if staging:
-            raise RuntimeError(f'host staging directories remain: {staging}')
+                token = str(self.run_dir / 'overlay.qcow2')
+                if any(token in line and re.search(r'\bqemu', line, re.IGNORECASE)
+                       for line in processes.splitlines()):
+                    raise RuntimeError('headless QEMU process remains after shutdown')
+            staging = list(Path.home().glob('.gitvane-stage-*'))
+            if staging:
+                raise RuntimeError(f'host staging directories remain: {staging}')
+        except Exception as error:
+            if failure is None:
+                raise
+            failure.add_note(f'additional host audit failure: {error}')
+            remaining = offenders
+        if failure is not None:
+            failure.cleaned = not remaining
+            raise failure
 
 
 def run(runner):
@@ -441,6 +483,9 @@ def run(runner):
         for cleanup in (runner.shutdown, runner.audit_host):
             try:
                 cleanup()
+            except ProbeDescendantsError as error:
+                failures.append(error)
+                cleaned = cleaned and error.cleaned
             except Exception as error:
                 failures.append(error)
                 cleaned = False

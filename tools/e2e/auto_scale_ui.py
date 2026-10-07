@@ -116,7 +116,7 @@ def stop_app(process):
         process.wait(timeout=APP_SHUTDOWN_TIMEOUT_SECONDS)
 
 
-def run_started(repository_path, app_binary, process_groups=None):
+def run_started(repository_path, app_binary):
     repository_path = canonical_repository_path(repository_path)
     with ui_stage_lock():
         token = rotate_private_token()
@@ -130,8 +130,6 @@ def run_started(repository_path, app_binary, process_groups=None):
                                    env=environment, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    start_new_session=True)
-        if process_groups is not None:
-            process_groups.append(process.pid)
         try:
             wait_for_app_bridge(bridge, token, process)
             run(repository_path, SUPPORTED_PROFILE)

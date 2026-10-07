@@ -58,18 +58,6 @@ class AutoScaleUiTests(unittest.TestCase):
         probe.assert_called_once_with(REPOSITORY, 'debug')
         kill.assert_called_once_with(42, auto_scale_ui.signal.SIGTERM)
 
-    def test_started_probe_records_app_process_group_for_host_audit(self):
-        process = Mock(pid=84)
-        process.poll.return_value = None
-        groups = []
-        with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
-            with patch.object(auto_scale_ui, 'load_bridge', return_value=Mock()):
-                with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process):
-                    with patch.object(auto_scale_ui, 'run'):
-                        with patch.object(auto_scale_ui.os, 'killpg'):
-                            auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'), groups)
-        self.assertEqual(groups, [84])
-
     def test_concurrent_scale_ui_runs_hold_token_and_bridge_lock_until_app_stops(self):
         with tempfile.TemporaryDirectory() as directory:
             first_entered = threading.Event()

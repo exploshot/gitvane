@@ -4,7 +4,6 @@ import json
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -328,7 +327,6 @@ class AutoScaleIncusTests(unittest.TestCase):
 
     def test_timed_out_probe_kills_and_reaps_process_group(self):
         runner = object.__new__(auto_scale.ScaleRunner)
-        runner.probe_groups = Mock()
         process = Mock(pid=73)
         timeout = subprocess.TimeoutExpired(['probe'], 1)
         process.communicate.side_effect = [timeout, ('', ''), ('', '')]
@@ -343,7 +341,6 @@ class AutoScaleIncusTests(unittest.TestCase):
             unittest.mock.call(73, auto_scale.signal.SIGKILL),
         ])
         self.assertEqual(process.communicate.call_count, 3)
-        runner.probe_groups.append.assert_called_once_with(73)
 
     def test_shutdown_without_metadata_still_stops_owned_qemu(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -354,77 +351,97 @@ class AutoScaleIncusTests(unittest.TestCase):
             runner.shutdown()
             runner.vm.assert_called_once_with('down')
 
-    def test_push_probe_process_group_is_recorded(self):
+    def test_push_probe_starts_new_process_group(self):
         runner = object.__new__(auto_scale.ScaleRunner)
-        runner.probe_groups = Mock()
         process = Mock(pid=73, returncode=0)
         process.communicate.return_value = ('probe result', '')
         with patch.object(auto_scale.subprocess, 'Popen', return_value=process) as launch:
             self.assertEqual(runner.command(['probe'], 5, track_process_group=True), 'probe result')
-        runner.probe_groups.append.assert_called_once_with(73)
         self.assertTrue(launch.call_args.kwargs['start_new_session'])
 
-    def test_scale_audit_rejects_background_probe_descendants(self):
-        with tempfile.TemporaryDirectory() as directory:
-            runner = object.__new__(auto_scale.ScaleRunner)
-            runner.boot_attempted = False
-            runner.probe_groups = Mock(roots=[73, 83])
-            runner.command = Mock()
-            for group in runner.probe_groups.roots:
-                with self.subTest(group=group):
-                    runner.command.return_value = f'999 1 {group} child child --background'
-                    runner.probe_groups.snapshot.return_value = [runner.command.return_value]
-                    with patch.object(auto_scale.Path, 'home', return_value=Path(directory)):
-                        with patch.object(auto_scale, 'HOST_PROCESS_AUDIT_TIMEOUT_SECONDS', 0):
-                            with self.assertRaisesRegex(RuntimeError, 'probe descendants remain'):
-                                runner.audit_host()
-
-    def test_host_audit_tracks_child_after_new_session_and_reparenting(self):
-        first = '73 1 73 probe probe\n84 73 84 child child --detach'
-        second = '84 1 84 child child --detach'
-        tracked, initial = auto_scale.descendants(first, [73], set())
-        self.assertEqual(len(initial), 2)
-        tracked, remaining = auto_scale.descendants(second, [73], tracked)
-        self.assertEqual(tracked, {73, 84})
-        self.assertEqual(remaining, ['84 1 84 child child --detach'])
-
-    def test_host_sampler_records_failure_after_tracking_reparented_child(self):
-        sampled_child = threading.Event()
+    def test_scale_runner_enables_subreaper_before_reserving_port(self):
         calls = []
+        args = Mock(daemon_bundle=Path('/tmp/bundle'))
+        with patch.object(auto_scale, 'enable_subreaper', side_effect=lambda: calls.append('subreaper')):
+            with patch.object(auto_scale, 'release_daemon_digest', return_value='a' * 64):
+                with patch.object(auto_scale, 'reserve_port',
+                                  side_effect=lambda *_: (calls.append('reserve') or (2222, Mock()))):
+                    auto_scale.ScaleRunner(args)
+        self.assertEqual(calls, ['subreaper', 'reserve'])
 
-        def sample(*args, **kwargs):
-            calls.append(None)
-            if len(calls) == 1:
-                return subprocess.CompletedProcess(args[0], 0, '73 1 73 probe probe', '')
-            if len(calls) == 2:
-                sampled_child.set()
-                return subprocess.CompletedProcess(args[0], 0,
-                                                   '84 73 84 child child --detach', '')
-            raise RuntimeError('sampler failed')
+    def test_subreaper_rejects_unsupported_host_and_prctl_failure(self):
+        with patch.object(auto_scale.platform, 'system', return_value='Darwin'):
+            with self.assertRaises(auto_scale.ProcessContainmentError):
+                auto_scale.enable_subreaper()
+        libc = Mock()
+        libc.prctl.return_value = -1
+        with patch.object(auto_scale.platform, 'system', return_value='Linux'):
+            with patch.object(auto_scale.ctypes, 'CDLL', return_value=libc):
+                with patch.object(auto_scale.ctypes, 'get_errno', return_value=1):
+                    with self.assertRaisesRegex(auto_scale.ProcessContainmentError,
+                                                'could not enable child subreaper'):
+                        auto_scale.enable_subreaper()
+        libc.prctl.assert_called_once_with(auto_scale.PR_SET_CHILD_SUBREAPER,
+                                           auto_scale.SUBREAPER_ENABLED, 0, 0, 0)
+        with patch.object(auto_scale.platform, 'system', return_value='Linux'):
+            with patch.object(auto_scale.ctypes, 'CDLL', side_effect=OSError('unavailable')):
+                with self.assertRaises(auto_scale.ProcessContainmentError):
+                    auto_scale.enable_subreaper()
 
-        with patch.object(auto_scale.subprocess, 'run', side_effect=sample):
-            with patch.object(auto_scale, 'HOST_PROCESS_AUDIT_POLL_SECONDS', 0.001):
-                tracker = auto_scale.ProcessTracker()
-                tracker.append(73)
-                self.assertTrue(sampled_child.wait(1))
-                tracker.thread.join(1)
-                self.assertIn(84, tracker.known)
-                with self.assertRaisesRegex(RuntimeError, 'sampler failed'):
-                    tracker.stop()
+    def test_subreaper_finds_child_reparented_before_first_audit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory)
+            for pid, parent in ((72, 1), (84, 72), (85, 84)):
+                entry = proc / str(pid)
+                entry.mkdir()
+                (entry / 'status').write_text(f'Name:\tprobe\nPPid:\t{parent}\n')
+            with patch.object(auto_scale, 'PROC_ROOT', proc):
+                with patch.object(auto_scale.os, 'getpid', return_value=72):
+                    self.assertEqual(auto_scale.host_descendants(), [84, 85])
 
-    def test_host_audit_rejects_reparented_child_in_another_group(self):
+    def test_failed_host_audit_terminates_reaps_and_reaudits_descendants(self):
         with tempfile.TemporaryDirectory() as directory:
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.boot_attempted = False
-            tracker = Mock(roots=[73], known={73, 84})
-            tracker.snapshot.side_effect = lambda output: auto_scale.descendants(
-                output, tracker.roots, tracker.known)[1]
-            runner.probe_groups = tracker
-            runner.command = Mock(return_value='84 1 84 child child --detach')
             with patch.object(auto_scale.Path, 'home', return_value=Path(directory)):
-                with patch.object(auto_scale, 'HOST_PROCESS_AUDIT_TIMEOUT_SECONDS', 0):
-                    with self.assertRaisesRegex(RuntimeError, 'probe descendants remain'):
-                        runner.audit_host()
+                with patch.object(auto_scale, 'wait_for_descendants',
+                                  side_effect=[[84], [84], [], []]) as wait:
+                    with patch.object(auto_scale.os, 'kill') as kill:
+                        with self.assertRaisesRegex(auto_scale.ProbeDescendantsError,
+                                                    'probe descendants remain') as caught:
+                            runner.audit_host()
+        self.assertTrue(caught.exception.cleaned)
+        self.assertEqual(kill.call_args_list, [
+            unittest.mock.call(84, auto_scale.signal.SIGTERM),
+            unittest.mock.call(84, auto_scale.signal.SIGKILL),
+        ])
+        self.assertEqual(wait.call_count, 4)
+        self.assertEqual(wait.call_args_list[-1], unittest.mock.call(0))
+
+    def test_host_descendant_wait_reaps_before_final_scan(self):
+        calls = []
+        with patch.object(auto_scale, 'reap_children', side_effect=lambda: calls.append('reap')):
+            with patch.object(auto_scale, 'host_descendants',
+                              side_effect=lambda: (calls.append('audit') or [])):
+                self.assertEqual(auto_scale.wait_for_descendants(0), [])
+        self.assertEqual(calls, ['reap', 'audit'])
+
+    def test_final_host_audit_kills_newly_identified_descendant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.boot_attempted = False
+            with patch.object(auto_scale.Path, 'home', return_value=Path(directory)):
+                with patch.object(auto_scale, 'wait_for_descendants',
+                                  side_effect=[[84], [], [85], []]) as wait:
+                    with patch.object(auto_scale.os, 'kill') as kill:
+                        with self.assertRaises(auto_scale.ProbeDescendantsError) as caught:
+                            runner.audit_host()
+        self.assertTrue(caught.exception.cleaned)
+        self.assertEqual(kill.call_args_list, [
+            unittest.mock.call(84, auto_scale.signal.SIGTERM),
+            unittest.mock.call(85, auto_scale.signal.SIGKILL),
+        ])
+        self.assertEqual(wait.call_count, 4)
 
     def test_auto_scale_rejects_invalid_measurements(self):
         valid = {'pushToEventMs': [auto_scale.PUSH_BUDGET_MS]
@@ -444,23 +461,22 @@ class AutoScaleIncusTests(unittest.TestCase):
             home = Path(directory)
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.boot_attempted = True
-            runner.probe_groups = Mock(roots=[])
-            runner.probe_groups.snapshot.return_value = []
             runner.run_dir = home / 'run' / '2222'
             runner.command = Mock(return_value=(
                 f'42 1 42 qemu-system-x86_64 qemu-system-x86_64 '
                 f'-drive file={runner.run_dir / "overlay.qcow2"}'
             ))
             with patch.object(auto_scale.Path, 'home', return_value=home):
-                with self.assertRaisesRegex(RuntimeError, 'QEMU process remains'):
+                with patch.object(auto_scale, 'wait_for_descendants', return_value=[]):
+                    with self.assertRaisesRegex(RuntimeError, 'QEMU process remains'):
+                        runner.audit_host()
+                    runner.command.return_value = '1 0 1 python3 python3 worker.py'
+                    staging = home / '.gitvane-stage-leftover'
+                    staging.mkdir()
+                    with self.assertRaisesRegex(RuntimeError, 'staging directories remain'):
+                        runner.audit_host()
+                    staging.rmdir()
                     runner.audit_host()
-                runner.command.return_value = '1 0 1 python3 python3 worker.py'
-                staging = home / '.gitvane-stage-leftover'
-                staging.mkdir()
-                with self.assertRaisesRegex(RuntimeError, 'staging directories remain'):
-                    runner.audit_host()
-                staging.rmdir()
-                runner.audit_host()
 
     def test_auto_scale_cleans_up_after_vm_boot_failure(self):
         runner = Mock()
@@ -488,6 +504,15 @@ class AutoScaleIncusTests(unittest.TestCase):
         with self.assertRaisesRegex(ExceptionGroup, 'scale E2E failed'):
             auto_scale.run(runner)
         runner.release_port.assert_not_called()
+
+    def test_scale_releases_port_after_failed_audit_cleans_descendants(self):
+        runner = Mock()
+        failure = auto_scale.ProbeDescendantsError([84])
+        failure.cleaned = True
+        runner.audit_host.side_effect = failure
+        with self.assertRaisesRegex(ExceptionGroup, 'scale E2E failed'):
+            auto_scale.run(runner)
+        runner.release_port.assert_called_once_with()
 
 
 if __name__ == '__main__':

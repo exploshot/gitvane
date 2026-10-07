@@ -187,14 +187,32 @@ fn sync_summary_and_poll_outcome_round_trip() {
             connection_id: CONNECTION_ID.to_string(),
             seconds: 120,
         }],
+        changed_connection_ids: Vec::new(),
         changed_repositories: Vec::new(),
     };
     let wire = serde_json::to_string(&outcome).expect("serialize outcome");
     assert_eq!(
         wire,
-        "{\"changed\":false,\"nextPollAfterSeconds\":60,\"accountPollIntervals\":[{\"connectionId\":\"connection-1\",\"seconds\":120}],\"changedRepositories\":[]}"
+        "{\"changed\":false,\"nextPollAfterSeconds\":60,\"accountPollIntervals\":[{\"connectionId\":\"connection-1\",\"seconds\":120}],\"changedConnectionIds\":[],\"changedRepositories\":[]}"
     );
     let back: PrInboxPollOutcome = serde_json::from_str(&wire).expect("deserialize outcome");
+    assert_eq!(back, outcome);
+}
+
+#[test]
+fn account_only_poll_outcome_names_the_changed_connection() {
+    let outcome = PrInboxPollOutcome {
+        changed: true,
+        next_poll_after_seconds: 60,
+        account_poll_intervals: Vec::new(),
+        changed_connection_ids: vec![CONNECTION_ID.to_string()],
+        changed_repositories: Vec::new(),
+    };
+    let wire = serde_json::to_value(&outcome).expect("serialize account-only outcome");
+    assert_eq!(wire["changedConnectionIds"], serde_json::json!([CONNECTION_ID]));
+    assert_eq!(wire["changedRepositories"], serde_json::json!([]));
+    let back: PrInboxPollOutcome =
+        serde_json::from_value(wire).expect("deserialize account-only outcome");
     assert_eq!(back, outcome);
 }
 

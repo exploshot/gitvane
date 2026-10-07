@@ -105,8 +105,8 @@ pub struct PullRequestInboxPageOutcome {
 }
 
 enum ItemDisposition {
-    Applied(RecordId),
-    SkippedStale,
+    Applied(RecordId, bool),
+    SkippedStale(bool),
     SkippedPathConflict,
 }
 
@@ -243,12 +243,19 @@ pub fn apply_pull_request_inbox_page(
                 let mut changed_remote_ids = BTreeSet::new();
                 for item in items {
                     match apply_item(conn, sweep, item, observed_at)? {
-                        ItemDisposition::Applied(repository_id) => {
+                        ItemDisposition::Applied(repository_id, changed) => {
                             outcome.applied += 1;
                             changed_repositories.insert(repository_id);
-                            changed_remote_ids.insert(item.repository_remote_id.clone());
+                            if changed {
+                                changed_remote_ids.insert(item.repository_remote_id.clone());
+                            }
                         }
-                        ItemDisposition::SkippedStale => outcome.skipped_stale += 1,
+                        ItemDisposition::SkippedStale(changed) => {
+                            outcome.skipped_stale += 1;
+                            if changed {
+                                changed_remote_ids.insert(item.repository_remote_id.clone());
+                            }
+                        }
                         ItemDisposition::SkippedPathConflict => outcome.skipped_path_conflict += 1,
                     }
                 }
@@ -549,23 +556,30 @@ fn apply_item(
     }
     let repository_id = inbox_repository_id(conn, &sweep.provider_account_id, item)?;
     let observation = &item.pull_request;
-    let stored: Option<(RecordId, Option<i64>)> = pull_request_dsl::pull_request
+    let stored: Option<DbPullRequest> = pull_request_dsl::pull_request
         .filter(pull_request_dsl::provider_repository_id.eq(&repository_id))
         .filter(pull_request_dsl::remote_pull_request_id.eq(&observation.remote_pull_request_id))
-        .select((pull_request_dsl::id, pull_request_dsl::provider_updated_at))
+        .select(DbPullRequest::as_select())
         .first(conn)
         .optional()
         .map_err(|error| {
             map_backend_error(APPLY_INBOX_PAGE_OPERATION, PULL_REQUEST_TABLE, error)
         })?;
 
-    let (pull_request_id, fresh) = match stored {
-        Some((recorded_id, recorded_at)) => {
-            (recorded_id, is_not_older(recorded_at, observation.provider_updated_at))
-        }
+    let (pull_request_id, fresh) = match &stored {
+        Some(record) => (
+            record.id.clone(),
+            is_not_older(record.provider_updated_at, observation.provider_updated_at),
+        ),
         None => (RecordId::generate()?, true),
     };
 
+    let previous_reviewers = if fresh && stored.is_some() && observation.reviewers.is_some() {
+        Some(PullRequestReviewerRepository::list_for_pull_request(conn, &pull_request_id)?)
+    } else {
+        None
+    };
+    let mut data_changed = stored.is_none() && fresh;
     if fresh {
         let record = PullRequestRecord {
             id: pull_request_id.clone(),
@@ -606,13 +620,30 @@ fn apply_item(
         if let Some(reviewers) = &observation.reviewers {
             PullRequestReviewerRepository::replace_for_pull_request(conn, &record.id, reviewers)?;
         }
+        if let Some(mut previous) = stored {
+            let current: DbPullRequest = pull_request_dsl::pull_request
+                .find(&pull_request_id)
+                .select(DbPullRequest::as_select())
+                .first(conn)
+                .map_err(|error| {
+                    map_backend_error(APPLY_INBOX_PAGE_OPERATION, PULL_REQUEST_TABLE, error)
+                })?;
+            previous.fetched_at = current.fetched_at;
+            previous.facts_refreshed_at = current.facts_refreshed_at;
+            previous.is_stacked = current.is_stacked;
+            data_changed = previous != current;
+        }
+        if let Some(previous) = previous_reviewers {
+            data_changed |= previous
+                != PullRequestReviewerRepository::list_for_pull_request(conn, &pull_request_id)?;
+        }
     }
 
-    record_entry(conn, sweep, &pull_request_id, item.is_draft, fresh)?;
+    let membership_changed = record_entry(conn, sweep, &pull_request_id, item.is_draft, fresh)?;
     if fresh {
-        Ok(ItemDisposition::Applied(repository_id))
+        Ok(ItemDisposition::Applied(repository_id, data_changed || membership_changed))
     } else {
-        Ok(ItemDisposition::SkippedStale)
+        Ok(ItemDisposition::SkippedStale(membership_changed))
     }
 }
 
@@ -622,7 +653,18 @@ fn record_entry(
     pull_request_id: &RecordId,
     is_draft: bool,
     refresh_draft: bool,
-) -> Result<()> {
+) -> Result<bool> {
+    let previous_draft: Option<bool> = entry_dsl::pull_request_inbox_entry
+        .filter(entry_dsl::provider_account_id.eq(&sweep.provider_account_id))
+        .filter(entry_dsl::bucket.eq(sweep.bucket))
+        .filter(entry_dsl::pull_request_id.eq(pull_request_id))
+        .select(entry_dsl::is_draft)
+        .first(conn)
+        .optional()
+        .map_err(|error| {
+            map_backend_error(APPLY_INBOX_PAGE_OPERATION, PULL_REQUEST_INBOX_ENTRY_TABLE, error)
+        })?;
+    let changed = previous_draft.is_none_or(|draft| refresh_draft && draft != is_draft);
     let target = entry_dsl::pull_request_inbox_entry
         .filter(entry_dsl::provider_account_id.eq(&sweep.provider_account_id))
         .filter(entry_dsl::bucket.eq(sweep.bucket))
@@ -654,7 +696,7 @@ fn record_entry(
                 map_backend_error(APPLY_INBOX_PAGE_OPERATION, PULL_REQUEST_INBOX_ENTRY_TABLE, error)
             })?;
     }
-    Ok(())
+    Ok(changed)
 }
 
 fn finish_sweep(

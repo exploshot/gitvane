@@ -351,7 +351,11 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       this.providerPollIntervalsMs[connectionId] = intervalMs
       const next = this.pollIntervalMs(connectionId)
       for (const schedule of Object.values(this.syncSchedules)) {
-        if (schedule.connectionId === connectionId && schedule.lastSyncedAt !== null && schedule.inFlight === null
+        if (schedule.connectionId === connectionId && schedule.inFlight === null
+          && schedule.backoffUntil > Date.now() && next > previous) {
+          schedule.backoffUntil = Math.max(schedule.backoffUntil, Date.now() + next)
+          schedule.nextDueAt = schedule.backoffUntil
+        } else if (schedule.connectionId === connectionId && schedule.lastSyncedAt !== null && schedule.inFlight === null
           && schedule.nextDueAt === schedule.lastSyncedAt + previous) {
           schedule.nextDueAt = schedule.lastSyncedAt + next
         }

@@ -137,7 +137,7 @@ pub(crate) struct DbRepositoryProviderLink {
     pub(crate) updated_at: i64,
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
+#[derive(Debug, PartialEq, Eq, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = pull_request)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbPullRequest {

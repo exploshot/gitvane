@@ -1,14 +1,23 @@
-use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
+use agents::{AccountPool, CoolingUntil, ModelAccount, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
-use shared_errors::{AgentRunError, Error, Result};
-use shared_types::account_registry::{AccountCredentialReference, AccountProfile, AccountToolKind};
+use shared_errors::{AgentHistoryRejection, AgentRunError, Error, Result};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind,
+};
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::model_pool_history::ModelPoolObservability;
 use specta::Type;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{AccountRegistryMutation, SqlStore};
 
+pub const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const CLAUDE_MODEL_FAMILY: &str = "claude";
 const CODEX_MODEL_FAMILY: &str = "codex";
+const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
+const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
+const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task failed";
 
 #[derive(Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -80,8 +89,6 @@ pub fn snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<ModelProvid
     if statuses.len() != registry.accounts().len() {
         return Err(unavailable());
     }
-    let mut available_capacity = 0usize;
-    let mut cooling_capacity = 0usize;
     let mut accounts = Vec::with_capacity(statuses.len());
     for profile in registry.accounts() {
         let status =
@@ -92,24 +99,125 @@ pub fn snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<ModelProvid
             AccountCredentialReference::Endpoint { .. } => ModelProviderLane::Local,
         };
         let account = account_view(profile, status, lane, profile_root)?;
-        if status.enabled
-            && matches!(
+        accounts.push(account);
+    }
+    let (available_capacity, cooling_capacity) = capacity(&accounts)?;
+    Ok(ModelProviderSnapshot { revision, accounts, available_capacity, cooling_capacity })
+}
+
+pub async fn snapshot_with_probe(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+) -> Result<ModelProviderSnapshot> {
+    let profile_root = profile_root.to_path_buf();
+    let (snapshot, registry) = tokio::task::spawn_blocking(move || {
+        let snapshot = snapshot(Arc::clone(&store), &profile_root)?;
+        let registry = store.load_configured_account_registry()?;
+        Ok::<_, Error>((snapshot, registry))
+    })
+    .await
+    .map_err(|_| snapshot_task_failed())??;
+    probe_availability(snapshot, registry).await
+}
+
+pub async fn mutate_with_probe(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+    expected_revision: String,
+    mutation: AccountRegistryMutation,
+) -> Result<ModelProviderSnapshot> {
+    let profile_root = profile_root.to_path_buf();
+    let (snapshot, registry) = tokio::task::spawn_blocking(move || {
+        let snapshot = mutate(Arc::clone(&store), &profile_root, expected_revision, mutation)?;
+        let registry = store.load_configured_account_registry()?;
+        Ok::<_, Error>((snapshot, registry))
+    })
+    .await
+    .map_err(|_| snapshot_task_failed())??;
+    probe_availability(snapshot, registry).await
+}
+
+pub async fn pool_observability(
+    store: Arc<SqlStore>,
+    run_id: AgentRunId,
+) -> Result<ModelPoolObservability> {
+    let unavailable = || Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable };
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| unavailable())?;
+    let now_ms = i64::try_from(elapsed.as_millis()).map_err(|_| unavailable())?;
+    store.get_model_pool_observability(run_id, now_ms).await
+}
+
+async fn probe_availability(
+    mut snapshot: ModelProviderSnapshot,
+    registry: AccountRegistry,
+) -> Result<ModelProviderSnapshot> {
+    let mut probes = Vec::new();
+    for (index, account) in snapshot.accounts.iter_mut().enumerate() {
+        let profile = registry
+            .accounts()
+            .iter()
+            .find(|profile| profile.id.as_str() == account.id)
+            .ok_or_else(unavailable)?;
+        if let AccountCredentialReference::Endpoint { url } = &profile.credential {
+            account.availability = ModelProviderAvailability::Unreachable;
+            probes.push((index, url.clone()));
+        }
+    }
+    let deadline = tokio::time::Instant::now() + MODEL_PROVIDER_SNAPSHOT_DEADLINE;
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut pending = probes.into_iter();
+    loop {
+        while tasks.len() < MODEL_PROVIDER_PROBE_CONCURRENCY {
+            let Some((index, url)) = pending.next() else { break };
+            tasks.spawn(async move {
+                let ready = Ok(providers::model_provider_status::endpoint_reachable(&url).await);
+                (index, ready)
+            });
+        }
+        match providers::model_provider_status::next_probe_result(&mut tasks, deadline).await? {
+            Some((index, Ok(true))) => {
+                snapshot.accounts[index].availability = ModelProviderAvailability::Ready;
+            }
+            Some((index, Err(_))) => {
+                snapshot.accounts[index].availability = ModelProviderAvailability::Unavailable;
+            }
+            Some((index, Ok(false))) => {
+                snapshot.accounts[index].availability = ModelProviderAvailability::Unreachable;
+            }
+            None => break,
+        }
+    }
+    let (available_capacity, cooling_capacity) = capacity(&snapshot.accounts)?;
+    snapshot.available_capacity = available_capacity;
+    snapshot.cooling_capacity = cooling_capacity;
+    Ok(snapshot)
+}
+
+fn capacity(accounts: &[ModelProviderAccount]) -> Result<(usize, usize)> {
+    let mut available = 0usize;
+    let mut cooling = 0usize;
+    for account in accounts {
+        if !account.enabled
+            || !matches!(
                 account.availability,
                 ModelProviderAvailability::Ready | ModelProviderAvailability::SignedIn
             )
         {
-            if status.cooling.is_some() {
-                cooling_capacity =
-                    cooling_capacity.checked_add(status.concurrency_cap).ok_or_else(unavailable)?;
-            } else {
-                available_capacity = available_capacity
-                    .checked_add(status.concurrency_cap.saturating_sub(status.running))
-                    .ok_or_else(unavailable)?;
-            }
+            continue;
         }
-        accounts.push(account);
+        if account.cooling.is_some() {
+            cooling = cooling.checked_add(account.concurrency_cap).ok_or_else(unavailable)?;
+        } else {
+            available = available
+                .checked_add(account.concurrency_cap.saturating_sub(account.running))
+                .ok_or_else(unavailable)?;
+        }
     }
-    Ok(ModelProviderSnapshot { revision, accounts, available_capacity, cooling_capacity })
+    Ok((available, cooling))
+}
+
+fn snapshot_task_failed() -> Error {
+    Error::Ipc { detail: MODEL_PROVIDER_SNAPSHOT_TASK_FAILED.to_owned() }
 }
 
 pub fn mutate(
@@ -128,10 +236,16 @@ fn reconcile_pool(store: Arc<SqlStore>) -> Result<()> {
     if registry.accounts().is_empty() {
         return Ok(());
     }
-    let accounts = registry
+    let accounts = model_accounts(&registry);
+    AccountPool::new_durable(&registry, accounts, Arc::new(SystemAccountPoolClock), store)?;
+    Ok(())
+}
+
+pub(crate) fn model_accounts(registry: &AccountRegistry) -> Vec<ModelAccount> {
+    registry
         .accounts()
         .iter()
-        .map(|profile| agents::ModelAccount {
+        .map(|profile| ModelAccount {
             id: profile.id.clone(),
             credential_id: profile.id.clone(),
             tool: profile.tool,
@@ -145,9 +259,7 @@ fn reconcile_pool(store: Arc<SqlStore>) -> Result<()> {
                 .to_owned(),
             ],
         })
-        .collect();
-    AccountPool::new_durable(&registry, accounts, Arc::new(SystemAccountPoolClock), store)?;
-    Ok(())
+        .collect()
 }
 
 fn account_view(

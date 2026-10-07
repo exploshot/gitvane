@@ -1,5 +1,8 @@
 use agents::{AccountPool, PoolAdmission, PoolPackage, SystemAccountPoolClock};
-use gitvane_core::model_providers::{ModelProviderAvailability, mutate, snapshot};
+use gitvane_core::model_providers::{
+    ModelProviderAvailability, ModelProviderLane, mutate, mutate_with_probe, snapshot,
+    snapshot_with_probe,
+};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
@@ -13,6 +16,7 @@ const INITIAL_CAP: usize = 1;
 const INCREASED_CAP: usize = 3;
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
 const OVERSIZED_CREDENTIAL_BYTES: usize = 1_048_577;
+const LOOPBACK_ENDPOINT: &str = "http://127.0.0.1:1";
 
 #[test]
 fn provider_mutations_reconcile_pool_and_report_missing_profile() {
@@ -163,4 +167,48 @@ fn disabled_account_keeps_existing_lease_until_release() {
         )
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn live_snapshot_probes_endpoint_and_refreshes_persisted_capacity() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("sql store"));
+    let profiles = directory.path().join("profiles");
+    let initial =
+        snapshot_with_probe(Arc::clone(&store), &profiles).await.expect("initial snapshot");
+    let account = AccountId::try_from(ACCOUNT_ID.to_owned()).expect("account ID");
+    let added = mutate_with_probe(
+        Arc::clone(&store),
+        &profiles,
+        initial.revision,
+        AccountRegistryMutation::Add(AccountProfile {
+            id: account.clone(),
+            tool: AccountToolKind::Codex,
+            label: "Local Codex".to_owned(),
+            credential: AccountCredentialReference::Endpoint { url: LOOPBACK_ENDPOINT.to_owned() },
+            enabled: true,
+            concurrency_cap: INITIAL_CAP,
+            created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        }),
+    )
+    .await
+    .expect("add endpoint");
+    assert_eq!(added.accounts.len(), 1);
+    assert!(matches!(added.accounts[0].lane, ModelProviderLane::Local));
+    assert!(matches!(added.accounts[0].availability, ModelProviderAvailability::Unreachable));
+    assert_eq!(added.available_capacity, 0);
+    let increased = mutate_with_probe(
+        Arc::clone(&store),
+        &profiles,
+        added.revision,
+        AccountRegistryMutation::SetConcurrency { account, concurrency_cap: INCREASED_CAP },
+    )
+    .await
+    .expect("increase capacity");
+    assert_eq!(increased.accounts[0].concurrency_cap, INCREASED_CAP);
+    assert_eq!(increased.available_capacity, 0);
+    let persisted = snapshot_with_probe(store, &profiles).await.expect("persisted snapshot");
+    assert_eq!(persisted.accounts[0].concurrency_cap, INCREASED_CAP);
+    assert!(matches!(persisted.accounts[0].availability, ModelProviderAvailability::Unreachable));
 }

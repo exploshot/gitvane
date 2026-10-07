@@ -708,7 +708,14 @@ fn initialize_and_list_match_the_clap_tree() {
     let actual = listed["result"]["tools"].as_array().unwrap();
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
-    let exclusions = ["mcp"];
+    let exclusions = [
+        "mcp",
+        "agent.model.add",
+        "agent.model.remove",
+        "agent.model.reorder",
+        "agent.model.enable",
+        "agent.model.concurrency",
+    ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
         assert!(tree.iter().any(|name| name == excluded), "missing exclusion {excluded}");
@@ -743,6 +750,51 @@ fn initialize_and_list_match_the_clap_tree() {
     let log = actual.iter().find(|tool| tool["name"] == "log").unwrap();
     assert_eq!(log["inputSchema"]["properties"]["limit"]["type"], "integer");
     assert_eq!(log["inputSchema"]["properties"]["refs"]["type"], "array");
+}
+
+#[test]
+fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
+    const EXPECTED_AGENT_TOOLS: usize = 14;
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let names: BTreeSet<_> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    let actual_agent_tools = names.iter().filter(|name| name.starts_with("agent.")).count();
+    assert_eq!(actual_agent_tools, EXPECTED_AGENT_TOOLS);
+    for name in [
+        "agent.run.start",
+        "agent.run.show",
+        "agent.run.detail",
+        "agent.run.list",
+        "agent.run.replay",
+        "agent.run.artifact",
+        "agent.run.author",
+        "agent.run.session",
+        "agent.run.owners",
+        "agent.run.cancel",
+        "agent.run.pause",
+        "agent.run.resume",
+        "agent.model.snapshot",
+        "agent.model.pool",
+    ] {
+        assert!(names.contains(name), "missing tool {name}");
+    }
+    for name in [
+        "agent.model.add",
+        "agent.model.remove",
+        "agent.model.reorder",
+        "agent.model.enable",
+        "agent.model.concurrency",
+    ] {
+        assert!(!names.contains(name), "account mutation advertised as {name}");
+        let response = server.send(&json!({
+            "jsonrpc": "2.0", "id": 121, "method": "tools/call",
+            "params": {"name": name, "arguments": {}}
+        }));
+        assert_eq!(response["error"]["code"], -32602, "{name}: {response}");
+    }
 }
 
 #[test]

@@ -14,6 +14,38 @@ SPEC.loader.exec_module(auto_scale_push)
 
 
 class ScalePushProbeTests(unittest.TestCase):
+    def test_push_budget_includes_time_before_push_returns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory) / 'scale.git'
+            clock = [0]
+            heads = iter(['old-head'] + ['new-head'] * auto_scale_push.SAMPLES)
+
+            def checked(command, **kwargs):
+                if 'symbolic-ref' in command:
+                    return 'refs/heads/main'
+                if 'hash-object' in command:
+                    return 'empty-tree'
+                if 'commit-tree' in command:
+                    return 'new-head'
+                if 'push' in command:
+                    clock[0] += ((auto_scale_push.PUSH_BUDGET_MS + 1)
+                                 * auto_scale_push.NANOSECONDS_PER_MILLISECOND)
+                if 'rev-parse' in command:
+                    return next(heads)
+                return ''
+
+            def wait_for_head(connection, welcome, grant, oid, sequence, expected_ref=None):
+                if oid == 'old-head':
+                    return 1, 1
+                return clock[0] + auto_scale_push.NANOSECONDS_PER_MILLISECOND, sequence + 1
+
+            with patch.object(auto_scale_push, 'checked', side_effect=checked):
+                with patch.object(auto_scale_push, 'wait_for_head', side_effect=wait_for_head):
+                    with patch.object(auto_scale_push.time, 'monotonic_ns',
+                                      side_effect=lambda: clock[0]):
+                        with self.assertRaisesRegex(RuntimeError, 'exceeded budget'):
+                            auto_scale_push.measure(repository, Mock(), {}, {}, Path(directory))
+
     def test_measure_pushes_each_commit_and_waits_for_matching_daemon_event(self):
         with tempfile.TemporaryDirectory() as directory:
             repository = Path(directory) / 'scale.git'

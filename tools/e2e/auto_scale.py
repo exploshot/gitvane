@@ -142,6 +142,19 @@ class ProbeDescendantsError(RuntimeError):
         self.cleaned = False
 
 
+class ScaleTerminated(RuntimeError):
+    pass
+
+
+def ignore_scale_termination(_signum, _frame):
+    return None
+
+
+def terminate_scale(signum, _frame):
+    signal.signal(signum, ignore_scale_termination)
+    raise ScaleTerminated('scale E2E received SIGTERM')
+
+
 def require_linux_subreaper_host():
     if platform.system() != 'Linux':
         raise ProcessContainmentError(
@@ -464,6 +477,7 @@ class ScaleRunner:
 
 
 def run(runner):
+    previous_handler = signal.signal(signal.SIGTERM, terminate_scale)
     failures = []
     booted = False
     maximum = None
@@ -477,26 +491,30 @@ def run(runner):
     except Exception as error:
         failures.append(error)
     finally:
-        if booted:
-            try:
-                runner.audit_guest()
-            except Exception as error:
-                failures.append(error)
-        cleaned = True
-        for cleanup in (runner.shutdown, runner.audit_host):
-            try:
-                cleanup()
-            except ProbeDescendantsError as error:
-                failures.append(error)
-                cleaned = cleaned and error.cleaned
-            except Exception as error:
-                failures.append(error)
-                cleaned = False
-        if cleaned:
-            try:
-                runner.release_port()
-            except Exception as error:
-                failures.append(error)
+        signal.signal(signal.SIGTERM, ignore_scale_termination)
+        try:
+            if booted:
+                try:
+                    runner.audit_guest()
+                except Exception as error:
+                    failures.append(error)
+            cleaned = True
+            for cleanup in (runner.shutdown, runner.audit_host):
+                try:
+                    cleanup()
+                except ProbeDescendantsError as error:
+                    failures.append(error)
+                    cleaned = cleaned and error.cleaned
+                except Exception as error:
+                    failures.append(error)
+                    cleaned = False
+            if cleaned:
+                try:
+                    runner.release_port()
+                except Exception as error:
+                    failures.append(error)
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
     if failures:
         raise ExceptionGroup('scale E2E failed', failures)
     print(f'scale E2E passed; maximum release push event {maximum:.3f} ms')

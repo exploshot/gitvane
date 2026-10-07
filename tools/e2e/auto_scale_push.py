@@ -169,8 +169,8 @@ def measure(repository, connection, welcome, grant, scratch):
         oid = checked(['git', '-C', str(clone), '-c', 'user.name=Scale Probe',
                        '-c', 'user.email=scale-probe@example.invalid', 'commit-tree', tree,
                        '-p', parent, '-m', f'Scale probe {index}'])
-        checked(['git', '-C', str(clone), 'push', str(repository), f'{oid}:{branch}'])
         pushed = time.monotonic_ns()
+        checked(['git', '-C', str(clone), 'push', str(repository), f'{oid}:{branch}'])
         received, sequence = wait_for_head(connection, welcome, grant, oid, sequence, branch)
         if checked(['git', '-C', str(repository), 'rev-parse', 'HEAD']) != oid:
             raise RuntimeError('guest push did not update the watched repository')

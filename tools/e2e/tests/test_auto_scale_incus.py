@@ -169,6 +169,50 @@ class AutoScaleIncusTests(unittest.TestCase):
         runner.run_ui.assert_not_called()
         self.assertEqual(calls, ['audit_guest', 'shutdown', 'audit_host', 'release_port'])
 
+    def test_sigterm_during_probe_runs_teardown_and_restores_handler(self):
+        calls = []
+        runner = Mock()
+        for name in ('audit_guest', 'shutdown', 'audit_host', 'release_port'):
+            getattr(runner, name).side_effect = lambda step=name: calls.append(step)
+
+        def terminate():
+            handler = auto_scale.signal.getsignal(auto_scale.signal.SIGTERM)
+            self.assertTrue(callable(handler))
+            handler(auto_scale.signal.SIGTERM, None)
+
+        runner.measure_push.side_effect = terminate
+        previous = auto_scale.signal.getsignal(auto_scale.signal.SIGTERM)
+        with self.assertRaises(ExceptionGroup) as failure:
+            auto_scale.run(runner)
+        self.assertIn('SIGTERM', str(failure.exception.exceptions[0]))
+        self.assertEqual(calls, ['audit_guest', 'shutdown', 'audit_host', 'release_port'])
+        self.assertEqual(auto_scale.signal.getsignal(auto_scale.signal.SIGTERM), previous)
+
+    def test_sigterm_during_incus_fixture_deletes_instance_before_teardown(self):
+        calls = []
+        client = Mock()
+        runner = Mock()
+
+        def terminate():
+            handler = auto_scale.signal.getsignal(auto_scale.signal.SIGTERM)
+            self.assertTrue(callable(handler))
+            handler(auto_scale.signal.SIGTERM, None)
+
+        client.start.side_effect = lambda name: terminate()
+        client.delete.side_effect = lambda name: calls.append('delete')
+        runner.fixture.side_effect = lambda: auto_scale_incus.run(
+            client, 'ssh-ed25519 AAAA fixture', '/srv/nixpkgs', '/srv/e2e_fixtures')
+        for name in ('shutdown', 'audit_host', 'release_port'):
+            getattr(runner, name).side_effect = lambda step=name: calls.append(step)
+
+        with self.assertRaises(ExceptionGroup) as failure:
+            auto_scale.run(runner)
+        self.assertIsInstance(failure.exception.exceptions[0], auto_scale.ScaleTerminated)
+        client.delete.assert_called_once_with(client.create.call_args.args[0])
+        runner.boot.assert_not_called()
+        runner.audit_guest.assert_not_called()
+        self.assertEqual(calls, ['delete', 'shutdown', 'audit_host', 'release_port'])
+
     def test_scale_port_reservation_skips_an_existing_owner(self):
         with tempfile.TemporaryDirectory() as directory:
             state_dir = Path(directory)

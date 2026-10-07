@@ -542,7 +542,7 @@ async fn unavailable_report_does_not_read_replacement_repository() {
     let RunLocalChecksOutcome::Started { run: replacement_run } = readable else {
         panic!("expected replacement check data");
     };
-    assert!(!replacement_run.checks[0].output_excerpt.is_empty());
+    assert!(!replacement_run.checks[2].output_excerpt.is_empty());
     let outcome = ngg::local_check_commands::run_admitted_local_checks(
         request.clone(),
         Arc::clone(&store),

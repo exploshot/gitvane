@@ -7,7 +7,7 @@ const MIN_CHECKED_REOPENS: usize = 4;
 const CHECKED_OPENS: [&str; 2] = ["open_repository", "open_captured_repository"];
 const MIN_SOURCE_FILES: usize = 40;
 const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 7] = [
-    ("repository.rs", 9),
+    ("repository.rs", 10),
     ("submodules/mod.rs", 1),
     ("clone_process.rs", 1),
     ("managed_review.rs", 1),

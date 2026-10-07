@@ -633,7 +633,9 @@ async fn run_review_check_suite_with_sources_and_gate(
             results.push(unavailable(&name, VM_UNAVAILABLE));
             continue;
         };
-        let Some(program) = guest.program_path(&definition.program) else {
+        let program = guest.program_path(&definition.program);
+        checkpoint()?;
+        let Some(program) = program else {
             results.push(unavailable(&name, LINTER_UNAVAILABLE));
             continue;
         };

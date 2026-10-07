@@ -1633,7 +1633,7 @@ fn retention_candidates(
         .bind::<BigInt, _>(high_water.0)
         .bind::<BigInt, _>(high_water.1)
         .bind::<BigInt, _>(cutoff_ms)
-        .bind::<BigInt, _>(i64::from(BUS_RETENTION_BATCH_SIZE))
+        .bind::<BigInt, _>(i64::from(BUS_RETENTION_BATCH_SIZE + RETENTION_RECEIPT_LOOKAHEAD))
         .load::<RetentionCandidateRow>(connection)
         .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))
 }

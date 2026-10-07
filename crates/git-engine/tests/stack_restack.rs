@@ -6824,13 +6824,14 @@ fn run_refresh_directory_swap(swap_admin: bool) {
         substituted_file
     );
     fs::write(&script, script_body).unwrap();
-    let attributes = scenario.fixture.root().join("swap-attributes");
+    let attributes = linked.commondir().join("info").join("attributes");
+    fs::create_dir_all(attributes.parent().unwrap()).unwrap();
     fs::write(&attributes, format!("{TRACKED_FILE} filter={SWAP_FILTER_NAME}\n")).unwrap();
     let mut config = linked.config().unwrap();
     config
         .set_str(&format!("filter.{SWAP_FILTER_NAME}.smudge"), &format!("sh {}", script.display()))
         .unwrap();
-    config.set_str("core.attributesFile", attributes.to_str().unwrap()).unwrap();
+    config.set_bool(&format!("filter.{SWAP_FILTER_NAME}.required"), true).unwrap();
 
     let error = refresh(&scenario, &scenario.validated, &operation)
         .expect_err("directory swap during checkout must fail closed");

@@ -73,3 +73,37 @@ fn stages_only_locked_git_revision_without_source_credentials() {
     assert!(!config.contains("secret-helper"));
     assert_eq!(target.find_remote("origin").expect("staged remote").url().ok(), Some(SOURCE_URL));
 }
+
+#[cfg(unix)]
+#[test]
+fn existing_staged_cache_rejects_symlinked_repository() {
+    let root = tempfile::tempdir().expect("cache root");
+    let cache = root.path().join("cache");
+    let destination = root.path().join("staged");
+    fs::create_dir(&cache).expect("cache directory");
+    fs::create_dir(&destination).expect("staged directory");
+    let source_path = cache.join("fixture-abcdef");
+    let source = Repository::init_bare(&source_path).expect("source repository");
+    source.remote("origin", SOURCE_URL).expect("source remote");
+    let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
+    let tree = source.treebuilder(None).expect("tree builder");
+    let tree = source.find_tree(tree.write().expect("tree id")).expect("tree");
+    let revision = source
+        .commit(Some("refs/remotes/origin/HEAD"), &signature, &signature, "source", &tree, &[])
+        .expect("source commit");
+    let outside = root.path().join("outside");
+    let outside_repository = Repository::init_bare(&outside).expect("outside repository");
+    outside_repository.remote("origin", SOURCE_URL).expect("outside remote");
+    std::os::unix::fs::symlink(&outside, destination.join("fixture-abcdef"))
+        .expect("staged redirect");
+
+    let result = stage_local_check_git_revision(
+        &cache,
+        &destination,
+        SOURCE_URL,
+        &revision.to_string(),
+        MAX_OBJECTS,
+        MAX_BYTES,
+    );
+    assert!(result.is_err(), "staged cache symlink must be refused");
+}

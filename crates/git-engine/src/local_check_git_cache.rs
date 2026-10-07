@@ -5,6 +5,8 @@ use std::path::Path;
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 
+use crate::repository::open_local_check_cache_repository;
+
 const OPERATION: &str = "stage_local_check_git_revision";
 const CACHE_MISSING: &str = "locked Git revision is not in the local Cargo cache";
 const CACHE_LIMIT: &str = "locked Git revision exceeds the local check cache limit";
@@ -29,8 +31,7 @@ pub fn stage_local_check_git_revision(
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
             continue;
         }
-        let source =
-            Repository::open_bare(&path).map_err(|error| cache_error(&path, error.to_string()))?;
+        let source = open_local_check_cache_repository(&path)?;
         let remote = source.find_remote(ORIGIN);
         if !remote.is_ok_and(|remote| remote.url().is_ok_and(|url| url == source_url)) {
             continue;
@@ -43,11 +44,10 @@ pub fn stage_local_check_git_revision(
         fs::create_dir_all(destination)
             .map_err(|error| cache_error(destination, error.to_string()))?;
         let staged = if target.exists() {
-            Repository::open_bare(&target)
+            open_local_check_cache_repository(&target)
         } else {
-            Repository::init_bare(&target)
-        }
-        .map_err(|error| cache_error(&target, error.to_string()))?;
+            Repository::init_bare(&target).map_err(|error| cache_error(&target, error.to_string()))
+        }?;
         match staged.find_remote(ORIGIN) {
             Ok(remote) if remote.url().is_ok_and(|url| url == source_url) => {}
             Ok(_) => return Err(cache_error(&target, CACHE_MISSING)),

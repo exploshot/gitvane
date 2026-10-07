@@ -59,6 +59,7 @@ const RETENTION_FANOUT_PRINCIPAL_PREFIX: &str = "retention-fanout-principal-";
 const RETENTION_FANOUT_DELIVERY_PREFIX: &str = "retention-fanout-delivery-";
 const RETENTION_FANOUT_RECEIPTS: i64 = BUS_RETENTION_BATCH_SIZE as i64 * 2 + EXPECTED_ONE;
 const RETENTION_FANOUT_SCAN_START_SWEEPS: usize = 3;
+const RETENTION_FANOUT_DELETE_START_SWEEPS: usize = 4;
 const RETENTION_FANOUT_DELETE_SWEEPS: usize = 3;
 const RETENTION_CHILD_MESSAGE_ID: &str = "retention-child-message";
 const RETENTION_ROGUE_CHILD_MESSAGE_ID: &str = "retention-rogue-child-message";
@@ -830,7 +831,7 @@ fn retention_hides_partially_deleted_message_and_rejects_child_between_sweeps() 
             .len(),
         EXPECTED_ONE as usize
     );
-    for _ in 0..RETENTION_FANOUT_SCAN_START_SWEEPS {
+    for _ in 0..RETENTION_FANOUT_DELETE_START_SWEEPS {
         let result = runtime
             .block_on(worker.sweep_bus_retention(RETENTION_CUTOFF_MS))
             .expect("scan fanout receipts");

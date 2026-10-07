@@ -924,16 +924,16 @@ fn run_conflict_directory_swap(swap_admin: bool) {
         )
     };
     std::fs::write(&script, script_body).expect("swap script");
-    let attributes = outside.join("attributes");
+    let attributes = linked.commondir().join("info").join("attributes");
+    std::fs::create_dir_all(attributes.parent().expect("attributes parent"))
+        .expect("attributes directory");
     std::fs::write(&attributes, format!("{CONFLICT_FILE} filter={SWAP_FILTER_NAME}\n"))
         .expect("filter attributes");
     let mut config = linked.config().expect("linked config");
     config
         .set_str(&format!("filter.{SWAP_FILTER_NAME}.smudge"), &format!("sh {}", script.display()))
         .expect("smudge filter");
-    config
-        .set_str("core.attributesFile", attributes.to_str().expect("attributes path UTF-8"))
-        .expect("attributes configuration");
+    config.set_bool(&format!("filter.{SWAP_FILTER_NAME}.required"), true).expect("required filter");
     let pin = std::fs::File::open(&linked_path).expect("linked pin");
     let resolutions = [ConflictResolution {
         path: CONFLICT_FILE.to_owned(),

@@ -33,6 +33,7 @@ const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
 const INDEX_FILE_NAME: &str = "index";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
 const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
+const LOCAL_CHECK_CACHE_OPERATION: &str = "stage_local_check_git_revision";
 
 #[derive(PartialEq, Eq)]
 struct RepositorySelection {
@@ -517,6 +518,26 @@ pub(crate) fn open_captured_repository(
     operation: &'static str,
 ) -> Result<Repository, Error> {
     open_repository_directory(Path::new(repository_id), operation)
+}
+
+pub(crate) fn open_local_check_cache_repository(path: &Path) -> Result<Repository, Error> {
+    let error = |detail: String| Error::Repo {
+        operation: LOCAL_CHECK_CACHE_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail,
+    };
+    let metadata = std::fs::symlink_metadata(path).map_err(|failure| error(failure.to_string()))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(error(REPOSITORY_METADATA_CHANGED.to_owned()));
+    }
+    let expected = path.canonicalize().map_err(|failure| error(failure.to_string()))?;
+    let repository = Repository::open_bare(path).map_err(|failure| error(failure.to_string()))?;
+    let actual =
+        repository.commondir().canonicalize().map_err(|failure| error(failure.to_string()))?;
+    if !repository.is_bare() || actual != expected {
+        return Err(error(REPOSITORY_METADATA_CHANGED.to_owned()));
+    }
+    Ok(repository)
 }
 
 pub(crate) fn open_repository_worktree(

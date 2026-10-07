@@ -26,12 +26,13 @@ if [ -n "$forward" ]; then
 	exec python3 "$(cat "$root/shim-python")" "$@"
 fi
 
+reader=
+trap 'if [ -n "$reader" ]; then kill "$reader" 2>/dev/null || :; fi; printf done >"$root/launcher-done"; exit 0' TERM
 printf '%s\n' "$$" >"$root/launcher-pid"
 exec 3<&0
 cat <&3 >/dev/null 3<&- &
 reader=$!
 exec 3<&-
-trap 'kill "$reader" 2>/dev/null || :; printf done >"$root/launcher-done"; exit 0' TERM
 wait "$reader"
 trap - TERM
 if [ -f "$root/shim-launcher-hold" ]; then

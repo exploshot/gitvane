@@ -68,6 +68,10 @@ const MCP_READ_PAGE_BYTES: usize = 8 * 1024;
 const MCP_MIN_READ_PAGE_BYTES: usize = 1;
 const MCP_READ_OFFSET_ARG: &str = "offset";
 const MCP_READ_LIMIT_ARG: &str = "limit";
+const MCP_CONTENT_DIGEST_ARG: &str = "contentDigest";
+const MCP_CONTENT_DIGEST_MISSING: &str = "rebase parse page requires a content digest";
+const MCP_CONTENT_DIGEST_MISMATCH: &str = "rebase parse input changed between pages";
+const SHA256_HEX_BYTES: usize = 64;
 const MCP_READ_RANGE_INVALID: &str = "invalid MCP read byte range";
 const MCP_READ_RANGE_BOUNDARY: &str = "MCP read offset must be a UTF-8 boundary";
 const MCP_READ_LIMIT_BOUNDARY: &str = "MCP read limit must include a full UTF-8 character";
@@ -114,6 +118,7 @@ struct ToolCall {
 struct ReadRange {
     offset: usize,
     limit: usize,
+    expected_digest: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -252,6 +257,12 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             MCP_READ_LIMIT_ARG.to_owned(),
             json!({"type": "integer", "minimum": MCP_MIN_READ_PAGE_BYTES, "maximum": MCP_READ_PAGE_BYTES}),
         );
+        if tool == REBASE_PARSE_TOOL {
+            properties.insert(
+                MCP_CONTENT_DIGEST_ARG.to_owned(),
+                json!({"type": "string", "minLength": SHA256_HEX_BYTES, "maxLength": SHA256_HEX_BYTES}),
+            );
+        }
     }
     let mut schema = json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
     let groups: Vec<_> = command
@@ -535,10 +546,35 @@ fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error>
     }
     .filter(|limit| (MCP_MIN_READ_PAGE_BYTES..=MCP_READ_PAGE_BYTES).contains(limit))
     .ok_or_else(|| argument_error(MCP_READ_RANGE_INVALID))?;
-    Ok(Some(ReadRange { offset, limit }))
+    let expected_digest = if name == REBASE_PARSE_TOOL {
+        match fields.remove(MCP_CONTENT_DIGEST_ARG) {
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .filter(|digest| digest.len() == SHA256_HEX_BYTES)
+                    .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                    .to_owned(),
+            ),
+            None if offset > 0 => return Err(argument_error(MCP_CONTENT_DIGEST_MISSING)),
+            None => None,
+        }
+    } else {
+        None
+    };
+    Ok(Some(ReadRange { offset, limit, expected_digest }))
 }
 
 fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> {
+    let digest = if output.command == REBASE_PARSE_TOOL {
+        let digest =
+            output.content_digest.as_deref().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        if range.expected_digest.as_deref().is_some_and(|expected| expected != digest) {
+            return Err(argument_error(MCP_CONTENT_DIGEST_MISMATCH));
+        }
+        Some(digest.to_owned())
+    } else {
+        None
+    };
     let content = if output.command == REBASE_PARSE_TOOL {
         Cow::Owned(serde_json::to_string(&output.result).map_err(json_error)?)
     } else {
@@ -582,12 +618,16 @@ fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> 
         fields.insert("totalBytes".to_owned(), json!(total_bytes));
         fields.insert("nextOffset".to_owned(), json!(next_offset));
     } else {
-        output.result = json!({
+        let mut result = json!({
             "content": page,
             "offset": range.offset,
             "totalBytes": total_bytes,
             "nextOffset": next_offset
         });
+        if let Some(digest) = digest {
+            result[MCP_CONTENT_DIGEST_ARG] = json!(digest);
+        }
+        output.result = result;
     }
     Ok(())
 }
@@ -1266,6 +1306,7 @@ fn frame_id(frame: &[u8]) -> Option<Value> {
                 if let Ok(value) = serde_json::from_slice::<Value>(&prefix)
                     && let Some(id) = value.get("id")
                     && valid_id(id)
+                    && id.to_string().len() <= MAX_REQUEST_ID_BYTES
                 {
                     return Some(id.clone());
                 }

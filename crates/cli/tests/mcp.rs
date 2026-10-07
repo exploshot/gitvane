@@ -11,6 +11,7 @@ use gitvane_cli::{
     reply::{Output, Reply},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
@@ -26,6 +27,7 @@ const INLINE_CONFLICT_COUNT: usize = 5;
 const INLINE_CONFLICT_BYTES: usize = git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES / 4;
 const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
 const READ_PAGE_BYTES: usize = 8 * 1024;
+const SHA256_HEX_BYTES: usize = 64;
 const MERGED_CONTENT_BYTE: u8 = b'x';
 #[cfg(unix)]
 const MCP_RESPONSE_TIMEOUT_MS: i32 = 5_000;
@@ -224,7 +226,28 @@ fn mcp_file_inputs_require_regular_files_in_the_granted_repository() {
 }
 
 #[test]
-fn mcp_rebase_plan_file_inputs_require_the_repository_grant_and_page_large_plans() {
+fn mcp_relative_file_input_uses_selected_repository_root_from_unrelated_directory() {
+    let fixture = common::repository();
+    let unrelated = tempfile::tempdir().unwrap();
+    let patch = "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+relative\n";
+    let input_name = "relative.patch";
+    std::fs::write(fixture.path.join(input_name), patch).unwrap();
+    let mut server = Server::start_in(&fixture.path, unrelated.path());
+    let applied = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {
+            "input_file": input_name, "yes": true
+        }}
+    }));
+    assert_eq!(applied["result"]["isError"], false, "{applied}");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(),
+        "one\nrelative\n"
+    );
+}
+
+#[test]
+fn mcp_rebase_plan_pages_require_the_original_input_digest() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(common::TRACKED), "two\n").unwrap();
     let mut index = fixture.repo.index().unwrap();
@@ -302,6 +325,8 @@ fn mcp_rebase_plan_file_inputs_require_the_repository_grant_and_page_large_plans
     assert_eq!(parsed["result"]["isError"], false, "{parsed}");
     let parsed_page = &parsed["result"]["structuredContent"]["result"];
     assert_eq!(parsed_page["nextOffset"], Value::Null);
+    assert_eq!(parsed_page["contentDigest"].as_str().unwrap().len(), SHA256_HEX_BYTES);
+    assert_eq!(parsed_page["contentDigest"], format!("{:x}", Sha256::digest(plan_text.as_bytes())));
     assert_eq!(
         serde_json::from_str::<Value>(parsed_page["content"].as_str().unwrap()).unwrap(),
         serde_json::to_value(&plan).unwrap()
@@ -311,20 +336,33 @@ fn mcp_rebase_plan_file_inputs_require_the_repository_grant_and_page_large_plans
     large_plan["steps"][0]["action"] = json!("reword");
     large_plan["steps"][0]["message"] = json!("é".repeat(MCP_OUTPUT_BUDGET_BYTES));
     let large_plan_file = fixture.path.join("large-rebase-plan.json");
-    std::fs::write(&large_plan_file, large_plan.to_string()).unwrap();
+    let large_plan_text = large_plan.to_string();
+    std::fs::write(&large_plan_file, &large_plan_text).unwrap();
     let mut contents = String::new();
     let mut offset = 0;
     let mut pages = 0;
+    let mut digest = None::<String>;
     loop {
+        let mut arguments = json!({
+            "input_file": large_plan_file, "offset": offset, "limit": READ_PAGE_BYTES
+        });
+        if let Some(digest) = &digest {
+            arguments["contentDigest"] = json!(digest);
+        }
         let response = server.send(&json!({
             "jsonrpc": "2.0", "id": 1551, "method": "tools/call",
-            "params": {"name": "git.rebase.parse", "arguments": {
-                "input_file": large_plan_file, "offset": offset, "limit": READ_PAGE_BYTES
-            }}
+            "params": {"name": "git.rebase.parse", "arguments": arguments}
         }));
         assert_eq!(response["result"]["isError"], false, "{response}");
         assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
         let page = &response["result"]["structuredContent"]["result"];
+        let page_digest = page["contentDigest"].as_str().unwrap();
+        assert_eq!(page_digest.len(), SHA256_HEX_BYTES);
+        assert_eq!(page_digest, format!("{:x}", Sha256::digest(large_plan_text.as_bytes())));
+        if let Some(digest) = &digest {
+            assert_eq!(page_digest, digest);
+        }
+        digest = Some(page_digest.to_owned());
         assert_eq!(page["offset"], offset);
         assert!(page["content"].as_str().unwrap().len() <= READ_PAGE_BYTES);
         contents.push_str(page["content"].as_str().unwrap());
@@ -332,6 +370,39 @@ fn mcp_rebase_plan_file_inputs_require_the_repository_grant_and_page_large_plans
         match page["nextOffset"].as_u64() {
             Some(next) => {
                 assert!(next > offset);
+                if pages == 1 {
+                    let changed = large_plan_text.replace('é', "ø");
+                    assert_eq!(changed.len(), large_plan_text.len());
+                    assert_ne!(changed, large_plan_text);
+                    std::fs::write(&large_plan_file, changed).unwrap();
+                    let changed_page = server.send(&json!({
+                        "jsonrpc": "2.0", "id": 1552, "method": "tools/call",
+                        "params": {"name": "git.rebase.parse", "arguments": {
+                            "input_file": large_plan_file, "offset": next,
+                            "contentDigest": digest, "limit": READ_PAGE_BYTES
+                        }}
+                    }));
+                    assert_eq!(changed_page["result"]["isError"], true, "{changed_page}");
+                    assert_failure(
+                        &changed_page["result"]["structuredContent"],
+                        "validation",
+                        "invalid_input",
+                    );
+                    assert!(
+                        changed_page["result"]["structuredContent"]["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("changed between pages")
+                    );
+                    let missing_digest = server.send(&json!({
+                        "jsonrpc": "2.0", "id": 1553, "method": "tools/call",
+                        "params": {"name": "git.rebase.parse", "arguments": {
+                            "input_file": large_plan_file, "offset": next, "limit": READ_PAGE_BYTES
+                        }}
+                    }));
+                    assert_eq!(missing_digest["error"]["code"], -32602);
+                    std::fs::write(&large_plan_file, &large_plan_text).unwrap();
+                }
                 offset = next;
             }
             None => {
@@ -385,10 +456,15 @@ struct Server {
 
 impl Server {
     fn start(repository: &std::path::Path) -> Self {
+        Self::start_in(repository, &std::env::current_dir().unwrap())
+    }
+
+    fn start_in(repository: &std::path::Path, current_directory: &std::path::Path) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
             .arg("--repo")
             .arg(repository)
             .arg("mcp")
+            .current_dir(current_directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -490,7 +566,7 @@ fn mcp_stdin_read_error_is_typed() {
 }
 
 #[test]
-fn mcp_drains_oversized_frame_and_preserves_request_id_and_session() {
+fn mcp_drains_oversized_frame_and_bounds_preserved_request_id() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let resolutions: Vec<_> = (0..INLINE_CONFLICT_COUNT)
@@ -506,7 +582,7 @@ fn mcp_drains_oversized_frame_and_preserves_request_id_and_session() {
         INLINE_CONFLICT_COUNT * INLINE_CONFLICT_BYTES
             <= git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES
     );
-    let oversized = json!({
+    let mut oversized = json!({
         "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
         "params": {"name": "git.conflicts.resolve-plan", "arguments": {
             "resolutions": serde_json::to_string(&resolutions).unwrap(), "yes": true,
@@ -516,6 +592,10 @@ fn mcp_drains_oversized_frame_and_preserves_request_id_and_session() {
     let response = server.send(&oversized);
     assert_eq!(response["id"], 1542);
     assert_eq!(response["error"]["code"], -32600);
+    oversized["id"] = json!("x".repeat(MAX_REQUEST_ID_BYTES));
+    let rejected = server.send(&oversized);
+    assert_eq!(rejected["id"], Value::Null);
+    assert_eq!(rejected["error"]["code"], -32700);
     let recovered = server.send(&json!({"jsonrpc": "2.0", "id": 1543, "method": "initialize"}));
     assert_eq!(recovered["id"], 1543);
     assert_eq!(recovered["result"]["serverInfo"]["name"], "gv");
@@ -1363,6 +1443,10 @@ fn mcp_read_pages_advertise_ranges_and_preserve_unavailable_files() {
         assert_eq!(properties["offset"]["type"], "integer");
         assert_eq!(properties["limit"]["type"], "integer");
         assert_eq!(properties["limit"]["maximum"], READ_PAGE_BYTES);
+        if name == "git.rebase.parse" {
+            assert_eq!(properties["contentDigest"]["minLength"], SHA256_HEX_BYTES);
+            assert_eq!(properties["contentDigest"]["maxLength"], SHA256_HEX_BYTES);
+        }
     }
     let read = server.send(&json!({
         "jsonrpc": "2.0", "id": 1547, "method": "tools/call",

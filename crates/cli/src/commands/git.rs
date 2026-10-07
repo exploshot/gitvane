@@ -7,6 +7,7 @@ use rustix::fs::{Mode, OFlags, open, openat};
 use rustix::io::Errno;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
     ConflictResolution, DestructiveOperation, DiffContextRequest, DiffTarget, HistoryEdit,
@@ -296,17 +297,7 @@ fn read_input(
 fn open_mcp_input(path: &Path, target: &Target) -> Result<std::fs::File, Failure> {
     let local = target.local()?;
     let root = local.path();
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|error| Error::Repo {
-                operation: INPUT_OPERATION,
-                path: None,
-                detail: error.to_string(),
-            })?
-            .join(path)
-    };
+    let absolute = if path.is_absolute() { path.to_path_buf() } else { root.join(path) };
     let mut normalized = PathBuf::new();
     for component in absolute.components() {
         match component {
@@ -588,13 +579,14 @@ async fn rebase(
         RebasePlanCommand::Parse { plan, input_file } => {
             let plan =
                 read_input(plan, input_file, REBASE_PLAN_INPUT_BYTES, target, mcp_input_scope)?;
+            let digest = format!("{:x}", Sha256::digest(plan.as_bytes()));
             let plan: RebasePlan = json_request(&plan)?;
             let result = target.read(ReadOperation::ParseRebase { plan }).await?;
             let ReadResult::ParseRebase(plan) = result else {
                 return Err(result_mismatch(REBASE_PARSE));
             };
             let text = views::rebase_plan(&plan);
-            Output::new(REBASE_PARSE, &plan, text)
+            Ok(Output::new(REBASE_PARSE, &plan, text)?.with_content_digest(digest))
         }
         RebasePlanCommand::Execute { plan, input_file, yes } => {
             confirmed(yes)?;

@@ -1177,6 +1177,18 @@ pub async fn resolve_review_tab_repository_impl(
     let existing_link = store
         .find_repository_provider_link_by_provider_repository(provider_repository.id.clone())
         .await?;
+    let candidate_git_dirs = admission.candidate_git_dirs()?;
+    if let (Some(link), Some(git_dirs)) = (&existing_link, &candidate_git_dirs) {
+        let linked_repository = store.find_repository(link.local_repository_id.clone()).await?;
+        let in_scope = linked_repository.is_some_and(|repository| {
+            git_dirs.iter().any(|git_dir| {
+                Path::new(git_dir) == Path::new(repository.canonical_git_dir.as_str())
+            })
+        });
+        if !in_scope {
+            return Err(Error::RepositoryNotInSession { path: None });
+        }
+    }
     let mut ungranted_link = None;
     let link = if let Some(link) = existing_link {
         let (valid, missing_grant) = review_tab_link_validity(
@@ -1247,7 +1259,7 @@ pub async fn resolve_review_tab_repository_impl(
     let (link, recoveries) = match link {
         Some(link) => (link, Vec::new()),
         None => {
-            let (grant_ids, mut recoveries) = match admission.candidate_git_dirs()? {
+            let (grant_ids, mut recoveries) = match candidate_git_dirs {
                 Some(ids) => (ids, Vec::new()),
                 None => {
                     let grants =

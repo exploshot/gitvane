@@ -110,10 +110,10 @@ fn closed_repositories_release_entries_and_aliases_while_unrelated_lookup_is_pen
 }
 
 #[test]
-fn evicted_idle_sequence_still_rejects_a_stale_lookup() {
+fn evicted_idle_sequence_still_rejects_a_stale_linked_lookup() {
     let coordinator = OverlapCoordinator::default();
-    let stale = coordinator.begin(REPOSITORY).unwrap();
-    let newest = request(&coordinator, LINKED_ALIAS);
+    let stale = coordinator.begin(LINKED_ALIAS).unwrap();
+    let newest = request(&coordinator, REPOSITORY);
     drop(newest);
     for index in 0..CLOSED_REPOSITORY_COUNT {
         let path = format!("closed-repository-{index}");
@@ -123,9 +123,24 @@ fn evicted_idle_sequence_still_rejects_a_stale_lookup() {
     }
     assert_eq!(coordinator.retained_counts().unwrap().2, MAX_IDLE_OVERLAP_SEQUENCES);
     assert!(matches!(
-        stale.request(REPOSITORY, PathBuf::from(REPOSITORY)),
+        stale.request(LINKED_ALIAS, PathBuf::from(REPOSITORY)),
         Err(Error::JobCancelled { .. })
     ));
+}
+
+#[test]
+fn unrelated_pending_lookup_succeeds_after_idle_sequence_eviction() {
+    let coordinator = OverlapCoordinator::default();
+    let pending = coordinator.begin(REPOSITORY).unwrap();
+    for index in 0..CLOSED_REPOSITORY_COUNT {
+        let path = format!("closed-repository-{index}");
+        let closed =
+            coordinator.begin(&path).unwrap().request(&path, PathBuf::from(path.as_str())).unwrap();
+        drop(closed);
+    }
+    assert_eq!(coordinator.retained_counts().unwrap().2, MAX_IDLE_OVERLAP_SEQUENCES);
+    let current = pending.request(REPOSITORY, PathBuf::from(REPOSITORY)).unwrap();
+    current.checkpoint().unwrap();
 }
 
 #[test]

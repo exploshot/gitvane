@@ -65,7 +65,8 @@ host's nixpkgs repository and Linux fixture binary read only, snapshots at least
 processes and staging paths, then deletes the VM. Set `E2E_INCUS_SOURCE` and
 `E2E_INCUS_FIXTURE_BINARY` to absolute paths on the Incus host, alongside the
 Incus endpoint, public key, CA, certificate and key variables above.
-`make test-e2e-auto-scale` runs the Incus scale fixture check, boots a
+`make test-e2e-auto-scale` is Linux-only because its host process audit requires
+child subreaper containment. It runs the Incus scale fixture check, boots a
 headless Ubuntu 24.04 QEMU VM with a cloud-init SSH key, copies the local bare
 scale repository into QEMU, and verifies its manifest, HEAD, references, and
 commit count against the Incus fixture before checking

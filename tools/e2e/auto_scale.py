@@ -44,8 +44,6 @@ FIXTURE_MANIFEST = 'gitvane-e2e-fixture.json'
 PUSH_PROBE = Path(__file__).with_name('auto_scale_push.py')
 EXPECTED_DAEMON_TARGETS = {
     ('Linux', 'x86_64'): 'x86_64-unknown-linux-musl',
-    ('Darwin', 'arm64'): 'aarch64-unknown-linux-musl',
-    ('Darwin', 'aarch64'): 'aarch64-unknown-linux-musl',
 }
 GUEST_AUDIT_COMMAND = "python3 - <<'PY'\n" + auto_scale_incus.GUEST_AUDIT + "\nPY\n"
 
@@ -144,9 +142,14 @@ class ProbeDescendantsError(RuntimeError):
         self.cleaned = False
 
 
-def enable_subreaper():
+def require_linux_subreaper_host():
     if platform.system() != 'Linux':
-        raise ProcessContainmentError('host process containment requires Linux')
+        raise ProcessContainmentError(
+            'combined scale E2E is Linux-only: child subreaper containment is required')
+
+
+def enable_subreaper():
+    require_linux_subreaper_host()
     try:
         libc = ctypes.CDLL(None, use_errno=True)
         result = libc.prctl(PR_SET_CHILD_SUBREAPER, SUBREAPER_ENABLED, 0, 0, 0)
@@ -500,6 +503,7 @@ def run(runner):
 
 
 def main():
+    require_linux_subreaper_host()
     parser = argparse.ArgumentParser()
     parser.add_argument('--incus-endpoint', default=os.environ.get('INCUS_ENDPOINT'))
     parser.add_argument('--incus-ca', type=Path, default=os.environ.get('INCUS_CA'))

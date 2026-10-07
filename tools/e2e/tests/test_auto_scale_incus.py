@@ -27,6 +27,24 @@ class AutoScaleIncusTests(unittest.TestCase):
         self.assertIn('test-e2e-auto-scale:\n\tpython3 tools/e2e/auto_scale.py',
                       makefile.read_text())
 
+    def test_combined_runner_rejects_darwin_before_validation_or_launch(self):
+        with patch.object(auto_scale.platform, 'system', return_value='Darwin'):
+            with patch.object(sys, 'argv', ['auto_scale.py']):
+                with patch.object(auto_scale.subprocess, 'Popen') as launch:
+                    with patch.object(auto_scale, 'reserve_port') as reserve:
+                        with self.assertRaisesRegex(
+                                auto_scale.ProcessContainmentError,
+                                'Linux-only.*child subreaper containment'):
+                            auto_scale.main()
+        launch.assert_not_called()
+        reserve.assert_not_called()
+
+    def test_combined_runner_rejects_darwin_daemon_target(self):
+        with patch.object(auto_scale.platform, 'system', return_value='Darwin'):
+            with patch.object(auto_scale.platform, 'machine', return_value='arm64'):
+                with self.assertRaisesRegex(RuntimeError, 'unsupported headless QEMU host'):
+                    auto_scale.release_daemon_digest(Path('/nonexistent/daemon-bundle'))
+
     def test_scale_fixture_uses_read_only_mounts_and_deletes_vm(self):
         client = Mock()
         auto_scale_incus.run(client, 'ssh-ed25519 AAAA fixture',

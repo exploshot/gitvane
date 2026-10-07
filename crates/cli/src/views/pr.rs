@@ -42,6 +42,18 @@ const REVIEW_CHECKS_LABEL: &str = "checks";
 const REVIEW_STATUSES_LABEL: &str = "statuses";
 const REVIEW_MORE_LABEL: &str = "more";
 const REVIEW_WARNING_LABEL: &str = "warning";
+const REVIEW_TAB_PATH_LABEL: &str = "Repository";
+const REVIEW_TAB_ID_LABEL: &str = "Local id";
+const REVIEW_TAB_RECOVERIES_LABEL: &str = "Grant recoveries";
+
+pub fn review_tab(result: &shared_types::ReviewTabRepositoryResolution) -> String {
+    format!(
+        "{REVIEW_TAB_PATH_LABEL}\t{}\n{REVIEW_TAB_ID_LABEL}\t{}\n{REVIEW_TAB_RECOVERIES_LABEL}\t{}\n",
+        sanitize(&result.repo_path),
+        sanitize(&result.local_repository_id),
+        result.grant_recovery_count,
+    )
+}
 
 pub fn provider_review(detail: &ProviderReviewDetail) -> String {
     let mut lines = vec![

@@ -129,6 +129,10 @@ pub type ReviewFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Se
 pub trait ReviewTabRepositoryAdmission {
     fn worktree(&self, git_dir: &Path) -> Result<Option<String>, Error>;
 
+    fn candidate_git_dirs(&self) -> Result<Option<Vec<String>>, Error> {
+        Ok(None)
+    }
+
     fn discover(
         &self,
         repo_path: String,
@@ -1243,13 +1247,22 @@ pub async fn resolve_review_tab_repository_impl(
     let (link, recoveries) = match link {
         Some(link) => (link, Vec::new()),
         None => {
-            let grants = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?;
-            let mut recoveries = grants.recoveries;
+            let (grant_ids, mut recoveries) = match admission.candidate_git_dirs()? {
+                Some(ids) => (ids, Vec::new()),
+                None => {
+                    let grants =
+                        store::load_authorized_repositories(store, store::DurableGrantee::Gui)?;
+                    (
+                        grants.grants.into_iter().map(|grant| grant.identity).collect(),
+                        grants.recoveries,
+                    )
+                }
+            };
             let mut candidates = BTreeMap::new();
-            for grant in grants.grants {
-                match admission.worktree(Path::new(&grant.identity)) {
+            for git_dir in grant_ids {
+                match admission.worktree(Path::new(&git_dir)) {
                     Ok(Some(path)) => {
-                        candidates.insert(grant.identity, path);
+                        candidates.insert(git_dir, path);
                     }
                     Ok(None) => {}
                     Err(error) => recoveries.push(error),
@@ -1390,6 +1403,44 @@ pub async fn link_review_tab_repository_impl(
     remote_id: &str,
     discovery: RepositoryLinkDiscovery,
 ) -> Result<(), Error> {
+    link_review_tab_repository_with_scope(
+        store,
+        identity,
+        connection_id,
+        remote_id,
+        discovery,
+        None,
+    )
+    .await
+}
+
+pub async fn link_review_tab_repository_admitted(
+    store: &store::SqlStore,
+    identity: &crate::review_drafts::ConnectedAccountIdentity,
+    connection_id: &str,
+    remote_id: &str,
+    discovery: RepositoryLinkDiscovery,
+    admitted_common: &Path,
+) -> Result<(), Error> {
+    link_review_tab_repository_with_scope(
+        store,
+        identity,
+        connection_id,
+        remote_id,
+        discovery,
+        Some(admitted_common),
+    )
+    .await
+}
+
+async fn link_review_tab_repository_with_scope(
+    store: &store::SqlStore,
+    identity: &crate::review_drafts::ConnectedAccountIdentity,
+    connection_id: &str,
+    remote_id: &str,
+    discovery: RepositoryLinkDiscovery,
+    admitted_common: Option<&Path>,
+) -> Result<(), Error> {
     let account = store
         .find_provider_account_by_natural_key(
             identity.provider_kind,
@@ -1420,6 +1471,19 @@ pub async fn link_review_tab_repository_impl(
     }
     let _guard = store.lock_provider_repository(repository.id.clone()).await?;
     let local = local_repository_record(store, &discovery.canonical_git_dir, &repository).await?;
+    if let Some(admitted_common) = admitted_common {
+        if admitted_common != Path::new(&discovery.canonical_git_dir) {
+            return Err(Error::RepositoryNotInSession {
+                path: Some(Path::new(&discovery.canonical_git_dir).to_path_buf()),
+            });
+        }
+        let current = store
+            .find_repository_provider_link_by_provider_repository(repository.id.clone())
+            .await?;
+        if current.is_some_and(|link| link.local_repository_id != local.id) {
+            return Err(Error::RepositoryNotInSession { path: None });
+        }
+    }
     let outcome =
         store.relink_repository_provider_link(local, repository, now_unix_seconds()?).await?;
     match outcome {

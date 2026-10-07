@@ -68,6 +68,8 @@ mod mcp;
 mod merge;
 #[path = "../pr_inbox.rs"]
 mod pr_inbox;
+#[path = "../pr_review_tab.rs"]
+mod pr_review_tab;
 #[path = "../provider_commands.rs"]
 mod provider_commands;
 #[path = "../provider_review.rs"]

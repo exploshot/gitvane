@@ -105,6 +105,8 @@ const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
     "pr.inbox.filter.delete",
     "pr.link.local",
     "pr.link.branch",
+    "pr.link.bind",
+    "pr.link.review-tab",
     "pr.start-check",
 ];
 const LOCAL_TRACKER_TOOLS: &[&str] = &[

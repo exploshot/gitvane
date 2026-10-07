@@ -53,9 +53,11 @@ Command-owned view layout and typed row projection live in `src/views/worktrees.
 shared pure table/error rendering lives in `src/views/mod.rs`. This is normal
 command output, with no interactive terminal mode or background refresh.
 
-The explicit repository argument authorizes only an ephemeral, process-local
-repository scope. The command does not open GUI durable stores, restore GUI
-grants, contact providers, start watchers, or perform Git mutations.
+The explicit repository argument authorizes an ephemeral, process-local
+repository scope. Agent bus, tooling, and conflict commands use a peer
+connection to the app data store. Bus commands address the registered human
+principal; conflict acceptance uses the repository mutation gate and applies
+validated resolutions to the paused worktree.
 
 Human `status` and `conflicts list` paths are relative to the invocation
 directory when `status.relativePaths` is true (the Git default). Setting it to
@@ -81,6 +83,18 @@ Beyond these reads, `gv` provides stack, review, PR, schema and MCP commands,
 and Git mutations (stage, commit, reset, revert, branch, tag, remote, stash,
 checkout, merge, rebase, fetch, pull, push, lease) through `workspace-runtime`.
 Run `gv --help` for the current command surface.
+
+`gv agent bus`, `gv agent tool`, and `gv agent conflict` expose messaging,
+tooling decisions, and conflict proposals through the same shared services as
+the GUI. Standalone conflict dispatch reports a typed unavailable state because
+the command process has no persistent run host. An authorized `gv mcp` session
+keeps a shared run host alive for conflict availability and dispatch. Set
+`GITVANE_RESOURCE_DIR` to the VM resource directory to locate isolation resources.
+MCP advertises bus inbox/read/send/ack,
+tooling reads, and conflict reads. Starting `gv mcp` with
+`--authorize-conflict-operations` also advertises conflict dispatch and accept.
+Tool grant approval, approval scope changes, and server activation changes are
+CLI only.
 
 Orchestrator validation on the sanctioned remote gate:
 

@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     GuiBusStore, StoredBusAck, StoredBusClaim, StoredBusRecipient, StoredBusSend,
-    open_app_sql_store, open_migrated, open_peer_sql_store, sql_database_path,
+    open_app_sql_store, open_cli_bus_sql_store, open_migrated, open_peer_sql_store,
+    sql_database_path,
 };
 use tempfile::TempDir;
 
@@ -17,6 +18,8 @@ const RECIPIENT_TWO_ID: &str = "recipient-two";
 const MISSING_RECIPIENT_ID: &str = "zz-missing-recipient";
 const THREAD_ID: &str = "thread";
 const MESSAGE_ID: &str = "message";
+const SECOND_MESSAGE_ID: &str = "second-message";
+const SECOND_MESSAGE_KEY: &str = "second-key";
 const OWNER_A: &str = "owner-a";
 const OWNER_B: &str = "owner-b";
 const BASE_TIME: i64 = 1_700_000_000_000;
@@ -353,6 +356,47 @@ fn peer_store_cannot_construct_a_bus_handle() {
         Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
     ));
     runtime().block_on(peer.close()).expect("close peer SQL store");
+}
+
+#[test]
+fn cli_bus_peer_can_write_while_gui_owns_store() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let gui = Arc::new(open_app_sql_store(directory.path()).expect("GUI SQL store"));
+    let cli = Arc::new(open_cli_bus_sql_store(directory.path()).expect("CLI SQL store"));
+    let bus = cli.bus().expect("CLI bus capability");
+    let runtime = runtime();
+    runtime
+        .block_on(bus.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
+        .expect("CLI bus send");
+    runtime.block_on(cli.close()).expect("close CLI store");
+    runtime.block_on(gui.close()).expect("close GUI store");
+    assert_eq!(table_count(&mut open(&directory), "bus_messages"), EXPECTED_ONE);
+}
+
+#[test]
+fn pending_delivery_sequences_include_every_visible_message_in_order() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    let first = runtime
+        .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
+        .expect("first pending send");
+    let mut second_send = send(vec![RECIPIENT_ID], SECOND_MESSAGE_ID);
+    second_send.idempotency_key = SECOND_MESSAGE_KEY.to_owned();
+    let second =
+        runtime.block_on(worker.insert_bus_outbox(second_send)).expect("second pending send");
+    let expected = [first.seq, second.seq];
+    assert_eq!(table_count(&mut open(&directory), "bus_deliveries"), expected.len() as i64);
+    assert_eq!(
+        runtime
+            .block_on(worker.pending_bus_delivery_sequences(RECIPIENT_ID.to_owned()))
+            .expect("pending delivery sequences"),
+        expected.to_vec()
+    );
+    runtime.block_on(worker.close()).expect("close SQL worker");
 }
 
 #[test]
@@ -924,9 +968,9 @@ fn retention_hides_partially_deleted_message_and_rejects_child_between_sweeps() 
     assert_eq!(pending, EXPECTED_ONE as usize);
     assert_eq!(
         runtime
-            .block_on(reopened.newest_pending_bus_delivery(receipt.recipient_id.clone()))
-            .expect("newest pending while deleting"),
-        None
+            .block_on(reopened.pending_bus_delivery_sequences(receipt.recipient_id.clone()))
+            .expect("pending while deleting"),
+        Vec::<i64>::new()
     );
     let claim_result = runtime.block_on(reopened.claim_bus_delivery(StoredBusClaim {
         recipient_id: receipt.recipient_id.clone(),

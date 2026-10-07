@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+agent-mcp = { workspace = true }
 agents = { workspace = true }
 git-engine = { workspace = true }
 providers = { workspace = true }

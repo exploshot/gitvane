@@ -83,6 +83,7 @@ const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
 const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
@@ -287,6 +288,7 @@ impl WorktreeAuthority for RunWorktreeAuthority {
 #[derive(Clone)]
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
+    reconciliation_repository: Option<String>,
     store: Arc<SqlStore>,
     scheduler: GitScheduler,
     leases: Arc<LeaseService>,
@@ -446,6 +448,7 @@ impl RunServices {
         let lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&store), Arc::clone(&runner)));
         Ok(Self {
             scope,
+            reconciliation_repository: None,
             store,
             scheduler,
             leases,
@@ -891,6 +894,19 @@ impl RunServices {
                 .scope
                 .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))
                 .is_ok()
+    }
+
+    fn in_reconciliation_scope(&self, record: &AgentRunRecord) -> bool {
+        self.in_granted_scope(record)
+            && self
+                .reconciliation_repository
+                .as_deref()
+                .is_none_or(|repository_id| record.run.repository_id == repository_id)
+    }
+
+    pub fn with_reconciliation_repository(mut self, repository_id: String) -> Self {
+        self.reconciliation_repository = Some(repository_id);
+        self
     }
 
     pub fn with_account_pool(mut self, account_pool: Arc<agents::AccountPool>) -> Self {
@@ -1550,13 +1566,16 @@ impl RunServices {
                             let fence = RepositoryLeaseFence::new(fence_value).map_err(|_| {
                                 Error::AgentTooling { reason: AgentToolingRejection::StaleGrant }
                             })?;
+                            let recipient = BusPrincipalId(run_id.to_hex());
                             let (subscription, mut changes, mut stopped) = bus
-                                .subscribe_recipient(
-                                    BusPrincipalId(run_id.to_hex()),
-                                    INBOX_START_SEQUENCE,
-                                )?;
+                                .subscribe_recipient(recipient.clone(), INBOX_START_SEQUENCE)?;
                             let delivery = async {
-                                bus.wake_pending_delivery(BusPrincipalId(run_id.to_hex())).await?;
+                                let mut observed = bus.pending_delivery_sequences(&recipient).await?;
+                                if !observed.is_empty() {
+                                    bus.wake_pending_delivery(recipient.clone()).await?;
+                                }
+                                let mut poll = tokio::time::interval(INBOX_POLL_INTERVAL);
+                                poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                                 let initial_revision = *changes.borrow_and_update();
                                 if initial_revision > 0
                                     && matches!(
@@ -1577,7 +1596,12 @@ impl RunServices {
                                             changed.map_err(|_| Error::AgentTooling {
                                                 reason: AgentToolingRejection::StaleGrant,
                                             })?;
+                                            observed = bus.pending_delivery_sequences(&recipient).await?;
                                             *changes.borrow_and_update()
+                                        }
+                                        _ = poll.tick() => {
+                                            bus.poll_pending_delivery(&recipient, &mut observed).await?;
+                                            continue;
                                         }
                                         changed = stopped.changed() => {
                                             changed.map_err(|_| Error::AgentTooling {
@@ -2926,7 +2950,8 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for mut record in page.rows {
-                if !self.in_granted_scope(&record) {
+                if !self.in_reconciliation_scope(&record) {
+                    live_agents.insert(record.run.run_id);
                     continue;
                 }
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
@@ -3104,7 +3129,7 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
-                    if !self.granted_only {
+                    if !self.granted_only && self.reconciliation_repository.is_none() {
                         match self.current_account_pool() {
                             Ok(Some(pool)) => {
                                 if let Err(error) = pool.reconcile(&live_agents) {
@@ -3172,7 +3197,7 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for record in page.rows {
-                if !self.in_granted_scope(&record) {
+                if !self.in_reconciliation_scope(&record) {
                     continue;
                 }
                 if submitted_run.is_none() && record.run.state == RunState::WaitingForAccount {
@@ -3216,7 +3241,7 @@ impl RunServices {
         let queued = self.store.list_queued_agent_runs_in_admission_order().await?;
         let mut in_flight_admissions = HashSet::new();
         for record in queued {
-            if !self.in_granted_scope(&record) {
+            if !self.in_reconciliation_scope(&record) {
                 continue;
             }
             if record.input.is_none() {

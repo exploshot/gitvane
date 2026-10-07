@@ -1,5 +1,6 @@
 use crate::error::IpcError;
 use crate::ipc::dispatch;
+use gitvane_core::agent_tooling::{SharedMcpHost, SharedToolingService, tooling_service};
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
@@ -8,11 +9,9 @@ use shared_types::agent_tooling::{
 };
 use std::sync::Arc;
 use tauri::State;
-use workspace_runtime::agent_tooling::{
-    AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
-};
+use workspace_runtime::agent_bus::BusService;
 
-pub type DesktopToolingService = AgentToolingService<WorkspaceToolingSource>;
+pub type DesktopToolingService = SharedToolingService;
 
 pub fn require_tooling_ipc() -> Result<(), IpcError> {
     if cfg!(feature = "mcp-bridge") {
@@ -22,10 +21,21 @@ pub fn require_tooling_ipc() -> Result<(), IpcError> {
 }
 
 pub fn initialize(store: Arc<store::SqlStore>) -> Arc<DesktopToolingService> {
-    let scope = dispatch::repository_scope_handle();
-    let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
-    let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
-    Arc::new(AgentToolingService::new(scope, store, source))
+    Arc::new(tooling_service(dispatch::repository_scope_handle(), store))
+}
+
+pub fn initialize_mcp_host(
+    service: &DesktopToolingService,
+    store: Arc<store::SqlStore>,
+    bus: BusService,
+) -> SharedMcpHost {
+    SharedMcpHost::new(
+        service,
+        dispatch::repository_scope_handle(),
+        dispatch::scheduler().runtime_clone(),
+        store,
+        bus,
+    )
 }
 
 fn safe_error(error: Error) -> IpcError {

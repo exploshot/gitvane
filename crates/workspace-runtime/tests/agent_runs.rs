@@ -1673,7 +1673,7 @@ async fn inbox_only_launch_registers_a_host_grant_without_optional_servers() {
 }
 
 #[tokio::test]
-async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
+async fn running_guest_gets_doorbell_from_separate_bus_service_and_can_page_durable_inbox() {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
         .insert_guest(
@@ -1742,7 +1742,11 @@ async fn running_guest_gets_doorbell_and_can_page_durable_inbox() {
         idempotency_key: INBOX_TEST_KEY.to_owned(),
         parent_message_id: None,
     };
-    bus.send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
+    let peer_store =
+        Arc::new(store::open_cli_bus_sql_store(fixture._scratch.path()).expect("peer bus store"));
+    let peer_bus = BusService::new(peer_store.bus().expect("peer bus handle"));
+    peer_bus
+        .send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
         .await
         .expect("send inbox message");
     let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())

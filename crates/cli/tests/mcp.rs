@@ -13,6 +13,10 @@ use gitvane_cli::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState, RunStepKind,
+    RunStepState, WorktreeDisposition,
+};
 use shared_types::{BranchIntegrationOperation, BranchIntegrationRequest};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
@@ -1226,6 +1230,48 @@ fn mcp_file_inputs_reject_symlinks_within_the_granted_repository() {
     }
     assert_eq!(std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(), "one\n");
 }
+const FOREIGN_RUN_SEED: u8 = 91;
+const COMPLETED_FOREIGN_RUN_SEED: u8 = 92;
+const FOREIGN_RUN_CREATED_AT: i64 = 1;
+const FOREIGN_FIRST_STEP_SEQUENCE: u64 = 1;
+
+fn foreign_run_record(fixture: &common::Fixture, seed: u8) -> store::AgentRunRecord {
+    store::AgentRunRecord {
+        run: AgentRun {
+            run_id: AgentRunId::from_bytes([seed; 16]),
+            run_group_id: RunGroupId::new("foreign-run".to_owned()).unwrap(),
+            repository_id: fixture
+                .temp
+                .path()
+                .join("missing-repository")
+                .to_str()
+                .unwrap()
+                .to_owned(),
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::Conflict,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: FOREIGN_RUN_CREATED_AT,
+            updated_at_ms: FOREIGN_RUN_CREATED_AT,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: "foreign-run".to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    }
+}
 
 struct Server {
     child: Child,
@@ -1278,6 +1324,30 @@ impl Server {
             .arg(grant)
             .arg("mcp")
             .env("GITVANE_DATA_DIR", runtime)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Self { child, input, output }
+    }
+
+    fn start_with_conflict_authorization(repository: &std::path::Path) -> Self {
+        Self::start_authorized_in(repository, None)
+    }
+
+    fn start_authorized_in(
+        repository: &std::path::Path,
+        data_dir: Option<&std::path::Path>,
+    ) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+        command.arg("--repo").arg(repository).arg("mcp").arg("--authorize-conflict-operations");
+        if let Some(data_dir) = data_dir {
+            command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2205,6 +2275,15 @@ fn initialize_and_list_match_the_clap_tree() {
         "issue.tracker.bind",
         "issue.tracker.unbind",
         "feedback.submit",
+        "agent.bus.mode",
+        "agent.bus.release",
+        "agent.bus.bridge",
+        "agent.tool.grant-approve",
+        "agent.tool.server",
+        "agent.tool.scope",
+        "agent.conflict.discard",
+        "agent.conflict.dispatch",
+        "agent.conflict.accept",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
@@ -2243,8 +2322,8 @@ fn initialize_and_list_match_the_clap_tree() {
 }
 
 #[test]
-fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
-    const EXPECTED_AGENT_TOOLS: usize = 15;
+fn agent_interaction_tools_advertise_only_approved_operations() {
+    const EXPECTED_AGENT_TOOLS: usize = 26;
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
@@ -2269,6 +2348,17 @@ fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
         "agent.run.resume",
         "agent.model.snapshot",
         "agent.model.pool",
+        "agent.bus.inbox",
+        "agent.bus.read",
+        "agent.bus.send",
+        "agent.bus.ack",
+        "agent.tool.status",
+        "agent.tool.calls",
+        "agent.tool.grant-preview",
+        "agent.conflict.available",
+        "agent.conflict.bundle",
+        "agent.conflict.proposal",
+        "agent.conflict.draft",
     ] {
         assert!(names.contains(name), "missing tool {name}");
     }
@@ -2291,14 +2381,153 @@ fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
         "agent.model.reorder",
         "agent.model.enable",
         "agent.model.concurrency",
+        "agent.bus.mode",
+        "agent.bus.release",
+        "agent.bus.bridge",
+        "agent.tool.grant-approve",
+        "agent.tool.server",
+        "agent.tool.scope",
+        "agent.conflict.discard",
+        "agent.conflict.dispatch",
+        "agent.conflict.accept",
     ] {
-        assert!(!names.contains(name), "account mutation advertised as {name}");
+        assert!(!names.contains(name), "restricted tool advertised as {name}");
         let response = server.send(&json!({
             "jsonrpc": "2.0", "id": 121, "method": "tools/call",
             "params": {"name": name, "arguments": {}}
         }));
         assert_eq!(response["error"]["code"], -32602, "{name}: {response}");
     }
+}
+
+#[test]
+fn conflict_mutation_tools_require_explicit_mcp_operator_authorization() {
+    const AUTHORIZED_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.conflict.accept"];
+    let fixture = common::repository();
+    let mut server = Server::start_with_conflict_authorization(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 122, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let names: BTreeSet<_> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    for name in AUTHORIZED_TOOLS {
+        assert!(names.contains(name), "authorized tool missing: {name}");
+    }
+    for name in ["agent.tool.grant-approve", "agent.tool.scope", "agent.tool.server"] {
+        assert!(!names.contains(name), "privileged tooling mutation advertised: {name}");
+    }
+}
+
+#[test]
+fn authorized_conflict_dispatch_reaches_persistent_run_services() {
+    let fixture = common::repository();
+    let mut server =
+        Server::start_authorized_in(&fixture.path, Some(&fixture.temp.path().join("app-data")));
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 123, "method": "tools/call",
+        "params": {
+            "name": "agent.conflict.dispatch",
+            "arguments": {
+                "operation_id": "missing-operation",
+                "branch_name": "missing-branch",
+                "account_id": "missing-account",
+                "model_id": "missing-model"
+            }
+        }
+    }));
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert_failure(&response["result"]["structuredContent"], "conflict_agent_refused", "refused");
+    let available = server.send(&json!({
+        "jsonrpc": "2.0", "id": 124, "method": "tools/call",
+        "params": {"name": "agent.conflict.available", "arguments": {}}
+    }));
+    assert_eq!(available["result"]["isError"], false, "{available}");
+    assert_eq!(
+        available["result"]["structuredContent"]["result"]["data"],
+        json!({"status": "unavailable"}),
+    );
+}
+
+#[tokio::test]
+async fn conflict_host_skips_foreign_unfinished_run_without_changing_it() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("app-data");
+    let store = store::open_app_sql_store(&root).unwrap();
+    let run_id = AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]);
+    store.insert_agent_run(foreign_run_record(&fixture, FOREIGN_RUN_SEED)).await.unwrap();
+    let mut server = Server::start_authorized_in(&fixture.path, Some(&root));
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 125, "method": "tools/call",
+        "params": {"name": "agent.conflict.available", "arguments": {}}
+    }));
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    assert_eq!(
+        response["result"]["structuredContent"]["result"]["data"],
+        json!({"status": "unavailable"}),
+    );
+    assert_eq!(store.get_agent_run(run_id).await.unwrap().run.state, RunState::Queued);
+}
+
+#[tokio::test]
+async fn conflict_host_skips_completed_foreign_run_without_changing_it() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("app-data");
+    let store = store::open_app_sql_store(&root).unwrap();
+    let mut record = foreign_run_record(&fixture, COMPLETED_FOREIGN_RUN_SEED);
+    let run_id = record.run.run_id;
+    store.insert_agent_run(record.clone()).await.unwrap();
+    for (state, kind) in [
+        (RunState::Preparing, RunStepKind::Admission),
+        (RunState::Running, RunStepKind::RunnerStart),
+        (RunState::Completed, RunStepKind::GuestExit),
+    ] {
+        let mut next = record.clone();
+        next.run.state = state;
+        next.run.revision += 1;
+        next.run.updated_at_ms += 1;
+        if state == RunState::Completed {
+            next.ended_at_ms = Some(next.run.updated_at_ms);
+        }
+        let step = shared_types::agent_runtime::AgentRunStep {
+            run_id,
+            sequence: FOREIGN_FIRST_STEP_SEQUENCE + next.run.revision,
+            event_sequence: 0,
+            attempt: next.run.attempt,
+            revision: next.run.revision,
+            run_state: state,
+            kind,
+            state: RunStepState::Succeeded,
+            started_at_ms: next.run.updated_at_ms,
+            finished_at_ms: Some(next.run.updated_at_ms),
+            failure: None,
+        };
+        store.transition_agent_run(run_id, record.run.revision, next.clone(), step).await.unwrap();
+        record = next;
+    }
+    let mut server = Server::start_authorized_in(&fixture.path, Some(&root));
+    let available = server.send(&json!({
+        "jsonrpc": "2.0", "id": 126, "method": "tools/call",
+        "params": {"name": "agent.conflict.available", "arguments": {}}
+    }));
+    assert_eq!(available["result"]["isError"], false, "{available}");
+    assert_eq!(
+        available["result"]["structuredContent"]["result"]["data"],
+        json!({"status": "unavailable"}),
+    );
+    let dispatch = server.send(&json!({
+        "jsonrpc": "2.0", "id": 127, "method": "tools/call",
+        "params": {
+            "name": "agent.conflict.dispatch",
+            "arguments": {
+                "operation_id": "missing-operation",
+                "branch_name": "missing-branch",
+                "account_id": "missing-account",
+                "model_id": "missing-model"
+            }
+        }
+    }));
+    assert_eq!(dispatch["result"]["isError"], true, "{dispatch}");
+    assert_failure(&dispatch["result"]["structuredContent"], "conflict_agent_refused", "refused");
+    assert_eq!(store.get_agent_run(run_id).await.unwrap(), record);
 }
 
 #[test]
@@ -2340,6 +2569,53 @@ fn agent_run_u64_arguments_are_advertised_and_accepted_as_integers() {
         assert!(response.get("error").is_none(), "{name}: {response}");
         assert!(response["result"]["structuredContent"].is_object(), "{name}: {response}");
     }
+}
+
+#[test]
+fn bus_inbox_i64_cursor_is_advertised_and_accepts_recent_and_next_sequence() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("app-data");
+    let mut server = Server::start_in(&fixture.path, Some(&root));
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let inbox = tools.iter().find(|tool| tool["name"] == "agent.bus.inbox").unwrap();
+    assert_eq!(inbox["inputSchema"]["properties"]["after_seq"]["type"], "integer");
+    for comment_id in ["first", "second"] {
+        let bridged = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .args(["agent", "bus", "bridge", "review", comment_id, "--body", "comment"])
+            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+            .output()
+            .unwrap();
+        assert!(bridged.status.success(), "{}", String::from_utf8_lossy(&bridged.stderr));
+    }
+    let recent = server.send(&json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "agent.bus.inbox", "arguments": {"after_seq": -1, "limit": 1}}
+    }));
+    assert_eq!(recent["result"]["isError"], false, "{recent}");
+    assert_eq!(
+        recent["result"]["structuredContent"]["result"]["data"]["rows"].as_array().unwrap().len(),
+        1,
+    );
+    let first = server.send(&json!({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "agent.bus.inbox", "arguments": {"after_seq": 0, "limit": 1}}
+    }));
+    assert_eq!(first["result"]["isError"], false, "{first}");
+    let page = &first["result"]["structuredContent"]["result"]["data"];
+    assert_eq!(page["rows"].as_array().unwrap().len(), 1);
+    let next_seq = page["nextSeq"].as_i64().unwrap();
+    assert!(next_seq >= 0);
+    let next = server.send(&json!({
+        "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        "params": {"name": "agent.bus.inbox", "arguments": {"after_seq": next_seq, "limit": 1}}
+    }));
+    assert_eq!(next["result"]["isError"], false, "{next}");
+    assert_eq!(
+        next["result"]["structuredContent"]["result"]["data"]["rows"].as_array().unwrap().len(),
+        1
+    );
 }
 
 #[test]

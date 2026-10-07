@@ -1,5 +1,7 @@
 use crate::commands::account::{AccountCommand, ProviderAccountCommand};
+use crate::commands::agent::AgentCommand;
 use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
+use crate::commands::agent_conflict;
 use crate::commands::git::{
     ConflictPlanCommand, FileCommand, GitCommand, PatchCommand, RebasePlanCommand,
 };
@@ -20,6 +22,8 @@ use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::OnceCell;
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
@@ -100,6 +104,16 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.assigned",
     "issue.tracker.open",
 ];
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 7] = [
+    "agent.bus.mode",
+    "agent.bus.release",
+    "agent.bus.bridge",
+    "agent.tool.grant-approve",
+    "agent.tool.server",
+    "agent.tool.scope",
+    "agent.conflict.discard",
+];
+const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.conflict.accept"];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
@@ -357,16 +371,17 @@ fn empty_arguments() -> Value {
     json!({})
 }
 
-pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
+pub async fn serve(global: &GlobalArgs, authorize_conflict_operations: bool) -> Result<(), Error> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut input = stdin.lock();
     let mut output = stdout.lock();
-    let tools = tools(global);
+    let tools = tools(global, authorize_conflict_operations);
     let mut receipts = PreviewReceipts::default();
+    let conflict_host = OnceCell::new();
     while let Some(frame) = read_frame(&mut input)? {
         let response = match frame {
-            Ok(bytes) => process(&bytes, global, &tools, &mut receipts).await?,
+            Ok(bytes) => process(&bytes, global, &tools, &mut receipts, &conflict_host).await?,
             Err(Some(id)) => Some(rpc_error(id, INVALID_REQUEST, OVERSIZED_FRAME)),
             Err(None) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
         };
@@ -377,9 +392,15 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     Ok(())
 }
 
-fn tools(global: &GlobalArgs) -> Vec<Tool> {
+fn tools(global: &GlobalArgs, authorize_conflict_operations: bool) -> Vec<Tool> {
     let mut result = Vec::new();
-    collect_tools(&Cli::command(), &mut Vec::new(), &mut result, global);
+    collect_tools(
+        &Cli::command(),
+        &mut Vec::new(),
+        &mut result,
+        global,
+        authorize_conflict_operations,
+    );
     result
 }
 
@@ -388,6 +409,7 @@ fn collect_tools(
     path: &mut Vec<String>,
     result: &mut Vec<Tool>,
     global: &GlobalArgs,
+    authorize_conflict_operations: bool,
 ) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
@@ -396,7 +418,7 @@ fn collect_tools(
             if child.get_subcommands().next().is_some() {
                 if child.get_arguments().next().is_some() {
                     let name = path.join(".");
-                    if tool_available(&name, global) {
+                    if tool_available(&name, global, authorize_conflict_operations) {
                         result.push(Tool {
                             input_schema: tool_schema(&name, child),
                             name,
@@ -405,10 +427,10 @@ fn collect_tools(
                         });
                     }
                 }
-                collect_tools(child, path, result, global);
+                collect_tools(child, path, result, global, authorize_conflict_operations);
             } else {
                 let name = path.join(".");
-                if tool_available(&name, global) {
+                if tool_available(&name, global, authorize_conflict_operations) {
                     result.push(Tool {
                         input_schema: tool_schema(&name, child),
                         name,
@@ -422,8 +444,10 @@ fn collect_tools(
     }
 }
 
-fn tool_available(name: &str, global: &GlobalArgs) -> bool {
+fn tool_available(name: &str, global: &GlobalArgs, authorize_conflict_operations: bool) -> bool {
     !EXCLUDED_AGENT_MODEL_TOOLS.contains(&name)
+        && !EXCLUDED_AGENT_INTERACTION_TOOLS.contains(&name)
+        && (authorize_conflict_operations || !AUTHORIZED_CONFLICT_TOOLS.contains(&name))
         && !OPERATOR_ONLY_TOOLS.contains(&name)
         && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
         && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name) || global.remote.is_none())
@@ -679,9 +703,15 @@ fn rejects_empty_value(arg: &Arg) -> bool {
 
 fn numeric_arg(arg: &clap::Arg) -> bool {
     let parser = arg.get_value_parser().type_id();
-    parser == clap::builder::ValueParser::from(clap::value_parser!(u32)).type_id()
+    signed_numeric_arg(arg)
+        || parser == clap::builder::ValueParser::from(clap::value_parser!(u32)).type_id()
         || parser == clap::builder::ValueParser::from(clap::value_parser!(u64)).type_id()
         || parser == clap::builder::ValueParser::from(clap::value_parser!(usize)).type_id()
+}
+
+fn signed_numeric_arg(arg: &clap::Arg) -> bool {
+    arg.get_value_parser().type_id()
+        == clap::builder::ValueParser::from(clap::value_parser!(i64)).type_id()
 }
 
 async fn process(
@@ -689,6 +719,7 @@ async fn process(
     global: &GlobalArgs,
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
+    conflict_host: &OnceCell<Arc<RunServices>>,
 ) -> Result<Option<Value>, Error> {
     let value: Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
@@ -717,7 +748,11 @@ async fn process(
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}
         }),
         "tools/list" => json!({"tools": tools}),
-        "tools/call" => return call(id, request.params, global, tools, receipts).await.map(Some),
+        "tools/call" => {
+            return call(id, request.params, global, tools, receipts, conflict_host)
+                .await
+                .map(Some);
+        }
         _ => return Ok(Some(rpc_error(id, METHOD_NOT_FOUND, UNKNOWN_METHOD))),
     };
     Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
@@ -733,6 +768,7 @@ async fn call(
     global: &GlobalArgs,
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
+    conflict_host: &OnceCell<Arc<RunServices>>,
 ) -> Result<Value, Error> {
     let mut call: ToolCall = match params {
         Some(value) => match serde_json::from_value(value) {
@@ -758,34 +794,35 @@ async fn call(
         Ok(arguments) => arguments,
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
-    let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
-        Ok(output) if call.name == TRACKER_ASSET_TOOL => {
-            return asset_tool_response(id, output);
-        }
-        Ok(mut output) => {
-            if !output.is_error()
-                && let Err(error) = receipts.attach(&call.name, &id, &mut output)
-            {
-                let failure = Failure::from(error);
-                let mut reply = Reply::failure(&failure);
-                bound_failure_reply(&mut reply)?;
-                return tool_response(id, reply, true);
+    let (mut reply, is_error) =
+        match run_tool(&call.name, arguments, global, tools, conflict_host).await {
+            Ok(output) if call.name == TRACKER_ASSET_TOOL => {
+                return asset_tool_response(id, output);
             }
-            if !output.is_error() {
-                if let Some(range) = range {
-                    if let Err(error) = page_read_output(&mut output, range) {
-                        return tool_response(id, Reply::failure(&Failure::from(error)), true);
+            Ok(mut output) => {
+                if !output.is_error()
+                    && let Err(error) = receipts.attach(&call.name, &id, &mut output)
+                {
+                    let failure = Failure::from(error);
+                    let mut reply = Reply::failure(&failure);
+                    bound_failure_reply(&mut reply)?;
+                    return tool_response(id, reply, true);
+                }
+                if !output.is_error() {
+                    if let Some(range) = range {
+                        if let Err(error) = page_read_output(&mut output, range) {
+                            return tool_response(id, Reply::failure(&Failure::from(error)), true);
+                        }
                     }
                 }
+                let is_error = output.is_error();
+                if is_error && bound_output(&mut output)? {
+                    output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
+                }
+                (Reply::from_output(&output), is_error)
             }
-            let is_error = output.is_error();
-            if is_error && bound_output(&mut output)? {
-                output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
-            }
-            (Reply::from_output(&output), is_error)
-        }
-        Err(failure) => (Reply::failure(&failure), true),
-    };
+            Err(failure) => (Reply::failure(&failure), true),
+        };
     bound_failure_reply(&mut reply)?;
     tool_response(id, reply, is_error)
 }
@@ -1362,6 +1399,11 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
                     );
                 }
             }
+            _ if signed_numeric_arg(arg) => {
+                words.push(
+                    value.as_i64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_string(),
+                );
+            }
             _ if numeric_arg(arg) => {
                 words.push(
                     value.as_u64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_string(),
@@ -1413,9 +1455,25 @@ async fn run_tool(
     arguments: Vec<String>,
     global: &GlobalArgs,
     tools: &[Tool],
+    conflict_host: &OnceCell<Arc<RunServices>>,
 ) -> Result<Output, Failure> {
     let cli = parse_tool(name, arguments, global)?;
     match cli.command {
+        Command::Agent {
+            command:
+                AgentCommand::Conflict {
+                    command:
+                        command @ (agent_conflict::ConflictCommand::Available
+                        | agent_conflict::ConflictCommand::Dispatch { .. }),
+                },
+        } => {
+            let services = conflict_host
+                .get_or_try_init(|| agent_conflict::initialize_host(&cli.global))
+                .await?;
+            let target = Target::open(&cli.global).await?;
+            let local = target.local()?;
+            agent_conflict::run_with_services(command, local, Some(services.as_ref())).await
+        }
         Command::Lease { command: LeaseCommand::Take { owner, task, command } } => {
             let mut nested = parse_nested(command, global, tools)?;
             if nested_stdin_input(&nested.command) {

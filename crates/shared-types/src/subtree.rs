@@ -2,6 +2,7 @@
 #[serde(rename_all = "camelCase")]
 pub struct SubtreeListing {
     pub entries: Vec<SubtreeEntry>,
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

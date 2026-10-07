@@ -172,7 +172,7 @@ function isSubtreeEntry(value: unknown): value is SubtreeEntry {
 }
 
 export function isSubtreeListing(value: unknown): value is SubtreeListing {
-  if (!record(value) || !Array.isArray(value.entries)) return false
+  if (!record(value) || !Array.isArray(value.entries) || typeof value.complete !== 'boolean') return false
   if (value.entries.length > SUBTREE_MAX_ENTRIES) return false
   return value.entries.every(isSubtreeEntry)
 }
@@ -226,6 +226,7 @@ export function useSubmodules() {
   const inspectState = ref<SubmoduleLoadState>('idle')
   const inspectError = ref<IpcError | null>(null)
   const subtrees = shallowRef<SubtreeEntry[]>([])
+  const subtreeComplete = ref(true)
   const subtreeState = ref<SubmoduleLoadState>('idle')
   const subtreeError = ref<IpcError | null>(null)
   const pendingActionPaths = shallowRef<ReadonlySet<string>>(new Set())
@@ -300,6 +301,7 @@ export function useSubmodules() {
     const job = subtreeJob
     subtreeJob = null
     subtrees.value = []
+    subtreeComplete.value = true
     subtreeError.value = null
     subtreeState.value = 'idle'
     void releaseJob(job, error => { subtreeError.value = error; subtreeState.value = 'error' })
@@ -489,6 +491,7 @@ export function useSubmodules() {
         return
       }
       subtrees.value = result.data.entries
+      subtreeComplete.value = result.data.complete
       subtreeState.value = 'ready'
     } catch (reason: unknown) {
       if (!current()) return
@@ -592,7 +595,7 @@ export function useSubmodules() {
     entries, issues, truncation, listState, listError, load, reload,
     selectedPath, selectedEntry, inspection, inspectState, inspectError, checkout, openable,
     select, clearInspection, issuesFor,
-    subtrees, subtreeState, subtreeError,
+    subtrees, subtreeComplete, subtreeState, subtreeError,
     isActionPending, actionError, uncancelledJobs,
     initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
     addSubtree, pullSubtree,

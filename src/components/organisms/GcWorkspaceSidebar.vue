@@ -76,6 +76,7 @@ const props = withDefaults(defineProps<{
   submoduleTruncation?: SubmoduleTruncation | null
   selectedSubmodule?: string | null
   subtrees?: SubtreeEntry[]
+  subtreeComplete?: boolean
   subtreeState?: SubmoduleLoadState
   subtreeError?: IpcError | null
   isSubtreePullPending?: (prefix: string) => boolean
@@ -92,7 +93,7 @@ const props = withDefaults(defineProps<{
   collapsed: false, managingWorktrees: false, query: '',
   submodules: () => [], submoduleState: 'idle', submoduleError: null,
   submoduleIssues: () => [], submoduleTruncation: null, selectedSubmodule: null,
-  subtrees: () => [], subtreeState: 'idle', subtreeError: null,
+  subtrees: () => [], subtreeComplete: true, subtreeState: 'idle', subtreeError: null,
   isSubtreePullPending: () => false, subtreeActionError: null, isAddSubtreePending: false,
   stashes: () => [], stashState: 'idle', stashError: null,
   isStashActionPending: () => false, stashActionError: null, isSaveStashPending: false,
@@ -375,6 +376,7 @@ const { rows, messages } = useExplorerTreeRows({
   submoduleIssues: () => props.submoduleIssues,
   submoduleTruncation: () => props.submoduleTruncation,
   subtrees: () => props.subtrees,
+  subtreeComplete: () => props.subtreeComplete,
   subtreeState: () => props.subtreeState,
   subtreeError: () => props.subtreeError,
   subtreeActionError: () => props.subtreeActionError,

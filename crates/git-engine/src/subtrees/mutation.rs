@@ -484,7 +484,7 @@ fn fetch_anonymous<'repo>(
             });
         }
         SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => {
-            perform_fetch(operation, prefix, repo, url, git_ref, false)?
+            perform_fetch(operation, prefix, repo, url, git_ref, true)?
         }
     };
     repo.find_commit(fetched_oid).map_err(|err| git_err(operation, err))
@@ -735,11 +735,13 @@ fn previous_subtree_entry(
     repo_path: &str,
 ) -> Result<SubtreeEntry, Error> {
     let listing = crate::subtrees::list_subtrees(repo_path, || Ok(()))?;
-    listing
-        .entries
-        .into_iter()
-        .find(|entry| entry.prefix == prefix)
-        .ok_or_else(|| refused(operation, prefix, SubtreeMutationRefusal::NoPriorSubtree))
+    match listing.entries.into_iter().find(|entry| entry.prefix == prefix) {
+        Some(entry) => Ok(entry),
+        None if listing.complete => {
+            Err(refused(operation, prefix, SubtreeMutationRefusal::NoPriorSubtree))
+        }
+        None => Err(refused(operation, prefix, SubtreeMutationRefusal::HistoryIncomplete)),
+    }
 }
 
 fn resolve_previous_split_tree<'repo>(

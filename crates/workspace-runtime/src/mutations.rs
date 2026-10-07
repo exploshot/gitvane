@@ -1018,17 +1018,33 @@ fn dispatch_mutation(
                 .map(MutationResult::RenameRemote)
         }
         MutationOperation::InitSubmodule { submodule_path } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
             git_engine::init_submodule(path, &submodule_path).map(MutationResult::InitSubmodule)
         }
         MutationOperation::SyncSubmoduleUrl { submodule_path } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
             git_engine::sync_submodule_url(path, &submodule_path)
                 .map(MutationResult::SyncSubmoduleUrl)
         }
         MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
             git_engine::update_submodule_to_recorded_commit(path, &submodule_path)
                 .map(MutationResult::UpdateSubmoduleToRecordedCommit)
         }
         MutationOperation::RemoveSubmodule { submodule_path } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
             git_engine::remove_submodule(path, &submodule_path).map(MutationResult::RemoveSubmodule)
         }
         MutationOperation::AddSubtree { request } => git_engine::add_subtree(

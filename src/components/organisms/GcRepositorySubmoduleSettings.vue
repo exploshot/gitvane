@@ -29,6 +29,7 @@ const props = defineProps<{
   submoduleActionError: IpcError | null
   repoPath: string | null
   subtrees: SubtreeEntry[]
+  subtreeComplete?: boolean
   subtreeState: SubmoduleLoadState
   subtreeError: IpcError | null
   isSubtreePullPending: (prefix: string) => boolean
@@ -107,7 +108,7 @@ watch(() => props.repoPath, closeAddSubtreeModal)
         v-if="selectedSubmodule !== null"
         :path="selectedSubmodule" :entry="submoduleEntry" :inspection="submoduleInspection"
         :state="submoduleInspectState" :error="submoduleInspectError" :issues="submoduleIssuesFor(selectedSubmodule)"
-        :openable="submoduleOpenable" :subtrees="subtrees" :subtree-state="subtreeState" :subtree-error="subtreeError"
+        :openable="submoduleOpenable" :subtrees="subtrees" :subtree-complete="subtreeComplete" :subtree-state="subtreeState" :subtree-error="subtreeError"
         :repo-path="repoPath" :is-subtree-pull-pending="isSubtreePullPending"
         :action-pending="submoduleActionPending" :action-error="submoduleActionError"
         @close="emit('closeSubmodule')" @retry="emit('retrySubmodule')" @open="path => emit('openSubmodule', path)"
@@ -123,7 +124,7 @@ watch(() => props.repoPath, closeAddSubtreeModal)
       </header>
       <GcSubtreeList
         :namespace="`${NAMESPACE}.subtrees`"
-        :subtrees="subtrees" :subtree-state="subtreeState" :subtree-error="subtreeError"
+        :subtrees="subtrees" :subtree-complete="subtreeComplete" :subtree-state="subtreeState" :subtree-error="subtreeError"
         :repo-path="repoPath" :is-pull-pending="isSubtreePullPending" :action-error="submoduleActionError"
         @pull="pullSubtree"
       />

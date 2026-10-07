@@ -4,7 +4,7 @@ use gitvane_cli::{Cli, Command, views};
 use serde_json::{Value, json};
 use shared_types::{
     DeleteRemoteBranchOutcome, PushOutcome, PushWarning, SubmoduleIssue, SubmoduleIssueReason,
-    SubmoduleListing, SubmoduleTruncation, Worktree,
+    SubmoduleListing, SubmoduleTruncation, SubtreeEntry, SubtreeListing, Worktree,
 };
 use std::process::Command as Process;
 use unicode_width::UnicodeWidthStr;
@@ -112,6 +112,28 @@ fn empty_submodule_listings_with_issues_or_truncation_are_incomplete() {
     assert!(truncated.contains("unavailable or incomplete"), "{truncated}");
     assert!(truncated.contains("Listing truncated."), "{truncated}");
     assert!(!truncated.contains("No submodules."), "{truncated}");
+}
+
+#[test]
+fn subtree_view_distinguishes_complete_empty_and_truncated_history() {
+    let mut listing = SubtreeListing { entries: Vec::new(), complete: true };
+    assert_eq!(views::subtrees(&listing), "Subtrees\nNo subtrees.\n");
+
+    listing.complete = false;
+    let incomplete = views::subtrees(&listing);
+    assert!(incomplete.contains("Listing incomplete"), "{incomplete}");
+    assert!(!incomplete.contains("No subtrees."), "{incomplete}");
+
+    listing.entries.push(SubtreeEntry {
+        prefix: "vendor/lib".to_owned(),
+        split_commit: None,
+        mainline_commit: None,
+        remote_hint: None,
+        last_sync_commit: "a".repeat(40),
+    });
+    let partial = views::subtrees(&listing);
+    assert!(partial.contains("vendor/lib"), "{partial}");
+    assert!(partial.contains("Listing incomplete"), "{partial}");
 }
 
 #[test]

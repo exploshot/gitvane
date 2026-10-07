@@ -20,6 +20,7 @@ use shared_types::remote_workers::{
 };
 use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
     RepositoryLeaseHold, RepositoryLeaseState, break_repository_lease, hold_repository_lease,
@@ -51,6 +52,7 @@ use providers_remote::{
 };
 use serde::Serialize;
 use shared_errors::{Error, Result};
+use shared_types::endpoint::{FILE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_catalog::{
     CatalogMethod, GrantedRepository, MAX_GRANTED_REPOSITORIES, RepositoryGrants,
 };
@@ -78,6 +80,9 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOCK_FAILED: &str = "remote session authority is unavailable";
 const SESSION_REFUSED: &str = "remote session is not active";
 const GRANT_REFUSED: &str = "remote repository grant is not active";
+const LOCAL_SOURCE_REFUSED: &str = "subtree local source has no active repository grant";
+const SOURCE_SCHEME_SEPARATOR: &str = "://";
+const RELATIVE_SOURCE_PREFIXES: [&str; 2] = ["./", "../"];
 const REPOSITORY_IDENTITY_ENCODING: &str = "remote repository identity is not representable";
 const CAPACITY: &str = "remote session authority capacity reached";
 const RANDOM_FAILED: &str = "remote authority identifier generation failed";
@@ -939,6 +944,54 @@ impl DaemonReadBinding {
         let bound =
             self.capture_grant(&request.session_id, &request.incarnation, &request.grant_id)?;
         Ok((bound.session, bound.grant))
+    }
+
+    fn subtree_source_grant(
+        &self,
+        session: &Session,
+        operation: &RepositoryOperation,
+    ) -> Result<Option<(GrantOperation, String)>> {
+        let url = match operation {
+            RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
+                &request.remote_url
+            }
+            RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
+                &request.remote_url
+            }
+            _ => return Ok(None),
+        };
+        let path = if Path::new(url).is_absolute() {
+            PathBuf::from(url)
+        } else if url
+            .split_once(SOURCE_SCHEME_SEPARATOR)
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(FILE_SCHEME))
+        {
+            parse_repository_endpoint(url)?
+                .local_path()
+                .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?
+                .to_path_buf()
+        } else if RELATIVE_SOURCE_PREFIXES.iter().any(|prefix| url.starts_with(prefix)) {
+            return Err(refusal(LOCAL_SOURCE_REFUSED));
+        } else {
+            return Ok(None);
+        };
+        let canonical = path
+            .canonicalize()
+            .map_err(|_| Error::RepositoryPathUnavailable { path: path.clone() })?;
+        let grants = lock(&session.grants)?;
+        let source = grants
+            .values()
+            .find(|grant| {
+                grant.admission.canonical() == canonical.as_path()
+                    && grant.active.load(Ordering::SeqCst)
+            })
+            .cloned()
+            .ok_or_else(|| Error::RepositoryNotInSession { path: Some(path) })?;
+        drop(grants);
+        self.scope.validate_repository_admission(&source.admission)?;
+        let canonical =
+            canonical.to_str().ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?.to_owned();
+        GrantOperation::begin(source).map(|guard| Some((guard, canonical)))
     }
 
     fn host_session(&self, request: &RpcRequest<RepositoryOperation>) -> Result<Arc<Session>> {
@@ -1908,6 +1961,19 @@ impl ReadHandler for DaemonReadBinding {
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
+        let source_guard = self.subtree_source_grant(&session, &request.params)?;
+        let mut request = request;
+        if let Some((_, canonical)) = &source_guard {
+            match &mut request.params {
+                RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
+                    request.remote_url.clone_from(canonical);
+                }
+                RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
+                    request.remote_url.clone_from(canonical);
+                }
+                _ => return Err(refusal(LOCAL_SOURCE_REFUSED)),
+            }
+        }
         let stop = RequestStop {
             job: job_id(&session, &request.id.value().to_string()),
             cancellation: cancellation.clone(),
@@ -1945,9 +2011,15 @@ impl ReadHandler for DaemonReadBinding {
         let scope = Arc::clone(&self.scope);
         let admission = Arc::clone(&grant.admission);
         let owner = history_owner(&request.session_id, &request.incarnation, &request.grant_id)?;
+        let source_scope = Arc::clone(&scope);
         let checkpoint = move || {
             ensure_active(&session)?;
-            operation_guard.checkpoint()
+            operation_guard.checkpoint()?;
+            if let Some((source, _)) = &source_guard {
+                source.checkpoint()?;
+                source_scope.validate_repository_admission(&source.grant.admission)?;
+            }
+            Ok(())
         };
         let method = request.params.method();
         let pull = matches!(

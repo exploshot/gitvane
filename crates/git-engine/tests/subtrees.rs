@@ -11,6 +11,7 @@ const AUTHOR_EMAIL: &str = "author@example.test";
 const HEAD_REF: &str = "HEAD";
 const README_FILE: &str = "README.md";
 const README_BODY: &str = "root\n";
+const DISCOVERY_LIMIT: usize = 5_000;
 const NO_CONFIG_SEARCH_PATH: &str = "";
 
 static ISOLATE_CONFIG: Once = Once::new();
@@ -59,6 +60,34 @@ fn configure_identity(repository: &Repository) {
     let mut config = repository.config().unwrap();
     config.set_str("user.name", AUTHOR_NAME).unwrap();
     config.set_str("user.email", AUTHOR_EMAIL).unwrap();
+}
+
+#[test]
+fn older_subtree_outside_discovery_window_is_reported_as_incomplete() {
+    let fixture = Fixture::new();
+    fixture.add_file_under("vendor/old", "lib.txt", "old\n");
+    let split = split_oid(0xAB);
+    fixture.commit_with_message(&format!(
+        "older subtree\n\ngit-subtree-dir: vendor/old\ngit-subtree-split: {split}\n"
+    ));
+    for _ in 0..DISCOVERY_LIMIT {
+        fixture.commit_with_message("later commit");
+    }
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert!(listing.entries.is_empty());
+    assert!(!listing.complete);
+    let error = git_engine::pull_subtree(
+        &fixture.path_argument(),
+        "vendor/old",
+        "https://example.test/lib.git",
+        "HEAD",
+        true,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::HistoryIncomplete, .. }
+    ));
 }
 
 fn split_oid(seed: u8) -> Oid {
@@ -761,6 +790,39 @@ fn add_subtree_omits_remote_hint_for_a_local_path_remote() {
     let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
     assert_eq!(listing.entries.len(), 1, "expected exactly one discovered subtree prefix");
     assert!(listing.entries[0].remote_hint.is_none());
+}
+
+#[test]
+fn add_subtree_refuses_a_rewritten_local_source_path() {
+    let authorized = Fixture::new();
+    authorized.add_root_file("lib.txt", "authorized\n");
+    authorized.commit_with_message("authorized source");
+    let ungranted = Fixture::new();
+    ungranted.add_root_file("lib.txt", "ungranted\n");
+    ungranted.commit_with_message("ungranted source");
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    let head = main.commit_with_message("main root commit");
+    main.repository
+        .config()
+        .unwrap()
+        .set_str(
+            &format!("url.{}.insteadOf", ungranted.path_argument()),
+            &authorized.path_argument(),
+        )
+        .unwrap();
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &authorized.path_argument(),
+        "HEAD",
+        true,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Validation { reason } if reason.contains("rewritten")));
+    assert_eq!(main.repository.head().unwrap().target(), Some(head));
+    assert!(!main.directory.path().join("vendor/lib").exists());
 }
 
 #[test]

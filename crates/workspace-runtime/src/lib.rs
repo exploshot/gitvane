@@ -29,6 +29,7 @@ pub mod repository_watch;
 mod result_accessors;
 pub mod stack_mutation;
 pub mod structural_helper;
+pub mod subproject_path;
 pub mod transport;
 pub mod worker_control;
 

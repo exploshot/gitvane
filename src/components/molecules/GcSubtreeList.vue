@@ -11,6 +11,7 @@ import type { IpcError, SubtreeEntry } from '@/types/generated/bindings'
 const props = defineProps<{
   namespace: string
   subtrees: SubtreeEntry[]
+  subtreeComplete?: boolean
   subtreeState: SubmoduleLoadState
   subtreeError: IpcError | null
   isPullPending: (prefix: string) => boolean
@@ -72,8 +73,9 @@ function pull(subtree: SubtreeEntry): void {
   <p v-if="subtreeState === 'loading' || subtreeState === 'idle'" role="status" :data-ui="`${namespace}.subtrees-loading`" class="text-tx3">{{ copy.subtreesLoading }}</p>
   <template v-else>
     <p v-if="subtreeError" role="alert" :data-ui="`${namespace}.subtree-error`" class="break-words text-red">{{ subtreeError.message }}</p>
-    <p v-else-if="subtrees.length === 0" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
+    <p v-else-if="subtrees.length === 0 && subtreeComplete !== false" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
     <template v-else>
+      <p v-if="subtreeComplete === false" role="status" :data-ui="`${namespace}.subtrees-incomplete`" class="text-tx3">{{ copy.subtreesIncomplete }}</p>
       <p v-if="actionError" role="alert" :data-ui="`${namespace}.subtree-action-error`" class="break-words text-red">{{ actionError.message }}</p>
       <ul>
         <li v-for="subtree in subtrees" :key="subtree.prefix" :data-ui="`${namespace}.subtree`" class="flex flex-col gap-gc-2 py-gc-2">

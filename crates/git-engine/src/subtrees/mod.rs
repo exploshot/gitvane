@@ -43,7 +43,7 @@ where
         Err(error) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
     };
     let Some(head_oid) = head_oid else {
-        return Ok(SubtreeListing { entries: Vec::new() });
+        return Ok(SubtreeListing { entries: Vec::new(), complete: true });
     };
 
     let mut walk = repository.revwalk().map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
@@ -52,7 +52,7 @@ where
 
     let mut entries: BTreeMap<String, SubtreeEntry> = BTreeMap::new();
     let mut skipped_malformed_trailers: usize = 0;
-    for step in walk.take(MAX_SUBTREE_WALK_COMMITS) {
+    for step in walk.by_ref().take(MAX_SUBTREE_WALK_COMMITS) {
         checkpoint()?;
         let oid = step.map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
         let commit =
@@ -95,5 +95,11 @@ where
         );
     }
 
-    Ok(SubtreeListing { entries: entries.into_values().collect() })
+    checkpoint()?;
+    let complete = match walk.next() {
+        None => true,
+        Some(Ok(_)) => false,
+        Some(Err(error)) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
+    };
+    Ok(SubtreeListing { entries: entries.into_values().collect(), complete })
 }

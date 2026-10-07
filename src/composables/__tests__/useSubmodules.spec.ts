@@ -424,6 +424,20 @@ describe('subtree listing', () => {
     expect(submodules.subtreeState.value).toBe('ready')
   })
 
+  it('preserves incomplete subtree history and rejects a listing without completeness', async () => {
+    const { submodules } = setup()
+    listSubtrees.mockResolvedValueOnce({ status: 'ok', data: subtreeListing({ entries: [], complete: false }) })
+    await submodules.reload()
+    expect(submodules.subtreeState.value).toBe('ready')
+    expect(submodules.subtreeComplete.value).toBe(false)
+    expect(submodules.subtrees.value).toEqual([])
+
+    listSubtrees.mockResolvedValueOnce({ status: 'ok', data: { entries: [] } })
+    await submodules.reload()
+    expect(submodules.subtreeState.value).toBe('error')
+    expect(submodules.subtreeError.value?.message).toBe(SUBMODULE_COPY.invalid)
+  })
+
   it('surfaces a failed subtree listing without leaving it loading', async () => {
     const { submodules } = setup()
     listSubtrees.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Subtree scan failed' } })

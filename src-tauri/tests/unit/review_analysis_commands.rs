@@ -760,7 +760,7 @@ async fn relink_after_final_revalidation_does_not_publish_linked_checkout_analys
                 id: file.id.clone(),
                 path: file.path.clone(),
                 previous_path: file.previous_path.clone(),
-                line_coverage: file.line_coverage.clone(),
+                line_coverage: file.line_coverage,
             })
             .collect(),
     };

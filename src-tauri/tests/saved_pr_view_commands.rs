@@ -330,7 +330,7 @@ async fn deleting_a_view_removes_it_from_the_owning_account_listing() {
     let after =
         list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
     assert!(
-        after.views.len() + after.rejected.len() > 0,
+        !after.views.is_empty() || !after.rejected.is_empty(),
         "the listing must stay populated so the absence below is meaningful"
     );
     assert_eq!(after.views.iter().filter(|view| view.id == created.id).count(), 0);

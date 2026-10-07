@@ -282,7 +282,7 @@ fn saved_views_order_deterministically_and_reject_cross_account_mutation() {
         json_command(&data_dir, &["pr", "view", "list", "--provider-account-id", &first]);
     assert_eq!(list_exit, 0, "{first_list}");
     let views = first_list["result"]["views"].as_array().expect("saved views");
-    assert!(views.len() >= 1);
+    assert!(!views.is_empty());
     assert!(views.iter().any(|view| view["id"] == first_view));
     assert!(views.iter().all(|view| view["id"] != second_view));
     let query = serde_json::to_string(&PrQuery::State(PrQueryState::Open)).expect("query payload");

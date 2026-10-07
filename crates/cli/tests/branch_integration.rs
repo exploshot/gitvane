@@ -141,7 +141,7 @@ fn branch_integration_preview_moved_fast_forward_and_undo_have_typed_receipts() 
     assert_eq!(preview_exit, 0, "{preview}");
     assert_eq!(preview["result"]["sourceOid"], fixture.source.to_string());
     let candidates = preview["result"]["candidates"].as_array().expect("candidates");
-    assert!(candidates.len() >= 1);
+    assert!(!candidates.is_empty());
     let main = candidates.iter().find(|item| item["targetRef"] == MAIN).expect("main candidate");
     assert_eq!(main["targetOid"], fixture.base.to_string());
     assert_eq!(main["fastForward"], json!(true));

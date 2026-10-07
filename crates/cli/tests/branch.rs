@@ -492,7 +492,7 @@ fn branch_hygiene_cleanup_requires_ignored_opt_in_and_reports_logical_byte_estim
     let (skip_exit, skip_reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
     assert_eq!(skip_exit, 0, "{skip_reply}");
     let skipped = skip_reply["result"]["skipped"].as_array().unwrap();
-    assert!(skipped.len() >= 1);
+    assert!(!skipped.is_empty());
     assert!(skipped.iter().any(|skip| skip["branchName"] == "landed-ignored"
         && skip["code"] == "ignoredContent"
         && skip["ignoredPaths"] == serde_json::json!([".env", "build-output"])));

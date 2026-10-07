@@ -276,12 +276,14 @@ fn full_catalog_and_empty_catalog_are_accepted() {
 
 #[test]
 fn worker_limits_fit_the_agent_bounds() {
-    assert!(!LIMITS.termination_grace.is_zero());
-    assert!(!LIMITS.drain_deadline.is_zero());
-    assert!(LIMITS.termination_grace <= MAX_WORKER_PROCESS_STOP_WINDOW);
-    assert!(LIMITS.drain_deadline <= MAX_WORKER_PROCESS_STOP_WINDOW);
-    assert!(!HEARTBEAT.is_zero());
-    assert!(HEARTBEAT < LEASE_TTL);
+    const {
+        assert!(!LIMITS.termination_grace.is_zero());
+        assert!(!LIMITS.drain_deadline.is_zero());
+        assert!(LIMITS.termination_grace.as_nanos() <= MAX_WORKER_PROCESS_STOP_WINDOW.as_nanos());
+        assert!(LIMITS.drain_deadline.as_nanos() <= MAX_WORKER_PROCESS_STOP_WINDOW.as_nanos());
+        assert!(!HEARTBEAT.is_zero());
+        assert!(HEARTBEAT.as_nanos() < LEASE_TTL.as_nanos());
+    };
 }
 
 #[test]

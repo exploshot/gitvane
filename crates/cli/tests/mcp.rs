@@ -25,11 +25,6 @@ use std::os::fd::{AsRawFd, OwnedFd};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::time::Duration;
-
-const OVERSIZED_FRAME_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
-const OVERSIZED_FRAME_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
-const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const OVERSIZED_PREVIEW_BRANCH_COUNT: usize = 180;
 const OVERSIZED_PREVIEW_BRANCH_PADDING: usize = 900;
 const INTEGRATION_RECEIPTS_PER_CANDIDATE: usize = 3;
@@ -808,6 +803,9 @@ const FILE_PATCH_BYTES: usize = 300 * 1024;
 const PREVIOUS_MCP_FRAME_BYTES: usize = 65_536;
 const INLINE_CONFLICT_COUNT: usize = 5;
 const INLINE_CONFLICT_BYTES: usize = git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES / 4;
+const _: () = assert!(
+    INLINE_CONFLICT_COUNT * INLINE_CONFLICT_BYTES <= git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES
+);
 const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
 const READ_PAGE_BYTES: usize = 8 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
@@ -1635,7 +1633,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
     assert_eq!(initialized["id"], 1537);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1538, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() >= 1);
+    assert!(!tools.is_empty());
     for name in [
         "account.provider.list",
         "issue.tracker.connections",
@@ -1858,10 +1856,6 @@ fn mcp_drains_oversized_frame_and_bounds_preserved_request_id() {
         })
         .collect();
     assert_eq!(resolutions.len(), INLINE_CONFLICT_COUNT);
-    assert!(
-        INLINE_CONFLICT_COUNT * INLINE_CONFLICT_BYTES
-            <= git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES
-    );
     let mut oversized = json!({
         "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
         "params": {"name": "git.conflicts.resolve-plan", "arguments": {

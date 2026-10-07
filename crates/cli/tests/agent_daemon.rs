@@ -4,7 +4,7 @@ use crate::common;
 use agents::{DirectProcessRunner, LeaseService, SystemLeaseClock};
 use clap::Parser;
 use daemon_binding::DaemonReadBinding;
-use gitvane_cli::{Cli, commands, reply::Reply};
+use gitvane_cli::{Cli, commands};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
@@ -122,23 +122,6 @@ async fn fixture() -> Fixture {
         }
     });
     Fixture { repository, runtime, store, server: serving }
-}
-
-async fn call(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
-    let mut cli_args = vec![
-        "gv".to_owned(),
-        "--remote".to_owned(),
-        fixture.runtime.path().display().to_string(),
-        "--grant".to_owned(),
-        LABEL.to_owned(),
-        "--json".to_owned(),
-        "agent".to_owned(),
-        "run".to_owned(),
-    ];
-    cli_args.extend_from_slice(arguments);
-    let cli = Cli::try_parse_from(cli_args).unwrap();
-    let output = commands::run(cli.command, &cli.global).await.unwrap();
-    serde_json::from_str(&Reply::from_output(&output).to_json().unwrap()).unwrap()
 }
 
 fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {

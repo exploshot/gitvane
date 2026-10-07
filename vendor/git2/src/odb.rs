@@ -1,5 +1,6 @@
 use std::io;
 use std::marker;
+use std::path::Path;
 use std::ptr;
 use std::slice;
 
@@ -7,11 +8,11 @@ use std::ffi::CString;
 
 use libc::{c_char, c_int, c_uint, c_void, size_t};
 
-use crate::panic;
-use crate::util::Binding;
 use crate::ObjectFormat;
+use crate::panic;
+use crate::util::{Binding, IntoCString};
 use crate::{
-    raw, Error, IndexerProgress, Mempack, Object, ObjectType, OdbLookupFlags, Oid, Progress,
+    Error, IndexerProgress, Mempack, Object, ObjectType, OdbLookupFlags, Oid, Progress, raw,
 };
 
 /// A structure to represent a git object database
@@ -28,10 +29,7 @@ impl<'repo> Binding for Odb<'repo> {
     type Raw = *mut raw::git_odb;
 
     unsafe fn from_raw(raw: *mut raw::git_odb) -> Odb<'repo> {
-        Odb {
-            raw,
-            _marker: marker::PhantomData,
-        }
+        Odb { raw, _marker: marker::PhantomData }
     }
     fn raw(&self) -> *mut raw::git_odb {
         self.raw
@@ -45,6 +43,28 @@ impl<'repo> Drop for Odb<'repo> {
 }
 
 impl<'repo> Odb<'repo> {
+    #[doc = "Open an object database with writable disk backends and an object format."]
+    pub fn open_ext<'a>(objects_dir: &Path, format: ObjectFormat) -> Result<Odb<'a>, Error> {
+        crate::init();
+        let objects_dir = objects_dir.into_c_string()?;
+        let mut out = ptr::null_mut();
+        unsafe {
+            #[cfg(not(feature = "unstable-sha256"))]
+            {
+                let _ = format;
+                try_call!(raw::git_odb_open(&mut out, objects_dir.as_ptr()));
+            }
+            #[cfg(feature = "unstable-sha256")]
+            {
+                let mut opts: raw::git_odb_options = std::mem::zeroed();
+                opts.version = raw::GIT_ODB_OPTIONS_VERSION;
+                opts.oid_type = format.raw();
+                try_call!(raw::git_odb_open(&mut out, objects_dir.as_ptr(), &opts));
+            }
+            Ok(Odb::from_raw(out))
+        }
+    }
+
     /// Creates an object database without any backends.
     ///
     /// This always creates a SHA1 object database.
@@ -93,11 +113,7 @@ impl<'repo> Odb<'repo> {
                 self.raw,
                 oid.raw()
             ));
-            Ok((
-                OdbReader::from_raw(out),
-                size,
-                ObjectType::from_raw(otype).unwrap(),
-            ))
+            Ok((OdbReader::from_raw(out), size, ObjectType::from_raw(otype).unwrap()))
         }
     }
 
@@ -124,15 +140,9 @@ impl<'repo> Odb<'repo> {
         C: FnMut(&Oid) -> bool,
     {
         unsafe {
-            let mut data = ForeachCbData {
-                callback: &mut callback,
-            };
+            let mut data = ForeachCbData { callback: &mut callback };
             let cb: raw::git_odb_foreach_cb = Some(foreach_cb);
-            try_call!(raw::git_odb_foreach(
-                self.raw(),
-                cb,
-                &mut data as *mut _ as *mut _
-            ));
+            try_call!(raw::git_odb_foreach(self.raw(), cb, &mut data as *mut _ as *mut _));
             Ok(())
         }
     }
@@ -195,11 +205,7 @@ impl<'repo> Odb<'repo> {
             ));
         }
 
-        Ok(OdbPackwriter {
-            raw: out,
-            progress: Default::default(),
-            progress_payload_ptr,
-        })
+        Ok(OdbPackwriter { raw: out, progress: Default::default(), progress_payload_ptr })
     }
 
     /// Checks if the object database has an object.
@@ -216,12 +222,7 @@ impl<'repo> Odb<'repo> {
     pub fn exists_prefix(&self, short_oid: Oid, len: usize) -> Result<Oid, Error> {
         unsafe {
             let mut out = crate::util::zeroed_raw_oid();
-            try_call!(raw::git_odb_exists_prefix(
-                &mut out,
-                self.raw,
-                short_oid.raw(),
-                len
-            ));
+            try_call!(raw::git_odb_exists_prefix(&mut out, self.raw, short_oid.raw(), len));
             Ok(Oid::from_raw(&out))
         }
     }
@@ -283,11 +284,7 @@ impl<'repo> Odb<'repo> {
             // can't end up with a dangling reference to a mempack object that
             // was actually freed when the odb was destroyed.
             try_call!(raw::git_mempack_new(&mut mempack));
-            try_call!(raw::git_odb_add_backend(
-                self.raw,
-                mempack,
-                priority as c_int
-            ));
+            try_call!(raw::git_odb_add_backend(self.raw, mempack, priority as c_int));
             Ok(Mempack::from_raw(mempack))
         }
     }
@@ -303,10 +300,7 @@ impl<'a> Binding for OdbObject<'a> {
     type Raw = *mut raw::git_odb_object;
 
     unsafe fn from_raw(raw: *mut raw::git_odb_object) -> OdbObject<'a> {
-        OdbObject {
-            raw,
-            _marker: marker::PhantomData,
-        }
+        OdbObject { raw, _marker: marker::PhantomData }
     }
 
     fn raw(&self) -> *mut raw::git_odb_object {
@@ -361,10 +355,7 @@ impl<'repo> Binding for OdbReader<'repo> {
     type Raw = *mut raw::git_odb_stream;
 
     unsafe fn from_raw(raw: *mut raw::git_odb_stream) -> OdbReader<'repo> {
-        OdbReader {
-            raw,
-            _marker: marker::PhantomData,
-        }
+        OdbReader { raw, _marker: marker::PhantomData }
     }
     fn raw(&self) -> *mut raw::git_odb_stream {
         self.raw
@@ -422,10 +413,7 @@ impl<'repo> Binding for OdbWriter<'repo> {
     type Raw = *mut raw::git_odb_stream;
 
     unsafe fn from_raw(raw: *mut raw::git_odb_stream) -> OdbWriter<'repo> {
-        OdbWriter {
-            raw,
-            _marker: marker::PhantomData,
-        }
+        OdbWriter { raw, _marker: marker::PhantomData }
     }
     fn raw(&self) -> *mut raw::git_odb_stream {
         self.raw
@@ -477,11 +465,7 @@ impl<'repo> OdbPackwriter<'repo> {
                 None => -1,
             };
 
-            if res < 0 {
-                Err(Error::last_error(res))
-            } else {
-                Ok(res)
-            }
+            if res < 0 { Err(Error::last_error(res)) } else { Ok(res) }
         }
     }
 
@@ -551,11 +535,7 @@ extern "C" fn foreach_cb(id: *const raw::git_oid, payload: *mut c_void) -> c_int
             callback(&Binding::from_raw(id))
         };
 
-        if res {
-            0
-        } else {
-            1
-        }
+        if res { 0 } else { 1 }
     })
     .unwrap_or(1)
 }
@@ -575,11 +555,7 @@ pub(crate) extern "C" fn write_pack_progress_cb(
         let progress: Progress<'_> = Binding::from_raw(stats);
         callback(progress)
     });
-    if ok == Some(true) {
-        0
-    } else {
-        -1
-    }
+    if ok == Some(true) { 0 } else { -1 }
 }
 
 #[cfg(test)]
@@ -734,9 +710,7 @@ mod tests {
         let mut buf = Buf::new();
         mempack.dump(&repo, &mut buf).unwrap();
         mempack.reset().unwrap();
-        assert!(repo
-            .reset(commit1.as_object(), ResetType::Hard, None)
-            .is_err());
+        assert!(repo.reset(commit1.as_object(), ResetType::Hard, None).is_err());
 
         // Write the buf into a packfile in the repo. This brings back the
         // missing objects, and we verify everything is good again.
@@ -761,9 +735,7 @@ mod tests {
         let sig = repo.signature().unwrap();
         let head_id = repo.refname_to_id("HEAD").unwrap();
         let parent = repo.find_commit(head_id).unwrap();
-        let _commit = repo
-            .commit(Some("HEAD"), &sig, &sig, "commit", &tree, &[&parent])
-            .unwrap();
+        let _commit = repo.commit(Some("HEAD"), &sig, &sig, "commit", &tree, &[&parent]).unwrap();
 
         // Try reading from a commit object.
         let odb = repo.odb().unwrap();

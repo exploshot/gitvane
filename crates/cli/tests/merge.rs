@@ -602,6 +602,32 @@ fn gv_merge_uses_alternate_index_for_the_subprocess() {
 }
 
 #[test]
+fn gv_conflicts_resolve_rejects_external_index_without_writing_either_index() {
+    let (fixture, _, _) = conflicting();
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_eq!(exit, 5, "{reply}");
+    let default = fixture.repo.path().join("index");
+    let alternate = fixture.temp.path().join("alternate-index");
+    let before = std::fs::read(&default).unwrap();
+    std::fs::write(&alternate, &before).unwrap();
+    assert!(refreshed_index(&fixture.repo).has_conflicts());
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .env("GIT_INDEX_FILE", &alternate)
+        .args(["conflicts", "resolve", TRACKED, "--ours", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(std::fs::read(default).unwrap(), before);
+    assert_eq!(std::fs::read(alternate).unwrap(), before);
+    assert!(refreshed_index(&fixture.repo).has_conflicts());
+}
+
+#[test]
 #[cfg(unix)]
 fn gv_merge_driver_sees_eof_with_parent_stdin_open() {
     let (fixture, _, _) = conflicting();

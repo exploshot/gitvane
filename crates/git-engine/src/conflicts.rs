@@ -140,6 +140,7 @@ fn resolve_merge_conflicts_with_root(
             reason: "repository worktree changed during conflict resolution".to_owned(),
         });
     }
+    guard.attach_object_database(&repo)?;
     guard.attach_index(&repo)?;
     let worktree_pin = Some(guard.workdir_pin());
     validate_resolution_paths(&repo, resolutions)?;

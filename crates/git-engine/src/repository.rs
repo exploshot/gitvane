@@ -30,6 +30,8 @@ const REPOSITORY_METADATA_CHANGED: &str = "repository metadata changed during th
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
 const INDEX_FILE_NAME: &str = "index";
+const OBJECTS_DIRECTORY_NAME: &str = "objects";
+const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
 
 #[derive(PartialEq, Eq)]
 struct RepositorySelection {
@@ -56,6 +58,8 @@ pub(crate) struct LinkedWorktreeWriteGuard {
     gitdir_pin: std::fs::File,
     common: PathBuf,
     common_pin: std::fs::File,
+    objects: PathBuf,
+    objects_pin: std::fs::File,
 }
 
 #[cfg(unix)]
@@ -72,6 +76,8 @@ impl LinkedWorktreeWriteGuard {
             gitdir_pin: pin_directory(&metadata.gitdir)?,
             common: metadata.common.clone(),
             common_pin: pin_directory(&metadata.common)?,
+            objects: metadata.common.join(OBJECTS_DIRECTORY_NAME),
+            objects_pin: pin_directory(&metadata.common.join(OBJECTS_DIRECTORY_NAME))?,
         };
         guard.verify()?;
         verify_worktree_binding(workdir, repository)?;
@@ -83,6 +89,7 @@ impl LinkedWorktreeWriteGuard {
             (&self.workdir, &self.workdir_pin),
             (&self.gitdir, &self.gitdir_pin),
             (&self.common, &self.common_pin),
+            (&self.objects, &self.objects_pin),
         ] {
             if directory_identity(path)? != file_identity(pin)? {
                 return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
@@ -105,11 +112,25 @@ impl LinkedWorktreeWriteGuard {
 
     pub(crate) fn attach_index(&self, repository: &Repository) -> Result<(), Error> {
         self.verify()?;
+        let selected = repository.index().map_err(|error| git_err(INDEX_OPERATION, error))?;
+        let default_index = self.gitdir.join(INDEX_FILE_NAME);
+        if selected.path() != Some(default_index.as_path()) {
+            return Err(Error::Validation { reason: EXTERNAL_INDEX_UNSUPPORTED.to_owned() });
+        }
         let path =
             format!("{FD_DIRECTORY_PREFIX}/{}/{INDEX_FILE_NAME}", self.gitdir_pin.as_raw_fd());
         let mut index =
             git2::Index::open(Path::new(&path)).map_err(|error| git_err(INDEX_OPERATION, error))?;
         repository.set_index(&mut index).map_err(|error| git_err(INDEX_OPERATION, error))?;
+        self.verify()
+    }
+
+    pub(crate) fn attach_object_database(&self, repository: &Repository) -> Result<(), Error> {
+        self.verify()?;
+        let path = format!("{FD_DIRECTORY_PREFIX}/{}", self.objects_pin.as_raw_fd());
+        let odb = git2::Odb::open_ext(Path::new(&path), repository.object_format())
+            .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+        repository.set_odb(&odb).map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
         self.verify()
     }
 }

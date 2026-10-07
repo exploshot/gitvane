@@ -8,6 +8,14 @@ const DIRECT_REF: &str = "refs/heads/direct";
 const SYMBOLIC_REF: &str = "refs/heads/symbolic";
 const MISSING_REF: &str = "refs/heads/missing";
 const OPERATION: &str = "test_observe_ref";
+#[cfg(unix)]
+const OBJECT_SWAP_FILE: &str = "object-swap.txt";
+#[cfg(unix)]
+const OBJECT_SWAP_ORIGINAL: &[u8] = b"original content\n";
+#[cfg(unix)]
+const OBJECT_SWAP_REPLACEMENT: &[u8] = b"replacement content\n";
+#[cfg(unix)]
+const OBJECT_ID_DIRECTORY_HEX_LENGTH: usize = 2;
 
 #[test]
 fn discovery_across_filesystem_accepts_git_boolean_values() {
@@ -101,4 +109,40 @@ fn bound_repository_admits_registered_linked_worktree() {
     })
     .expect("registered worktree");
     assert_eq!(opened.workdir(), Some(linked.as_path()));
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_object_database_ignores_replaced_objects_directory_during_blob_write() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    std::fs::write(checkout.join(OBJECT_SWAP_FILE), OBJECT_SWAP_ORIGINAL).expect("fixture file");
+    let mut index = repository.index().expect("index");
+    index.add_path(std::path::Path::new(OBJECT_SWAP_FILE)).expect("stage fixture");
+    index.write().expect("write fixture index");
+
+    let guard = super::LinkedWorktreeWriteGuard::new(&repository).expect("guard");
+    guard.attach_object_database(&repository).expect("pin object database");
+    guard.attach_index(&repository).expect("pin index");
+    let mut index = repository.index().expect("pinned index");
+    let entry =
+        index.get_path(std::path::Path::new(OBJECT_SWAP_FILE), 0).expect("staged fixture entry");
+    guard.verify().expect("identity before swap");
+
+    let objects = repository.commondir().join(super::OBJECTS_DIRECTORY_NAME);
+    let admitted = root.path().join("admitted-objects");
+    std::fs::rename(&objects, &admitted).expect("move admitted object database");
+    std::fs::create_dir(&objects).expect("replacement object database");
+    index
+        .add_frombuffer(&entry, OBJECT_SWAP_REPLACEMENT)
+        .expect("write through pinned object database");
+
+    let staged =
+        index.get_path(std::path::Path::new(OBJECT_SWAP_FILE), 0).expect("replacement index entry");
+    let oid = staged.id.to_string();
+    let suffix = oid.split_at(OBJECT_ID_DIRECTORY_HEX_LENGTH);
+    assert!(admitted.join(suffix.0).join(suffix.1).is_file());
+    assert!(!objects.join(suffix.0).join(suffix.1).exists());
+    assert!(matches!(guard.verify(), Err(Error::Validation { .. })));
 }

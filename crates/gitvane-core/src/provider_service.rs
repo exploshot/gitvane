@@ -27,8 +27,9 @@ use crate::pr_fact_refresh::{
 };
 use crate::provider_accounts::persist_pat_profile_with_credential;
 use crate::provider_adapter::{
-    Adapter, AdapterCredential, RestoredAdapter, ReviewSubmission, SessionDependencies,
-    account_registration, restore_adapter, review_permitted, scope_identity, submit_review,
+    Adapter, AdapterCredential, ProviderTransportFactory, RestoredAdapter, ReviewSubmission,
+    SessionDependencies, SystemProviderTransportFactory, account_registration,
+    restore_adapter_with_transport, review_permitted, scope_identity, submit_review,
 };
 use crate::provider_commands::{
     self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
@@ -288,6 +289,7 @@ pub struct ProviderService {
     database: Arc<store::SqlStore>,
     pub sql: Arc<store::SqlStore>,
     credentials: Arc<dyn ApiCredentialStore>,
+    transport_factory: Arc<dyn ProviderTransportFactory>,
     sessions: Arc<SessionDependencies>,
     pub state: tokio::sync::Mutex<ProviderConnections>,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
@@ -354,15 +356,32 @@ impl ProviderService {
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
+        Self::deferred_with_dependencies(
+            database,
+            sql,
+            credentials,
+            Arc::new(OsOAuthCredentialStore),
+            Arc::new(SystemProviderTransportFactory),
+        )
+    }
+
+    pub fn deferred_with_dependencies(
+        database: Arc<store::SqlStore>,
+        sql: Arc<store::SqlStore>,
+        credentials: Arc<dyn ApiCredentialStore>,
+        oauth_credentials: Arc<dyn OAuthCredentialStore>,
+        transport_factory: Arc<dyn ProviderTransportFactory>,
+    ) -> Result<Self, Error> {
         let fact_refresh = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
         let sessions = crate::provider_accounts::session_dependencies(
             Arc::clone(&database),
-            Arc::new(OsOAuthCredentialStore),
+            oauth_credentials,
         )?;
         Ok(Self {
             database,
             sql,
             credentials,
+            transport_factory,
             sessions,
             state: tokio::sync::Mutex::new(ProviderConnections {
                 connections: HashMap::new(),
@@ -388,18 +407,40 @@ impl ProviderService {
         credentials: Arc<dyn ApiCredentialStore>,
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
     ) -> Result<Self, Error> {
+        Self::with_dependencies(
+            database,
+            sql,
+            credentials,
+            oauth_credentials,
+            Arc::new(SystemProviderTransportFactory),
+        )
+    }
+
+    pub fn with_dependencies(
+        database: Arc<store::SqlStore>,
+        sql: Arc<store::SqlStore>,
+        credentials: Arc<dyn ApiCredentialStore>,
+        oauth_credentials: Arc<dyn OAuthCredentialStore>,
+        transport_factory: Arc<dyn ProviderTransportFactory>,
+    ) -> Result<Self, Error> {
         let fact_refresh = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
         let sessions = crate::provider_accounts::session_dependencies(
             Arc::clone(&database),
             oauth_credentials,
         )?;
         let loaded = store::list_provider_profiles(&database)?;
-        let restored =
-            restore_connections(loaded, credentials.as_ref(), &sessions, &HashMap::new())?;
+        let restored = restore_connections(
+            loaded,
+            credentials.as_ref(),
+            &sessions,
+            transport_factory.as_ref(),
+            &HashMap::new(),
+        )?;
         Ok(Self {
             database,
             sql,
             credentials,
+            transport_factory,
             sessions,
             state: tokio::sync::Mutex::new(restored),
             fact_refresh,
@@ -442,8 +483,15 @@ impl ProviderService {
                     .map_err(|_| invalid("Provider restoration task failed"))??;
             let credentials = Arc::clone(&self.credentials);
             let sessions = Arc::clone(&self.sessions);
+            let transport_factory = Arc::clone(&self.transport_factory);
             let mut restored = tokio::task::spawn_blocking(move || {
-                restore_connections(loaded, credentials.as_ref(), &sessions, &existing)
+                restore_connections(
+                    loaded,
+                    credentials.as_ref(),
+                    &sessions,
+                    transport_factory.as_ref(),
+                    &existing,
+                )
             })
             .await
             .map_err(|_| invalid("Provider restoration task failed"))??;
@@ -1137,9 +1185,13 @@ fn restore_connection(
     profile: &ProviderProfile,
     credentials: &dyn ApiCredentialStore,
     sessions: &Arc<SessionDependencies>,
+    transport_factory: &dyn ProviderTransportFactory,
 ) -> Result<Arc<Connection>, Error> {
-    let RestoredAdapter { adapter, session } =
-        restore_adapter(profile, AdapterCredential::Stored { credentials, sessions })?;
+    let RestoredAdapter { adapter, session } = restore_adapter_with_transport(
+        profile,
+        AdapterCredential::Stored { credentials, sessions },
+        transport_factory.for_profile(profile)?,
+    )?;
     Ok(Arc::new(Connection {
         account: profile.account.clone(),
         adapter,
@@ -1153,6 +1205,7 @@ fn restore_connections(
     loaded: store::ProviderProfileLoad,
     credentials: &dyn ApiCredentialStore,
     sessions: &Arc<SessionDependencies>,
+    transport_factory: &dyn ProviderTransportFactory,
     existing: &HashMap<String, Arc<Connection>>,
 ) -> Result<ProviderConnections, Error> {
     let mut state = ProviderConnections {
@@ -1174,7 +1227,7 @@ fn restore_connections(
             state.connections.insert(connection_id, Arc::clone(connection));
             continue;
         }
-        match restore_connection(&profile, credentials, sessions) {
+        match restore_connection(&profile, credentials, sessions, transport_factory) {
             Ok(connection) => {
                 state.connections.insert(profile.account.connection_id.clone(), connection);
             }

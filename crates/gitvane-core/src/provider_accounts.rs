@@ -11,7 +11,6 @@ use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
 use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
 };
-use providers::transport::pagination::PageCursor;
 use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig, origin::InstanceOrigin,
 };
@@ -22,15 +21,17 @@ use shared_types::provider::{
 };
 
 use crate::provider_adapter::{
-    Adapter, AdapterCredential, SessionDependencies, headless_token, oauth_refresh_limiter,
-    restore_adapter,
+    Adapter, AdapterCredential, ProviderTransportFactory, SessionDependencies,
+    SystemProviderTransportFactory, headless_token, oauth_refresh_limiter,
+    restore_adapter_with_transport,
 };
-use crate::provider_commands::{profile_scope, repository_dto, repository_identity};
+use crate::provider_commands::{
+    mapped_repository, page_cursor, profile_scope, provider_issue_page, repository_identity,
+};
 
 const ACCOUNT_TABLE: &str = "provider profiles";
 const ACCOUNT_MISSING: &str = "provider account is not configured";
 const PROFILE_MISSING: &str = "Provider profile does not exist";
-const REPOSITORY_PATH_CHANGED: &str = "provider returned a different repository";
 const PENDING_ACCOUNT: &str = "pending";
 const PROFILE_TABLE: &str = "provider_profiles_v1";
 const CREDENTIAL_TASK_FAILED: &str =
@@ -358,11 +359,32 @@ impl Session {
         connection_id: &str,
         supplied: Option<ApiToken>,
     ) -> Result<Self> {
+        Self::open_with_dependencies(
+            store,
+            connection_id,
+            supplied,
+            &OsApiCredentialStore,
+            &SystemProviderTransportFactory,
+        )
+        .await
+    }
+
+    pub async fn open_with_dependencies(
+        store: &store::SqlStore,
+        connection_id: &str,
+        supplied: Option<ApiToken>,
+        credentials: &dyn ApiCredentialStore,
+        transport_factory: &dyn ProviderTransportFactory,
+    ) -> Result<Self> {
         let profile = store::get_provider_profile(store, connection_id)?.ok_or_else(|| {
             Error::RecordNotFound { table: ACCOUNT_TABLE, detail: ACCOUNT_MISSING.to_owned() }
         })?;
-        let token = headless_token(&profile, supplied, &OsApiCredentialStore)?;
-        let restored = restore_adapter(&profile, AdapterCredential::Token(token))?;
+        let token = headless_token(&profile, supplied, credentials)?;
+        let restored = restore_adapter_with_transport(
+            &profile,
+            AdapterCredential::Token(token),
+            transport_factory.for_profile(&profile)?,
+        )?;
         restored.adapter.verify_connection().await?;
         Ok(Self { adapter: restored.adapter })
     }
@@ -370,10 +392,7 @@ impl Session {
     pub async fn map(&self, full_path: &str) -> Result<ProviderRepository> {
         let locator = identity::RepositoryLocator::parse(full_path)?;
         let summary = self.adapter.repository(&locator).await?;
-        if !summary.full_path.eq_ignore_ascii_case(&locator.full_path()) {
-            return Err(Error::Validation { reason: REPOSITORY_PATH_CHANGED.to_owned() });
-        }
-        Ok(repository_dto(&self.adapter.scope().id(), summary))
+        mapped_repository(&self.adapter.scope().id(), &locator, summary)
     }
 
     pub async fn issues(
@@ -382,17 +401,8 @@ impl Session {
         cursor: Option<String>,
     ) -> Result<ProviderIssuePage> {
         let identity = repository_identity(self.adapter.scope(), &repository)?;
-        let cursor = match cursor {
-            Some(cursor) => PageCursor::from_next(&cursor)?,
-            None => PageCursor::First,
-        };
-        let page = self.adapter.list_issues(&identity, cursor).await?;
-        let records = page.items.iter().map(providers::issue_sources::provider).collect();
-        Ok(ProviderIssuePage {
-            items: page.items,
-            records,
-            next_cursor: page.next.map(|url| url.to_string()),
-        })
+        let page = self.adapter.list_issues(&identity, page_cursor(cursor)?).await?;
+        Ok(provider_issue_page(page))
     }
 
     pub async fn issue(

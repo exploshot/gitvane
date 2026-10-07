@@ -562,24 +562,44 @@ pub struct RestoredAdapter {
     pub session: Option<Arc<OAuthSession>>,
 }
 
+pub trait ProviderTransportFactory: Send + Sync {
+    fn for_profile(&self, profile: &ProviderProfile) -> Result<Arc<dyn HttpTransport>, Error>;
+}
+
+pub struct SystemProviderTransportFactory;
+
+impl ProviderTransportFactory for SystemProviderTransportFactory {
+    fn for_profile(&self, profile: &ProviderProfile) -> Result<Arc<dyn HttpTransport>, Error> {
+        Ok(Arc::new(ReqwestTransport::new(TransportConfig {
+            proxy: profile.proxy.clone(),
+            trusted_root_pem: profile
+                .trusted_root_pem
+                .iter()
+                .map(|pem| pem.as_bytes().to_vec())
+                .collect(),
+            ..TransportConfig::default()
+        })?))
+    }
+}
+
 pub fn restore_adapter(
     profile: &ProviderProfile,
     credential: AdapterCredential<'_>,
+) -> Result<RestoredAdapter, Error> {
+    let transport = SystemProviderTransportFactory.for_profile(profile)?;
+    restore_adapter_with_transport(profile, credential, transport)
+}
+
+pub fn restore_adapter_with_transport(
+    profile: &ProviderProfile,
+    credential: AdapterCredential<'_>,
+    transport: Arc<dyn HttpTransport>,
 ) -> Result<RestoredAdapter, Error> {
     let scope = profile_scope(profile)?;
     let scheme = match (profile.account.kind, profile.token_kind) {
         (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => AuthScheme::GitLabPrivateToken,
         _ => AuthScheme::Bearer,
     };
-    let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(TransportConfig {
-        proxy: profile.proxy.clone(),
-        trusted_root_pem: profile
-            .trusted_root_pem
-            .iter()
-            .map(|pem| pem.as_bytes().to_vec())
-            .collect(),
-        ..TransportConfig::default()
-    })?);
     let bind = |token: ApiToken| {
         BoundCredential::new(scope.clone(), scope.instance().origin().clone(), scheme, token)
     };

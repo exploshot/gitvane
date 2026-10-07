@@ -67,7 +67,9 @@ use workspace_runtime::clone_operation::{
 };
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
-use workspace_runtime::reads::{ReadAuthority, ReadServices, execute_admitted_read};
+use workspace_runtime::reads::{
+    ReadAuthority, ReadServices, execute_admitted_read, execute_admitted_read_in_lane,
+};
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const MAX_SESSIONS: usize = MAX_SUBSCRIPTIONS;
@@ -1971,6 +1973,20 @@ impl ReadHandler for DaemonReadBinding {
                 )
                 .await
                 .map(RepositoryResult::Read),
+                RepositoryOperation::ReadInLane { operation, lane } => {
+                    execute_admitted_read_in_lane(
+                        ReadAuthority::new(scope, admission, owner),
+                        &self.scheduler,
+                        self.services.clone(),
+                        operation,
+                        Some(job.clone()),
+                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                        lane,
+                        checkpoint,
+                    )
+                    .await
+                    .map(RepositoryResult::Read)
+                }
                 RepositoryOperation::Mutation(operation) => execute_admitted_guarded_mutation(
                     scope,
                     &self.scheduler,

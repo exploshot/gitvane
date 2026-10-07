@@ -39,6 +39,7 @@ async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
 const WORKER_DEADLINE: Duration = Duration::from_secs(20);
+const SINGLE_INTERACTIVE_ADMISSION: usize = 1;
 fn initialize() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -111,6 +112,47 @@ async fn queued(job: &JobId) {
 }
 fn opaque() -> IpcError {
     shared_errors::Error::RepositoryNotInSession { path: None }.into()
+}
+
+#[tokio::test]
+async fn background_review_fetch_identity_bypasses_held_interactive_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let path = repository(root.path(), "background-review-fetch");
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: SINGLE_INTERACTIVE_ADMISSION,
+        ..SchedulerLimits::default()
+    })
+    .unwrap();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Read, None, None, move |_| {
+                started_tx.send(()).unwrap();
+                release_rx.recv_timeout(WORKER_DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(TEST_DEADLINE, started_rx).await.unwrap().unwrap();
+    let result = tokio::time::timeout(
+        TEST_DEADLINE,
+        custom_repository_mutation_on(
+            &scheduler,
+            path.to_str().unwrap().to_owned(),
+            GitOperationKind::BackgroundTransportMutation,
+            || {},
+            |_, _, checkpoint| {
+                checkpoint()?;
+                Ok(())
+            },
+        ),
+    )
+    .await;
+    release_tx.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    result.expect("background identity bypasses interactive admission").unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]

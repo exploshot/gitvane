@@ -8,9 +8,11 @@ use shared_errors::Error;
 use shared_types::DiffTarget;
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
 use workspace_runtime::graph_cache::GraphCacheService;
+use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, JobLane, SchedulerLimits};
 use workspace_runtime::reads::{
-    ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
+    ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read_in_lane,
+    execute_read, execute_read_in_lane,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -187,6 +189,58 @@ async fn explicit_background_lane_admits_bulk_and_graph_reads_while_interactive_
         } else {
             assert!(result.into_commit_graph().is_ok());
         }
+    }
+}
+
+#[tokio::test]
+async fn admitted_remote_reads_use_the_requested_background_lane() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let common = admission.common().to_path_buf();
+    let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
+    let services = ReadServices {
+        graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
+        graph_pages: None,
+        history_index: None,
+    };
+    for operation in [
+        ReadOperation::CommitGraph { seed_filter: None },
+        ReadOperation::WorktreeStates { paths: vec![path.to_str().unwrap().to_owned()] },
+    ] {
+        let scheduler = GitScheduler::new(SchedulerLimits {
+            admitted: ISOLATED_ADMISSION_CAPACITY,
+            records: ISOLATED_RECORD_CAPACITY,
+            result_bytes: ISOLATED_RESULT_BYTES,
+        })
+        .unwrap();
+        let (held, release) =
+            hold_started(&scheduler, GitOperationKind::Read, Some(common.to_str().unwrap())).await;
+        let result = tokio::time::timeout(
+            DEADLINE,
+            execute_admitted_read_in_lane(
+                ReadAuthority::new(
+                    Arc::clone(&scope),
+                    Arc::clone(&admission),
+                    HistoryOwner::in_process(),
+                ),
+                &scheduler,
+                services.clone(),
+                operation,
+                None,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                JobLane::Background,
+                || Ok(()),
+            ),
+        )
+        .await;
+        release.send(()).unwrap();
+        held.await.unwrap().unwrap();
+        assert!(result.expect("remote background read bypasses interactive admission").is_ok());
     }
 }
 

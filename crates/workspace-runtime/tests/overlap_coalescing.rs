@@ -60,6 +60,19 @@ async fn watch_invalidation_cancels_an_active_overlap_at_its_next_checkpoint() {
 }
 
 #[tokio::test]
+async fn watch_invalidation_cancels_identity_lookup_before_alias_registration() {
+    let coordinator = OverlapCoordinator::default();
+    let stale = coordinator.begin(REPOSITORY).unwrap();
+    coordinator.invalidate(REPOSITORY).unwrap();
+    assert!(matches!(
+        coordinator.request(REPOSITORY, PathBuf::from(REPOSITORY), stale),
+        Err(Error::JobCancelled { .. })
+    ));
+    let current = request(&coordinator, REPOSITORY);
+    assert!(current.checkpoint().is_ok());
+}
+
+#[tokio::test]
 async fn linked_worktree_aliases_share_one_repository_assessment() {
     let coordinator = OverlapCoordinator::default();
     let first = request(&coordinator, REPOSITORY);

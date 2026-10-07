@@ -555,10 +555,37 @@ pub async fn execute_admitted_read<F>(
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
+    let lane = operation.kind().lane();
+    execute_admitted_read_in_lane(
+        authority,
+        scheduler,
+        services,
+        operation,
+        job,
+        environment,
+        lane,
+        checkpoint,
+    )
+    .await
+}
+
+pub async fn execute_admitted_read_in_lane<F>(
+    authority: ReadAuthority,
+    scheduler: &GitScheduler,
+    services: ReadServices,
+    operation: ReadOperation,
+    job: Option<JobId>,
+    environment: GitEnvironmentPolicy,
+    lane: JobLane,
+    checkpoint: F,
+) -> Result<ReadResult, Error>
+where
+    F: Fn() -> Result<(), Error> + Send + Sync + 'static,
+{
     operation.validate_indexed_history()?;
     let common = authority.admission.common().to_path_buf();
     scheduler
-        .run(operation.kind(), Some(common), job, move |context| {
+        .run_read_in_lane(operation.kind(), lane, Some(common), job, move |context| {
             authority.scope.validate_repository_admission(&authority.admission)?;
             checkpoint()?;
             context.checkpoint()?;

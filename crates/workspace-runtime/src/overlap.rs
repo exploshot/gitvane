@@ -30,6 +30,7 @@ pub struct OverlapCoordinator {
 struct OverlapCoordinatorState {
     repositories: HashMap<PathBuf, Arc<OverlapRepository>>,
     aliases: HashMap<String, PathBuf>,
+    alias_sequences: HashMap<String, u32>,
 }
 
 #[derive(Default)]
@@ -58,7 +59,10 @@ impl OverlapCoordinator {
         sequence: u32,
     ) -> Result<OverlapRequest, Error> {
         let mut state = self.state.lock().map_err(|_| coordinator_error())?;
-        let OverlapCoordinatorState { repositories, aliases } = &mut *state;
+        let OverlapCoordinatorState { repositories, aliases, alias_sequences } = &mut *state;
+        if alias_sequences.get(repo_path).is_some_and(|latest| *latest > sequence) {
+            return Err(superseded(sequence));
+        }
         let repository = Arc::clone(
             repositories
                 .entry(common.clone())
@@ -85,7 +89,8 @@ impl OverlapCoordinator {
     }
 
     fn cancel_alias(&self, repo_path: &str, sequence: u32) -> Result<(), Error> {
-        let state = self.state.lock().map_err(|_| coordinator_error())?;
+        let mut state = self.state.lock().map_err(|_| coordinator_error())?;
+        state.alias_sequences.insert(repo_path.to_owned(), sequence);
         if let Some(repository) =
             state.aliases.get(repo_path).and_then(|identity| state.repositories.get(identity))
         {

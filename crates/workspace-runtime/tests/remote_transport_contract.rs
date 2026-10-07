@@ -147,14 +147,14 @@ fn push_name_bounds_and_pull_policy_are_enforced_without_caller_paths() {
 }
 
 #[test]
-fn transport_crosses_version_seven_framing_with_bound_grant_and_response() {
+fn transport_crosses_current_framing_with_bound_grant_and_response() {
     use shared_types::remote_codec::ProtocolBinding;
     use shared_types::remote_protocol::{
         ClientHello, HandshakeNonce, JsonRpcVersion, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
         ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
         RequestId, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
     };
-    assert_eq!(REMOTE_PROTOCOL_VERSION, 13);
+    assert_eq!(REMOTE_PROTOCOL_VERSION, 14);
     let nonce = HandshakeNonce::try_from("transport-client-nonce".to_owned()).unwrap();
     let hello = ClientHello {
         protocol_version: REMOTE_PROTOCOL_VERSION,

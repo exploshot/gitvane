@@ -53,6 +53,7 @@ enum Operation {
     UncertainMutation { value: u32 },
     UncertainTransport { value: u32 },
     Padded { value: u32, padding: String },
+    PaddedMutation { padding: String },
 }
 
 impl RpcOperation for Operation {
@@ -62,6 +63,7 @@ impl RpcOperation for Operation {
             | Self::HeldMutation { .. }
             | Self::RefusedMutation { .. }
             | Self::InvalidMutation { .. } => RpcMethod::RepositoryMutation,
+            Self::PaddedMutation { .. } => RpcMethod::RepositoryMutation,
             Self::UncertainMutation { .. } => RpcMethod::RepositoryMutation,
             Self::UncertainTransport { .. } => RpcMethod::RepositoryTransport,
             Self::Immediate { .. }
@@ -111,6 +113,7 @@ impl ReadHandler for Handler {
             | Operation::UncertainMutation { value }
             | Operation::UncertainTransport { value }
             | Operation::Padded { value, .. } => value == result,
+            Operation::PaddedMutation { padding } => padding.len() == *result as usize,
         }
     }
     async fn execute(
@@ -137,6 +140,12 @@ impl ReadHandler for Handler {
             Operation::Immediate { value }
             | Operation::Mutation { value }
             | Operation::Padded { value, .. } => value,
+            Operation::PaddedMutation { padding } => {
+                assert!(padding.bytes().all(|byte| byte == b'x'));
+                u32::try_from(padding.len()).map_err(|_| Error::Validation {
+                    reason: "fixture payload exceeds u32".to_owned(),
+                })?
+            }
             Operation::Held { value } | Operation::HeldMutation { value } => {
                 let release = self.0.release.notified();
                 tokio::pin!(release);
@@ -527,7 +536,7 @@ async fn malformed_session_grant_and_oversize_frames_have_no_handler_effects() -
         }
         let frame = match case {
             "oversize" => Message::Text("x".repeat(1025).into()),
-            "binary" => Message::Binary(vec![1].into()),
+            "binary" => Message::Binary(vec![1, b'x'].into()),
             _ => Message::Text(serde_json::to_string(&request)?.into()),
         };
         socket.send(frame).await?;
@@ -550,11 +559,96 @@ async fn malformed_session_grant_and_oversize_frames_have_no_handler_effects() -
                 let Error::RemoteTransport { reason } = error else {
                     panic!("expected RemoteTransport, got {error:?}")
                 };
-                assert_eq!(reason, "unsupported or failed WebSocket frame");
+                let expected = if case == "binary" {
+                    "request chunk has no start"
+                } else {
+                    "unsupported or failed WebSocket frame"
+                };
+                assert_eq!(reason, expected);
             }
         }
         assert_eq!(state.started.load(Ordering::SeqCst), 0, "{case}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn chunked_mutation_accepts_four_mibibytes_and_rejects_the_next_byte_unsent() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.request_bytes = MAX_REQUEST_BYTES;
+    bounded.buffered_bytes = MAX_CHUNKED_REQUEST_WIRE_BYTES * 2 + bounded.response_bytes;
+    let (client, task) =
+        connect_with(server(Arc::clone(&state), bounded.clone())?, bounded).await?;
+    let padding = MAX_CHUNKED_REQUEST_BYTES;
+    let response = timeout(
+        WAIT,
+        client.request(grant()?, Operation::PaddedMutation { padding: "x".repeat(padding) }),
+    )
+    .await??;
+    assert_eq!(value(response)?, u32::try_from(padding)?);
+    let refused = client
+        .request(grant()?, Operation::PaddedMutation { padding: "x".repeat(padding + 1) })
+        .await;
+    assert!(matches!(
+        refused,
+        Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::FrameTooLarge })
+    ));
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_or_interrupted_request_chunks_never_execute() -> TestResult {
+    for interrupted in [false, true] {
+        let state = Arc::new(State::default());
+        let mut bounded = limits();
+        bounded.request_bytes = MAX_REQUEST_BYTES;
+        bounded.buffered_bytes = bounded.request_bytes * 2 + bounded.response_bytes;
+        let request_bytes = bounded.request_bytes;
+        let (mut socket, welcome, task) = raw(server(Arc::clone(&state), bounded)?).await?;
+        if interrupted {
+            socket.send(Message::Binary(vec![0, b'{'].into())).await?;
+            socket.send(Message::Text(serde_json::to_string(&request(&welcome)?)?.into())).await?;
+        } else {
+            let mut chunk = vec![b'x'; request_bytes];
+            chunk[0] = 0;
+            let chunk_payload_bytes = request_bytes - 1;
+            for _ in 0..MAX_CHUNKED_REQUEST_WIRE_BYTES / chunk_payload_bytes {
+                socket.send(Message::Binary(chunk.clone().into())).await?;
+            }
+            let remainder = MAX_CHUNKED_REQUEST_WIRE_BYTES % chunk_payload_bytes;
+            let mut final_chunk = vec![b'x'; remainder + 2];
+            final_chunk[0] = 1;
+            socket.send(Message::Binary(final_chunk.into())).await?;
+        }
+        let result = timeout(WAIT, task).await??;
+        let Err(Error::RemoteTransport { reason }) = result else {
+            panic!("invalid request chunks must close the session: {result:?}");
+        };
+        let expected =
+            if interrupted { "request chunks interrupted" } else { "request chunk exceeds limit" };
+        assert_eq!(reason, expected);
+        assert_eq!(state.started.load(Ordering::SeqCst), 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn unfinished_request_chunks_time_out_without_execution() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.request_timeout = Duration::from_millis(100);
+    let (mut socket, _, task) = raw(server(Arc::clone(&state), bounded)?).await?;
+    socket.send(Message::Binary(vec![0, b'{'].into())).await?;
+    let result = timeout(WAIT, task).await??;
+    let Err(Error::RemoteTransport { reason }) = result else {
+        panic!("unfinished request chunks must time out: {result:?}");
+    };
+    assert_eq!(reason, "request chunks timed out");
+    assert_eq!(state.started.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

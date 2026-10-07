@@ -1,4 +1,4 @@
-use shared_types::remote_protocol::{RpcMethod, RpcOperation};
+use shared_types::remote_protocol::{MAX_CHUNKED_REQUEST_WIRE_BYTES, RpcMethod, RpcOperation};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -45,6 +45,43 @@ use crate::connection::{
 };
 
 const READ_CANCELLATION_GRACE: Duration = Duration::from_millis(250);
+const CONTINUATION_CHUNK: u8 = 0;
+const FINAL_CHUNK: u8 = 1;
+
+#[derive(Default)]
+struct RequestChunks {
+    bytes: Vec<u8>,
+    started: Option<Instant>,
+}
+
+impl RequestChunks {
+    fn accept(&mut self, frame: &[u8], limit: usize) -> Result<Option<Vec<u8>>> {
+        let Some((&kind, payload)) = frame.split_first() else {
+            return Err(transport("empty request chunk"));
+        };
+        if frame.len() > limit
+            || payload.is_empty()
+            || payload.len() > MAX_CHUNKED_REQUEST_WIRE_BYTES - self.bytes.len()
+        {
+            return Err(transport("request chunk exceeds limit"));
+        }
+        if self.started.is_none() {
+            if kind != CONTINUATION_CHUNK {
+                return Err(transport("request chunk has no start"));
+            }
+            self.started = Some(Instant::now());
+        }
+        self.bytes.extend_from_slice(payload);
+        match kind {
+            CONTINUATION_CHUNK => Ok(None),
+            FINAL_CHUNK => {
+                self.started = None;
+                Ok(Some(std::mem::take(&mut self.bytes)))
+            }
+            _ => Err(transport("invalid request chunk marker")),
+        }
+    }
+}
 
 struct AuthenticateUpgrade {
     secret: AuthSecret,
@@ -326,6 +363,7 @@ impl<H: ReadHandler> RemoteServer<H> {
         let mut validating: Option<BoxFuture<'static, Result<Validated>>> = None;
         let mut event_order = InvalidationOrder::default();
         let mut replay = RequestReplayGuard::new(binding.clone());
+        let mut chunks = RequestChunks::default();
         let (completed, mut completions) = mpsc::channel::<Completion>(self.limits.pending);
         let mut active = ActiveRequests::default();
         let mut heartbeat = Heartbeat::new();
@@ -386,10 +424,28 @@ impl<H: ReadHandler> RemoteServer<H> {
                         output.written();
                     }
                     frame = socket.next() => {
-                        match frame {
+                        let message = match frame {
                             Some(Ok(Message::Text(text))) => {
+                                if chunks.started.is_some() { return Err(transport("request chunks interrupted")); }
                                 if text.len() > self.limits.request_bytes { return Err(transport("request frame exceeds limit")); }
                                 let message: ClientMessage<H::Operation> = serde_json::from_str(&text).map_err(|_| transport("invalid client message"))?;
+                                Some((message, text.len()))
+                            }
+                            Some(Ok(Message::Binary(frame))) => {
+                                match chunks.accept(&frame, self.limits.request_bytes)? {
+                                    Some(bytes) => {
+                                        let request = binding.decode_transfer_request(&bytes)?;
+                                        Some((ClientMessage::Request(request), bytes.len()))
+                                    }
+                                    None => None,
+                                }
+                            }
+                            Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; None }
+                            Some(Ok(Message::Pong(payload))) => { heartbeat.pong(&payload)?; None }
+                            Some(Ok(Message::Close(_))) | None => return Ok(()),
+                            _ => return Err(transport("unsupported or failed WebSocket frame")),
+                        };
+                        if let Some((message, request_size)) = message {
                                 match message {
                                     ClientMessage::Cancel(cancel) => {
                                         binding.validate_cancel(&cancel)?;
@@ -404,7 +460,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         }
                                         let grant = self.handler.resolve_grant(&request)?;
                                         replay.accept(&request, &grant)?;
-                                        let reservation = text.len() * 2 + self.limits.response_bytes;
+                                        let reservation = request_size * 2 + self.limits.response_bytes;
                                         let capacity = (|| {
                                             let slot = Arc::clone(&self.slots).try_acquire_owned().map_err(|_| transport("remote read capacity exhausted"))?;
                                             let bytes = Arc::clone(&self.bytes).try_acquire_many_owned(reservation as u32).map_err(|_| transport("remote read byte capacity exhausted"))?;
@@ -472,11 +528,6 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         });
                                     }
                                 }
-                            }
-                            Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
-                            Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
-                            Some(Ok(Message::Close(_))) | None => return Ok(()),
-                            _ => return Err(transport("unsupported or failed WebSocket frame")),
                         }
                     }
                     completion = completions.recv() => {
@@ -490,6 +541,9 @@ impl<H: ReadHandler> RemoteServer<H> {
                     }
                     _ = tick.tick() => {
                         let now = Instant::now();
+                        if chunks.started.is_some_and(|started| now.duration_since(started) >= self.limits.request_timeout) {
+                            return Err(transport("request chunks timed out"));
+                        }
                         for request in active.0.values_mut() {
                             if now >= request.deadline {
                                 ActiveRequests::request_cancellation(request, now);

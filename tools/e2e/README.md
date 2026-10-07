@@ -48,6 +48,20 @@ generators over a pinned SSH connection inside the Docker fixture. Build the
 binary first with `make build-e2e-fixtures`. The probe enforces a 60-second
 runtime and waits for SSH session processes to exit before auditing the guest.
 
+`make test-e2e-auto-fast E2E_APP_BINARY=/path/to/debug-qa-app` runs the complete
+fast tier. Prepare `dist/e2e/e2e_fixtures` with `make build-e2e-fixtures` and
+build the Ubuntu SSH image once with `docker build -t gitvane-e2e-ssh:ubuntu24.04 tools/e2e`.
+The app must be a Dagger-built debug QA MCP executable for the host platform.
+The runner uses the host's default local Docker context so the app can reach its
+published SSH port on `127.0.0.1`.
+The target starts one ephemeral Docker container with a pinned SSH host key,
+generates and verifies both repositories over SSH, then checks remote directory
+IPC and browser UI selection for small and medium against that live container.
+It measures container startup through cleanup against a 60-second budget,
+stops the QA app process group, removes the container, and fails if its orphan
+audit finds a remaining container or process group. A missing prerequisite
+fails before starting the container.
+
 `make test-e2e-auto-scale-ui E2E_SCALE_REPOSITORY=/path/to/scale E2E_SCALE_PROFILE=debug E2E_APP_BINARY=/path/to/ngg`
 starts a Dagger-built debug QA MCP app and opens a repository containing at
 least one million commits. It checks that a deep seek renders in
@@ -65,9 +79,8 @@ host's nixpkgs repository and Linux fixture binary read only, snapshots at least
 processes and staging paths, then deletes the VM. Set `E2E_INCUS_SOURCE` and
 `E2E_INCUS_FIXTURE_BINARY` to absolute paths on the Incus host, alongside the
 Incus endpoint, public key, CA, certificate and key variables above.
-The fixture and UI probes remain separate checks. The full NGG-280 fast and
-scale acceptance targets still require release daemon push event timing,
-actual remote staging operations, and one runner that combines the checks.
+The full NGG-280 scale acceptance target still requires release daemon push
+event timing and actual remote staging operations.
 
 ## Guarded forge runs
 

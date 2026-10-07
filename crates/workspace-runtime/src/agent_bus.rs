@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
     BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck, StoredBusClaim,
-    StoredBusConversationRow, StoredBusDelivery, StoredBusPageRow, StoredBusRecipient,
-    StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
-    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+    StoredBusConversationRow, StoredBusDelivery, StoredBusMailboxRevision, StoredBusPageRow,
+    StoredBusRecipient, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use tokio::sync::watch;
 
@@ -617,6 +617,26 @@ impl BusService {
 
     pub async fn pending_delivery_sequences(&self, recipient: &BusPrincipalId) -> Result<Vec<i64>> {
         self.store.pending_bus_delivery_sequences(recipient.0.clone()).await
+    }
+
+    pub async fn run_mailbox_revisions(
+        &self,
+        recipient: &BusPrincipalId,
+    ) -> Result<Vec<StoredBusMailboxRevision>> {
+        self.store.run_mailbox_revisions(recipient.0.clone()).await
+    }
+
+    pub async fn poll_run_mailbox_revisions(
+        &self,
+        recipient: &BusPrincipalId,
+        observed: &mut Vec<StoredBusMailboxRevision>,
+    ) -> Result<()> {
+        let current = self.run_mailbox_revisions(recipient).await?;
+        if current != *observed {
+            *observed = current;
+            self.notify(&recipient.0)?;
+        }
+        Ok(())
     }
 
     pub async fn poll_pending_delivery(

@@ -87,6 +87,40 @@ const MIGRATED_MESSAGE_ID: &str = "migrated-session-message";
 const MIGRATED_DELIVERY_ID: &str = "migrated-session-delivery";
 const MIGRATED_MAILBOXES: i64 = 2;
 const RETENTION_CURSOR_SINGLETON: i32 = 1;
+const MAILBOX_REVISION_PREVIOUS_VERSION: &str = "00000000000092";
+const MAILBOX_REVISION_VERSION: &str = "00000000000093";
+const INITIAL_MAILBOX_REVISION: i64 = 0;
+const EXPECTED_MAILBOX_COUNT: usize = 2;
+const EXPECTED_RUN_MAILBOX_REVISION: i64 = 2;
+const EXPECTED_SESSION_MAILBOX_REVISION: i64 = 2;
+const MAILBOX_PENDING_CAP: u32 = 50;
+
+#[test]
+fn mailbox_revision_migration_preserves_existing_mailboxes() {
+    use diesel_migrations::MigrationHarness;
+
+    let directory = scratch();
+    let mut connection = open(&directory);
+    crate::sql_support::revert_after(&mut connection, MAILBOX_REVISION_PREVIOUS_VERSION);
+    seed(&mut connection);
+    assert_eq!(table_count(&mut connection, "bus_mailboxes"), EXPECTED_MAILBOX_COUNT as i64);
+    let applied = connection.run_next_migration(store::MIGRATIONS).expect("mailbox migration");
+    assert_eq!(applied.to_string(), MAILBOX_REVISION_VERSION);
+    let initial: i64 =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM bus_mailboxes WHERE revision = ?")
+            .bind::<BigInt, _>(INITIAL_MAILBOX_REVISION)
+            .get_result::<CountRow>(&mut connection)
+            .expect("migrated mailboxes")
+            .count;
+    assert_eq!(initial, EXPECTED_MAILBOX_COUNT as i64);
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert mailbox migration");
+    assert_eq!(reverted.to_string(), MAILBOX_REVISION_VERSION);
+    let reapplied =
+        connection.run_next_migration(store::MIGRATIONS).expect("reapply mailbox migration");
+    assert_eq!(reapplied.to_string(), MAILBOX_REVISION_VERSION);
+    assert_eq!(table_count(&mut connection, "bus_mailboxes"), EXPECTED_MAILBOX_COUNT as i64);
+}
 
 #[derive(QueryableByName)]
 struct SessionOwnerRow {
@@ -638,6 +672,75 @@ fn pending_delivery_sequences_include_every_visible_message_in_order() {
         expected.to_vec()
     );
     runtime.block_on(worker.close()).expect("close SQL worker");
+}
+
+#[test]
+fn run_mailbox_revisions_advance_for_same_timestamp_writes_and_current_session() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session-current'); INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'agent_run', '0123456789abcdef0123456789abcdef', 1); INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES ('held-session', 'agent_session', '0123456789abcdef0123456789abcdef', 'session-current', 1); INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'accept', 50, 1), ('held-session', 'accept', 50, 1)")
+        .expect("run and session mailboxes");
+    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let runtime = runtime();
+    let human = runtime.block_on(bus.register_gui_human()).expect("GUI human");
+    let initial = runtime
+        .block_on(bus.run_mailbox_revisions(MCP_RUN_ID.to_owned()))
+        .expect("initial revisions");
+    assert_eq!(initial.len(), EXPECTED_MAILBOX_COUNT);
+    assert!(initial.iter().all(|row| row.revision == INITIAL_MAILBOX_REVISION));
+    runtime
+        .block_on(bus.set_run_mailbox_mode(
+            human.clone(),
+            MCP_RUN_ID.to_owned(),
+            MCP_RUN_ID.to_owned(),
+            "hold".to_owned(),
+            BASE_TIME,
+        ))
+        .expect("hold run mailbox");
+    runtime
+        .block_on(bus.set_run_mailbox_mode(
+            human.clone(),
+            MCP_RUN_ID.to_owned(),
+            MCP_RUN_ID.to_owned(),
+            "refuse".to_owned(),
+            BASE_TIME,
+        ))
+        .expect("refuse run mailbox at same time");
+    runtime
+        .block_on(bus.set_run_mailbox_mode(
+            human.clone(),
+            MCP_RUN_ID.to_owned(),
+            HELD_SESSION_ID.to_owned(),
+            "hold".to_owned(),
+            BASE_TIME,
+        ))
+        .expect("hold session mailbox");
+    runtime
+        .block_on(bus.set_bus_mailbox_mode(
+            human,
+            HELD_SESSION_ID.to_owned(),
+            "refuse".to_owned(),
+            MAILBOX_PENDING_CAP,
+            BASE_TIME,
+        ))
+        .expect("refuse session mailbox at same time");
+    let changed = runtime
+        .block_on(bus.run_mailbox_revisions(MCP_RUN_ID.to_owned()))
+        .expect("changed revisions");
+    assert_eq!(changed.len(), initial.len());
+    assert_eq!(changed[0].principal_id, MCP_RUN_ID);
+    assert_eq!(changed[0].revision, EXPECTED_RUN_MAILBOX_REVISION);
+    assert_eq!(changed[1].principal_id, HELD_SESSION_ID);
+    assert_eq!(changed[1].revision, EXPECTED_SESSION_MAILBOX_REVISION);
+    diesel::sql_query("UPDATE agent_runs SET resume_session_id = 'session-next' WHERE run_id = ?")
+        .bind::<diesel::sql_types::Text, _>(MCP_RUN_ID)
+        .execute(&mut connection)
+        .expect("change current session");
+    let current = runtime
+        .block_on(bus.run_mailbox_revisions(MCP_RUN_ID.to_owned()))
+        .expect("current revisions");
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].principal_id, MCP_RUN_ID);
 }
 
 #[test]

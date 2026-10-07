@@ -261,6 +261,24 @@ pub struct StoredBusMailbox {
     pub mode: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, QueryableByName)]
+pub struct StoredBusMailboxRevision {
+    #[diesel(sql_type = Text)]
+    pub principal_id: String,
+    #[diesel(sql_type = BigInt)]
+    pub revision: i64,
+}
+
+pub(crate) fn run_mailbox_revisions(
+    connection: &mut SqliteConnection,
+    run_id: &str,
+) -> Result<Vec<StoredBusMailboxRevision>> {
+    diesel::sql_query("SELECT p.id AS principal_id, m.revision FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id JOIN agent_runs r ON r.run_id = p.run_id WHERE p.run_id = ? AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled') AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) ORDER BY p.id")
+        .bind::<Text, _>(run_id)
+        .load(connection)
+        .map_err(sql_err(MAILBOX_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
 pub(crate) fn run_mailboxes(
     connection: &mut SqliteConnection,
     human_id: &str,
@@ -1635,7 +1653,7 @@ pub(crate) fn set_bus_mailbox_mode(
     changed_at_ms: i64,
 ) -> Result<()> {
     require_human(connection, human_id)?;
-    let changed = diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, ?, ?, ? FROM bus_principals WHERE id = ? AND retired_at_ms IS NULL ON CONFLICT(principal_id) DO UPDATE SET mode = excluded.mode, pending_cap = excluded.pending_cap, changed_at_ms = excluded.changed_at_ms")
+    let changed = diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, ?, ?, ? FROM bus_principals WHERE id = ? AND retired_at_ms IS NULL ON CONFLICT(principal_id) DO UPDATE SET mode = excluded.mode, pending_cap = excluded.pending_cap, changed_at_ms = excluded.changed_at_ms, revision = bus_mailboxes.revision + 1")
         .bind::<Text, _>(mode)
         .bind::<BigInt, _>(i64::from(pending_cap))
         .bind::<BigInt, _>(changed_at_ms)
@@ -1658,7 +1676,7 @@ pub(crate) fn set_run_mailbox_mode(
     changed_at_ms: i64,
 ) -> Result<()> {
     require_human(connection, human_id)?;
-    let changed = diesel::sql_query("UPDATE bus_mailboxes SET mode = ?, changed_at_ms = ? WHERE principal_id = ? AND EXISTS (SELECT 1 FROM bus_principals p JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = bus_mailboxes.principal_id AND p.run_id = ? AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled') AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)))")
+    let changed = diesel::sql_query("UPDATE bus_mailboxes SET mode = ?, changed_at_ms = ?, revision = revision + 1 WHERE principal_id = ? AND EXISTS (SELECT 1 FROM bus_principals p JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = bus_mailboxes.principal_id AND p.run_id = ? AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled') AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)))")
         .bind::<Text, _>(mode)
         .bind::<BigInt, _>(changed_at_ms)
         .bind::<Text, _>(principal_id)

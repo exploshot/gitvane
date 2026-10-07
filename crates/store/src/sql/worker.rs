@@ -28,9 +28,9 @@ use crate::secure_fs::{
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusConversationRow, StoredBusDelivery,
-    StoredBusMailbox, StoredBusPageRow, StoredBusRetentionOutcome, StoredBusRunPrincipal,
-    StoredBusSend, StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome,
-    StoredBusSendRequest, SystemBusClock,
+    StoredBusMailbox, StoredBusMailboxRevision, StoredBusPageRow, StoredBusRetentionOutcome,
+    StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
+    StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -499,6 +499,15 @@ impl GuiBusStore {
     ) -> Result<Vec<StoredBusMailbox>> {
         self.store
             .with_state(move |state| bus::run_mailboxes(state.connection()?, &human_id, &run_id))
+            .await
+    }
+
+    pub async fn run_mailbox_revisions(
+        &self,
+        run_id: String,
+    ) -> Result<Vec<StoredBusMailboxRevision>> {
+        self.store
+            .with_state(move |state| bus::run_mailbox_revisions(state.connection()?, &run_id))
             .await
     }
 

@@ -278,6 +278,7 @@ diesel::table! {
         mode -> Text,
         pending_cap -> BigInt,
         changed_at_ms -> BigInt,
+        revision -> BigInt,
     }
 }
 

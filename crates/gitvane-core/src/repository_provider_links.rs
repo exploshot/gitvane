@@ -128,6 +128,41 @@ pub trait ReviewTabRepositoryAdmission {
         repo_path: String,
         git_dir: String,
     ) -> ReviewFuture<'_, RepositoryLinkDiscovery, Error>;
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a store::SqlStore,
+        repository: store::RepositoryRecord,
+        provider_repository: store::ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, store::RepositoryProviderLinkOutcome, Error>;
+}
+
+pub async fn persist_review_tab_link(
+    store: &store::SqlStore,
+    repository: store::RepositoryRecord,
+    provider_repository: store::ProviderRepositoryRecord,
+    expected_link: Option<store::RepositoryProviderLinkRecord>,
+    updated_at: i64,
+) -> Result<store::RepositoryProviderLinkOutcome, Error> {
+    match expected_link {
+        Some(link) => {
+            store
+                .relink_repository_provider_link_if_current(
+                    repository,
+                    provider_repository,
+                    updated_at,
+                    link,
+                )
+                .await
+        }
+        None => {
+            store
+                .persist_repository_provider_link(repository, provider_repository, updated_at)
+                .await
+        }
+    }
 }
 
 pub trait RemoteBranchReviewSource<E> {
@@ -1100,24 +1135,15 @@ pub async fn resolve_review_tab_repository_impl(
                 }
             };
             let repository = local_repository_record(store, &git_dir, &provider_repository).await?;
-            let outcome = if let Some(expected_link) = ungranted_link {
-                store
-                    .relink_repository_provider_link_if_current(
-                        repository.clone(),
-                        provider_repository,
-                        now_unix_seconds()?,
-                        expected_link,
-                    )
-                    .await?
-            } else {
-                store
-                    .persist_repository_provider_link(
-                        repository.clone(),
-                        provider_repository,
-                        now_unix_seconds()?,
-                    )
-                    .await?
-            };
+            let outcome = admission
+                .persist(
+                    store,
+                    repository.clone(),
+                    provider_repository,
+                    ungranted_link,
+                    now_unix_seconds()?,
+                )
+                .await?;
             let link = match outcome {
                 store::RepositoryProviderLinkOutcome::Linked(link) => link,
                 store::RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(link) => {

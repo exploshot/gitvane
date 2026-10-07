@@ -810,7 +810,7 @@ fn submission_credentials(
 
 async fn submission_provider(
     local: &Local,
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     token: &TokenArgs,
 ) -> Result<Arc<dyn SubmissionProvider>, Failure> {
     let linked = crate::commands::pr::linked_account(store, local).await?;

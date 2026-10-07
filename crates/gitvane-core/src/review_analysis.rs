@@ -161,7 +161,24 @@ pub async fn resolve_review_file_repository(
     if let Some((_, admission)) =
         admitted_linked_review_repository(&repository_id, store, &repository_scope).await?
     {
-        return Ok(Some(ReviewFileRepository::Linked { admission, scope: repository_scope }));
+        let present = admission.with_binding(|| {
+            let path = admission
+                .canonical()
+                .to_str()
+                .ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+            git_engine::review_commit_pair_present(path, &scope.base_oid, &scope.head_oid)
+        });
+        match present {
+            Ok(true) => {
+                return Ok(Some(ReviewFileRepository::Linked {
+                    admission,
+                    scope: repository_scope,
+                }));
+            }
+            Ok(false) => {}
+            Err(error) if unavailable_linked_repository(&error) => {}
+            Err(error) => return Err(error),
+        }
     }
     let account_id = store::RecordId::parse(&scope.provider_account_id)?;
     let account = store.find_provider_account(account_id.clone()).await?.ok_or_else(missing)?;

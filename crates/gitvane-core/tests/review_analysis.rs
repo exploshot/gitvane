@@ -133,7 +133,7 @@ fn unavailable_review_file_projection_does_not_open_missing_checkout() {
 }
 
 #[tokio::test]
-async fn unadmitted_and_stale_linked_worktrees_use_managed_repository() {
+async fn unavailable_or_incomplete_linked_worktrees_use_managed_repository() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let app_dir = directory.path().join(STORE_DIRECTORY);
     let store = Arc::new(store::open_app_sql_store(&app_dir).expect("sql store"));
@@ -233,7 +233,7 @@ async fn unadmitted_and_stale_linked_worktrees_use_managed_repository() {
     let provider =
         ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
     provider.install_test_connection(connection, account_id.clone()).await;
-    let scope = ReviewAnalysisScope {
+    let mut scope = ReviewAnalysisScope {
         provider_kind: ProviderKind::GitHub,
         provider_account_id: account_id.as_str().to_owned(),
         provider_repository_id: repository_id.as_str().to_owned(),
@@ -323,9 +323,35 @@ async fn unadmitted_and_stale_linked_worktrees_use_managed_repository() {
         &app_dir,
         &store,
         &provider,
-        admission_scope,
+        Arc::clone(&admission_scope),
     )
     .await
     .expect("admitted checkout resolved");
+    assert!(matches!(selected, Some(ReviewFileRepository::Managed { .. })));
+
+    let checkout_repository = git2::Repository::open(&checkout).expect("checkout reopened");
+    let tree_id = checkout_repository.index().expect("checkout index").write_tree().expect("tree");
+    let tree = checkout_repository.find_tree(tree_id).expect("tree found");
+    let signature = git2::Signature::now("fixture", "fixture@example.invalid").expect("signature");
+    let base = checkout_repository
+        .commit(Some("HEAD"), &signature, &signature, "base", &tree, &[])
+        .expect("base commit");
+    let base_commit = checkout_repository.find_commit(base).expect("base found");
+    let head = checkout_repository
+        .commit(Some("HEAD"), &signature, &signature, "head", &tree, &[&base_commit])
+        .expect("head commit");
+    scope.base_oid = base.to_string();
+    scope.head_oid = head.to_string();
+    let selected = resolve_review_file_repository(
+        &scope,
+        &repository,
+        &pull_request,
+        &app_dir,
+        &store,
+        &provider,
+        admission_scope,
+    )
+    .await
+    .expect("complete checkout resolved");
     assert!(matches!(selected, Some(ReviewFileRepository::Linked { .. })));
 }

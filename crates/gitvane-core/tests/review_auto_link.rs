@@ -1,7 +1,8 @@
 use gitvane_core::repository_provider_links::{
     REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK, REVIEW_TAB_NO_MATCHING_REMOTE,
     REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery, ReviewFuture,
-    ReviewTabRepositoryAdmission, link_review_tab_repository_impl, repository_link_discovery,
+    ReviewTabRepositoryAdmission, link_review_tab_repository_impl, persist_review_tab_link,
+    repository_link_discovery,
     resolve_review_tab_repository_impl as resolve_review_tab_repository_core,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
@@ -57,6 +58,23 @@ impl ReviewTabRepositoryAdmission for FailingDiscoveryAdmission {
             repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir))
         })
     }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(persist_review_tab_link(
+            store,
+            repository,
+            provider_repository,
+            expected_link,
+            updated_at,
+        ))
+    }
 }
 
 impl<F> ReviewTabRepositoryAdmission for TestReviewTabAdmission<F>
@@ -76,6 +94,23 @@ where
             git_engine::discover_repository_root(Path::new(&git_dir), false)?;
             repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir))
         })
+    }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(persist_review_tab_link(
+            store,
+            repository,
+            provider_repository,
+            expected_link,
+            updated_at,
+        ))
     }
 }
 

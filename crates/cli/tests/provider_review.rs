@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use clap::{CommandFactory, Parser};
 use gitvane_cli::Cli;
@@ -21,6 +22,107 @@ use shared_types::provider::{
 use shared_types::{ReviewAnalysisScope, WorkspaceReview};
 
 const EXPECTED_REVIEW_COMMANDS: usize = 20;
+const LINK_LEASE_WAIT: Duration = Duration::from_millis(250);
+const LINK_REMOTE: &str = "git@github.com:owner/repository.git";
+
+async fn link_write_waits_for_repository_guard(resolve_account: bool) {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", LINK_REMOTE).expect("matching remote");
+    let sql = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("app-data")).expect("SQL store"),
+    );
+    let account_id = store::RecordId::generate().expect("account id");
+    sql.upsert_provider_account(store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").expect("host"),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "fixture".to_owned(),
+        credential_reference: store::CredentialReference::parse("keychain:fixture")
+            .expect("credential reference"),
+        login: Some("fixture".to_owned()),
+    })
+    .await
+    .expect("provider account stored");
+    let provider_repository_id = store::RecordId::generate().expect("provider repository id");
+    sql.upsert_provider_repository(store::ProviderRepositoryRecord {
+        id: provider_repository_id.clone(),
+        provider_account_id: account_id,
+        remote_repository_id: "repository".to_owned(),
+        display_name: "repository".to_owned(),
+        full_path: "owner/repository".to_owned(),
+    })
+    .await
+    .expect("provider repository cached");
+    let open = || {
+        gitvane_cli::target::Local::open(
+            fixture.path.clone(),
+            fixture.path.clone(),
+            fixture.path.clone(),
+            false,
+            false,
+            None,
+        )
+        .expect("local checkout")
+    };
+    let blocker_local = open();
+    let link_local = open();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let blocker = tokio::spawn(async move {
+        blocker_local
+            .stack_mutation(
+                workspace_runtime::jobs::MutationInterruption::Unsupported,
+                move |_, _| -> shared_errors::Result<()> {
+                    started.send(()).expect("lease acquired");
+                    held.recv().expect("lease released");
+                    Ok(())
+                },
+            )
+            .await
+            .is_ok()
+    });
+    ready.await.expect("CLI mutation started");
+    let link_store = Arc::clone(&sql);
+    let mut link = tokio::spawn(async move {
+        if resolve_account {
+            gitvane_cli::commands::pr::linked_account(&link_store, &link_local).await.is_ok()
+        } else {
+            gitvane_cli::commands::pr::resolve_local_forward_link(&link_local, &link_store)
+                .await
+                .is_ok()
+        }
+    });
+    let blocked = tokio::time::timeout(LINK_LEASE_WAIT, &mut link).await.is_err();
+    let unchanged = sql
+        .find_repository_provider_link_by_provider_repository(provider_repository_id.clone())
+        .await
+        .expect("link lookup")
+        .is_none();
+    release.send(()).expect("release CLI mutation");
+    assert!(blocker.await.expect("CLI blocker task"));
+    let result = link.await.expect("link task");
+    assert!(blocked, "link write crossed the repository guard");
+    assert!(unchanged, "link wrote before the guard was released");
+    assert_eq!(result, !resolve_account);
+    assert!(
+        sql.find_repository_provider_link_by_provider_repository(provider_repository_id)
+            .await
+            .expect("persisted link lookup")
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn gv_forward_link_waits_for_repository_submission_guard() {
+    link_write_waits_for_repository_guard(false).await;
+}
+
+#[tokio::test]
+async fn gv_account_resolution_waits_for_repository_submission_guard() {
+    link_write_waits_for_repository_guard(true).await;
+}
 
 fn review_children(group: &str) -> BTreeSet<String> {
     let root = Cli::command();

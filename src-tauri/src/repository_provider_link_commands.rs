@@ -15,8 +15,8 @@ use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{
-    GitOperationKind, admitted_worktree_for_common_directory, run_persistence_write,
-    run_repository_identity_operation, run_repository_read,
+    GitOperationKind, admitted_worktree_for_common_directory, run_repository_identity_operation,
+    run_repository_read, run_repository_stack_mutation,
 };
 use crate::ipc::route;
 use crate::local_command_support::repository_path_str;
@@ -33,7 +33,15 @@ type RemoteBranchReviewSnapshotOutcome =
 const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
     "review tab repository identity changed during inspection";
 
-struct ReviewTabAdmission;
+struct ReviewTabAdmission {
+    store: Arc<store::SqlStore>,
+}
+
+#[derive(serde::Serialize)]
+struct LinkMutationResult {
+    #[serde(skip)]
+    outcome: store::RepositoryProviderLinkOutcome,
+}
 
 impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for ReviewTabAdmission {
     fn worktree(&self, git_dir: &Path) -> Result<Option<String>, Error> {
@@ -74,6 +82,49 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
             .map_err(IpcError::into_shared_error)
         })
     }
+
+    fn persist<'a>(
+        &'a self,
+        _store: &'a store::SqlStore,
+        repository: store::RepositoryRecord,
+        provider_repository: store::ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        updated_at: i64,
+    ) -> gitvane_core::repository_provider_links::ReviewFuture<
+        'a,
+        store::RepositoryProviderLinkOutcome,
+        Error,
+    > {
+        let store = Arc::clone(&self.store);
+        Box::pin(async move {
+            let path = admitted_worktree_for_common_directory(Path::new(
+                repository.canonical_git_dir.as_str(),
+            ))?;
+            let path = repository_path_str(&path)?.to_owned();
+            run_repository_stack_mutation(None, path, None, move |canonical, context| {
+                context.checkpoint()?;
+                let identity = git_engine::repository_identity(repository_path_str(&canonical)?)?;
+                if identity.as_path() != Path::new(repository.canonical_git_dir.as_str()) {
+                    return Err(Error::Validation {
+                        reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_owned(),
+                    });
+                }
+                let outcome = gitvane_core::stack_journal::block_on(
+                    gitvane_core::repository_provider_links::persist_review_tab_link(
+                        &store,
+                        repository,
+                        provider_repository,
+                        expected_link,
+                        updated_at,
+                    ),
+                )?;
+                Ok(LinkMutationResult { outcome })
+            })
+            .await
+            .map(|result| result.outcome)
+            .map_err(IpcError::into_shared_error)
+        })
+    }
 }
 
 #[tauri::command]
@@ -107,26 +158,28 @@ pub async fn resolve_repository_provider_link(
         .await
         .map_err(IpcError::from);
     }
-    let target = repo_path.clone();
-    let discovery = match run_repository_identity_operation(
-        repo_path,
-        GitOperationKind::Read,
-        move |repository_identity| {
-            gitvane_core::repository_provider_links::repository_link_discovery(
-                Path::new(&target),
-                &repository_identity,
-            )
-        },
-    )
-    .await
-    {
-        Ok(discovery) => discovery,
-        Err(error) => return repository_link_discovery_error(error),
-    };
-    run_persistence_write(gitvane_core::repository_provider_links::resolve_forward_link(
-        store.inner(),
-        discovery,
-    ))
+    let outcome =
+        resolve_local_repository_provider_link_impl(repo_path, Arc::clone(store.inner())).await;
+    match outcome {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => repository_link_discovery_error(error),
+    }
+}
+
+pub async fn resolve_local_repository_provider_link_impl(
+    repo_path: String,
+    store: Arc<store::SqlStore>,
+) -> Result<ForwardRepositoryLinkOutcome, IpcError> {
+    run_repository_stack_mutation(None, repo_path, None, move |canonical, context| {
+        context.checkpoint()?;
+        let identity = git_engine::repository_identity(repository_path_str(&canonical)?)?;
+        let discovery = gitvane_core::repository_provider_links::repository_link_discovery(
+            &canonical, &identity,
+        )?;
+        gitvane_core::stack_journal::block_on(
+            gitvane_core::repository_provider_links::resolve_forward_link(&store, discovery),
+        )
+    })
     .await
 }
 
@@ -175,13 +228,13 @@ pub async fn resolve_local_repository_for_provider_remote(
 }
 
 pub async fn resolve_local_repository_id_impl(
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     local_repository_id: String,
 ) -> Result<String, IpcError> {
     match gitvane_core::repository_provider_links::resolve_local_repository_id_with_admission(
         store,
         &local_repository_id,
-        &ReviewTabAdmission,
+        &ReviewTabAdmission { store: Arc::clone(store) },
     )
     .await
     .map_err(IpcError::from)?
@@ -397,7 +450,7 @@ pub async fn resolve_remote_branch_review(
 }
 
 pub async fn resolve_review_tab_repository_impl(
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     connection_id: String,
     remote_id: String,
@@ -412,7 +465,7 @@ pub async fn resolve_review_tab_repository_impl(
             &identity,
             &connection_id,
             &remote_id,
-            ReviewTabAdmission,
+            ReviewTabAdmission { store: Arc::clone(store) },
         )
         .await
         .map_err(|error| match error {
@@ -442,30 +495,42 @@ pub async fn link_review_tab_repository(
         .connected_account_identity_from_connection(&connection_id)
         .await
         .map_err(IpcError::from)?;
-    let target = repo_path.clone();
-    let discovery = run_repository_identity_operation(
+    link_review_tab_repository_impl(
         repo_path,
-        GitOperationKind::Read,
-        move |repository_identity| {
-            gitvane_core::repository_provider_links::repository_link_discovery(
-                Path::new(&target),
-                &repository_identity,
-            )
-        },
-    )
-    .await?;
-    gitvane_core::repository_provider_links::link_review_tab_repository_impl(
-        store.inner(),
-        &identity,
-        &connection_id,
-        &remote_id,
-        discovery,
+        connection_id,
+        remote_id,
+        Arc::clone(store.inner()),
+        identity,
     )
     .await
-    .map_err(|error| match error {
-        Error::RecordNotFound { detail, .. } => IpcError::not_found(detail),
-        other => IpcError::from(other),
+}
+
+pub async fn link_review_tab_repository_impl(
+    repo_path: String,
+    connection_id: String,
+    remote_id: String,
+    store: Arc<store::SqlStore>,
+    identity: gitvane_core::review_drafts::ConnectedAccountIdentity,
+) -> Result<(), IpcError> {
+    run_repository_stack_mutation(None, repo_path, None, move |canonical, context| {
+        context.checkpoint()?;
+        let repository_identity =
+            git_engine::repository_identity(repository_path_str(&canonical)?)?;
+        let discovery = gitvane_core::repository_provider_links::repository_link_discovery(
+            &canonical,
+            &repository_identity,
+        )?;
+        gitvane_core::stack_journal::block_on(
+            gitvane_core::repository_provider_links::link_review_tab_repository_impl(
+                &store,
+                &identity,
+                &connection_id,
+                &remote_id,
+                discovery,
+            ),
+        )
     })
+    .await
 }
 
 #[tauri::command]

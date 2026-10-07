@@ -950,13 +950,13 @@ impl DaemonReadBinding {
         session: &Session,
         destination: &Grant,
         operation: &RepositoryOperation,
-    ) -> Result<Option<(GrantOperation, Option<String>)>> {
-        let (url, rewrite) = match operation {
+    ) -> Result<Option<(GrantOperation, String)>> {
+        let url = match operation {
             RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
-                (Some(request.remote_url.clone()), true)
+                Some(request.remote_url.clone())
             }
             RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
-                (Some(request.remote_url.clone()), true)
+                Some(request.remote_url.clone())
             }
             RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
                 submodule_path,
@@ -968,14 +968,25 @@ impl DaemonReadBinding {
                 )?;
                 let repository =
                     path.to_str().ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
-                (git_engine::submodule_update_source(repository, submodule_path)?, false)
+                Some(
+                    git_engine::submodule_update_source(repository, submodule_path)?
+                        .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?,
+                )
             }
             _ => return Ok(None),
         };
         let Some(url) = url else { return Ok(None) };
-        Ok(self
-            .local_source_grant(session, &url)?
-            .map(|(guard, source)| (guard, rewrite.then_some(source))))
+        let source = self.local_source_grant(session, &url)?;
+        if matches!(
+            operation,
+            RepositoryOperation::Mutation(
+                MutationOperation::UpdateSubmoduleToRecordedCommit { .. }
+            )
+        ) && source.is_none()
+        {
+            return Err(refusal(LOCAL_SOURCE_REFUSED));
+        }
+        Ok(source)
     }
 
     fn local_source_grant(
@@ -1986,7 +1997,7 @@ impl ReadHandler for DaemonReadBinding {
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
         let source_guard = self.mutation_source_grant(&session, &grant, &request.params)?;
         let mut request = request;
-        if let Some((_, Some(canonical))) = &source_guard {
+        if let Some((_, canonical)) = &source_guard {
             match &mut request.params {
                 RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
                     request.remote_url.clone_from(canonical);
@@ -1994,9 +2005,18 @@ impl ReadHandler for DaemonReadBinding {
                 RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
                     request.remote_url.clone_from(canonical);
                 }
+                RepositoryOperation::Mutation(
+                    MutationOperation::UpdateSubmoduleToRecordedCommit { .. },
+                ) => {}
                 _ => return Err(refusal(LOCAL_SOURCE_REFUSED)),
             }
         }
+        let submodule_source = match &request.params {
+            RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
+                ..
+            }) => source_guard.as_ref().map(|(_, source)| source.clone()),
+            _ => None,
+        };
         let stop = RequestStop {
             job: job_id(&session, &request.id.value().to_string()),
             cancellation: cancellation.clone(),
@@ -2062,6 +2082,7 @@ impl ReadHandler for DaemonReadBinding {
                     operation,
                     Some(job.clone()),
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    submodule_source,
                     checkpoint,
                 )
                 .await

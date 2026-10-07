@@ -37,6 +37,7 @@ pub async fn execute_mutation(
         job,
         gate,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        None,
         || Ok(()),
     )
     .await

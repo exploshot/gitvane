@@ -44,6 +44,8 @@ const MODULES_DIRECTORY: &str = ".git/modules";
 const DELTA_GITDIR_PREFIX: &str = "../../";
 const DELTA_WORKTREE_PREFIX: &str = "../../../";
 const ORIGIN_PATH: &str = "origin-repo";
+const ALTERNATE_ORIGIN_PATH: &str = "alternate-origin-repo";
+const SOURCE_ALIAS_PATH: &str = "source-alias";
 const UPDATED_PATH: &str = "updated";
 
 const GITLINK_MODE: u32 = 0o160_000;
@@ -1247,8 +1249,11 @@ fn update_submodule_to_recorded_commit_rejects_network_url_without_credentials()
     fixture.stage_gitlink(ALPHA_PATH, alpha);
     fixture.commit_parent();
 
-    let result =
-        git_engine::update_submodule_to_recorded_commit(&fixture.parent_argument(), ALPHA_PATH);
+    let result = git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        ALPHA_PATH,
+        None,
+    );
     assert!(matches!(result, Err(Error::MissingCredential { .. })), "got {result:?}");
 }
 
@@ -1261,8 +1266,11 @@ fn update_submodule_to_recorded_commit_rejects_path_not_declared_in_gitmodules()
     fixture.stage_gitlink(ALPHA_PATH, alpha);
     fixture.commit_parent();
 
-    let result =
-        git_engine::update_submodule_to_recorded_commit(&fixture.parent_argument(), BETA_PATH);
+    let result = git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        BETA_PATH,
+        None,
+    );
     assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
 }
 
@@ -1280,10 +1288,41 @@ fn update_submodule_to_recorded_commit_checks_out_local_target() {
     submodule.add_finalize().unwrap();
     fixture.commit_parent();
 
-    git_engine::update_submodule_to_recorded_commit(&fixture.parent_argument(), UPDATED_PATH)
+    git_engine::update_submodule_to_recorded_commit(&fixture.parent_argument(), UPDATED_PATH, None)
         .unwrap();
 
     assert!(fixture.parent_path().join(UPDATED_PATH).join(CHILD_FILE).exists());
+}
+
+#[test]
+fn bound_submodule_update_clones_from_authorized_source_after_alias_changes() {
+    let fixture = Fixture::new();
+    let recorded = init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    let alternate = init_child(fixture.root(), ALTERNATE_ORIGIN_PATH, CHILD_BODY_LONGER);
+    let source = fixture.root().join(ORIGIN_PATH).canonicalize().unwrap();
+    let alias = fixture.root().join(SOURCE_ALIAS_PATH);
+    std::os::unix::fs::symlink(&source, &alias).unwrap();
+    let alias_url = alias.to_str().unwrap();
+    let mut submodule = fixture.parent.submodule(alias_url, Path::new(UPDATED_PATH), true).unwrap();
+    std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    Repository::clone(alias_url, fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    fixture.commit_parent();
+    std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(fixture.root().join(ALTERNATE_ORIGIN_PATH), &alias).unwrap();
+
+    git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        Some(source.to_str().unwrap()),
+    )
+    .unwrap();
+
+    let child = Repository::open(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    assert_eq!(child.head().unwrap().target(), Some(recorded));
+    assert!(child.find_commit(alternate).is_err());
 }
 
 #[test]
@@ -1569,8 +1608,11 @@ fn update_submodule_to_recorded_commit_refuses_rejected_configured_url() {
     fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(202));
     fixture.commit_parent();
 
-    let result =
-        git_engine::update_submodule_to_recorded_commit(&fixture.parent_argument(), ALPHA_PATH);
+    let result = git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        ALPHA_PATH,
+        None,
+    );
     assert!(
         matches!(
             result,

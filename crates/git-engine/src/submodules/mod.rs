@@ -10,8 +10,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use git2::{
-    Config, ConfigLevel, ErrorCode, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree,
-    TreeWalkMode, TreeWalkResult,
+    Config, ConfigLevel, ErrorCode, Index, ObjectType, Oid, Repository, RepositoryOpenFlags,
+    Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree, TreeWalkMode, TreeWalkResult,
 };
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
@@ -78,6 +78,8 @@ const SUBMODULE_HEAD_TREE_OPERATION: &str = "submodule_head_tree";
 const SUBMODULE_DEFAULT_REMOTE: &str = "origin";
 const SUBMODULE_URL_CONFIG_SUFFIX: &str = ".url";
 const SUBMODULE_REMOTE_NAME_INVALID: &str = "submodule remote name is not UTF-8";
+const SUBMODULE_INDEX_MISSING_REASON: &str = "submodule has no recorded commit";
+const SUBMODULE_FETCH_REFS: [&str; 3] = ["refs/heads/*", "refs/tags/*", "HEAD"];
 
 struct Discovery<'repo> {
     configured: BTreeMap<String, Configured>,
@@ -294,7 +296,11 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
 }
 
 // see NGG-193: local-path fixtures only; a network URL is a typed refusal.
-pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Result<(), Error> {
+pub fn update_submodule_to_recorded_commit(
+    repo_path: &str,
+    path: &str,
+    bound_source: Option<&str>,
+) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
     let Some(exact) = normalized_path(path) else {
@@ -318,7 +324,65 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
         }
         RemoteEndpoint::Local => {}
     }
-    submodule.update(false, None).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+    match bound_source {
+        Some(source) => {
+            let status = repository
+                .submodule_status(&name, SubmoduleIgnore::Unspecified)
+                .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            update_submodule_from_bound_source(
+                &mut submodule,
+                &workdir,
+                &exact,
+                source,
+                status.is_wd_uninitialized(),
+            )
+        }
+        None => submodule
+            .update(false, None)
+            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    }
+}
+
+fn update_submodule_from_bound_source(
+    submodule: &mut Submodule<'_>,
+    workdir: &Path,
+    path: &str,
+    source: &str,
+    uninitialized: bool,
+) -> Result<(), Error> {
+    let source_path = Path::new(source);
+    let canonical = source_path
+        .canonicalize()
+        .map_err(|_| Error::RepositoryPathUnavailable { path: source_path.to_path_buf() })?;
+    if canonical != source_path {
+        return Err(Error::RepositoryPathUnavailable { path: source_path.to_path_buf() });
+    }
+    let recorded = submodule
+        .index_id()
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
+    if uninitialized {
+        Repository::clone(source, workdir.join(path))
+            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    } else {
+        let child = submodule.open().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        match child.find_commit(recorded) {
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                let mut remote = child
+                    .remote_anonymous(source)
+                    .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                remote
+                    .download(&SUBMODULE_FETCH_REFS, None)
+                    .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            }
+            Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+        }
+    }
+    let mut options = SubmoduleUpdateOptions::new();
+    options.allow_fetch(false);
+    submodule
+        .update(false, Some(&mut options))
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
 }
 
 pub fn submodule_update_source(repo_path: &str, path: &str) -> Result<Option<String>, Error> {

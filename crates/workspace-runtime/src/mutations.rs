@@ -631,6 +631,7 @@ pub async fn execute_guarded_mutation(
         job,
         gate,
         environment,
+        None,
         || Ok(()),
     )
     .await
@@ -645,6 +646,7 @@ pub async fn execute_admitted_guarded_mutation<F>(
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
     environment: GitEnvironmentPolicy,
+    submodule_source: Option<String>,
     external_checkpoint: F,
 ) -> Result<MutationResult, Error>
 where
@@ -691,6 +693,7 @@ where
                         path,
                         operation.clone(),
                         environment,
+                        submodule_source.as_deref(),
                         &checkpoint,
                         &progress,
                         &begin_publication,
@@ -709,6 +712,7 @@ fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
     environment: GitEnvironmentPolicy,
+    submodule_source: Option<&str>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
     progress: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
@@ -1037,7 +1041,7 @@ fn dispatch_mutation(
                 Path::new(path),
                 Path::new(&submodule_path),
             )?;
-            git_engine::update_submodule_to_recorded_commit(path, &submodule_path)
+            git_engine::update_submodule_to_recorded_commit(path, &submodule_path, submodule_source)
                 .map(MutationResult::UpdateSubmoduleToRecordedCommit)
         }
         MutationOperation::RemoveSubmodule { submodule_path } => {

@@ -8,6 +8,7 @@ const SUBTREE_PREFIX: &str = "vendor/imported";
 const SUBTREE_SOURCE_FILE: &str = "library.txt";
 const SUBTREE_REF: &str = "HEAD";
 const SUBMODULE_PATH: &str = "vendor/library";
+const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
 
 fn commit_subtree_fixture(repository: &git2::Repository, path: &Path, body: &str) {
     std::fs::write(path.join(SUBTREE_SOURCE_FILE), body).unwrap();
@@ -1016,14 +1017,123 @@ async fn submodule_update_requires_a_separate_session_grant_for_local_source() {
     ));
     assert_eq!(child.head().unwrap().target(), Some(recorded));
 
+    child.remote_set_url("origin", SUBMODULE_NETWORK_URL).unwrap();
+    let denied = mutation_request(&session, destination_grant.clone(), 4, update());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::Validation { reason }) if reason == LOCAL_SOURCE_REFUSED
+    ));
+
+    child.remote_delete("origin").unwrap();
+    let denied = mutation_request(&session, destination_grant.clone(), 5, update());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::Validation { reason }) if reason == LOCAL_SOURCE_REFUSED
+    ));
+
     std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
     assert!(binding.revoke_grant(&session.session_id, &source_grant).await.unwrap());
-    let denied = mutation_request(&session, destination_grant, 4, update());
+    let denied = mutation_request(&session, destination_grant, 6, update());
     assert!(matches!(
         binding.execute(denied, Cancellation::default()).await,
         Err(Error::RepositoryNotInSession { .. })
     ));
     assert!(!destination.path().join(SUBMODULE_PATH).exists());
+}
+
+#[tokio::test]
+async fn submodule_update_fetches_from_admitted_source_after_alias_is_retargeted() {
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+    let (destination, scope, scheduler, binding) = fixture();
+    let source = tempfile::tempdir().unwrap();
+    let alternate = tempfile::tempdir().unwrap();
+    let alias_root = tempfile::tempdir().unwrap();
+    let alias = alias_root.path().join("source-alias");
+    let destination_repo = git2::Repository::open(destination.path()).unwrap();
+    let source_repo = git2::Repository::init(source.path()).unwrap();
+    let alternate_repo = git2::Repository::init(alternate.path()).unwrap();
+    commit_subtree_fixture(&destination_repo, destination.path(), "destination\n");
+    commit_subtree_fixture(&source_repo, source.path(), "first\n");
+    commit_subtree_fixture(&alternate_repo, alternate.path(), "alternate\n");
+    std::os::unix::fs::symlink(source.path(), &alias).unwrap();
+    let alias_url = alias.to_str().unwrap();
+    let mut submodule =
+        destination_repo.submodule(alias_url, Path::new(SUBMODULE_PATH), true).unwrap();
+    std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
+    git2::Repository::clone(alias_url, destination.path().join(SUBMODULE_PATH)).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    let child = git2::Repository::open(destination.path().join(SUBMODULE_PATH)).unwrap();
+    commit_subtree_fixture(&source_repo, source.path(), "recorded\n");
+    let recorded = source_repo.head().unwrap().target().unwrap();
+    assert!(child.find_commit(recorded).is_err());
+    let mut index = destination_repo.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    let mut entry = index.get_path(Path::new(SUBMODULE_PATH), 0).unwrap();
+    entry.id = recorded;
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+    let tree = destination_repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parent = destination_repo.head().unwrap().peel_to_commit().unwrap();
+    destination_repo
+        .commit(Some("HEAD"), &signature, &signature, "submodule", &tree, &[&parent])
+        .unwrap();
+
+    enroll(&scope, source.path());
+    let session = welcome("submodule-source-swap");
+    binding.session_opened(&session).unwrap();
+    let destination_grant =
+        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let common = scope.admit(destination.path()).unwrap().common().to_path_buf();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    let job = job_id(&binding.session(&session.session_id).unwrap(), "1");
+    let request = mutation_request(
+        &session,
+        destination_grant,
+        1,
+        MutationOperation::UpdateSubmoduleToRecordedCommit {
+            submodule_path: SUBMODULE_PATH.to_owned(),
+        },
+    );
+    let executor = binding.clone();
+    let mutation =
+        tokio::spawn(async move { executor.execute(request, Cancellation::default()).await });
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Ok(progress) = scheduler.poll(&job) {
+                assert_eq!(progress.phase, JobPhase::Queued);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(alternate.path(), &alias).unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert!(matches!(
+        mutation.await.unwrap().unwrap(),
+        RepositoryResult::Mutation(MutationResult::UpdateSubmoduleToRecordedCommit(()))
+    ));
+    assert_eq!(child.head().unwrap().target(), Some(recorded));
+    assert!(child.find_commit(alternate_repo.head().unwrap().target().unwrap()).is_err());
 }
 
 #[tokio::test]

@@ -523,6 +523,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
             None,
             gate.clone(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            None,
             || Ok(()),
         )
         .await;
@@ -556,6 +557,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         None,
         gate.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        None,
         || Ok(()),
     )
     .await

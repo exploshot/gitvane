@@ -120,6 +120,22 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "issue.tracker.assigned",
         "issue.tracker.open",
         "feedback.kinds",
+        "stack.overlaps",
+        "stack.revision",
+        "stack.dropped.list",
+        "stack.dropped.reviewed",
+        "stack.branches",
+        "stack.operation",
+        "stack.incomplete",
+        "stack.recoverable",
+        "stack.import-preview",
+        "stack.import",
+        "stack.projection",
+        "stack.navigation",
+        "stack.detect-merge",
+        "stack.reparent",
+        "stack.refresh-restore",
+        "stack.restore-backup",
     ] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }

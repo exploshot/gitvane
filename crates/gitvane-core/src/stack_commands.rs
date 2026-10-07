@@ -15,6 +15,17 @@ use shared_types::{
     StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
 };
 
+pub async fn mark_dropped_entity_change_reviewed_impl(
+    store: &store::SqlStore,
+    repository_identity: String,
+    stack_id: String,
+    id: i64,
+) -> shared_errors::Result<bool> {
+    store
+        .mark_dropped_entity_change_reviewed(repository_identity, stack_id, id, now_unix_ms()?)
+        .await
+}
+
 use crate::stack_import_binding::{ImportProviderObservations, bind_import_hints};
 use crate::stack_journal::{SqlStackOperationJournal, block_on};
 

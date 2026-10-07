@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 const NATIVE_PROVENANCE: &str = "{\"kind\":\"native\"}";
 const STACK_SUBCOMMAND: &str = "stack";
-const STACK_READS: [&str; 10] = [
+const STACK_READS: [&str; 20] = [
     "list",
     "show",
     "preview",
@@ -26,7 +26,19 @@ const STACK_READS: [&str; 10] = [
     "submit-preview",
     "land-preview",
     "bind-provider-preview",
+    "overlaps",
+    "revision",
+    "branches",
+    "operation",
+    "incomplete",
+    "recoverable",
+    "import-preview",
+    "projection",
+    "navigation",
+    "detect-merge",
 ];
+const STACK_RECOVERY_MUTATIONS: [&str; 5] =
+    ["dropped", "import", "reparent", "refresh-restore", "restore-backup"];
 const STACK_PROVIDER_MUTATIONS: [&str; 5] =
     ["submit", "submit-recover", "land", "land-recover", "bind-provider"];
 const LEASE_OWNER: &str = "marc";
@@ -491,13 +503,20 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     let operation_id = restack_reply["result"]["data"]["id"].as_str().unwrap();
     assert_eq!(points[0]["operationId"], operation_id);
     assert_eq!(points[0]["status"]["kind"], "restorable");
+    let (restore_preview_exit, restore_preview_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "restore-backup", operation_id],
+    );
+    assert_eq!(restore_preview_exit, 0, "{restore_preview_reply}");
+    let token = restore_preview_reply["result"]["data"]["confirmationToken"].as_str().unwrap();
     let (restore_exit, restore_reply) = json_data(
         stacked.data_dir.path(),
         &stacked.fixture.path,
-        &["stack", "restore", operation_id],
+        &["stack", "restore-backup", operation_id, "--confirm", token],
     );
     assert_eq!(restore_exit, 0, "{restore_reply}");
-    assert_success(&restore_reply, "stack.restore", "restore");
+    assert_success(&restore_reply, "stack.restore-backup", "restoreBackup");
     assert_eq!(stacked.fixture.repo.refname_to_id(&node_ref).unwrap(), original_node_tip);
 }
 
@@ -885,10 +904,12 @@ fn clap_parses_every_stack_subcommand_shape() {
         Command::Stack { command: StackCommand::RestorePoints { stack_id: "s1".to_owned() } }
     );
 
-    let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "restore", "op-1"]).unwrap();
+    let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "restore-backup", "op-1"]).unwrap();
     assert_eq!(
         cli.command,
-        Command::Stack { command: StackCommand::Restore { operation_id: "op-1".to_owned() } }
+        Command::Stack {
+            command: StackCommand::RestoreBackup { operation_id: "op-1".to_owned(), confirm: None }
+        }
     );
 
     let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "submit-preview", "s1"]).unwrap();
@@ -1250,14 +1271,17 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
         vec!["continue", UNKNOWN_OPERATION, node],
         vec!["skip", UNKNOWN_OPERATION, node],
         vec!["abort", UNKNOWN_OPERATION],
-        vec!["restore", UNKNOWN_OPERATION],
     ];
     let command = gitvane_cli::Cli::command();
     let stack = command.find_subcommand(STACK_SUBCOMMAND).unwrap();
     let mut expected: Vec<&str> = stack
         .get_subcommands()
         .map(|sub| sub.get_name())
-        .filter(|name| !STACK_READS.contains(name) && !STACK_PROVIDER_MUTATIONS.contains(name))
+        .filter(|name| {
+            !STACK_READS.contains(name)
+                && !STACK_PROVIDER_MUTATIONS.contains(name)
+                && !STACK_RECOVERY_MUTATIONS.contains(name)
+        })
         .collect();
     expected.sort_unstable();
     let mut covered: Vec<&str> = mutations.iter().map(|arguments| arguments[0]).collect();

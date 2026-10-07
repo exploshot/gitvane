@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use gitvane_core::stack_commands::{STACK_SERVICES, StackExecutionScope};
 use gitvane_core::stack_import_binding::{
@@ -37,7 +36,6 @@ const STACK_BRANCH_SUMMARY_STALE: &str = "stack changed; refresh before reading 
 const OVERLAP_PATH_NOT_UTF8: &str = "worktree path is not valid UTF-8";
 const OVERLAP_INDEX_UNAVAILABLE: &str = "overlap index is unavailable";
 static OVERLAP_INDEX: OnceLock<Mutex<workspace_runtime::overlap::OverlapIndex>> = OnceLock::new();
-const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
 impl StackImportProviderSource for ProviderService {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
         Box::pin(async move {
@@ -167,15 +165,11 @@ pub async fn mark_dropped_entity_change_reviewed_impl(
     )
     .await?;
     let identity = path_to_utf8_owned(&identity_path)?;
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: REVIEW_CLOCK_FAILURE.to_string() })?;
-    let timestamp = i64::try_from(elapsed.as_millis())
-        .map_err(|_| Error::Validation { reason: REVIEW_CLOCK_FAILURE.to_string() })?;
-    store
-        .mark_dropped_entity_change_reviewed(identity, stack_id, id, timestamp)
-        .await
-        .map_err(IpcError::from)
+    gitvane_core::stack_commands::mark_dropped_entity_change_reviewed_impl(
+        store, identity, stack_id, id,
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 pub async fn get_stack_impl(

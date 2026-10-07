@@ -304,6 +304,7 @@ pub async fn scan_prepared(
     .await
 }
 
+#[expect(clippy::too_many_arguments, reason = "a scan carries its scope, rows and callbacks")]
 pub async fn scan_rows<F, Fut, C, E>(
     scope: DependencyAnalysisScope,
     mut head: Vec<DependencyInsight>,

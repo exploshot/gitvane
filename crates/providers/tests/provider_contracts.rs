@@ -270,6 +270,7 @@ async fn issue_lists_request_closed_state_from_both_providers() {
         github_requests[1].url().query_pairs().find(|(key, _)| key == "state").unwrap().1,
         "closed"
     );
+    drop(github_requests);
 
     let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let gitlab_transport = ScriptedTransport::new(vec![response(json!([{

@@ -241,12 +241,11 @@ impl LiveJobController {
                     }
                 }
             }
-            if cleanup.finish(connected.shutdown_complete()).await.is_err() {
-                if let Ok(mut state) = lock(&state) {
-                    if !state.complete {
-                        state.failed = true;
-                    }
-                }
+            if cleanup.finish(connected.shutdown_complete()).await.is_err()
+                && let Ok(mut state) = lock(&state)
+                && !state.complete
+            {
+                state.failed = true;
             }
         });
         Ok(start)
@@ -396,12 +395,11 @@ impl LiveJobController {
                     }
                 }
             }
-            if cleanup.finish(connected.shutdown_complete()).await.is_err() {
-                if let Ok(mut state) = lock(&state) {
-                    if !state.is_complete() {
-                        state.fail();
-                    }
-                }
+            if cleanup.finish(connected.shutdown_complete()).await.is_err()
+                && let Ok(mut state) = lock(&state)
+                && !state.is_complete()
+            {
+                state.fail();
             }
         });
         Ok(WorkerStarted {

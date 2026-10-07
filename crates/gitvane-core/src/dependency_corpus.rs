@@ -360,21 +360,19 @@ impl AdvisoryCorpusSync {
                 } else {
                     None
                 };
-                Ok::<_, Error>(
-                    download_bundle(
-                        transport,
-                        &session.validators,
-                        BundleRequest {
-                            origin: OSV_BULK_ORIGIN_ALLOWLIST[0],
-                            ecosystem,
-                            byte_budget: budget.min(MAX_ADVISORY_BUNDLE_BYTES),
-                            fetched_at_millis: now()?,
-                            previous,
-                            expected_sha256: None,
-                        },
-                    )
-                    .await?,
+                download_bundle(
+                    transport,
+                    &session.validators,
+                    BundleRequest {
+                        origin: OSV_BULK_ORIGIN_ALLOWLIST[0],
+                        ecosystem,
+                        byte_budget: budget.min(MAX_ADVISORY_BUNDLE_BYTES),
+                        fetched_at_millis: now()?,
+                        previous,
+                        expected_sha256: None,
+                    },
                 )
+                .await
             }
             .await;
             let download = match download {

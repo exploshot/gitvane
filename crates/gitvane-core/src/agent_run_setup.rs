@@ -48,7 +48,7 @@ pub fn packaged_cli_resource_directory(
             .filter(|path| path.is_absolute())
             .map(|path| path.join(MACOS_APP_RESOURCE_DIRECTORY));
         let system_installation = Path::new("/").join(MACOS_APP_RESOURCE_DIRECTORY);
-        return [
+        [
             adjacent,
             gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
             user_installation,
@@ -56,7 +56,7 @@ pub fn packaged_cli_resource_directory(
         ]
         .into_iter()
         .flatten()
-        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file());
+        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file())
     }
     #[cfg(target_os = "linux")]
     {

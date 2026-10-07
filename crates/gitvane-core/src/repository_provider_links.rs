@@ -141,6 +141,7 @@ pub trait ReviewTabRepositoryAdmission {
         self.discover(repo_path, git_dir)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "a link write carries its expected record")]
     fn persist<'a>(
         &'a self,
         store: &'a store::SqlStore,

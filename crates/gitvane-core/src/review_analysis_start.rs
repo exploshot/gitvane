@@ -61,6 +61,7 @@ struct ReviewTarget {
     pull_request: store::PullRequestRecord,
 }
 
+#[expect(clippy::large_enum_variant, reason = "one prepared repository lives per analysis")]
 enum PreparedRepository {
     Linked {
         admission: RepositoryAdmission,
@@ -673,7 +674,7 @@ async fn prepare_repository(
     if let Some(lease) = existing {
         return Ok((root, request, lease));
     }
-    let login = target.account.login.as_deref().ok_or_else(|| Error::ReviewRepository {
+    let login = target.account.login.as_deref().ok_or(Error::ReviewRepository {
         reason: ReviewRepositoryRejection::CredentialUnavailable,
     })?;
     let credentials = connection.adapter.review_repository_credentials(&identity, login).await?;
@@ -852,7 +853,7 @@ pub async fn start_review_analysis(
         &target,
         &captured,
         &connection,
-        &table,
+        table,
         &table_source,
         repository,
         store,

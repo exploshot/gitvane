@@ -10,7 +10,7 @@ import {
   AGENT_HISTORY_INVALID_RESPONSE, AGENT_HISTORY_WORKTREE_AVAILABILITY,
 } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_ID_MAX_LENGTH, LOCAL_PULL_REQUEST_ID_PATTERN, LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
-import type { AgentArtifactChunk, AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot, AuthorArtifact } from '@/types/generated/bindings'
+import type { AgentArtifactChunk, AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot, AuthorArtifact, ModelPoolObservability } from '@/types/generated/bindings'
 
 export class AgentRunApiError extends IpcApiError {}
 export class InvalidAuthorArtifactError extends Error {}
@@ -93,6 +93,10 @@ export async function getAgentRunDetail(
     throw new RangeError(AGENT_HISTORY_INVALID_RESPONSE)
   }
   return detail
+}
+
+export async function getModelPoolObservability(runId: AgentRunId): Promise<ModelPoolObservability> {
+  return unwrapIpc(await commands.getModelPoolObservability(runId), AgentRunApiError)
 }
 
 export async function readAgentArtifactChunk(artifactId: string, offset: number, maxBytes = AGENT_HISTORY_CHUNK_MAX_BYTES): Promise<AgentArtifactChunk> {

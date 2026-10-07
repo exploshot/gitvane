@@ -16,7 +16,7 @@ const WAITING_RESET_AT_MS = Date.UTC(2026, 9, 7, 12)
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
-  getAgentRunDetail: vi.fn(), readAgentArtifactChunk: vi.fn(),
+  getAgentRunDetail: vi.fn(), getModelPoolObservability: vi.fn(), readAgentArtifactChunk: vi.fn(),
   listAgentWorktreeOwners: vi.fn(), subscribeAgentRuns: vi.fn(),
   pauseAgentRun: vi.fn(), resumeAgentRun: vi.fn(), cancelAgentRun: vi.fn(),
   startAgentRun: vi.fn(), getAgentAuthorArtifact: vi.fn(),
@@ -40,6 +40,7 @@ beforeEach(() => {
   mocks.listAgentRuns.mockResolvedValue({ rows: [agentRun()], nextCursor: null })
   mocks.getAgentRunReplay.mockResolvedValue(agentReplay())
   mocks.getAgentRunDetail.mockResolvedValue({ run: agentRun(), worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
+  mocks.getModelPoolObservability.mockResolvedValue('unavailable')
   mocks.listAgentWorktreeOwners.mockResolvedValue(agentOwners())
   mocks.subscribeAgentRuns.mockResolvedValue(vi.fn())
   mocks.pauseAgentRun.mockResolvedValue(agentRun({ state: 'paused', revision: 5 }))

@@ -1,21 +1,57 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { getAgentRunDetail, readAgentArtifactChunk } from '@/api/agentRuns'
+import { getAgentRunDetail, getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
 import {
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS,
   AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_RUN_COPY,
 } from '@/constants/agentRuns'
-import type { AgentArtifact, AgentRunDetail, AgentRunId } from '@/types/generated/bindings'
+import { UI_LOCALE } from '@/constants/locale'
+import type { AgentArtifact, AgentRunDetail, AgentRunId, LimitSignal, ModelPoolObservability } from '@/types/generated/bindings'
 
 const props = defineProps<{ runId: AgentRunId; revision: number }>()
 const detail = ref<AgentRunDetail | null>(null)
 const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const error = ref<string | null>(null)
 const downloading = ref<string | null>(null)
+const pool = ref<ModelPoolObservability | null>(null)
+const poolPhase = ref<'loading' | 'ready' | 'unavailable'>('loading')
+const availablePool = computed(() => {
+  const value = pool.value
+  return value !== null && value !== 'unavailable' ? value.available : null
+})
+const capacitySeries = computed(() => [...(availablePool.value?.capacity ?? [])].reverse())
 let generation = 0
+let poolGeneration = 0
+
+function formatTime(value: number | null): string {
+  if (value === null) return AGENT_RUN_COPY.poolUnknown
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(UI_LOCALE) : AGENT_RUN_COPY.poolUnknown
+}
+
+function formatReset(reset: LimitSignal['reset']): string {
+  if (reset === 'absent') return AGENT_RUN_COPY.poolResetAbsent
+  if ('stated' in reset) return `${AGENT_RUN_COPY.poolResetStated}: ${formatTime(reset.stated.atMs)}`
+  return `${AGENT_RUN_COPY.poolResetEstimated}: ${formatTime(reset.estimated.atMs)}`
+}
+
+async function loadPool(): Promise<void> {
+  const current = ++poolGeneration
+  pool.value = null
+  poolPhase.value = 'loading'
+  try {
+    const result = await getModelPoolObservability(props.runId)
+    if (current !== poolGeneration) return
+    pool.value = result
+    poolPhase.value = result === 'unavailable' ? 'unavailable' : 'ready'
+  } catch {
+    if (current !== poolGeneration) return
+    poolPhase.value = 'unavailable'
+  }
+}
 
 async function load(reset = true): Promise<void> {
   const current = ++generation
@@ -80,8 +116,11 @@ async function download(artifact: AgentArtifact): Promise<void> {
   }
 }
 
-watch(() => [props.runId, props.revision] as const, () => { void load() }, { immediate: true })
-onBeforeUnmount(() => { generation += 1 })
+watch(() => [props.runId, props.revision] as const, () => {
+  void load()
+  void loadPool()
+}, { immediate: true })
+onBeforeUnmount(() => { generation += 1; poolGeneration += 1 })
 </script>
 
 <template>
@@ -116,5 +155,45 @@ onBeforeUnmount(() => { generation += 1 })
       <GcButton v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null" @click="load(false)">{{ AGENT_RUN_COPY.moreHistory }}</GcButton>
       <p v-if="error" data-ui="agent-history.download-error">{{ error }}</p>
     </div>
+    <section class="mt-gc-12" data-ui="agent-history.pool">
+      <h3 class="text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolHistory }}</h3>
+      <GcEmptyState v-if="poolPhase === 'loading'" icon="spinner" :line="AGENT_RUN_COPY.poolLoading" />
+      <div v-else-if="poolPhase === 'unavailable'" data-ui="agent-history.pool-unavailable">
+        <p>{{ AGENT_RUN_COPY.poolUnavailable }}</p>
+        <GcButton size="row" @click="loadPool">{{ AGENT_RUN_COPY.poolRetry }}</GcButton>
+      </div>
+      <div v-else-if="availablePool" data-ui="agent-history.pool-ready">
+        <h4 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolBindings }}</h4>
+        <p v-if="availablePool.bindings.length === 0">{{ AGENT_RUN_COPY.poolNoBindings }}</p>
+        <ol v-else data-ui="agent-history.pool-bindings">
+          <li v-for="binding in availablePool.bindings" :key="binding.generation" class="border-b border-bd py-gc-8 text-gc-12">
+            <p class="font-semibold">{{ AGENT_RUN_COPY.poolBinding }} {{ binding.generation }} · {{ binding.accountId }}</p>
+            <p>{{ AGENT_RUN_COPY.poolLane }}: {{ binding.lane === null ? AGENT_RUN_COPY.poolUnknown : AGENT_RUN_COPY.poolLanes[binding.lane] }} · {{ AGENT_RUN_COPY.poolVendor }}: {{ binding.vendor ?? AGENT_RUN_COPY.poolUnknown }}</p>
+            <p>{{ AGENT_RUN_COPY.poolModel }}: {{ binding.model ?? AGENT_RUN_COPY.poolUnknown }} · {{ AGENT_RUN_COPY.poolVersion }}: {{ binding.version ?? AGENT_RUN_COPY.poolUnknown }}</p>
+            <p>{{ AGENT_RUN_COPY.poolTaken }}: {{ formatTime(binding.takenAtMs) }} · {{ AGENT_RUN_COPY.poolReleased }}: {{ binding.releasedAtMs === null && binding.takenAtMs !== null ? AGENT_RUN_COPY.poolActive : formatTime(binding.releasedAtMs) }}</p>
+            <p v-if="binding.limitSignal" :data-ui="`agent-history.pool-requeue.${binding.generation}`">
+              {{ AGENT_RUN_COPY.poolRequeued }} {{ AGENT_RUN_COPY.poolLimitKinds[binding.limitSignal.kind] }} · {{ AGENT_RUN_COPY.poolLimitSource }}: {{ binding.limitSignal.source }} · {{ AGENT_RUN_COPY.poolReset }}: {{ formatReset(binding.limitSignal.reset) }}
+            </p>
+          </li>
+        </ol>
+        <h4 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolAccounts }}</h4>
+        <p v-if="availablePool.accounts.length === 0">{{ AGENT_RUN_COPY.poolNoAccounts }}</p>
+        <ul v-else data-ui="agent-history.pool-accounts">
+          <li v-for="account in availablePool.accounts" :key="account.accountId" class="border-b border-bd py-gc-8 text-gc-12">
+            <p class="font-semibold">{{ account.accountId }}</p>
+            <p>{{ AGENT_RUN_COPY.poolWindowStart }}: {{ formatTime(account.windowStartMs) }} · {{ AGENT_RUN_COPY.poolLeases }}: {{ account.leaseCount }}</p>
+            <p>{{ AGENT_RUN_COPY.poolRateFailures }}: {{ account.rateFailures }} · {{ AGENT_RUN_COPY.poolSpendCapFailures }}: {{ account.spendCapFailures }} · {{ AGENT_RUN_COPY.poolQuotaFailures }}: {{ account.quotaFailures }} · {{ AGENT_RUN_COPY.poolUnknownFailures }}: {{ account.unknownFailures }}</p>
+            <p>{{ AGENT_RUN_COPY.poolObservedReset }}: {{ formatTime(account.observedResetAtMs) }}</p>
+          </li>
+        </ul>
+        <h4 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolCapacity }}</h4>
+        <p v-if="capacitySeries.length === 0">{{ AGENT_RUN_COPY.poolNoCapacity }}</p>
+        <ol v-else class="max-h-72 overflow-auto" data-ui="agent-history.pool-capacity">
+          <li v-for="(sample, index) in capacitySeries" :key="index" class="py-gc-4 text-gc-12">
+            <time>{{ formatTime(sample.observedAtMs) }}</time> · {{ AGENT_RUN_COPY.poolEligible }}: {{ sample.eligibleSlots }} · {{ AGENT_RUN_COPY.poolCooling }}: {{ sample.coolingSlots }}
+          </li>
+        </ol>
+      </div>
+    </section>
   </GcCard>
 </template>

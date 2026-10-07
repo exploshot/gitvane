@@ -54,6 +54,7 @@ pub fn record_repository_grant(
         grant_lock().lock().map_err(|_| Error::Ipc { detail: LOCK_POISONED.to_owned() })?;
     let text =
         canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+    git_engine::repository_metadata(text)?;
     store::record_authorized_repository(
         store,
         store::DurableGrantee::Gui,

@@ -218,6 +218,46 @@ async fn remote_repository_identity_names_its_path_separately() {
 }
 
 #[tokio::test]
+async fn remote_job_controls_name_the_daemon_as_the_unavailable_registry_owner() {
+    let root = setup();
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+
+    let runtime = root.path().to_str().unwrap();
+    for command in ["progress", "cancel"] {
+        let cli = Cli::try_parse_from([
+            "gv",
+            "--remote",
+            runtime,
+            "--grant",
+            "Fixture repository",
+            "--json",
+            "job",
+            command,
+            "query",
+            "1",
+        ])
+        .unwrap();
+        let failure = commands::run(cli.command, &cli.global).await.expect_err("remote registry");
+        let reply: serde_json::Value =
+            serde_json::from_str(&Reply::failure(&failure).to_json().unwrap()).unwrap();
+        assert_eq!(reply["status"], "failure", "{reply}");
+        assert_eq!(reply["code"], "process_state_unavailable");
+        assert_eq!(reply["class"], "unavailable");
+        assert!(reply["message"].as_str().unwrap().contains("gitvane-daemon"));
+    }
+}
+
+#[tokio::test]
 async fn remote_index_snapshot_reads_reject_unbound_seed_filters() {
     let root = setup();
     let mut daemon = spawn(root.path());

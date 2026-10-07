@@ -67,6 +67,7 @@ const HISTORY_SHUTDOWN_OPERATION: &str = "cli_history_shutdown";
 const HISTORY_PROGRESS_POLL: Duration = Duration::from_millis(25);
 const GUI_PROCESS: &str = "the GitVane GUI process";
 const JOB_OWNER: &str = "the process that started the job (GUI or another gv process)";
+const REMOTE_JOB_OWNER: &str = "the gitvane-daemon process";
 
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -330,13 +331,19 @@ impl Target {
     }
 
     pub fn job_progress(&self, _job: &JobId) -> Result<JobProgress, Failure> {
-        self.local()?;
-        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner: JOB_OWNER }.into())
+        let owner = match self {
+            Self::Local(_) => JOB_OWNER,
+            Self::Remote(_) => REMOTE_JOB_OWNER,
+        };
+        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner }.into())
     }
 
     pub fn cancel_job(&self, _request: &JobCancelRequest) -> Result<JobProgress, Failure> {
-        self.local()?;
-        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner: JOB_OWNER }.into())
+        let owner = match self {
+            Self::Local(_) => JOB_OWNER,
+            Self::Remote(_) => REMOTE_JOB_OWNER,
+        };
+        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner }.into())
     }
 
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {

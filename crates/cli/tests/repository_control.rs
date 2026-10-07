@@ -46,6 +46,40 @@ fn open_list_and_revoke_repository_grant_with_typed_missing_path() {
 }
 
 #[test]
+fn remote_grant_revoke_refuses_without_changing_the_gui_store() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let runtime = tempfile::tempdir().expect("runtime");
+    let path = fixture.path.to_str().expect("path");
+    let opened = json(data.path(), &["--json", "repo", "open", path]);
+    assert_eq!(opened["status"], "success", "{opened}");
+    let before = json(data.path(), &["--json", "repo", "grant", "list"]);
+    let grants = before["result"]["grants"].as_array().expect("grants");
+    assert_eq!(grants.len(), 1);
+    let identity = grants[0]["identity"].as_str().expect("identity");
+
+    let refused = json(
+        data.path(),
+        &[
+            "--remote",
+            runtime.path().to_str().expect("runtime path"),
+            "--grant",
+            "main",
+            "--json",
+            "repo",
+            "grant",
+            "revoke",
+            identity,
+        ],
+    );
+    assert_eq!(refused["status"], "failure", "{refused}");
+    assert_eq!(refused["code"], "validation");
+    assert_eq!(refused["class"], "invalid_input");
+    let after = json(data.path(), &["--json", "repo", "grant", "list"]);
+    assert_eq!(after["result"]["grants"], before["result"]["grants"]);
+}
+
+#[test]
 fn grant_revocation_human_reply_explains_active_gui_scope_limit() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
@@ -253,4 +287,35 @@ fn settings_save_and_reload_review_dependency_and_branch_values() {
     assert_eq!(store["status"], "success", "{store}");
     assert!(store["result"]["schemaVersion"].as_u64().is_some());
     assert_eq!(store["result"]["appSettingsRows"], 1);
+}
+
+#[test]
+fn remote_settings_set_refuses_without_changing_the_gui_store() {
+    let data = tempfile::tempdir().expect("data");
+    let runtime = tempfile::tempdir().expect("runtime");
+    let before = json(data.path(), &["--json", "repo", "settings", "show"]);
+    assert_eq!(before["status"], "success", "{before}");
+    let mut settings = AppSettings::default();
+    settings.review_order.global.maximum_symbol_fanout += 1;
+    let encoded = serde_json::to_string(&settings).expect("settings JSON");
+
+    let refused = json(
+        data.path(),
+        &[
+            "--remote",
+            runtime.path().to_str().expect("runtime path"),
+            "--grant",
+            "main",
+            "--json",
+            "repo",
+            "settings",
+            "set",
+            &encoded,
+        ],
+    );
+    assert_eq!(refused["status"], "failure", "{refused}");
+    assert_eq!(refused["code"], "validation");
+    assert_eq!(refused["class"], "invalid_input");
+    let after = json(data.path(), &["--json", "repo", "settings", "show"]);
+    assert_eq!(after["result"], before["result"]);
 }

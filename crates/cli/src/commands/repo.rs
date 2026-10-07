@@ -1,3 +1,4 @@
+use crate::GlobalArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
@@ -41,6 +42,7 @@ const WATCH_GENERATION: u32 = 0;
 const WATCH_TIMEOUT: &str = "repository watch timed out";
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for remote targets";
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -147,7 +149,10 @@ pub fn global(command: &RepoCommand) -> bool {
     )
 }
 
-pub fn run_global(command: RepoCommand) -> Result<Output, Failure> {
+pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if global.remote.is_some() {
+        return Err(Error::Validation { reason: REMOTE_GLOBAL_UNSUPPORTED.to_owned() }.into());
+    }
     let directory = data_dir::app_data_dir()?;
     let store = store::open_peer_sql_store(&directory)?;
     match command {

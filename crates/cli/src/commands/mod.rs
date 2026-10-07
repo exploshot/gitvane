@@ -390,7 +390,9 @@ pub(crate) async fn run_with_placement(
         return schema::run();
     }
     let command = match command {
-        Command::Repo { command } if repo::global(&command) => return repo::run_global(command),
+        Command::Repo { command } if repo::global(&command) => {
+            return repo::run_global(command, global);
+        }
         command => command,
     };
     let target = Target::open_leased(global, lease).await?;

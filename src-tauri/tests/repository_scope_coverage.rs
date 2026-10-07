@@ -706,7 +706,7 @@ fn local_agent_review_commands_check_the_grant_before_admitted_runtime_work() {
     for (command, runtime_call) in [
         (LOCAL_AGENT_REVIEW_START, "prepare_local_agent_review"),
         ("list_local_agent_reviews", "list_admitted_local_agent_reviews"),
-        ("settle_local_agent_suggestion", "settle_admitted_local_agent_suggestion"),
+        ("settle_local_agent_suggestion", "settle_serialized_local_agent_suggestion"),
     ] {
         let block = local_agent_review_command_block(&universe, command);
         let calls: Vec<_> = block

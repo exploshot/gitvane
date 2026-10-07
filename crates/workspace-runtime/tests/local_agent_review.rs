@@ -26,7 +26,7 @@ use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::local_agent_review::{
     LocalReviewer, accept_local_agent_suggestion, admission_unavailability,
     list_admitted_local_agent_reviews, parse_review_output, settle_admitted_local_agent_suggestion,
-    start_local_agent_review,
+    settle_serialized_local_agent_suggestion, start_local_agent_review,
 };
 use workspace_runtime::repository_scope::RepositoryScope;
 
@@ -141,6 +141,60 @@ async fn generated_review_prompt_passes_agent_run_input_validation() {
     .expect("review input is valid");
     assert!(matches!(outcome, LocalAgentReviewOutcome::Available(_)));
     assert_eq!(fake.requests.lock().expect("requests").len(), 1);
+}
+
+#[tokio::test]
+async fn unavailable_settlement_lock_preserves_pending_suggestion_and_git_thread() {
+    let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(data_directory.path()).expect("store");
+    let fake = FakeReviewer { requests: Mutex::new(Vec::new()), output: GOOD_OUTPUT.to_owned() };
+    let outcome = start_local_agent_review(
+        &fake,
+        &store,
+        StartLocalAgentReviewRequest {
+            repository_path: path.clone(),
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid.clone()),
+        },
+    )
+    .await
+    .expect("review");
+    let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
+    assert_eq!(report.suggestions.len(), 1);
+    let lock_path = data_directory
+        .path()
+        .join(workspace_runtime::local_agent_review::SUGGESTION_SETTLEMENT_LOCK_FILE);
+    std::os::unix::fs::symlink(data_directory.path().join("missing"), lock_path)
+        .expect("unavailable lock");
+    let request = settlement(&record.revision_oid, &report.suggestions[0].id, true);
+    assert!(matches!(
+        settle_serialized_local_agent_suggestion(data_directory.path(), &store, &path, &request)
+            .await
+            .expect("typed unavailable"),
+        LocalAgentSuggestionOutcome::Unavailable(LocalAgentReviewAvailability::StorageUnavailable)
+    ));
+    let saved = store::get_local_agent_suggestion(
+        &store,
+        path.clone(),
+        ID.to_owned(),
+        report.suggestions[0].id.clone(),
+        i64::MIN,
+    )
+    .await
+    .expect("suggestion read")
+    .expect("suggestion exists");
+    assert!(matches!(saved.state, LocalAgentSuggestionState::Pending));
+    let threads = list_local_review_threads(
+        &path,
+        &LocalPullRequestId::parse(ID).expect("review ID"),
+        &record.revision_oid,
+    )
+    .expect("threads");
+    let ListLocalReviewThreadsOutcome::Listed { threads, .. } = threads else {
+        panic!("thread listing unavailable")
+    };
+    assert!(threads.is_empty());
 }
 
 #[tokio::test]

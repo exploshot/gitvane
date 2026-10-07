@@ -373,12 +373,24 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
             let request: SettleLocalAgentSuggestionRequest = parse(&request)?;
             check_repository(local, &request.repository_path)?;
             let sql = sql()?;
-            let result: LocalAgentSuggestionOutcome =
-                workspace_runtime::local_agent_review::settle_admitted_local_agent_suggestion(
-                    sql.as_ref(),
-                    repository(local)?,
-                    &request,
-                )
+            let data_dir = data_dir::app_data_dir()?;
+            let result: LocalAgentSuggestionOutcome = local
+                .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
+                    context.checkpoint()?;
+                    let repository_path = path.to_str().ok_or_else(|| Error::Validation {
+                        reason: REPOSITORY_PATH_INVALID.to_owned(),
+                    })?;
+                    let result = gitvane_core::stack_journal::block_on(
+                        workspace_runtime::local_agent_review::settle_serialized_local_agent_suggestion(
+                            &data_dir,
+                            sql.as_ref(),
+                            repository_path,
+                            &request,
+                        ),
+                    )?;
+                    context.checkpoint()?;
+                    Ok(result)
+                })
                 .await?;
             output(AGENT_SETTLE_COMMAND, "agentSettle", &result)
         }

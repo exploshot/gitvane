@@ -5,14 +5,15 @@ use diesel::prelude::*;
 use diesel::sql_types::BigInt;
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::io::Write;
 use std::path::Path;
 use std::pin::Pin;
-use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use workspace_runtime::local_agent_review::LocalReviewer;
 
 const REVIEW_ID: &str = "quality";
@@ -32,6 +33,7 @@ const RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RUNNER_PROFILE: &str = r#"{"local-task":{"program":"/bin/sh","arguments":[],"environment_allowlist":[],"guest_program":"codex","guest_arguments":[],"guest_environment_names":[]}}"#;
 const EXPECTED_REVIEW_RUNS: i64 = 1;
+const SETTLEMENT_LOCK_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(QueryableByName)]
 struct RunCount {
@@ -66,6 +68,19 @@ fn json_command(repo: &Path, data: &Path, args: &[&str]) -> (i32, Value) {
         output.status.code().expect("exit status"),
         serde_json::from_slice(&output.stdout).expect("JSON response"),
     )
+}
+
+fn settle_child(repo: &Path, data: &Path, request: &str) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(repo)
+        .arg("--json")
+        .args(["review", "local", "agent", "settle", "--request", request])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("settlement process")
 }
 
 fn detached_commit(fixture: &common::Fixture, parent: git2::Oid, content: &str) -> git2::Oid {
@@ -567,6 +582,145 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
     );
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     assert!(String::from_utf8_lossy(&human.stdout).contains(CHECK_NAME));
+}
+
+#[tokio::test]
+async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store_updates() {
+    let fixture = common::repository();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let data = data_directory.path().join("app-data");
+    let sql = store::open_app_sql_store(&data).expect("store");
+    let head = detached_commit(&fixture, fixture.head, SECOND_CONTENT);
+    let path = fixture.path.canonicalize().expect("repository path");
+    let repository_path = path.to_str().expect("repository UTF-8");
+    let created = git_engine::create_local_pull_request(
+        repository_path,
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+            title: "review".to_owned(),
+            base: fixture.head.to_string(),
+            head: head.to_string(),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("create local review");
+    let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
+        panic!("local review refused")
+    };
+    let review = workspace_runtime::local_agent_review::start_local_agent_review(
+        &FakeReviewer,
+        &sql,
+        shared_types::local_agent_review::StartLocalAgentReviewRequest {
+            repository_path: repository_path.to_owned(),
+            local_pull_request_id: shared_types::LocalPullRequestId::new(REVIEW_ID),
+            expected_revision_oid: shared_types::LocalPullRequestRevisionOid::new(
+                record.revision_oid.clone(),
+            ),
+        },
+    )
+    .await
+    .expect("review");
+    let shared_types::local_agent_review::LocalAgentReviewOutcome::Available(report) = review
+    else {
+        panic!("review unavailable")
+    };
+    assert_eq!(report.suggestions.len(), 1);
+    let suggestion_id = &report.suggestions[0].id;
+    let revision_oid = record.revision_oid.clone();
+    let lock_path =
+        data.join(workspace_runtime::local_agent_review::SUGGESTION_SETTLEMENT_LOCK_FILE);
+    let lock = open(
+        &lock_path,
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .expect("settlement lock file");
+    flock(&lock, FlockOperation::LockExclusive).expect("hold settlement lock");
+    let settle_request = |accept| {
+        request(json!({
+            "repositoryPath": repository_path,
+            "localPullRequestId": REVIEW_ID,
+            "expectedRevisionOid": revision_oid.clone(),
+            "suggestionId": suggestion_id,
+            "accept": accept,
+        }))
+    };
+    let mut accept = settle_child(&path, &data, &settle_request(true));
+    let mut reject = settle_child(&path, &data, &settle_request(false));
+    std::thread::sleep(SETTLEMENT_LOCK_WAIT);
+    assert!(accept.try_wait().expect("accept status").is_none());
+    assert!(reject.try_wait().expect("reject status").is_none());
+    let pending = store::get_local_agent_suggestion(
+        &sql,
+        repository_path.to_owned(),
+        REVIEW_ID.to_owned(),
+        suggestion_id.clone(),
+        i64::MIN,
+    )
+    .await
+    .expect("pending suggestion")
+    .expect("suggestion exists");
+    assert!(matches!(
+        pending.state,
+        shared_types::local_agent_review::LocalAgentSuggestionState::Pending
+    ));
+    drop(lock);
+    let responses = [accept, reject].map(|child| {
+        let output = child.wait_with_output().expect("settlement output");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice::<Value>(&output.stdout).expect("settlement response")
+    });
+    let kinds: Vec<_> = responses
+        .iter()
+        .map(|response| {
+            common::assert_success(response, "review.local.agent.settle", "agentSettle");
+            response["result"]["data"]["kind"].as_str().expect("settlement kind")
+        })
+        .collect();
+    assert_eq!(kinds.iter().filter(|kind| **kind == "unavailable").count(), 1);
+    let accepted = kinds.contains(&"accepted");
+    assert!(accepted || kinds.contains(&"rejected"), "{responses:?}");
+    let saved = store::get_local_agent_suggestion(
+        &sql,
+        repository_path.to_owned(),
+        REVIEW_ID.to_owned(),
+        suggestion_id.clone(),
+        i64::MIN,
+    )
+    .await
+    .expect("settled suggestion")
+    .expect("suggestion exists");
+    let reopened = git_engine::open_local_pull_request(
+        repository_path,
+        &git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+    )
+    .expect("reopen local review");
+    let git_engine::OpenLocalPullRequestOutcome::Found(reopened) = reopened else {
+        panic!("local review missing")
+    };
+    let threads = git_engine::list_local_review_threads(
+        repository_path,
+        &git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+        &reopened.revision_oid,
+    )
+    .expect("list threads");
+    let git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } = threads else {
+        panic!("thread listing unavailable")
+    };
+    if accepted {
+        assert!(matches!(
+            saved.state,
+            shared_types::local_agent_review::LocalAgentSuggestionState::Accepted
+        ));
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].id.as_str(), suggestion_id.as_str());
+    } else {
+        assert!(matches!(
+            saved.state,
+            shared_types::local_agent_review::LocalAgentSuggestionState::Rejected
+        ));
+        assert!(threads.is_empty());
+    }
 }
 
 #[test]

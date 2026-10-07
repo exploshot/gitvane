@@ -1121,11 +1121,6 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let serial = Arc::clone(&self.admission);
-        let retained =
-            self.retained_outputs.lock().await.values().map(VecDeque::len).sum::<usize>();
-        let output_capacity = MAX_RETAINED_RUN_OUTPUTS
-            .checked_sub(retained)
-            .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?;
         self.scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let _serial = serial.lock().map_err(|_| persistence())?;
@@ -1168,7 +1163,7 @@ impl RunServices {
                     ended_at_ms: None,
                 };
                 record.run.validate()?;
-                match block_on(store.insert_bounded_agent_run(record.clone(), output_capacity)) {
+                match block_on(store.insert_agent_run(record.clone())) {
                     Ok(()) => Ok(record.run),
                     Err(error) => match existing_run(store.as_ref(), &request, &repository_id)? {
                         Some(existing) => Ok(existing),
@@ -1343,7 +1338,9 @@ impl RunServices {
             Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
                 Err(error)
             }
-            Err(Error::AgentRun { reason: AgentRunError::Capacity }) => Ok(run),
+            Err(Error::AgentRun {
+                reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
+            }) => Ok(run),
             Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 Err(error)
@@ -1482,6 +1479,11 @@ impl RunServices {
                 permit.as_ref(),
                 now_ms()?.max(run.updated_at_ms),
                 if capacity > 0 { capacity } else { self.capacity.min(self.leases.capacity()) },
+                MAX_RETAINED_RUN_OUTPUTS
+                    .checked_sub(
+                        self.retained_outputs.lock().await.values().map(VecDeque::len).sum(),
+                    )
+                    .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?,
             )
             .await
         {
@@ -3198,7 +3200,7 @@ impl RunServices {
                 Ok(run) => pending |= run.state == RunState::Queued,
                 Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
                     pending = true;
-                    break;
+                    continue;
                 }
                 Err(
                     error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },

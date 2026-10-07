@@ -531,7 +531,7 @@ async fn unread_prior_attempt_output_refuses_resume_after_restart() {
 }
 
 #[tokio::test]
-async fn unread_outputs_refuse_dispatch_at_retention_capacity() {
+async fn unread_outputs_defer_dispatch_at_retention_capacity() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = fixture().await;
         let mut settled = 0;
@@ -559,17 +559,27 @@ async fn unread_outputs_refuse_dispatch_at_retention_capacity() {
         let overflow_seed = u8::try_from(MAX_RETAINED_RUN_OUTPUTS + 1).expect("overflow seed");
         let overflow_path = additional_repository(&fixture, overflow_seed);
         let overflow = request(&overflow_path, overflow_seed, SECOND_INSTRUCTIONS);
-        assert!(matches!(
-            fixture.services.submit(overflow.clone()).await,
-            Err(Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity })
-        ));
-        assert!(matches!(
-            fixture.store.get_agent_run(overflow.run_id).await,
-            Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
-        ));
+        let queued = fixture.services.submit(overflow.clone()).await.expect("queue overflow run");
+        assert_eq!(queued.state, RunState::Queued);
+        assert_eq!(
+            fixture.store.get_agent_run(overflow.run_id).await.expect("queued record").run.state,
+            RunState::Queued
+        );
         let oldest = AgentRunId::from_bytes([FIRST_RUN_BYTE; 16]);
         let output = fixture.services.read_validated_output(oldest).await.expect("oldest output");
         assert_eq!(output.text().as_str().as_bytes(), COMPLETE_OUTPUT.as_bytes());
+        tokio::time::timeout(SETTLEMENT_DEADLINE, async {
+            loop {
+                if fixture.services.get(overflow.run_id).await.expect("overflow state").state
+                    == RunState::Completed
+                {
+                    break;
+                }
+                tokio::time::sleep(SETTLEMENT_POLL).await;
+            }
+        })
+        .await
+        .expect("overflow settlement deadline");
     })
     .await
     .expect("test operation deadline");

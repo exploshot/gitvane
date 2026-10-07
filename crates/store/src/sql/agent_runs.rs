@@ -575,22 +575,6 @@ impl AgentRunRepository {
     }
 
     pub fn insert(connection: &mut SqliteConnection, record: &AgentRunRecord) -> Result<()> {
-        Self::insert_with_output_capacity(connection, record, None)
-    }
-
-    pub fn insert_bounded(
-        connection: &mut SqliteConnection,
-        record: &AgentRunRecord,
-        capacity: usize,
-    ) -> Result<()> {
-        Self::insert_with_output_capacity(connection, record, Some(capacity))
-    }
-
-    fn insert_with_output_capacity(
-        connection: &mut SqliteConnection,
-        record: &AgentRunRecord,
-        capacity: Option<usize>,
-    ) -> Result<()> {
         let row = DbAgentRun::from_record(record)?;
         if record.run.state != RunState::Queued
             || record.run.revision != FIRST_REVISION
@@ -621,11 +605,6 @@ impl AgentRunRepository {
             failure: None,
         })?;
         write_transaction(connection, INSERT_OPERATION, AGENT_RUNS_TABLE, |connection| {
-            if let Some(capacity) = capacity
-                && Self::reserved_output_count(connection)? >= capacity
-            {
-                return Err(run_error(AgentRunError::OutputRetentionCapacity));
-            }
             diesel::insert_into(agent_runs::table)
                 .values(&row)
                 .execute(connection)
@@ -634,9 +613,6 @@ impl AgentRunRepository {
                 .values(admission)
                 .execute(connection)
                 .map_err(|_| persistence())?;
-            if capacity.is_some() {
-                Self::insert_pending_output(connection, record.run.run_id)?;
-            }
             Ok(())
         })
     }
@@ -670,6 +646,7 @@ impl AgentRunRepository {
         next: &AgentRunRecord,
         step: &AgentRunStep,
         capacity: usize,
+        output_capacity: usize,
     ) -> Result<AgentRun> {
         Self::transition_with_output_capacity(
             connection,
@@ -677,7 +654,7 @@ impl AgentRunRepository {
             revision,
             next,
             step,
-            None,
+            Some(output_capacity),
             false,
             Some(capacity),
         )
@@ -802,7 +779,7 @@ impl AgentRunRepository {
                     to: encode(&next.run.state)?,
                 }));
             }
-            if let Some(capacity) = admission_capacity {
+            if let Some(admission_limit) = admission_capacity {
                 if current.run.state != RunState::Queued
                     || next.run.state != RunState::Preparing
                     || step.kind != RunStepKind::Admission
@@ -827,10 +804,31 @@ impl AgentRunRepository {
                     .count()
                     .get_result(connection)
                     .map_err(|_| persistence())?;
-                if active >= i64::try_from(capacity).map_err(|_| invalid_request())?
+                if active >= i64::try_from(admission_limit).map_err(|_| invalid_request())?
                     || repository_active > 0
                 {
                     return Err(run_error(AgentRunError::Capacity));
+                }
+                let output_capacity = capacity.ok_or_else(invalid_request)?;
+                let existing = agent_run_unread_output::table
+                    .find(run_id.to_hex())
+                    .select(agent_run_unread_output::state)
+                    .first::<String>(connection)
+                    .optional()
+                    .map_err(|_| persistence())?;
+                match existing.as_deref() {
+                    Some(OUTPUT_PENDING) => {}
+                    Some(_) => {
+                        return Err(run_error(AgentRunError::OutputUnread {
+                            run_id: run_id.to_hex(),
+                        }));
+                    }
+                    None => {
+                        if Self::reserved_output_count(connection)? >= output_capacity {
+                            return Err(run_error(AgentRunError::OutputRetentionCapacity));
+                        }
+                        Self::insert_pending_output(connection, run_id)?;
+                    }
                 }
             }
             if current.run.state == RunState::Running
@@ -840,7 +838,7 @@ impl AgentRunRepository {
                     .execute(connection)
                     .map_err(|_| persistence())?;
             }
-            if let Some(capacity) = capacity {
+            if let Some(capacity) = capacity.filter(|_| admission_capacity.is_none()) {
                 if !matches!(current.run.state, RunState::Paused | RunState::Idle)
                     || next.run.state != RunState::Queued
                     || step.kind != RunStepKind::Reconcile
@@ -1129,18 +1127,6 @@ impl SqlStore {
             .map_err(typed_store_error)
     }
 
-    pub async fn insert_bounded_agent_run(
-        &self,
-        record: AgentRunRecord,
-        capacity: usize,
-    ) -> Result<()> {
-        self.call(move |connection| {
-            AgentRunRepository::insert_bounded(connection, &record, capacity)
-        })
-        .await
-        .map_err(typed_store_error)
-    }
-
     pub async fn get_agent_run(&self, run_id: AgentRunId) -> Result<AgentRunRecord> {
         self.call(move |connection| AgentRunRepository::get(connection, run_id))
             .await
@@ -1168,10 +1154,17 @@ impl SqlStore {
         next: AgentRunRecord,
         step: AgentRunStep,
         capacity: usize,
+        output_capacity: usize,
     ) -> Result<AgentRun> {
         self.call(move |connection| {
             AgentRunRepository::transition_admitting(
-                connection, run_id, revision, &next, &step, capacity,
+                connection,
+                run_id,
+                revision,
+                &next,
+                &step,
+                capacity,
+                output_capacity,
             )
         })
         .await

@@ -72,6 +72,7 @@ const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const ADMISSION_CAPACITY: usize = 1;
 const ADMISSION_CONTENDERS: usize = 2;
+const ADMISSION_OUTPUT_CAPACITY: usize = 4;
 const ADMISSION_OWNER: &str = "test-owner";
 const ADMISSION_LEASE: &str = "0123456789abcdef0123456789abcdef";
 const ADMISSION_FENCE: u64 = 1;
@@ -117,6 +118,7 @@ fn concurrent_run_admission_reserves_global_and_repository_capacity() {
                         &preparing,
                         &step,
                         capacity,
+                        ADMISSION_OUTPUT_CAPACITY,
                     )
                 })
             })
@@ -190,6 +192,7 @@ fn queued_cancel_and_admission_each_settle_in_one_conditional_transition() {
             &preparing,
             &admission_step,
             ADMISSION_CAPACITY,
+            ADMISSION_OUTPUT_CAPACITY,
         ),
         Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
     ));
@@ -211,6 +214,7 @@ fn queued_cancel_and_admission_each_settle_in_one_conditional_transition() {
         &admitted,
         &admitted_step,
         ADMISSION_CAPACITY,
+        ADMISSION_OUTPUT_CAPACITY,
     )
     .expect("admission wins");
     let (cancelled_second, cancel_step_second) =
@@ -1125,8 +1129,13 @@ fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let initial = record(1, REPOSITORY, 10);
-    AgentRunRepository::insert_bounded(&mut connection, &initial, OUTPUT_CAPACITY)
-        .expect("run and output reserved");
+    AgentRunRepository::insert(&mut connection, &initial).expect("run inserted");
+    AgentRunRepository::reserve_pending_output(
+        &mut connection,
+        initial.run.run_id,
+        OUTPUT_CAPACITY,
+    )
+    .expect("output reserved");
     let (mut next, step) = advance(&initial, RunState::Preparing, RunStepKind::Admission, 2);
     next.run.attempt = RunAttempt::new(1);
     let mut step = step;
@@ -1175,25 +1184,48 @@ fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
 }
 
 #[test]
-fn concurrent_admissions_share_one_durable_output_slot() {
+fn concurrent_dispatches_reserve_one_durable_output_slot() {
     use store::sql_schema::{agent_run_unread_output, agent_runs};
 
     const OUTPUT_CAPACITY: usize = 1;
     const CONTENDERS: usize = 2;
     let directory = scratch();
-    let connection = open_in(directory.path());
+    let mut connection = open_in(directory.path());
+    let records = [record(11, REPOSITORY, 110), record(12, OTHER_REPOSITORY, 120)];
+    for record in &records {
+        AgentRunRepository::insert(&mut connection, record).expect("queued run");
+    }
     drop(connection);
     let path = sql_database_path(directory.path());
     let barrier = Arc::new(Barrier::new(CONTENDERS));
-    let writers = [record(11, REPOSITORY, 110), record(12, REPOSITORY, 120)]
+    let writers = records
         .into_iter()
         .map(|record| {
             let path = path.clone();
             let barrier = Arc::clone(&barrier);
             std::thread::spawn(move || {
                 let mut connection = open_migrated(&path).expect("writer opened");
+                let (mut preparing, mut step) = advance(
+                    &record,
+                    RunState::Preparing,
+                    RunStepKind::Admission,
+                    FIRST_TRANSITION_SEQUENCE,
+                );
+                preparing.run.attempt = RunAttempt::new(record.run.attempt.value() + 1);
+                preparing.lease_id = Some(ADMISSION_LEASE.to_owned());
+                preparing.lease_fence = Some(ADMISSION_FENCE);
+                preparing.owner_instance_id = Some(ADMISSION_OWNER.to_owned());
+                step.attempt = preparing.run.attempt;
                 barrier.wait();
-                AgentRunRepository::insert_bounded(&mut connection, &record, OUTPUT_CAPACITY)
+                AgentRunRepository::transition_admitting(
+                    &mut connection,
+                    record.run.run_id,
+                    record.run.revision,
+                    &preparing,
+                    &step,
+                    CONTENDERS,
+                    OUTPUT_CAPACITY,
+                )
             })
         })
         .collect::<Vec<_>>();
@@ -1217,13 +1249,12 @@ fn concurrent_admissions_share_one_durable_output_slot() {
     let mut connection = open_migrated(&path).expect("reopened store");
     let population: i64 =
         agent_runs::table.count().get_result(&mut connection).expect("run population");
-    assert!(population >= 1);
-    assert_eq!(population, OUTPUT_CAPACITY as i64);
+    assert_eq!(population, CONTENDERS as i64);
     let reservations: i64 = agent_run_unread_output::table
         .count()
         .get_result(&mut connection)
         .expect("reservation population");
-    assert_eq!(reservations, population);
+    assert_eq!(reservations, OUTPUT_CAPACITY as i64);
     assert_eq!(AgentRunRepository::unread_output_count(&mut connection).expect("unread count"), 0);
 }
 

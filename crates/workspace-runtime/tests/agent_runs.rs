@@ -60,8 +60,9 @@ use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{
-    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, RunGate, RunMcpHost, RunProvenance,
-    RunServices, classify_run_replay, require_isolation, validate_active_server_definitions,
+    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunMcpHost,
+    RunProvenance, RunServices, classify_run_replay, require_isolation,
+    validate_active_server_definitions,
 };
 use workspace_runtime::agent_tooling::{
     AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
@@ -3959,6 +3960,7 @@ async fn leased_fallback_remains_queued_when_another_repository_takes_capacity()
             occupied.clone(),
             step,
             SINGLE_RUN_CAPACITY,
+            MAX_RETAINED_RUN_OUTPUTS,
         )
         .await
         .expect("reserve competing slot");
@@ -4994,6 +4996,71 @@ async fn occupied_repository_lease_queues_until_release() {
         hold.release().expect("release lease");
         let running = wait_for_state(&fixture.services, queued.run_id, RunState::Running).await;
         fixture.services.cancel(running.run_id, running.revision).await.expect("cancel run");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn occupied_lease_does_not_block_independent_queued_run() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let independent_path = add_repository(&fixture, "independent-repository");
+        let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+        let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+            .expect("incumbent lease");
+        let blocked = fixture
+            .services
+            .admit_queued_for_test(request(&fixture.path))
+            .await
+            .expect("blocked queued run");
+        let independent = fixture
+            .services
+            .submit(request(&independent_path))
+            .await
+            .expect("independent submission");
+        assert_eq!(independent.state, RunState::Running);
+        assert_eq!(
+            fixture.services.get(blocked.run_id).await.expect("blocked run").state,
+            RunState::Queued
+        );
+        fixture
+            .services
+            .cancel(independent.run_id, independent.revision)
+            .await
+            .expect("cancel independent run");
+        let blocked = fixture.services.get(blocked.run_id).await.expect("blocked run");
+        fixture
+            .services
+            .cancel(blocked.run_id, blocked.revision)
+            .await
+            .expect("cancel blocked run");
+        hold.release().expect("release incumbent lease");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn queued_submissions_exceed_output_retention_capacity() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+        let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+            .expect("incumbent lease");
+        let mut queued = Vec::new();
+        for _ in 0..=MAX_RETAINED_RUN_OUTPUTS {
+            let run =
+                fixture.services.submit(request(&fixture.path)).await.expect("queued submission");
+            assert_eq!(run.state, RunState::Queued);
+            queued.push(run);
+        }
+        assert_eq!(queued.len(), MAX_RETAINED_RUN_OUTPUTS + 1);
+        assert_eq!(fixture.store.unread_agent_run_output_count().await.expect("unread outputs"), 0);
+        for run in queued {
+            fixture.services.cancel(run.run_id, run.revision).await.expect("cancel queued run");
+        }
+        hold.release().expect("release incumbent lease");
     })
     .await
     .expect("test operation deadline");

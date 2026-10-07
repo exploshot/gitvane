@@ -1135,6 +1135,7 @@ impl RunLifecycle {
         permit: &P,
         now_ms: i64,
         capacity: usize,
+        output_capacity: usize,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.revision != revision {
@@ -1159,7 +1160,14 @@ impl RunLifecycle {
             now_ms,
         )?;
         self.store
-            .transition_agent_run_admitting(run_id, revision, next.clone(), step, capacity)
+            .transition_agent_run_admitting(
+                run_id,
+                revision,
+                next.clone(),
+                step,
+                capacity,
+                output_capacity,
+            )
             .await?;
         Ok(next)
     }

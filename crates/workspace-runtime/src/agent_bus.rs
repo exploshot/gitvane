@@ -483,7 +483,25 @@ impl BusService {
     }
 
     pub(crate) async fn wake_pending_delivery(&self, recipient: BusPrincipalId) -> Result<()> {
-        if self.store.newest_pending_bus_delivery(recipient.0.clone()).await?.is_some() {
+        if !self.pending_delivery_sequences(&recipient).await?.is_empty() {
+            self.notify(&recipient.0)?;
+        }
+        Ok(())
+    }
+
+    pub async fn pending_delivery_sequences(&self, recipient: &BusPrincipalId) -> Result<Vec<i64>> {
+        self.store.pending_bus_delivery_sequences(recipient.0.clone()).await
+    }
+
+    pub async fn poll_pending_delivery(
+        &self,
+        recipient: &BusPrincipalId,
+        observed: &mut Vec<i64>,
+    ) -> Result<()> {
+        let pending = self.pending_delivery_sequences(recipient).await?;
+        let added = pending.iter().any(|sequence| observed.binary_search(sequence).is_err());
+        *observed = pending;
+        if added {
             self.notify(&recipient.0)?;
         }
         Ok(())

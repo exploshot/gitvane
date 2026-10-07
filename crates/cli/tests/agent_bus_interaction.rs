@@ -2,10 +2,12 @@ use clap::Parser;
 use diesel::connection::SimpleConnection;
 use gitvane_cli::Cli;
 use serde_json::{Value, json};
+use shared_types::agent_bus::BusPrincipalId;
 use std::path::Path;
 use std::process::{Command, Output};
-use store::{open_migrated, sql_database_path};
+use store::{open_app_sql_store, open_migrated, sql_database_path};
 use tempfile::TempDir;
+use workspace_runtime::agent_bus::BusService;
 
 const BRIDGE_BODY: &str = "review body";
 const FIRST_COMMENT: &str = "comment-one";
@@ -20,6 +22,11 @@ const PAGE_SIZE: usize = 1;
 const COMMAND_COUNT: usize = 8;
 const STALE_GENERATION_DELTA: u64 = 1;
 const ESCAPED_BODY_CHARACTERS: usize = 400_000;
+const RUNNING_RECIPIENT: &str = "0123456789abcdef0123456789abcdef";
+const CROSS_PROCESS_THREAD: &str = "cross-process-thread";
+const CROSS_PROCESS_KEY: &str = "cross-process-send";
+const CROSS_PROCESS_BODY: &str = "wake the running recipient";
+const WAKE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn fixture() -> TempDir {
     let directory = tempfile::tempdir().expect("temporary app data");
@@ -162,6 +169,54 @@ fn bus_send_release_and_mode_preserve_active_checkout() {
     assert!(human_mode.status.success());
     assert!(String::from_utf8(human_mode.stdout).expect("human mode").contains("gui-human"));
     assert_eq!(std::fs::read_to_string(sentinel).expect("sentinel content"), SENTINEL_CONTENT);
+}
+
+#[tokio::test]
+async fn gv_process_send_wakes_gui_hosted_running_recipient_from_durable_poll() {
+    let directory = fixture();
+    let root = directory.path();
+    let mut connection = open_migrated(&sql_database_path(root)).expect("database");
+    connection
+        .batch_execute(&format!(
+            "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES ('{RUNNING_RECIPIENT}', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) VALUES ('{RUNNING_RECIPIENT}', 'agent_run', '{RUNNING_RECIPIENT}', 'gui-owner', 1, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('{CROSS_PROCESS_THREAD}', 'note', 1)"
+        ))
+        .expect("running recipient");
+    drop(connection);
+    let store = std::sync::Arc::new(open_app_sql_store(root).expect("GUI store"));
+    let gui = BusService::new(store.bus().expect("GUI bus"));
+    let human = gui.register_gui_human().await.expect("GUI human");
+    let recipient = BusPrincipalId(RUNNING_RECIPIENT.to_owned());
+    gui.set_mailbox_mode_by_human(
+        human,
+        recipient.clone(),
+        shared_types::agent_bus::MailboxMode::Accept,
+    )
+    .await
+    .expect("accept inbox");
+    let (subscription, mut changes, _) =
+        gui.subscribe_recipient(recipient.clone(), 0).expect("GUI subscription");
+    let mut observed = gui.pending_delivery_sequences(&recipient).await.expect("initial inbox");
+    assert!(observed.is_empty());
+    let request = json!({
+        "threadId": CROSS_PROCESS_THREAD,
+        "recipients": [RUNNING_RECIPIENT],
+        "kind": "note",
+        "body": CROSS_PROCESS_BODY,
+        "idempotencyKey": CROSS_PROCESS_KEY,
+        "parentMessageId": null
+    })
+    .to_string();
+    let sent = json_success(root, &["send", "--request", &request], "agent.bus.send");
+    gui.poll_pending_delivery(&recipient, &mut observed).await.expect("durable poll");
+    tokio::time::timeout(WAKE_DEADLINE, changes.changed())
+        .await
+        .expect("inbox wake deadline")
+        .expect("inbox wake");
+    assert!(sent["seq"].as_i64().is_some_and(|sequence| observed.contains(&sequence)));
+    changes.borrow_and_update();
+    gui.poll_pending_delivery(&recipient, &mut observed).await.expect("repeat durable poll");
+    assert!(!changes.has_changed().expect("repeat wake state"));
+    gui.finish_subscription(subscription.subscription_id).expect("subscription cleanup");
 }
 
 #[test]

@@ -83,6 +83,7 @@ const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
 const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
@@ -1452,13 +1453,16 @@ impl RunServices {
                             let fence = RepositoryLeaseFence::new(fence_value).map_err(|_| {
                                 Error::AgentTooling { reason: AgentToolingRejection::StaleGrant }
                             })?;
+                            let recipient = BusPrincipalId(run_id.to_hex());
                             let (subscription, mut changes, mut stopped) = bus
-                                .subscribe_recipient(
-                                    BusPrincipalId(run_id.to_hex()),
-                                    INBOX_START_SEQUENCE,
-                                )?;
+                                .subscribe_recipient(recipient.clone(), INBOX_START_SEQUENCE)?;
                             let delivery = async {
-                                bus.wake_pending_delivery(BusPrincipalId(run_id.to_hex())).await?;
+                                let mut observed = bus.pending_delivery_sequences(&recipient).await?;
+                                if !observed.is_empty() {
+                                    bus.wake_pending_delivery(recipient.clone()).await?;
+                                }
+                                let mut poll = tokio::time::interval(INBOX_POLL_INTERVAL);
+                                poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                                 let initial_revision = *changes.borrow_and_update();
                                 if initial_revision > 0
                                     && matches!(
@@ -1479,7 +1483,12 @@ impl RunServices {
                                             changed.map_err(|_| Error::AgentTooling {
                                                 reason: AgentToolingRejection::StaleGrant,
                                             })?;
+                                            observed = bus.pending_delivery_sequences(&recipient).await?;
                                             *changes.borrow_and_update()
+                                        }
+                                        _ = poll.tick() => {
+                                            bus.poll_pending_delivery(&recipient, &mut observed).await?;
+                                            continue;
                                         }
                                         changed = stopped.changed() => {
                                             changed.map_err(|_| Error::AgentTooling {

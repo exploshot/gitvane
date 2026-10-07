@@ -18,7 +18,7 @@ const RELEASE_OPERATION: &str = "store_release_bus_delivery";
 const EXPIRE_OPERATION: &str = "store_expire_bus_leases";
 const CONTEXT_OPERATION: &str = "store_bus_send_context";
 const PAGE_OPERATION: &str = "store_bus_page";
-const PENDING_OPERATION: &str = "store_bus_newest_pending_delivery";
+const PENDING_OPERATION: &str = "store_bus_pending_delivery_sequences";
 const RELEASE_HELD_OPERATION: &str = "store_release_held_bus_delivery";
 const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
 const MAILBOX_OPERATION: &str = "store_set_bus_mailbox_mode";
@@ -570,9 +570,9 @@ pub struct StoredBusPageRow {
 }
 
 #[derive(QueryableByName)]
-struct PendingRow {
-    #[diesel(sql_type = Nullable<BigInt>)]
-    latest_seq: Option<i64>,
+struct PendingSequenceRow {
+    #[diesel(sql_type = BigInt)]
+    message_seq: i64,
 }
 
 #[derive(QueryableByName)]
@@ -1202,15 +1202,15 @@ pub(crate) fn bus_page(
     load_bus_page(connection, recipient_id, after_seq, limit, false)
 }
 
-pub(crate) fn newest_pending_bus_delivery(
+pub(crate) fn pending_bus_delivery_sequences(
     connection: &mut SqliteConnection,
     recipient_id: &str,
-) -> Result<Option<i64>> {
-    let row = diesel::sql_query("SELECT MAX(message_seq) AS latest_seq FROM bus_deliveries WHERE recipient_id = ? AND state = 'pending'")
+) -> Result<Vec<i64>> {
+    let rows = diesel::sql_query("SELECT message_seq FROM bus_deliveries WHERE recipient_id = ? AND state = 'pending' ORDER BY message_seq")
         .bind::<Text, _>(recipient_id)
-        .get_result::<PendingRow>(connection)
+        .load::<PendingSequenceRow>(connection)
         .map_err(sql_err(PENDING_OPERATION, SQL_DATABASE_SUBJECT))?;
-    Ok(row.latest_seq)
+    Ok(rows.into_iter().map(|row| row.message_seq).collect())
 }
 
 pub(crate) fn held_bus_page(

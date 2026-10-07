@@ -585,10 +585,10 @@ impl GuiBusStore {
             .await
     }
 
-    pub async fn newest_pending_bus_delivery(&self, recipient_id: String) -> Result<Option<i64>> {
+    pub async fn pending_bus_delivery_sequences(&self, recipient_id: String) -> Result<Vec<i64>> {
         self.store
             .with_state(move |state| {
-                bus::newest_pending_bus_delivery(state.connection()?, &recipient_id)
+                bus::pending_bus_delivery_sequences(state.connection()?, &recipient_id)
             })
             .await
     }

@@ -67,10 +67,13 @@ const REMOVE_OPERATION: &str = "remove";
 const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
+const STAGED_CHECKOUT_DIRECTORY: &str = "checkout";
+const REMOVAL_PROVENANCE_FILE: &str = "provenance";
+const REMOVAL_PROVENANCE_BYTES: usize = 16;
 const MAX_STAGED_DELETE_ATTEMPTS: usize = 64;
 const STAGED_DELETE_RETRY_DELAY: Duration = Duration::from_millis(5);
 const MAX_REMOVAL_MARKER_BYTES: u64 = 8192;
-const FINDER_METADATA_FILE: &str = ".DS_Store";
 const REMOVAL_BLOCKED: &str = "worktree removal with branch deletion is blocked";
 const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
@@ -92,6 +95,8 @@ const INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION: &str =
     "worktree common directory resolves outside the git directory";
 const INVALID_WORKTREE_GITLINK: &str = "worktree .git file does not point to its registration";
 const INVALID_WORKTREE_METADATA_FILE: &str = "worktree metadata file is not a regular file";
+const INVALID_REMOVAL_STAGING_DIRECTORY: &str = "worktree removal staging directory is invalid";
+const INVALID_REMOVAL_PROVENANCE: &str = "worktree removal provenance is invalid";
 const WORKTREE_PATH_HAS_NO_PARENT: &str = "worktree path has no parent";
 const WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR: &str = "worktree path has no existing ancestor";
 const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a directory";
@@ -1193,6 +1198,7 @@ fn remove_worktree_internal(
     allow_ignored: bool,
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
+    let _lease = crate::checkout_reservations::lock(repo_path)?;
     let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
         .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
     let worktree =
@@ -1257,16 +1263,15 @@ fn remove_worktree_internal(
         }
     }
 
-    let parent = checkout
-        .parent()
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
     let admin_staging = tempfile::Builder::new()
         .prefix(REMOVAL_ADMIN_STAGING_PREFIX)
         .tempdir_in(repo.commondir())
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     let staged_admin = admin_staging.path().to_path_buf();
-    admin_staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     if !checkout_exists {
+        admin_staging
+            .close()
+            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
         std::fs::rename(&admin, &staged_admin)
             .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
         remove_staged_directory(&staged_admin).map_err(|error| {
@@ -1277,14 +1282,30 @@ fn remove_worktree_internal(
         })?;
         return Ok(state);
     }
+    let staging_root = repo.commondir().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir_all(&staging_root)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    if !std::fs::symlink_metadata(&staging_root)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?
+        .is_dir()
+    {
+        return Err(invalid_worktree(REMOVE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY));
+    }
     let staging = tempfile::Builder::new()
         .prefix(REMOVAL_STAGING_PREFIX)
-        .tempdir_in(parent)
+        .tempdir_in(&staging_root)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    let staged = staging.path().to_path_buf();
-    staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    let marker = staged_recovery_marker(&repo, &staged)?;
+    let staged = staging.path().join(STAGED_CHECKOUT_DIRECTORY);
+    let marker = staged_recovery_marker(&repo, &staging, &staged)?;
+    if let Err(error) = admin_staging.close() {
+        std::fs::remove_file(&marker)
+            .map_err(|cleanup_error| worktree_err(REMOVE_OPERATION, &cleanup_error.to_string()))?;
+        return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
+    }
+    let staging_dir = staging.keep();
     if let Err(error) = std::fs::rename(checkout, &staged) {
+        remove_staged_directory(&staging_dir)
+            .map_err(|cleanup_error| worktree_err(REMOVE_OPERATION, &cleanup_error.to_string()))?;
         std::fs::remove_file(&marker)
             .map_err(|cleanup_error| worktree_err(REMOVE_OPERATION, &cleanup_error.to_string()))?;
         return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
@@ -1293,7 +1314,11 @@ fn remove_worktree_internal(
     if let Err(error) = std::fs::rename(&admin, &staged_admin) {
         let original = worktree_err(REMOVE_OPERATION, &error.to_string());
         let rollback = std::fs::rename(&staged, checkout);
-        let marker_cleanup = std::fs::remove_file(&marker);
+        let marker_cleanup = if rollback.is_ok() {
+            remove_staged_directory(&staging_dir).and_then(|()| std::fs::remove_file(&marker))
+        } else {
+            Ok(())
+        };
         return match (rollback, marker_cleanup) {
             (Ok(()), Ok(())) => Err(original),
             (Err(rollback_error), marker_cleanup) => Err(Error::WorktreeRollbackFailed {
@@ -1317,6 +1342,8 @@ fn remove_worktree_internal(
         }
     }
     if !deletion_failures.iter().any(|(path, _)| path == &staged) {
+        remove_staged_directory(&staging_dir)
+            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
         std::fs::remove_file(&marker)
             .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     }
@@ -1333,15 +1360,26 @@ fn remove_worktree_internal(
     Ok(state)
 }
 
-fn staged_recovery_marker(repo: &Repository, staged: &Path) -> Result<PathBuf, Error> {
+fn staged_recovery_marker(
+    repo: &Repository,
+    staging: &tempfile::TempDir,
+    staged: &Path,
+) -> Result<PathBuf, Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     std::fs::create_dir_all(&recovery)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    let marker_name = staged
+    let marker_name = staging
+        .path()
         .file_name()
         .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
     let marker = recovery.join(marker_name);
-    std::fs::write(&marker, path_as_string(staged, REMOVE_OPERATION)?)
+    let mut token = [0_u8; REMOVAL_PROVENANCE_BYTES];
+    getrandom::fill(&mut token)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    let token = token.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    std::fs::write(staging.path().join(REMOVAL_PROVENANCE_FILE), &token)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    std::fs::write(&marker, format!("{}\n{token}", path_as_string(staged, REMOVE_OPERATION)?))
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     Ok(marker)
 }
@@ -1516,6 +1554,7 @@ pub struct WorktreePruneResult {
 
 pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     let repo = open_repository(repo_path)?;
+    let _lease = crate::checkout_reservations::lock(repo_path)?;
     let recovered_staged_paths = prune_staged_removals(&repo)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut pruned = Vec::new();
@@ -1537,6 +1576,7 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
 
 fn prune_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    let staging_root = repo.commondir().join(REMOVAL_STAGING_DIRECTORY);
     let mut recovered = Vec::new();
     match std::fs::read_dir(&recovery) {
         Ok(entries) => {
@@ -1551,17 +1591,58 @@ fn prune_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
                 if !marker_metadata.is_file() || marker_metadata.len() > MAX_REMOVAL_MARKER_BYTES {
                     return Err(invalid_worktree(PRUNE_OPERATION, INVALID_WORKTREE_METADATA_FILE));
                 }
-                let path = std::fs::read_to_string(entry.path())
+                let marker = std::fs::read_to_string(entry.path())
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let path = Path::new(&path);
+                let (recorded_path, token) = marker
+                    .split_once('\n')
+                    .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_PROVENANCE))?;
+                let path = Path::new(recorded_path);
+                let staging_dir = staging_root.join(entry.file_name());
                 if !path.is_absolute()
-                    || path.file_name() != Some(entry.file_name().as_os_str())
+                    || path != staging_dir.join(STAGED_CHECKOUT_DIRECTORY)
                     || path.components().any(|component| component == Component::ParentDir)
                 {
                     return Err(invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_TRAVERSAL));
                 }
+                if !std::fs::symlink_metadata(&staging_root)
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+                    .is_dir()
+                    || !std::fs::symlink_metadata(&staging_dir)
+                        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+                        .is_dir()
+                {
+                    return Err(invalid_worktree(
+                        PRUNE_OPERATION,
+                        INVALID_REMOVAL_STAGING_DIRECTORY,
+                    ));
+                }
+                let provenance = staging_dir.join(REMOVAL_PROVENANCE_FILE);
+                let provenance_metadata = std::fs::symlink_metadata(&provenance)
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                if !provenance_metadata.is_file()
+                    || provenance_metadata.len() != (REMOVAL_PROVENANCE_BYTES * 2) as u64
+                    || token.len() != REMOVAL_PROVENANCE_BYTES * 2
+                    || std::fs::read_to_string(&provenance)
+                        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+                        != token
+                {
+                    return Err(invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_PROVENANCE));
+                }
+                match std::fs::symlink_metadata(path) {
+                    Ok(metadata) if metadata.is_dir() => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Ok(_) => {
+                        return Err(invalid_worktree(
+                            PRUNE_OPERATION,
+                            INVALID_REMOVAL_STAGING_DIRECTORY,
+                        ));
+                    }
+                    Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+                }
                 let recovered_path = path_as_string(path, PRUNE_OPERATION)?;
                 remove_staged_directory(path)
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                remove_staged_directory(&staging_dir)
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
                 std::fs::remove_file(entry.path())
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
@@ -1570,65 +1651,6 @@ fn prune_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-    }
-    for entry in std::fs::read_dir(repo.commondir())
-        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
-    {
-        let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-        if entry.file_name().to_string_lossy().starts_with(REMOVAL_ADMIN_STAGING_PREFIX) {
-            let path = entry.path();
-            let recovered_path = path_as_string(&path, PRUNE_OPERATION)?;
-            remove_staged_directory(&path)
-                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-            recovered.push(recovered_path);
-        }
-    }
-    if let Some(parent) = repo.workdir().and_then(Path::parent) {
-        for entry in std::fs::read_dir(parent)
-            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
-        {
-            let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-            if !entry.file_name().to_string_lossy().starts_with(REMOVAL_STAGING_PREFIX) {
-                continue;
-            }
-            let marker_exists = match std::fs::symlink_metadata(recovery.join(entry.file_name())) {
-                Ok(_) => true,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-                Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-            };
-            if !entry
-                .file_type()
-                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
-                .is_dir()
-                || marker_exists
-            {
-                continue;
-            }
-            let mut finder_metadata_only = true;
-            for child in std::fs::read_dir(entry.path())
-                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
-            {
-                let child =
-                    child.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let child_name = child.file_name();
-                if child_name.as_os_str() != std::ffi::OsStr::new(FINDER_METADATA_FILE)
-                    || !child
-                        .file_type()
-                        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
-                        .is_file()
-                {
-                    finder_metadata_only = false;
-                    break;
-                }
-            }
-            if finder_metadata_only {
-                let path = entry.path();
-                let recovered_path = path_as_string(&path, PRUNE_OPERATION)?;
-                remove_staged_directory(&path)
-                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                recovered.push(recovered_path);
-            }
-        }
     }
     recovered.sort();
     Ok(recovered)

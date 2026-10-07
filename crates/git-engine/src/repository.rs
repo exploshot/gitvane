@@ -326,7 +326,12 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     })?;
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
-        if let Some(binding) = binding.as_ref().filter(|binding| binding.workdir == path) {
+        if let Some(binding) =
+            binding.as_ref().filter(|binding| binding.workdir.as_path() == Path::new(repo_path))
+        {
+            if path != binding.workdir {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
             let metadata = repository_directories(&repository)?;
             if metadata != binding.metadata {
                 return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });

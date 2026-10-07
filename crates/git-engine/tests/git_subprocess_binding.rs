@@ -102,3 +102,21 @@ fn subprocess_binding_child() {
     });
     assert!(result.is_err());
 }
+
+#[test]
+fn bound_open_refuses_repository_path_redirected_to_another_checkout() {
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).unwrap();
+    let admitted = git_engine::repository_metadata(checkout.to_str().unwrap()).unwrap();
+    let parked = root.path().join("parked");
+    std::fs::rename(&checkout, &parked).unwrap();
+    let replacement = root.path().join("replacement");
+    git2::Repository::init(&replacement).unwrap();
+    std::os::unix::fs::symlink(&replacement, &checkout).unwrap();
+
+    let result = git_engine::with_repository_binding(&checkout, &admitted, || {
+        git_engine::repository_metadata(checkout.to_str().unwrap())
+    });
+    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+}

@@ -246,7 +246,9 @@ pub async fn start_admitted_local_agent_review(
     store: Arc<store::SqlStore>,
     mut request: StartLocalAgentReviewRequest,
 ) -> Result<LocalAgentReviewOutcome, Failure> {
-    check_repository(local, &request.repository_path)?;
+    if let Err(error) = check_repository(local, &request.repository_path) {
+        return unavailable_review_admission(error);
+    }
     request.repository_path = repository(local)?.to_owned();
     let scope = local.scope();
     let admission = match scope.admit(local.path()) {

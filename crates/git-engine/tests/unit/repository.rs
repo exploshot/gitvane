@@ -21,6 +21,8 @@ const OBJECT_ID_DIRECTORY_HEX_LENGTH: usize = 2;
 const LOCAL_CHECK_PINNED_BLOB: &[u8] = b"pinned cache object";
 #[cfg(unix)]
 const LOCAL_CHECK_TEST_REF: &str = "refs/remotes/origin/HEAD";
+#[cfg(unix)]
+const LOCAL_CHECK_TEST_URL: &str = "file:///pinned-cache";
 
 #[test]
 fn discovery_across_filesystem_accepts_git_boolean_values() {
@@ -114,6 +116,39 @@ fn local_check_cache_staging_keeps_object_writes_pinned_and_ref_updates_guarded(
     ));
     assert!(original.find_reference(LOCAL_CHECK_TEST_REF).is_err());
     assert!(redirected.find_reference(LOCAL_CHECK_TEST_REF).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn local_check_cache_metadata_writes_stay_pinned_after_verified_path_swap() {
+    let root = tempfile::tempdir().expect("cache root");
+    let cache = root.path().join("cache");
+    let displaced = root.path().join("displaced");
+    let outside = root.path().join("outside");
+    let original = git2::Repository::init_bare(&cache).expect("cache repository");
+    git2::Repository::init_bare(&outside).expect("outside repository");
+    let oid = original.blob(LOCAL_CHECK_PINNED_BLOB).expect("cached blob");
+    let guarded = super::open_local_check_cache_repository(&cache).expect("guarded repository");
+    guarded.verify().expect("verified cache path");
+
+    std::fs::rename(&cache, &displaced).expect("displace cache repository");
+    std::os::unix::fs::symlink(&outside, &cache).expect("swap cache path");
+
+    guarded.write_pinned_reference(LOCAL_CHECK_TEST_REF, oid).expect("pinned reference write");
+    guarded.write_pinned_remote(LOCAL_CHECK_TEST_URL).expect("pinned config write");
+
+    let original = git2::Repository::open_bare(&displaced).expect("original repository");
+    let redirected = git2::Repository::open_bare(&outside).expect("redirected repository");
+    assert_eq!(
+        original.find_reference(LOCAL_CHECK_TEST_REF).expect("original reference").target(),
+        Some(oid)
+    );
+    assert!(redirected.find_reference(LOCAL_CHECK_TEST_REF).is_err());
+    assert_eq!(
+        original.find_remote("origin").expect("original remote").url().ok(),
+        Some(LOCAL_CHECK_TEST_URL)
+    );
+    assert!(redirected.find_remote("origin").is_err());
 }
 
 #[cfg(unix)]

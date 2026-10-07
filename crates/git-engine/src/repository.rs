@@ -4,6 +4,8 @@ use shared_errors::Error;
 use std::cell::RefCell;
 use std::ffi::OsStr;
 #[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -34,6 +36,15 @@ const INDEX_FILE_NAME: &str = "index";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
 const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
 const LOCAL_CHECK_CACHE_OPERATION: &str = "stage_local_check_git_revision";
+#[cfg(unix)]
+const LOCAL_CHECK_CONFIG: &str = "config";
+#[cfg(unix)]
+const LOCAL_CHECK_FETCH: &str = "+refs/heads/*:refs/remotes/origin/*";
+#[cfg(unix)]
+const LOCAL_CHECK_ORIGIN: &str = "origin";
+#[cfg(unix)]
+const LOCAL_CHECK_FILE_MODE: rustix::fs::Mode =
+    rustix::fs::Mode::RUSR.union(rustix::fs::Mode::WUSR);
 
 pub(crate) struct LocalCheckCacheRepository {
     pub(crate) repository: Repository,
@@ -90,10 +101,113 @@ impl LocalCheckCacheRepository {
 
     pub(crate) fn update_reference(&self, name: &str, oid: Oid) -> Result<(), Error> {
         self.verify()?;
-        self.repository
-            .reference(name, oid, true, LOCAL_CHECK_CACHE_OPERATION)
-            .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
+        #[cfg(unix)]
+        self.write_pinned_reference(name, oid)?;
+        #[cfg(not(unix))]
+        return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
         self.verify()
+    }
+
+    #[cfg(unix)]
+    fn write_pinned_reference(&self, name: &str, oid: Oid) -> Result<(), Error> {
+        use rustix::fs::{Mode, OFlags, mkdirat, openat};
+
+        if !name.starts_with("refs/") || !git2::Reference::is_valid_name(name) {
+            return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+        }
+        let mut directory = self.pin.try_clone().map_err(|error| self.cache_io(error))?;
+        let mut parts = name.split('/').peekable();
+        while let Some(part) = parts.next() {
+            if parts.peek().is_none() {
+                return self.atomic_pinned_write(&directory, part, |file| {
+                    file.write_all(format!("{oid}\n").as_bytes())
+                        .map_err(|error| self.cache_io(error))
+                });
+            }
+            match mkdirat(&directory, part, Mode::RWXU) {
+                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                Err(error) => return Err(self.cache_io(error)),
+            }
+            directory = std::fs::File::from(
+                openat(
+                    &directory,
+                    part,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|error| self.cache_io(error))?,
+            );
+        }
+        Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+    }
+
+    pub(crate) fn add_remote(&self, url: &str) -> Result<(), Error> {
+        self.verify()?;
+        #[cfg(unix)]
+        self.write_pinned_remote(url)?;
+        #[cfg(not(unix))]
+        return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+        self.verify()
+    }
+
+    #[cfg(unix)]
+    fn write_pinned_remote(&self, url: &str) -> Result<(), Error> {
+        use rustix::fs::{Mode, OFlags, openat};
+
+        if url.chars().any(char::is_control) {
+            return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+        }
+        let quoted_url = url.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut original = std::fs::File::from(
+            openat(
+                &self.pin,
+                LOCAL_CHECK_CONFIG,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|error| self.cache_io(error))?,
+        );
+        self.atomic_pinned_write(&self.pin, LOCAL_CHECK_CONFIG, |file| {
+            std::io::copy(&mut original, &mut *file).map_err(|error| self.cache_io(error))?;
+            write!(file, "\n[remote \"{LOCAL_CHECK_ORIGIN}\"]\n\turl = \"{quoted_url}\"\n\tfetch = {LOCAL_CHECK_FETCH}\n")
+                .map_err(|error| self.cache_io(error))
+        })
+    }
+
+    #[cfg(unix)]
+    fn atomic_pinned_write(
+        &self,
+        directory: &std::fs::File,
+        name: &str,
+        write: impl FnOnce(&mut std::fs::File) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        use rustix::fs::{AtFlags, OFlags, openat, renameat, unlinkat};
+
+        let lock_name = format!("{name}.lock");
+        let descriptor = openat(
+            directory,
+            lock_name.as_str(),
+            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            LOCAL_CHECK_FILE_MODE,
+        )
+        .map_err(|error| self.cache_io(error))?;
+        let mut file = std::fs::File::from(descriptor);
+        let result = (|| {
+            write(&mut file)?;
+            file.sync_all().map_err(|error| self.cache_io(error))?;
+            renameat(directory, lock_name.as_str(), directory, name)
+                .map_err(|error| self.cache_io(error))
+        })();
+        if result.is_err() {
+            unlinkat(directory, lock_name.as_str(), AtFlags::empty())
+                .map_err(|error| self.cache_io(error))?;
+        }
+        result
+    }
+
+    #[cfg(unix)]
+    fn cache_io(&self, error: impl std::fmt::Display) -> Error {
+        local_check_cache_error(&self.path, error.to_string())
     }
 }
 

@@ -54,13 +54,7 @@ pub fn stage_local_check_git_revision(
         match staged.repository.find_remote(ORIGIN) {
             Ok(remote) if remote.url().is_ok_and(|url| url == source_url) => {}
             Ok(_) => return Err(cache_error(&target, CACHE_MISSING)),
-            Err(_) => {
-                staged.verify()?;
-                staged
-                    .repository
-                    .remote(ORIGIN, source_url)
-                    .map_err(|error| cache_error(&target, error.to_string()))?;
-            }
+            Err(_) => staged.add_remote(source_url)?,
         }
         let mut seen = BTreeSet::new();
         let mut bytes = 0;

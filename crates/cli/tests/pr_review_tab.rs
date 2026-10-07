@@ -9,9 +9,12 @@ use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::transport::origin::InstanceOrigin;
 use serde_json::json;
 use shared_errors::ErrorClass;
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
 use std::process::Command;
 
-const CONNECTION_ID: &str = "fixture-connection";
+const CONNECTION_ID: &str = "github|https://api.github.com:443|fixture-account";
 const REMOTE_ID: &str = "fixture-remote";
 const MISMATCH_REMOTE_ID: &str = "different-remote";
 const HOST: &str = "github.com";
@@ -28,6 +31,26 @@ fn identity() -> ConnectedAccountIdentity {
         origin: InstanceOrigin::parse(ORIGIN).expect("provider origin"),
         remote_account_id: ACCOUNT_ID.to_owned(),
     }
+}
+
+fn persist_profile(sql: &store::SqlStore) {
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: ACCOUNT_ID.to_owned(),
+            login: ACCOUNT_ID.to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    store::put_provider_profile(sql, &profile).expect("persisted provider profile");
 }
 
 async fn cache_provider_repository(sql: &store::SqlStore) -> store::RegisteredPullRequestCache {
@@ -212,6 +235,163 @@ async fn review_tab_mcp_bind_refuses_to_move_an_unadmitted_provider_link() {
         .expect("current link");
     assert_eq!(current.local_repository_id, initial.local_repository_id);
     assert_eq!(current.id, initial.id);
+}
+
+#[tokio::test]
+async fn review_tab_selected_resolution_refuses_to_move_an_unadmitted_provider_link() {
+    let owner = common::repository();
+    let selected = common::repository();
+    owner.repo.remote("origin", REMOTE_URL).expect("owner remote");
+    selected.repo.remote("origin", REMOTE_URL).expect("selected remote");
+    let sql = Arc::new(
+        store::open_app_sql_store(&owner.temp.path().join("app-data")).expect("SQL store"),
+    );
+    let registered = cache_provider_repository(&sql).await;
+    let owner_local = gitvane_cli::target::Local::open(
+        owner.path.clone(),
+        owner.path.clone(),
+        owner.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("owner local repository");
+    bind_review_tab_repository(&sql, &owner_local, &identity(), CONNECTION_ID, REMOTE_ID, None)
+        .await
+        .expect("initial owner link");
+    let initial = sql
+        .find_repository_provider_link_by_provider_repository(registered.repository.id.clone())
+        .await
+        .expect("initial link query")
+        .expect("initial link");
+    let pull_request_id = store::RecordId::generate().expect("pull request ID");
+    let draft_id = store::RecordId::generate().expect("draft ID");
+    let head_oid = store::CommitOid::parse(&owner.head.to_string()).expect("head OID");
+    sql.upsert_pull_request(store::PullRequestRecord {
+        id: pull_request_id.clone(),
+        provider_repository_id: registered.repository.id.clone(),
+        remote_pull_request_id: "fixture-pull-request".to_owned(),
+        number: 1,
+        title: "fixture review".to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: head_oid.clone(),
+        fetched_at: 1,
+        base_oid: Some(head_oid.clone()),
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+    })
+    .await
+    .expect("pull request");
+    sql.save_review_draft(
+        store::ReviewDraftRecord {
+            id: draft_id.clone(),
+            pull_request_id,
+            local_repository_id: initial.local_repository_id.clone(),
+            worktree_id: None,
+            base_oid: head_oid.clone(),
+            head_oid,
+            state: store::ReviewDraftState::Drafting,
+            verdict: store::ReviewDraftVerdict::Commented,
+            body: "fixture review body".to_owned(),
+            updated_at: 1,
+        },
+        vec![],
+    )
+    .await
+    .expect("review draft");
+    let refusal = resolve_review_tab_repository(
+        &sql,
+        &identity(),
+        CONNECTION_ID,
+        REMOTE_ID,
+        Some(&selected.path),
+    )
+    .await
+    .expect_err("selected repository must not take an unadmitted provider link");
+    assert_eq!(refusal.class(), ErrorClass::Refused);
+    let current = sql
+        .find_repository_provider_link_by_provider_repository(registered.repository.id)
+        .await
+        .expect("current link query")
+        .expect("current link");
+    assert_eq!(current, initial);
+    let draft = sql.find_review_draft(draft_id).await.expect("draft query").expect("draft");
+    assert_eq!(draft.local_repository_id, initial.local_repository_id);
+}
+
+#[tokio::test]
+async fn review_tab_cli_dispatch_binds_and_resolves_from_an_unrelated_checkout() {
+    let linked = common::repository();
+    let unrelated = common::repository();
+    linked.repo.remote("origin", REMOTE_URL).expect("linked remote");
+    let data_dir = linked.temp.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
+    persist_profile(&sql);
+    cache_provider_repository(&sql).await;
+    drop(sql);
+    let path = linked.path.to_str().expect("linked repository path");
+    let bind = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "pr", "link", "bind", path, CONNECTION_ID, REMOTE_ID])
+        .current_dir(&unrelated.path)
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data_dir)
+        .output()
+        .expect("bind CLI output");
+    assert_eq!(bind.status.code(), Some(0), "{}", String::from_utf8_lossy(&bind.stderr));
+    let bound: serde_json::Value = serde_json::from_slice(&bind.stdout).expect("bind JSON reply");
+    assert_eq!(bound["status"], "success");
+    assert_eq!(bound["command"], "pr.link.bind");
+    assert_eq!(bound["result"], true);
+    let sql = store::open_app_sql_store(&data_dir).expect("SQL store for GUI grant");
+    let common = git_engine::repository_identity(path).expect("linked common directory");
+    store::record_authorized_repository(
+        &sql,
+        store::DurableGrantee::Gui,
+        common.to_str().expect("UTF-8 common directory"),
+        path,
+    )
+    .expect("GUI repository grant");
+    drop(sql);
+    let review_tab = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "pr", "link", "review-tab", CONNECTION_ID, REMOTE_ID])
+        .current_dir(&unrelated.path)
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data_dir)
+        .output()
+        .expect("review tab CLI output");
+    assert_eq!(
+        review_tab.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&review_tab.stderr)
+    );
+    let resolved: serde_json::Value =
+        serde_json::from_slice(&review_tab.stdout).expect("review tab JSON reply");
+    assert_eq!(resolved["status"], "success");
+    assert_eq!(resolved["command"], "pr.link.review-tab");
+    assert_eq!(resolved["result"]["repoPath"], path);
+    assert_eq!(resolved["result"]["grantRecoveryCount"], 0);
+    let selected = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--json",
+            "--repo",
+            unrelated.path.to_str().expect("unrelated repository path"),
+            "pr",
+            "link",
+            "review-tab",
+            CONNECTION_ID,
+            REMOTE_ID,
+        ])
+        .current_dir(&unrelated.path)
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data_dir)
+        .output()
+        .expect("selected review tab CLI output");
+    assert!(!selected.status.success());
+    let refused: serde_json::Value =
+        serde_json::from_slice(&selected.stdout).expect("selected review tab JSON reply");
+    assert_eq!(refused["status"], "failure");
+    assert_eq!(refused["class"], "refused");
 }
 
 #[tokio::test]

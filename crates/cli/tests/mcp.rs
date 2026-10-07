@@ -5,12 +5,13 @@ use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take
 use gitvane_cli::{
     Cli,
     mcp::{
-        MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES,
-        bound_failure_reply, bound_output,
+        MAX_ARGUMENTS, MAX_LINE_BYTES, MAX_PENDING_PREVIEW_RECEIPTS, MCP_LOG_PAGE_LIMIT,
+        MCP_OUTPUT_BUDGET_BYTES, bound_failure_reply, bound_output,
     },
     reply::{Output, Reply},
 };
 use serde_json::{Value, json};
+use shared_types::{BranchIntegrationOperation, BranchIntegrationRequest};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
@@ -111,6 +112,23 @@ fn integration_repository() -> (common::Fixture, git2::Oid) {
     (fixture, source)
 }
 
+fn integrated_repository() -> (common::Fixture, git2::Oid) {
+    let (fixture, source) = integration_repository();
+    git_engine::integrate_branches(
+        fixture.path.to_str().expect("repository path"),
+        &BranchIntegrationRequest {
+            source_ref: "refs/heads/feature".to_owned(),
+            target_ref: "refs/heads/main".to_owned(),
+            expected_source_oid: source.to_string(),
+            expected_target_oid: fixture.head.to_string(),
+            operation: BranchIntegrationOperation::FastForward,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("fast-forward integration");
+    (fixture, source)
+}
+
 fn call_tool(server: &mut Server, id: i32, name: &str, arguments: Value) -> Value {
     server.send(&json!({
         "jsonrpc": "2.0", "id": id, "method": "tools/call",
@@ -169,6 +187,64 @@ fn mcp_integration_requires_a_matching_seen_preview_receipt() {
     assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), source);
     let replayed = call_tool(&mut server, 1555, "branch.integrate.run", confirmed);
     assert_eq!(replayed["error"]["code"], -32602, "{replayed}");
+}
+
+#[test]
+fn repeated_mcp_previews_evict_the_oldest_receipt_at_capacity() {
+    let (fixture, source) = integration_repository();
+    let mut server = Server::start(&fixture.path);
+    let mut first_receipt = None;
+    let mut latest_receipt = None;
+    let mut issued_count = 0;
+    for index in 0..=MAX_PENDING_PREVIEW_RECEIPTS {
+        let preview = call_tool(
+            &mut server,
+            1700 + index as i32,
+            "branch.integrate.preview",
+            json!({"source_ref": "refs/heads/feature"}),
+        );
+        assert!(preview["error"].is_null(), "{preview}");
+        let receipts = preview["result"]["structuredContent"]["result"]["previewReceipts"]
+            .as_array()
+            .expect("preview receipts");
+        assert!(!receipts.is_empty());
+        issued_count += receipts.len();
+        let matching = receipts
+            .iter()
+            .find(|entry| {
+                entry["targetRef"] == "refs/heads/main" && entry["operation"] == "fast-forward"
+            })
+            .expect("main fast-forward receipt")["previewReceipt"]
+            .as_str()
+            .expect("receipt token")
+            .to_owned();
+        if first_receipt.is_none() {
+            first_receipt = Some(matching.clone());
+        }
+        latest_receipt = Some(matching);
+        if issued_count > MAX_PENDING_PREVIEW_RECEIPTS {
+            break;
+        }
+    }
+    assert!(issued_count > MAX_PENDING_PREVIEW_RECEIPTS);
+    let run = json!({
+        "source_ref": "refs/heads/feature",
+        "target_ref": "refs/heads/main",
+        "operation": "fast-forward",
+        "expected_source_oid": source.to_string(),
+        "expected_target_oid": fixture.head.to_string(),
+        "confirm": true,
+    });
+    let mut expired = run.clone();
+    expired["preview_receipt"] = json!(first_receipt.expect("first receipt"));
+    let rejected = call_tool(&mut server, 1830, "branch.integrate.run", expired);
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), fixture.head);
+    let mut current = run;
+    current["preview_receipt"] = json!(latest_receipt.expect("latest receipt"));
+    let applied = call_tool(&mut server, 1831, "branch.integrate.run", current);
+    assert!(applied["error"].is_null(), "{applied}");
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), source);
 }
 
 #[test]
@@ -367,7 +443,7 @@ fn mcp_large_integration_preview_keeps_receipts_for_every_advertised_candidate()
         assert!(advertised.contains(target));
         assert!(!receipt["previewReceipt"].as_str().expect("receipt token").is_empty());
     }
-    let candidate = candidates.last().expect("last advertised candidate");
+    let candidate = candidates.first().expect("first advertised candidate");
     let target = candidate["targetRef"].as_str().expect("target ref");
     let receipt = receipts
         .iter()
@@ -467,6 +543,58 @@ fn mcp_undo_preview_refuses_invalid_previous_without_receipt() {
     );
     assert_eq!(preview["result"]["isError"], true, "{preview}");
     assert!(preview["result"]["structuredContent"]["result"]["previewReceipt"].is_null());
+}
+
+#[test]
+fn mcp_undo_preview_refuses_dirty_worktree_without_receipt() {
+    let (fixture, source) = integrated_repository();
+    std::fs::write(fixture.path.join(common::TRACKED), "dirty\n").expect("dirty target");
+    let mut server = Server::start(&fixture.path);
+    let preview = call_tool(
+        &mut server,
+        1581,
+        "branch.integrate.undo-preview",
+        json!({
+            "branch_ref": "refs/heads/main",
+            "expected_current_oid": source.to_string(),
+            "previous_oid": fixture.head.to_string(),
+        }),
+    );
+    assert_eq!(preview["result"]["isError"], true, "{preview}");
+    assert_eq!(preview["result"]["structuredContent"]["code"], "branch_integration");
+    assert_eq!(preview["result"]["structuredContent"]["class"], "refused");
+    assert!(preview["result"]["structuredContent"]["result"]["previewReceipt"].is_null());
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), source);
+}
+
+#[test]
+fn mcp_undo_preview_refuses_other_worktree_without_receipt() {
+    let (fixture, source) = integrated_repository();
+    fixture.repo.set_head("refs/heads/feature").expect("switch root branch");
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force();
+    fixture.repo.checkout_head(Some(&mut checkout)).expect("checkout feature");
+    let other_path = fixture.temp.path().join("undo-worktree");
+    let main = fixture.repo.find_reference("refs/heads/main").expect("main reference");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(&main));
+    fixture.repo.worktree("undo", &other_path, Some(&options)).expect("main worktree");
+    let mut server = Server::start(&fixture.path);
+    let preview = call_tool(
+        &mut server,
+        1582,
+        "branch.integrate.undo-preview",
+        json!({
+            "branch_ref": "refs/heads/main",
+            "expected_current_oid": source.to_string(),
+            "previous_oid": fixture.head.to_string(),
+        }),
+    );
+    assert_eq!(preview["result"]["isError"], true, "{preview}");
+    assert_eq!(preview["result"]["structuredContent"]["code"], "branch_integration");
+    assert_eq!(preview["result"]["structuredContent"]["class"], "refused");
+    assert!(preview["result"]["structuredContent"]["result"]["previewReceipt"].is_null());
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), source);
 }
 
 #[test]

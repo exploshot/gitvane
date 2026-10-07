@@ -1230,6 +1230,7 @@ pub fn abort_branch_integration_merge(
 
 fn require_undo_branch_integration(
     repo: &Repository,
+    repo_path: &str,
     branch_ref: &str,
     expected_result_oid: &str,
     previous_oid: &str,
@@ -1252,30 +1253,7 @@ fn require_undo_branch_integration(
     if !authorized || entry.id_new() != current || entry.id_old() != previous {
         return Err(Error::Validation { reason: INTEGRATION_REFLOG_MISMATCH.to_owned() });
     }
-    Ok((current, previous))
-}
-
-pub fn preview_undo_branch_integration(
-    repo_path: &str,
-    branch_ref: &str,
-    expected_result_oid: &str,
-    previous_oid: &str,
-) -> Result<(), Error> {
-    let repo = open_repository(repo_path)?;
-    require_undo_branch_integration(&repo, branch_ref, expected_result_oid, previous_oid)?;
-    Ok(())
-}
-
-pub fn undo_branch_integration(
-    repo_path: &str,
-    branch_ref: &str,
-    expected_result_oid: &str,
-    previous_oid: &str,
-) -> Result<BranchIntegrationOutcome, Error> {
-    let repo = open_repository(repo_path)?;
-    let (current, previous) =
-        require_undo_branch_integration(&repo, branch_ref, expected_result_oid, previous_oid)?;
-    let root = canonical_path(current_path(&repo)?)?;
+    let root = canonical_path(current_path(repo)?)?;
     if let Some(path) = checked_out_path(&list_worktrees(repo_path)?, branch_ref)? {
         if !same_path(Path::new(path), &root)? {
             return Err(refusal(BranchIntegrationRejection::CheckedOutElsewhere {
@@ -1287,6 +1265,40 @@ pub fn undo_branch_integration(
             return Err(refusal(BranchIntegrationRejection::DirtyTarget { path: path.to_owned() }));
         }
     }
+    Ok((current, previous))
+}
+
+pub fn preview_undo_branch_integration(
+    repo_path: &str,
+    branch_ref: &str,
+    expected_result_oid: &str,
+    previous_oid: &str,
+) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    require_undo_branch_integration(
+        &repo,
+        repo_path,
+        branch_ref,
+        expected_result_oid,
+        previous_oid,
+    )?;
+    Ok(())
+}
+
+pub fn undo_branch_integration(
+    repo_path: &str,
+    branch_ref: &str,
+    expected_result_oid: &str,
+    previous_oid: &str,
+) -> Result<BranchIntegrationOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let (current, previous) = require_undo_branch_integration(
+        &repo,
+        repo_path,
+        branch_ref,
+        expected_result_oid,
+        previous_oid,
+    )?;
     publish_result(&repo, repo_path, branch_ref, current, previous)?;
     Ok(BranchIntegrationOutcome::Undone {
         branch_ref: branch_ref.to_owned(),

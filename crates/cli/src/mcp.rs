@@ -57,6 +57,8 @@ const NESTED_PREVIEW_REQUIRED: &str = "integration confirmation must be a direct
 const RECEIPT_OPERATION: &str = "cli_mcp_preview_receipt";
 const RECEIPT_BYTES: usize = 24;
 const RECEIPT_LIFETIME: Duration = Duration::from_secs(600);
+pub const MAX_PENDING_PREVIEW_RECEIPTS: usize = 128;
+const RECEIPT_CAPACITY_INCONSISTENT: &str = "preview receipt capacity is inconsistent";
 const INTEGRATION_OPERATIONS: [&str; 3] = ["fast-forward", "merge", "rebase"];
 const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
@@ -131,6 +133,18 @@ impl PreviewReceipts {
             detail: error.to_string(),
         })?;
         let token = URL_SAFE_NO_PAD.encode(bytes);
+        self.expire();
+        if self.0.len() >= MAX_PENDING_PREVIEW_RECEIPTS {
+            let oldest = self
+                .0
+                .iter()
+                .min_by_key(|(_, receipt)| receipt.expires_at)
+                .map(|(token, _)| token.clone())
+                .ok_or_else(|| Error::Validation {
+                    reason: RECEIPT_CAPACITY_INCONSISTENT.to_owned(),
+                })?;
+            self.0.remove(&oldest);
+        }
         self.0.insert(
             token.clone(),
             PreviewReceipt { payload, expires_at: Instant::now() + RECEIPT_LIFETIME },
@@ -172,6 +186,14 @@ impl PreviewReceipts {
             let original_warning = output.warning.clone();
             output.warning = Some(MCP_TRUNCATION_WARNING.to_owned());
             for candidate in &preview.candidates {
+                let receipt_count = output.result["previewReceipts"]
+                    .as_array()
+                    .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                    .len();
+                if receipt_count + INTEGRATION_OPERATIONS.len() > MAX_PENDING_PREVIEW_RECEIPTS {
+                    truncated = true;
+                    break;
+                }
                 let candidate_value = serde_json::to_value(candidate).map_err(json_error)?;
                 let candidates = output.result["candidates"]
                     .as_array_mut()

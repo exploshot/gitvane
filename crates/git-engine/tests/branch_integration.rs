@@ -1116,6 +1116,82 @@ fn undo_requires_latest_integration_reflog_entry() {
 }
 
 #[test]
+fn undo_preview_refuses_dirty_checked_out_branch() {
+    let fixture = Fixture::new();
+    git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("fast forward");
+    fs::write(fixture.path.join(FILE), "dirty\n").expect("dirty target");
+    let preview = git_engine::preview_undo_branch_integration(
+        fixture.path(),
+        MAIN,
+        &fixture.feature.to_string(),
+        &fixture.base.to_string(),
+    );
+    assert!(matches!(
+        preview,
+        Err(Error::BranchIntegration { reason: BranchIntegrationRejection::DirtyTarget { .. } })
+    ));
+    let undo = git_engine::undo_branch_integration(
+        fixture.path(),
+        MAIN,
+        &fixture.feature.to_string(),
+        &fixture.base.to_string(),
+    );
+    assert!(matches!(
+        undo,
+        Err(Error::BranchIntegration { reason: BranchIntegrationRejection::DirtyTarget { .. } })
+    ));
+    assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
+}
+
+#[test]
+fn undo_preview_refuses_branch_checked_out_in_another_worktree() {
+    let fixture = Fixture::new();
+    git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("fast forward");
+    fixture.repository.set_head(FEATURE).expect("switch root branch");
+    checkout(&fixture.repository);
+    let alternate_path = fixture.directory.path().join("undo-worktree");
+    let main = fixture.repository.find_reference(MAIN).expect("main reference");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(&main));
+    fixture.repository.worktree("undo", &alternate_path, Some(&options)).expect("main worktree");
+    let preview = git_engine::preview_undo_branch_integration(
+        fixture.path(),
+        MAIN,
+        &fixture.feature.to_string(),
+        &fixture.base.to_string(),
+    );
+    assert!(matches!(
+        preview,
+        Err(Error::BranchIntegration {
+            reason: BranchIntegrationRejection::CheckedOutElsewhere { path, .. }
+        }) if path == alternate_path.canonicalize().expect("worktree path").to_str().expect("utf8 path")
+    ));
+    let undo = git_engine::undo_branch_integration(
+        fixture.path(),
+        MAIN,
+        &fixture.feature.to_string(),
+        &fixture.base.to_string(),
+    );
+    assert!(matches!(
+        undo,
+        Err(Error::BranchIntegration {
+            reason: BranchIntegrationRejection::CheckedOutElsewhere { .. }
+        })
+    ));
+    assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
+}
+
+#[test]
 fn undo_refuses_matching_oids_from_unrelated_reflog_entry() {
     let fixture = Fixture::new();
     fixture

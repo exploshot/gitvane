@@ -15,6 +15,7 @@ const props = defineProps<{ runId: AgentRunId; revision: number }>()
 const emit = defineEmits<{ state: [value: { phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }] }>()
 const detail = ref<AgentRunDetail | null>(null)
 const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
+const loadingMore = ref(false)
 const error = ref<string | null>(null)
 const downloading = ref<string | null>(null)
 const pool = ref<ModelPoolObservability | null>(null)
@@ -64,12 +65,14 @@ async function loadPool(reset = true): Promise<void> {
 }
 
 async function load(reset = true): Promise<void> {
+  if (!reset && (loadingMore.value || detail.value === null)) return
   const current = ++generation
   if (reset) {
+    loadingMore.value = false
     detail.value = null
     phase.value = 'loading'
     emit('state', { phase: 'loading', detail: null })
-  }
+  } else loadingMore.value = true
   error.value = null
   try {
     const currentDetail = detail.value
@@ -92,11 +95,16 @@ async function load(reset = true): Promise<void> {
     if (current !== generation) return
     const code = typeof reason === 'object' && reason !== null && 'ipcError' in reason
       ? (reason.ipcError as { code?: string }).code : null
-    phase.value = code === 'agent_run_not_found' ? 'unavailable' : 'error'
+    phase.value = code === 'agent_run_not_found' ? 'unavailable'
+      : !reset && detail.value !== null ? 'ready' : 'error'
     emit('state', { phase: phase.value, detail: detail.value })
     error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.historyFailed
+  } finally {
+    if (current === generation) loadingMore.value = false
   }
 }
+
+defineExpose({ loadMore: () => load(false), loadingMore })
 
 async function download(artifact: AgentArtifact): Promise<void> {
   if (downloading.value !== null) return
@@ -172,7 +180,7 @@ onBeforeUnmount(() => {
           <GcButton size="row" :disabled="downloading !== null" @click="download(artifact)">{{ AGENT_RUN_COPY.downloadArtifact }}</GcButton>
         </li>
       </ul>
-      <GcButton v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null" @click="load(false)">{{ AGENT_RUN_COPY.moreHistory }}</GcButton>
+      <GcButton v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null" :disabled="loadingMore" @click="load(false)">{{ AGENT_RUN_COPY.moreHistory }}</GcButton>
       <p v-if="error" data-ui="agent-history.download-error">{{ error }}</p>
     </div>
     <section class="mt-gc-12" data-ui="agent-history.pool">

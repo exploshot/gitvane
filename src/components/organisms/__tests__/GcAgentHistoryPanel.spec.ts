@@ -50,6 +50,23 @@ beforeEach(() => {
 })
 
 describe('GcAgentHistoryPanel', () => {
+  it('keeps loaded history and its cursor available when a later page fails', async () => {
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run: agentRun(), worktreeAvailability: 'none',
+      steps: [{ runId: AGENT_TEST_RUN_ID, sequence: 1, eventSequence: 1, attempt: 0, revision: 0,
+        runState: 'running', kind: 'admission', state: 'succeeded', startedAtMs: 1, finishedAtMs: 1, failure: null }],
+      artifacts: [], nextStepSequence: 1, nextArtifactId: null,
+    }).mockRejectedValueOnce(new Error('History page failed'))
+    const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-history.ready"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain('admission')
+    expect(wrapper.find('[data-ui="agent-history.error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-history.ready"] button').text()).toBe(AGENT_RUN_COPY.moreHistory)
+    expect(mocks.getAgentRunDetail).toHaveBeenLastCalledWith(AGENT_TEST_RUN_ID, 1, null)
+  })
+
   it('shows_requeues_and_pool_capacity_after_restart', async () => {
     mocks.getModelPoolObservability.mockResolvedValue(persistedPool)
     const first = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })

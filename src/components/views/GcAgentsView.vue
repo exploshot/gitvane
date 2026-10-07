@@ -79,7 +79,10 @@ const mapX = ref(0)
 const mapY = ref(0)
 let mapDrag: { x: number; y: number; left: number; top: number } | null = null
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
+const historyPanel = ref<InstanceType<typeof GcAgentHistoryPanel> | null>(null)
 const detail = computed(() => history.value.phase === 'ready' ? history.value.detail : null)
+const partialHistory = computed(() => detail.value !== null
+  && (detail.value.nextStepSequence !== null || detail.value.nextArtifactId !== null))
 const recordedLog = ref<{ phase: 'loading' | 'ready' | 'unavailable'; text: string }>({ phase: 'loading', text: '' })
 let logGeneration = 0
 const receipts = computed(() => agentBus.rows.filter(row => row.delivery !== null || row.receipts.length > 0))
@@ -97,14 +100,19 @@ const runningCount = computed(() => agentRuns.groupedRuns.running.length)
 const queuedCount = computed(() => agentRuns.groupedRuns.queued.length)
 const attentionCount = computed(() => agentRuns.groupedRuns.waiting.length + agentRuns.groupedRuns.blocked.length + agentRuns.groupedRuns.failed.length)
 const currentStep = computed(() => detail.value?.steps.at(-1) ?? null)
+const latestUpdateText = computed(() => {
+  const step = currentStep.value
+  if (step !== null) return `${step.kind} · ${step.state}`
+  return partialHistory.value ? AGENT_WORKBENCH_COPY.noUpdateLoaded : AGENT_WORKBENCH_COPY.noUpdate
+})
 const consoleLines = computed(() => {
   if (consoleTab.value === 'comments') return AGENT_WORKBENCH_COPY.commentsUnlinked
   if (selectedRunId.value === null) return AGENT_WORKBENCH_COPY.logUnavailable
   if (history.value.phase === 'unavailable' || history.value.phase === 'error') return AGENT_WORKBENCH_COPY.logUnavailable
   if (history.value.phase === 'loading') return AGENT_WORKBENCH_COPY.logLoading
   if (recordedLog.value.phase === 'loading') return AGENT_WORKBENCH_COPY.logLoading
-  if (recordedLog.value.phase === 'unavailable') return AGENT_WORKBENCH_COPY.logUnavailable
-  if (recordedLog.value.text.length === 0) return AGENT_WORKBENCH_COPY.noRecordedLines
+  if (recordedLog.value.phase === 'unavailable') return partialHistory.value ? AGENT_WORKBENCH_COPY.logPartial : AGENT_WORKBENCH_COPY.logUnavailable
+  if (recordedLog.value.text.length === 0) return partialHistory.value ? AGENT_WORKBENCH_COPY.logPartial : AGENT_WORKBENCH_COPY.noRecordedLines
   const query = logQuery.value.trim().toLocaleLowerCase()
   if (query.length === 0) return recordedLog.value.text
   return recordedLog.value.text.split(/\r?\n/).filter(line => line.toLocaleLowerCase().includes(query)).join('\n') || AGENT_WORKBENCH_COPY.noMatchingLines
@@ -157,6 +165,7 @@ const authorError = ref<string | null>(null)
 watch(() => repository.repoPath, path => {
   if (!firstRepository && path !== null) selectRun(null)
   firstRepository = false
+  worktreeOpenError.value = null
   authorError.value = null
   authorMessage.value = null
   instructions.value = ''
@@ -237,6 +246,10 @@ function selectRun(runId: AgentRunId | null): void {
   if (runId !== null) void nextTick(() => { if (selectedRunId.value === runId && viewElement.value !== null) viewElement.value.scrollTop = 0 })
 }
 
+function loadMoreHistory(): void {
+  void historyPanel.value?.loadMore()
+}
+
 function openSelectedInWorkbench(): void {
   surface.value = 'workbench'
   detailTab.value = 'overview'
@@ -272,11 +285,14 @@ function runGroup(run: AgentRun): string {
 
 async function openSelectedWorktree(): Promise<void> {
   const run = selectedRun.value
-  if (run?.worktreePath === null || run?.worktreePath === undefined || repository.repoPath === null
+  const repoPath = repository.repoPath
+  if (run?.worktreePath === null || run?.worktreePath === undefined || repoPath === null
     || detail.value?.worktreeAvailability !== 'available') return
   worktreeOpenError.value = null
-  const error = await navigation.openWorktree(repository.repoPath, run.worktreePath)
-  if (error !== null) worktreeOpenError.value = AGENT_WORKBENCH_COPY.worktreeOpenFailed
+  const error = await navigation.openWorktree(repoPath, run.worktreePath)
+  if (error !== null && selectedRunId.value === run.runId && repository.repoPath === repoPath) {
+    worktreeOpenError.value = AGENT_WORKBENCH_COPY.worktreeOpenFailed
+  }
 }
 
 function viewFlowExecution(): void {
@@ -718,7 +734,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   </div>
                   <div>
                     <small>
-                      {{ AGENT_WORKBENCH_COPY.currentStep }}
+                      {{ partialHistory ? AGENT_WORKBENCH_COPY.currentStepLoaded : AGENT_WORKBENCH_COPY.currentStep }}
                     </small>
                     <strong>
                       {{ currentStep?.kind ?? AGENT_WORKBENCH_COPY.unknown }}
@@ -815,8 +831,20 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                         {{ AGENT_WORKBENCH_COPY.latestUpdate }}
                       </strong>
                       <p>
-                        {{ currentStep === null ? AGENT_WORKBENCH_COPY.noUpdate : `${currentStep.kind} · ${currentStep.state}` }}
+                        {{ latestUpdateText }}
                       </p>
+                      <p v-if="partialHistory" data-ui="agent-workspace.update-partial">
+                        {{ AGENT_WORKBENCH_COPY.partialSteps(detail.steps.length) }}
+                      </p>
+                      <GcButton
+                        v-if="partialHistory"
+                        size="row"
+                        :disabled="historyPanel?.loadingMore === true"
+                        data-ui="agent-workspace.update-more"
+                        @click="loadMoreHistory"
+                      >
+                        {{ AGENT_RUN_COPY.moreHistory }}
+                      </GcButton>
                     </div>
                     <dl class="agents-summary">
                       <div>
@@ -888,6 +916,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 </template>
                 <div v-show="detailTab === 'events'">
                   <GcAgentHistoryPanel
+                    ref="historyPanel"
                     :key="selectedRunId"
                     :run-id="selectedRunId"
                     :revision="agentRuns.runs[selectedRunId]?.revision ?? 0"
@@ -938,6 +967,21 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 <small>
                   {{ selectedRunId }}
                 </small>
+              </div>
+              <div
+                v-if="partialHistory && consoleTab !== 'comments'"
+                class="agents-console-filter"
+                data-ui="agent-workspace.log-partial"
+              >
+                <span>{{ AGENT_WORKBENCH_COPY.partialArtifacts(detail?.artifacts.length ?? 0) }}</span>
+                <GcButton
+                  size="row"
+                  :disabled="historyPanel?.loadingMore === true"
+                  data-ui="agent-workspace.log-more"
+                  @click="loadMoreHistory"
+                >
+                  {{ AGENT_RUN_COPY.moreHistory }}
+                </GcButton>
               </div>
               <pre data-ui="agent-workspace.console.lines">
                 {{ consoleLines }}

@@ -4,7 +4,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
-import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_RUN_COPY, AGENT_RUN_PAGE_LIMIT, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -139,6 +139,69 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('execution result')
     await wrapper.get('[data-ui="agent-workspace.log-filter"]').setValue('missing')
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('No matching lines.')
+  })
+
+  it('labels the first history page as partial and loads the later step and log artifact from Latest agent update', async () => {
+    const steps = Array.from({ length: AGENT_RUN_PAGE_LIMIT }, (_, index) => ({
+      runId: agentRun().runId, sequence: index + 1, eventSequence: index + 1, attempt: 1, revision: 1,
+      runState: 'running', kind: 'admission', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null,
+    }))
+    const artifacts = Array.from({ length: AGENT_RUN_PAGE_LIMIT }, (_, index) => ({
+      id: (index + 1).toString(16).padStart(32, '0'), runId: agentRun().runId, stepSequence: null,
+      kind: 'snapshot', sha256Hex: 'b'.repeat(64), sizeBytes: 0, createdAtMs: index, expiresAtMs: null,
+    }))
+    const log = 'later recorded output'
+    const logId = 'f'.repeat(32)
+    const lastArtifactId = AGENT_RUN_PAGE_LIMIT.toString(16).padStart(32, '0')
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
+      steps, artifacts, nextStepSequence: AGENT_RUN_PAGE_LIMIT, nextArtifactId: lastArtifactId })
+      .mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
+        steps: [{ ...steps[0], sequence: AGENT_RUN_PAGE_LIMIT + 1, kind: 'execution' }],
+        artifacts: [{ id: logId, runId: agentRun().runId, stepSequence: AGENT_RUN_PAGE_LIMIT + 1,
+          kind: 'log', sha256Hex: 'c'.repeat(64), sizeBytes: new TextEncoder().encode(log).length,
+          createdAtMs: AGENT_RUN_PAGE_LIMIT + 1, expiresAtMs: null }],
+        nextStepSequence: null, nextArtifactId: null })
+    mocks.readAgentArtifactChunk.mockResolvedValue({ artifactId: logId, offset: 0,
+      bytes: Array.from(new TextEncoder().encode(log)), eof: true })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.update-partial"]').text()).toBe(AGENT_WORKBENCH_COPY.partialSteps(AGENT_RUN_PAGE_LIMIT))
+    expect(wrapper.get('.agents-facts').text()).toContain(AGENT_WORKBENCH_COPY.currentStepLoaded)
+    expect(wrapper.get('[data-ui="agent-workspace.log-partial"]').text()).toContain(AGENT_WORKBENCH_COPY.partialArtifacts(AGENT_RUN_PAGE_LIMIT))
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logPartial)
+    await wrapper.get('[data-ui="agent-workspace.update-more"]').trigger('click')
+    await flushPromises()
+    expect(mocks.getAgentRunDetail).toHaveBeenLastCalledWith(agentRun().runId, AGENT_RUN_PAGE_LIMIT, lastArtifactId)
+    expect(wrapper.get('.agents-update').text()).toContain('execution · succeeded')
+    expect(wrapper.find('[data-ui="agent-workspace.update-partial"]').exists()).toBe(false)
+    expect(wrapper.get('.agents-facts').text()).toContain(AGENT_WORKBENCH_COPY.currentStep)
+    expect(wrapper.find('[data-ui="agent-workspace.log-partial"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(log)
+  })
+
+  it('loads the next artifact page from the log dock before claiming the log is unavailable', async () => {
+    const firstId = 'a'.repeat(32)
+    const logId = 'b'.repeat(32)
+    const log = 'next page output'
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
+      steps: [], artifacts: [{ id: firstId, runId: agentRun().runId, stepSequence: null,
+        kind: 'snapshot', sha256Hex: 'c'.repeat(64), sizeBytes: 0, createdAtMs: 1, expiresAtMs: null }],
+      nextStepSequence: null, nextArtifactId: firstId })
+      .mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none', steps: [],
+        artifacts: [{ id: logId, runId: agentRun().runId, stepSequence: null, kind: 'log',
+          sha256Hex: 'd'.repeat(64), sizeBytes: new TextEncoder().encode(log).length,
+          createdAtMs: 2, expiresAtMs: null }], nextStepSequence: null, nextArtifactId: null })
+    mocks.readAgentArtifactChunk.mockResolvedValue({ artifactId: logId, offset: 0,
+      bytes: Array.from(new TextEncoder().encode(log)), eof: true })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.get('.agents-update').text()).toContain(AGENT_WORKBENCH_COPY.noUpdateLoaded)
+    expect(wrapper.get('[data-ui="agent-workspace.log-partial"]').text()).toContain(AGENT_WORKBENCH_COPY.partialArtifacts(1))
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logPartial)
+    await wrapper.get('[data-ui="agent-workspace.log-more"]').trigger('click')
+    await flushPromises()
+    expect(mocks.getAgentRunDetail).toHaveBeenLastCalledWith(agentRun().runId, null, firstId)
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(log)
   })
 
   it('shows typed log unavailability instead of synthesized steps when no log artifact exists', async () => {
@@ -325,6 +388,50 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.open-worktree"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('.agents-detail [role="alert"]').text()).toBe('The worktree could not be opened.')
+  })
+
+  it('drops a pending worktree admission failure after selecting another run', async () => {
+    const first = agentRun({ worktreePath: '/work/agent', worktreeId: '00000000000000000000000000000002', createdAtMs: 2 })
+    const second = agentRun({ runId: '00000000000000000000000000000003', createdAtMs: 1 })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [first, second], nextCursor: null })
+    mocks.getAgentRunDetail.mockImplementation(async (runId: string) => ({
+      run: runId === first.runId ? first : second, worktreeAvailability: 'available',
+      steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
+    }))
+    let rejectAdmission: (() => void) | undefined
+    commands.getWorktreeState.mockImplementationOnce(() => new Promise(resolve => {
+      rejectAdmission = () => resolve({ status: 'error', error: { code: 'worktree', message: 'Missing' } })
+    }))
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.open-worktree"]').trigger('click')
+    await wrapper.get(`[data-ui="agent-workspace.run.${second.runId}"]`).trigger('click')
+    await flushPromises()
+    rejectAdmission?.()
+    await flushPromises()
+    expect(wrapper.get('.agents-detail-title').text()).toContain(second.runId)
+    expect(wrapper.find('.agents-detail [role="alert"]').exists()).toBe(false)
+  })
+
+  it('drops a pending worktree admission failure after the repository changes with the same run selected', async () => {
+    const run = agentRun({ worktreePath: '/work/agent', worktreeId: '00000000000000000000000000000002' })
+    mocks.listAgentRuns.mockResolvedValue({ rows: [run], nextCursor: null })
+    mocks.getAgentRunDetail.mockResolvedValue({ run, worktreeAvailability: 'available', steps: [], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null })
+    let rejectAdmission: (() => void) | undefined
+    commands.getWorktreeState.mockImplementationOnce(() => new Promise(resolve => {
+      rejectAdmission = () => resolve({ status: 'error', error: { code: 'worktree', message: 'Missing' } })
+    }))
+    const { wrapper, repository } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.open-worktree"]').trigger('click')
+    repository.repoPath = OTHER_REPOSITORY
+    await flushPromises()
+    expect(wrapper.get('.agents-detail-title').text()).toContain(run.runId)
+    rejectAdmission?.()
+    await flushPromises()
+    expect(wrapper.find('.agents-detail [role="alert"]').exists()).toBe(false)
+    expect(commands.getWorktreeState).toHaveBeenCalledWith(AGENT_TEST_REPOSITORY, run.worktreePath)
   })
 
   it('publishes a completed author commit through local pull request IPC', async () => {

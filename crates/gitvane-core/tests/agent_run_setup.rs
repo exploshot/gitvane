@@ -1,6 +1,8 @@
 use agents::microvm::session::McpHostChannel;
 use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, SystemLeaseClock};
-use gitvane_core::agent_run_setup::{configured_pool, initialize_run_services, submit_agent_run};
+use gitvane_core::agent_run_setup::{
+    configured_pool, initialize_run_services, packaged_cli_resource_directory, submit_agent_run,
+};
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
@@ -27,6 +29,72 @@ const SECOND_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001537";
 const MODEL_FAMILY: &str = "codex";
 const ACCOUNT_CONCURRENCY: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cli_resources_follow_macos_bundle_and_explicit_override() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let contents = directory.path().join("GitVane.app/Contents");
+    let executable = contents.join("MacOS/gv");
+    let resources = contents.join("Resources");
+    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
+    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
+        .expect("guest manifest");
+    assert_eq!(
+        packaged_cli_resource_directory(&executable, None, None, None),
+        Some(resources.clone())
+    );
+    let override_directory = directory.path().join("override");
+    assert_eq!(
+        packaged_cli_resource_directory(&executable, Some(&override_directory), None, None),
+        Some(override_directory)
+    );
+    std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
+    let home = directory.path().join("home");
+    let installed = home.join("Applications/GitVane.app/Contents/Resources");
+    std::fs::create_dir_all(installed.join("guest-image")).expect("installed guest directory");
+    std::fs::write(installed.join("guest-image/manifest.json"), b"fixture")
+        .expect("installed guest manifest");
+    assert_eq!(
+        packaged_cli_resource_directory(&executable, None, None, Some(&home)),
+        Some(installed)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cli_resources_follow_linux_bundle_and_appimage_layout() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let executable = directory.path().join("usr/bin/gv");
+    let resources = directory.path().join("usr/lib/GitVane");
+    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
+    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
+        .expect("guest manifest");
+    assert_eq!(
+        packaged_cli_resource_directory(&executable, None, None, None),
+        Some(executable.parent().expect("bin directory").join("../lib/GitVane"))
+    );
+    let appdir = directory.path().join("appdir");
+    let app_resources = appdir.join("usr/lib/GitVane");
+    std::fs::create_dir_all(app_resources.join("guest-image")).expect("appimage guest directory");
+    std::fs::write(app_resources.join("guest-image/manifest.json"), b"fixture")
+        .expect("appimage guest manifest");
+    std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
+    assert_eq!(
+        packaged_cli_resource_directory(&executable, None, Some(&appdir), None),
+        Some(app_resources)
+    );
+    let override_directory = directory.path().join("override");
+    assert_eq!(
+        packaged_cli_resource_directory(
+            &executable,
+            Some(&override_directory),
+            Some(&appdir),
+            None
+        ),
+        Some(override_directory)
+    );
+}
 
 fn profile(id: &str) -> AccountProfile {
     AccountProfile {

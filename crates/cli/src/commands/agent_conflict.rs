@@ -11,7 +11,6 @@ use serde::Serialize;
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass};
 use shared_types::ConflictAgentLane;
 use shared_types::agent_runtime::{AgentRunId, RunState};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
@@ -43,6 +42,10 @@ const DISCARD_COMMAND: &str = "agent.conflict.discard";
 const ACCEPT_COMMAND: &str = "agent.conflict.accept";
 const HEADLESS_HOST: &str = "persistent conflict agent run host";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+#[cfg(target_os = "macos")]
+const HOME_ENV: &str = "HOME";
+#[cfg(target_os = "linux")]
+const APPDIR_ENV: &str = "APPDIR";
 const UNAVAILABLE_TEXT: &str = "unavailable";
 const DISCARDED_TEXT: &str = "discarded";
 const ACCEPTED_TEXT: &str = "accepted";
@@ -120,9 +123,12 @@ pub enum ConflictCommand {
 
 pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local().map_err(|_| unavailable())?;
-    if matches!(&command, ConflictCommand::Available | ConflictCommand::Dispatch { .. }) {
+    if matches!(&command, ConflictCommand::Dispatch { .. }) {
+        return Err(host_unavailable());
+    }
+    if matches!(&command, ConflictCommand::Available) {
         let services = initialize_host_for_local(local).await?;
-        return run_with_services_inner(command, local, Some(services.as_ref()), true).await;
+        return run_with_services(command, local, Some(services.as_ref())).await;
     }
     run_with_services(command, local, None).await
 }
@@ -131,15 +137,6 @@ pub async fn run_with_services(
     command: ConflictCommand,
     local: &Local,
     services: Option<&RunServices>,
-) -> Result<Output, Failure> {
-    run_with_services_inner(command, local, services, false).await
-}
-
-async fn run_with_services_inner(
-    command: ConflictCommand,
-    local: &Local,
-    services: Option<&RunServices>,
-    wait_for_completion: bool,
 ) -> Result<Output, Failure> {
     let repository = admit(local)?;
     if matches!(&command, ConflictCommand::Available) {
@@ -177,11 +174,7 @@ async fn run_with_services_inner(
                 model_id,
             )
             .await?;
-            if wait_for_completion {
-                wait_for_run_settlement(services, run.run_id).await
-            } else {
-                Output::new(DISPATCH_COMMAND, &run, run.run_id.to_hex())
-            }
+            wait_for_run_settlement(services, run.run_id).await
         }
         ConflictCommand::Bundle { operation_id, branch_name } => {
             let bundle =
@@ -284,7 +277,14 @@ pub async fn wait_for_run_settlement(
 ) -> Result<Output, Failure> {
     loop {
         let run = services.get(run_id).await?;
-        if matches!(run.state, RunState::Completed | RunState::Failed | RunState::Cancelled) {
+        if matches!(
+            run.state,
+            RunState::Completed
+                | RunState::Failed
+                | RunState::Cancelled
+                | RunState::Paused
+                | RunState::RecoveryBlocked
+        ) {
             let output =
                 Output::new(DISPATCH_COMMAND, &run, format!("{}\t{:?}", run.run_id, run.state))?;
             return Ok(if run.state == RunState::Completed {
@@ -339,7 +339,26 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         Arc::clone(&store),
         bus.clone(),
     ));
-    let resource_dir = std::env::var_os(RESOURCE_DIRECTORY_ENV).map(PathBuf::from);
+    let override_dir = std::env::var_os(RESOURCE_DIRECTORY_ENV).map(std::path::PathBuf::from);
+    let executable = if override_dir.is_some() {
+        std::path::PathBuf::new()
+    } else {
+        std::env::current_exe().map_err(|_| host_unavailable())?
+    };
+    #[cfg(target_os = "linux")]
+    let appdir = std::env::var_os(APPDIR_ENV).map(std::path::PathBuf::from);
+    #[cfg(not(target_os = "linux"))]
+    let appdir: Option<std::path::PathBuf> = None;
+    #[cfg(target_os = "macos")]
+    let home = std::env::var_os(HOME_ENV).map(std::path::PathBuf::from);
+    #[cfg(not(target_os = "macos"))]
+    let home: Option<std::path::PathBuf> = None;
+    let resource_dir = gitvane_core::agent_run_setup::packaged_cli_resource_directory(
+        &executable,
+        override_dir.as_deref(),
+        appdir.as_deref(),
+        home.as_deref(),
+    );
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         store,
         &root,

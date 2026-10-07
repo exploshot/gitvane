@@ -38,6 +38,8 @@ const UNTRUSTED_SEED: u8 = 82;
 const ACCEPT_SEED: u8 = 83;
 const FOREIGN_RUN_SEED: u8 = 84;
 const SETTLEMENT_RUN_SEED: u8 = 85;
+const PAUSED_RUN_SEED: u8 = 86;
+const BLOCKED_RUN_SEED: u8 = 87;
 const SETTLEMENT_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const SETTLEMENT_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -301,7 +303,7 @@ fn conflict_available_reads_shared_provider_snapshot_for_persistent_host() {
 }
 
 #[test]
-fn conflict_dispatch_reaches_shared_service_without_bus_failure_and_preserves_checkout() {
+fn standalone_conflict_dispatch_requires_persistent_host_and_preserves_checkout() {
     let fixture = common::repository();
     let tracked = fixture.path.join(common::TRACKED);
     let original = std::fs::read(&tracked).unwrap();
@@ -309,13 +311,13 @@ fn conflict_dispatch_reaches_shared_service_without_bus_failure_and_preserves_ch
     let json = command(&fixture, &arguments, true);
     assert!(!json.status.success());
     let body = reply(&json);
-    assert_eq!(body["code"], CONFLICT_REFUSED_CODE);
+    assert_eq!(body["code"], "agent_run_isolation_unavailable");
     assert_eq!(body["class"], "refused");
     let human = command(&fixture, &arguments, false);
     assert!(!human.status.success());
-    assert!(String::from_utf8_lossy(&human.stderr).contains("conflict agent"));
+    assert!(String::from_utf8_lossy(&human.stderr).contains("persistent conflict agent run host"));
     assert_eq!(std::fs::read(&tracked).unwrap(), original);
-    assert!(fixture.temp.path().join("app-data").exists());
+    assert!(!fixture.temp.path().join("app-data").exists());
 }
 
 #[tokio::test]
@@ -333,16 +335,17 @@ async fn conflict_host_ignores_unfinished_run_from_another_repository() {
     let dispatch =
         command(&fixture, &["dispatch", OPERATION_ID, BRANCH_NAME, "account", "model"], true);
     assert!(!dispatch.status.success());
-    assert_eq!(reply(&dispatch)["code"], CONFLICT_REFUSED_CODE);
+    assert_eq!(reply(&dispatch)["code"], "agent_run_isolation_unavailable");
     assert_eq!(store.get_agent_run(run_id).await.unwrap().run.state, RunState::Queued);
 }
 
 #[tokio::test]
-async fn standalone_dispatch_waits_for_final_failure_and_keeps_host_alive() {
+async fn persistent_dispatch_waits_for_final_failure_and_keeps_host_alive() {
     let source = include_str!("../src/commands/agent_conflict.rs");
-    assert!(
-        source.contains("run_with_services_inner(command, local, Some(services.as_ref()), true)")
-    );
+    let mcp_source = include_str!("../src/mcp.rs");
+    assert!(mcp_source.contains(
+        "agent_conflict::run_with_services(command, local, Some(services.as_ref())).await"
+    ));
     assert!(source.contains("wait_for_run_settlement(services, run.run_id).await"));
     let fixture = common::repository();
     let path = fixture.path.clone();
@@ -402,6 +405,87 @@ async fn standalone_dispatch_waits_for_final_failure_and_keeps_host_alive() {
     assert!(output.text.contains("Failed"));
     assert_ne!(output.exit_code(), 0);
     assert!(weak.upgrade().is_none());
+}
+
+async fn assert_suspended_settlement(state: RunState, seed: u8, failure: Option<RunFailure>) {
+    let fixture = common::repository();
+    let path = fixture.path.clone();
+    let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
+    let store = Arc::new(store::open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap());
+    let record = queued_record(&fixture, seed);
+    let run_id = record.run.run_id;
+    store.insert_agent_run(record.clone()).await.unwrap();
+    let leases = Arc::new(
+        agents::LeaseService::new(
+            DEFAULT_RUN_CAPACITY,
+            Arc::new(agents::SystemLeaseClock::default()),
+        )
+        .unwrap(),
+    );
+    let services = RunServices::new_isolated_no_accounts(
+        local.scope(),
+        Arc::clone(&store),
+        GitScheduler::default(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        RunLaunchConfig::default(),
+    )
+    .unwrap();
+    let transitions: &[(RunState, RunStepKind)] = if state == RunState::Paused {
+        &[
+            (RunState::Preparing, RunStepKind::Admission),
+            (RunState::Running, RunStepKind::RunnerStart),
+            (RunState::Pausing, RunStepKind::Pause),
+            (RunState::Paused, RunStepKind::Pause),
+        ]
+    } else {
+        &[(RunState::RecoveryBlocked, RunStepKind::Reconcile)]
+    };
+    let mut current = record;
+    for &(next_state, kind) in transitions {
+        let mut next = current.clone();
+        next.run.state = next_state;
+        next.run.failure = if next_state == state { failure } else { None };
+        next.run.revision += 1;
+        next.run.updated_at_ms += 1;
+        let step = shared_types::agent_runtime::AgentRunStep {
+            run_id,
+            sequence: RUN_FIRST_STEP + next.run.revision,
+            event_sequence: 0,
+            attempt: next.run.attempt,
+            revision: next.run.revision,
+            run_state: next_state,
+            kind,
+            state: RunStepState::Succeeded,
+            started_at_ms: next.run.updated_at_ms,
+            finished_at_ms: Some(next.run.updated_at_ms),
+            failure: next.run.failure,
+        };
+        store.transition_agent_run(run_id, current.run.revision, next.clone(), step).await.unwrap();
+        current = next;
+    }
+    let output =
+        tokio::time::timeout(SETTLEMENT_DEADLINE, wait_for_run_settlement(&services, run_id))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(output.result["state"], serde_json::to_value(state).unwrap());
+    assert_ne!(output.exit_code(), 0);
+}
+
+#[tokio::test]
+async fn persistent_conflict_dispatch_reports_paused_run() {
+    assert_suspended_settlement(RunState::Paused, PAUSED_RUN_SEED, None).await;
+}
+
+#[tokio::test]
+async fn persistent_conflict_dispatch_reports_recovery_blocked_run() {
+    assert_suspended_settlement(
+        RunState::RecoveryBlocked,
+        BLOCKED_RUN_SEED,
+        Some(RunFailure::StopUnconfirmed),
+    )
+    .await;
 }
 
 #[test]

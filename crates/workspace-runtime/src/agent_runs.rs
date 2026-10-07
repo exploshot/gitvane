@@ -86,6 +86,10 @@ const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 const WORKTREE_OWNERSHIP_OPERATION: &str = "list_agent_worktree_ownership";
+#[cfg(feature = "test-support")]
+const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
+#[cfg(feature = "test-support")]
+const TEST_DIRECT_RUNNER_ENABLED: &str = "1";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 
 fn inbox_wake_input(model: ModelField) -> Result<AgentRunInput> {
@@ -385,6 +389,12 @@ impl RunServices {
     }
 
     fn install_unavailable_runner(&mut self) {
+        #[cfg(feature = "test-support")]
+        if std::env::var(TEST_DIRECT_RUNNER_ENVIRONMENT)
+            .is_ok_and(|value| value == TEST_DIRECT_RUNNER_ENABLED)
+        {
+            return;
+        }
         let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;

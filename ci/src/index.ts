@@ -334,9 +334,9 @@ export class Ci {
   async daemonBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
     const release = `/src/target/${target}/release`
     const builder = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_RELEASE_CACHE}`, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bins', '--target', target])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', DAEMON_PACKAGE, '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap', '--test', 'owned_process', '--test', MUSL_GATED_TEST, '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact', '--no-fail-fast'])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bins', '--target', target])
       .withExec(['mkdir', '/bundle'])
       .withExec(['cp', `${release}/gitvane-daemon`, '/bundle/gitvane-daemon'])
       .withExec(['python3', '/src/tools/ci/daemon_bundle.py', '/bundle', target, '/src/Cargo.toml', `${release}/verify_daemon_bundle`])
@@ -770,7 +770,6 @@ export class Ci {
   async daemonLifecycleTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', DAEMON_PACKAGE, '--bin', 'gitvane-daemon', '--test', 'daemon_unit', '--test', 'owned_process', '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary', '--test', 'verify_daemon_bundle', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'workspace-runtime', '--test', 'daemon_run_fencing'])
       .stdout()
   }
 

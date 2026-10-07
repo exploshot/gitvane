@@ -299,11 +299,29 @@ class LaneWiring(unittest.TestCase):
     def test_daemon_lifecycle_runs_the_unignored_fencing_fixture(self):
         native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(native)
-        self.assertIn("'-p', 'workspace-runtime', '--test', 'daemon_run_fencing'", native.group(1))
+        self.assertIn("'-p', DAEMON_PACKAGE", native.group(1))
+        self.assertIn("'--test', 'process'", native.group(1))
         source = (ROOT / 'crates/daemon/tests/process.rs').read_text()
         self.assertNotIn('#[ignore', source)
-        fixture = (ROOT / 'crates/workspace-runtime/tests/daemon_run_fencing.rs').read_text()
-        self.assertIn('async fn remote_run_start_pause_resume_cancel_rejects_stale_fences()', fixture)
+        self.assertIn(
+            'async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_protocol()',
+            source)
+        self.assertIn('let mut daemon = Running(', source)
+        self.assertIn('let started =', source)
+        self.assertIn('let stale_pause =', source)
+        self.assertIn('let stale_resume =', source)
+        self.assertIn('let stale_cancel =', source)
+        self.assertIn('let cancelled =', source)
+
+    def test_daemon_bundle_rebuilds_release_binary_after_process_tests(self):
+        bundle = re.search(r'async daemonBundle\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(bundle)
+        body = bundle.group(1)
+        tested = body.index("'test', '--locked', '--release', '-p', DAEMON_PACKAGE")
+        built = body.index("'build', '--locked', '--release', '-p', DAEMON_PACKAGE")
+        copied = body.index("'cp', `${release}/gitvane-daemon`")
+        self.assertLess(tested, built)
+        self.assertLess(built, copied)
 
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
         lane = re.search(r'async storeSqlTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)

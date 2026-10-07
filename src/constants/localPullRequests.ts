@@ -65,6 +65,7 @@ export const LOCAL_PULL_REQUEST_COPY = {
   checkTimedOut: 'Timed out',
   checkLaunchFailed: 'Could not start',
   checkUnavailable: 'Unavailable',
+  checkExitCode: 'Exit code',
   checkVmUnavailable: 'Local checks are unavailable because the VM is not configured.',
   checkGuestTaskUnsupported: 'Local checks are unavailable until guest commands are supported.',
   merge: 'Merge',
@@ -155,6 +156,12 @@ export function localCheckStatusCopy(status: LocalCheckStatus): string {
   if (status.kind === 'TimedOut') return LOCAL_PULL_REQUEST_COPY.checkTimedOut
   if (status.kind === 'Unavailable') return LOCAL_PULL_REQUEST_COPY.checkUnavailable
   return LOCAL_PULL_REQUEST_COPY.checkLaunchFailed
+}
+
+export function localCheckReason(status: LocalCheckStatus): string | null {
+  if (status.kind === 'Unavailable' || status.kind === 'LaunchFailed') return status.data.reason
+  if (status.kind === 'Failed') return `${LOCAL_PULL_REQUEST_COPY.checkExitCode}: ${status.data.exitCode}`
+  return null
 }
 
 export function localMergeTargetBranch(value: string): string {

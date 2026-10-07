@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Cursor;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -227,6 +228,11 @@ const FAILURE_EXIT_CODE: i32 = 17;
 const OUTPUT_BYTE: u8 = b'x';
 const OUTPUT_EXIT_SEQUENCE: u64 = 3;
 const OUTPUT_EVENTS: usize = 2;
+const LINT_EXIT_SEQUENCE: u64 = 2;
+const GUEST_DEPENDENCY_EXIT: i32 = 126;
+const GUEST_COMMAND_EXIT: i32 = 127;
+const SHIM_EXECUTABLE_MODE: u32 = 0o700;
+const NPM_SHIM: &str = "#!/bin/sh\ncase \"$1\" in\n  ls) test -f node_modules/fixture-helper/index.js ;;\n  run) test \"$2\" = lint && grep -q 'exports.answer = 42' node_modules/fixture-helper/index.js && printf 'npm lint executed\\n' && printf 'exports.answer = 0\\n' > node_modules/fixture-helper/index.js ;;\n  *) false ;;\nesac\n";
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -328,49 +334,6 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn review_start_schedules_dependency_and_linter_checks_with_status_reports() {
-    let fixture = Fixture::with_files(&[
-        ("Cargo.toml", "[package]\nname = 'fixture'\nversion = '1.0.0'\n"),
-        (
-            "package.json",
-            "{\"name\":\"fixture\",\"version\":\"1.0.0\",\"scripts\":{\"lint\":\"true\"}}",
-        ),
-    ]);
-    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
-    let outcome = run_review_check_suite_contained(
-        fixture.path().to_str().expect("fixture path"),
-        PR_ID,
-        &fixture.head_oid,
-        Vec::new(),
-        Some(&guest),
-    )
-    .await
-    .expect("review checks");
-    let RunLocalChecksOutcome::Started { run } = outcome else {
-        panic!("expected review report");
-    };
-    let expected = ["npm-dependencies", "npm-lint", "cargo-dependencies", "cargo-lint"];
-    assert_eq!(run.checks.len(), expected.len());
-    assert_eq!(run.checks.iter().map(|check| check.name.as_str()).collect::<Vec<_>>(), expected);
-    assert!(run.checks.iter().all(|check| check.status == LocalCheckStatus::Passed));
-    assert_eq!(run.verdict, LocalCheckVerdict::Green);
-    let launches = guest.launches.lock().expect("launches");
-    assert_eq!(launches.len(), 2);
-    assert!(
-        launches
-            .iter()
-            .any(|args| args.iter().any(|arg| arg.to_string_lossy().contains("cargo clippy")))
-    );
-    assert!(
-        launches
-            .iter()
-            .any(|args| args.iter().any(|arg| arg.to_string_lossy().contains("npm run lint")))
-    );
-    assert_eq!(fixture.worktree_count(), 0);
-    fixture.assert_active_checkout_untouched();
-}
-
-#[tokio::test]
 async fn review_start_schedules_every_manifest_and_propagates_failure() {
     let fixture = Fixture::with_files(&[
         ("one/Cargo.toml", "[package]\nname = 'one'\nversion = '1.0.0'\n"),
@@ -402,7 +365,9 @@ async fn review_start_schedules_every_manifest_and_propagates_failure() {
         assert_eq!(matching.len(), 2);
         let directories = matching
             .iter()
-            .map(|args| args.last().expect("manifest directory").to_string_lossy().into_owned())
+            .map(|args| {
+                args.iter().rev().nth(1).expect("manifest directory").to_string_lossy().into_owned()
+            })
             .collect::<BTreeSet<_>>();
         assert_eq!(directories, BTreeSet::from(["one".to_owned(), "two".to_owned()]));
     }
@@ -503,7 +468,7 @@ async fn review_accepts_every_storable_definition_with_builtin_results() {
 }
 
 #[tokio::test]
-async fn review_lints_stage_local_cargo_git_cache_and_installed_node_modules() {
+async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
     let dependency_root = tempfile::tempdir().expect("dependency root");
     let helper_path = dependency_root.path().join("fixture-helper");
     let helper = Repository::init(&helper_path).expect("helper repository");
@@ -536,7 +501,12 @@ async fn review_lints_stage_local_cargo_git_cache_and_installed_node_modules() {
         ("src/lib.rs", "pub fn answer() -> u8 { fixture_helper::answer() }\n"),
         ("package.json", npm_manifest),
         ("package-lock.json", npm_lock),
+        ("bin/npm", NPM_SHIM),
     ]);
+    let npm_shim = fixture.path().join("bin/npm");
+    let mut permissions = fs::metadata(&npm_shim).expect("npm shim").permissions();
+    permissions.set_mode(SHIM_EXECUTABLE_MODE);
+    fs::set_permissions(&npm_shim, permissions).expect("executable npm shim");
     let cargo_home = dependency_root.path().join("cargo-home");
     fs::create_dir(&cargo_home).expect("Cargo home");
     let lock = Command::new("cargo")
@@ -568,11 +538,31 @@ async fn review_lints_stage_local_cargo_git_cache_and_installed_node_modules() {
     let RunLocalChecksOutcome::Started { run } = outcome else {
         panic!("expected local dependency review");
     };
-    for name in ["cargo-lint", "npm-lint"] {
+    assert_eq!(run.checks.len(), BUILTIN_LOCAL_CHECK_RESULTS);
+    let expected = ["npm-dependencies", "npm-lint", "cargo-dependencies", "cargo-lint"];
+    assert_eq!(run.checks.iter().map(|check| check.name.as_str()).collect::<Vec<_>>(), expected);
+    for name in ["cargo-dependencies", "npm-dependencies", "cargo-lint", "npm-lint"] {
         let check = run.checks.iter().find(|check| check.name == name).expect("linter result");
         assert_eq!(check.status, LocalCheckStatus::Passed, "{name}");
     }
-    assert_eq!(guest.launches.lock().expect("launches").len(), 2);
+    assert_eq!(run.verdict, LocalCheckVerdict::Green);
+    let cargo_report =
+        run.checks.iter().find(|check| check.name == "cargo-lint").expect("cargo report");
+    let npm_report = run.checks.iter().find(|check| check.name == "npm-lint").expect("npm report");
+    assert!(cargo_report.output_excerpt.contains("Finished"));
+    assert!(npm_report.output_excerpt.contains("npm lint executed"));
+    let launches = guest.launches.lock().expect("launches");
+    assert_eq!(launches.len(), 2);
+    assert!(
+        launches
+            .iter()
+            .any(|args| args.iter().any(|arg| arg.to_string_lossy().contains("cargo clippy")))
+    );
+    assert!(
+        launches
+            .iter()
+            .any(|args| args.iter().any(|arg| arg.to_string_lossy().contains("npm run lint")))
+    );
     assert!(cargo_home.join("git").is_dir());
     assert_eq!(
         fs::read_to_string(installed.join("index.js")).expect("host npm module"),
@@ -580,6 +570,54 @@ async fn review_lints_stage_local_cargo_git_cache_and_installed_node_modules() {
     );
     assert_eq!(fixture.worktree_count(), 0);
     fixture.assert_active_checkout_untouched();
+}
+
+#[tokio::test]
+async fn linter_exit_codes_126_and_127_remain_failures_after_prerequisites_pass() {
+    let fixture = Fixture::with_files(&[
+        ("Cargo.toml", "[package]\nname='fixture'\nversion='1.0.0'\n"),
+        ("package.json", r#"{"name":"fixture","version":"1.0.0","scripts":{"lint":"true"}}"#),
+    ]);
+    for exit_code in [GUEST_DEPENDENCY_EXIT, GUEST_COMMAND_EXIT] {
+        let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::LintExit(exit_code));
+        let outcome = run_review_check_suite_contained(
+            fixture.path().to_str().expect("fixture path"),
+            PR_ID,
+            &fixture.head_oid,
+            Vec::new(),
+            Some(&guest),
+        )
+        .await
+        .expect("review checks");
+        let RunLocalChecksOutcome::Started { run } = outcome else {
+            panic!("expected review report");
+        };
+        for name in ["cargo-lint", "npm-lint"] {
+            let check = run.checks.iter().find(|check| check.name == name).expect("lint report");
+            assert_eq!(check.status, LocalCheckStatus::Failed { exit_code }, "{name}");
+            assert!(check.output_excerpt.contains(".: Failed"));
+            assert!(!check.output_excerpt.contains("gitvane-local-linter-started"));
+        }
+        assert!(matches!(run.verdict, LocalCheckVerdict::Red { .. }));
+        assert_eq!(guest.launches.lock().expect("launches").len(), 2);
+    }
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::PrerequisiteExit(GUEST_DEPENDENCY_EXIT));
+    let outcome = run_review_check_suite_contained(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+    )
+    .await
+    .expect("prerequisite report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected prerequisite report");
+    };
+    for name in ["cargo-lint", "npm-lint"] {
+        let check = run.checks.iter().find(|check| check.name == name).expect("lint report");
+        assert!(matches!(check.status, LocalCheckStatus::Unavailable { .. }), "{name}");
+    }
 }
 
 #[tokio::test]
@@ -635,6 +673,7 @@ async fn dependency_without_lockfile_is_reported_unavailable() {
     assert_eq!(run.checks[2].name, "cargo-dependencies");
     assert!(matches!(run.checks[2].status, LocalCheckStatus::Unavailable { .. }));
     assert!(run.checks[2].output_excerpt.contains("1 dependencies inspected"));
+    assert!(run.checks[2].output_excerpt.contains("Cargo.toml: serde: LockfileMissing"));
 }
 
 #[tokio::test]
@@ -666,6 +705,8 @@ async fn missing_repository_reports_unavailable_checks() {
 enum Mode {
     Exit,
     ExecuteLint,
+    LintExit(i32),
+    PrerequisiteExit(i32),
     FailSecondPackage,
     FailedOutput,
     BootFailure,
@@ -758,6 +799,7 @@ impl ContainedWorkerBackend for FakeBackend {
             sequence: 0,
             fail: false,
             exit_code: SUCCESS_EXIT_CODE,
+            output: Vec::new(),
             worktree: launch.worktree().to_path_buf(),
         };
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
@@ -781,6 +823,7 @@ struct FakeSession {
     sequence: usize,
     fail: bool,
     exit_code: i32,
+    output: Vec<u8>,
     worktree: PathBuf,
 }
 
@@ -791,39 +834,43 @@ impl ContainedWorkerSession for FakeSession {
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         let written = write_request(&mut self.request, task);
+        if matches!(self.mode, Mode::LintExit(_)) {
+            self.output = format!(
+                "{}\n",
+                task.profile().arguments().last().expect("linter marker").to_string_lossy()
+            )
+            .into_bytes();
+        }
         if matches!(self.mode, Mode::ExecuteLint) {
             let script = task.profile().arguments().get(1).expect("lint script").to_string_lossy();
-            if script.contains("npm ls") {
-                let module = self.worktree.join("node_modules/fixture-helper/index.js");
-                assert_eq!(
-                    fs::read_to_string(&module).expect("guest module"),
-                    "exports.answer = 42\n"
-                );
-                fs::write(module, "exports.answer = 0\n").expect("guest module mutation");
-            } else {
-                let script =
-                    script.replace(GUEST_WORKTREE_PREFIX, &format!("{}/", self.worktree.display()));
-                let arguments = task.profile().arguments();
-                let mut command_arguments =
-                    vec![OsString::from(SCRIPT_OPTION), OsString::from(script)];
-                command_arguments.extend(arguments.iter().skip(2).cloned());
-                for argument in &mut command_arguments {
-                    let value = argument
-                        .to_string_lossy()
-                        .replace(GUEST_WORKTREE_PREFIX, &format!("{}/", self.worktree.display()));
-                    *argument = OsString::from(value);
-                }
-                let output = Command::new(GUEST_PROGRAM)
-                    .args(command_arguments)
-                    .current_dir(&self.worktree)
-                    .output()
-                    .expect("run fixture linter");
-                self.exit_code = output.status.code().expect("fixture linter exit code");
+            let script =
+                script.replace(GUEST_WORKTREE_PREFIX, &format!("{}/", self.worktree.display()));
+            let arguments = task.profile().arguments();
+            let mut command_arguments = vec![OsString::from(SCRIPT_OPTION), OsString::from(script)];
+            command_arguments.extend(arguments.iter().skip(2).cloned());
+            for argument in &mut command_arguments {
+                let value = argument
+                    .to_string_lossy()
+                    .replace(GUEST_WORKTREE_PREFIX, &format!("{}/", self.worktree.display()));
+                *argument = OsString::from(value);
             }
+            let mut path = OsString::from(self.worktree.join("bin").as_os_str());
+            path.push(":");
+            path.push(std::env::var_os("PATH").expect("test path"));
+            let output = Command::new(GUEST_PROGRAM)
+                .args(command_arguments)
+                .current_dir(&self.worktree)
+                .env("PATH", path)
+                .output()
+                .expect("run fixture linter");
+            self.exit_code = output.status.code().expect("fixture linter exit code");
+            self.output = output.stdout;
+            self.output.extend(output.stderr);
+            self.output.truncate(shared_types::microvm::MAX_SESSION_EVENT_BYTES);
         }
         if matches!(self.mode, Mode::FailSecondPackage) {
             self.fail =
-                task.profile().arguments().last().is_some_and(|directory| {
+                task.profile().arguments().iter().rev().nth(1).is_some_and(|directory| {
                     directory.to_string_lossy() == SECOND_MANIFEST_DIRECTORY
                 });
         }
@@ -850,6 +897,19 @@ impl ContainedWorkerSession for FakeSession {
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        if matches!(self.mode, Mode::ExecuteLint | Mode::LintExit(_))
+            && self.sequence == 0
+            && !self.output.is_empty()
+        {
+            self.sequence = 1;
+            let output = std::mem::take(&mut self.output);
+            return Box::pin(async move {
+                Ok(Some(SessionEvent::Stdout {
+                    sequence: EXIT_SEQUENCE,
+                    bytes: EventBytes::try_from(output)?,
+                }))
+            });
+        }
         if matches!(self.mode, Mode::FailedOutput) {
             self.sequence += 1;
             let sequence = self.sequence;
@@ -872,13 +932,22 @@ impl ContainedWorkerSession for FakeSession {
             });
         }
         match self.mode {
-            Mode::Exit | Mode::UncertainStop | Mode::ExecuteLint => {
-                let code = self.exit_code;
+            Mode::Exit
+            | Mode::UncertainStop
+            | Mode::ExecuteLint
+            | Mode::LintExit(_)
+            | Mode::PrerequisiteExit(_) => {
+                let code = match self.mode {
+                    Mode::LintExit(code) | Mode::PrerequisiteExit(code) => code,
+                    _ => self.exit_code,
+                };
+                let sequence = if matches!(self.mode, Mode::ExecuteLint | Mode::LintExit(_)) {
+                    LINT_EXIT_SEQUENCE
+                } else {
+                    EXIT_SEQUENCE
+                };
                 Box::pin(async move {
-                    Ok(Some(SessionEvent::Exited {
-                        sequence: EXIT_SEQUENCE,
-                        outcome: GuestExit::Code { code },
-                    }))
+                    Ok(Some(SessionEvent::Exited { sequence, outcome: GuestExit::Code { code } }))
                 })
             }
             Mode::FailSecondPackage => {

@@ -40,13 +40,13 @@ const REVIEW_CHECK_TIMEOUT_SECS: u64 = 300;
 const DEPENDENCY_FAILURE_EXIT_CODE: i32 = 1;
 const GUEST_COMMAND_NOT_FOUND_EXIT_CODE: i32 = 127;
 const GUEST_DEPENDENCY_UNAVAILABLE_EXIT_CODE: i32 = 126;
+const LINTER_STARTED_MARKER: &str = "gitvane-local-linter-started";
 const CARGO_DEPENDENCY_CHECK: &str = "cargo-dependencies";
 const NPM_DEPENDENCY_CHECK: &str = "npm-dependencies";
 const CARGO_LINT_CHECK: &str = "cargo-lint";
 const NPM_LINT_CHECK: &str = "npm-lint";
-const CARGO_LINT_SCRIPT: &str = "cd \"$3\" || exit \"$2\"; CARGO_HOME=\"$1\" cargo metadata --locked --offline --format-version 1 >/dev/null || exit \"$2\"; CARGO_HOME=\"$1\" cargo clippy --locked --offline -- -D warnings";
-const NPM_LINT_SCRIPT: &str =
-    "cd \"$2\" || exit \"$1\"; npm ls --offline --all >/dev/null || exit \"$1\"; npm run lint";
+const CARGO_LINT_SCRIPT: &str = "cd \"$3\" || exit \"$2\"; CARGO_HOME=\"$1\" cargo metadata --locked --offline --format-version 1 >/dev/null 2>&1 || exit \"$2\"; exec 2>&1; printf '%s\\n' \"$4\"; CARGO_HOME=\"$1\" cargo clippy --locked --offline -- -D warnings";
+const NPM_LINT_SCRIPT: &str = "cd \"$2\" || exit \"$1\"; npm ls --offline --all >/dev/null 2>&1 || exit \"$1\"; exec 2>&1; printf '%s\\n' \"$3\"; npm run lint";
 const DEPENDENCY_COPY_DIRECTORY: &str = ".gitvane-check-deps";
 const CARGO_HOME_DIRECTORY: &str = "cargo";
 const CARGO_REGISTRY_DIRECTORY: &str = "registry";
@@ -499,13 +499,24 @@ fn dependency_status(
             } else {
                 LocalCheckStatus::Passed
             };
-            (
-                status,
-                format!(
-                    "{} dependencies inspected; {unresolved} unresolved; {unavailable} unavailable",
-                    insights.len()
-                ),
-            )
+            let mut output = format!(
+                "{} dependencies inspected; {unresolved} unresolved; {unavailable} unavailable",
+                insights.len()
+            );
+            for insight in &insights {
+                if !matches!(insight.resolution_state, ResolutionState::Resolved) {
+                    append_excerpt(
+                        &mut output,
+                        &format!(
+                            "\n{}: {}: {:?}",
+                            insight.identity.manifest_path,
+                            insight.identity.name,
+                            insight.resolution_state
+                        ),
+                    );
+                }
+            }
+            (status, output)
         }
     }
 }
@@ -573,6 +584,7 @@ async fn run_review_linter(
     }
     args.push(GUEST_DEPENDENCY_UNAVAILABLE_EXIT_CODE.to_string());
     args.push(directory.to_owned());
+    args.push(LINTER_STARTED_MARKER.to_owned());
     let definition = LocalCheckDefinition {
         name: name.to_owned(),
         program: GUEST_SHELL_NAME.to_owned(),
@@ -590,7 +602,10 @@ async fn run_review_linter(
         Some((directory, dependencies)),
     )
     .await?;
-    if result.status
+    let marker = format!("{LINTER_STARTED_MARKER}\n");
+    if let Some(excerpt) = result.output_excerpt.strip_prefix(&marker) {
+        result.output_excerpt = excerpt.to_owned();
+    } else if result.status
         == (LocalCheckStatus::Failed { exit_code: GUEST_DEPENDENCY_UNAVAILABLE_EXIT_CODE })
     {
         let reason = match dependencies {
@@ -599,8 +614,8 @@ async fn run_review_linter(
             ReviewDependencies::None | ReviewDependencies::Unknown => DEPENDENCY_UNAVAILABLE,
         };
         result.status = LocalCheckStatus::Unavailable { reason: reason.to_owned() };
-    }
-    if result.status == (LocalCheckStatus::Failed { exit_code: GUEST_COMMAND_NOT_FOUND_EXIT_CODE })
+    } else if result.status
+        == (LocalCheckStatus::Failed { exit_code: GUEST_COMMAND_NOT_FOUND_EXIT_CODE })
     {
         result.status = LocalCheckStatus::Unavailable { reason: LINTER_UNAVAILABLE.to_owned() };
     }

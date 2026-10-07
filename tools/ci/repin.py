@@ -10,7 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LANE_PATH = ROOT / 'tools/ci/lane_population.py'
 CI_TARGETS_PATH = ROOT / 'ci/tests/test_consolidated_integration_targets.py'
-TOKEN = re.compile(r'\s+|//[^\n]*|/\*|(?:br|r)?#*"(?:\\.|[^"\\])*"#*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|.', re.S)
+TOKEN = re.compile(r'\s+|//[^\n]*|/\*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|.', re.S)
+RAW_STRING_START = re.compile(r'(?:br|rb|r)(#*)"')
 ATTRIBUTE_START = ('#', '[')
 TEST_ATTRIBUTES = (('test',), ('tokio', ':', ':', 'test'))
 PIN_NAMES = ('CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
@@ -25,6 +26,15 @@ def tokens(source):
     result = []
     index = 0
     while index < len(source):
+        raw = RAW_STRING_START.match(source, index)
+        if raw is not None:
+            closing = source.find('"' + raw.group(1), raw.end())
+            if closing < 0:
+                raise ValueError('unterminated Rust raw string')
+            end = closing + 1 + len(raw.group(1))
+            result.append(source[index:end])
+            index = end
+            continue
         match = TOKEN.match(source, index)
         if match is None:
             raise ValueError('invalid Rust token')

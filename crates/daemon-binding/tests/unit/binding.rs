@@ -320,6 +320,83 @@ fn enroll(scope: &RepositoryScope, path: &Path) {
 }
 
 #[tokio::test]
+async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
+    let (root, scope, scheduler, binding) = fixture();
+    let session = welcome("session-conflict-host-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let request = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: grant,
+        method: RpcMethod::RepositoryConflictDispatch,
+        params: RepositoryOperation::ConflictDispatch {
+            operation_id: "missing-operation".to_owned(),
+            branch_name: "feature".to_owned(),
+            account_id: "account".to_owned(),
+            model_id: "model".to_owned(),
+        },
+    };
+    assert_eq!(binding.resolve_grant(&request).unwrap(), request.grant_id);
+    let missing = binding.execute(request.clone(), Cancellation::default()).await.unwrap_err();
+    assert_eq!(missing.code(), "agent_run_isolation_unavailable");
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases(),
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        workspace_runtime::agent_run_launch::RunLaunchConfig::from_host_environment(),
+    )
+    .unwrap();
+    let binding = binding.with_conflict_host(Arc::new(services), store);
+    let refused = binding.execute(request, Cancellation::default()).await.unwrap_err();
+    assert_eq!(refused.code(), "conflict_agent_refused");
+}
+
+#[tokio::test]
+async fn conflict_dispatch_checkpoint_fences_revocation_and_request_cancellation() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-conflict-fence-0001");
+    binding.session_opened(&welcome).unwrap();
+    let grant_id = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let bound =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant_id).unwrap();
+    let operation = GrantOperation::begin(Arc::clone(&bound.grant)).unwrap();
+    let cancellation = Cancellation::default();
+    let stop = RequestStop {
+        job: job_id(&bound.session, "conflict-fence"),
+        cancellation: cancellation.clone(),
+    };
+    assert!(conflict_dispatch_checkpoint(&bound.session, &operation, &stop).is_ok());
+    cancellation.request();
+    assert!(matches!(
+        conflict_dispatch_checkpoint(&bound.session, &operation, &stop),
+        Err(Error::JobCancelled { .. })
+    ));
+    let revoker = binding.clone();
+    let session_id = welcome.session_id.clone();
+    let revoking = tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant_id).await });
+    tokio::time::timeout(DEADLINE, async {
+        while bound.grant.active.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        conflict_dispatch_checkpoint(&bound.session, &operation, &stop),
+        Err(Error::Validation { reason }) if reason == GRANT_REFUSED
+    ));
+    drop(operation);
+    assert!(revoking.await.unwrap().unwrap());
+}
+
+#[tokio::test]
 async fn explicit_grants_are_session_and_incarnation_bound_and_reads_use_real_runtime() {
     let (root, _, _, binding) = fixture();
     let first = welcome("session-first-12345678");

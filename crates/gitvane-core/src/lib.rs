@@ -5,6 +5,7 @@ pub mod agent_tooling;
 pub mod branch_integration;
 pub mod cli_provider;
 pub mod conflict_agent;
+pub mod conflict_host;
 pub mod dependency_corpus;
 pub mod dependency_local;
 pub mod dependency_requests;

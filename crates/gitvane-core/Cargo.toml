@@ -19,7 +19,7 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 specta = { workspace = true }
 store = { workspace = true }
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["sync", "time", "net", "io-util"] }
 url = { workspace = true }
 workspace-runtime = { workspace = true }
 

@@ -3,7 +3,7 @@ use agents::LeaseService;
 use agents::microvm::session::MicroVmRunner;
 use shared_errors::Result;
 use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::SqlStore;
 use workspace_runtime::agent_bus::BusService;
@@ -13,6 +13,75 @@ use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
+
+const GUEST_MANIFEST_PATH: &str = "guest-image/manifest.json";
+#[cfg(target_os = "macos")]
+const MACOS_EXECUTABLE_DIRECTORY: &str = "MacOS";
+#[cfg(target_os = "macos")]
+const MACOS_RESOURCE_DIRECTORY: &str = "Resources";
+#[cfg(target_os = "macos")]
+const MACOS_APP_RESOURCE_DIRECTORY: &str = "Applications/GitVane.app/Contents/Resources";
+#[cfg(target_os = "linux")]
+const LINUX_RESOURCE_DIRECTORY: &str = "GitVane";
+
+pub fn packaged_cli_resource_directory(
+    executable: &Path,
+    override_directory: Option<&Path>,
+    appdir: Option<&Path>,
+    home: Option<&Path>,
+    gui_resources: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(directory) = override_directory {
+        return Some(directory.to_path_buf());
+    }
+    let executable_directory = executable.parent()?;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = appdir;
+        let adjacent = (executable_directory.file_name()
+            == Some(std::ffi::OsStr::new(MACOS_EXECUTABLE_DIRECTORY)))
+        .then(|| {
+            executable_directory.parent().map(|contents| contents.join(MACOS_RESOURCE_DIRECTORY))
+        })
+        .flatten();
+        let user_installation = home
+            .filter(|path| path.is_absolute())
+            .map(|path| path.join(MACOS_APP_RESOURCE_DIRECTORY));
+        let system_installation = Path::new("/").join(MACOS_APP_RESOURCE_DIRECTORY);
+        return [
+            adjacent,
+            gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
+            user_installation,
+            Some(system_installation),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = home;
+        let adjacent = executable_directory.join("../lib").join(LINUX_RESOURCE_DIRECTORY);
+        let app_image = appdir
+            .filter(|root| root.is_absolute())
+            .map(|root| root.join("usr/lib").join(LINUX_RESOURCE_DIRECTORY));
+        let installed = Path::new("/usr/lib").join(LINUX_RESOURCE_DIRECTORY);
+        return [
+            Some(adjacent),
+            app_image,
+            gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
+            Some(installed),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file());
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (executable_directory, appdir, home, gui_resources);
+        None
+    }
+}
 
 pub fn initialize_run_services(
     store: Arc<SqlStore>,

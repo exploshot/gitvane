@@ -99,6 +99,51 @@ fn daemon_spawn_clears_inherited_resource_dir() {
     assert_eq!(resource_overrides.len(), 1);
     assert!(resource_overrides[0].1.is_none());
 }
+
+#[tokio::test]
+async fn conflict_dispatch_and_agent_run_share_daemon_host_without_vm_resources() {
+    let root = setup();
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+    let cli = Cli::try_parse_from([
+        "gv",
+        "--remote",
+        root.path().to_str().unwrap(),
+        "--grant",
+        "Fixture repository",
+        "agent",
+        "conflict",
+        "dispatch",
+        "missing-operation",
+        "feature",
+        "account",
+        "model",
+    ])
+    .unwrap();
+    let refusal = commands::run(cli.command, &cli.global).await.unwrap_err();
+    assert_eq!(refusal.code(), "conflict_agent_refused");
+    let list = Cli::try_parse_from([
+        "gv",
+        "--remote",
+        root.path().to_str().unwrap(),
+        "--grant",
+        "Fixture repository",
+        "agent",
+        "run",
+        "list",
+    ])
+    .unwrap();
+    assert!(commands::run(list.command, &list.global).await.is_ok());
+}
 fn configure_host_agent(root: &Path) -> UnixListener {
     let home = root.canonicalize().unwrap();
     let directory = home.join(".config/gitvane");

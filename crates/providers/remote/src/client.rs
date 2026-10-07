@@ -514,6 +514,7 @@ fn unavailable_response<P: RpcOperation, R>(
             | RpcMethod::HostClone
             | RpcMethod::HostLiveControl
             | RpcMethod::RepositoryTransport
+            | RpcMethod::RepositoryConflictDispatch
     ) || launch(request).is_some()
         || lease_break(request);
     if !attempted || !indeterminate {

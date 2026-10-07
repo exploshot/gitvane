@@ -86,8 +86,9 @@ Run `gv --help` for the current command surface.
 
 `gv agent bus`, `gv agent tool`, and `gv agent conflict` expose messaging,
 tooling decisions, and conflict proposals through the same shared services as
-the GUI. Standalone conflict dispatch reports a typed unavailable state because
-the command process has no persistent run host. An authorized `gv mcp` session
+the GUI. Standalone conflict dispatch discovers a running daemon for the selected
+repository and returns the daemon-hosted run's typed state. `--remote` and
+`--grant` select a daemon explicitly. An authorized `gv mcp` session
 keeps a shared run host alive for conflict availability and dispatch. Set
 `GITVANE_RESOURCE_DIR` to the VM resource directory to locate isolation resources.
 MCP advertises bus inbox/read/send/ack,

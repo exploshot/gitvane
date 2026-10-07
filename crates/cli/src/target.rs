@@ -5,6 +5,7 @@ use agents::{LeaseService, SystemLeaseClock};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
+use shared_types::agent_runtime::AgentRun;
 use shared_types::parse_repository_endpoint;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
@@ -58,6 +59,7 @@ const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
 const TRANSPORT_COMMAND: &str = "transport";
 const AGENT_RUN_COMMAND: &str = "agent run";
+const CONFLICT_DISPATCH_COMMAND: &str = "agent conflict dispatch";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
@@ -466,6 +468,19 @@ impl Target {
                 }
             }
         }
+    }
+
+    pub async fn conflict_dispatch(
+        &self,
+        operation_id: String,
+        branch_name: String,
+        account_id: String,
+        model_id: String,
+    ) -> Result<AgentRun, Failure> {
+        let Self::Remote(remote) = self else {
+            return Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into());
+        };
+        remote.conflict_dispatch(operation_id, branch_name, account_id, model_id).await
     }
 
     pub async fn close(self) -> Result<(), shared_errors::Error> {
@@ -898,8 +913,34 @@ pub async fn settle_transport_result(
 }
 
 impl Remote {
+    pub async fn disconnected(&self) {
+        self.client.clone_progress_disconnected().await;
+    }
+
+    pub async fn conflict_dispatch(
+        &self,
+        operation_id: String,
+        branch_name: String,
+        account_id: String,
+        model_id: String,
+    ) -> Result<AgentRun, Failure> {
+        match self
+            .request(RepositoryOperation::ConflictDispatch {
+                operation_id,
+                branch_name,
+                account_id,
+                model_id,
+            })
+            .await?
+        {
+            RepositoryResult::ConflictDispatch(run) => Ok(run),
+            _ => Err(result_mismatch(CONFLICT_DISPATCH_COMMAND)),
+        }
+    }
+
     pub async fn discover_for_repository(repository: &Path) -> Result<Option<Self>, Failure> {
-        let candidates = match std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV) {
+        let explicit = std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV);
+        let candidates = match explicit.as_ref() {
             Some(runtime) => vec![PathBuf::from(runtime)],
             None => {
                 let base = match std::env::var_os(DAEMON_RUNTIME_BASE_ENV) {
@@ -942,7 +983,12 @@ impl Remote {
         };
         let mut selected = None;
         for runtime in candidates {
-            if !matches!(private_runtime_directory(&runtime), Ok(true)) {
+            let private = match private_runtime_directory(&runtime) {
+                Ok(private) => private,
+                Err(error) if explicit.is_some() => return Err(error),
+                Err(_) => continue,
+            };
+            if !private {
                 continue;
             }
             let stream = match UnixStream::connect(runtime.join(SOCKET_NAME)).await {
@@ -951,6 +997,7 @@ impl Remote {
             };
             let token = match read_token(&runtime.join(TOKEN_NAME)) {
                 Ok(token) => token,
+                Err(error) if explicit.is_some() => return Err(error),
                 Err(_) => continue,
             };
             let secret = AuthSecret::from_bytes(token);
@@ -963,6 +1010,7 @@ impl Remote {
             .await
             {
                 Ok(client) => client,
+                Err(error) if explicit.is_some() => return Err(error.into()),
                 Err(_) => continue,
             };
             let mut matches = client
@@ -970,10 +1018,10 @@ impl Remote {
                 .repositories
                 .iter()
                 .filter(|entry| Path::new(&entry.repository_path) == repository)
-                .map(|entry| entry.grant_id.clone());
+                .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
             match (matches.next(), matches.next()) {
-                (Some(grant), None) if selected.is_none() => {
-                    selected = Some(Self { client, grant });
+                (Some((grant, repository_path)), None) if selected.is_none() => {
+                    selected = Some(Self { client, grant, repository_path });
                 }
                 (Some(_), Some(_)) => {
                     return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());

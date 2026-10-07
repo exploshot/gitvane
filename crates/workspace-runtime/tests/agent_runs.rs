@@ -5151,6 +5151,40 @@ async fn live_owner_survives_reconciliation_without_blocking_other_worktree() {
         fixture.services.admit_queued_for_test(request(&fixture.path)).await,
         Ok(shared_types::agent_runtime::AgentRun { state: RunState::Queued, .. })
     ));
+    let foreign_fixture = fixture().await;
+    let foreign = add_repository(&foreign_fixture, "foreign-daemon-reconciliation");
+    let queued = foreign_fixture
+        .services
+        .admit_queued_for_test(request(&foreign))
+        .await
+        .expect("foreign queued run");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&foreign_fixture.path).expect("repository identity"),
+            &foreign_fixture.path,
+            GrantSource::HostConfiguration,
+        )
+        .expect("daemon grant");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("daemon leases"),
+    );
+    let daemon = RunServices::new(
+        scope,
+        Arc::clone(&foreign_fixture.store),
+        foreign_fixture.scheduler.clone(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("daemon services")
+    .with_granted_scope();
+    daemon.reconcile().await.expect("daemon reconciliation");
+    assert_eq!(
+        foreign_fixture.store.get_agent_run(queued.run_id).await.expect("foreign run").run,
+        queued
+    );
 }
 
 #[tokio::test]

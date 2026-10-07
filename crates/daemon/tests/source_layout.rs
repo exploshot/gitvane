@@ -106,6 +106,30 @@ fn daemon_progress_placeholder_comment_is_ticket_only() {
 }
 
 #[test]
+fn daemon_run_host_and_worker_bundle_use_packaged_resources() {
+    let source = include_str!("../src/main.rs");
+    let lookup = source
+        .split("fn packaged_resource_directory()")
+        .nth(1)
+        .and_then(|body| body.split("fn main()").next())
+        .expect("packaged resource lookup");
+    assert!(lookup.contains("gitvane_core::agent_run_setup::packaged_cli_resource_directory"));
+    let worker = source
+        .split("fn worker_bundle(")
+        .nth(1)
+        .and_then(|body| body.split("fn packaged_resource_directory()").next())
+        .expect("worker bundle initialization");
+    assert!(worker.contains("packaged_resource_directory()?"));
+    let host = source
+        .split("async fn initialize_agent_runs(")
+        .nth(1)
+        .and_then(|body| body.split("// see NGG-241").next())
+        .expect("run host initialization");
+    assert!(host.contains("packaged_resource_directory()?"));
+    assert!(host.contains("open_cli_bus_sql_store"));
+}
+
+#[test]
 fn daemon_drains_sessions_before_stopping_history_index() {
     let source = include_str!("../src/main.rs");
     let shutdown = source

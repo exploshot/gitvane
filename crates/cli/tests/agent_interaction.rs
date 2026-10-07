@@ -3,13 +3,6 @@ use gitvane_cli::Cli;
 use serde_json::Value;
 use std::process::Command;
 
-#[path = "agent_bus_interaction.rs"]
-mod bus;
-#[path = "agent_conflict_interaction.rs"]
-mod conflict;
-#[path = "agent_tool_interaction.rs"]
-mod tool;
-
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const INTERACTION_INVOCATIONS: usize = 22;
 

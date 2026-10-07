@@ -7,6 +7,7 @@ use agents::{
 };
 #[cfg(feature = "test-support")]
 use agents::{OwnedProcess, start_owned_process};
+use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError};
 use shared_types::AgentWorktreeLease;
 use shared_types::remote_leases::{
@@ -54,7 +55,7 @@ use providers_remote::{
     WorkerFrameSink, clone_progress_channel, invalidation_channel, worker_frame_channel,
 };
 use serde::Serialize;
-use shared_errors::{Error, Result};
+use shared_errors::{AgentRunError, Error, Result};
 use shared_types::endpoint::{FILE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_catalog::{
     CatalogMethod, GrantedRepository, MAX_GRANTED_REPOSITORIES, RepositoryGrants,
@@ -65,11 +66,13 @@ use shared_types::remote_protocol::{
     RpcRequest, ServerWelcome,
 };
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId};
+use store::SqlStore;
 use tokio::sync::Notify;
 use tokio::sync::oneshot;
 use workspace_runtime::clone_operation::{
     CloneJobRegistry, CloneOperation, CloneProgressPublisher, CloneResult,
 };
+use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{
@@ -107,6 +110,7 @@ const WORKER_LAUNCH_OPERATION: &str = "remote_worker_launch";
 const WORKER_OWNER_PREFIX: &str = "remote";
 const SHARED_LEASE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 const CONTAINED_LAUNCH_ACK_WAIT: Duration = Duration::from_secs(45);
+const PERSISTENT_CONFLICT_HOST: &str = "persistent conflict agent run host";
 
 const OWNER_SEPARATOR: char = ':';
 
@@ -303,6 +307,16 @@ impl RequestStop {
     }
 }
 
+fn conflict_dispatch_checkpoint(
+    session: &Session,
+    operation: &GrantOperation,
+    stop: &RequestStop,
+) -> Result<()> {
+    ensure_active(session)?;
+    operation.checkpoint()?;
+    stop.checkpoint()
+}
+
 struct Forwarder {
     bound: BoundRepository,
     grant_id: RemoteGrantId,
@@ -457,6 +471,7 @@ pub struct DaemonReadBinding {
     workers: Option<Arc<WorkerHost>>,
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     agent_runs: Option<Arc<RunServices>>,
+    conflict_host: Option<(Arc<RunServices>, Arc<SqlStore>)>,
 }
 
 #[derive(Default)]
@@ -584,6 +599,7 @@ impl DaemonReadBinding {
             workers: None,
             transport_credentials: None,
             agent_runs: None,
+            conflict_host: None,
         }
     }
 
@@ -602,6 +618,11 @@ impl DaemonReadBinding {
 
     pub fn with_agent_runs(mut self, services: Arc<RunServices>) -> Self {
         self.agent_runs = Some(services);
+        self
+    }
+
+    pub fn with_conflict_host(mut self, services: Arc<RunServices>, store: Arc<SqlStore>) -> Self {
+        self.conflict_host = Some((services, store));
         self
     }
 
@@ -2101,6 +2122,37 @@ impl ReadHandler for DaemonReadBinding {
                     agent_run_remote::execute(services, &grant.admission, operation).await?;
                 return Ok(RepositoryResult::AgentRun(result));
             }
+            RepositoryOperation::ConflictDispatch {
+                operation_id,
+                branch_name,
+                account_id,
+                model_id,
+            } => {
+                stop.checkpoint()?;
+                let (services, store) =
+                    self.conflict_host.as_ref().ok_or_else(|| Error::AgentRun {
+                        reason: AgentRunError::IsolationUnavailable {
+                            required: PERSISTENT_CONFLICT_HOST.to_owned(),
+                        },
+                    })?;
+                let admission = self.scope.admit(grant.admission.local())?;
+                let repository = ConflictAgentAdmission::new(Arc::clone(&self.scope), admission)?;
+                let checkpoint = || conflict_dispatch_checkpoint(&session, &operation_guard, &stop);
+                let run = conflict_agent::dispatch(
+                    store.as_ref(),
+                    services,
+                    PausedNodeTarget {
+                        repository: &repository,
+                        operation_id,
+                        branch_name: &branch_name,
+                    },
+                    account_id,
+                    model_id,
+                    checkpoint,
+                )
+                .await?;
+                return Ok(RepositoryResult::ConflictDispatch(run));
+            }
             params => RpcRequest { params, ..request },
         };
         let key = request.id.value().to_string();
@@ -2195,6 +2247,7 @@ impl ReadHandler for DaemonReadBinding {
                 | RepositoryOperation::LeaseControl(_)
                 | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
                 RepositoryOperation::AgentRun(_) => Err(refusal(SESSION_REFUSED)),
+                RepositoryOperation::ConflictDispatch { .. } => Err(refusal(SESSION_REFUSED)),
             }
         };
         cancellable(&self.scheduler, &job, method, pull, cancellation, future).await
@@ -2245,7 +2298,12 @@ async fn cancellable<T>(
                 RpcMethod::RepositoryMutation => scheduler.cancel_queued_mutation(job).map(|_| ()),
                 RpcMethod::RepositoryTransport if pull => scheduler.cancel(&JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser }).map(|_| ()),
                 RpcMethod::RepositoryTransport => scheduler.cancel_queued_mutation(job).map(|_| ()),
-                RpcMethod::HostClone | RpcMethod::HostLiveControl | RpcMethod::RepositoryLeaseControl | RpcMethod::RepositoryWorkerControl | RpcMethod::RepositoryAgentRun => Ok(()),
+                RpcMethod::HostClone
+                | RpcMethod::HostLiveControl
+                | RpcMethod::RepositoryLeaseControl
+                | RpcMethod::RepositoryWorkerControl
+                | RpcMethod::RepositoryAgentRun
+                | RpcMethod::RepositoryConflictDispatch => Ok(()),
             };
             let result = future.await;
             cancellation_result?;

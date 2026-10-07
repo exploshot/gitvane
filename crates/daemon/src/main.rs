@@ -54,6 +54,11 @@ const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+#[cfg(target_os = "macos")]
+const HOME_ENV: &str = "HOME";
+#[cfg(target_os = "linux")]
+const APPDIR_ENV: &str = "APPDIR";
+const RESOURCE_DISCOVERY_FAILED: &str = "locate daemon executable for packaged resources";
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
 const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
@@ -69,11 +74,10 @@ fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBac
 fn worker_bundle(
     config_directory: &Path,
 ) -> shared_errors::Result<workspace_runtime::agent_run_microvm::MicroVmBundle> {
-    let resources =
-        std::env::var_os(RESOURCE_DIRECTORY_ENV).ok_or(shared_errors::Error::MicroVmRefused {
-            stage: shared_errors::MicroVmStage::Artifact,
-            reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
-        })?;
+    let resources = packaged_resource_directory()?.ok_or(shared_errors::Error::MicroVmRefused {
+        stage: shared_errors::MicroVmStage::Artifact,
+        reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
+    })?;
     let parent = config_directory.parent().ok_or(shared_errors::Error::MicroVmRefused {
         stage: shared_errors::MicroVmStage::Artifact,
         reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
@@ -101,7 +105,33 @@ fn worker_bundle(
             reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
         });
     }
-    workspace_runtime::agent_run_microvm::MicroVmBundle::locate(Path::new(&resources), &data)
+    workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&resources, &data)
+}
+
+fn packaged_resource_directory() -> Result<Option<PathBuf>> {
+    let override_dir = std::env::var_os(RESOURCE_DIRECTORY_ENV).map(PathBuf::from);
+    let executable = if override_dir.is_some() {
+        PathBuf::new()
+    } else {
+        std::env::current_exe().map_err(|error| Error::Ipc {
+            detail: format!("{RESOURCE_DISCOVERY_FAILED}: {error}"),
+        })?
+    };
+    #[cfg(target_os = "linux")]
+    let appdir = std::env::var_os(APPDIR_ENV).map(PathBuf::from);
+    #[cfg(not(target_os = "linux"))]
+    let appdir: Option<PathBuf> = None;
+    #[cfg(target_os = "macos")]
+    let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
+    #[cfg(not(target_os = "macos"))]
+    let home: Option<PathBuf> = None;
+    Ok(gitvane_core::agent_run_setup::packaged_cli_resource_directory(
+        &executable,
+        override_dir.as_deref(),
+        appdir.as_deref(),
+        home.as_deref(),
+        None,
+    ))
 }
 
 fn main() {
@@ -270,11 +300,11 @@ async fn serve_claimed(
     })()
     .map_err(owned_runtime::lifecycle)?;
     let (scope, scheduler, services, leases, repositories, graph_cache, history_index) = setup;
-    let agent_runs =
+    let run_host =
         match initialize_agent_runs(Arc::clone(&scope), scheduler.clone(), Arc::clone(&leases))
             .await
         {
-            Ok(services) => Some(services),
+            Ok(host) => Some(host),
             Err(error) => {
                 eprintln!("agent run host unavailable: {error}");
                 None
@@ -289,8 +319,10 @@ async fn serve_claimed(
     ) {
         Ok(binding) => {
             let binding = binding.with_worker_host(workers).with_transport_credentials(credentials);
-            match agent_runs {
-                Some(services) => binding.with_agent_runs(services),
+            match run_host {
+                Some((services, store)) => binding
+                    .with_agent_runs(Arc::clone(&services))
+                    .with_conflict_host(services, store),
                 None => binding,
             }
         }
@@ -335,9 +367,9 @@ async fn initialize_agent_runs(
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     leases: Arc<agents::LeaseService>,
-) -> Result<Arc<RunServices>> {
+) -> Result<(Arc<RunServices>, Arc<store::SqlStore>)> {
     let app_data_dir = workspace_runtime::app_data::app_data_dir()?;
-    let store = Arc::new(store::open_peer_sql_store(&app_data_dir)?);
+    let store = Arc::new(store::open_cli_bus_sql_store(&app_data_dir)?);
     let (registry, pool, dispatcher) = initialize_model_pool(&store, &app_data_dir)?;
     let launch = RunLaunchConfig::from_host_environment();
     let bus = BusService::new(store.bus()?);
@@ -377,9 +409,9 @@ async fn initialize_agent_runs(
     if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
         services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
     }
-    if let Some(resource_dir) = std::env::var_os(RESOURCE_DIRECTORY_ENV) {
+    if let Some(resource_dir) = packaged_resource_directory()? {
         match workspace_runtime::agent_run_microvm::MicroVmBundle::locate(
-            Path::new(&resource_dir),
+            &resource_dir,
             &app_data_dir,
         )
         .and_then(|bundle| {
@@ -393,7 +425,7 @@ async fn initialize_agent_runs(
         }
     }
     services.reconcile().await?;
-    Ok(Arc::new(services))
+    Ok((Arc::new(services), store))
 }
 
 // see NGG-241

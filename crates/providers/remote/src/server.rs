@@ -690,8 +690,12 @@ fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<Rpc
             });
         }
     }
-    if matches!(method, RpcMethod::RepositoryMutation | RpcMethod::RepositoryTransport)
-        && matches!(error.class(), ErrorClass::Transport | ErrorClass::Internal)
+    if matches!(
+        method,
+        RpcMethod::RepositoryMutation
+            | RpcMethod::RepositoryTransport
+            | RpcMethod::RepositoryConflictDispatch
+    ) && matches!(error.class(), ErrorClass::Transport | ErrorClass::Internal)
     {
         return Ok(RpcFailure {
             code: RpcFailureCode::OutcomeUnknown,

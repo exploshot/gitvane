@@ -13,6 +13,7 @@ use shared_types::remote_workers::{
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease, HistoryIndexStatus};
 use std::collections::BTreeSet;
+use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::remote_codec::ProtocolBinding;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -31,6 +32,33 @@ const REMAINING_MS: u64 = 1_000;
 const EXCESS_REMAINING_MS: u64 = 3_600_001;
 const LEASE_KINDS: [&str; 2] = ["list", "break"];
 const WORKER_KINDS: [&str; 2] = ["listProfiles", "launch"];
+
+#[test]
+fn agent_run_and_conflict_dispatch_keep_distinct_remote_methods() {
+    let operations = [
+        (
+            RepositoryOperation::AgentRun(AgentRunOperation::List { cursor: None, limit: 1 }),
+            RpcMethod::RepositoryAgentRun,
+            json!({"kind":"agentRun","request":{"kind":"list","request":{"cursor":null,"limit":1}}}),
+        ),
+        (
+            RepositoryOperation::ConflictDispatch {
+                operation_id: "paused".to_owned(),
+                branch_name: "feature".to_owned(),
+                account_id: "account".to_owned(),
+                model_id: "model".to_owned(),
+            },
+            RpcMethod::RepositoryConflictDispatch,
+            json!({"kind":"conflictDispatch","request":{"operationId":"paused","branchName":"feature","accountId":"account","modelId":"model"}}),
+        ),
+    ];
+    for (operation, method, expected) in operations {
+        assert_eq!(operation.method(), method);
+        assert_eq!(wire(&operation), expected);
+        let decoded: RepositoryOperation = serde_json::from_value(expected).unwrap();
+        assert_eq!(decoded.method(), method);
+    }
+}
 
 fn lease_id(value: &str) -> RemoteLeaseId {
     RemoteLeaseId::try_from(value.to_owned()).unwrap()

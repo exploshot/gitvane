@@ -7,6 +7,7 @@ use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 use crate::transport::{TransportOperation, TransportResult};
 use serde::{Deserialize, Serialize};
+use shared_types::agent_runtime::AgentRun;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
@@ -27,6 +28,12 @@ pub enum RepositoryOperation {
     WorkerControl(WorkerControlOperation),
     AgentRun(AgentRunOperation),
     LiveControl(LiveOperation),
+    ConflictDispatch {
+        operation_id: String,
+        branch_name: String,
+        account_id: String,
+        model_id: String,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
@@ -40,6 +47,7 @@ pub enum RepositoryResult {
     WorkerControl(WorkerControlResult),
     AgentRun(AgentRunResult),
     LiveControl(LiveResult),
+    ConflictDispatch(AgentRun),
 }
 impl RpcOperation for RepositoryOperation {
     fn method(&self) -> RpcMethod {
@@ -54,6 +62,7 @@ impl RpcOperation for RepositoryOperation {
             Self::WorkerControl(operation) => operation.method(),
             Self::AgentRun(_) => RpcMethod::RepositoryAgentRun,
             Self::LiveControl(operation) => operation.method(),
+            Self::ConflictDispatch { .. } => RpcMethod::RepositoryConflictDispatch,
         }
     }
     fn worker_control(&self) -> Option<&WorkerControlOperation> {
@@ -143,6 +152,7 @@ impl RepositoryResult {
             (Self::LiveControl(result), RepositoryOperation::LiveControl(operation)) => {
                 result.matches(operation)
             }
+            (Self::ConflictDispatch(_), RepositoryOperation::ConflictDispatch { .. }) => true,
             _ => false,
         }
     }

@@ -557,8 +557,12 @@ fn remotes_in_config(config: &git2::Config) -> Result<Vec<RemoteEntry>, Error> {
     let mut remotes = Vec::with_capacity(names.len());
     for name in names {
         let key = format!("{REMOTE_CONFIG_PREFIX}{name}{REMOTE_CONFIG_URL_SUFFIX}");
-        let url = config.get_string(&key).map_err(|error| git_err(OP_FIND_REMOTE, error))?;
-        let url = rewrite_remote_url(config, &url)?;
+        let url = match config.get_string(&key) {
+            Ok(url) => url,
+            Err(error) if error.code() == ErrorCode::NotFound => String::new(),
+            Err(error) => return Err(git_err(OP_FIND_REMOTE, error)),
+        };
+        let url = if url.is_empty() { url } else { rewrite_remote_url(config, &url)? };
         remotes.push(RemoteEntry { name, sanitized_url: url_without_userinfo(&url) });
     }
     Ok(remotes)

@@ -7,6 +7,8 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(target_os = "macos")]
+use std::os::unix::ffi::OsStrExt;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -33,7 +35,7 @@ const REPOSITORY_METADATA_CHANGED: &str = "repository metadata changed during th
 const PINNED_DIRECTORY_PATH: &str = "/dev/fd";
 #[cfg(unix)]
 const PINNED_REPOSITORY_BINDING_REQUIRED: &str = "pinned repository requires a binding";
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 const PINNED_GIT_ENTRY: &str = ".git";
 #[cfg(target_os = "macos")]
 const PINNED_CONFIG_FILE: &str = "config";
@@ -381,9 +383,14 @@ pub(crate) fn open_pinned_repository(directory: &std::fs::File) -> Result<Reposi
             reason: PINNED_REPOSITORY_BINDING_REQUIRED.to_owned(),
         })
     })?;
-    let path = Path::new(PINNED_DIRECTORY_PATH).join(directory.as_raw_fd().to_string());
-    let repository = Repository::open_ext(&path, RepositoryOpenFlags::NO_SEARCH, &[] as &[&OsStr])
-        .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    let gitdir = pinned_gitdir(directory, &expected.metadata)?;
+    let path = pinned_file_path(&gitdir);
+    let repository = Repository::open_ext(
+        &path,
+        RepositoryOpenFlags::NO_SEARCH | RepositoryOpenFlags::NO_DOTGIT,
+        &[] as &[&OsStr],
+    )
+    .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
     let actual = repository_directories(&repository)?;
     if actual.gitdir_identity != expected.metadata.gitdir_identity
         || actual.common_identity != expected.metadata.common_identity
@@ -422,10 +429,25 @@ pub(crate) fn with_pinned_repository_config<T>(
         openat(&common, PINNED_CONFIG_FILE, flags, Mode::empty())
             .map_err(repository_metadata_io)?,
     );
+    let gitdir_path = pinned_real_path(&gitdir)?;
+    if directory_identity(&gitdir_path)? != expected.metadata.gitdir_identity {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    let repository = Repository::open_ext(
+        &gitdir_path,
+        git2::RepositoryOpenFlags::NO_SEARCH
+            | git2::RepositoryOpenFlags::NO_DOTGIT
+            | git2::RepositoryOpenFlags::BARE,
+        &[] as &[&OsStr],
+    )
+    .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    if directory_identity(repository.path())? != expected.metadata.gitdir_identity {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
     let mut config = git2::Config::open_default()
         .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
     config
-        .add_file(&pinned_file_path(&config_file), ConfigLevel::Local, true)
+        .add_file_with_repo(&pinned_file_path(&config_file), ConfigLevel::Local, true, &repository)
         .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
     let worktree_config = match config.get_bool(WORKTREE_CONFIG_KEY) {
         Ok(true) => match openat(&gitdir, PINNED_WORKTREE_CONFIG_FILE, flags, Mode::empty()) {
@@ -439,13 +461,13 @@ pub(crate) fn with_pinned_repository_config<T>(
     };
     if let Some(file) = worktree_config.as_ref() {
         config
-            .add_file(&pinned_file_path(file), ConfigLevel::Worktree, true)
+            .add_file_with_repo(&pinned_file_path(file), ConfigLevel::Worktree, true, &repository)
             .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
     }
     operation(&config)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn pinned_gitdir(
     directory: &std::fs::File,
     metadata: &RepositoryMetadata,
@@ -478,12 +500,23 @@ fn pinned_gitdir(
     Ok(gitdir)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn pinned_file_path(file: &std::fs::File) -> PathBuf {
     Path::new(PINNED_DIRECTORY_PATH).join(file.as_raw_fd().to_string())
 }
 
 #[cfg(target_os = "macos")]
+fn pinned_real_path(file: &std::fs::File) -> Result<PathBuf, Error> {
+    let mut path = [0_u8; libc::PATH_MAX as usize];
+    let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) };
+    if result == -1 {
+        return Err(repository_metadata_io(std::io::Error::last_os_error()));
+    }
+    let path = std::ffi::CStr::from_bytes_until_nul(&path).map_err(repository_metadata_io)?;
+    Ok(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
+}
+
+#[cfg(unix)]
 fn repository_metadata_io(error: impl std::fmt::Display) -> Error {
     Error::Repo { operation: REPOSITORY_METADATA_OPERATION, path: None, detail: error.to_string() }
 }

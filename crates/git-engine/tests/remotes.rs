@@ -22,7 +22,7 @@ use git_engine::{
     fetch_remote, fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, push_branch,
     push_branch_with_checkpoint, push_refspec_with_checkpoint,
 };
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 use git_engine::{list_remotes_pinned, repository_metadata, with_repository_binding};
 use git2::{Oid, WorktreeAddOptions};
 use shared_errors::{Error, Result};
@@ -48,6 +48,22 @@ const PINNED_URL_REWRITE_KEY: &str = "url.https://github.com/.insteadOf";
 const PINNED_URL_REWRITE_PREFIX: &str = "gh:";
 #[cfg(target_os = "macos")]
 const PINNED_REWRITTEN_REMOTE: &str = "gh:team/project.git";
+#[cfg(target_os = "macos")]
+const PINNED_INCLUDED_REMOTE: &str = "included";
+#[cfg(target_os = "macos")]
+const PINNED_INCLUDED_URL: &str = "https://example.test/included.git";
+#[cfg(target_os = "macos")]
+const PINNED_INCLUDE_FILE: &str = "included.config";
+#[cfg(target_os = "macos")]
+const PINNED_CONDITIONAL_PREFIX: &str = "inc:";
+#[cfg(target_os = "macos")]
+const PINNED_CONDITIONAL_URL: &str = "https://example.test/team/project.git";
+#[cfg(target_os = "macos")]
+const PINNED_CONDITIONAL_BASE: &str = "https://example.test/";
+#[cfg(target_os = "macos")]
+const PINNED_PUSH_ONLY_REMOTE: &str = "pushonly";
+#[cfg(target_os = "macos")]
+const PINNED_PUSH_ONLY_URL: &str = "https://example.test/push-only.git";
 const LINKED_REMOTE_WORKTREE: &str = "linked-remotes";
 const GITLAB_REMOTE: &str = "gitlab";
 const SSH_REMOTE: &str = "ssh";
@@ -695,6 +711,111 @@ fn pinned_list_remotes_matches_linked_worktree_and_url_rewrite() {
         let ordinary = list_remotes(path.to_str().unwrap()).unwrap();
         assert_eq!(pinned, ordinary);
     }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn pinned_list_remotes_refuses_replaced_git_directory_before_opening_it() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    repository.remote(ORIGIN, UNREACHABLE_REMOTE_URL).expect("remote");
+    let metadata =
+        repository_metadata(checkout.to_str().expect("checkout path")).expect("admitted metadata");
+    let directory = fs::File::open(&checkout).expect("pinned checkout");
+    fs::rename(checkout.join(".git"), root.path().join("original.git"))
+        .expect("admitted git directory moved");
+    fs::create_dir(checkout.join(".git")).expect("replacement git directory");
+
+    let result = with_repository_binding(&checkout, &metadata, || list_remotes_pinned(&directory));
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pinned_list_remotes_loads_relative_config_include() {
+    let fixture = BareRemoteFixture::new("pinned-relative-include");
+    let checkout = fixture.local.workdir().expect("checkout");
+    let gitdir = fixture.local.path();
+    fs::write(
+        gitdir.join(PINNED_INCLUDE_FILE),
+        format!("[remote \"{PINNED_INCLUDED_REMOTE}\"]\n\turl = {PINNED_INCLUDED_URL}\n"),
+    )
+    .expect("included config");
+    let mut config =
+        fs::OpenOptions::new().append(true).open(gitdir.join("config")).expect("repository config");
+    config
+        .write_all(format!("\n[include]\n\tpath = {PINNED_INCLUDE_FILE}\n").as_bytes())
+        .expect("include directive");
+
+    let metadata =
+        repository_metadata(checkout.to_str().expect("checkout path")).expect("admitted metadata");
+    let directory = fs::File::open(checkout).expect("pinned checkout");
+    let remotes = with_repository_binding(checkout, &metadata, || list_remotes_pinned(&directory))
+        .expect("pinned remotes");
+    assert!(remotes.iter().any(|remote| {
+        remote.name == PINNED_INCLUDED_REMOTE && remote.sanitized_url == PINNED_INCLUDED_URL
+    }));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pinned_list_remotes_loads_gitdir_conditional_include_and_url_rewrite() {
+    let fixture = BareRemoteFixture::new("pinned-conditional-include");
+    let checkout = fixture.local.workdir().expect("checkout");
+    let gitdir = fixture.local.path();
+    fixture.local.remote_set_url(ORIGIN, "inc:team/project.git").expect("aliased remote");
+    fs::write(
+        gitdir.join(PINNED_INCLUDE_FILE),
+        format!("[url \"{PINNED_CONDITIONAL_BASE}\"]\n\tinsteadOf = {PINNED_CONDITIONAL_PREFIX}\n"),
+    )
+    .expect("conditional config");
+    let mut config =
+        fs::OpenOptions::new().append(true).open(gitdir.join("config")).expect("repository config");
+    config
+        .write_all(
+            format!(
+                "\n[includeIf \"gitdir:{}\"]\n\tpath = {PINNED_INCLUDE_FILE}\n",
+                gitdir.canonicalize().expect("canonical git directory").display()
+            )
+            .as_bytes(),
+        )
+        .expect("conditional directive");
+
+    let metadata =
+        repository_metadata(checkout.to_str().expect("checkout path")).expect("admitted metadata");
+    let directory = fs::File::open(checkout).expect("pinned checkout");
+    let remotes = with_repository_binding(checkout, &metadata, || list_remotes_pinned(&directory))
+        .expect("pinned remotes");
+    assert!(
+        remotes.iter().any(|remote| {
+            remote.name == ORIGIN && remote.sanitized_url == PINNED_CONDITIONAL_URL
+        })
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pinned_list_remotes_keeps_other_remotes_when_one_has_only_pushurl() {
+    let fixture = BareRemoteFixture::new("pinned-pushurl-only");
+    let checkout = fixture.local.workdir().expect("checkout");
+    fixture
+        .local
+        .config()
+        .expect("config")
+        .set_str(&format!("remote.{PINNED_PUSH_ONLY_REMOTE}.pushurl"), PINNED_PUSH_ONLY_URL)
+        .expect("pushurl only remote");
+    let metadata =
+        repository_metadata(checkout.to_str().expect("checkout path")).expect("admitted metadata");
+    let directory = fs::File::open(checkout).expect("pinned checkout");
+    let remotes = with_repository_binding(checkout, &metadata, || list_remotes_pinned(&directory))
+        .expect("pinned remotes");
+    assert_eq!(remotes.len(), EXPECTED_REMOTE_COUNT + 1);
+    assert!(remotes.iter().any(|remote| remote.name == ORIGIN));
+    assert!(remotes.iter().any(|remote| {
+        remote.name == PINNED_PUSH_ONLY_REMOTE && remote.sanitized_url.is_empty()
+    }));
+    assert_eq!(remotes, list_remotes(checkout.to_str().expect("checkout path")).expect("remotes"));
 }
 
 #[test]

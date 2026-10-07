@@ -5,7 +5,7 @@ use std::ptr;
 use std::str;
 
 use crate::util::{self, Binding};
-use crate::{raw, Buf, ConfigLevel, Error, IntoCString};
+use crate::{Buf, ConfigLevel, Error, IntoCString, Repository, raw};
 
 /// A structure representing a git configuration key/value store
 pub struct Config {
@@ -156,11 +156,25 @@ impl Config {
         // Normal file path OK (does not need Windows conversion).
         let path = path.into_c_string()?;
         unsafe {
+            try_call!(raw::git_config_add_file_ondisk(self.raw, path, level, ptr::null(), force));
+            Ok(())
+        }
+    }
+
+    pub fn add_file_with_repo(
+        &mut self,
+        path: &Path,
+        level: ConfigLevel,
+        force: bool,
+        repository: &Repository,
+    ) -> Result<(), Error> {
+        let path = path.into_c_string()?;
+        unsafe {
             try_call!(raw::git_config_add_file_ondisk(
                 self.raw,
                 path,
                 level,
-                ptr::null(),
+                repository.raw(),
                 force
             ));
             Ok(())
@@ -364,9 +378,7 @@ impl Config {
         let name = CString::new(name)?;
         let regexp = regexp.map(CString::new).transpose()?;
         unsafe {
-            try_call!(raw::git_config_multivar_iterator_new(
-                &mut ret, &*self.raw, name, regexp
-            ));
+            try_call!(raw::git_config_multivar_iterator_new(&mut ret, &*self.raw, name, regexp));
             Ok(Binding::from_raw(ret))
         }
     }
@@ -571,11 +583,7 @@ impl<'cfg> Binding for ConfigEntry<'cfg> {
     type Raw = *mut raw::git_config_entry;
 
     unsafe fn from_raw(raw: *mut raw::git_config_entry) -> ConfigEntry<'cfg> {
-        ConfigEntry {
-            raw,
-            _marker: marker::PhantomData,
-            owned: true,
-        }
+        ConfigEntry { raw, _marker: marker::PhantomData, owned: true }
     }
     fn raw(&self) -> *mut raw::git_config_entry {
         self.raw
@@ -586,11 +594,7 @@ impl<'cfg> Binding for ConfigEntries<'cfg> {
     type Raw = *mut raw::git_config_iterator;
 
     unsafe fn from_raw(raw: *mut raw::git_config_iterator) -> ConfigEntries<'cfg> {
-        ConfigEntries {
-            raw,
-            current: None,
-            _marker: marker::PhantomData,
-        }
+        ConfigEntries { raw, current: None, _marker: marker::PhantomData }
     }
     fn raw(&self) -> *mut raw::git_config_iterator {
         self.raw
@@ -606,11 +610,7 @@ impl<'cfg> ConfigEntries<'cfg> {
         drop(self.current.take());
         unsafe {
             try_call_iter!(raw::git_config_next(&mut raw, self.raw));
-            let entry = ConfigEntry {
-                owned: false,
-                raw,
-                _marker: marker::PhantomData,
-            };
+            let entry = ConfigEntry { owned: false, raw, _marker: marker::PhantomData };
             self.current = Some(entry);
             Some(Ok(self.current.as_ref().unwrap()))
         }

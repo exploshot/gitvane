@@ -1006,7 +1006,11 @@ impl RunServices {
             gate.release.notified().await;
         }
         let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
-        match self.try_dispatch_locked(record.run, launch, Some((lease, session))).await {
+        let in_flight_admissions = HashSet::new();
+        match self
+            .try_dispatch_locked(record.run, launch, Some((lease, session)), &in_flight_admissions)
+            .await
+        {
             Ok(_) | Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {}
             Err(error) => return Err(error),
         }
@@ -1213,6 +1217,7 @@ impl RunServices {
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
         fallback: Option<(AccountLeaseGuard, Option<CliSessionId>)>,
+        in_flight_admissions: &HashSet<AgentRunId>,
     ) -> Result<AgentRun> {
         let mut record = self.store.get_agent_run(run.run_id).await?;
         if record.run.state != RunState::Queued || record.run.revision != run.revision {
@@ -1256,10 +1261,11 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        let (active, repository_active) =
-            active_run_counts(self.store.as_ref(), &run.repository_id).await?;
-        if active >= self.capacity.min(self.leases.capacity())
-            || (capacity > 0 && active >= capacity)
+        let (occupied, repository_active) =
+            active_run_counts(self.store.as_ref(), &run.repository_id, in_flight_admissions)
+                .await?;
+        if occupied >= self.capacity.min(self.leases.capacity())
+            || (capacity > 0 && occupied >= capacity)
             || repository_active > 0
         {
             return Ok(run);
@@ -3171,6 +3177,7 @@ impl RunServices {
             }
         }
         let queued = self.store.list_queued_agent_runs_in_admission_order().await?;
+        let mut in_flight_admissions = HashSet::new();
         for record in queued {
             if record.input.is_none() {
                 self.fail_queued(record.run.run_id, RunFailure::Admission).await?;
@@ -3196,10 +3203,13 @@ impl RunServices {
                 continue;
             }
             let run_id = record.run.run_id;
-            match self.try_dispatch_locked(record.run, launch, None).await {
+            match self.try_dispatch_locked(record.run, launch, None, &in_flight_admissions).await {
                 Ok(run) => pending |= run.state == RunState::Queued,
-                Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
+                Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { owner, .. } }) => {
                     pending = true;
+                    if owner == format!("{RUN_OWNER_PREFIX}{run_id}") {
+                        in_flight_admissions.insert(run_id);
+                    }
                     continue;
                 }
                 Err(
@@ -3947,9 +3957,13 @@ async fn transition_record_async(
     store.transition_agent_run(record.run.run_id, record.run.revision, next, step).await
 }
 
-async fn active_run_counts(store: &SqlStore, repository_id: &str) -> Result<(usize, usize)> {
+async fn active_run_counts(
+    store: &SqlStore,
+    repository_id: &str,
+    in_flight_admissions: &HashSet<AgentRunId>,
+) -> Result<(usize, usize)> {
     let mut cursor = None;
-    let mut total = 0usize;
+    let mut total = in_flight_admissions.len();
     let mut repository = 0usize;
     loop {
         let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
@@ -3963,7 +3977,9 @@ async fn active_run_counts(store: &SqlStore, repository_id: &str) -> Result<(usi
                     | RunState::RecoveryBlocked
             ) && record.owner_instance_id.is_some()
             {
-                total = total.checked_add(1).ok_or_else(persistence)?;
+                if !in_flight_admissions.contains(&record.run.run_id) {
+                    total = total.checked_add(1).ok_or_else(persistence)?;
+                }
                 if record.run.repository_id == repository_id {
                     repository = repository.checked_add(1).ok_or_else(persistence)?;
                 }

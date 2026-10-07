@@ -5286,6 +5286,143 @@ async fn earlier_queued_run_keeps_global_slot_while_its_lease_awaits_store_admis
 }
 
 #[tokio::test]
+async fn external_lease_before_pending_run_does_not_free_its_only_global_slot() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let pending_path = add_repository(&fixture, "pending-repository");
+        let later_path = add_repository(&fixture, "later-repository");
+        let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+        let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
+            .expect("external lease");
+        let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+        let pending_service = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("pending worker leases"),
+            ),
+            SINGLE_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("pending services")
+        .with_before_store_admission_for_test(Arc::clone(&gate));
+        let later_service = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("later worker leases"),
+            ),
+            SINGLE_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("later services");
+        pending_service.reconcile().await.expect("pending startup");
+        later_service.reconcile().await.expect("later startup");
+        let blocked_request = request(&fixture.path);
+        let pending_request = request(&pending_path);
+        let later_request = request(&later_path);
+        let blocked = pending_service
+            .admit_queued_for_test(blocked_request)
+            .await
+            .expect("externally blocked run");
+        let pending_run = pending_service
+            .admit_queued_for_test(pending_request.clone())
+            .await
+            .expect("pending run");
+        later_service.admit_queued_for_test(later_request.clone()).await.expect("later run");
+        let pending_task = tokio::spawn({
+            let service = pending_service.clone();
+            async move { service.submit(pending_request).await }
+        });
+        gate.reached.notified().await;
+        let later = later_service.submit(later_request).await.expect("later admission");
+        assert_eq!(later.state, RunState::Queued);
+        assert_eq!(
+            later_service.get(pending_run.run_id).await.expect("pending row").state,
+            RunState::Queued
+        );
+        assert_eq!(
+            later_service.get(blocked.run_id).await.expect("blocked row").state,
+            RunState::Queued
+        );
+        later_service.cancel(later.run_id, later.revision).await.expect("cancel later run");
+        later_service.cancel(blocked.run_id, blocked.revision).await.expect("cancel blocked run");
+        gate.release.notify_one();
+        let pending = pending_task.await.expect("pending task").expect("pending admission");
+        assert_eq!(pending.state, RunState::Running);
+        pending_service.cancel(pending.run_id, pending.revision).await.expect("release slot");
+        hold.release().expect("release external lease");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn pending_run_leaves_remaining_global_slot_for_later_repository() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let later_path = add_repository(&fixture, "later-repository");
+        let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+        let pending_service = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("pending worker leases"),
+            ),
+            TEST_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("pending services")
+        .with_before_store_admission_for_test(Arc::clone(&gate));
+        let later_service = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("later worker leases"),
+            ),
+            TEST_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("later services");
+        pending_service.reconcile().await.expect("pending startup");
+        later_service.reconcile().await.expect("later startup");
+        let pending_request = request(&fixture.path);
+        let later_request = request(&later_path);
+        let pending_run = pending_service
+            .admit_queued_for_test(pending_request.clone())
+            .await
+            .expect("earlier queued run");
+        later_service.admit_queued_for_test(later_request.clone()).await.expect("later queued run");
+        let pending_task = tokio::spawn({
+            let service = pending_service.clone();
+            async move { service.submit(pending_request).await }
+        });
+        gate.reached.notified().await;
+        let later = later_service.submit(later_request).await.expect("later admission");
+        assert_eq!(later.state, RunState::Running);
+        assert_eq!(
+            later_service.get(pending_run.run_id).await.expect("pending row").state,
+            RunState::Queued
+        );
+        later_service.cancel(later.run_id, later.revision).await.expect("release later slot");
+        gate.release.notify_one();
+        let pending = pending_task.await.expect("pending task").expect("pending admission");
+        assert_eq!(pending.state, RunState::Running);
+        pending_service.cancel(pending.run_id, pending.revision).await.expect("cancel pending run");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
 async fn queued_run_behind_active_repository_does_not_hold_another_repository_slot() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = live_fixture().await;

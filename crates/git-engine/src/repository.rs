@@ -522,7 +522,9 @@ pub(crate) fn open_captured_repository(
 
 pub(crate) fn open_local_check_cache_repository(path: &Path) -> Result<Repository, Error> {
     #[cfg(unix)]
-    return open_local_check_cache_repository_with(path, Repository::open_bare);
+    return open_local_check_cache_repository_with(path, |candidate| {
+        Repository::open_bare(candidate)
+    });
     #[cfg(not(unix))]
     Err(Error::Repo {
         operation: LOCAL_CHECK_CACHE_OPERATION,

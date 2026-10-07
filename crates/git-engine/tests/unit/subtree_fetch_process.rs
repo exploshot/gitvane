@@ -260,6 +260,26 @@ fn transport_config_allowlist_excludes_hook_alias_and_url_rewrite() {
 }
 
 #[test]
+fn bound_configured_remote_includes_its_extra_header_in_fetch_settings() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init_bare(directory.path()).unwrap();
+    repository.remote("origin", PROXY_REMOTE).unwrap();
+    repository.config().unwrap().set_str("http.extraHeader", SECRET_HEADER).unwrap();
+    let source =
+        crate::subtrees::subtree_source(directory.path().to_str().unwrap(), "origin").unwrap();
+    let marker = source.configured_remote.as_ref().unwrap();
+    assert_eq!(marker.name, "origin");
+    assert_eq!(marker.url, PROXY_REMOTE);
+    let settings =
+        transport_settings(OPERATION, &repository, &source.url, source.configured_remote.is_some())
+            .unwrap();
+    assert!(settings.iter().any(|setting| setting == &format!("http.extraheader={SECRET_HEADER}")));
+
+    let unconfigured = transport_settings(OPERATION, &repository, &source.url, false).unwrap();
+    assert!(!unconfigured.iter().any(|setting| setting.contains("extraheader")));
+}
+
+#[test]
 fn sensitive_transport_settings_reach_git_without_entering_process_arguments() {
     let directory = tempfile::tempdir().unwrap();
     let script = program(

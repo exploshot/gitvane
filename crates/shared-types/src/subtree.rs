@@ -3,6 +3,13 @@
 pub struct SubtreeListing {
     pub entries: Vec<SubtreeEntry>,
     pub complete: bool,
+    pub malformed_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfiguredSubtreeRemote {
+    pub name: String,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -22,6 +29,9 @@ pub struct SubtreeAddRequest {
     pub remote_url: String,
     pub git_ref: String,
     pub squash: bool,
+    #[serde(skip)]
+    #[specta(skip)]
+    pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -31,4 +41,7 @@ pub struct SubtreePullRequest {
     pub remote_url: String,
     pub git_ref: String,
     pub squash: bool,
+    #[serde(skip)]
+    #[specta(skip)]
+    pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }

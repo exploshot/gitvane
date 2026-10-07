@@ -2,7 +2,10 @@ mod fetch_process;
 mod mutation;
 mod trailers;
 
-pub use mutation::{add_subtree, pull_subtree, subtree_source_url};
+pub use mutation::{
+    SubtreeSource, add_subtree, add_subtree_with_remote, pull_subtree, pull_subtree_with_remote,
+    subtree_source,
+};
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -43,7 +46,7 @@ where
         Err(error) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
     };
     let Some(head_oid) = head_oid else {
-        return Ok(SubtreeListing { entries: Vec::new(), complete: true });
+        return Ok(SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 });
     };
 
     let mut walk = repository.revwalk().map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
@@ -101,5 +104,9 @@ where
         Some(Ok(_)) => false,
         Some(Err(error)) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
     };
-    Ok(SubtreeListing { entries: entries.into_values().collect(), complete })
+    Ok(SubtreeListing {
+        entries: entries.into_values().collect(),
+        complete: complete && skipped_malformed_trailers == 0,
+        malformed_count: skipped_malformed_trailers,
+    })
 }

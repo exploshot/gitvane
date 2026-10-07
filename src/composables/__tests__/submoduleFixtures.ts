@@ -58,5 +58,5 @@ export function subtreeEntry(overrides: Partial<SubtreeEntry> = {}): SubtreeEntr
 }
 
 export function subtreeListing(overrides: Partial<SubtreeListing> = {}): SubtreeListing {
-  return { entries: [subtreeEntry()], complete: true, ...overrides }
+  return { entries: [subtreeEntry()], complete: true, malformedCount: 0, ...overrides }
 }

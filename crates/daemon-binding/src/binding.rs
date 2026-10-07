@@ -958,9 +958,10 @@ impl DaemonReadBinding {
                     .canonical()
                     .to_str()
                     .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
-                let source = git_engine::subtree_source_url(repository, &request.remote_url)?;
-                request.remote_url.clone_from(&source);
-                Some(source)
+                let source = git_engine::subtree_source(repository, &request.remote_url)?;
+                request.remote_url.clone_from(&source.url);
+                request.configured_remote = source.configured_remote;
+                Some(source.url)
             }
             RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
                 let repository = destination
@@ -968,9 +969,10 @@ impl DaemonReadBinding {
                     .canonical()
                     .to_str()
                     .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
-                let source = git_engine::subtree_source_url(repository, &request.remote_url)?;
-                request.remote_url.clone_from(&source);
-                Some(source)
+                let source = git_engine::subtree_source(repository, &request.remote_url)?;
+                request.remote_url.clone_from(&source.url);
+                request.configured_remote = source.configured_remote;
+                Some(source.url)
             }
             RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
                 submodule_path,
@@ -2015,9 +2017,11 @@ impl ReadHandler for DaemonReadBinding {
             match &mut request.params {
                 RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
                     request.remote_url.clone_from(canonical);
+                    request.configured_remote = None;
                 }
                 RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
                     request.remote_url.clone_from(canonical);
+                    request.configured_remote = None;
                 }
                 RepositoryOperation::Mutation(
                     MutationOperation::UpdateSubmoduleToRecordedCommit { .. },

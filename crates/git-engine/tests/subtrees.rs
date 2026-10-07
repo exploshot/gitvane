@@ -77,6 +77,7 @@ fn older_subtree_outside_discovery_window_is_reported_as_incomplete() {
     let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
     assert!(listing.entries.is_empty());
     assert!(!listing.complete);
+    assert_eq!(listing.malformed_count, 0);
     let error = git_engine::pull_subtree(
         &fixture.path_argument(),
         "vendor/old",
@@ -215,6 +216,20 @@ fn malformed_split_trailer_is_skipped_and_walk_continues() {
         "the malformed trailer commit must be skipped, not fatal to the walk"
     );
     assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
+    assert!(!listing.complete);
+    assert_eq!(listing.malformed_count, 1);
+}
+
+#[test]
+fn malformed_only_subtree_history_is_incomplete() {
+    let fixture = Fixture::new();
+    fixture.commit_with_message(
+        "malformed subtree\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: invalid\n",
+    );
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert!(listing.entries.is_empty());
+    assert!(!listing.complete);
+    assert_eq!(listing.malformed_count, 1);
 }
 
 #[test]

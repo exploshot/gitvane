@@ -52,7 +52,8 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
         SubtreeCommand::Add { prefix, remote_url, git_ref, squash } => {
             let prefix = target.subproject_path_argument(&prefix)?;
             let requested_remote = remote_url.clone();
-            let request = SubtreeAddRequest { prefix, remote_url, git_ref, squash };
+            let request =
+                SubtreeAddRequest { prefix, remote_url, git_ref, squash, configured_remote: None };
             let result = target.mutate(MutationOperation::AddSubtree { request }).await?;
             let MutationResult::AddSubtree(entry) = &result else {
                 return Err(result_mismatch(ADD_COMMAND));
@@ -66,7 +67,8 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
         SubtreeCommand::Pull { prefix, remote_url, git_ref, squash } => {
             let prefix = target.subproject_path_argument(&prefix)?;
             let requested_remote = remote_url.clone();
-            let request = SubtreePullRequest { prefix, remote_url, git_ref, squash };
+            let request =
+                SubtreePullRequest { prefix, remote_url, git_ref, squash, configured_remote: None };
             let result = target.mutate(MutationOperation::PullSubtree { request }).await?;
             let MutationResult::PullSubtree(entry) = &result else {
                 return Err(result_mismatch(PULL_COMMAND));

@@ -28,6 +28,12 @@ describe('GcSubtreeList', () => {
     expect(wrapper.find(`[data-ui="${NAMESPACE}.subtrees-empty"]`).exists()).toBe(false)
   })
 
+  it('shows unreadable subtree metadata as incomplete rather than empty', () => {
+    const wrapper = mountList({ subtrees: [], subtreeComplete: false })
+    expect(wrapper.get(`[data-ui="${NAMESPACE}.subtrees-incomplete"]`).text()).toContain('unreadable metadata')
+    expect(wrapper.find(`[data-ui="${NAMESPACE}.subtrees-empty"]`).exists()).toBe(false)
+  })
+
   it('emits pull exactly once with the row prefix, remote hint and default ref/squash', async () => {
     const wrapper = mountList()
     await wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-action"]`).trigger('click')

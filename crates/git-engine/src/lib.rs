@@ -257,7 +257,10 @@ pub use submodules::{
     init_submodule, inspect_submodule, list_submodules, remove_submodule, submodule_update_source,
     sync_submodule_url, update_submodule_to_recorded_commit,
 };
-pub use subtrees::{add_subtree, list_subtrees, pull_subtree, subtree_source_url};
+pub use subtrees::{
+    SubtreeSource, add_subtree, add_subtree_with_remote, list_subtrees, pull_subtree,
+    pull_subtree_with_remote, subtree_source,
+};
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use validation::{STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid};
 pub use watch_paths::{

@@ -283,7 +283,9 @@ pub use submodule::{
 
 pub mod subtree;
 
-pub use subtree::{SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest};
+pub use subtree::{
+    ConfiguredSubtreeRemote, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
+};
 
 pub mod stash;
 

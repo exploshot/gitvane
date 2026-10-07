@@ -172,7 +172,9 @@ function isSubtreeEntry(value: unknown): value is SubtreeEntry {
 }
 
 export function isSubtreeListing(value: unknown): value is SubtreeListing {
-  if (!record(value) || !Array.isArray(value.entries) || typeof value.complete !== 'boolean') return false
+  if (!record(value) || !Array.isArray(value.entries) || typeof value.complete !== 'boolean'
+    || typeof value.malformedCount !== 'number' || !Number.isSafeInteger(value.malformedCount)
+    || value.malformedCount < 0 || (value.malformedCount > 0 && value.complete)) return false
   if (value.entries.length > SUBTREE_MAX_ENTRIES) return false
   return value.entries.every(isSubtreeEntry)
 }

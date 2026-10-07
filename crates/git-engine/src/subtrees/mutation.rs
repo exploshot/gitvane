@@ -10,7 +10,9 @@ use git2::{
     Reference, RemoteCallbacks, RemoteRedirect, Repository, StatusOptions, Tree,
 };
 use shared_errors::{Error, SubtreeMutationRefusal};
-use shared_types::{SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry};
+use shared_types::{
+    ConfiguredSubtreeRemote, SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry,
+};
 
 use crate::conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
@@ -52,6 +54,17 @@ pub fn add_subtree(
     git_ref: &str,
     squash: bool,
 ) -> Result<SubtreeEntry, Error> {
+    add_subtree_with_remote(repo_path, prefix, remote_url, git_ref, squash, None)
+}
+
+pub fn add_subtree_with_remote(
+    repo_path: &str,
+    prefix: &str,
+    remote_url: &str,
+    git_ref: &str,
+    squash: bool,
+    configured_remote: Option<&ConfiguredSubtreeRemote>,
+) -> Result<SubtreeEntry, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(ADD_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(ADD_OPERATION, prefix, &repo)?;
@@ -60,7 +73,7 @@ pub fn add_subtree(
     require_prefix_absent(ADD_OPERATION, prefix, &head_tree, &prefix_path)?;
     require_prefix_not_submodule(ADD_OPERATION, prefix, &repo, &head_tree)?;
     require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
-    let url = validated_remote_url(ADD_OPERATION, prefix, &repo, remote_url)?;
+    let url = validated_remote_url(ADD_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let git_ref = validated_git_ref(ADD_OPERATION, prefix, git_ref)?;
     let fetched =
         fetch_anonymous(ADD_OPERATION, prefix, &repo, &url.fetch_url, &git_ref, url.configured)?;
@@ -119,6 +132,17 @@ pub fn pull_subtree(
     git_ref: &str,
     squash: bool,
 ) -> Result<SubtreeEntry, Error> {
+    pull_subtree_with_remote(repo_path, prefix, remote_url, git_ref, squash, None)
+}
+
+pub fn pull_subtree_with_remote(
+    repo_path: &str,
+    prefix: &str,
+    remote_url: &str,
+    git_ref: &str,
+    squash: bool,
+    configured_remote: Option<&ConfiguredSubtreeRemote>,
+) -> Result<SubtreeEntry, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(PULL_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(PULL_OPERATION, prefix, &repo)?;
@@ -133,7 +157,7 @@ pub fn pull_subtree(
     let previous_split_oid =
         Oid::from_str(&previous_split).map_err(|err| git_err(PULL_OPERATION, err))?;
 
-    let url = validated_remote_url(PULL_OPERATION, prefix, &repo, remote_url)?;
+    let url = validated_remote_url(PULL_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let git_ref = validated_git_ref(PULL_OPERATION, prefix, git_ref)?;
     let fetched =
         fetch_anonymous(PULL_OPERATION, prefix, &repo, &url.fetch_url, &git_ref, url.configured)?;
@@ -373,9 +397,17 @@ struct RemoteUrl {
     configured: bool,
 }
 
-pub fn subtree_source_url(repo_path: &str, remote_url: &str) -> Result<String, Error> {
+pub struct SubtreeSource {
+    pub url: String,
+    pub configured_remote: Option<ConfiguredSubtreeRemote>,
+}
+
+pub fn subtree_source(repo_path: &str, remote_url: &str) -> Result<SubtreeSource, Error> {
     let repo = open_repository(repo_path)?;
-    resolved_remote_url(SOURCE_OPERATION, &repo, remote_url).map(|(url, _)| url)
+    let (url, configured) = resolved_remote_url(SOURCE_OPERATION, &repo, remote_url)?;
+    let configured_remote = configured
+        .then(|| ConfiguredSubtreeRemote { name: remote_url.to_owned(), url: url.clone() });
+    Ok(SubtreeSource { url, configured_remote })
 }
 
 fn resolved_remote_url(
@@ -399,8 +431,18 @@ fn validated_remote_url(
     prefix: &str,
     repo: &Repository,
     remote_url: &str,
+    configured_remote: Option<&ConfiguredSubtreeRemote>,
 ) -> Result<RemoteUrl, Error> {
-    let (source, configured) = resolved_remote_url(operation, repo, remote_url)?;
+    let (source, configured) = match configured_remote {
+        Some(remote) => {
+            let (configured_url, configured) = resolved_remote_url(operation, repo, &remote.name)?;
+            if !configured || configured_url != remote.url || remote_url != remote.url {
+                return Err(refused(operation, prefix, SubtreeMutationRefusal::UrlRejected));
+            }
+            (configured_url, true)
+        }
+        None => resolved_remote_url(operation, repo, remote_url)?,
+    };
     match sanitized_url(&source) {
         Ok(url) => {
             if !matches!(url.scheme, SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative)

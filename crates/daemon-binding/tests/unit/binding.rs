@@ -858,6 +858,7 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
             remote_url: source_url.clone(),
             git_ref: SUBTREE_REF.to_owned(),
             squash: true,
+            configured_remote: None,
         },
     };
     let denied = mutation_request(&session, destination_grant.clone(), 1, add());
@@ -877,6 +878,7 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
                 remote_url: source.path().join("missing").to_str().unwrap().to_owned(),
                 git_ref: SUBTREE_REF.to_owned(),
                 squash: true,
+                configured_remote: None,
             },
         },
     );
@@ -896,6 +898,7 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
                 remote_url: file_url,
                 git_ref: SUBTREE_REF.to_owned(),
                 squash: true,
+                configured_remote: None,
             },
         },
     );
@@ -923,6 +926,7 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
             remote_url: source_url.clone(),
             git_ref: SUBTREE_REF.to_owned(),
             squash: true,
+            configured_remote: None,
         },
     };
     assert!(binding.revoke_grant(&session.session_id, &source_grant).await.unwrap());
@@ -974,6 +978,7 @@ async fn subtree_remote_name_binds_configured_source_for_add_and_pull() {
             remote_url: SUBTREE_REMOTE_NAME.to_owned(),
             git_ref: SUBTREE_REF.to_owned(),
             squash: true,
+            configured_remote: None,
         },
     };
     let denied = mutation_request(&session, destination_grant.clone(), 1, add());
@@ -1000,6 +1005,7 @@ async fn subtree_remote_name_binds_configured_source_for_add_and_pull() {
             remote_url: SUBTREE_REMOTE_NAME.to_owned(),
             git_ref: SUBTREE_REF.to_owned(),
             squash: true,
+            configured_remote: None,
         },
     };
     assert!(binding.revoke_grant(&session.session_id, &source_grant).await.unwrap());
@@ -1019,6 +1025,66 @@ async fn subtree_remote_name_binds_configured_source_for_add_and_pull() {
             .unwrap(),
         "second\n"
     );
+}
+
+#[tokio::test]
+async fn subtree_remote_name_retains_configured_http_source_for_add_and_pull() {
+    use shared_types::{SubtreeAddRequest, SubtreePullRequest};
+    use workspace_runtime::mutations::MutationOperation;
+
+    const REMOTE_URL: &str = "https://example.invalid/subtree.git";
+    const EXTRA_HEADER: &str = "Authorization: Bearer subtree-secret";
+    let (destination, _, _, binding) = fixture();
+    let repository = git2::Repository::open(destination.path()).unwrap();
+    repository.remote(SUBTREE_REMOTE_NAME, REMOTE_URL).unwrap();
+    repository.config().unwrap().set_str("http.extraHeader", EXTRA_HEADER).unwrap();
+    let welcome = welcome("subtree-configured-http-source");
+    binding.session_opened(&welcome).unwrap();
+    let grant_id = binding.grant_repository(&welcome.session_id, destination.path()).await.unwrap();
+    let bound =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant_id).unwrap();
+    let operations = [
+        MutationOperation::AddSubtree {
+            request: SubtreeAddRequest {
+                prefix: SUBTREE_PREFIX.to_owned(),
+                remote_url: SUBTREE_REMOTE_NAME.to_owned(),
+                git_ref: SUBTREE_REF.to_owned(),
+                squash: true,
+                configured_remote: None,
+            },
+        },
+        MutationOperation::PullSubtree {
+            request: SubtreePullRequest {
+                prefix: SUBTREE_PREFIX.to_owned(),
+                remote_url: SUBTREE_REMOTE_NAME.to_owned(),
+                git_ref: SUBTREE_REF.to_owned(),
+                squash: true,
+                configured_remote: None,
+            },
+        },
+    ];
+    let population = operations.len();
+    assert_eq!(population, 2);
+    for operation in operations {
+        let mut operation = RepositoryOperation::Mutation(operation);
+        let source =
+            binding.mutation_source_grant(&bound.session, &bound.grant, &mut operation).unwrap();
+        assert!(source.is_none());
+        let configured = match operation {
+            RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
+                assert_eq!(request.remote_url, REMOTE_URL);
+                request.configured_remote
+            }
+            RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
+                assert_eq!(request.remote_url, REMOTE_URL);
+                request.configured_remote
+            }
+            _ => panic!("subtree operation expected"),
+        };
+        let configured = configured.unwrap();
+        assert_eq!(configured.name, SUBTREE_REMOTE_NAME);
+        assert_eq!(configured.url, REMOTE_URL);
+    }
 }
 
 #[tokio::test]

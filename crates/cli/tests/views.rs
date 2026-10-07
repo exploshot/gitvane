@@ -116,7 +116,7 @@ fn empty_submodule_listings_with_issues_or_truncation_are_incomplete() {
 
 #[test]
 fn subtree_view_distinguishes_complete_empty_and_truncated_history() {
-    let mut listing = SubtreeListing { entries: Vec::new(), complete: true };
+    let mut listing = SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 };
     assert_eq!(views::subtrees(&listing), "Subtrees\nNo subtrees.\n");
 
     listing.complete = false;
@@ -134,6 +134,17 @@ fn subtree_view_distinguishes_complete_empty_and_truncated_history() {
     let partial = views::subtrees(&listing);
     assert!(partial.contains("vendor/lib"), "{partial}");
     assert!(partial.contains("Listing incomplete"), "{partial}");
+}
+
+#[test]
+fn subtree_view_reports_malformed_metadata_without_claiming_no_subtrees() {
+    for complete in [false, true] {
+        let listing = SubtreeListing { entries: Vec::new(), complete, malformed_count: 1 };
+        let rendered = views::subtrees(&listing);
+        assert!(rendered.contains("Listing incomplete"), "{rendered}");
+        assert!(rendered.contains("unreadable metadata"), "{rendered}");
+        assert!(!rendered.contains("No subtrees."), "{rendered}");
+    }
 }
 
 #[test]

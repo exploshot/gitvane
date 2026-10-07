@@ -91,6 +91,7 @@ export const AGENT_RUN_COPY = {
   poolActive: 'Active',
   poolUnknown: 'Unknown',
   poolLimitRecorded: 'Recorded limit',
+  poolLimitOutcomes: { requeued: 'Requeued after limit', waitingForAccount: 'Waiting for an account after limit' },
   poolLimitSource: 'Source',
   poolReset: 'Reset',
   poolResetAbsent: 'Reset time unavailable',

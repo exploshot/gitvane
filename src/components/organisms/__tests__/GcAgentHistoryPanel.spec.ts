@@ -22,6 +22,7 @@ const persistedPool: ModelPoolObservability = { available: {
       kind: index === 0 ? 'rate' : 'spendCap',
       source: 'vendor_limit', reset: { stated: { atMs: RESET_AT_MS } },
     } : null,
+    limitOutcome: index < 2 ? 'requeued' : null,
   })),
   accounts: ACCOUNT_IDS.map((accountId, index) => ({
     accountId, windowStartMs: TAKEN_AT_MS, leaseCount: 1,
@@ -64,6 +65,8 @@ describe('GcAgentHistoryPanel', () => {
     expect(reopened.get('[data-ui="agent-history.pool-bindings"]').text()).toContain(AGENT_RUN_COPY.poolLanes.subscriptionCli)
     expect(reopened.get('[data-ui="agent-history.pool-limit.1"]').text()).toContain(AGENT_RUN_COPY.poolLimitKinds.rate)
     expect(reopened.get('[data-ui="agent-history.pool-limit.2"]').text()).toContain(AGENT_RUN_COPY.poolLimitKinds.spendCap)
+    expect(reopened.get('[data-ui="agent-history.pool-limit.1"]').text()).toContain(AGENT_RUN_COPY.poolLimitOutcomes.requeued)
+    expect(reopened.get('[data-ui="agent-history.pool-limit.2"]').text()).toContain(AGENT_RUN_COPY.poolLimitOutcomes.requeued)
     expect(reopened.get('[data-ui="agent-history.pool-limit.1"]').text()).toContain('vendor_limit')
     expect(reopened.get('[data-ui="agent-history.pool-limit.1"]').text()).toContain(new Date(RESET_AT_MS).toLocaleString('en'))
     expect(reopened.findAll('[data-ui^="agent-history.pool-limit."]')).toHaveLength(2)
@@ -86,14 +89,31 @@ describe('GcAgentHistoryPanel', () => {
       nextStepSequence: null, nextArtifactId: null,
     })
     mocks.getModelPoolObservability.mockResolvedValueOnce({ available: {
-      ...persistedPool.available, bindings: [persistedPool.available.bindings[0]],
+      ...persistedPool.available, bindings: [{ ...persistedPool.available.bindings[0], limitOutcome: null }],
     } })
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
     const limit = wrapper.get('[data-ui="agent-history.pool-bindings"] li').text()
     expect(limit).toContain(AGENT_RUN_COPY.poolLimitRecorded)
-    expect(limit).not.toContain('Requeued')
+    expect(limit).not.toContain(AGENT_RUN_COPY.poolLimitOutcomes.requeued)
     expect(wrapper.findAll('[data-ui="agent-history.pool-bindings"] li')).toHaveLength(1)
+  })
+
+  it('distinguishes a waiting limit from an actual requeue after restart', async () => {
+    mocks.getModelPoolObservability.mockResolvedValue({ available: {
+      ...persistedPool.available,
+      bindings: persistedPool.available.bindings.map((binding, index) =>
+        index === 1 ? { ...binding, limitOutcome: 'waitingForAccount' } : binding),
+    } })
+    const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
+    await flushPromises()
+    const requeued = wrapper.get('[data-ui="agent-history.pool-limit.1"]').text()
+    const waiting = wrapper.get('[data-ui="agent-history.pool-limit.2"]').text()
+    expect(requeued).toContain(AGENT_RUN_COPY.poolLimitOutcomes.requeued)
+    expect(requeued).toContain(AGENT_RUN_COPY.poolLimitKinds.rate)
+    expect(waiting).toContain(AGENT_RUN_COPY.poolLimitOutcomes.waitingForAccount)
+    expect(waiting).toContain(AGENT_RUN_COPY.poolLimitKinds.spendCap)
+    expect(waiting).not.toContain(AGENT_RUN_COPY.poolLimitOutcomes.requeued)
   })
 
   it('refreshes pool-wide activity while the selected run is unchanged', async () => {

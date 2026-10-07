@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
             <p>{{ AGENT_RUN_COPY.poolModel }}: {{ binding.model ?? AGENT_RUN_COPY.poolUnknown }} · {{ AGENT_RUN_COPY.poolVersion }}: {{ binding.version ?? AGENT_RUN_COPY.poolUnknown }}</p>
             <p>{{ AGENT_RUN_COPY.poolTaken }}: {{ formatTime(binding.takenAtMs) }} · {{ AGENT_RUN_COPY.poolReleased }}: {{ binding.releasedAtMs === null && binding.takenAtMs !== null ? AGENT_RUN_COPY.poolActive : formatTime(binding.releasedAtMs) }}</p>
             <p v-if="binding.limitSignal" :data-ui="`agent-history.pool-limit.${binding.generation}`">
-              {{ AGENT_RUN_COPY.poolLimitRecorded }}: {{ AGENT_RUN_COPY.poolLimitKinds[binding.limitSignal.kind] }} · {{ AGENT_RUN_COPY.poolLimitSource }}: {{ binding.limitSignal.source }} · {{ AGENT_RUN_COPY.poolReset }}: {{ formatReset(binding.limitSignal.reset) }}
+              {{ binding.limitOutcome === null ? AGENT_RUN_COPY.poolLimitRecorded : AGENT_RUN_COPY.poolLimitOutcomes[binding.limitOutcome] }}: {{ AGENT_RUN_COPY.poolLimitKinds[binding.limitSignal.kind] }} · {{ AGENT_RUN_COPY.poolLimitSource }}: {{ binding.limitSignal.source }} · {{ AGENT_RUN_COPY.poolReset }}: {{ formatReset(binding.limitSignal.reset) }}
             </p>
           </li>
         </ol>

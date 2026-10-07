@@ -3,18 +3,22 @@ use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::Deserialize;
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountId;
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::{AgentRunId, RunState, RunStepKind};
 use shared_types::agent_tooling::{
     LimitKind, LimitSignal, ModelLane, PositiveTimestamp, ResetTime,
 };
 use shared_types::model_pool_history::{
-    ModelAccountWindow, ModelPoolBinding, ModelPoolCapacitySample, ModelPoolObservability,
+    ModelAccountWindow, ModelPoolBinding, ModelPoolCapacitySample, ModelPoolLimitOutcome,
+    ModelPoolObservability,
 };
 
 use crate::sql::worker::SqlStore;
 
 pub const MODEL_POOL_WINDOW_MS: i64 = 60 * 60 * 1_000;
 pub const MODEL_POOL_READ_LIMIT: i64 = 256;
+const RUNNING_STATE: &str = "running";
+const RUNNER_START_KIND: &str = "runnerStart";
+const NEXT_ATTEMPT_INCREMENT: i64 = 1;
 
 #[derive(Deserialize)]
 struct PoolView {
@@ -99,6 +103,24 @@ struct CapacityRow {
     cooling_slots: i64,
 }
 
+#[derive(QueryableByName)]
+struct TransitionRow {
+    #[diesel(sql_type = Text)]
+    run_state: String,
+    #[diesel(sql_type = Text)]
+    kind: String,
+    #[diesel(sql_type = BigInt)]
+    attempt: i64,
+}
+
+#[derive(QueryableByName)]
+struct RunnerRow {
+    #[diesel(sql_type = BigInt)]
+    revision: i64,
+    #[diesel(sql_type = BigInt)]
+    attempt: i64,
+}
+
 fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
 }
@@ -148,6 +170,72 @@ fn binding(row: BindingRow) -> Result<ModelPoolBinding> {
         taken_at_ms: row.taken_at_ms,
         released_at_ms: row.released_at_ms,
         limit_signal,
+        limit_outcome: None,
+    })
+}
+
+fn runner_step(
+    connection: &mut diesel::SqliteConnection,
+    binding: &ModelPoolBinding,
+    after_revision: i64,
+) -> Result<Option<RunnerRow>> {
+    let Some(taken_at_ms) = binding.taken_at_ms else {
+        return Ok(None);
+    };
+    diesel::sql_query(
+        "SELECT revision, attempt FROM agent_run_steps WHERE run_id = ? AND revision > ? AND started_at_ms >= ? AND (? IS NULL OR started_at_ms <= ?) AND run_state = ? AND kind = ? ORDER BY revision ASC LIMIT 1",
+    )
+    .bind::<Text, _>(binding.run_id.to_hex())
+    .bind::<BigInt, _>(after_revision)
+    .bind::<BigInt, _>(taken_at_ms)
+    .bind::<Nullable<BigInt>, _>(binding.released_at_ms)
+    .bind::<Nullable<BigInt>, _>(binding.released_at_ms)
+    .bind::<Text, _>(RUNNING_STATE)
+    .bind::<Text, _>(RUNNER_START_KIND)
+    .get_result(connection)
+    .optional()
+    .map_err(|_| unavailable())
+}
+
+fn limit_outcome(
+    connection: &mut diesel::SqliteConnection,
+    binding: &ModelPoolBinding,
+    runner: Option<&RunnerRow>,
+) -> Result<Option<ModelPoolLimitOutcome>> {
+    let (Some(released_at_ms), Some(runner)) =
+        (binding.released_at_ms.filter(|_| binding.limit_signal.is_some()), runner)
+    else {
+        return Ok(None);
+    };
+    let transition: Option<TransitionRow> = diesel::sql_query(
+        "SELECT run_state, kind, attempt FROM agent_run_steps WHERE run_id = ? AND revision > ? AND started_at_ms >= ? AND run_state != ? ORDER BY revision ASC LIMIT 1",
+    )
+    .bind::<Text, _>(binding.run_id.to_hex())
+    .bind::<BigInt, _>(runner.revision)
+    .bind::<BigInt, _>(released_at_ms)
+    .bind::<Text, _>(RUNNING_STATE)
+    .get_result(connection)
+    .optional()
+    .map_err(|_| unavailable())?;
+    let Some(transition) = transition else {
+        return Ok(None);
+    };
+    let state: RunState = serde_json::from_value(serde_json::Value::String(transition.run_state))
+        .map_err(|_| unavailable())?;
+    let kind: RunStepKind = serde_json::from_value(serde_json::Value::String(transition.kind))
+        .map_err(|_| unavailable())?;
+    Ok(match (state, kind) {
+        (RunState::Queued, RunStepKind::Reconcile)
+            if runner.attempt.checked_add(NEXT_ATTEMPT_INCREMENT) == Some(transition.attempt) =>
+        {
+            Some(ModelPoolLimitOutcome::Requeued)
+        }
+        (RunState::WaitingForAccount, RunStepKind::Reconcile)
+            if runner.attempt == transition.attempt =>
+        {
+            Some(ModelPoolLimitOutcome::WaitingForAccount)
+        }
+        _ => None,
     })
 }
 
@@ -179,6 +267,7 @@ impl SqlStore {
             }
             let mut bindings = Vec::new();
             let mut last_generation = 0_i64;
+            let mut last_runner_revision = 0_i64;
             loop {
                 let rows: Vec<BindingRow> = diesel::sql_query(
                     "SELECT run_id, generation, account_id, model, lane, vendor, version, taken_at_ms, released_at_ms, limit_kind, limit_source, reset_kind, reset_at_ms FROM model_pool_bindings WHERE run_id = ? AND generation > ? ORDER BY generation ASC LIMIT ?",
@@ -191,7 +280,13 @@ impl SqlStore {
                 let count = rows.len();
                 for row in rows {
                     last_generation = row.generation;
-                    bindings.push(binding(row)?);
+                    let mut binding = binding(row)?;
+                    let runner = runner_step(connection, &binding, last_runner_revision)?;
+                    if let Some(runner) = &runner {
+                        last_runner_revision = runner.revision;
+                    }
+                    binding.limit_outcome = limit_outcome(connection, &binding, runner.as_ref())?;
+                    bindings.push(binding);
                 }
                 if count < MODEL_POOL_READ_LIMIT as usize {
                     break;

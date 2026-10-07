@@ -35,7 +35,7 @@ tokio = { workspace = true, features = ["sync"] }
 rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
-store = { path = ".", features = ["test-fixtures"] }
+store = { path = ".", features = ["test-fixtures", "test-support"] }
 redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

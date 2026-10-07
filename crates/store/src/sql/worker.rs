@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "test-support")]
+use diesel::connection::InstrumentationEvent;
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -802,6 +804,19 @@ impl SqlStore {
     #[cfg(feature = "test-support")]
     pub fn dispatched_round_trips(&self) -> u64 {
         self.dispatched_round_trips.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn install_query_counter(&self, counter: Arc<AtomicU64>) -> Result<()> {
+        self.call(move |connection| {
+            connection.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+                if matches!(event, InstrumentationEvent::StartQuery { .. }) {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+            Ok(())
+        })
+        .await
     }
 
     pub async fn list_local_check_definitions(

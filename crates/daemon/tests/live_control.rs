@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
-use workspace_runtime::live_control::{LiveOperation, LiveResult};
+use workspace_runtime::live_control::{LiveOperation, LiveResult, MAX_LIVE_EVENTS};
+use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
@@ -76,6 +77,7 @@ impl Fixture {
             Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
                 .arg(&self.runtime)
                 .env("HOME", &self.root)
+                .env("GITVANE_DATA_DIR", self.root.join("app-data"))
                 .env("PATH", std::env::join_paths(paths).unwrap())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -190,4 +192,99 @@ async fn local_clone_id_is_returned_at_start_and_another_session_cancels_the_liv
             .any(|update| matches!(update, CloneJobUpdate::Finished(CloneCompletion::Cancelled)))
     );
     second.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn local_clone_rejects_recorded_checkout_when_client_names_an_empty_store() {
+    let fixture = Fixture::new();
+    let checkout = fixture.root.join("recorded-checkout");
+    git2::Repository::init(&checkout).unwrap();
+    let database = store::open_app_sql_store(&fixture.root.join("app-data")).unwrap();
+    let identity = repository_identity_from_directory(&checkout).unwrap();
+    store::record_authorized_repository(
+        &database,
+        store::DurableGrantee::Gui,
+        identity.as_str(),
+        checkout.to_str().unwrap(),
+    )
+    .unwrap();
+    drop(database);
+    let _daemon = fixture.spawn().await;
+    let client = fixture.client().await;
+    let destination = checkout.join("nested-clone");
+    let response = client
+        .request(
+            client.host_grant().clone(),
+            RepositoryOperation::LiveControl(LiveOperation::StartLocal {
+                request: clone_request(&fixture.source, &destination),
+                data_dir: fixture.root.join("empty-client-store"),
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(response, RpcResponse::Failure(_)));
+    assert!(!destination.exists());
+    assert!(!fixture.root.join("empty-client-store").exists());
+    client.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn expired_clone_cursor_returns_retained_updates_and_terminal_outcome() {
+    const EXTRA_UPDATES: usize = 6;
+    const BURST_UPDATES: usize = MAX_LIVE_EVENTS + EXTRA_UPDATES;
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.root.join("bin/git"),
+        format!(
+            "#!/bin/sh\ni=1\nwhile [ \"$i\" -le {BURST_UPDATES} ]; do\n  printf 'remote: Counting objects: %s (%s/{BURST_UPDATES}), done\\r' \"$i\" \"$i\" >&2\n  i=$((i+1))\ndone\nexit 1\n"
+        ),
+    )
+    .unwrap();
+    let _daemon = fixture.spawn().await;
+    let client = fixture.client().await;
+    let destination = fixture.root.join("burst-destination");
+    let started = request(
+        &client,
+        LiveOperation::StartLocal {
+            request: clone_request(&fixture.source, &destination),
+            data_dir: fixture.root.join("ignored-client-store"),
+        },
+    )
+    .await;
+    let LiveResult::CloneStarted(start) = started else {
+        panic!("start was not returned");
+    };
+    let page = tokio::time::timeout(DEADLINE, async {
+        loop {
+            let result = request(
+                &client,
+                LiveOperation::CloneProgress { job_id: start.job_id.clone(), cursor: 0 },
+            )
+            .await;
+            let LiveResult::CloneProgress(page) = result else {
+                panic!("progress was not returned");
+            };
+            if page.complete {
+                break page;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(page.cursor > MAX_LIVE_EVENTS as u64);
+    assert_eq!(page.updates.len(), MAX_LIVE_EVENTS);
+    assert!(page.updates.last().is_some_and(CloneJobUpdate::is_terminal));
+    let resumed = request(
+        &client,
+        LiveOperation::CloneProgress { job_id: start.job_id, cursor: page.cursor },
+    )
+    .await;
+    let LiveResult::CloneProgress(resumed) = resumed else {
+        panic!("resumed progress was not returned");
+    };
+    assert_eq!(resumed.cursor, page.cursor);
+    assert!(resumed.updates.is_empty());
+    assert!(resumed.complete);
+    client.shutdown().await.unwrap();
 }

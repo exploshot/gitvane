@@ -25,6 +25,7 @@ const JOB_MISSING: &str = "live clone job is unavailable";
 const SUBSCRIPTION_MISSING: &str = "live worker subscription is unavailable";
 const CURSOR_EXPIRED: &str = "live clone progress cursor expired";
 const PROGRESS_FAILED: &str = "live clone progress is unavailable";
+const STORE_UNAVAILABLE: &str = "live job durable store is unavailable";
 const CAPACITY: &str = "live job controller capacity reached";
 const REMOTE_CONNECTION_FAILED: &str = "remote host session is unavailable";
 const REMOTE_OPERATION_FAILED: &str = "remote host operation failed";
@@ -63,6 +64,7 @@ impl CloneProgressPublisher for LocalPublisher {
 
 pub struct LiveJobController {
     local: LocalCloneRegistry,
+    store_path: Result<std::path::PathBuf>,
     clones: Mutex<BTreeMap<RemoteCloneJobId, CloneEntry>>,
     workers: Mutex<BTreeMap<u64, WorkerEntry>>,
 }
@@ -71,6 +73,7 @@ impl LiveJobController {
     pub fn new(scope: Arc<RepositoryScope>) -> Self {
         Self {
             local: LocalCloneRegistry::new(scope),
+            store_path: workspace_runtime::data_dir::app_data_dir(),
             clones: Mutex::new(BTreeMap::new()),
             workers: Mutex::new(BTreeMap::new()),
         }
@@ -78,8 +81,8 @@ impl LiveJobController {
 
     pub async fn execute(&self, operation: LiveOperation) -> Result<LiveResult> {
         match operation {
-            LiveOperation::StartLocal { request, data_dir } => {
-                self.start_local(request, data_dir).map(LiveResult::CloneStarted)
+            LiveOperation::StartLocal { request, .. } => {
+                self.start_local(request).map(LiveResult::CloneStarted)
             }
             LiveOperation::StartRemote { request, connection } => {
                 self.start_remote(request, connection).await.map(LiveResult::CloneStarted)
@@ -104,13 +107,9 @@ impl LiveJobController {
         }
     }
 
-    fn start_local(
-        &self,
-        request: RemoteCloneRequest,
-        data_dir: std::path::PathBuf,
-    ) -> Result<CloneStartOutcome> {
+    fn start_local(&self, request: RemoteCloneRequest) -> Result<CloneStartOutcome> {
         self.ensure_clone_room()?;
-        let database = Arc::new(store::open_peer_sql_store(&data_dir)?);
+        let database = self.database()?;
         let state = Arc::new(Mutex::new(CloneState {
             start: None,
             base: 0,
@@ -137,7 +136,7 @@ impl LiveJobController {
     ) -> Result<CloneStartOutcome> {
         request.ensure_network_transport()?;
         self.ensure_clone_room()?;
-        let mut connected = connect(connection).await?;
+        let mut connected = connect(connection, self.database()?).await?;
         let mut progress =
             connected.take_clone_progress().map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))?;
         let start = remote_connections::start_remote_clone_impl(request, |operation| {
@@ -204,9 +203,10 @@ impl LiveJobController {
         if state.failed {
             return Err(unavailable(PROGRESS_FAILED));
         }
-        if cursor < state.base || cursor > state.base + state.updates.len() as u64 {
+        if cursor > state.base + state.updates.len() as u64 {
             return Err(unavailable(CURSOR_EXPIRED));
         }
+        let cursor = cursor.max(state.base);
         let updates: Vec<_> =
             state.updates.iter().skip((cursor - state.base) as usize).cloned().collect();
         Ok(CloneProgressPage {
@@ -240,7 +240,7 @@ impl LiveJobController {
         input: String,
     ) -> Result<WorkerStarted> {
         self.ensure_worker_room()?;
-        let mut connected = connect(connection).await?;
+        let mut connected = connect(connection, self.database()?).await?;
         let mut output =
             connected.take_worker_output().map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))?;
         let endpoint = connected
@@ -365,6 +365,11 @@ impl LiveJobController {
         Ok(())
     }
 
+    fn database(&self) -> Result<Arc<store::SqlStore>> {
+        let path = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+        Ok(Arc::new(store::open_peer_sql_store(path).map_err(|_| unavailable(STORE_UNAVAILABLE))?))
+    }
+
     fn ensure_worker_room(&self) -> Result<()> {
         let mut workers = lock(&self.workers)?;
         while workers.len() >= MAX_LIVE_JOBS {
@@ -393,8 +398,10 @@ fn push_clone_update(state: &Mutex<CloneState>, update: CloneJobUpdate) -> Resul
     Ok(())
 }
 
-async fn connect(connection: LiveConnection) -> Result<HeadlessRemoteConnection> {
-    let database = Arc::new(store::open_peer_sql_store(&connection.data_dir)?);
+async fn connect(
+    connection: LiveConnection,
+    database: Arc<store::SqlStore>,
+) -> Result<HeadlessRemoteConnection> {
     let artifacts = providers_remote::load_daemon_artifact_catalog(
         &connection.artifact_dir,
         env!("CARGO_PKG_VERSION"),

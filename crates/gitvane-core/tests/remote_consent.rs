@@ -150,6 +150,7 @@ async fn revalidated_grant_works_across_service_instances_and_is_scoped_to_grant
     let grant = grant_service
         .grant_revalidated(
             approved.clone(),
+            target(),
             fixture.ssh_binary.clone(),
             fixture.known_hosts.clone(),
         )
@@ -172,7 +173,12 @@ async fn revalidated_grant_refuses_changed_artifact_without_recording_it() {
     let approved = fixture.preview(&preparation).await;
     let changed = fixture.service(DurableGrantee::Cli, &fixture.second_artifact);
     let result = changed
-        .grant_revalidated(approved, fixture.ssh_binary.clone(), fixture.known_hosts.clone())
+        .grant_revalidated(
+            approved,
+            target(),
+            fixture.ssh_binary.clone(),
+            fixture.known_hosts.clone(),
+        )
         .await;
     assert!(matches!(result, Err(ConsentPreviewFailure::Operation(Error::Validation { .. }))));
     assert_eq!(changed.list().unwrap().grants.len(), 0);
@@ -190,4 +196,41 @@ async fn preview_reports_typed_ssh_failure_without_recording_consent() {
         Err(ConsentPreviewFailure::Discovery(RemoteConnectError::ConsentUnreadable))
     ));
     assert_eq!(service.list().unwrap().grants.len(), 0);
+}
+
+#[tokio::test]
+async fn revalidated_grant_preserves_alias_proxy_settings() {
+    const ALIAS: &str = "build-alias";
+    const PROXY: &str = "jump.example.test";
+    const PROXY_COMMAND: &str = "ssh gateway.example.test";
+    let fixture = Fixture::new();
+    let (uid, runtime_root) =
+        if cfg!(target_os = "macos") { (501, "/private/tmp") } else { (1000, "/tmp") };
+    fs::write(
+        &fixture.ssh_binary,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then\n  for arg do case \"$arg\" in {ALIAS}) printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\nproxyjump {PROXY}\\nproxycommand {PROXY_COMMAND}\\n'; exit 0;; esac; done\n  printf 'hostname {HOST}\\nuser {USER}\\nport {PORT}\\n'; exit 0\nfi\nprintf 'GITVANE_HOST_V2\\n{}\\n{}\\n{uid}\\n/home/operator\\n{runtime_root}/gv-{uid}\\n'\n",
+            host_target().os(),
+            host_target().arch(),
+        ),
+    )
+    .unwrap();
+    let service = fixture.service(DurableGrantee::Cli, &fixture.first_artifact);
+    let original = RemoteDeploymentTarget::new(ALIAS.to_owned(), None, 22).unwrap();
+    let approved = service
+        .preview(original.clone(), fixture.ssh_binary.clone(), fixture.known_hosts.clone())
+        .await
+        .unwrap();
+    assert_eq!(approved.proxy_jump(), Some(PROXY));
+    assert_eq!(approved.proxy_command(), Some(PROXY_COMMAND));
+    let grant = service
+        .grant_revalidated(
+            approved.clone(),
+            original,
+            fixture.ssh_binary.clone(),
+            fixture.known_hosts.clone(),
+        )
+        .await
+        .unwrap();
+    assert!(grant.authorizes(&approved));
 }

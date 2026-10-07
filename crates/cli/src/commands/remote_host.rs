@@ -5,6 +5,7 @@ use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFa
 use gitvane_core::remote_connections::{HeadlessRemoteConnection, RemoteWorkerFailure};
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
 use providers_remote::{SshConnectConfig, TransportLimits};
+use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass, SshDirectoryError, SshHostSpecsError};
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_connect::{RemoteDirectoryRequest, SshConfigHosts};
@@ -36,6 +37,20 @@ const CONSENT_TEXT_FAILED: &str = "consent text rendering failed";
 const CONNECT_INTENT_INVALID: &str = "invalid remote connection intent JSON";
 const REMOTE_CONNECT_CODE: &str = "remote_connect";
 const NO_CONNECTED_REPOSITORY: &str = "connected host has no repository grant";
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConsentPreview {
+    target: RemoteDeploymentTarget,
+    request: RemoteDeploymentConsentRequest,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConsentRevocation {
+    key: String,
+    revoked: bool,
+}
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct HostArgs {
@@ -222,7 +237,7 @@ pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Outp
             Output::new(WORKER_PROFILES_COMMAND, &profiles, text)
         }
         RemoteHostCommand::Launch { connection, profile_id, task_id, input } => {
-            let result = live_client::request(
+            let (result, warning) = live_client::request(
                 global,
                 LiveOperation::LaunchWorker {
                     connection: live_connection(connection)?,
@@ -239,10 +254,10 @@ pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Outp
                 "Worker {}\nLease {}\nSubscription {}\n",
                 launch.task_id, launch.lease_id, launch.subscription
             );
-            Output::new(LAUNCH_COMMAND, &launch, text)
+            Ok(Output::new(LAUNCH_COMMAND, &launch, text)?.with_warning(warning))
         }
         RemoteHostCommand::Output { subscription } => {
-            let result =
+            let (result, warning) =
                 live_client::request(global, LiveOperation::WorkerOutput { subscription }).await?;
             let LiveResult::WorkerOutput(page) = result else {
                 return Err(crate::reply::result_mismatch(OUTPUT_COMMAND));
@@ -251,10 +266,10 @@ pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Outp
             for frame in &page.frames {
                 text.push_str(&format!("{}\t{:?}\n", frame.sequence().value(), frame.update()));
             }
-            Output::new(OUTPUT_COMMAND, &page, text)
+            Ok(Output::new(OUTPUT_COMMAND, &page, text)?.with_warning(warning))
         }
         RemoteHostCommand::Ack { subscription, delivered } => {
-            let result = live_client::request(
+            let (result, warning) = live_client::request(
                 global,
                 LiveOperation::AcknowledgeWorkerOutput { subscription, delivered },
             )
@@ -262,7 +277,8 @@ pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Outp
             if !matches!(&result, LiveResult::WorkerOutputAcknowledged { .. }) {
                 return Err(crate::reply::result_mismatch(OUTPUT_COMMAND));
             }
-            Output::new("remote-host.ack", &result, format!("{delivered}\n"))
+            Ok(Output::new("remote-host.ack", &result, format!("{delivered}\n"))?
+                .with_warning(warning))
         }
         RemoteHostCommand::Consent { command } => consent(command).await,
     }
@@ -354,20 +370,22 @@ async fn consent(command: ConsentCommand) -> Result<Output, Failure> {
             let service = consent_service(Some(artifact_dir), resource_dir)?;
             let target = consent_target(host)?;
             let request = service
-                .preview(target, remote_connections::discover_ssh_binary()?, known_hosts()?)
+                .preview(target.clone(), remote_connections::discover_ssh_binary()?, known_hosts()?)
                 .await
                 .map_err(consent_failure)?;
-            let text = serde_json::to_string_pretty(&request)
+            let preview = ConsentPreview { target, request };
+            let text = serde_json::to_string_pretty(&preview)
                 .map_err(|_| Error::Ipc { detail: CONSENT_TEXT_FAILED.to_owned() })?;
-            Output::new(CONSENT_PREPARE_COMMAND, &request, format!("{text}\n"))
+            Output::new(CONSENT_PREPARE_COMMAND, &preview, format!("{text}\n"))
         }
         ConsentCommand::Grant { request, artifact_dir, resource_dir } => {
-            let approved: RemoteDeploymentConsentRequest = serde_json::from_str(&request)
+            let approved: ConsentPreview = serde_json::from_str(&request)
                 .map_err(|_| Error::Validation { reason: CONSENT_REQUEST_INVALID.to_owned() })?;
             let service = consent_service(Some(artifact_dir), resource_dir)?;
             let grant = service
                 .grant_revalidated(
-                    approved,
+                    approved.request,
+                    approved.target,
                     remote_connections::discover_ssh_binary()?,
                     known_hosts()?,
                 )
@@ -378,10 +396,15 @@ async fn consent(command: ConsentCommand) -> Result<Output, Failure> {
             Output::new(CONSENT_GRANT_COMMAND, &grant, format!("{text}\n"))
         }
         ConsentCommand::Revoke { host } => {
-            let target = consent_target(host)?;
+            let target = providers_remote::resolve_ssh_deployment_target(
+                &remote_connections::discover_ssh_binary()?,
+                &consent_target(host)?,
+            )
+            .map_err(|error| consent_failure(ConsentPreviewFailure::Discovery(error)))?;
             let service = consent_service(None, None)?;
             let revoked = service.revoke(&target)?;
-            Output::new(CONSENT_REVOKE_COMMAND, &revoked, format!("{revoked}\n"))
+            let result = ConsentRevocation { key: target.consent_key(), revoked };
+            Output::new(CONSENT_REVOKE_COMMAND, &result, format!("{}\t{}\n", result.key, revoked))
         }
         ConsentCommand::List => {
             let service = consent_service(None, None)?;

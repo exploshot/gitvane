@@ -9,6 +9,7 @@ pub mod agent_tooling;
 pub mod branch_hygiene;
 pub mod conflict_agent;
 pub mod credential_settlement;
+pub mod data_dir;
 pub mod graph_cache;
 pub mod graph_layout;
 pub mod jobs;

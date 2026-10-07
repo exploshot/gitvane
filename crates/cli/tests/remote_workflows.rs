@@ -1,7 +1,12 @@
 use clap::Parser;
 use gitvane_cli::{Cli, Command};
 use serde_json::Value;
+use shared_types::daemon_artifact::DaemonArtifactTarget;
+use shared_types::remote_consent::{
+    RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command as Process;
 
 use crate::common;
@@ -230,9 +235,15 @@ fn local_clone_requires_a_live_daemon_before_starting() {
 fn deployment_consent_list_and_revoke_use_cli_grantee_without_repository() {
     let root = tempfile::tempdir().unwrap();
     let data_dir = root.path().join("app-data");
+    let bin = root.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let ssh = bin.join("ssh");
+    fs::write(&ssh, "#!/bin/sh\nprintf 'hostname example\\nuser operator\\nport 22\\n'\n").unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
     let listed = Process::new(env!("CARGO_BIN_EXE_gv"))
         .args(["remote-host", "consent", "list", "--json"])
         .env("GITVANE_DATA_DIR", &data_dir)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .current_dir(root.path())
         .output()
         .unwrap();
@@ -244,13 +255,72 @@ fn deployment_consent_list_and_revoke_use_cli_grantee_without_repository() {
     let revoked = Process::new(env!("CARGO_BIN_EXE_gv"))
         .args(["remote-host", "consent", "revoke", "example", "--json"])
         .env("GITVANE_DATA_DIR", &data_dir)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .current_dir(root.path())
         .output()
         .unwrap();
     assert_eq!(revoked.status.code(), Some(0));
     let reply: Value = serde_json::from_slice(&revoked.stdout).unwrap();
     assert_eq!(reply["command"], "remote-host.consent.revoke");
-    assert_eq!(reply["result"], false);
+    assert_eq!(reply["result"]["revoked"], false);
+    assert!(reply["result"]["key"].as_str().is_some());
+}
+
+#[test]
+fn consent_revoke_resolves_alias_and_proxy_to_the_recorded_key() {
+    const ALIAS: &str = "build-alias";
+    const RESOLVED: &str = "build.example.test";
+    const USER: &str = "builder";
+    const PORT: u16 = 2222;
+    const PROXY: &str = "jump.example.test";
+    const DIGEST: &str = "aa11bb22cc33dd44ee55ff6600778899aabbccddeeff00112233445566778899";
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().join("app-data");
+    let bin = root.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let ssh = bin.join("ssh");
+    fs::write(
+        &ssh,
+        format!("#!/bin/sh\nprintf 'hostname {RESOLVED}\\nuser {USER}\\nport {PORT}\\nproxyjump {PROXY}\\n'\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    let target = RemoteDeploymentTarget::new(RESOLVED.to_owned(), Some(USER.to_owned()), PORT)
+        .unwrap()
+        .with_proxy_jump(Some(PROXY.to_owned()))
+        .unwrap();
+    let approved = RemoteDeploymentConsentRequest::new(
+        target.clone(),
+        vec![RemoteConsentArtifact {
+            target: DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+            binary_version: "1.0.0".to_owned(),
+            protocol_version: 1,
+            sha256: DIGEST.to_owned(),
+            byte_length: 1,
+        }],
+    )
+    .unwrap();
+    let database = store::open_app_sql_store(&data_dir).unwrap();
+    store::record_remote_deployment_consent(&database, store::DurableGrantee::Cli, &approved)
+        .unwrap();
+    drop(database);
+    let output = Process::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["remote-host", "consent", "revoke", ALIAS, "--json"])
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["result"]["key"], target.consent_key());
+    assert_eq!(reply["result"]["revoked"], true);
+    let database = store::open_peer_sql_store(&data_dir).unwrap();
+    assert!(
+        store::list_remote_deployment_consent(&database, store::DurableGrantee::Cli)
+            .unwrap()
+            .grants
+            .is_empty()
+    );
 }
 
 #[test]

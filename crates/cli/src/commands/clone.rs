@@ -58,7 +58,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
                 return Err(Error::Validation { reason: CONSENT_REQUIRED.to_owned() }.into());
             }
             let request = clone_request(url, destination)?;
-            let result = live_client::request(
+            let (result, warning) = live_client::request(
                 global,
                 LiveOperation::StartLocal { request, data_dir: data_dir::app_data_dir()? },
             )
@@ -66,16 +66,17 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             let LiveResult::CloneStarted(start) = result else {
                 return Err(result_mismatch(LOCAL_COMMAND));
             };
-            Output::new(
+            Ok(Output::new(
                 LOCAL_COMMAND,
                 &start,
                 format!("Job {}\nClone {}\n", start.job_id.as_str(), start.destination.as_str()),
-            )
+            )?
+            .with_warning(warning))
         }
         CloneCommand::Remote { connection, url, destination } => {
             let request = clone_request(url, destination)?;
             request.ensure_network_transport()?;
-            let result = live_client::request(
+            let (result, warning) = live_client::request(
                 global,
                 LiveOperation::StartRemote {
                     request,
@@ -86,14 +87,15 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             let LiveResult::CloneStarted(start) = result else {
                 return Err(result_mismatch(REMOTE_COMMAND));
             };
-            Output::new(
+            Ok(Output::new(
                 REMOTE_COMMAND,
                 &start,
                 format!("Job {}\nClone {}\n", start.job_id.as_str(), start.destination.as_str()),
-            )
+            )?
+            .with_warning(warning))
         }
         CloneCommand::Progress { job_id, cursor } => {
-            let result = live_client::request(
+            let (result, warning) = live_client::request(
                 global,
                 LiveOperation::CloneProgress {
                     job_id: RemoteCloneJobId::try_from(job_id)?,
@@ -108,10 +110,10 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             for update in &page.updates {
                 text.push_str(&format!("{update:?}\n"));
             }
-            Output::new(PROGRESS_COMMAND, &page, text)
+            Ok(Output::new(PROGRESS_COMMAND, &page, text)?.with_warning(warning))
         }
         CloneCommand::Cancel { job_id } => {
-            let result = live_client::request(
+            let (result, warning) = live_client::request(
                 global,
                 LiveOperation::CancelClone { job_id: RemoteCloneJobId::try_from(job_id)? },
             )
@@ -119,7 +121,8 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             let LiveResult::CloneCancelled(outcome) = result else {
                 return Err(result_mismatch(CANCEL_COMMAND));
             };
-            Output::new(CANCEL_COMMAND, &outcome, format!("{}\n", outcome.accepted))
+            Ok(Output::new(CANCEL_COMMAND, &outcome, format!("{}\n", outcome.accepted))?
+                .with_warning(warning))
         }
     }
 }

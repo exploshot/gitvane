@@ -27,6 +27,24 @@ const TRUNCATED_GIT_STDOUT_MARKER: &str = "[git stdout truncated: bytes omitted]
 const TRUNCATED_GIT_STDERR_MARKER: &str = "[git stderr truncated: bytes omitted]";
 pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
 const INCOMPLETE_MESSAGE: &str = "command did not complete";
+const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
+
+pub fn settle_live<T>(
+    outcome: Result<T, Failure>,
+    cleanup: Result<(), Failure>,
+) -> Result<(T, Option<String>), Failure> {
+    match (outcome, cleanup) {
+        (Ok(value), Ok(())) => Ok((value, None)),
+        (Ok(value), Err(cleanup)) => {
+            Ok((value, Some(format!("{LIVE_CLEANUP_FAILED}: {}", cleanup.message()))))
+        }
+        (Err(primary), Ok(())) => Err(primary),
+        (Err(primary), Err(cleanup)) => Err(Failure::Settlement {
+            primary: Box::new(primary),
+            cleanup: Error::Ipc { detail: cleanup.message() },
+        }),
+    }
+}
 
 pub fn exit_code(class: ErrorClass) -> u8 {
     match class {

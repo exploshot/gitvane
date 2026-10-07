@@ -1,4 +1,4 @@
-use gitvane_cli::reply::{EXIT_BUSY, EXIT_INVALID_INPUT, Failure, Reply};
+use gitvane_cli::reply::{EXIT_BUSY, EXIT_INVALID_INPUT, Failure, Output, Reply, settle_live};
 use shared_errors::Error;
 use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
@@ -83,4 +83,25 @@ fn lease_settlement_keeps_remote_primary_and_cleanup_diagnostic() {
     assert_eq!(failure.exit_code(), EXIT_INVALID_INPUT);
     assert!(failure.message().contains("invalid remote input"));
     assert!(failure.message().contains("cleanup failed"));
+}
+
+#[test]
+fn live_start_and_launch_keep_job_ids_when_shutdown_fails() {
+    for (command, job_id) in
+        [("clone.local", "local-clone-fixture-job"), ("remote-host.launch", "worker-fixture-job")]
+    {
+        let (returned, warning) = settle_live(
+            Ok(job_id),
+            Err(Failure::from(Error::Ipc { detail: "shutdown failed".to_owned() })),
+        )
+        .unwrap();
+        let output = Output::new(command, &returned, format!("Job {returned}\n"))
+            .unwrap()
+            .with_warning(warning);
+        assert_eq!(output.exit_code(), 0);
+        let reply: serde_json::Value =
+            serde_json::from_str(&Reply::from_output(&output).to_json().unwrap()).unwrap();
+        assert_eq!(reply["result"], job_id);
+        assert!(reply["warning"].as_str().unwrap().contains("shutdown failed"));
+    }
 }

@@ -151,20 +151,11 @@ impl DeploymentConsentService {
     pub async fn grant_revalidated(
         &self,
         approved_request: RemoteDeploymentConsentRequest,
+        original_target: RemoteDeploymentTarget,
         ssh_binary: PathBuf,
         known_hosts: PathBuf,
     ) -> std::result::Result<RemoteDeploymentConsentGrant, ConsentPreviewFailure> {
-        let target = RemoteDeploymentTarget::new(
-            approved_request.host().to_owned(),
-            approved_request.user().map(str::to_owned),
-            approved_request.port(),
-        )
-        .and_then(|target| {
-            target.with_proxy_command(approved_request.proxy_command().map(str::to_owned))
-        })
-        .and_then(|target| target.with_proxy_jump(approved_request.proxy_jump().map(str::to_owned)))
-        .map_err(|error| Error::Validation { reason: error.to_string() })?;
-        let fresh_request = self.discover_request(target, ssh_binary, known_hosts).await?;
+        let fresh_request = self.discover_request(original_target, ssh_binary, known_hosts).await?;
         if fresh_request != approved_request {
             return Err(Error::Validation { reason: PREVIEW_MISMATCH.to_owned() }.into());
         }

@@ -1,5 +1,5 @@
 use crate::GlobalArgs;
-use crate::reply::{Failure, result_mismatch};
+use crate::reply::{Failure, result_mismatch, settle_live};
 use crate::target::open_host_client;
 use shared_errors::Error;
 use shared_types::remote_protocol::RpcResponse;
@@ -15,22 +15,22 @@ const LIVE_OPERATION: &str = "live controller";
 pub(crate) async fn request(
     global: &GlobalArgs,
     operation: LiveOperation,
-) -> Result<LiveResult, Failure> {
+) -> Result<(LiveResult, Option<String>), Failure> {
     let runtime = runtime_directory(global)?;
     let client = open_host_client(&runtime).await.map_err(|_| controller_unavailable())?;
     let response = client
         .request(client.host_grant().clone(), RepositoryOperation::LiveControl(operation.clone()))
         .await;
-    let closed = client.shutdown().await;
-    let response = response.map_err(|_| controller_unavailable())?;
-    closed.map_err(|_| controller_unavailable())?;
-    match response {
-        RpcResponse::Success(success) => match success.result {
-            RepositoryResult::LiveControl(result) if result.matches(&operation) => Ok(result),
-            _ => Err(result_mismatch(LIVE_OPERATION)),
-        },
-        RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
-    }
+    let closed = client.shutdown().await.map_err(|_| controller_unavailable());
+    let response =
+        response.map_err(|_| controller_unavailable()).and_then(|response| match response {
+            RpcResponse::Success(success) => match success.result {
+                RepositoryResult::LiveControl(result) if result.matches(&operation) => Ok(result),
+                _ => Err(result_mismatch(LIVE_OPERATION)),
+            },
+            RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
+        });
+    settle_live(response, closed)
 }
 
 fn runtime_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {

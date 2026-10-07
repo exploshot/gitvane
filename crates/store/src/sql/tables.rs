@@ -19,6 +19,7 @@ pub const BUS_THREADS_TABLE: &str = "bus_threads";
 pub const BUS_MESSAGES_TABLE: &str = "bus_messages";
 pub const BUS_DELIVERIES_TABLE: &str = "bus_deliveries";
 pub const BUS_CLOCK_STATE_TABLE: &str = "bus_clock_state";
+pub const BUS_RETENTION_CURSOR_TABLE: &str = "bus_retention_cursor";
 pub const MICROVM_SESSIONS_TABLE: &str = "microvm_sessions";
 pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
 pub const REPOSITORY_TABLE: &str = "repository";
@@ -91,7 +92,7 @@ pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_prov
 pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
 pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
-pub const SQL_TABLE_NAMES: [&str; 90] = [
+pub const SQL_TABLE_NAMES: [&str; 91] = [
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,
@@ -114,6 +115,7 @@ pub const SQL_TABLE_NAMES: [&str; 90] = [
     BUS_MESSAGES_TABLE,
     BUS_DELIVERIES_TABLE,
     BUS_CLOCK_STATE_TABLE,
+    BUS_RETENTION_CURSOR_TABLE,
     MICROVM_SESSIONS_TABLE,
     MICROVM_RESIDUE_TABLE,
     RECENT_REPOSITORY_TABLE,

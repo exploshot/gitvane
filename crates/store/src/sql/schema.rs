@@ -221,6 +221,20 @@ diesel::table! {
 }
 
 diesel::table! {
+    bus_retention_cursor (singleton) {
+        singleton -> Integer,
+        sent_at_ms -> BigInt,
+        seq -> BigInt,
+        high_water_sent_at_ms -> Nullable<BigInt>,
+        high_water_seq -> Nullable<BigInt>,
+        receipt_message_id -> Nullable<Text>,
+        receipt_id -> Nullable<Text>,
+        receipt_phase -> Nullable<Text>,
+        receipt_eligible -> Integer,
+    }
+}
+
+diesel::table! {
     bus_principals (id) {
         id -> Text,
         kind -> Text,
@@ -1079,6 +1093,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     agent_run_unread_output,
     agent_run_inbox_wakes,
     bus_clock_state,
+    bus_retention_cursor,
     bus_principals,
     bus_mailboxes,
     bus_grants,

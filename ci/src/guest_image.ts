@@ -5,7 +5,7 @@ const NIX_IMAGE = 'nixos/nix:2.31.2@sha256:29fc5fe207f159ceb0143c25c19c774062fee
 const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'nix/**']
 const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\naccept-flake-config = true'
 const CLOSURE_TOP_COUNT = 20
-const EXPECTED_GUEST_PACKAGES = 8
+const EXPECTED_GUEST_PACKAGES = 10
 
 export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
   const engineMachine = (await dag.container().from(NIX_IMAGE).withExec(['uname', '-m']).stdout()).trim()

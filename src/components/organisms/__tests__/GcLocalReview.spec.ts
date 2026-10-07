@@ -450,6 +450,56 @@ describe('GcLocalReview', () => {
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).not.toBe(LOCAL_PULL_REQUEST_COPY.checksGreen)
   })
 
+  it('shows unavailable dependency and linter reports without a green verdict', async () => {
+    commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
+    commands.runLocalChecks.mockResolvedValue({ status: 'ok', data: {
+      kind: 'Started', data: { run: {
+        head_oid: 'b'.repeat(40), started_at: 1, finished_at: 2,
+        verdict: { kind: 'Red', data: { failed: ['npm-dependencies', 'npm-lint'] } },
+        checks: [
+          { name: 'npm-dependencies', status: { kind: 'Unavailable', data: { reason: 'manifest missing' } }, output_excerpt: '' },
+          { name: 'npm-lint', status: { kind: 'Unavailable', data: { reason: 'manifest missing' } }, output_excerpt: '' },
+        ],
+      } },
+    } })
+    const wrapper = mountReview(reactive(review('checks')))
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksRed)
+    expect(wrapper.findAll('[data-ui="local-review.checks"] li')).toHaveLength(2)
+    expect(wrapper.get('[data-ui="local-review.checks"]').text()).toContain(LOCAL_PULL_REQUEST_COPY.checkUnavailable)
+  })
+
+  it('shows check failure reasons and manifest output as plain text', async () => {
+    commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
+    commands.runLocalChecks.mockResolvedValue({ status: 'ok', data: {
+      kind: 'Started', data: { run: {
+        head_oid: 'b'.repeat(40), started_at: 1, finished_at: 2,
+        verdict: { kind: 'Red', data: { failed: ['cargo-dependencies', 'cargo-lint', 'npm-lint'] } },
+        checks: [
+          { name: 'cargo-dependencies', status: { kind: 'Failed', data: { exitCode: 1 } },
+            output_excerpt: 'two/Cargo.toml: unresolved dependency <script>alert(1)</script>' },
+          { name: 'cargo-lint', status: { kind: 'Unavailable', data: { reason: 'Cargo cache unavailable' } }, output_excerpt: '' },
+          { name: 'npm-lint', status: { kind: 'LaunchFailed', data: { reason: 'Guest refused launch' } },
+            output_excerpt: 'two: launcher output' },
+        ],
+      } },
+    } })
+    const wrapper = mountReview(reactive(review('checks')))
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
+    await flushPromises()
+    const reports = wrapper.findAll('[data-ui="local-review.checks"] li')
+    expect(reports).toHaveLength(3)
+    expect(reports[0]?.get('[data-ui="local-review.check-reason"]').text()).toBe(`${LOCAL_PULL_REQUEST_COPY.checkExitCode}: 1`)
+    expect(reports[0]?.get('[data-ui="local-review.check-output"]').text()).toContain('two/Cargo.toml: unresolved dependency')
+    expect(reports[1]?.get('[data-ui="local-review.check-reason"]').text()).toBe('Cargo cache unavailable')
+    expect(reports[2]?.get('[data-ui="local-review.check-reason"]').text()).toBe('Guest refused launch')
+    expect(reports[2]?.get('[data-ui="local-review.check-output"]').text()).toBe('two: launcher output')
+    expect(wrapper.find('script').exists()).toBe(false)
+  })
+
   it('shows VM unavailability as a local-check refusal', async () => {
     commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
     commands.runLocalChecks.mockResolvedValue({

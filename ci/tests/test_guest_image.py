@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FLAKE = ROOT / 'flake.nix'
 DEFINITION = ROOT / 'nix/agent-guest-image.nix'
+LINT_SMOKE = ROOT / 'nix/guest-lint-smoke.sh'
 DAGGER = ROOT / 'ci/src/guest_image.ts'
 RELAY = ROOT / 'nix/guest-mcp-relay.c'
 WORKFLOW = ROOT / '.github/workflows/guest-image.yml'
@@ -28,10 +29,14 @@ class GuestImageDefinitionTests(unittest.TestCase):
         source = DEFINITION.read_text()
         package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9]+; (?:version = "[0-9]+"; )?\}', source)
         self.assertGreater(len(package_names), 0)
-        self.assertEqual(len(package_names), 9)
+        self.assertEqual(len(package_names), 10)
         self.assertEqual(set(package_names),
                          {'busybox', 'git', 'nodejs', 'python3', 'claude-code',
-                          'codex', 'gitvane-mcp-relay', 'gitvane-task-service', 'gitvane-egress'})
+                          'codex', 'gitvane-mcp-relay', 'gitvane-task-service', 'gitvane-egress',
+                          'rust-toolchain'})
+        expected_packages = re.search(r'const EXPECTED_GUEST_PACKAGES = (\d+)', DAGGER.read_text())
+        self.assertIsNotNone(expected_packages)
+        self.assertEqual(int(expected_packages.group(1)), len(package_names))
         manifest = source.split('manifest = pkgs.writeText', 1)[1].split('closure =', 1)[0]
         self.assertGreater(len(manifest), 0)
         for field in ('arch = system;', 'kernel = {', 'version = kernel.version;',
@@ -74,6 +79,21 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('chown -hR 0:0 root', source)
         self.assertNotIn('systemd', source)
         self.assertNotIn('network', source)
+
+    def test_lint_commands_execute_from_the_built_rootfs(self):
+        source = DEFINITION.read_text()
+        smoke = LINT_SMOKE.read_text()
+        self.assertIn('inherit pkgs pkgsUnstable rustToolchain system;', FLAKE.read_text())
+        self.assertIn('ln -s ${nodejs}/bin/npm root/bin/npm', source)
+        for executable in ('cargo', 'cargo-clippy', 'clippy-driver', 'rustc'):
+            with self.subTest(executable=executable):
+                self.assertIn(f'ln -s ${{rustToolchain}}/bin/{executable} root/bin/{executable}', source)
+        self.assertIn('${busybox}/bin/sh ${./guest-lint-smoke.sh} rootfs.img', source)
+        self.assertIn('debugfs -R "rdump / smoke-root" "$image"', smoke)
+        self.assertIn('proot -R smoke-root', smoke)
+        self.assertIn('cargo clippy --locked --offline -- -D warnings', smoke)
+        self.assertIn('npm run lint', smoke)
+        self.assertIn('test "$(cat smoke-worktree/npm-lint-ran)" = ok', smoke)
 
     def test_relay_connects_to_the_host_over_vsock(self):
         source = RELAY.read_text()

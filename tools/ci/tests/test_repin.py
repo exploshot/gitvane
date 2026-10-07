@@ -14,6 +14,19 @@ SPEC.loader.exec_module(repin)
 
 
 class RepinTests(unittest.TestCase):
+    def test_raw_strings_do_not_hide_following_tests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[test]
+fn before() {}
+const SCRIPT: &str = r#"{"lint":"node -e 'a;b'", "fake":"#[test] fn ghost() {}"}"#;
+const NESTED: &str = r##"a"#; #[test] fn hidden() {}"##;
+#[tokio::test]
+async fn after() {}
+''')
+            self.assertEqual(repin.source_tests(source), ['before', 'after'])
+
     def test_rust_parser_reads_modules_and_cfg_without_counting_comments_or_strings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -5,7 +5,8 @@ use shared_types::{
     LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict, LocalCommitOid, LocalPullRequestId,
     LocalRepositoryIdentity, MAX_LOCAL_CHECK_ARGUMENT_BYTES, MAX_LOCAL_CHECK_ARGUMENTS,
     MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_FAILURE_REASON_BYTES, MAX_LOCAL_CHECK_NAME_BYTES,
-    MAX_LOCAL_CHECK_OUTPUT_BYTES, MAX_LOCAL_CHECK_PROGRAM_BYTES, MAX_LOCAL_CHECK_TIMEOUT_SECS,
+    MAX_LOCAL_CHECK_OUTPUT_BYTES, MAX_LOCAL_CHECK_PROGRAM_BYTES, MAX_LOCAL_CHECK_RUN_RESULTS,
+    MAX_LOCAL_CHECK_TIMEOUT_SECS,
 };
 
 use crate::sql::error::{map_backend_error, write_transaction};
@@ -25,22 +26,12 @@ const PRUNE_SUPERSEDED_RUNS: &str = "DELETE FROM local_check_runs WHERE reposito
 const JSON_ESCAPE_FACTOR: usize = 6;
 const JSON_ARGUMENT_OVERHEAD_BYTES: usize = 3;
 const JSON_ARRAY_OVERHEAD_BYTES: usize = 1;
-const JSON_RUN_RESULT_OVERHEAD_BYTES: usize = 512;
-const JSON_RUN_OVERHEAD_BYTES: usize = 4096;
 const MAX_ARGUMENTS_JSON_STORAGE_BYTES: usize = 1_573_057;
 const MAX_RUN_JSON_STORAGE_BYTES: usize = 12_824_576;
 const MAX_ARGUMENTS_JSON_BYTES: usize = MAX_LOCAL_CHECK_ARGUMENTS
     * (MAX_LOCAL_CHECK_ARGUMENT_BYTES * JSON_ESCAPE_FACTOR + JSON_ARGUMENT_OVERHEAD_BYTES)
     + JSON_ARRAY_OVERHEAD_BYTES;
-const MAX_RUN_JSON_BYTES: usize = MAX_LOCAL_CHECK_DEFINITIONS
-    * ((MAX_LOCAL_CHECK_NAME_BYTES
-        + MAX_LOCAL_CHECK_OUTPUT_BYTES
-        + MAX_LOCAL_CHECK_FAILURE_REASON_BYTES)
-        * JSON_ESCAPE_FACTOR
-        + JSON_RUN_RESULT_OVERHEAD_BYTES)
-    + JSON_RUN_OVERHEAD_BYTES;
 const _: () = assert!(MAX_ARGUMENTS_JSON_BYTES <= MAX_ARGUMENTS_JSON_STORAGE_BYTES);
-const _: () = assert!(MAX_RUN_JSON_BYTES <= MAX_RUN_JSON_STORAGE_BYTES);
 
 #[derive(Queryable, Selectable)]
 #[diesel(table_name = crate::sql::schema::local_check_definitions)]
@@ -238,7 +229,7 @@ fn record_local_check_run_inner(
     validate_run(run)?;
     let run_json = serde_json::to_string(run)
         .map_err(|_| Error::Validation { reason: INVALID_RUN.to_owned() })?;
-    if run_json.len() > MAX_RUN_JSON_BYTES {
+    if run_json.len() > MAX_RUN_JSON_STORAGE_BYTES {
         return Err(Error::Validation { reason: INVALID_RUN.to_owned() });
     }
     let row = DbNewLocalCheckRun {
@@ -331,13 +322,14 @@ fn validate_run(run: &LocalCheckRun) -> Result<()> {
         && run.finished_at >= run.started_at
         && run.head_oid.as_str().len() == COMMIT_OID_BYTES
         && run.head_oid.as_str().bytes().all(|byte| byte.is_ascii_hexdigit())
-        && run.checks.len() <= MAX_LOCAL_CHECK_DEFINITIONS
+        && run.checks.len() <= MAX_LOCAL_CHECK_RUN_RESULTS
         && run.verdict == expected_verdict
         && run.checks.iter().all(|check| {
             valid_text(&check.name, MAX_LOCAL_CHECK_NAME_BYTES)
                 && check.output_excerpt.len() <= MAX_LOCAL_CHECK_OUTPUT_BYTES
                 && match &check.status {
-                    shared_types::LocalCheckStatus::LaunchFailed { reason } => {
+                    shared_types::LocalCheckStatus::LaunchFailed { reason }
+                    | shared_types::LocalCheckStatus::Unavailable { reason } => {
                         !reason.is_empty() && reason.len() <= MAX_LOCAL_CHECK_FAILURE_REASON_BYTES
                     }
                     _ => true,
@@ -368,7 +360,7 @@ impl DbLocalCheckDefinition {
 
 impl DbLocalCheckRun {
     fn into_run(self) -> Result<LocalCheckRun> {
-        if self.run_json.len() > MAX_RUN_JSON_BYTES {
+        if self.run_json.len() > MAX_RUN_JSON_STORAGE_BYTES {
             return Err(Error::Validation { reason: INVALID_RUN.to_owned() });
         }
         let run: LocalCheckRun = serde_json::from_str(&self.run_json)

@@ -1,0 +1,46 @@
+set -eu
+
+image="$1"
+mkdir -p smoke-root smoke-worktree/src smoke-worktree/node_modules/fixture-helper
+debugfs -R "rdump / smoke-root" "$image"
+test -L smoke-root/bin/cargo
+test -L smoke-root/bin/cargo-clippy
+test -L smoke-root/bin/cc
+test -L smoke-root/bin/npm
+cat > smoke-worktree/Cargo.toml <<'EOF'
+[package]
+name = "guest-lint-smoke"
+version = "0.1.0"
+edition = "2024"
+build = "build.rs"
+EOF
+cat > smoke-worktree/Cargo.lock <<'EOF'
+version = 4
+
+[[package]]
+name = "guest-lint-smoke"
+version = "0.1.0"
+EOF
+cat > smoke-worktree/build.rs <<'EOF'
+fn main() {
+    println!("cargo:rustc-env=GUEST_BUILD_SCRIPT=ready");
+}
+EOF
+cat > smoke-worktree/src/lib.rs <<'EOF'
+pub fn answer() -> &'static str {
+    env!("GUEST_BUILD_SCRIPT")
+}
+EOF
+cat > smoke-worktree/package.json <<'EOF'
+{"name":"guest-lint-smoke","version":"0.1.0","dependencies":{"fixture-helper":"1.0.0"},"scripts":{"lint":"node -e \"if (require('fixture-helper').answer !== 42) process.exit(1); require('fs').writeFileSync('npm-lint-ran', 'ok')\""}}
+EOF
+cat > smoke-worktree/node_modules/fixture-helper/package.json <<'EOF'
+{"name":"fixture-helper","version":"1.0.0"}
+EOF
+cat > smoke-worktree/node_modules/fixture-helper/index.js <<'EOF'
+exports.answer = 42
+EOF
+PROOT_NO_SECCOMP=1 proot -R smoke-root -b "$PWD/smoke-worktree:/worktree" \
+  /bin/sh -ec 'export HOME=/run/gitvane PATH=/bin; cd "$1"; cargo clippy --locked --offline -- -D warnings; npm ls --offline --all; npm run lint' sh /worktree
+test -d smoke-worktree/target/debug/deps
+test "$(cat smoke-worktree/npm-lint-ran)" = ok

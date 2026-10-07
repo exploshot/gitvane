@@ -132,6 +132,8 @@ mod index_lock_retry;
 mod initial_commit_graph;
 #[path = "../line_staging.rs"]
 mod line_staging;
+#[path = "../local_check_git_cache.rs"]
+mod local_check_git_cache;
 #[path = "../local_check_worktree.rs"]
 mod local_check_worktree;
 #[path = "../local_pull_request.rs"]

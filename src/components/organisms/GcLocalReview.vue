@@ -22,6 +22,7 @@ import { useShellStore } from '@/stores/shell'
 import type { LocalMergeConfirmationOperation } from '@/constants/destructiveConfirmation'
 import {
   LOCAL_PULL_REQUEST_COPY as copy,
+  localCheckReason,
   localCheckStatusCopy,
   localCheckVerdictCopy,
 } from '@/constants/localPullRequests'
@@ -332,6 +333,8 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
         <li v-for="check in review.checkRun.checks" :key="check.name">
           <span>{{ check.name }}</span>
           <span>{{ localCheckStatusCopy(check.status) }}</span>
+          <p v-if="localCheckReason(check.status)" data-ui="local-review.check-reason">{{ localCheckReason(check.status) }}</p>
+          <pre v-if="check.output_excerpt" class="local-review-check-report" data-ui="local-review.check-output">{{ check.output_excerpt }}</pre>
         </li>
       </ul>
       <GcButton :disabled="review.checksLoading" data-ui="local-review.run-checks" @click="localPullRequests.runChecks(tabId)">
@@ -379,6 +382,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
 .local-review-section, .local-review-thread { display: grid; gap: var(--gc-size-8); overflow: auto; }
 .local-review-section strong { color: var(--gc-tx2); }
 .local-review-thread { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-8); }
+.local-review-check-report { max-height: var(--gc-size-238); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .local-review-actions, .local-review-merge { display: flex; align-items: end; gap: var(--gc-size-8); }
 .local-review-actions input, .local-review-merge input { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); padding: var(--gc-size-6); color: var(--gc-tx); }
 .agent-suggestion-marker { color: var(--gc-ac); font-size: var(--gc-size-12); }

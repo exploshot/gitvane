@@ -7653,6 +7653,8 @@ name = "workspace-runtime"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "base64 0.22.1",
+ "dependency-insights",
  "diesel",
  "flate2",
  "getrandom 0.3.4",
@@ -7663,6 +7665,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "shared-errors",
  "shared-types",
@@ -7670,6 +7673,8 @@ dependencies = [
  "store",
  "tempfile",
  "tokio",
+ "toml 0.8.23",
+ "url",
  "workspace-runtime",
 ]
 

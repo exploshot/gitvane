@@ -1178,7 +1178,8 @@ async fn direct_runner_fixture(argument: &str) -> (Fixture, Arc<DirectProcessRun
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("lease service"),
     );
-    let runner = Arc::new(DirectProcessRunner::new(Arc::clone(&leases)));
+    let runner =
+        Arc::new(DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&fixture.store)));
     let service_runner: Arc<dyn AgentRunner> = runner.clone();
     fixture.services = RunServices::new(
         Arc::clone(&fixture.scope),
@@ -1440,7 +1441,7 @@ fn restart_with_proofs(
             .expect("restart lease service"),
     );
     let runner: Arc<dyn AgentRunner> = Arc::new(ProvenDeadRunner {
-        direct: DirectProcessRunner::new(Arc::clone(&leases)),
+        direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&reopened)),
         proofs: runs.iter().map(|run| (run.run.run_id, run.run.attempt)).collect(),
     });
     let restarted = RunServices::new(
@@ -5744,7 +5745,7 @@ async fn reconciliation_retries_recovery_retirement_after_terminal_commit() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let completed = Arc::new(AtomicBool::new(false));
     let runner: Arc<dyn AgentRunner> = Arc::new(CompletionRetryRunner {
-        direct: DirectProcessRunner::new(Arc::clone(&leases)),
+        direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)),
         attempts: Arc::clone(&attempts),
         completed: Arc::clone(&completed),
     });
@@ -5888,7 +5889,7 @@ async fn reconciliation_retries_failed_transition_with_recoverable_proof() {
     let completed = Arc::new(AtomicBool::new(false));
     let failures = Arc::new(AtomicUsize::new(ONE_RECONCILE_FAILURE));
     let runner: Arc<dyn AgentRunner> = Arc::new(CompletionRetryRunner {
-        direct: DirectProcessRunner::new(Arc::clone(&leases)),
+        direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)),
         attempts: Arc::clone(&attempts),
         completed: Arc::clone(&completed),
     });

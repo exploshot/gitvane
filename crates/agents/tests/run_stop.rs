@@ -18,7 +18,7 @@ use shared_types::microvm::{
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use store::{AgentRunRecord, SqlStore, open_app_sql_store};
+use store::{AgentRunRecord, SqlStore, open_app_sql_store, open_peer_sql_store};
 use tokio::sync::watch;
 
 const FIRST_TIME: i64 = 100;
@@ -236,8 +236,10 @@ async fn lost_process_handle_without_exit_evidence_stays_blocked() {
     let current = prepared(&store, false).await;
     let leases =
         Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("leases"));
-    let lifecycle =
-        RunLifecycle::new(Arc::clone(&store), Arc::new(DirectProcessRunner::new(leases)));
+    let lifecycle = RunLifecycle::new(
+        Arc::clone(&store),
+        Arc::new(DirectProcessRunner::new(leases, Arc::clone(&store))),
+    );
     let grant = permit();
     let blocked = lifecycle
         .reconcile_one(current, scope(&grant), ReconcileObservation::LostHandle, NEXT_TIME)
@@ -246,6 +248,33 @@ async fn lost_process_handle_without_exit_evidence_stays_blocked() {
     assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
     assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
     assert_eq!(blocked.ended_at_ms, None);
+}
+
+#[tokio::test]
+async fn fresh_direct_runner_reconciles_a_durable_exit_proof() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let current = prepared(&store, false).await;
+    store
+        .record_agent_run_process_exit(run_id(), current.run.attempt, FIRST_FENCE)
+        .await
+        .expect("persist exit observation");
+    drop(store);
+    let reopened = Arc::new(open_peer_sql_store(scratch.path()).expect("reopened store"));
+    let leases =
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("leases"));
+    let lifecycle = RunLifecycle::new(
+        Arc::clone(&reopened),
+        Arc::new(DirectProcessRunner::new(leases, Arc::clone(&reopened))),
+    );
+    let grant = permit();
+    let settled = lifecycle
+        .reconcile_one(current, scope(&grant), ReconcileObservation::LostHandle, NEXT_TIME)
+        .await
+        .expect("reconcile observed exit");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(settled.ended_at_ms, Some(NEXT_TIME));
 }
 
 #[tokio::test]

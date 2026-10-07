@@ -313,7 +313,7 @@ fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
     let leases = Arc::new(
         LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("lease service"),
     );
-    RunLifecycle::new(store, Arc::new(DirectProcessRunner::new(leases)))
+    RunLifecycle::new(Arc::clone(&store), Arc::new(DirectProcessRunner::new(leases, store)))
 }
 
 struct FencedRunner(IsolationClass);

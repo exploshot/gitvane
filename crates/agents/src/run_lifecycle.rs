@@ -1,10 +1,13 @@
 use crate::AccountLease;
 use crate::microvm::session::McpHostChannel;
 use crate::model_lanes::LaneLaunch;
+use crate::process::{
+    ProcessIdentity, ProcessIdentityRecorder, process_identity_stopped,
+    start_owned_process_raw_recorded,
+};
 use crate::{
     LeaseService, OwnedProcess, PublicationPermit, RawOutputReceiver, RawOutputUpdate,
     RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLaunch, WorkerTiming, WorktreeHandle,
-    start_owned_process_raw,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, create_agent_worktree, identify_agent_worktree,
@@ -27,7 +30,6 @@ use shared_types::microvm::{
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::remote_workers::{WorkerStream, WorkerTaskInput};
 use shared_types::repository_configuration::EffectiveConfiguration;
-use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -652,13 +654,25 @@ pub trait AgentRunner: Send + Sync {
 
 pub struct DirectProcessRunner {
     leases: Arc<LeaseService>,
-    stopped:
-        Arc<StdMutex<HashMap<(AgentRunId, RunAttempt, RepositoryLeaseFence), RunnerStopProof>>>,
+    store: Arc<SqlStore>,
+    #[cfg(feature = "test-support")]
+    fail_start_after_exit: bool,
 }
 
 impl DirectProcessRunner {
-    pub fn new(leases: Arc<LeaseService>) -> Self {
-        Self { leases, stopped: Arc::new(StdMutex::new(HashMap::new())) }
+    pub fn new(leases: Arc<LeaseService>, store: Arc<SqlStore>) -> Self {
+        Self {
+            leases,
+            store,
+            #[cfg(feature = "test-support")]
+            fail_start_after_exit: false,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_start_after_exit_for_test(mut self) -> Self {
+        self.fail_start_after_exit = true;
+        self
     }
 }
 
@@ -669,9 +683,12 @@ impl AgentRunner for DirectProcessRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let leases = Arc::clone(&self.leases);
-        let stopped = Arc::clone(&self.stopped);
+        let store = Arc::clone(&self.store);
+        #[cfg(feature = "test-support")]
+        let fail_start_after_exit = self.fail_start_after_exit;
         Box::pin(async move {
-            tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
+            let runtime =
+                tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
             context.input.validate()?;
             if context.required_isolation != IsolationClass::DirectProcess {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
@@ -695,14 +712,28 @@ impl AgentRunner for DirectProcessRunner {
             let input = serde_json::to_string(&context.input)
                 .map_err(|_| run_error(AgentRunError::InvalidRequest))?;
             launch.input = Some(WorkerTaskInput::try_from(input)?);
+            let recording_store = Arc::clone(&store);
+            let recorder: ProcessIdentityRecorder = Arc::new(move |identity| {
+                let identity_json = serde_json::to_string(&identity)
+                    .map_err(|_| WorkerError::Operation(runner_lost(run_id)))?;
+                runtime
+                    .block_on(recording_store.record_agent_run_process_identity(
+                        run_id,
+                        attempt,
+                        fence.get(),
+                        identity_json,
+                    ))
+                    .map_err(WorkerError::Operation)
+            });
             let (process, output) = tokio::task::spawn_blocking(move || {
-                start_owned_process_raw(
+                start_owned_process_raw_recorded(
                     leases,
                     context.worktree_handle,
                     &context.owner,
                     &context.task,
                     context.timing,
                     launch,
+                    recorder,
                 )
             })
             .await
@@ -722,10 +753,26 @@ impl AgentRunner for DirectProcessRunner {
                 _ => runner_lost(run_id),
             })?;
             let process = Arc::new(process);
+            #[cfg(feature = "test-support")]
+            let mut output = output;
+            #[cfg(feature = "test-support")]
+            if fail_start_after_exit {
+                loop {
+                    match output.recv().await {
+                        Some(RawOutputUpdate::Finished { .. }) => break,
+                        Some(_) => {}
+                        None => return Err(stop_unconfirmed(run_id)),
+                    }
+                }
+                process.fail_readiness_for_test();
+            }
             if process.wait_started().await.is_err() {
                 process.cancel();
                 return match process.wait().await {
-                    Ok(_) => Err(runner_lost(run_id)),
+                    Ok(_) => {
+                        store.record_agent_run_process_exit(run_id, attempt, fence.get()).await?;
+                        Err(runner_lost(run_id))
+                    }
                     Err(_) => Err(stop_unconfirmed(run_id)),
                 };
             }
@@ -748,14 +795,10 @@ impl AgentRunner for DirectProcessRunner {
                     Err(_) => RunnerLiveness::Unknown,
                 };
                 if matches!(settled, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced) {
-                    match stopped.lock() {
-                        Ok(mut proofs) => {
-                            proofs.insert(
-                                (run_id, attempt, fence),
-                                RunnerStopProof::owned_process_exited(run_id, attempt, fence),
-                            );
-                        }
-                        Err(_) => eprintln!("agent run exit proof unavailable: {run_id}"),
+                    if let Err(error) =
+                        store.record_agent_run_process_exit(run_id, attempt, fence.get()).await
+                    {
+                        eprintln!("agent run exit proof unavailable: {error}");
                     }
                 }
                 status.send_replace(settled);
@@ -802,20 +845,36 @@ impl AgentRunner for DirectProcessRunner {
         attempt: RunAttempt,
         fence: RepositoryLeaseFence,
     ) -> AgentRunFuture<Option<RunnerStopProof>> {
-        let result = self
-            .stopped
-            .lock()
-            .map_err(|_| runner_lost(run_id))
-            .map(|proofs| proofs.get(&(run_id, attempt, fence)).copied());
-        Box::pin(async move { result })
+        let store = Arc::clone(&self.store);
+        Box::pin(async move {
+            let recorded =
+                store.get_agent_run_process_identity(run_id, attempt, fence.get()).await?;
+            let Some(recorded) = recorded else {
+                return Ok(None);
+            };
+            if recorded.observed_exit {
+                return Ok(Some(RunnerStopProof::owned_process_exited(run_id, attempt, fence)));
+            }
+            let Some(identity_json) = recorded.identity_json else {
+                return Ok(None);
+            };
+            let identity: ProcessIdentity =
+                serde_json::from_str(&identity_json).map_err(|_| stop_unconfirmed(run_id))?;
+            let stopped = tokio::task::spawn_blocking(move || process_identity_stopped(&identity))
+                .await
+                .map_err(|_| stop_unconfirmed(run_id))?
+                .map_err(|_| stop_unconfirmed(run_id))?;
+            Ok(stopped.then(|| RunnerStopProof::owned_process_exited(run_id, attempt, fence)))
+        })
     }
 
     fn complete_recovery(&self, proof: RunnerStopProof) -> AgentRunFuture<()> {
-        let result =
-            self.stopped.lock().map_err(|_| runner_lost(proof.run_id)).map(|mut proofs| {
-                proofs.remove(&(proof.run_id, proof.attempt, proof.fence));
-            });
-        Box::pin(async move { result })
+        let store = Arc::clone(&self.store);
+        Box::pin(async move {
+            store
+                .clear_agent_run_process_identity(proof.run_id, proof.attempt, proof.fence.get())
+                .await
+        })
     }
 }
 

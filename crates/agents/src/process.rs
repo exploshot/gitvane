@@ -9,6 +9,7 @@ use rustix::pipe::pipe;
 use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, fchdir, kill_process_group, test_kill_process_group, waitid,
 };
+use serde::{Deserialize, Serialize};
 use shared_errors::microvm::{ResidueKind, TeardownResidue};
 use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage};
@@ -77,6 +78,130 @@ const STATUS_UNMAPPED: &str = "worker process status has no exit code or signal"
 const OUTCOME_REPEATED: &str = "worker process outcome was already recorded";
 const GROUP_RETAINED: &str = "process group outlived the drain deadline; worktree retained";
 const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
+#[cfg(target_os = "linux")]
+const PROCESS_START_FIELD_INDEX: usize = 19;
+#[cfg(target_os = "macos")]
+const MICROS_PER_SECOND: u64 = 1_000_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ProcessIdentity {
+    pid: u32,
+    start_time: u64,
+    boot_id: String,
+}
+
+pub(crate) type ProcessIdentityRecorder =
+    Arc<dyn Fn(ProcessIdentity) -> WorkerResult<()> + Send + Sync>;
+
+fn process_boot_id() -> WorkerResult<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let value = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        let value = value.trim();
+        if value.is_empty() {
+            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        }
+        Ok(value.to_owned())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut boot = unsafe { std::mem::zeroed::<libc::timeval>() };
+        let mut length = std::mem::size_of::<libc::timeval>();
+        let result = unsafe {
+            libc::sysctlbyname(
+                c"kern.boottime".as_ptr(),
+                (&mut boot as *mut libc::timeval).cast(),
+                &mut length,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if result != 0 || length != std::mem::size_of::<libc::timeval>() {
+            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, std::io::Error::last_os_error()));
+        }
+        Ok(format!("{}:{}", boot.tv_sec, boot.tv_usec))
+    }
+}
+
+fn process_start_time(pid: u32) -> WorkerResult<Option<u64>> {
+    #[cfg(target_os = "linux")]
+    {
+        let data = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(data) => data,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(fault(WORKER_PROCESS_WAIT_OPERATION, error)),
+        };
+        let fields = data
+            .rsplit_once(')')
+            .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?
+            .1;
+        let value = fields
+            .split_whitespace()
+            .nth(PROCESS_START_FIELD_INDEX)
+            .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?
+            .parse::<u64>()
+            .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        Ok(Some(value))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let raw_pid =
+            i32::try_from(pid).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
+        let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>())
+            .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+        let read = unsafe {
+            libc::proc_pidinfo(
+                raw_pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                size,
+            )
+        };
+        if read == 0
+            && unsafe { libc::kill(raw_pid, 0) } == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        {
+            return Ok(None);
+        }
+        if read != size || info.pbi_pid != pid {
+            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        }
+        let start = info
+            .pbi_start_tvsec
+            .checked_mul(MICROS_PER_SECOND)
+            .and_then(|seconds| seconds.checked_add(info.pbi_start_tvusec))
+            .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
+        Ok(Some(start))
+    }
+}
+
+fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
+    let boot_id = process_boot_id()?;
+    let start_time = process_start_time(pid)?
+        .filter(|start| *start > 0)
+        .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
+    Ok(ProcessIdentity { pid, start_time, boot_id })
+}
+
+pub(crate) fn process_identity_stopped(identity: &ProcessIdentity) -> WorkerResult<bool> {
+    if identity.pid == 0 || identity.start_time == 0 || identity.boot_id.is_empty() {
+        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+    }
+    if process_boot_id()? != identity.boot_id {
+        return Ok(true);
+    }
+    if process_start_time(identity.pid)? == Some(identity.start_time) {
+        return Ok(false);
+    }
+    let raw_pid =
+        i32::try_from(identity.pid).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
+    let group = Pid::from_raw(raw_pid)
+        .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
+    Ok(!group_alive(group)?)
+}
 
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;
 pub type RawOutputReceiver = Receiver<RawOutputUpdate>;
@@ -715,6 +840,8 @@ pub struct OwnedProcess {
     worker: OwnedWorker,
     outcome: Arc<OnceLock<WorkerOutcome>>,
     readiness: watch::Receiver<LaunchStatus>,
+    #[cfg(feature = "test-support")]
+    force_start_failure: AtomicBool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -724,6 +851,10 @@ enum LaunchStatus {
     Failed,
 }
 impl OwnedProcess {
+    #[cfg(feature = "test-support")]
+    pub(crate) fn fail_readiness_for_test(&self) {
+        self.force_start_failure.store(true, Ordering::Release);
+    }
     pub fn id(&self) -> LeaseId {
         self.worker.id()
     }
@@ -731,6 +862,10 @@ impl OwnedProcess {
         self.worker.cancel();
     }
     pub async fn wait_started(&self) -> WorkerResult<()> {
+        #[cfg(feature = "test-support")]
+        if self.force_start_failure.load(Ordering::Acquire) {
+            return Err(WorkerError::JoinFailed);
+        }
         let mut readiness = self.readiness.clone();
         loop {
             let status = *readiness.borrow_and_update();
@@ -765,20 +900,29 @@ pub fn start_owned_process(
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
     let (process, output, _) =
-        start_owned_process_inner(service, worktree, owner, task, timing, launch, false)?;
+        start_owned_process_inner(service, worktree, owner, task, timing, launch, false, None)?;
     Ok((process, output))
 }
 
-pub fn start_owned_process_raw(
+pub(crate) fn start_owned_process_raw_recorded(
     service: Arc<LeaseService>,
     worktree: WorktreeHandle,
     owner: &str,
     task: &str,
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
+    recorder: ProcessIdentityRecorder,
 ) -> WorkerResult<(OwnedProcess, RawOutputReceiver)> {
-    let (process, _, raw) =
-        start_owned_process_inner(service, worktree, owner, task, timing, launch, true)?;
+    let (process, _, raw) = start_owned_process_inner(
+        service,
+        worktree,
+        owner,
+        task,
+        timing,
+        launch,
+        true,
+        Some(recorder),
+    )?;
     Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
 }
 
@@ -790,6 +934,7 @@ fn start_owned_process_inner(
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
     raw: bool,
+    recorder: Option<ProcessIdentityRecorder>,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver, Option<RawOutputReceiver>)> {
     if !cfg!(feature = "test-support") {
         return Err(WorkerError::Operation(Error::MicroVmRefused {
@@ -830,7 +975,7 @@ fn start_owned_process_inner(
         Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
         move |context| {
             admitted.store(true, Ordering::Release);
-            run(context, launch, pinned, sink, recorded, ready_sender)
+            run(context, launch, pinned, sink, recorded, ready_sender, recorder)
         },
         move || {
             if let Some(outcome) = final_outcome(&finished, &entered) {
@@ -841,7 +986,17 @@ fn start_owned_process_inner(
             }
         },
     )?;
-    Ok((OwnedProcess { worker, outcome, readiness: ready_receiver }, receiver, raw_receiver))
+    Ok((
+        OwnedProcess {
+            worker,
+            outcome,
+            readiness: ready_receiver,
+            #[cfg(feature = "test-support")]
+            force_start_failure: AtomicBool::new(false),
+        },
+        receiver,
+        raw_receiver,
+    ))
 }
 
 fn run(
@@ -851,12 +1006,13 @@ fn run(
     sink: OutputSink,
     outcome: Arc<OnceLock<WorkerOutcome>>,
     readiness: watch::Sender<LaunchStatus>,
+    recorder: Option<ProcessIdentityRecorder>,
 ) -> WorkerResult<()> {
     let (report, reported) = sync_channel(1);
     let recorded = Arc::clone(&outcome);
     let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
         let result = match catch_unwind(AssertUnwindSafe(|| {
-            monitor_inner(context, &launch, &pinned, sink, &recorded, &readiness)
+            monitor_inner(context, &launch, &pinned, sink, &recorded, &readiness, recorder.as_ref())
         })) {
             Ok(result) => result,
             Err(_) => {
@@ -879,6 +1035,7 @@ fn monitor_inner(
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
     readiness: &watch::Sender<LaunchStatus>,
+    recorder: Option<&ProcessIdentityRecorder>,
 ) -> WorkerResult<()> {
     let started = context.begin_mutation().and_then(|permit| {
         let validated_directory = permit.validated_directory()?;
@@ -898,7 +1055,33 @@ fn monitor_inner(
     });
     match started {
         Ok((permit, (child, input_pipe))) => {
+            let mut child = ProcessGuard::new(child);
+            if let Some(recorder) = recorder {
+                let recorded = process_identity(child.child_mut()?.id())
+                    .and_then(|identity| recorder(identity));
+                if let Err(error) = recorded {
+                    let cleanup = child.cleanup(CLEANUP_DEADLINE).and_then(|()| {
+                        if group_alive(child.group)? {
+                            return Err(WorkerError::ProcessGroupRetentionTimedOut);
+                        }
+                        child.confirm_group_gone();
+                        Ok(())
+                    });
+                    readiness.send_replace(LaunchStatus::Failed);
+                    return launch_failed(
+                        outcome,
+                        match cleanup {
+                            Ok(()) => error,
+                            Err(cleanup) => chain(error, cleanup),
+                        },
+                    );
+                }
+            }
             readiness.send_replace(LaunchStatus::Ready);
+            let child = child
+                .child
+                .take()
+                .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
             settle(&context, permit, child, input_pipe, launch, sink, outcome)
         }
         Err(error) => {

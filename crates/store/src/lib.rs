@@ -147,7 +147,8 @@ pub use job_sequence_ledger::JobSequenceLedger;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::agent_runs::{
-    AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRecordPage, AgentRunRepository,
+    AGENT_RUN_PAGE_LIMIT, AgentRunProcessIdentity, AgentRunRecord, AgentRunRecordPage,
+    AgentRunRepository,
 };
 pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,

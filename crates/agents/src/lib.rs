@@ -29,7 +29,7 @@ pub use process::{
     WORKER_PROCESS_OUTPUT_OPERATION, WORKER_PROCESS_RUNTIME_OPERATION,
     WORKER_PROCESS_SIGNAL_OPERATION, WORKER_PROCESS_WAIT_OPERATION, WorkerOutputReceiver,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, start_owned_contained_worker,
-    start_owned_process, start_owned_process_raw,
+    start_owned_process,
 };
 mod vendor_auth_probe;
 pub use vendor_auth_probe::vendor_auth_probe;

@@ -417,7 +417,7 @@ impl RunServices {
         let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
         #[cfg(feature = "test-support")]
         let runner: Arc<dyn AgentRunner> =
-            Arc::new(agents::DirectProcessRunner::new(Arc::clone(&leases)));
+            Arc::new(agents::DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)));
         if capacity == 0 {
             return Err(run_error(AgentRunError::InvalidRequest));
         }

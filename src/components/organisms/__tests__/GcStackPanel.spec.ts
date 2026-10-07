@@ -430,7 +430,7 @@ async function importPreviewPanel(preview: StackImportPreview) {
   await flushPromises()
   await mounted.wrapper.get('[data-stack-open-import-preview]').trigger('click')
   await flushPromises()
-  expect(mounted.wrapper.get('[data-ui="stacks.import-preview"]').exists()).toBe(true)
+  expect(mounted.wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(true)
   return mounted
 }
 

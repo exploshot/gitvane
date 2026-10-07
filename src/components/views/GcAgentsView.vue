@@ -54,7 +54,7 @@ const authorMessage = ref<string | null>(null)
 const authorError = ref<string | null>(null)
 
 watch(() => repository.repoPath, path => {
-  if (!firstRepository) selectRun(null)
+  if (!firstRepository && path !== null) selectRun(null)
   firstRepository = false
   authorError.value = null
   authorMessage.value = null

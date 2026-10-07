@@ -402,7 +402,7 @@ describe('GcAgentsView', () => {
     expect(shell.repositorySurface).toBe('rebase')
   })
 
-  it('returns home when the repository disappears after opening a run', async () => {
+  it('keeps historical run surfaces open when the repository disappears and returns home', async () => {
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
     repository.repoPath = AGENT_TEST_REPOSITORY
@@ -411,12 +411,25 @@ describe('GcAgentsView', () => {
     shell.navigate({ view: 'repository', surface: 'rebase' })
     shell.navigate({ view: 'review', surface: shell.repositorySurface })
     shell.openAgentRun(agentRun().runId)
-    repository.repoPath = null
     const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
+
+    repository.repoPath = null
     await flushPromises()
 
     expect(shell.canGoBack).toBe(true)
     expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-workspace"]').text()).toContain(agentRun().runId)
+    expect(wrapper.find('[data-ui="agent-tooling.panel"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
+    expect(wrapper.get('[data-ui="agent-workspace.workbench"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(agentRun().runId)
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.values"]').text()).toContain(agentRun().state)
+    await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain(AGENT_WORKSPACE_COPY.noFlow)
     expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
     expect(shell.activeView).toBe('home')

@@ -359,6 +359,15 @@ impl RepositoryScope {
         Err(refuse_repository(source))
     }
 
+    pub fn granted_common_for_path(&self, path: &Path) -> shared_errors::Result<Option<PathBuf>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries
+            .entries
+            .values()
+            .find(|grant| grant.entry.canonical == path)
+            .and_then(|grant| grant.granted_common.clone()))
+    }
+
     pub fn admitted_worktree_for_common_directory(
         &self,
         common_directory: &Path,

@@ -293,3 +293,13 @@ fn repository_lease_failures_keep_distinct_ipc_codes() {
         assert_eq!(IpcError::from(error).code, expected);
     }
 }
+
+#[test]
+fn advisory_corpus_sync_busy_keeps_distinct_ipc_code() {
+    let error = Error::AdvisoryCorpusSyncBusy;
+    let ipc = IpcError::from(&error);
+
+    assert_eq!(ipc.code, IpcErrorCode::AdvisoryCorpusSyncBusy);
+    assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
+    assert_eq!(error.class(), shared_errors::ErrorClass::Busy);
+}

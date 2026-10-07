@@ -1567,6 +1567,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "stash_mutation_refused" => Ok(IpcErrorCode::StashMutationRefused),
         "subtree_rollback_failed" => Ok(IpcErrorCode::SubtreeRollbackFailed),
         "repository_scope_busy" => Ok(IpcErrorCode::RepositoryScopeBusy),
+        "advisory_corpus_sync_busy" => Ok(IpcErrorCode::AdvisoryCorpusSyncBusy),
         "repository_lease_state_unavailable" => Ok(IpcErrorCode::RepositoryLeaseStateUnavailable),
         "repository_lease_closed" => Ok(IpcErrorCode::RepositoryLeaseClosed),
         "repository_lease_pending" => Ok(IpcErrorCode::RepositoryLeasePending),

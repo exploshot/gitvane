@@ -50,7 +50,7 @@ async fn local_job_progress_and_cancel_use_the_in_process_scheduler() {
             .await
     });
     ready_receiver.await.unwrap();
-    let target = Target::Local(local);
+    let target = Target::Local(Box::new(local));
     let progress = target.job_progress(&job).await.unwrap();
     assert_eq!(progress.job, job);
     assert_eq!(progress.phase, JobPhase::Running);
@@ -86,7 +86,7 @@ async fn local_job_control_refuses_a_new_grant_at_the_same_repository_path() {
     let identity = repository_identity_from_directory(&path).unwrap();
     assert!(scope.remove(&identity).unwrap().is_some());
     scope.grant_repository_identity(identity, &path, GrantSource::HostConfiguration).unwrap();
-    let target = Target::Local(local);
+    let target = Target::Local(Box::new(local));
     assert!(matches!(
         target.job_progress(&job).await,
         Err(Failure::Local(Error::RepositoryNotInSession { .. }))

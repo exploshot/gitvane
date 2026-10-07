@@ -221,7 +221,7 @@ async fn local_review_commands_report_unavailable_after_open_repository_disappea
     let commands = review_commands_for_repository(&fixture.path, fixture.head);
     std::fs::rename(&fixture.path, fixture.temp.path().join("parked-repository"))
         .expect("park repository");
-    let target = gitvane_cli::target::Target::Local(local);
+    let target = gitvane_cli::target::Target::Local(Box::new(local));
     for (command, expected_command, expected_operation) in commands {
         let output = gitvane_cli::commands::review_local::run(command, &target)
             .await
@@ -285,7 +285,7 @@ async fn local_review_rejects_a_different_existing_repository_as_invalid_input()
             },
         },
     ];
-    let target = gitvane_cli::target::Target::Local(local);
+    let target = gitvane_cli::target::Target::Local(Box::new(local));
     for command in commands {
         let error = gitvane_cli::commands::review_local::run(command, &target)
             .await
@@ -433,7 +433,7 @@ async fn local_review_agent_start_command_reports_unavailable_when_open_reposito
     };
     let output = gitvane_cli::commands::review_local::run(
         command,
-        &gitvane_cli::target::Target::Local(local),
+        &gitvane_cli::target::Target::Local(Box::new(local)),
     )
     .await
     .expect("typed command outcome");
@@ -470,7 +470,7 @@ async fn local_review_agent_list_reports_unavailable_when_repository_disappears_
         };
         let output = gitvane_cli::commands::review_local::run(
             command,
-            &gitvane_cli::target::Target::Local(local),
+            &gitvane_cli::target::Target::Local(Box::new(local)),
         )
         .await
         .expect("typed list outcome");
@@ -510,7 +510,7 @@ async fn local_review_agent_settle_reports_unavailable_when_repository_disappear
         };
         let output = gitvane_cli::commands::review_local::run(
             command,
-            &gitvane_cli::target::Target::Local(local),
+            &gitvane_cli::target::Target::Local(Box::new(local)),
         )
         .await
         .expect("typed settle outcome");
@@ -620,7 +620,7 @@ async fn local_review_latest_check_reports_unavailable_when_repository_disappear
         };
         let output = gitvane_cli::commands::review_local::run(
             command,
-            &gitvane_cli::target::Target::Local(local),
+            &gitvane_cli::target::Target::Local(Box::new(local)),
         )
         .await
         .expect("typed latest outcome");
@@ -706,7 +706,7 @@ async fn dependency_analyze_refuses_git_replacement_after_target_selection() {
     }));
     let result = gitvane_cli::commands::dependency::run(
         gitvane_cli::commands::dependency::DependencyCommand::Analyze { scope },
-        &gitvane_cli::target::Target::Local(local),
+        &gitvane_cli::target::Target::Local(Box::new(local)),
         false,
     )
     .await;

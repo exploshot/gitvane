@@ -3,7 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
-import { ISSUE_ROW_HEIGHT_PX, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import { ISSUE_ROW_HEIGHT_PX, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -59,7 +59,7 @@ it('loads the OAuth-connected remote provider issues without a tracker project k
   await flushPromises()
 
   expect(ipc.mapProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.fullPath)
-  expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null)
+  expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null, 'open')
   expect(ipc.listAssignedIssueTrackerIssues).not.toHaveBeenCalled()
   expect(wrapper.findAll('li')).toHaveLength(1)
   expect(wrapper.find('script').exists()).toBe(false)
@@ -85,7 +85,7 @@ it('uses the linked GitLab account for a GitLab remote', async () => {
   await flushPromises()
 
   expect(ipc.mapProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.fullPath)
-  expect(ipc.listProviderIssues).toHaveBeenCalledWith(gitlabRepository, null)
+  expect(ipc.listProviderIssues).toHaveBeenCalledWith(gitlabRepository, null, 'open')
 })
 
 it('loads issues for a connected remote without a cached provider repository', async () => {
@@ -97,7 +97,7 @@ it('loads issues for a connected remote without a cached provider repository', a
   await flushPromises()
 
   expect(ipc.mapProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.fullPath)
-  expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null)
+  expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null, 'open')
   expect(wrapper.findAll('li')).toHaveLength(1)
 })
 
@@ -163,16 +163,16 @@ it('toasts a rejected branch IPC failure for a live remote session', async () =>
   })])
 })
 
-it('toasts a typed repository failure while loading remote branch mentions', async () => {
+it('shows unavailable without a toast when a remote branch path vanishes', async () => {
   const endpoint = 'remote://session/grant'
   ipc.listBranches.mockRejectedValueOnce({ code: 'repository_path_unavailable', message: 'path vanished' })
 
-  mount(GcIssueIntake, { props: { repoPath: endpoint } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: endpoint } })
   await flushPromises()
 
-  expect(useToastStore().items).toEqual([expect.objectContaining({
-    key: `repository-issues:${endpoint}`, kind: 'error', message: copy.loadFailed,
-  })])
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(useToastStore().items).toEqual([])
 })
 
 it('toasts a remote protocol refusal from listBranches', async () => {
@@ -195,7 +195,7 @@ it('loads provider issues for a remote endpoint without looking up local tracker
   await flushPromises()
 
   expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledWith(endpoint)
-  expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null)
+  expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null, 'open')
   expect(ipc.getIssueTrackerBindings).not.toHaveBeenCalled()
   expect(wrapper.findAll('li')).toHaveLength(1)
   expect(useToastStore().items).toEqual([])
@@ -251,7 +251,7 @@ it('pages provider issues and records a failed refresh in the existing task and 
   await flushPromises()
   await wrapper.get('.pages button:last-child').trigger('click')
   await flushPromises()
-  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, 'https://api.github.com/page=2')
+  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, 'https://api.github.com/page=2', 'open')
 
   ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Denied' } })
   await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
@@ -277,7 +277,7 @@ it('offers Next when a pull-request-only scan has more provider pages', async ()
   await wrapper.get('.pages button:last-child').trigger('click')
   await flushPromises()
 
-  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, following)
+  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, following, 'open')
   expect(wrapper.findAll('li')).toHaveLength(1)
   expect(wrapper.text()).not.toContain(copy.continue)
 })
@@ -295,7 +295,7 @@ it('retains Previous after a failed request and restores the prior page on retry
   await wrapper.get('.pages button:first-child').trigger('click')
   await flushPromises()
 
-  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, null)
+  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, null, 'open')
   expect(wrapper.text()).toContain('Later issue')
   expect(wrapper.get('.pages button:first-child').attributes('disabled')).toBeUndefined()
   expect(wrapper.text()).not.toContain('Previous denied')
@@ -520,6 +520,29 @@ it('looks up a closed GitHub issue mentioned by multiple branches without fetchi
   expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
   expect(wrapper.text()).toContain('Closed GitHub issue')
   expect(wrapper.text()).toContain('closed')
+})
+
+it.each(['gitHub', 'gitLab'] as const)('lists unmentioned closed %s issues from the selected provider', async kind => {
+  const selectedAccount = kind === 'gitHub' ? account : { ...account, connectionId: 'gitlab|2', kind: 'gitLab',
+    apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com' }
+  const selectedRepository = { ...repository, connectionId: selectedAccount.connectionId }
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [selectedAccount], unavailable: [] } })
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: selectedRepository })
+  const closed = { ...issue, number: 978, id: '978', title: 'Unmentioned closed issue', state: 'closed', source: kind }
+  ipc.listProviderIssues.mockImplementation(async (_target: unknown, _cursor: unknown, state: string) => ({
+    status: 'ok', data: { items: state === 'closed' ? [closed] : [issue], nextCursor: null },
+  }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue source"]').setValue(kind === 'gitHub' ? 'github' : 'gitlab')
+  await wrapper.findAll('.issue-pill').find(button => button.text() === copy.closed)!.trigger('click')
+  await flushPromises()
+
+  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(selectedRepository, null, 'closed')
+  expect(ipc.getProviderIssue).not.toHaveBeenCalled()
+  expect(wrapper.findAll('.issue-row')).toHaveLength(1)
+  expect(wrapper.text()).toContain('Unmentioned closed issue')
+  expect(wrapper.text()).not.toContain(copy.closedLimited)
 })
 
 it('looks up a closed GitLab issue mentioned by a branch', async () => {
@@ -835,6 +858,126 @@ it('syncs issues on a visibility-safe timer and keeps manual refresh available',
     await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
     await flushPromises()
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(3)
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
+it('shows an unavailable state and clears old rows when automatic provider sync loses the repository', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('.issue-row')).toHaveLength(1)
+    await wrapper.get('.issue-row').trigger('click')
+    ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'repository_not_found', message: 'repository removed',
+    } })
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await flushPromises()
+
+    expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+    expect(wrapper.text()).toContain(copy.unavailable)
+    expect(wrapper.findAll('.issue-row')).toHaveLength(0)
+    expect(wrapper.find('.issue-detail').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="issues.synced"]').text()).toBe(copy.notSynced)
+    expect(useToastStore().items).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
+it('records repeated automatic provider failures inline and in Background jobs without toasts', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  try {
+    await flushPromises()
+    ipc.listProviderIssues.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Service down' } })
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await flushPromises()
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(wrapper.findAll('[role="status"]').some(status => status.text().includes(copy.loadFailed))).toBe(true)
+    expect(useToastStore().items).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_FAILURE_BACKOFF_MS)
+    await flushPromises()
+    expect(ipc.listProviderIssues).toHaveBeenCalledTimes(3)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useToastStore().items).toEqual([])
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
+it('records automatic YouTrack failures inline and in Background jobs without toasts', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [
+    { repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] },
+  ], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValueOnce({ status: 'ok', data: {
+    kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: Date.now(),
+  } })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Tracker down' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  try {
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await flushPromises()
+    expect(useBackgroundTasksStore().failures).toEqual([expect.objectContaining({ subject: copy.youtrack })])
+    expect(wrapper.findAll('[role="status"]').some(status => status.text().includes(copy.trackerFailed))).toBe(true)
+    expect(useToastStore().items).toEqual([])
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
+it('reloads the viewed provider page and retains its selection during automatic sync', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const later = { ...issue, number: 974, id: '974', title: 'Later page issue' }
+  const second = 'https://api.github.com/repos/exploshot/next-git-gui/issues?page=2&state=open'
+  ipc.listProviderIssues.mockResolvedValueOnce({ status: 'ok', data: { items: [issue], nextCursor: second } })
+  ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [later], nextCursor: null } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  try {
+    await flushPromises()
+    await wrapper.get('.pages button:last-child').trigger('click')
+    await flushPromises()
+    await wrapper.get('.issue-row').trigger('click')
+    expect(wrapper.get('.issue-detail').text()).toContain('Later page issue')
+
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await flushPromises()
+    expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, second, 'open')
+    expect(wrapper.get('.issue-row').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('.issue-detail').text()).toContain('Later page issue')
+    expect(wrapper.get('.pages button:first-child').attributes('disabled')).toBeUndefined()
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
+it('reloads every viewed YouTrack page and retains a later-page selection during automatic sync', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const first = { connectionId: 'work', issueId: 'NGG-1', summary: 'First page',
+    project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, stateCategory: 'open',
+    priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null,
+    reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null,
+    estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }
+  const later = { ...first, issueId: 'NGG-2', summary: 'Later tracker page' }
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [
+    { repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] },
+  ], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockImplementation(async (_path: unknown, _connection: unknown, _prefix: unknown, offset: number) => ({
+    status: 'ok', data: { kind: 'fresh', issues: offset === 0 ? [first] : [later], records: [], lookupFailures: [],
+      nextOffset: offset === 0 ? 20 : null, fetchedAtMillis: Date.now() },
+  }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  try {
+    await flushPromises()
+    await wrapper.get('.issue-more').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.issue-row').find(row => row.text().includes('Later tracker page'))!.trigger('click')
+    expect(wrapper.get('.issue-detail').text()).toContain('Later tracker page')
+
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await flushPromises()
+    expect(ipc.listOpenIssueTrackerIssues).toHaveBeenNthCalledWith(3, '/repos/next-git-gui', 'work', 'NGG', 0)
+    expect(ipc.listOpenIssueTrackerIssues).toHaveBeenNthCalledWith(4, '/repos/next-git-gui', 'work', 'NGG', 20)
+    expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(2)
+    expect(wrapper.get('.issue-detail').text()).toContain('Later tracker page')
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 

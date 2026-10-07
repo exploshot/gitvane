@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
-use shared_types::provider::ProviderIssue;
+use shared_types::provider::{ProviderIssue, ProviderIssueState};
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome, CapabilitySet},
@@ -36,6 +36,7 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
 
 const GITLAB_QUERY_STATE_KEY: &str = "state";
 pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
+const GITLAB_QUERY_STATE_CLOSED: &str = "closed";
 pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY: &str = "with_merge_status_recheck";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK: &str = "true";
@@ -204,12 +205,20 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         cursor: PageCursor,
+        state: ProviderIssueState,
     ) -> Result<Page<ProviderIssue>> {
         let mut path = self.repository_path(repository)?;
         path.push("issues".into());
         let query = [
             ("per_page", crate::transport::pagination::DEFAULT_PAGE_SIZE.to_string()),
-            ("state", GITLAB_QUERY_STATE_OPENED.to_owned()),
+            (
+                "state",
+                match state {
+                    ProviderIssueState::Open => GITLAB_QUERY_STATE_OPENED,
+                    ProviderIssueState::Closed => GITLAB_QUERY_STATE_CLOSED,
+                }
+                .to_owned(),
+            ),
         ];
         map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
             crate::provider_issues::gitlab_issue(

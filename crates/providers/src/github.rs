@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
-use shared_types::provider::ProviderIssue;
+use shared_types::provider::{ProviderIssue, ProviderIssueState};
 use shared_types::{
     MAX_VIEWER_TEAMS, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
     ViewerTeamsOutcome,
@@ -28,6 +28,7 @@ pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
 pub const MAX_OBSERVED_NATIVE_STACK_PAGES: usize = 100;
 pub const MAX_GITHUB_ISSUE_SCAN_PAGES: usize = 10;
 const GITHUB_ISSUE_STATE_OPEN: &str = "open";
+const GITHUB_ISSUE_STATE_CLOSED: &str = "closed";
 const GITHUB_PULL_STATE_ALL: &str = "all";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
 
@@ -296,12 +297,20 @@ impl GithubAdapter {
         &self,
         repository: &RepositoryIdentity,
         cursor: PageCursor,
+        state: ProviderIssueState,
     ) -> Result<Page<ProviderIssue>> {
         self.repository_path(repository).await?;
         let (owner, name) = repository.locator().require_flat()?;
         let query = [
             ("per_page", DEFAULT_PAGE_SIZE.to_string()),
-            ("state", GITHUB_ISSUE_STATE_OPEN.to_owned()),
+            (
+                "state",
+                match state {
+                    ProviderIssueState::Open => GITHUB_ISSUE_STATE_OPEN,
+                    ProviderIssueState::Closed => GITHUB_ISSUE_STATE_CLOSED,
+                }
+                .to_owned(),
+            ),
         ];
         let mut cursor = cursor;
         let mut scanned = 0;

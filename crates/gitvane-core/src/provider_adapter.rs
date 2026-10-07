@@ -103,10 +103,11 @@ impl Adapter {
         &self,
         repository: &identity::RepositoryIdentity,
         cursor: PageCursor,
+        state: shared_types::provider::ProviderIssueState,
     ) -> Result<Page<ProviderIssue>, Error> {
         match self {
-            Self::GitHub(adapter) => adapter.list_issues(repository, cursor).await,
-            Self::GitLab(adapter) => adapter.list_issues(repository, cursor).await,
+            Self::GitHub(adapter) => adapter.list_issues(repository, cursor, state).await,
+            Self::GitLab(adapter) => adapter.list_issues(repository, cursor, state).await,
         }
     }
 

@@ -18,7 +18,7 @@ import {
   trackerFailureDetail,
 } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
-import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
@@ -31,7 +31,7 @@ import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, Track
 
 const props = defineProps<{ repoPath: string | null }>()
 type State = { kind: 'loading' } | Exclude<RepositoryProviderLink, { kind: 'connected' }> | { kind: 'ready' }
-type Navigation = 'initial' | 'refresh' | 'next' | 'previous'
+type Navigation = 'initial' | 'refresh' | 'sync' | 'state' | 'next' | 'previous'
 const state = ref<State>({ kind: 'loading' })
 const issues = ref<ProviderIssue[]>([])
 const trackerIssues = ref<TrackerIssuePreview[]>([])
@@ -42,6 +42,7 @@ const trackerBindings = ref<RepositoryTrackerBinding[]>([])
 const trackerLoading = ref(false)
 const trackerError = ref<string | null>(null)
 const trackerOffsets = ref<Map<string, number | null>>(new Map())
+const trackerPages = ref<Map<string, number[]>>(new Map())
 const trackerHosts = ref<Map<string, string>>(new Map())
 const mentioned = ref<Set<string>>(new Set())
 const mentionsReady = ref(false)
@@ -120,6 +121,7 @@ let active = true
 let trackerRequest = 0
 let mentionRequest = 0
 let issueLookupRequest = 0
+let providerRequest = 0
 let syncTimer: ReturnType<typeof setTimeout> | undefined
 let nextSyncAt = 0
 
@@ -131,12 +133,12 @@ function scheduleSync(): void {
     syncTimer = undefined
     if (document.visibilityState === 'hidden') return
     if (loading.value || trackerLoading.value) { scheduleSync(); return }
-    refresh()
+    refresh(true)
   }, Math.max(nextSyncAt - Date.now(), ISSUE_SYNC_MINIMUM_DELAY_MS))
 }
 function onFocus(): void {
   if (!active || props.repoPath === null || (state.value.kind !== 'ready' && trackerBindings.value.length === 0)) return
-  if (Date.now() >= nextSyncAt && !loading.value && !trackerLoading.value) refresh()
+  if (Date.now() >= nextSyncAt && !loading.value && !trackerLoading.value) refresh(true)
   else scheduleSync()
 }
 function onVisibility(): void {
@@ -144,29 +146,58 @@ function onVisibility(): void {
   else onFocus()
 }
 
-function failure(path: string): void {
-  toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
+function failure(path: string, automatic = false): void {
+  if (automatic) {
+    loadError.value = copy.loadFailed
+    background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.branches, identityKey: path }, copy.loadFailed, null)
+  } else toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
 }
 
-function unavailableRemoteSession(): void {
+function unavailableRepository(): void {
+  if (props.repoPath !== null) background.abandonOwner(props.repoPath, ['issues'])
   generation += 1
+  providerRequest += 1
+  trackerRequest += 1
+  mentionRequest += 1
+  issueLookupRequest += 1
   clearSyncTimer()
   repository = null
+  providerLogin.value = null
   issues.value = []
+  trackerIssues.value = []
+  trackerBindings.value = []
+  trackerOffsets.value = new Map()
+  trackerPages.value = new Map()
+  trackerHosts.value = new Map()
   mentionedProviderIssues.value = new Map()
+  mentionedTrackerIssues.value = new Map()
   mentioned.value = new Set()
+  mentionsReady.value = false
+  providerListReady.value = false
+  trackerListReady.value = false
+  lookupFailures.value = new Map()
+  branchLinks.value = new Map()
+  history.value = []
+  cursor.value = null
   nextCursor.value = null
+  lastSyncedAt.value = null
   loading.value = false
+  trackerLoading.value = false
+  loadError.value = null
+  trackerError.value = null
+  selectedKey.value = null
+  menuKey.value = null
   state.value = { kind: 'notLinked', reason: 'unavailable' }
 }
 
-function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure): void {
+function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure, automatic = false): void {
   trackerError.value = reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason)
   if (typeof reason === 'object' && 'rateLimited' in reason) {
     nextSyncAt = Math.max(nextSyncAt, Date.now() + reason.rateLimited.retryAfterSeconds * ISSUE_TIME_UNIT_MS)
   } else nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
   scheduleSync()
-  toasts.show({ key: trackerIssueToastKey(path, connectionId),
+  if (automatic) background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path }, copy.trackerFailed, null)
+  if (!automatic) toasts.show({ key: trackerIssueToastKey(path, connectionId),
     kind: 'error', message: copy.trackerFailed,
     details: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
 }
@@ -174,7 +205,7 @@ function trackerFailure(path: string, connectionId: string, reason?: TrackerIssu
 type MentionLookup = { kind: 'provider'; number: number; key: string }
   | { kind: 'tracker'; connectionId: string; issueId: string; key: string }
 
-async function loadMentionedIssues(path: string, owner: number): Promise<void> {
+async function loadMentionedIssues(path: string, owner: number, automatic = false): Promise<void> {
   const requestId = ++issueLookupRequest
   if ((filter.value !== ISSUE_FILTER_IDS.mentioned && issueState.value !== ISSUE_STATE_IDS.closed) || !mentionsReady.value || !providerListReady.value || !trackerListReady.value) return
   const target = repository
@@ -199,7 +230,8 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
     }
   }
   if (pending.length > ISSUE_MENTION_LOOKUP_LIMIT) {
-    toasts.show({ key: `repository-issues:mentions:${path}`, kind: 'error', message: copy.loadFailed, details: copy.mentionLimit })
+    if (automatic) failure(path, true)
+    else toasts.show({ key: `repository-issues:mentions:${path}`, kind: 'error', message: copy.loadFailed, details: copy.mentionLimit })
   }
   const selected = pending.slice(0, ISSUE_MENTION_LOOKUP_LIMIT)
   const results = await Promise.allSettled(selected.map(async lookup => {
@@ -218,8 +250,8 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
       const attempted = selected[index]
       if (attempted === undefined) continue
       failures.set(attempted.key, attempted.kind === 'provider' ? copy.providerUnavailable : copy.connectionUnavailable)
-      if (attempted.kind === 'provider') failure(path)
-      else trackerFailure(path, attempted.connectionId)
+      if (attempted.kind === 'provider') failure(path, automatic)
+      else trackerFailure(path, attempted.connectionId, undefined, automatic)
       continue
     }
     const resolved = settled.value
@@ -229,28 +261,32 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
         providerFound.set(lookup.number, resolved.result.data)
       } else {
         failures.set(lookup.key, copy.providerUnavailable)
-        failure(path)
+        failure(path, automatic)
       }
       continue
     }
     const { lookup } = resolved
     if (resolved.result.status === 'error') {
       failures.set(lookup.key, copy.connectionUnavailable)
-      trackerFailure(path, lookup.connectionId)
+      trackerFailure(path, lookup.connectionId, undefined, automatic)
       continue
     }
     const outcome = resolved.result.data
     const identity = outcome.kind === 'found' ? outcome.issue : outcome
     if (identity.connectionId !== lookup.connectionId || identity.issueId !== lookup.issueId) {
       failures.set(lookup.key, copy.invalidResponse)
-      trackerFailure(path, lookup.connectionId, 'invalidResponse')
+      trackerFailure(path, lookup.connectionId, 'invalidResponse', automatic)
     } else if (outcome.kind === 'found') {
       trackerFound.set(lookup.key, outcome.issue)
     } else {
       const detail = outcome.kind === 'notFound' ? copy.issueNotFound
         : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason)
       failures.set(lookup.key, detail)
-      toasts.show({ key: trackerIssueToastKey(path, lookup.connectionId), kind: 'error', message: copy.trackerFailed, details: detail })
+      if (automatic) {
+        trackerError.value = detail
+        background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path }, copy.trackerFailed, null)
+      }
+      else toasts.show({ key: trackerIssueToastKey(path, lookup.connectionId), kind: 'error', message: copy.trackerFailed, details: detail })
     }
   }
   mentionedProviderIssues.value = providerFound
@@ -258,36 +294,40 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
   lookupFailures.value = failures
 }
 
-async function loadTrackers(path: string, owner: number, more = false, refresh = false): Promise<void> {
+async function loadTrackers(path: string, owner: number, more = false, refresh = false, automatic = false): Promise<void> {
   const requestId = ++trackerRequest
   if (isRemoteRepository(path)) {
     trackerBindings.value = []
     trackerIssues.value = []
     trackerLoading.value = false
     trackerListReady.value = true
-    void loadMentionedIssues(path, owner)
+    void loadMentionedIssues(path, owner, automatic)
     return
   }
   const assigned = filter.value === ISSUE_FILTER_IDS.assigned
   trackerLoading.value = true
   trackerError.value = null
-  const taskId = background.begin({ kind: 'issues', repoPath: path, subject: copy.youtrack })
+  const taskId = background.begin({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path })
   let failed = false
   let unavailable = false
   if (!more) {
     trackerListReady.value = false
     if (!refresh) trackerIssues.value = []
-    trackerOffsets.value = new Map()
+    if (!automatic) {
+      trackerOffsets.value = new Map()
+      trackerPages.value = new Map()
+    }
   }
   try {
     const [connections, bindings] = await Promise.all([
       useIssueTrackerStore().listConnections(), commands.getIssueTrackerBindings(path, refresh),
     ])
     if (owner !== generation || requestId !== trackerRequest) return
-    if (connections.status === 'error') { failed = true; trackerFailure(path, 'connections'); return }
+    if (connections.status === 'error') { failed = true; trackerFailure(path, 'connections', undefined, automatic); return }
     if (bindings.status === 'error') {
       unavailable = isUnavailableRepositoryError(bindings.error)
-      if (!unavailable) { failed = true; trackerFailure(path, 'bindings') }
+      if (unavailable) unavailableRepository()
+      else { failed = true; trackerFailure(path, 'bindings', undefined, automatic) }
       return
     }
     trackerHosts.value = new Map(connections.data.map(connection => [connection.connectionId, new URL(connection.baseUrl).host]))
@@ -298,21 +338,29 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
       if (reportedFailures.has(connectionId)) return
       reportedFailures.add(connectionId)
       failed = true
-      trackerFailure(path, connectionId, reason)
+      trackerFailure(path, connectionId, reason, automatic)
     }
     for (const lookup of bindings.data.lookupFailures) {
       if (connected.has(lookup.connectionId)) reportFailure(lookup.connectionId, lookup.reason)
     }
     const requests = bindings.data.bindings.filter(binding => connected.has(binding.connectionId))
       .flatMap(binding => binding.prefixes.map(prefix => ({ connectionId: binding.connectionId, prefix, key: `${binding.connectionId}:${prefix}` })))
-      .filter(request => !more || trackerOffsets.value.get(request.key) !== undefined && trackerOffsets.value.get(request.key) !== null)
+      .flatMap(request => {
+        if (more) {
+          const offset = trackerOffsets.value.get(request.key)
+          return offset === undefined || offset === null ? [] : [{ ...request, offset }]
+        }
+        return (automatic && refresh ? trackerPages.value.get(request.key) ?? [ISSUE_TRACKER_FIRST_OFFSET] : [ISSUE_TRACKER_FIRST_OFFSET])
+          .map(offset => ({ ...request, offset }))
+      })
     const results = await Promise.allSettled(requests.map(async request => ({ request,
-      result: await (assigned ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, more ? trackerOffsets.value.get(request.key)! : 0)
-        : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, more ? trackerOffsets.value.get(request.key)! : 0)),
+      result: await (assigned ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)
+        : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)),
     })))
     if (owner !== generation || requestId !== trackerRequest) return
     const found = new Map<string, TrackerIssuePreview>((more ? trackerIssues.value : []).map(issue => [`${issue.connectionId}:${issue.issueId}`, issue] as const))
     const offsets = new Map(trackerOffsets.value)
+    const pages = new Map(trackerPages.value)
     for (const [index, settled] of results.entries()) {
       const request = requests[index]
       if (request === undefined) continue
@@ -324,7 +372,11 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
       }
       if (outcome.data.kind === 'fresh' || outcome.data.kind === 'stale') {
         for (const issue of outcome.data.issues) found.set(`${issue.connectionId}:${issue.issueId}`, issue)
-        if (outcome.data.kind === 'fresh') offsets.set(request.key, outcome.data.nextOffset)
+        if (outcome.data.kind === 'fresh') {
+          offsets.set(request.key, outcome.data.nextOffset)
+          const loaded = request.offset === ISSUE_TRACKER_FIRST_OFFSET ? [ISSUE_TRACKER_FIRST_OFFSET] : pages.get(request.key) ?? [ISSUE_TRACKER_FIRST_OFFSET]
+          pages.set(request.key, loaded.includes(request.offset) ? loaded : [...loaded, request.offset])
+        }
       }
       if (outcome.data.kind === 'stale' || outcome.data.kind === 'unavailable') {
         reportFailure(request.connectionId, outcome.data.reason)
@@ -332,13 +384,17 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     }
     if (!failed || found.size > 0) trackerIssues.value = [...found.values()]
     trackerOffsets.value = offsets
+    trackerPages.value = pages
     if (!failed) {
       lastSyncedAt.value = Date.now()
       nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_INTERVAL_MS)
       scheduleSync()
     }
-  } catch {
-    if (owner === generation && requestId === trackerRequest) { failed = true; trackerFailure(path, 'connections') }
+  } catch (error) {
+    if (owner === generation && requestId === trackerRequest) {
+      if (isUnavailableRepositoryError(error)) { unavailable = true; unavailableRepository() }
+      else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
+    }
   } finally {
     if (owner !== generation || requestId !== trackerRequest || unavailable) background.abandon(taskId)
     else if (failed) background.fail(taskId, copy.trackerFailed, {
@@ -349,12 +405,12 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     if (owner === generation && requestId === trackerRequest) {
       trackerLoading.value = false
       trackerListReady.value = true
-      void loadMentionedIssues(path, owner)
+      void loadMentionedIssues(path, owner, automatic)
     }
   }
 }
 
-async function loadMentions(path: string, owner: number): Promise<void> {
+async function loadMentions(path: string, owner: number, automatic = false): Promise<void> {
   const requestId = ++mentionRequest
   try {
     const branches = await commands.listBranches(path)
@@ -363,8 +419,8 @@ async function loadMentions(path: string, owner: number): Promise<void> {
       const unavailable = isRemoteRepository(path)
         ? isUnavailableRemoteSessionError(branches.error)
         : isUnavailableRepositoryError(branches.error)
-      if (unavailable && isRemoteRepository(path)) unavailableRemoteSession()
-      else if (!unavailable) failure(path)
+      if (unavailable) unavailableRepository()
+      else failure(path, automatic)
       return
     }
     const references = new Set<string>()
@@ -382,40 +438,45 @@ async function loadMentions(path: string, owner: number): Promise<void> {
     mentioned.value = references
     branchLinks.value = links
     mentionsReady.value = true
-    void loadMentionedIssues(path, owner)
+    void loadMentionedIssues(path, owner, automatic)
   } catch (error) {
-    const unavailable = isRemoteRepository(path) && isUnavailableRemoteSessionError(error)
+    const unavailable = isRemoteRepository(path)
+      ? isUnavailableRemoteSessionError(error) : isUnavailableRepositoryError(error)
     if (owner === generation && requestId === mentionRequest) {
-      if (unavailable) unavailableRemoteSession()
-      else failure(path)
+      if (unavailable) unavailableRepository()
+      else failure(path, automatic)
     }
   }
 }
 
-async function loadPage(pageCursor: string | null, owner = generation, navigation: Navigation = 'initial'): Promise<void> {
+async function loadPage(pageCursor: string | null, owner = generation, navigation: Navigation = 'initial', automatic = false): Promise<void> {
   const target = repository
   const path = props.repoPath
-  if (target === null || path === null || loading.value) return
+  if (target === null || path === null || loading.value && navigation !== 'state') return
+  const requestId = ++providerRequest
   const sourceCursor = cursor.value
+  const requestedState = issueState.value === ISSUE_STATE_IDS.closed ? ISSUE_STATE_IDS.closed : ISSUE_STATE_IDS.open
   loading.value = true
   loadError.value = null
   try {
     const result = await background.track(
-      { kind: 'issues', repoPath: path, subject: target.fullPath },
-      () => commands.listProviderIssues(target, pageCursor),
+      { kind: 'issues', repoPath: path, subject: target.fullPath, identityKey: path },
+      () => commands.listProviderIssues(target, pageCursor, requestedState),
       {
-        outcome: response => owner !== generation || path !== props.repoPath ? TASK_ABANDONED
+        outcome: response => owner !== generation || requestId !== providerRequest || path !== props.repoPath
+          || response.status === 'error' && isUnavailableRepositoryError(response.error) ? TASK_ABANDONED
           : response.status === 'error' ? taskFailed(copy.loadFailed) : TASK_SETTLED,
-        retry: { available: () => path === props.repoPath && repository === target && cursor.value === sourceCursor,
+        retry: { available: () => path === props.repoPath && repository === target && cursor.value === sourceCursor && issueState.value === requestedState,
           run: () => { void loadPage(pageCursor, generation, navigation) } },
       },
     )
-    if (owner !== generation || path !== props.repoPath) return
+    if (owner !== generation || requestId !== providerRequest || path !== props.repoPath) return
     if (result.status === 'error') {
+      if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
       loadError.value = copy.loadFailed
       nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
       scheduleSync()
-      failure(path)
+      if (!automatic) failure(path)
       return
     }
     issues.value = result.data.items
@@ -424,28 +485,30 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
     scheduleSync()
     nextCursor.value = result.data.nextCursor
     cursor.value = pageCursor
-    if (navigation === 'refresh') history.value = []
+    if (navigation === 'refresh' || navigation === 'state') history.value = []
     if (navigation === 'next') history.value.push(sourceCursor)
     if (navigation === 'previous') history.value.pop()
     toasts.remove(`repository-issues:${path}`)
-  } catch {
-    if (owner === generation && path === props.repoPath) {
+  } catch (error) {
+    if (owner === generation && requestId === providerRequest && path === props.repoPath) {
+      if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
       loadError.value = copy.loadFailed
       nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
       scheduleSync()
-      failure(path)
+      if (!automatic) failure(path)
     }
   } finally {
-    if (owner === generation) {
+    if (owner === generation && requestId === providerRequest) {
       loading.value = false
       providerListReady.value = true
-      void loadMentionedIssues(path, owner)
+      void loadMentionedIssues(path, owner, automatic)
     }
   }
 }
 
 async function resolve(path: string | null): Promise<void> {
   const owner = ++generation
+  providerRequest += 1
   repository = null
   providerLogin.value = null
   issues.value = []
@@ -473,6 +536,7 @@ async function resolve(path: string | null): Promise<void> {
   state.value = { kind: 'loading' }
   trackerIssues.value = []
   trackerOffsets.value = new Map()
+  trackerPages.value = new Map()
   mentioned.value = new Set()
   void loadTrackers(path, owner)
   if (!isRemoteRepository(path)) void loadMentions(path, owner)
@@ -480,6 +544,7 @@ async function resolve(path: string | null): Promise<void> {
     const link = await resolveRepositoryIssueProviderLink(path)
     if (owner !== generation) return
     if (link.kind !== 'connected') {
+      if (link.kind === 'notLinked' && link.reason === 'unavailable') { unavailableRepository(); return }
       state.value = link
       if (link.kind === 'error') failure(path)
       providerListReady.value = true
@@ -489,6 +554,7 @@ async function resolve(path: string | null): Promise<void> {
     const mapped = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
     if (owner !== generation) return
     if (mapped.status === 'error') {
+      if (isUnavailableRepositoryError(mapped.error)) { unavailableRepository(); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path)
       providerListReady.value = true
@@ -502,8 +568,9 @@ async function resolve(path: string | null): Promise<void> {
     state.value = { kind: 'ready' }
     await loadPage(null, owner)
     if (owner === generation && isRemoteRepository(path)) void loadMentions(path, owner)
-  } catch {
+  } catch (error) {
     if (owner === generation) {
+      if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path)
       providerListReady.value = true
@@ -512,7 +579,7 @@ async function resolve(path: string | null): Promise<void> {
   }
 }
 
-function refresh(): void {
+function refresh(automatic = false): void {
   if (loading.value || trackerLoading.value || props.repoPath === null) return
   if (state.value.kind !== 'ready' && trackerBindings.value.length === 0) { void resolve(props.repoPath); return }
   nextSyncAt = Date.now() + ISSUE_SYNC_INTERVAL_MS
@@ -524,11 +591,11 @@ function refresh(): void {
   issueLookupRequest += 1
   if (props.repoPath !== null) {
     mentionsReady.value = false
-    void loadMentions(props.repoPath, generation)
-    void loadTrackers(props.repoPath, generation, false, true)
+    void loadMentions(props.repoPath, generation, automatic)
+    void loadTrackers(props.repoPath, generation, false, true, automatic)
   }
-  if (repository === null) providerListReady.value = true
-  else void loadPage(null, generation, 'refresh')
+  if (repository === null || source.value === ISSUE_SOURCE_IDS.youtrack) providerListReady.value = true
+  else void loadPage(automatic ? cursor.value : null, generation, automatic ? 'sync' : 'refresh', automatic)
 }
 
 async function startWork(id: string, title: string): Promise<void> {
@@ -604,7 +671,26 @@ watch(filter, (current, previous) => {
 })
 watch(issueState, current => {
   issueLookupRequest += 1
+  if (current === ISSUE_STATE_IDS.open || current === ISSUE_STATE_IDS.closed) {
+    if (repository !== null && source.value !== ISSUE_SOURCE_IDS.youtrack) {
+      issues.value = []
+      cursor.value = null
+      nextCursor.value = null
+      history.value = []
+      void loadPage(null, generation, 'state')
+    }
+  }
   if (current === ISSUE_STATE_IDS.closed && props.repoPath !== null) void loadMentionedIssues(props.repoPath, generation)
+})
+watch(source, (current, previous) => {
+  if (previous === ISSUE_SOURCE_IDS.youtrack && current !== ISSUE_SOURCE_IDS.youtrack
+    && repository !== null && issueState.value !== ISSUE_STATE_IDS.inProgress) {
+    issues.value = []
+    cursor.value = null
+    nextCursor.value = null
+    history.value = []
+    void loadPage(null, generation, 'state')
+  }
 })
 watch(displayIssues, entries => {
   if (selectedKey.value !== null && !entries.some(entry => entry.key === selectedKey.value)) selectedKey.value = null
@@ -732,7 +818,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
       </label>
       <div class="issue-sync">
         <span data-ui="issues.synced" class="text-gc-11 text-tx3">{{ syncedLabel }}</span>
-        <button v-if="repoPath !== null" data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" @click="refresh">
+        <button v-if="repoPath !== null" data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" @click="refresh()">
           <GcIcon name="spinner" size="control" :class="loading || trackerLoading ? 'issue-spin' : ''" />
           {{ copy.refresh }}
         </button>
@@ -779,7 +865,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
             </li>
           </ul>
           <GcEmptyState v-else-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && trackerError === null && nextCursor === null"
-            icon="search" :line="visibleIssues.length || issueState !== ISSUE_STATE_IDS.open ? copy.noResults : copy.empty" :detail="issueState === ISSUE_STATE_IDS.closed ? copy.closedLimited : undefined" />
+            icon="search" :line="visibleIssues.length || issueState !== ISSUE_STATE_IDS.open ? copy.noResults : copy.empty" :detail="issueState === ISSUE_STATE_IDS.closed && source === ISSUE_SOURCE_IDS.youtrack ? copy.closedLimited : undefined" />
           <div v-if="state.kind === 'ready' && (issues.length || history.length || nextCursor !== null)" class="pages">
             <button type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</button>
             <button type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</button>

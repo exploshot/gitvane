@@ -1,6 +1,20 @@
 use shared_types::provider::{
-    ProviderConnectRequest, ProviderIssue, ProviderKind, ProviderReviewPage,
+    ProviderConnectRequest, ProviderIssue, ProviderIssueState, ProviderKind, ProviderReviewPage,
 };
+
+#[test]
+fn provider_issue_state_filter_accepts_only_open_and_closed() {
+    let cases = [(ProviderIssueState::Open, "open"), (ProviderIssueState::Closed, "closed")];
+    assert_eq!(cases.len(), 2);
+    for (state, wire) in cases {
+        assert_eq!(serde_json::to_value(state).unwrap(), serde_json::json!(wire));
+        assert_eq!(
+            serde_json::from_str::<ProviderIssueState>(&format!("\"{wire}\"")).unwrap(),
+            state
+        );
+    }
+    assert!(serde_json::from_str::<ProviderIssueState>("\"merged\"").is_err());
+}
 
 #[test]
 fn provider_issue_contract_preserves_intake_fields() {

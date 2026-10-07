@@ -199,6 +199,7 @@ impl ProviderCommandConnection for FakeConnection {
         &'a self,
         _repository: &'a RepositoryIdentity,
         _cursor: PageCursor,
+        _state: shared_types::provider::ProviderIssueState,
     ) -> ProviderFuture<'a, Page<ProviderIssue>> {
         unavailable()
     }

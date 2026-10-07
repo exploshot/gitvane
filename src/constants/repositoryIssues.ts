@@ -7,6 +7,7 @@ export const ISSUE_SYNC_INTERVAL_MS = 300_000
 export const ISSUE_SYNC_FAILURE_BACKOFF_MS = 600_000
 export const ISSUE_SYNC_MINIMUM_DELAY_MS = 1_000
 export const ISSUE_TIME_UNIT_MS = 1_000
+export const ISSUE_TRACKER_FIRST_OFFSET = 0
 export const ISSUE_AVATAR_INITIALS_LENGTH = 2
 export const ISSUE_STATE_IDS = { open: 'open', inProgress: 'inProgress', closed: 'closed' } as const
 export const ISSUE_STATE_OPTIONS = [
@@ -22,9 +23,12 @@ export const ISSUE_SORT_OPTIONS = [
 ] as const
 export const REPOSITORY_UNAVAILABLE_ERROR_CODES = new Set([
   'repository_not_found', 'repository_not_in_session', 'repository_path_unavailable',
-  'repository_endpoint_unsupported', 'repo', 'transport',
+  'repository_endpoint_unsupported', 'transport_repository_not_found',
 ])
-export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODES = new Set(['repository_not_in_session'])
+export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODES = new Set([
+  'repository_not_in_session', 'repository_path_unavailable', 'repository_not_found',
+  'repository_endpoint_unsupported', 'transport_repository_not_found',
+])
 
 export const REPOSITORY_ISSUES_COPY = {
   navigation: 'Issues', title: 'Repository issues', loading: 'Loading repository issues…',

@@ -1,7 +1,12 @@
 import importlib.util
 import json
 import os
+import signal
+import socket
+import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +22,7 @@ FULL_SOURCE = SOURCE.with_name('auto_fast_full.py')
 FULL_SPEC = importlib.util.spec_from_file_location('auto_fast_full', FULL_SOURCE)
 auto_fast_full = importlib.util.module_from_spec(FULL_SPEC)
 FULL_SPEC.loader.exec_module(auto_fast_full)
+INTEGRATION_GRACE_SECONDS = 15
 
 
 class AutoFastTests(unittest.TestCase):
@@ -69,48 +75,131 @@ class AutoFastTests(unittest.TestCase):
         self.assertEqual(names.call_count, 2)
         sleep.assert_called_once_with(auto_fast.PROCESS_AUDIT_POLL_SECONDS)
 
+    @unittest.skipUnless(os.environ.get('E2E_APP_BINARY'), 'E2E_APP_BINARY is required for integration')
     def test_auto_fast_completes_both_scales_under_60_seconds(self):
-        manifests = {
-            name: {'scale': name, 'head': 'a' * 40, **fields}
-            for name, fields in auto_fast.EXPECTED_FIXTURES.items()
-        }
-        self.assertEqual(set(manifests), {'small', 'medium'})
-        with patch.object(auto_fast_full.tempfile, 'TemporaryDirectory') as temporary:
-            temporary.return_value.__enter__.return_value = '/tmp/gitvane-fast-test'
-            with patch.object(auto_fast_full, 'configure_ssh', return_value=Path('/tmp/key')):
-                with patch.object(auto_fast_full, 'configure_runtime_ssh'):
+        fixture = auto_fast_full.REPOSITORY / 'dist' / 'e2e' / 'e2e_fixtures'
+        app = Path(os.environ['E2E_APP_BINARY']).resolve()
+        self.assertTrue(fixture.is_file() and os.access(fixture, os.X_OK))
+        self.assertTrue(app.is_file() and os.access(app, os.X_OK))
+        environment = dict(os.environ)
+        environment.pop('DOCKER_HOST', None)
+        environment.pop('DOCKER_CONTEXT', None)
+        started = time.monotonic()
+        result = subprocess.run(
+            [sys.executable, str(FULL_SOURCE), '--fixture-bin', str(fixture), '--app-binary', str(app)],
+            cwd=auto_fast_full.REPOSITORY, env=environment, capture_output=True, text=True,
+            timeout=auto_fast_full.RUNTIME_BUDGET_SECONDS + INTEGRATION_GRACE_SECONDS,
+            check=False,
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(set(report['manifests']), set(auto_fast.EXPECTED_FIXTURES))
+        for name in auto_fast.EXPECTED_FIXTURES:
+            manifest = report['manifests'][name]
+            self.assertEqual(auto_fast.assert_manifest(name, json.dumps(manifest)), manifest)
+        self.assertLess(report['elapsedSeconds'], auto_fast_full.RUNTIME_BUDGET_SECONDS)
+        self.assertLess(elapsed, auto_fast_full.RUNTIME_BUDGET_SECONDS)
+        self.assertEqual(report['ui']['selected'], list(auto_fast.EXPECTED_FIXTURES))
+        auto_fast_full.assert_listing(report['ui']['listing'], auto_fast_full.GUEST_FIXTURE_ROOT,
+                                      auto_fast.EXPECTED_FIXTURES)
+        self.assertEqual(report['orphans'], [])
+        name = report['containerName']
+        self.assertRegex(name, auto_fast_full.drivers.INSTANCE_NAME_PATTERN)
+        audit = subprocess.run(
+            ['docker', 'ps', '-a', '--filter', f'name=^{name}$', '--format', '{{.Names}}'],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(audit.returncode, 0, audit.stderr)
+        self.assertEqual(audit.stdout.strip(), '')
+
+    def test_app_ssh_wrapper_passes_identity_and_pinned_known_hosts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            capture = home / 'captured'
+            binary = home / 'original-ssh'
+            binary.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {auto_fast_full.shlex.quote(str(capture))}\n')
+            binary.chmod(0o700)
+            with patch.object(auto_fast_full.shutil, 'which', return_value=str(binary)):
+                wrapper_directory = auto_fast_full.configure_app_ssh(home)
+            wrapper = wrapper_directory / 'ssh'
+            subprocess.run([str(wrapper), '-p', '49152', 'root@127.0.0.1'], check=True)
+            arguments = capture.read_text().splitlines()
+            self.assertEqual(arguments[:2], ['-F', '/dev/null'])
+            self.assertIn(str(home / '.ssh' / 'id_ed25519'), arguments)
+            self.assertIn(f'UserKnownHostsFile={home / ".ssh" / "known_hosts"}', arguments)
+            self.assertIn('IdentitiesOnly=yes', arguments)
+            self.assertIn('StrictHostKeyChecking=yes', arguments)
+            self.assertEqual(arguments[-3:], ['-p', '49152', 'root@127.0.0.1'])
+
+    def test_busy_bridge_port_preserves_shared_token(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(('127.0.0.1', 0))
+            bridge = SimpleNamespace(HOST='127.0.0.1', PORT=listener.getsockname()[1])
+            with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token') as rotate:
+                    with self.assertRaisesRegex(RuntimeError, 'bridge port is occupied'):
+                        auto_fast_full.run_ui(Path('/tmp/app'), Path('/tmp/home'), 49152,
+                                              time.monotonic() + 1)
+            rotate.assert_not_called()
+
+    def test_bridge_lock_excludes_second_runner(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+        bridge = SimpleNamespace(HOST='127.0.0.1', PORT=port)
+        with auto_fast_full.bridge_ownership(bridge):
+            with self.assertRaisesRegex(RuntimeError, 'owned by another run'):
+                with auto_fast_full.bridge_ownership(bridge):
+                    self.fail('second run acquired the bridge')
+
+    def test_sigterm_routes_through_container_cleanup_and_audit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / 'fixtures'
+            app = Path(directory) / 'app'
+            fixture.touch(mode=0o700)
+            app.touch(mode=0o700)
+            calls = []
+
+            def command(argv, deadline, check=True):
+                calls.append(argv)
+                return SimpleNamespace(stdout='', returncode=0)
+
+            def terminate(*args):
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+            with patch.object(auto_fast_full, 'command', side_effect=command):
+                with patch.object(auto_fast_full, 'configure_ssh', return_value=fixture):
                     with patch.object(auto_fast_full.drivers, 'DockerDriver') as driver_type:
                         driver = driver_type.return_value
-                        driver.ssh_port.return_value = 49152
-                        driver.exec.side_effect = [
-                            'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJv1234567890abcdefghijklmnop',
-                            '', '', json.dumps(manifests['small']),
-                            json.dumps(manifests['medium']),
-                        ]
-                        calls = []
+                        driver.create.side_effect = terminate
+                        with self.assertRaises(SystemExit) as exited:
+                            auto_fast_full.run_fast(fixture, app)
+            self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
+            driver.delete.assert_called_once()
+            self.assertTrue(any(argv[:2] == ['docker', 'ps'] for argv in calls))
 
-                        def command(argv, deadline, check=True):
-                            calls.append(argv)
-                            if argv[0] == 'ssh':
-                                return SimpleNamespace(stdout=json.dumps(manifests[argv[-2]]), returncode=0)
-                            if argv[:2] == ['docker', 'ps']:
-                                return SimpleNamespace(stdout='', returncode=0)
-                            return SimpleNamespace(stdout='', returncode=0)
-
-                        with patch.object(auto_fast_full, 'command', side_effect=command):
-                            with patch.object(auto_fast_full, 'run_ui', return_value={
-                                    'kind': 'complete', 'selected': ['small', 'medium']}) as ui:
-                                with patch.object(Path, 'is_file', return_value=True):
-                                    with patch.object(auto_fast_full.os, 'access', return_value=True):
-                                        report = auto_fast_full.run_fast(Path('/tmp/fixtures'), Path('/tmp/app'))
-        self.assertEqual(set(report['manifests']), {'small', 'medium'})
-        self.assertTrue(all(item['commits'] > 0 for item in report['manifests'].values()))
-        self.assertLess(report['elapsedSeconds'], auto_fast_full.RUNTIME_BUDGET_SECONDS)
-        self.assertEqual(report['orphans'], [])
-        self.assertEqual(report['ui']['selected'], ['small', 'medium'])
-        self.assertEqual([call[-2] for call in calls if call[0] == 'ssh'], ['small', 'medium'])
-        ui.assert_called_once()
-        driver.delete.assert_called_once()
+    def test_sigterm_stops_started_app(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+                listener.bind(('127.0.0.1', 0))
+                port = listener.getsockname()[1]
+            bridge = SimpleNamespace(HOST='127.0.0.1', PORT=port)
+            process = Mock()
+            connection = Mock()
+            driver = Mock()
+            driver.request.side_effect = lambda *args: signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                    with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process):
+                        with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
+                            with patch.object(auto_fast_full, 'stop_app') as stop:
+                                with self.assertRaises(SystemExit):
+                                    with auto_fast_full.termination_cleanup():
+                                        auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
+                                                              time.monotonic() + 1)
+            connection.close.assert_called_once()
+            stop.assert_called_once_with(process)
 
     def test_fast_container_audit_rejects_orphan(self):
         name = 'gitvane-e2e-012345abcdef'
@@ -129,13 +218,19 @@ class AutoFastTests(unittest.TestCase):
         driver.request.side_effect = [{'ready': True}, {'kind': 'pending'}, result]
         connection = Mock()
         process = Mock()
-        with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=Mock()):
-            with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
-                with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process):
-                    with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
-                        with patch.object(auto_fast_full, 'stop_app') as stop:
-                            observed = auto_fast_full.run_ui(Path('/tmp/app'), Path('/tmp/home'), 49152,
-                                                             auto_fast_full.time.monotonic() + 1)
+        with tempfile.TemporaryDirectory() as directory:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+                listener.bind(('127.0.0.1', 0))
+                port = listener.getsockname()[1]
+            bridge = SimpleNamespace(HOST='127.0.0.1', PORT=port)
+            with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                    with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process) as launch:
+                        with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
+                            with patch.object(auto_fast_full, 'stop_app') as stop:
+                                observed = auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
+                                                                 time.monotonic() + 1)
+        self.assertEqual(Path(launch.call_args.kwargs['env']['PATH'].split(os.pathsep)[0]).name, 'bin')
         self.assertEqual(observed, result)
         self.assertEqual(driver.request.call_count, 3)
         self.assertIn('auto_fast_browser.js', str(auto_fast_full.BROWSER_PROBE))

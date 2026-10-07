@@ -1,4 +1,5 @@
 use agents::{LeaseService, SystemLeaseClock};
+use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use ngg::agent_bus_commands;

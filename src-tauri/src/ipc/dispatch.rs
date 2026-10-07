@@ -47,7 +47,7 @@ pub fn repository_scope() -> &'static RepositoryScope {
     shared_repository_scope().as_ref()
 }
 
-pub(crate) fn repository_scope_handle() -> Arc<RepositoryScope> {
+pub fn repository_scope_handle() -> Arc<RepositoryScope> {
     Arc::clone(shared_repository_scope())
 }
 

@@ -28,6 +28,13 @@ function panel(): HTMLElement | null {
 }
 
 describe('GcBackgroundTasks', () => {
+  it('labels agent run loading in Background tasks', async () => {
+    const { tasks, wrapper } = setup()
+    tasks.begin({ kind: 'agentRuns', repoPath: '/work/repository' })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe('Loading agent runs')
+  })
+
   it('renders nothing visible while idle but keeps a polite live region mounted', () => {
     const { wrapper } = setup()
     expect(wrapper.find(TRIGGER).exists()).toBe(false)

@@ -13,6 +13,7 @@ use shared_types::{
     provider::ProviderKind,
 };
 use tokio::sync::{Notify, Semaphore, mpsc};
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
 use workspace_runtime::review_precompute::{
     REVIEW_PRECOMPUTE_CAPACITY, REVIEW_PRECOMPUTE_FAILURE_CAPACITY,
     REVIEW_PRECOMPUTE_TOTAL_CAPACITY, ReviewPrecomputeQueue, ReviewPrecomputeStatus,
@@ -23,6 +24,51 @@ use workspace_runtime::review_precompute::{
 const TEST_DEADLINE: Duration = Duration::from_secs(2);
 const ORIGINAL_DIGEST: &str = "original-order-rules";
 const REPLACEMENT_DIGEST: &str = "replacement-order-rules";
+const REVIEW_TEST_ADMISSION_CAPACITY: usize = 1;
+const REVIEW_TEST_RECORD_CAPACITY: usize = 4;
+const REVIEW_TEST_RESULT_BYTES: usize = 1024;
+
+#[tokio::test]
+async fn cooperative_review_reads_do_not_take_interactive_admission() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: REVIEW_TEST_ADMISSION_CAPACITY,
+        records: REVIEW_TEST_RECORD_CAPACITY,
+        result_bytes: REVIEW_TEST_RESULT_BYTES,
+    })
+    .unwrap();
+    let queue = ReviewPrecomputeQueue::default();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = std_mpsc::channel();
+    let background_scheduler = scheduler.clone();
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                background_scheduler
+                    .run(GitOperationKind::Read, None, None, move |_| {
+                        entered.send(()).unwrap();
+                        waiting.recv().unwrap();
+                        Ok(())
+                    })
+                    .await
+            },
+        )
+        .unwrap();
+    tokio::time::timeout(TEST_DEADLINE, started).await.unwrap().unwrap();
+    tokio::time::timeout(
+        TEST_DEADLINE,
+        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())),
+    )
+    .await
+    .expect("interactive read finishes during review precompute")
+    .unwrap();
+    release.send(()).unwrap();
+    queue.shutdown_and_drain().await.unwrap();
+    assert!(queue.failure("review", "head").unwrap().is_none());
+}
 
 #[test]
 fn synchronous_enqueue_without_runtime_returns_typed_error_without_mutating_queue() {

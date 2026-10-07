@@ -325,6 +325,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(Arc::new(ngg::repository_watch::RepositoryWatchService::new(move |event| {
         let repo_path = event.repo_path.clone();
         let epoch = overlap_epochs.advance(&repo_path)?;
+        ngg::stack_commands::cancel_worktree_overlaps(&repo_path)?;
         event_app
             .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, &event)
             .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })?;
@@ -370,7 +371,9 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
                 Ok(())
             }
             .await;
-            if let Err(error) = result {
+            if let Err(error) = result
+                && !matches!(&error, shared_errors::Error::JobCancelled { .. })
+            {
                 eprintln!("overlap watch evaluation failed: {error}");
             }
         });

@@ -198,8 +198,13 @@ where
     F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
 {
     require_read_kind(kind)?;
+    let admission_kind = if kind == GitOperationKind::BackgroundRead {
+        GitOperationKind::BackgroundRead
+    } else {
+        GitOperationKind::Read
+    };
     let AdmissionIdentity { common, admission, .. } =
-        identity_on(scheduler(), repo_path, GitOperationKind::Read).await?;
+        identity_on(scheduler(), repo_path, admission_kind).await?;
     scheduler()
         .run(kind, Some(common), None, move |_| {
             log_scope_result(
@@ -222,10 +227,10 @@ where
     F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
 {
     require_read_kind(kind)?;
-    let admission_kind = if kind == GitOperationKind::IndexedRead {
-        GitOperationKind::IndexedRead
-    } else {
-        GitOperationKind::Read
+    let admission_kind = match kind {
+        GitOperationKind::IndexedRead => GitOperationKind::IndexedRead,
+        GitOperationKind::BackgroundRead => GitOperationKind::BackgroundRead,
+        _ => GitOperationKind::Read,
     };
     let AdmissionIdentity { common: identity, admission, .. } =
         identity_on(scheduler, repo_path, admission_kind).await?;

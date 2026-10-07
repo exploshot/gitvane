@@ -25,12 +25,29 @@ pub enum GitOperationKind {
     TransportMutation,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobLane {
+    Interactive,
+    Background,
+}
+
+impl GitOperationKind {
+    pub fn lane(self) -> JobLane {
+        match self {
+            Self::BackgroundRead => JobLane::Background,
+            _ => JobLane::Interactive,
+        }
+    }
+}
+
 const READ_CAPACITY: usize = 2;
 const REFRESH_CAPACITY: usize = 2;
 const INDEXED_READ_CAPACITY: usize = 1;
 const HEAVY_READ_CAPACITY: usize = 2;
 const REPOSITORY_READ_CAPACITY: usize = 1;
-const BACKGROUND_READ_CAPACITY: usize = 1;
+const BACKGROUND_READ_CAPACITY: usize = 2;
+const BACKGROUND_REPOSITORY_CAPACITY: usize = 1;
+const BACKGROUND_ADMISSION_CAPACITY: usize = 32;
 const MUTATION_CAPACITY: usize = 4;
 const ADMISSION_CAPACITY: usize = 32;
 const JOB_CAPACITY: usize = 128;
@@ -74,6 +91,7 @@ struct State {
     records: HashMap<JobId, Arc<Record>>,
     order: VecDeque<JobId>,
     repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
+    background_repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
     read_slots: HashMap<(PathBuf, ReadClass), Weak<Semaphore>>,
 }
 
@@ -82,6 +100,7 @@ struct Inner {
     active_mutations: AtomicUsize,
     mutations_drained: Notify,
     admission: Arc<Semaphore>,
+    background_admission: Arc<Semaphore>,
     reads: Arc<Semaphore>,
     refresh: Arc<Semaphore>,
     indexed: Arc<Semaphore>,
@@ -270,6 +289,7 @@ impl GitScheduler {
                 active_mutations: AtomicUsize::new(0),
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
+                background_admission: Arc::new(Semaphore::new(BACKGROUND_ADMISSION_CAPACITY)),
                 reads: Arc::new(Semaphore::new(READ_CAPACITY)),
                 refresh: Arc::new(Semaphore::new(REFRESH_CAPACITY)),
                 indexed: Arc::new(Semaphore::new(INDEXED_READ_CAPACITY)),
@@ -286,6 +306,7 @@ impl GitScheduler {
                     records: HashMap::new(),
                     order: VecDeque::new(),
                     repository_slots: HashMap::new(),
+                    background_repository_slots: HashMap::new(),
                     read_slots: HashMap::new(),
                 }),
                 limits,
@@ -375,6 +396,7 @@ impl GitScheduler {
         let mut state = lock(&self.inner.state)?;
         state.closed = true;
         self.inner.admission.close();
+        self.inner.background_admission.close();
         for record in state.records.values() {
             request_cancellation(
                 record,
@@ -409,6 +431,13 @@ impl GitScheduler {
         T: Serialize + Send + 'static,
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
+        let kind = if crate::review_precompute::background_lane_active()
+            && !matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation)
+        {
+            GitOperationKind::BackgroundRead
+        } else {
+            kind
+        };
         self.submit(kind, MutationInterruption::Unsupported, repository, job, operation).await
     }
 
@@ -418,14 +447,20 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Fut,
         Fut: std::future::Future<Output = Result<T, Error>>,
     {
-        let RegisteredJob { record, .. } = self.register(
-            GitOperationKind::Read,
-            MutationInterruption::Unsupported,
-            None,
-            Some(job),
-        )?;
+        let kind = if crate::review_precompute::background_lane_active() {
+            GitOperationKind::BackgroundRead
+        } else {
+            GitOperationKind::Read
+        };
+        let RegisteredJob { record, .. } =
+            self.register(kind, MutationInterruption::Unsupported, None, Some(job))?;
         let _guard = AsyncReadGuard(Arc::clone(&record));
-        acquire(Arc::clone(&self.inner.reads), &record).await?;
+        let slot = if kind.lane() == JobLane::Background {
+            &self.inner.background
+        } else {
+            &self.inner.reads
+        };
+        acquire(Arc::clone(slot), &record).await?;
         let context = JobContext { record: Arc::clone(&record) };
         let _permits = {
             let mut state = lock(&record.state)?;
@@ -616,7 +651,14 @@ impl GitScheduler {
         } else {
             None
         };
-        if self.inner.admission.available_permits() == 0 {
+        let lane = kind.lane();
+        let (admission_pool, admission_capacity) = match lane {
+            JobLane::Interactive => (&self.inner.admission, self.inner.limits.admitted),
+            JobLane::Background => {
+                (&self.inner.background_admission, BACKGROUND_ADMISSION_CAPACITY)
+            }
+        };
+        if admission_pool.available_permits() == 0 {
             let mut reclaimable = false;
             if explicit {
                 for (id, old) in &state.records {
@@ -628,18 +670,18 @@ impl GitScheduler {
             }
             if !reclaimable {
                 return Err(Error::SchedulerSaturated {
-                    queued: self.inner.limits.admitted as u32,
-                    capacity: self.inner.limits.admitted as u32,
+                    queued: admission_capacity as u32,
+                    capacity: admission_capacity as u32,
                 });
             }
         }
-        let admission = self.inner.admission.clone().try_acquire_owned().map_err(|error| {
+        let admission = admission_pool.clone().try_acquire_owned().map_err(|error| {
             if matches!(error, tokio::sync::TryAcquireError::Closed) {
                 ipc(CLOSED)
             } else {
                 Error::SchedulerSaturated {
-                    queued: self.inner.limits.admitted as u32,
-                    capacity: self.inner.limits.admitted as u32,
+                    queued: admission_capacity as u32,
+                    capacity: admission_capacity as u32,
                 }
             }
         })?;
@@ -717,7 +759,27 @@ impl GitScheduler {
             }
             _ => None,
         };
-        let repository_slot = if matches!(
+        let repository_slot = if lane == JobLane::Background {
+            match repository {
+                None => None,
+                Some(path) => {
+                    state.background_repository_slots.retain(|_, slot| slot.strong_count() > 0);
+                    let slot = match state
+                        .background_repository_slots
+                        .get(&path)
+                        .and_then(Weak::upgrade)
+                    {
+                        Some(slot) => slot,
+                        None => {
+                            let slot = Arc::new(Semaphore::new(BACKGROUND_REPOSITORY_CAPACITY));
+                            state.background_repository_slots.insert(path, Arc::downgrade(&slot));
+                            slot
+                        }
+                    };
+                    Some(slot)
+                }
+            }
+        } else if matches!(
             kind,
             GitOperationKind::Mutation
                 | GitOperationKind::TransportMutation

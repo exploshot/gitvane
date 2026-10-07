@@ -481,8 +481,8 @@ fn admission_kind(kind: GitOperationKind) -> GitOperationKind {
         GitOperationKind::IndexedRead => GitOperationKind::IndexedRead,
         GitOperationKind::Refresh => GitOperationKind::Refresh,
         GitOperationKind::HeavyRead => GitOperationKind::HeavyRead,
+        GitOperationKind::BackgroundRead => GitOperationKind::BackgroundRead,
         GitOperationKind::Read
-        | GitOperationKind::BackgroundRead
         | GitOperationKind::Mutation
         | GitOperationKind::TransportMutation => GitOperationKind::Read,
     }

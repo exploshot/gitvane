@@ -5,6 +5,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use shared_errors::Error;
+use shared_types::DiffTarget;
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
@@ -16,6 +17,9 @@ use workspace_runtime::repository_scope::{
 const DEADLINE: Duration = Duration::from_secs(10);
 const ORDINARY_POOL_CAPACITY: usize = 2;
 const CHANGE_TOKEN_HEX_LEN: usize = 40;
+const ISOLATED_ADMISSION_CAPACITY: usize = 1;
+const ISOLATED_RECORD_CAPACITY: usize = 8;
+const ISOLATED_RESULT_BYTES: usize = 32 * 1024 * 1024;
 
 type Held = (
     tokio::task::JoinHandle<Result<(), Error>>,
@@ -75,6 +79,111 @@ fn fixture_repository(path: &Path) -> git2::Oid {
         .unwrap();
     repo.set_head("refs/heads/main").unwrap();
     oid
+}
+
+#[tokio::test]
+async fn background_overlap_does_not_hold_worktree_state_diff_list_or_refresh_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: ISOLATED_ADMISSION_CAPACITY,
+        records: ISOLATED_RECORD_CAPACITY,
+        result_bytes: ISOLATED_RESULT_BYTES,
+    })
+    .unwrap();
+    let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
+    let services = ReadServices {
+        graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
+        graph_pages: None,
+        history_index: None,
+    };
+    let (overlap, release) =
+        hold_started(&scheduler, GitOperationKind::BackgroundRead, Some(common.to_str().unwrap()))
+            .await;
+
+    let state = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::WorktreeState { worktree_path: path.to_str().unwrap().to_owned() },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("worktree state read completes while overlap is held")
+    .unwrap()
+    .into_get_worktree_state()
+    .unwrap();
+    assert_eq!(state.worktree.path, path.to_str().unwrap());
+
+    let files = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("diff list read completes while overlap is held")
+    .unwrap()
+    .into_diff_files()
+    .unwrap();
+    assert!(files.is_empty());
+
+    let token = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::ChangeToken {},
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("refresh read completes while overlap is held")
+    .unwrap()
+    .into_change_token()
+    .unwrap();
+    assert_eq!(token.len(), CHANGE_TOKEN_HEX_LEN);
+
+    let graph = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            scope,
+            &scheduler,
+            services,
+            path,
+            ReadOperation::CommitGraph { seed_filter: None },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("graph refresh completes while overlap is held")
+    .unwrap()
+    .into_commit_graph()
+    .unwrap();
+    assert_eq!(graph.len(), 1);
+
+    release.send(()).unwrap();
+    overlap.await.unwrap().unwrap();
 }
 
 #[tokio::test]

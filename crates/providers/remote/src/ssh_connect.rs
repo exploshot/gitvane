@@ -12,6 +12,7 @@ use shared_types::remote_consent::{MAX_REMOTE_CONSENT_ARTIFACTS, RemoteDeploymen
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcOperation,
 };
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -373,9 +374,19 @@ where
     outcome = merge(outcome, tunnel.shutdown().await.map(|_| ()).map_err(Error::Tunnel));
     outcome = merge(outcome, daemon.shutdown().await.map(|_| ()));
     if retry {
-        outcome = merge(outcome, client.shutdown().await.map_err(Error::Protocol));
+        outcome = merge(outcome, bounded_shutdown_retry(client.shutdown(), CLIENT_GRACE).await);
     }
     outcome
+}
+
+pub async fn bounded_shutdown_retry<F>(retry: F, limit: Duration) -> Result<()>
+where
+    F: Future<Output = shared_errors::Result<()>>,
+{
+    tokio::time::timeout(limit, retry)
+        .await
+        .map_err(|_| Error::Timeout { phase: Phase::Shutdown })?
+        .map_err(Error::Protocol)
 }
 fn merge(primary: Result<()>, next: Result<()>) -> Result<()> {
     match (primary, next) {

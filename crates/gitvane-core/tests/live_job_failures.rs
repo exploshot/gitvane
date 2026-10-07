@@ -1,5 +1,6 @@
 use gitvane_core::live_jobs::{
-    clone_failure, connection_failure, finish_failed_connection, worker_failure,
+    LiveConnectionCleanup, clone_failure, connection_failure, finish_failed_connection,
+    worker_failure,
 };
 use gitvane_core::remote_connections::remote_code;
 use gitvane_core::remote_connections::{RemoteCloneFailure, RemoteWorkerFailure};
@@ -155,6 +156,41 @@ async fn failed_worker_setup_holds_capacity_until_connection_cleanup_finishes() 
         )))),
         Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
     )
+    .await;
+}
+
+async fn assert_terminal_job_waits_for_connection_cleanup(
+    cleanup_result: std::result::Result<(), RemoteConnectError>,
+) {
+    let succeeded = cleanup_result.is_ok();
+    let cleanup = LiveConnectionCleanup::default();
+    let (release, pending) = oneshot::channel::<()>();
+    let mut closing = Box::pin(cleanup.finish(async {
+        pending.await.map_err(|_| RemoteConnectError::Cancelled)?;
+        cleanup_result
+    }));
+    poll_fn(|context| {
+        assert!(closing.as_mut().poll(context).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    assert!(!cleanup.can_retire(true));
+    release.send(()).unwrap();
+    assert_eq!(closing.await.is_ok(), succeeded);
+    assert!(cleanup.can_retire(true));
+    assert!(!cleanup.can_retire(false));
+}
+
+#[tokio::test]
+async fn terminal_clone_cannot_retire_while_connection_cleanup_is_pending() {
+    assert_terminal_job_waits_for_connection_cleanup(Ok(())).await;
+}
+
+#[tokio::test]
+async fn terminal_worker_cannot_retire_while_connection_cleanup_is_pending() {
+    assert_terminal_job_waits_for_connection_cleanup(Err(RemoteConnectError::Timeout {
+        phase: RemoteConnectPhase::Shutdown,
+    }))
     .await;
 }
 

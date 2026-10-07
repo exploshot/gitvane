@@ -1,7 +1,9 @@
 use clap::Parser;
-use gitvane_cli::commands::remote_host::RemoteHostProbe;
+use gitvane_cli::commands::remote_host::{RemoteHostProbe, connect_failure};
+use gitvane_cli::reply::{EXIT_CREDENTIAL, EXIT_REFUSED, Reply};
 use gitvane_cli::{Cli, Command};
 use serde_json::Value;
+use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_connect::RemoteConnectionCatalog;
@@ -94,6 +96,33 @@ fn headless_remote_connect_rejects_malformed_intent_before_network() {
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["code"], "validation");
     assert_eq!(reply["class"], "invalid_input");
+}
+
+#[test]
+fn remote_host_connect_json_keeps_typed_consent_and_authentication_refusals() {
+    let failures = [
+        (
+            RemoteConnectError::ConsentMissing,
+            "remote_connect_consent_missing",
+            "refused",
+            EXIT_REFUSED,
+        ),
+        (
+            RemoteConnectError::AuthenticationRefused { phase: RemoteConnectPhase::Authentication },
+            "remote_connect_authentication_refused",
+            "credential",
+            EXIT_CREDENTIAL,
+        ),
+    ];
+    assert_eq!(failures.len(), 2);
+    for (error, code, class, exit_code) in failures {
+        let failure = connect_failure(error);
+        let reply: Value =
+            serde_json::from_str(&Reply::failure(&failure).to_json().unwrap()).unwrap();
+        assert_eq!(reply["code"], code);
+        assert_eq!(reply["class"], class);
+        assert_eq!(failure.exit_code(), exit_code);
+    }
 }
 
 #[test]

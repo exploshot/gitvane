@@ -11,6 +11,7 @@ use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcErrorResp
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::mem::size_of;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Notify, mpsc};
 use workspace_runtime::clone_operation::CloneProgressPublisher;
@@ -45,11 +46,40 @@ struct CloneState {
 struct CloneEntry {
     state: Arc<Mutex<CloneState>>,
     cancel: Option<mpsc::Sender<()>>,
+    cleanup: Arc<LiveConnectionCleanup>,
 }
 
 struct WorkerEntry {
     state: Arc<Mutex<LiveWorkerSubscription>>,
     acknowledged: Arc<Notify>,
+    cleanup: Arc<LiveConnectionCleanup>,
+}
+
+#[derive(Default)]
+pub struct LiveConnectionCleanup {
+    complete: AtomicBool,
+}
+
+impl LiveConnectionCleanup {
+    fn completed() -> Self {
+        Self { complete: AtomicBool::new(true) }
+    }
+
+    pub fn can_retire(&self, terminal: bool) -> bool {
+        terminal && self.complete.load(Ordering::Acquire)
+    }
+
+    pub async fn finish<F>(
+        &self,
+        cleanup: F,
+    ) -> std::result::Result<(), shared_errors::RemoteConnectError>
+    where
+        F: Future<Output = std::result::Result<(), shared_errors::RemoteConnectError>>,
+    {
+        let result = cleanup.await;
+        self.complete.store(true, Ordering::Release);
+        result
+    }
 }
 
 struct LocalPublisher(Arc<Mutex<CloneState>>);
@@ -127,7 +157,14 @@ impl LiveJobController {
             store::DurableGrantee::Cli,
         )?;
         lock(&state)?.start = Some(start.clone());
-        lock(&self.clones)?.insert(start.job_id.clone(), CloneEntry { state, cancel: None });
+        lock(&self.clones)?.insert(
+            start.job_id.clone(),
+            CloneEntry {
+                state,
+                cancel: None,
+                cleanup: Arc::new(LiveConnectionCleanup::completed()),
+            },
+        );
         Ok(start)
     }
 
@@ -154,14 +191,19 @@ impl LiveJobController {
                 failed: false,
             }));
             let (cancel, cancellations) = mpsc::channel(1);
+            let cleanup = Arc::new(LiveConnectionCleanup::default());
             lock(&self.clones)?.insert(
                 start.job_id.clone(),
-                CloneEntry { state: Arc::clone(&state), cancel: Some(cancel) },
+                CloneEntry {
+                    state: Arc::clone(&state),
+                    cancel: Some(cancel),
+                    cleanup: Arc::clone(&cleanup),
+                },
             );
-            Ok((progress, start, state, cancellations))
+            Ok((progress, start, state, cancellations, cleanup))
         }
         .await;
-        let (mut progress, start, state, mut cancellations) = match setup {
+        let (mut progress, start, state, mut cancellations, cleanup) = match setup {
             Ok(started) => started,
             Err(error) => {
                 return Err(finish_failed_connection(
@@ -199,7 +241,7 @@ impl LiveJobController {
                     }
                 }
             }
-            if connected.shutdown().await.is_err() {
+            if cleanup.finish(connected.shutdown_complete()).await.is_err() {
                 if let Ok(mut state) = lock(&state) {
                     if !state.complete {
                         state.failed = true;
@@ -274,6 +316,7 @@ impl LiveJobController {
                 .map_err(worker_failure)?;
             let state = Arc::new(Mutex::new(LiveWorkerSubscription::new(launch.lease_id.clone())));
             let acknowledged = Arc::new(Notify::new());
+            let cleanup = Arc::new(LiveConnectionCleanup::default());
             let subscription = {
                 let mut workers = lock(&self.workers)?;
                 let mut chosen = None;
@@ -292,14 +335,15 @@ impl LiveJobController {
                     WorkerEntry {
                         state: Arc::clone(&state),
                         acknowledged: Arc::clone(&acknowledged),
+                        cleanup: Arc::clone(&cleanup),
                     },
                 );
                 id
             };
-            Ok((output, launch, state, acknowledged, subscription))
+            Ok((output, launch, state, acknowledged, subscription, cleanup))
         }
         .await;
-        let (mut output, launch, state, acknowledged, subscription) = match setup {
+        let (mut output, launch, state, acknowledged, subscription, cleanup) = match setup {
             Ok(started) => started,
             Err(error) => {
                 return Err(finish_failed_connection(
@@ -351,7 +395,7 @@ impl LiveJobController {
                     }
                 }
             }
-            if connected.shutdown().await.is_err() {
+            if cleanup.finish(connected.shutdown_complete()).await.is_err() {
                 if let Ok(mut state) = lock(&state) {
                     if !state.is_complete() {
                         state.fail();
@@ -389,7 +433,7 @@ impl LiveJobController {
             let mut retired = None;
             for (job_id, entry) in clones.iter() {
                 let state = lock(&entry.state)?;
-                if state.complete || state.failed {
+                if entry.cleanup.can_retire(state.complete || state.failed) {
                     retired = Some(job_id.clone());
                     break;
                 }
@@ -410,7 +454,7 @@ impl LiveJobController {
         while workers.len() + self.worker_capacity.reserved() >= MAX_LIVE_JOBS {
             let mut retired = None;
             for (subscription, entry) in workers.iter() {
-                if lock(&entry.state)?.can_retire() {
+                if entry.cleanup.can_retire(lock(&entry.state)?.can_retire()) {
                     retired = Some(*subscription);
                     break;
                 }

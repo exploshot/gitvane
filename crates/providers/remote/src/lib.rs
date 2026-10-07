@@ -57,8 +57,8 @@ pub use remote_consent::{
 
 mod ssh_connect;
 pub use ssh_connect::{
-    OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig, connect_owned_remote,
-    connect_owned_remote_with_resources,
+    OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig, bounded_shutdown_retry,
+    connect_owned_remote, connect_owned_remote_with_resources,
 };
 
 mod ssh_capture;

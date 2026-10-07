@@ -35,7 +35,6 @@ const CONSENT_DISCOVERY_CODE: &str = "remote_connect";
 const CONSENT_REQUEST_INVALID: &str = "invalid consent request JSON";
 const CONSENT_TEXT_FAILED: &str = "consent text rendering failed";
 const CONNECT_INTENT_INVALID: &str = "invalid remote connection intent JSON";
-const REMOTE_CONNECT_CODE: &str = "remote_connect";
 const NO_CONNECTED_REPOSITORY: &str = "connected host has no repository grant";
 const CONNECT_PROBE_KIND: &str = "probe";
 const CONNECT_PROBE_SUCCEEDED: &str = "Connection probe succeeded\n";
@@ -364,12 +363,9 @@ fn primary_endpoint(connection: &HeadlessRemoteConnection) -> Result<String, Fai
         .ok_or_else(|| Error::RemoteTransport { reason: NO_CONNECTED_REPOSITORY }.into())
 }
 
-fn connect_failure(error: shared_errors::RemoteConnectError) -> Failure {
-    Failure::Remote {
-        code: REMOTE_CONNECT_CODE,
-        class: ErrorClass::Transport,
-        message: error.to_string(),
-    }
+pub fn connect_failure(error: shared_errors::RemoteConnectError) -> Failure {
+    let (code, class) = error.typed_code_class();
+    Failure::Remote { code, class, message: error.to_string() }
 }
 
 fn worker_failure(error: RemoteWorkerFailure) -> Failure {

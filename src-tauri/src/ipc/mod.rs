@@ -48,8 +48,6 @@ const REPOSITORY_PICKER_REPLY_AFTER_CANCELLATION: &str =
     "repository picker reply arrived after command cancellation";
 const REPOSITORY_SELECTION_NOT_A_PATH: &str =
     "the directory chooser returned a location that is not a filesystem path";
-const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
 pub fn record_repository_scope(
     store: &store::SqlStore,
@@ -2153,19 +2151,7 @@ async fn pick_repository_directory(
 #[tauri::command]
 #[specta::specta]
 pub async fn canonicalize_repository_path(path: String) -> Result<String, IpcError> {
-    blocking_ipc(move || {
-        let canonical = std::path::Path::new(&path).canonicalize().map_err(|error| {
-            shared_errors::Error::Repo {
-                operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
-                path: Some(path.into()),
-                detail: error.to_string(),
-            }
-        })?;
-        canonical.into_os_string().into_string().map_err(|_| shared_errors::Error::Validation {
-            reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
-        })
-    })
-    .await
+    blocking_ipc(move || workspace_runtime::path_probe::canonicalize_repository_path(&path)).await
 }
 
 #[tauri::command]

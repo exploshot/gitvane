@@ -27,6 +27,8 @@ const GRANT_LIST_COMMAND: &str = "repo.grant.list";
 const GRANT_REVOKE_COMMAND: &str = "repo.grant.revoke";
 const SETTINGS_SHOW_COMMAND: &str = "repo.settings.show";
 const SETTINGS_SET_COMMAND: &str = "repo.settings.set";
+const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
+const PATH_PROBE_COMMAND: &str = "repo.path.probe";
 const OPEN_ABOUT: &str = "Open and grant a local repository";
 const IDENTITY_ABOUT: &str = "Show repository and commit identity";
 const STORE_ABOUT: &str = "Show the application store identity";
@@ -34,6 +36,9 @@ const STATE_ABOUT: &str = "Read one or more worktree states";
 const WATCH_ABOUT: &str = "Wait for a repository change";
 const GRANT_ABOUT: &str = "Inspect and revoke repository grants";
 const SETTINGS_ABOUT: &str = "Inspect and save application settings";
+const PATH_ABOUT: &str = "Inspect paths without opening a repository";
+const PATH_CANONICALIZE_ABOUT: &str = "Resolve a path to its canonical form";
+const PATH_PROBE_ABOUT: &str = "Check whether a path exists";
 const SETTINGS_INVALID: &str = "settings must be a complete AppSettings JSON object";
 const GRANT_REVOKED: &str = "grant record removed; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
 const GRANT_ABSENT: &str = "grant absent in store; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
@@ -78,6 +83,11 @@ pub enum RepoCommand {
         #[command(subcommand)]
         command: GrantCommand,
     },
+    #[command(about = PATH_ABOUT)]
+    Path {
+        #[command(subcommand)]
+        command: PathCommand,
+    },
     #[command(about = SETTINGS_ABOUT)]
     Settings {
         #[command(subcommand)]
@@ -93,6 +103,20 @@ pub enum GrantCommand {
     Revoke {
         #[arg(value_parser = crate::parse_text, help = "Repository identity to revoke")]
         identity: String,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum PathCommand {
+    #[command(about = PATH_CANONICALIZE_ABOUT)]
+    Canonicalize {
+        #[arg(value_parser = crate::parse_text, help = "Filesystem path to resolve")]
+        path: String,
+    },
+    #[command(about = PATH_PROBE_ABOUT)]
+    Probe {
+        #[arg(value_parser = crate::parse_text, help = "Filesystem path to check")]
+        path: String,
     },
 }
 
@@ -154,6 +178,7 @@ pub fn global(command: &RepoCommand) -> bool {
     matches!(
         command,
         RepoCommand::Open { .. }
+            | RepoCommand::Path { .. }
             | RepoCommand::Store
             | RepoCommand::Grant { .. }
             | RepoCommand::Settings { .. }
@@ -163,6 +188,18 @@ pub fn global(command: &RepoCommand) -> bool {
 pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     if global.remote.is_some() {
         return Err(Error::Validation { reason: REMOTE_GLOBAL_UNSUPPORTED.to_owned() }.into());
+    }
+    if let RepoCommand::Path { command } = command {
+        return match command {
+            PathCommand::Canonicalize { path } => {
+                let canonical = workspace_runtime::path_probe::canonicalize_repository_path(&path)?;
+                Output::new(PATH_CANONICALIZE_COMMAND, &canonical, format!("{canonical}\n"))
+            }
+            PathCommand::Probe { path } => {
+                let exists = workspace_runtime::path_probe::repository_path_exists(&path)?;
+                Output::new(PATH_PROBE_COMMAND, &exists, format!("{exists}\n"))
+            }
+        };
     }
     let directory = data_dir::app_data_dir()?;
     let store = store::open_peer_sql_store(&directory)?;

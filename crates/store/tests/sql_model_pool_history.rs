@@ -4,14 +4,15 @@ use diesel_migrations::MigrationHarness;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
-use shared_types::agent_history::AgentRetentionPolicy;
+use shared_types::agent_history::{AgentRetentionPolicy, PoolHistoryRetentionSettings};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
     LimitKind, LimitSignal, ModelLane, PositiveTimestamp, ResetTime,
 };
 use shared_types::model_pool_history::ModelPoolObservability;
 use store::{
-    AccountRegistryMutation, MAX_POOL_CAPACITY_SAMPLE_LIMIT, MIGRATIONS, ModelPoolBindingLane,
+    AccountRegistryMutation, DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS,
+    MAX_POOL_CAPACITY_SAMPLE_LIMIT, MAX_TERMINAL_RUNS, MIGRATIONS, ModelPoolBindingLane,
     PoolTransitionContext, open_app_sql_store,
 };
 
@@ -36,6 +37,27 @@ const MODEL_POOL_MIGRATION: &str = "00000000000084";
 const NEW_TABLES: usize = 2;
 const INVALID_POOL_CASES: usize = 7;
 const PAGED_BINDING_COUNT: usize = 257;
+const CONFIGURED_RUN_AGE_MS: i64 = 20_000;
+const CONFIGURED_BINDING_AGE_MS: i64 = 5;
+const CONFIGURED_BINDING_COUNT: u32 = 2;
+const CONFIGURED_SAMPLE_COUNT: u32 = 2;
+const CONFIGURED_NOW_MS: i64 = 20_000;
+const BINDING_TIMES: [i64; 4] = [19_990, 19_991, 19_992, 19_999];
+const ACTIVE_RUN_SEED: u8 = 62;
+const INVALID_RETENTION_CASE_COUNT: usize = 10;
+const OVERSIZE_SETTINGS_JSON_BYTES: usize = 1_024;
+const RETENTION_PREVIOUS_MIGRATION: &str = "00000000000086";
+const RETENTION_MIGRATION: &str = "00000000000089";
+
+fn configured_settings() -> PoolHistoryRetentionSettings {
+    PoolHistoryRetentionSettings {
+        terminal_run_age_ms: CONFIGURED_RUN_AGE_MS,
+        max_terminal_runs: 10,
+        binding_age_ms: Some(CONFIGURED_BINDING_AGE_MS),
+        max_bindings: Some(CONFIGURED_BINDING_COUNT),
+        capacity_sample_limit: CONFIGURED_SAMPLE_COUNT,
+    }
+}
 
 #[derive(QueryableByName)]
 struct CountRow {
@@ -130,6 +152,33 @@ fn migration_84_adds_pool_history_without_changing_existing_runs() {
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert");
     assert_eq!(reverted.to_string(), MODEL_POOL_MIGRATION);
     assert_eq!(user_table_names(&mut connection), before);
+}
+
+#[test]
+fn migration_89_adds_retention_setting_without_changing_existing_history() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, RETENTION_PREVIOUS_MIGRATION);
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    seed_run(&mut connection, run);
+    let before = user_table_names(&mut connection);
+    assert!(!before.is_empty());
+    let applied = connection.run_next_migration(MIGRATIONS).expect("migration");
+    assert_eq!(applied.to_string(), RETENTION_MIGRATION);
+    let after = user_table_names(&mut connection);
+    assert_eq!(after.len(), before.len() + 1);
+    let runs: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("existing history");
+    assert_eq!(runs.count, 1);
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    assert_eq!(
+        store.load_pool_history_retention().expect("default"),
+        DEFAULT_POOL_HISTORY_RETENTION
+    );
 }
 
 #[test]
@@ -386,6 +435,188 @@ fn capacity_retention_bound_is_enforced_at_write() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn configured_pool_history_bound_prunes_bindings_and_samples() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let terminal = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let active = AgentRunId::from_bytes([ACTIVE_RUN_SEED; 16]);
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, terminal);
+    seed_run(&mut connection, active);
+    diesel::sql_query("UPDATE agent_runs SET state = 'completed' WHERE run_id = ?")
+        .bind::<Text, _>(terminal.to_hex())
+        .execute(&mut connection)
+        .expect("terminal state");
+    for (index, released_at_ms) in BINDING_TIMES.into_iter().enumerate() {
+        diesel::sql_query("INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms, released_at_ms) VALUES (?, ?, ?, ?, ?)")
+            .bind::<Text, _>(terminal.to_hex())
+            .bind::<BigInt, _>((index + 1) as i64)
+            .bind::<Text, _>(ACCOUNT_IDS[0])
+            .bind::<BigInt, _>(released_at_ms - 1)
+            .bind::<BigInt, _>(released_at_ms)
+            .execute(&mut connection)
+            .expect("terminal binding");
+    }
+    diesel::sql_query("INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms, released_at_ms) VALUES (?, ?, ?, ?, ?)")
+        .bind::<Text, _>(active.to_hex())
+        .bind::<BigInt, _>(1)
+        .bind::<Text, _>(ACCOUNT_IDS[0])
+        .bind::<BigInt, _>(BINDING_TIMES[0] - 1)
+        .bind::<BigInt, _>(BINDING_TIMES[0])
+        .execute(&mut connection)
+        .expect("active binding");
+    drop(connection);
+    let mut settings = configured_settings();
+    settings.binding_age_ms = None;
+    settings.capacity_sample_limit = BINDING_TIMES.len() as u32;
+    store.set_pool_history_retention(settings).expect("configured settings");
+    let mut previous = state(None, &[], terminal);
+    assert!(store.compare_model_account_pool_state(None, previous.clone()).expect("initial pool"));
+    for index in 0..EXPECTED_BINDINGS {
+        let next = state(None, &[index], terminal);
+        assert!(
+            store
+                .compare_model_account_pool_state_observed(
+                    Some(previous),
+                    next.clone(),
+                    Some(context(OBSERVED_AT_MS + index as i64, None, None)),
+                )
+                .expect("sample")
+        );
+        previous = next;
+    }
+    settings.capacity_sample_limit = CONFIGURED_SAMPLE_COUNT;
+    store.set_pool_history_retention(settings).expect("reduced sample setting");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let first = runtime
+        .block_on(store.sweep_configured_agent_retention(directory.path(), CONFIGURED_NOW_MS, 2))
+        .expect("count sweep");
+    assert_eq!(first.removed_runs, 0);
+    let mut connection = open_in(directory.path());
+    let terminal_count: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+            .bind::<Text, _>(terminal.to_hex())
+            .get_result(&mut connection)
+            .expect("terminal binding count");
+    assert_eq!(terminal_count.count, i64::from(CONFIGURED_BINDING_COUNT));
+    let sample_count: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .expect("sample count");
+    assert_eq!(sample_count.count, i64::from(CONFIGURED_SAMPLE_COUNT));
+    drop(connection);
+    settings.binding_age_ms = Some(CONFIGURED_BINDING_AGE_MS);
+    store.set_pool_history_retention(settings).expect("age setting");
+    runtime
+        .block_on(store.sweep_configured_agent_retention(directory.path(), CONFIGURED_NOW_MS, 2))
+        .expect("age sweep");
+    let mut connection = open_in(directory.path());
+    let terminal_count: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+            .bind::<Text, _>(terminal.to_hex())
+            .get_result(&mut connection)
+            .expect("age retained binding");
+    assert_eq!(terminal_count.count, 1);
+    let active_count: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+            .bind::<Text, _>(active.to_hex())
+            .get_result(&mut connection)
+            .expect("active binding");
+    assert_eq!(active_count.count, 1);
+    let run_count: CountRow = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
+        .get_result(&mut connection)
+        .expect("run history");
+    assert_eq!(run_count.count, 2);
+    drop(connection);
+    let active_history = runtime
+        .block_on(store.get_model_pool_observability(active, CONFIGURED_NOW_MS))
+        .expect("active history");
+    let ModelPoolObservability::Available { bindings, .. } = active_history else {
+        panic!("active history unavailable");
+    };
+    assert_eq!(bindings.len(), 1);
+}
+
+#[test]
+fn invalid_pool_history_retention_preserves_previous_policy() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    assert_eq!(
+        store.load_pool_history_retention().expect("default"),
+        DEFAULT_POOL_HISTORY_RETENTION
+    );
+    let previous = configured_settings();
+    store.set_pool_history_retention(previous).expect("initial setting");
+    let invalid = [
+        PoolHistoryRetentionSettings { terminal_run_age_ms: 0, ..previous },
+        PoolHistoryRetentionSettings { terminal_run_age_ms: MAX_HISTORY_AGE_MS + 1, ..previous },
+        PoolHistoryRetentionSettings { max_terminal_runs: 0, ..previous },
+        PoolHistoryRetentionSettings { max_terminal_runs: MAX_TERMINAL_RUNS + 1, ..previous },
+        PoolHistoryRetentionSettings { binding_age_ms: Some(0), ..previous },
+        PoolHistoryRetentionSettings { binding_age_ms: Some(MAX_HISTORY_AGE_MS + 1), ..previous },
+        PoolHistoryRetentionSettings { max_bindings: Some(0), ..previous },
+        PoolHistoryRetentionSettings { max_bindings: Some(MAX_POOL_BINDINGS + 1), ..previous },
+        PoolHistoryRetentionSettings { capacity_sample_limit: 0, ..previous },
+        PoolHistoryRetentionSettings {
+            capacity_sample_limit: MAX_POOL_CAPACITY_SAMPLE_LIMIT + 1,
+            ..previous
+        },
+    ];
+    assert_eq!(invalid.len(), INVALID_RETENTION_CASE_COUNT);
+    for proposed in invalid {
+        assert!(matches!(
+            store.set_pool_history_retention(proposed),
+            Err(shared_errors::Error::AgentHistory {
+                reason: shared_errors::AgentHistoryRejection::InvalidRetentionSettings,
+            })
+        ));
+        assert_eq!(store.load_pool_history_retention().expect("unchanged"), previous);
+    }
+    let malformed = serde_json::json!({ "terminalRunAgeMs": "invalid" });
+    assert!(matches!(
+        store.set_pool_history_retention_json(malformed.to_string()),
+        Err(shared_errors::Error::AgentHistory {
+            reason: shared_errors::AgentHistoryRejection::InvalidRetentionSettings,
+        })
+    ));
+    assert!(matches!(
+        store.set_pool_history_retention_json("x".repeat(OVERSIZE_SETTINGS_JSON_BYTES)),
+        Err(shared_errors::Error::AgentHistory {
+            reason: shared_errors::AgentHistoryRejection::InvalidRetentionSettings,
+        })
+    ));
+    assert_eq!(store.load_pool_history_retention().expect("active setting"), previous);
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let mut state_before = state(None, &[], run);
+    assert!(store.compare_model_account_pool_state(None, state_before.clone()).expect("pool"));
+    for index in 0..EXPECTED_BINDINGS {
+        let state_after = state(None, &[index], run);
+        let mut observation = context(OBSERVED_AT_MS + index as i64, None, None);
+        observation.max_capacity_samples = BINDING_TIMES.len() as u32;
+        assert!(
+            store
+                .compare_model_account_pool_state_observed(
+                    Some(state_before),
+                    state_after.clone(),
+                    Some(observation),
+                )
+                .expect("active sample bound")
+        );
+        state_before = state_after;
+    }
+    let mut connection = open_in(directory.path());
+    let retained: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .expect("active samples");
+    assert_eq!(retained.count, i64::from(previous.capacity_sample_limit));
+    drop(connection);
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopened");
+    assert_eq!(reopened.load_pool_history_retention().expect("persisted setting"), previous);
 }
 
 #[test]

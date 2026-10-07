@@ -13,9 +13,9 @@ use store::sql_schema::{
     local_check_runs, local_pull_request_projection, mcp_approval_boundaries,
     mcp_approval_policy_digests, mcp_approval_scope, mcp_server_activations, mcp_tool_approvals,
     microvm_residue, microvm_sessions, model_account_pool_state, model_pool_bindings,
-    model_pool_capacity_samples, pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    model_pool_capacity_samples, pool_history_retention_settings, pr_inbox_last_used_filter,
+    provider_account, provider_account_team, provider_account_team_refresh, provider_repository,
+    pull_request, pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
     pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
     pull_request_sync_state, recent_repository, recent_repository_import, repository,
     repository_configuration_legacy_keys, repository_provider_link, review_analysis,
@@ -229,6 +229,20 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(Option<i32>, i64, i64, i64)>(&mut connection)
         .expect("model pool capacity sample projection");
     assert!(capacity_sample_rows.is_empty());
+    covered += 1;
+    let retention_rows = pool_history_retention_settings::table
+        .select((
+            pool_history_retention_settings::singleton,
+            pool_history_retention_settings::terminal_run_age_ms,
+            pool_history_retention_settings::max_terminal_runs,
+            pool_history_retention_settings::binding_age_ms,
+            pool_history_retention_settings::max_bindings,
+            pool_history_retention_settings::capacity_sample_limit,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(i32, i64, i64, Option<i64>, Option<i64>, i64)>(&mut connection)
+        .expect("pool history retention projection");
+    assert!(retention_rows.is_empty());
     covered += 1;
     let legacy_keys = repository_configuration_legacy_keys::table
         .select((

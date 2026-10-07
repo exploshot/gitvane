@@ -8,6 +8,7 @@ use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
+use shared_types::agent_history::PoolHistoryRetentionSettings;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{LimitKind, LimitSignal, PositiveTimestamp, ResetTime};
 use std::collections::HashSet;
@@ -135,6 +136,62 @@ fn durable_pool_samples_only_when_state_changes() {
     assert_eq!(sample_count(directory.path()), REFRESHED_SAMPLE_COUNT);
     assert_eq!(pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"), None);
     assert_eq!(sample_count(directory.path()), REFRESHED_SAMPLE_COUNT);
+}
+
+#[test]
+fn configured_pool_history_retention_survives_restart() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let settings = PoolHistoryRetentionSettings {
+        terminal_run_age_ms: NOW_MS,
+        max_terminal_runs: 1,
+        binding_age_ms: Some(NOW_MS),
+        max_bindings: Some(2),
+        capacity_sample_limit: SAMPLE_LIMIT,
+    };
+    store.set_pool_history_retention(settings).expect("configured policy");
+    let (registry, accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let pool = AccountPool::new_durable(&registry, accounts, clock.clone(), Arc::clone(&store))
+        .expect("configured pool");
+    let first = lease(pool.acquire(&package(FIRST_RUN_ID, None, true)).expect("first lease"));
+    pool.release(&first).expect("first release");
+    drop(pool);
+    drop(store);
+    let reopened = Arc::new(open_app_sql_store(directory.path()).expect("reopened store"));
+    assert_eq!(reopened.load_pool_history_retention().expect("persisted policy"), settings);
+    let pool = AccountPool::load_existing(Arc::clone(&reopened), clock)
+        .expect("reopened pool")
+        .expect("saved pool");
+    for run in [SECOND_RUN_ID, QUEUED_ID] {
+        let held = lease(pool.acquire(&package(run, None, true)).expect("lease"));
+        pool.release(&held).expect("release");
+    }
+    assert_eq!(sample_count(directory.path()), i64::from(SAMPLE_LIMIT));
+    let mut connection = diesel::SqliteConnection::establish(
+        store::sql_database_path(directory.path()).to_str().expect("database path"),
+    )
+    .expect("connection");
+    for (index, run) in [FIRST_RUN_ID, SECOND_RUN_ID].into_iter().enumerate() {
+        diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', 'repository', 'local_task', 'task', 'completed', 'direct_process', 0, 0, 'none', ?, ?)")
+            .bind::<diesel::sql_types::Text, _>(AgentRunId::from_bytes([run; RUN_ID_BYTES]).to_hex())
+            .bind::<BigInt, _>(NOW_MS + index as i64)
+            .bind::<BigInt, _>(NOW_MS + index as i64)
+            .execute(&mut connection)
+            .expect("terminal run");
+    }
+    drop(connection);
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let outcome = runtime
+        .block_on(reopened.sweep_configured_agent_retention(
+            directory.path(),
+            NOW_MS + 2,
+            store::AGENT_RETENTION_BATCH_MAX,
+        ))
+        .expect("configured sweep");
+    assert_eq!(outcome.removed_runs, 1);
 }
 
 fn account_id(raw: &str) -> AccountId {

@@ -329,6 +329,7 @@ impl AccountPool {
         store: Arc<SqlStore>,
     ) -> Result<Self> {
         let mut pool = Self::new(registry, accounts, clock)?;
+        pool.capacity_sample_limit = store.load_pool_history_retention()?.capacity_sample_limit;
         let baseline = pool.state.lock().map_err(|_| unavailable())?.clone();
         for _ in 0..MAX_POOL_CAS_RETRIES {
             let previous = store.load_model_account_pool_state()?;
@@ -351,6 +352,7 @@ impl AccountPool {
         store: Arc<SqlStore>,
         clock: Arc<dyn AccountPoolClock>,
     ) -> Result<Option<Self>> {
+        let capacity_sample_limit = store.load_pool_history_retention()?.capacity_sample_limit;
         let Some(encoded) = store.load_model_account_pool_state()? else {
             return Ok(None);
         };
@@ -360,7 +362,7 @@ impl AccountPool {
             clock,
             state: Mutex::new(state),
             store: Some(store),
-            capacity_sample_limit: DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT,
+            capacity_sample_limit,
         }))
     }
 

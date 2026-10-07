@@ -10,8 +10,6 @@ use shared_types::agent_runtime::AgentRunId;
 use store::{AGENT_RETENTION_BATCH_MAX, AGENT_RUN_PAGE_LIMIT, SqlStore};
 use tokio::sync::watch;
 
-pub const DEFAULT_AGENT_RETENTION_POLICY: AgentRetentionPolicy =
-    AgentRetentionPolicy { terminal_run_age_ms: 30 * 24 * 60 * 60 * 1000, max_terminal_runs: 1000 };
 pub const AGENT_HISTORY_RETENTION_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub const AGENT_HISTORY_SWEEP_BATCHES_PER_TICK: u32 = 8;
 const RUN_OUTPUT_ARTIFACT_PREFIX: &str = "run-output-";
@@ -95,9 +93,32 @@ impl AgentHistoryService {
         self.store.sweep_agent_retention(&self.app_data_dir, policy, now_ms, batch_limit).await
     }
 
+    pub async fn sweep_configured_tick(&self) -> Result<()> {
+        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
+            Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable }
+        })?;
+        let now_ms = i64::try_from(elapsed.as_millis()).map_err(|_| Error::AgentHistory {
+            reason: AgentHistoryRejection::StorageUnavailable,
+        })?;
+        for _ in 0..AGENT_HISTORY_SWEEP_BATCHES_PER_TICK {
+            if !self
+                .store
+                .sweep_configured_agent_retention(
+                    &self.app_data_dir,
+                    now_ms,
+                    AGENT_RETENTION_BATCH_MAX,
+                )
+                .await?
+                .has_more
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn run_retention_sweeps(
         &self,
-        policy: AgentRetentionPolicy,
         interval: Duration,
         mut stopped: watch::Receiver<bool>,
     ) -> Result<()> {
@@ -112,15 +133,7 @@ impl AgentHistoryService {
             }
             tokio::select! {
                 _ = ticks.tick() => {
-                    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| Error::AgentHistory {
-                        reason: AgentHistoryRejection::StorageUnavailable,
-                    })?;
-                    let now_ms = i64::try_from(elapsed.as_millis()).map_err(|_| Error::AgentHistory {
-                        reason: AgentHistoryRejection::StorageUnavailable,
-                    })?;
-                    for _ in 0..AGENT_HISTORY_SWEEP_BATCHES_PER_TICK {
-                        if !self.sweep(policy, now_ms, AGENT_RETENTION_BATCH_MAX).await?.has_more { break; }
-                    }
+                    self.sweep_configured_tick().await?;
                 }
                 changed = stopped.changed() => {
                     changed.map_err(|_| Error::AgentHistory {

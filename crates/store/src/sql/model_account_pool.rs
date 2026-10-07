@@ -13,6 +13,7 @@ use shared_types::agent_tooling::{LimitKind, LimitSignal, ModelField, ResetTime}
 
 use crate::account_registry;
 use crate::sql::error::write_transaction;
+use crate::sql::pool_history_retention;
 use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
 use crate::sql::worker::SqlStore;
 
@@ -568,7 +569,17 @@ impl SqlStore {
                 if changed == 1
                     && let Some(context) = &context
                 {
-                    record_pool_transition(connection, prior.as_ref(), &proposed, context)?;
+                    let configured_limit = match pool_history_retention::load_optional_on_connection(connection)? {
+                        Some(settings) => settings.capacity_sample_limit,
+                        None => context.max_capacity_samples,
+                    };
+                    let configured = PoolTransitionContext {
+                        observed_at_ms: context.observed_at_ms,
+                        model: context.model.clone(),
+                        signal: context.signal.clone(),
+                        max_capacity_samples: configured_limit,
+                    };
+                    record_pool_transition(connection, prior.as_ref(), &proposed, &configured)?;
                 }
                 Ok(changed == 1)
             })

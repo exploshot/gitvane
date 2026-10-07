@@ -52,6 +52,25 @@ pub struct AgentRetentionPolicy {
     pub max_terminal_runs: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PoolHistoryRetentionSettings {
+    pub terminal_run_age_ms: i64,
+    pub max_terminal_runs: u32,
+    pub binding_age_ms: Option<i64>,
+    pub max_bindings: Option<u32>,
+    pub capacity_sample_limit: u32,
+}
+
+impl PoolHistoryRetentionSettings {
+    pub fn run_policy(self) -> AgentRetentionPolicy {
+        AgentRetentionPolicy {
+            terminal_run_age_ms: self.terminal_run_age_ms,
+            max_terminal_runs: self.max_terminal_runs,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentRetentionSweep {
     pub removed_runs: u32,

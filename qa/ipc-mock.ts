@@ -751,6 +751,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   unsubscribe_bus_changes: (): null => null,
   get_model_provider_snapshot: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   get_model_pool_observability: unavailableQaCommand,
+  get_pool_history_retention: unavailableQaCommand,
+  set_pool_history_retention: unavailableQaCommand,
   add_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   remove_model_provider_account: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,
   reorder_model_provider_accounts: (): ModelProviderSnapshot => MODEL_PROVIDER_SNAPSHOT,

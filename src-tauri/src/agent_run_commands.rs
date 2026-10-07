@@ -10,7 +10,9 @@ use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use gitvane_core::model_providers::ModelProviderSnapshot;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind};
-use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
+use shared_types::agent_history::{
+    AgentArtifactChunk, AgentRunDetail, PoolHistoryRetentionSettings,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeOwnershipSnapshot,
@@ -238,6 +240,31 @@ pub async fn get_model_pool_observability(
     let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| clock_error())?;
     let now_ms = i64::try_from(elapsed.as_millis()).map_err(|_| clock_error())?;
     store.get_model_pool_observability(run_id, now_ms).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_pool_history_retention(
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<PoolHistoryRetentionSettings, IpcError> {
+    store.load_pool_history_retention().map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_pool_history_retention(
+    settings: String,
+    app: AppHandle,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<PoolHistoryRetentionSettings, IpcError> {
+    let applied = store.set_pool_history_retention_json(settings).map_err(IpcError::from)?;
+    if let Ok(root) = app.path().app_data_dir()
+        && let Err(error) =
+            AgentHistoryService::new(Arc::clone(store.inner()), root).sweep_configured_tick().await
+    {
+        eprintln!("agent history retention sweep unavailable: {error}");
+    }
+    Ok(applied)
 }
 
 #[tauri::command]

@@ -2,6 +2,8 @@
 pub enum AgentHistoryRejection {
     #[error("agent history request is invalid")]
     InvalidRequest,
+    #[error("pool history retention setting is invalid")]
+    InvalidRetentionSettings,
     #[error("artifact {artifact_id} is missing")]
     ArtifactMissing { artifact_id: String },
     #[error("artifact {artifact_id} digest does not match")]

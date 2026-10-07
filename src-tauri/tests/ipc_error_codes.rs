@@ -9,7 +9,7 @@ use shared_errors::{
 
 const FILTERED_PATH_COUNT: usize = 1;
 const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 26;
-const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 4;
+const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 5;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -111,6 +111,10 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
 fn agent_history_errors_keep_distinct_typed_ipc_codes() {
     let cases = [
         (AgentHistoryRejection::InvalidRequest, IpcErrorCode::AgentHistoryInvalidRequest),
+        (
+            AgentHistoryRejection::InvalidRetentionSettings,
+            IpcErrorCode::AgentHistoryInvalidRetentionSettings,
+        ),
         (
             AgentHistoryRejection::ArtifactMissing { artifact_id: "artifact".into() },
             IpcErrorCode::AgentHistoryArtifactMissing,

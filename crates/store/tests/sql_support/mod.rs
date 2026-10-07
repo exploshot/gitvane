@@ -22,10 +22,15 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 86;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 87;
+pub const LAST_CONTIGUOUS_MIGRATION: usize = 86;
+pub const POOL_HISTORY_RETENTION_MIGRATION: usize = 89;
 
 pub fn expected_migration_versions() -> Vec<String> {
-    (1..=EMBEDDED_MIGRATION_COUNT).map(|version| format!("{version:014}")).collect()
+    (1..=LAST_CONTIGUOUS_MIGRATION)
+        .chain(std::iter::once(POOL_HISTORY_RETENTION_MIGRATION))
+        .map(|version| format!("{version:014}"))
+        .collect()
 }
 pub const WORKTREE_ID_SEED: &str = "b2";
 pub const PROVIDER_ACCOUNT_ID_SEED: &str = "c3";

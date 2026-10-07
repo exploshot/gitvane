@@ -1529,6 +1529,10 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_run_stop_unconfirmed", IpcErrorCode::AgentRunStopUnconfirmed),
         ("agent_run_persistence", IpcErrorCode::AgentRunPersistence),
         ("agent_history_invalid_request", IpcErrorCode::AgentHistoryInvalidRequest),
+        (
+            "agent_history_invalid_retention_settings",
+            IpcErrorCode::AgentHistoryInvalidRetentionSettings,
+        ),
         ("agent_history_artifact_missing", IpcErrorCode::AgentHistoryArtifactMissing),
         (
             "agent_history_artifact_digest_mismatch",
@@ -1760,6 +1764,10 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
 fn agent_history_failures_keep_their_typed_desktop_codes() {
     let cases = [
         ("agent_history_invalid_request", IpcErrorCode::AgentHistoryInvalidRequest),
+        (
+            "agent_history_invalid_retention_settings",
+            IpcErrorCode::AgentHistoryInvalidRetentionSettings,
+        ),
         ("agent_history_artifact_missing", IpcErrorCode::AgentHistoryArtifactMissing),
         (
             "agent_history_artifact_digest_mismatch",

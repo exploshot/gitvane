@@ -438,6 +438,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         Arc::clone(&sql_store),
         bus_service.clone(),
     ));
+    sql_store.load_pool_history_retention()?;
     let (run_services, local_check_vm) = ngg::agent_run_commands::initialize(
         Arc::clone(&sql_store),
         &app_data_dir,
@@ -457,7 +458,6 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let history_retention = tauri::async_runtime::spawn(async move {
         if let Err(error) = history_service
             .run_retention_sweeps(
-                workspace_runtime::agent_history::DEFAULT_AGENT_RETENTION_POLICY,
                 workspace_runtime::agent_history::AGENT_HISTORY_RETENTION_INTERVAL,
                 history_stopped,
             )

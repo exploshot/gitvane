@@ -1383,6 +1383,9 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_stop_unconfirmed" => Ok(IpcErrorCode::AgentRunStopUnconfirmed),
         "agent_run_persistence" => Ok(IpcErrorCode::AgentRunPersistence),
         "agent_history_invalid_request" => Ok(IpcErrorCode::AgentHistoryInvalidRequest),
+        "agent_history_invalid_retention_settings" => {
+            Ok(IpcErrorCode::AgentHistoryInvalidRetentionSettings)
+        }
         "agent_history_artifact_missing" => Ok(IpcErrorCode::AgentHistoryArtifactMissing),
         "agent_history_artifact_digest_mismatch" => {
             Ok(IpcErrorCode::AgentHistoryArtifactDigestMismatch)

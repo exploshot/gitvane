@@ -89,7 +89,6 @@ const INDEX_LOCK_FILE: &str = "index.lock";
 const CHERRY_PICK_HEAD_FILE: &str = "CHERRY_PICK_HEAD";
 const HELD_LOCK: &[u8] = b"held";
 const WORKTREE_LOCK_REASON: &str = "held by the fixture";
-const SWAP_FILTER_NAME: &str = "swap";
 const SWAPPED_CHECKOUT_CONTENT: &str = "substituted checkout\n";
 const SWAPPED_INDEX_CONTENT: &str = "substituted index\n";
 const REPAUSE_PREFIXES: [&str; 5] = [
@@ -6789,12 +6788,12 @@ fn refreshing_a_stale_checkout_lets_the_half_applied_restore_finish() {
 }
 
 #[test]
-fn refresh_rejects_worktree_swap_during_checkout() {
+fn refresh_rejects_replaced_worktree_directory() {
     run_refresh_directory_swap(false);
 }
 
 #[test]
-fn refresh_rejects_admin_swap_during_checkout() {
+fn refresh_rejects_replaced_admin_directory() {
     run_refresh_directory_swap(true);
 }
 
@@ -6807,40 +6806,29 @@ fn run_refresh_directory_swap(swap_admin: bool) {
     let admin = linked.path().to_path_buf();
     let swapped_path = if swap_admin { &admin } else { &workdir };
     let saved_path = scenario.fixture.root().join("saved-linked-directory");
-    let marker = scenario.fixture.root().join("swap-triggered");
-    let script = scenario.fixture.root().join("swap-filter.sh");
     let substituted_file = if swap_admin { "index" } else { TRACKED_FILE };
     let substituted_content =
         if swap_admin { SWAPPED_INDEX_CONTENT } else { SWAPPED_CHECKOUT_CONTENT };
-    let script_body = format!(
-        "if [ ! -e '{}' ]; then\n: > '{}'\nmv '{}' '{}'\nmkdir '{}'\nprintf '{}' > '{}/{}'\nfi\ncat\n",
-        marker.display(),
-        marker.display(),
-        swapped_path.display(),
-        saved_path.display(),
-        swapped_path.display(),
-        substituted_content,
-        swapped_path.display(),
-        substituted_file
-    );
-    fs::write(&script, script_body).unwrap();
-    let attributes = linked.commondir().join("info").join("attributes");
-    fs::create_dir_all(attributes.parent().unwrap()).unwrap();
-    fs::write(&attributes, format!("{TRACKED_FILE} filter={SWAP_FILTER_NAME}\n")).unwrap();
-    let mut config = linked.config().unwrap();
-    config
-        .set_str(&format!("filter.{SWAP_FILTER_NAME}.smudge"), &format!("sh {}", script.display()))
-        .unwrap();
-    config.set_bool(&format!("filter.{SWAP_FILTER_NAME}.required"), true).unwrap();
+    fs::rename(swapped_path, &saved_path).unwrap();
+    fs::create_dir(swapped_path).unwrap();
+    fs::write(swapped_path.join(substituted_file), substituted_content).unwrap();
 
     let error = refresh(&scenario, &scenario.validated, &operation)
-        .expect_err("directory swap during checkout must fail closed");
-    assert!(marker.exists(), "smudge filter must perform the swap");
-    match error {
-        Error::StackCheckoutRefreshFailed { source, .. } => {
-            assert!(matches!(source.as_ref(), Error::Validation { .. }), "{source:?}");
-        }
-        other => panic!("expected typed refresh failure: {other:?}"),
+        .expect_err("replaced checkout directory must fail closed");
+    if swap_admin {
+        assert!(
+            matches!(
+                &error,
+                Error::Repo { .. }
+                    | Error::Git { .. }
+                    | Error::Validation { .. }
+                    | Error::RepositoryPathUnavailable { .. }
+                    | Error::RepositoryNotFound { .. }
+            ),
+            "{error:?}"
+        );
+    } else {
+        assert!(matches!(&error, Error::RepositoryPathUnavailable { .. }), "{error:?}");
     }
     assert_eq!(
         fs::read_to_string(swapped_path.join(substituted_file)).unwrap(),

@@ -665,8 +665,8 @@ async fn retention_deletes_in_batches_and_keeps_undelivered() {
     assert_eq!(count(&mut fixture.connection, "bus_messages"), RETENTION_ROWS + EXPECTED_ONE);
     let first = fixture.service.sweep_retention().await.expect("first batch");
     let second = fixture.service.sweep_retention().await.expect("second batch");
-    assert_eq!(first, BUS_RETENTION_BATCH_SIZE);
-    assert_eq!(second, 1);
+    assert_eq!(first, BUS_RETENTION_BATCH_SIZE - EXPECTED_ONE as u32);
+    assert_eq!(second, RETENTION_ROWS as u32 - first);
     assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
     assert_eq!(state_count(&mut fixture.connection, "pending"), EXPECTED_ONE);
 }

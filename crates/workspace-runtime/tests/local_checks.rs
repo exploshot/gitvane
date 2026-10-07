@@ -59,6 +59,7 @@ const DESCENDANT_PROGRAM: &str = "/bin/sleep";
 const DESCENDANT_SECONDS: &str = "30";
 const FAKE_STOP_WAIT: Duration = Duration::from_secs(5);
 const FAKE_EVENT_WAIT: Duration = Duration::from_secs(5);
+const CHECKPOINTS_BEFORE_SECOND_REVIEW_CHECK: usize = 2;
 const SCRIPT_OPTION: &str = "-c";
 const ADVISORY_OPERATION: &str = shared_errors::AGENT_LEASE_ADVISORY_OPERATION;
 const NONZERO_EXIT: u8 = 7;
@@ -1195,7 +1196,7 @@ async fn review_checks_cancel_between_configured_checks() {
         Some(&guest),
         &sources,
         &|| {
-            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if calls.fetch_add(1, Ordering::SeqCst) < CHECKPOINTS_BEFORE_SECOND_REVIEW_CHECK {
                 Ok(())
             } else {
                 Err(Error::ReviewAnalysisCancelled)
@@ -1204,7 +1205,7 @@ async fn review_checks_cancel_between_configured_checks() {
     )
     .await;
     assert!(matches!(outcome, Err(Error::ReviewAnalysisCancelled)));
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), CHECKPOINTS_BEFORE_SECOND_REVIEW_CHECK + 1);
     assert_eq!(guest.launches.lock().expect("launches").len(), 1);
     assert_eq!(fixture.worktree_count(), 0);
 }

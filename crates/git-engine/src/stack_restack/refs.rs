@@ -530,18 +530,25 @@ pub(super) fn checked_out_branches(
     let mut checkouts = Vec::new();
     for worktree in list_worktrees(repo_path)? {
         let Some(branch_name) = worktree.branch_name else {
+            if worktree.unavailable_reason.is_some() {
+                return Err(Error::RepositoryPathUnavailable {
+                    path: PathBuf::from(worktree.path),
+                });
+            }
             continue;
         };
         if !branch_names.contains(branch_name.as_str()) {
             continue;
         }
         let worktree_path = PathBuf::from(worktree.path);
-        let presence = if worktree.prunable {
-            CheckoutPresence::Prunable
-        } else if directory_missing(&worktree_path, OPERATION)? {
-            CheckoutPresence::Missing
-        } else {
-            CheckoutPresence::Present
+        let missing = directory_missing(&worktree_path, OPERATION)?;
+        if !missing && worktree.unavailable_reason.is_some() {
+            return Err(Error::RepositoryPathUnavailable { path: worktree_path });
+        }
+        let presence = match (worktree.prunable, missing) {
+            (true, true) => CheckoutPresence::Prunable,
+            (false, true) => CheckoutPresence::Missing,
+            (_, false) => CheckoutPresence::Present,
         };
         checkouts.push(CheckedOutBranch { branch_name, worktree_path, presence });
     }

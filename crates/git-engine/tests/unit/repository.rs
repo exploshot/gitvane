@@ -268,3 +268,30 @@ fn pinned_object_database_ignores_replaced_objects_directory_during_blob_write()
     assert!(!objects.join(suffix.0).join(suffix.1).exists());
     assert!(matches!(guard.verify(), Err(Error::Validation { .. })));
 }
+
+#[cfg(unix)]
+#[test]
+fn pinned_worktree_guard_refuses_directory_replacement() {
+    run_pinned_directory_replacement(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_admin_guard_refuses_directory_replacement() {
+    run_pinned_directory_replacement(true);
+}
+
+#[cfg(unix)]
+fn run_pinned_directory_replacement(replace_admin: bool) {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    let guard = super::LinkedWorktreeWriteGuard::new(&repository).expect("pinned guard");
+    let path = if replace_admin { repository.path() } else { checkout.as_path() };
+    let displaced = root.path().join("displaced");
+    guard.verify().expect("original directories");
+    std::fs::rename(path, &displaced).expect("move pinned directory");
+    std::fs::create_dir(path).expect("replace pinned directory");
+    assert!(matches!(guard.verify(), Err(Error::Validation { .. })));
+    assert!(matches!(guard.attach_index(&repository), Err(Error::Validation { .. })));
+}

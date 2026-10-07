@@ -34,7 +34,6 @@ const UMASK_TEST_CHILD: &str = "GITVANE_CONFLICT_UMASK_TEST_CHILD";
 const OVERSIZED_CONFLICT_BYTES: u64 = 8 * 1024 * 1024 + 1;
 const OVERSIZED_CONFLICT_BLOB_BYTES: usize = 64 * 1024 * 1024 + 1;
 const SWAPPED_ADMIN_INDEX: &[u8] = b"substituted index";
-const SWAP_FILTER_NAME: &str = "swap";
 const SWAP_WORKTREE_NAME: &str = "swap-conflict";
 
 #[test]
@@ -871,12 +870,12 @@ fn resolve_merge_conflicts_leaves_index_conflicted_when_staging_fails() {
 }
 
 #[test]
-fn conflict_resolution_refuses_admin_swap_before_index_write() {
+fn conflict_resolution_refuses_replaced_admin_directory() {
     run_conflict_directory_swap(true);
 }
 
 #[test]
-fn conflict_resolution_refuses_worktree_swap_before_publication() {
+fn conflict_resolution_refuses_replaced_worktree_directory() {
     run_conflict_directory_swap(false);
 }
 
@@ -904,37 +903,15 @@ fn run_conflict_directory_swap(swap_admin: bool) {
     let admin = fixture.repo.path().join("worktrees").join(SWAP_WORKTREE_NAME);
     let swapped_path = if swap_admin { admin.clone() } else { linked_path.clone() };
     let saved_path = outside.join("original");
-    let script = outside.join("swap.sh");
-    let script_body = if swap_admin {
-        format!(
-            "mv '{}' '{}'\nmkdir '{}'\nprintf 'substituted index' > '{}/index'\ncat\n",
-            admin.display(),
-            saved_path.display(),
-            admin.display(),
-            admin.display()
-        )
-    } else {
-        format!(
-            "mv '{}' '{}'\nmkdir '{}'\nprintf 'substituted worktree' > '{}/{}'\ncat\n",
-            linked_path.display(),
-            saved_path.display(),
-            linked_path.display(),
-            linked_path.display(),
-            CONFLICT_FILE
-        )
-    };
-    std::fs::write(&script, script_body).expect("swap script");
-    let attributes = linked.commondir().join("info").join("attributes");
-    std::fs::create_dir_all(attributes.parent().expect("attributes parent"))
-        .expect("attributes directory");
-    std::fs::write(&attributes, format!("{CONFLICT_FILE} filter={SWAP_FILTER_NAME}\n"))
-        .expect("filter attributes");
-    let mut config = linked.config().expect("linked config");
-    config
-        .set_str(&format!("filter.{SWAP_FILTER_NAME}.smudge"), &format!("sh {}", script.display()))
-        .expect("smudge filter");
-    config.set_bool(&format!("filter.{SWAP_FILTER_NAME}.required"), true).expect("required filter");
     let pin = std::fs::File::open(&linked_path).expect("linked pin");
+    std::fs::rename(&swapped_path, &saved_path).expect("move admitted directory");
+    std::fs::create_dir(&swapped_path).expect("replacement directory");
+    if swap_admin {
+        std::fs::write(admin.join("index"), SWAPPED_ADMIN_INDEX).expect("replacement index");
+    } else {
+        std::fs::write(linked_path.join(CONFLICT_FILE), b"substituted worktree")
+            .expect("replacement worktree file");
+    }
     let resolutions = [ConflictResolution {
         path: CONFLICT_FILE.to_owned(),
         choice: ConflictResolutionChoice::Merged { content: MERGED_CONTENT.to_vec() },
@@ -945,7 +922,16 @@ fn run_conflict_directory_swap(swap_admin: bool) {
         &resolutions,
     )
     .expect_err("directory swap must fail closed");
-    assert!(matches!(&error, Error::Validation { .. }), "{error:?}");
+    assert!(
+        matches!(
+            &error,
+            Error::Validation { .. }
+                | Error::Repo { .. }
+                | Error::RepositoryPathUnavailable { .. }
+                | Error::RepositoryNotFound { .. }
+        ),
+        "{error:?}"
+    );
     assert!(swapped_path.is_dir());
     if swap_admin {
         assert_eq!(

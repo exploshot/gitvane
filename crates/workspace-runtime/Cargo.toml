@@ -20,7 +20,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 flate2 = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "rt", "time"] }
+tokio = { workspace = true, features = ["sync", "rt", "time", "net", "io-util"] }
 git-engine = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

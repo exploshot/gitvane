@@ -245,6 +245,7 @@ impl ReviewCommand {
         match self {
             Self::Mark { .. } => true,
             Self::Analysis { command } => command.detached(),
+            Self::Provider { command } => command.detached(),
             _ => false,
         }
     }
@@ -254,6 +255,9 @@ pub async fn run_global(command: ReviewCommand) -> Result<Output, Failure> {
     match command {
         ReviewCommand::Mark { command } => review_mark::run(command).await,
         ReviewCommand::Analysis { command } => review_analysis::run_global(command).await,
+        ReviewCommand::Provider { command } if command.detached() => {
+            review_provider::run_global(command).await
+        }
         _ => Err(Error::Validation { reason: REVIEW_MISSING.to_owned() }.into()),
     }
 }
@@ -263,6 +267,9 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
         ReviewCommand::Mark { command } => return review_mark::run(command).await,
         ReviewCommand::Analysis { command } if command.detached() => {
             return review_analysis::run_global(command).await;
+        }
+        ReviewCommand::Provider { command } if command.detached() => {
+            return review_provider::run_global(command).await;
         }
         other => other,
     };
@@ -442,6 +449,6 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
         }
         ReviewCommand::Provider { command } => review_provider::run(command, target).await,
         ReviewCommand::Mark { command } => review_mark::run(command).await,
-        ReviewCommand::Analysis { command } => review_analysis::run_local(command, target).await,
+        ReviewCommand::Analysis { command } => review_analysis::run_global(command).await,
     }
 }

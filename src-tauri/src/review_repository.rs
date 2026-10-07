@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::{ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
 use tauri::ipc::Channel;
@@ -18,7 +17,7 @@ use crate::ipc::dispatch::{
     GitOperationKind, JobContext, admitted_worktree_for_common_directory, repository_scope,
     scheduler,
 };
-use crate::provider_commands::Connection;
+pub(crate) use gitvane_core::review_analysis::managed_review_identity as managed_identity;
 
 #[cfg(debug_assertions)]
 pub type PreparationDriver = dyn Fn(
@@ -117,34 +116,6 @@ pub(crate) async fn linked_repository(
             canonical_git_dir: local.canonical_git_dir.as_str().to_owned(),
         },
     }))
-}
-
-pub(crate) fn managed_identity(
-    connection: &Connection,
-    account: &store::ProviderAccountRecord,
-    repository: &store::ProviderRepositoryRecord,
-) -> shared_errors::Result<ReviewRepositoryIdentity> {
-    let scope = connection.adapter.scope();
-    if scope.account().as_str() != account.remote_account_id
-        || repository.provider_account_id != account.id
-    {
-        return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
-    }
-    let cached = CachedReviewRepository {
-        scope: scope.clone(),
-        host: account.host.as_str().to_owned(),
-        remote_id: repository.remote_repository_id.clone(),
-        full_path: repository.full_path.clone(),
-    };
-    let identity = providers::contract::identity::RepositoryIdentity::new(
-        scope.clone(),
-        providers::contract::identity::RemoteRepositoryId::new(&cached.remote_id)?,
-        providers::contract::identity::RepositoryLocator::parse(&cached.full_path)?,
-    );
-    let full_path = identity.locator().full_path();
-    let segments: Vec<_> = full_path.split('/').collect();
-    let web_url = scope.instance().web_origin().resolve(&segments, &[])?;
-    ReviewRepositoryIdentity::derive(&cached, scope, &identity, web_url.as_str())
 }
 
 impl ReviewRepositoryService {

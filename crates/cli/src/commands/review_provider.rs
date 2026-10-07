@@ -128,6 +128,12 @@ impl From<ReviewSectionArg> for ProviderReviewSection {
     }
 }
 
+impl ProviderReviewCommand {
+    pub fn detached(&self) -> bool {
+        matches!(self, Self::Show { .. } | Self::Page { .. } | Self::JobLog { .. })
+    }
+}
+
 fn require_repository(
     requested: &ProviderRepository,
     linked: &gitvane_core::cli_provider::LinkedAccount,
@@ -162,27 +168,36 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
         let request: ProviderReviewSubmit = parse_payload(payload, INVALID_SUBMISSION)?;
         require_confirmation(token, &request)?;
     }
-    let local = target.local()?;
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let linked = linked_account(&sql, local).await?;
-    let cached = linked.cached_repository(&sql).await?;
     let service =
         gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?;
+    service.restore().await?;
+    run_with_service(command, target, &service, &sql).await
+}
+
+pub async fn run_global(command: ProviderReviewCommand) -> Result<Output, Failure> {
+    let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    let service =
+        gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?;
+    service.restore().await?;
+    run_read(command, &service).await
+}
+
+async fn run_read(
+    command: ProviderReviewCommand,
+    service: &gitvane_core::provider_service::ProviderService,
+) -> Result<Output, Failure> {
     match command {
         ProviderReviewCommand::Show { repository, number } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
-            require_repository(&repository, &linked, &cached)?;
-            service.restore().await?;
-            let detail = get_provider_review_impl(&service, repository, number).await?;
+            let detail = get_provider_review_impl(service, repository, number).await?;
             let text = views::provider_review(&detail);
             Output::new("review.provider.show", &detail, text)
         }
         ProviderReviewCommand::Page { repository, number, expected_head, section, cursor } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
-            require_repository(&repository, &linked, &cached)?;
-            service.restore().await?;
             let page = load_provider_review_page_impl(
-                &service,
+                service,
                 repository,
                 number,
                 expected_head,
@@ -218,13 +233,42 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
             };
             Output::new("review.provider.page", &page, text)
         }
+        ProviderReviewCommand::JobLog { payload } => {
+            let request: ProviderJobLogRequest = parse_payload(&payload, INVALID_JOB_LOG)?;
+            let log = get_provider_job_log_impl(service, request).await?;
+            let text = log
+                .lines
+                .iter()
+                .map(|line| views::sanitize(&line.text))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Output::new("review.provider.job-log", &log, text)
+        }
+        ProviderReviewCommand::Submit { .. } => {
+            Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() }.into())
+        }
+    }
+}
+
+async fn run_with_service(
+    command: ProviderReviewCommand,
+    target: &Target,
+    service: &gitvane_core::provider_service::ProviderService,
+    sql: &Arc<store::SqlStore>,
+) -> Result<Output, Failure> {
+    if command.detached() {
+        return run_read(command, service).await;
+    }
+    let local = target.local()?;
+    let linked = linked_account(sql, local).await?;
+    let cached = linked.cached_repository(sql).await?;
+    match command {
         ProviderReviewCommand::Submit { payload, confirm } => {
             let request: ProviderReviewSubmit = parse_payload(&payload, INVALID_SUBMISSION)?;
             require_repository(&request.repository, &linked, &cached)?;
-            service.restore().await?;
             match confirm {
                 None => {
-                    let detail = require_current_submission(&service, &request).await?;
+                    let detail = require_current_submission(service, &request).await?;
                     let token = confirmation_token(&request)?;
                     let preview = ProviderReviewPreview { request, confirmation_token: token };
                     Output::new(
@@ -239,8 +283,8 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
                     )
                 }
                 Some(_) => {
-                    require_current_submission(&service, &request).await?;
-                    let receipt = submit_provider_review_impl(&service, request).await?;
+                    require_current_submission(service, &request).await?;
+                    let receipt = submit_provider_review_impl(service, request).await?;
                     Output::new(
                         "review.provider.submit",
                         &receipt,
@@ -249,18 +293,6 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
                 }
             }
         }
-        ProviderReviewCommand::JobLog { payload } => {
-            let request: ProviderJobLogRequest = parse_payload(&payload, INVALID_JOB_LOG)?;
-            require_repository(&request.repository, &linked, &cached)?;
-            service.restore().await?;
-            let log = get_provider_job_log_impl(&service, request).await?;
-            let text = log
-                .lines
-                .iter()
-                .map(|line| views::sanitize(&line.text))
-                .collect::<Vec<_>>()
-                .join("\n");
-            Output::new("review.provider.job-log", &log, text)
-        }
+        other => run_read(other, service).await,
     }
 }

@@ -122,7 +122,7 @@ fn provider_submission_rejects_an_invalid_confirmation_before_account_access() {
 }
 
 #[test]
-fn provider_review_read_refuses_an_unlinked_checkout_with_typed_json() {
+fn provider_review_read_resolves_a_provider_account_without_a_linked_checkout() {
     let fixture = common::repository();
     let repository = json!({
         "connectionId": "missing",
@@ -138,11 +138,46 @@ fn provider_review_read_refuses_an_unlinked_checkout_with_typed_json() {
         true,
     );
     assert!(output.stderr.is_empty());
-    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.status.code(), Some(2));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["code"], "record_not_found");
-    assert_eq!(reply["class"], "not_found");
+    assert_eq!(reply["code"], "validation");
+    assert_eq!(reply["class"], "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("Provider account"));
     assert!(reply.get("result").is_none());
+}
+
+#[test]
+fn provider_review_read_without_a_checkout_reaches_the_account_resolver() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("app-data");
+    drop(store::open_app_sql_store(&data_dir).unwrap());
+    let repository = json!({
+        "connectionId": "missing",
+        "remoteId": "42",
+        "fullPath": "owner/repository",
+        "webUrl": "https://example.invalid/owner/repository",
+        "canWrite": false
+    })
+    .to_string();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(fixture.temp.path())
+        .args([
+            "review",
+            "provider",
+            "show",
+            "--repository",
+            &repository,
+            "--number",
+            "1",
+            "--json",
+        ])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.status.code(), Some(2));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(reply["message"].as_str().unwrap().contains("Provider account"));
 }
 
 #[test]
@@ -315,6 +350,32 @@ fn review_file_diff_refuses_an_unregistered_account_without_a_result() {
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["status"], "failure");
     assert!(reply.get("result").is_none());
+}
+
+#[test]
+fn review_file_diff_without_a_checkout_reaches_the_shared_review_resolver() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("app-data");
+    drop(store::open_app_sql_store(&data_dir).unwrap());
+    let scope = serde_json::to_string(&ReviewAnalysisScope {
+        provider_kind: ProviderKind::GitHub,
+        provider_account_id: "missing".to_owned(),
+        provider_repository_id: "missing".to_owned(),
+        pull_request_id: "missing".to_owned(),
+        base_oid: fixture.head.to_string(),
+        head_oid: fixture.head.to_string(),
+    })
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(fixture.temp.path())
+        .args(["review", "analysis", "file-diff", "--scope", &scope, "--file-id", "file", "--json"])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.status.code(), Some(2));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(reply["message"].as_str().unwrap().contains("Provider account"));
 }
 
 struct FakeSubmissionSource {

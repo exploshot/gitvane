@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use clap::Subcommand;
 use gitvane_core::review_analysis::{
-    get_review_analysis_manifest, get_review_analysis_page, get_review_file_diff_for_checkout,
+    get_review_analysis_manifest, get_review_analysis_page, get_review_file_diff_for_review,
     rank_pull_request_inbox, resolve_review_pull_request_id,
 };
 use shared_errors::Error;
@@ -10,25 +10,14 @@ use shared_types::{ReviewAnalysisScope, WorkspaceReview};
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::Target;
 use crate::views;
 
 use super::review::parse_payload;
 
 const INVALID_REVIEW: &str = "review identity is invalid";
 const INVALID_SCOPE: &str = "review analysis scope is invalid";
-const CHECKOUT_PATH_INVALID: &str = "repository path is not UTF-8";
-const DIFF_UNAVAILABLE: &str = "review diff is unavailable for the current checkout\n";
-const PROGRESS_UNAVAILABLE: &str = "review precompute progress is unavailable in this process";
-const PROGRESS_HEAD_MISMATCH: &str =
-    "review precompute head does not match the cached pull request";
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ReviewProgressUnavailable {
-    state: &'static str,
-    reason: &'static str,
-}
+const DIFF_UNAVAILABLE: &str = "review diff is unavailable\n";
+const PROGRESS_UNAVAILABLE: &str = "review precompute progress is unavailable";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum AnalysisCommand {
@@ -67,7 +56,7 @@ pub enum AnalysisCommand {
 
 impl AnalysisCommand {
     pub fn detached(&self) -> bool {
-        !matches!(self, Self::FileDiff { .. })
+        true
     }
 }
 
@@ -125,40 +114,36 @@ pub async fn run_global(command: AnalysisCommand) -> Result<Output, Failure> {
         }
         AnalysisCommand::Progress { review, head_oid } => {
             let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
-            let (_, _, record) =
-                gitvane_core::review_analysis::resolve_review_record(&review, &sql, &service)
-                    .await?;
-            if record.head_oid.as_str() != head_oid {
-                return Err(Error::Validation { reason: PROGRESS_HEAD_MISMATCH.to_owned() }.into());
-            }
             let progress =
-                ReviewProgressUnavailable { state: "unavailable", reason: PROGRESS_UNAVAILABLE };
-            Output::new("review.analysis.progress", &progress, format!("{PROGRESS_UNAVAILABLE}\n"))
+                gitvane_core::review_analysis::get_review_precompute_progress_from_source(
+                    &review,
+                    &head_oid,
+                    &data_dir::app_data_dir()?,
+                    &sql,
+                    &service,
+                )
+                .await?;
+            let text = match &progress {
+                Some(value) => format!("{:?}\n", value.phase),
+                None => format!("{PROGRESS_UNAVAILABLE}\n"),
+            };
+            Output::new("review.analysis.progress", &progress, text)
         }
-        AnalysisCommand::FileDiff { .. } => {
-            Err(Error::Validation { reason: DIFF_UNAVAILABLE.to_owned() }.into())
+        AnalysisCommand::FileDiff { scope, file_id } => {
+            let scope: ReviewAnalysisScope = parse_payload(&scope, INVALID_SCOPE)?;
+            let diff = get_review_file_diff_for_review(
+                scope,
+                file_id,
+                data_dir::app_data_dir()?,
+                &sql,
+                &service,
+            )
+            .await?;
+            let text = match &diff {
+                Some(file) => views::diff_patch(std::slice::from_ref(file)),
+                None => DIFF_UNAVAILABLE.to_owned(),
+            };
+            Output::new("review.analysis.file-diff", &diff, text)
         }
     }
-}
-
-pub async fn run_local(command: AnalysisCommand, target: &Target) -> Result<Output, Failure> {
-    let AnalysisCommand::FileDiff { scope, file_id } = command else {
-        return run_global(command).await;
-    };
-    let local = target.local()?;
-    let scope: ReviewAnalysisScope = parse_payload(&scope, INVALID_SCOPE)?;
-    let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let service = service(&sql)?;
-    service.restore().await?;
-    let repo_path = local
-        .path()
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: CHECKOUT_PATH_INVALID.to_owned() })?
-        .to_owned();
-    let diff = get_review_file_diff_for_checkout(scope, file_id, repo_path, &sql, &service).await?;
-    let text = match &diff {
-        Some(file) => views::diff_patch(std::slice::from_ref(file)),
-        None => DIFF_UNAVAILABLE.to_owned(),
-    };
-    Output::new("review.analysis.file-diff", &diff, text)
 }

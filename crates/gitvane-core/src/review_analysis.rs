@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::contract::{
@@ -19,6 +19,7 @@ use shared_types::{
 use workspace_runtime::pull_request_inbox_sweep::PR_INBOX_BUCKETS;
 use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
 
+use crate::provider_service::Connection;
 use crate::provider_service::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
 use crate::pull_request_inbox::{account_statuses, every_bucket_filter, provider_account_ids};
 use crate::pull_requests::normalize_pull_request;
@@ -35,8 +36,219 @@ const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
     "Review analysis scope does not match the stored pull request";
 const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the current analysis";
 const REVIEW_ANALYSIS_RECORD_TABLE: &str = "review_analysis";
-const REVIEW_CHECKOUT_MISMATCH: &str = "Review checkout is not linked to the cached repository";
 const REVIEW_DIFF_TASK_ENDED: &str = "review file diff task ended";
+const REVIEW_REPOSITORY_UNAVAILABLE: &str = "Review repository is unavailable";
+const REVIEW_WORKTREE_PROBE_OPERATION: &str = "review_worktree_probe";
+
+pub fn managed_review_identity(
+    connection: &Connection,
+    account: &store::ProviderAccountRecord,
+    repository: &store::ProviderRepositoryRecord,
+) -> Result<providers::review_repository::ReviewRepositoryIdentity, Error> {
+    use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
+    use shared_errors::ReviewRepositoryRejection;
+
+    let scope = connection.adapter.scope();
+    if scope.account().as_str() != account.remote_account_id
+        || repository.provider_account_id != account.id
+    {
+        return Err(Error::ReviewRepository {
+            reason: ReviewRepositoryRejection::IdentityMismatch,
+        });
+    }
+    let cached = CachedReviewRepository {
+        scope: scope.clone(),
+        host: account.host.as_str().to_owned(),
+        remote_id: repository.remote_repository_id.clone(),
+        full_path: repository.full_path.clone(),
+    };
+    let identity = identity::RepositoryIdentity::new(
+        scope.clone(),
+        identity::RemoteRepositoryId::new(&cached.remote_id)?,
+        identity::RepositoryLocator::parse(&cached.full_path)?,
+    );
+    let full_path = identity.locator().full_path();
+    let segments: Vec<_> = full_path.split('/').collect();
+    let web_url = scope.instance().web_origin().resolve(&segments, &[])?;
+    ReviewRepositoryIdentity::derive(&cached, scope, &identity, web_url.as_str())
+}
+
+pub fn managed_review_request(
+    identity: &providers::review_repository::ReviewRepositoryIdentity,
+    scope: &ReviewAnalysisScope,
+    number: u64,
+) -> Result<git_engine::ManagedReviewRequest, Error> {
+    use shared_errors::ReviewRepositoryRejection;
+
+    let base = store::CommitOid::parse(&scope.base_oid)?;
+    let head = store::CommitOid::parse(&scope.head_oid)?;
+    Ok(git_engine::ManagedReviewRequest {
+        key: identity.key().clone(),
+        remote: identity.remote().clone(),
+        base: base.as_str().parse().map_err(|_| Error::ReviewRepository {
+            reason: ReviewRepositoryRejection::MissingCommit,
+        })?,
+        head: head.as_str().parse().map_err(|_| Error::ReviewRepository {
+            reason: ReviewRepositoryRejection::MissingCommit,
+        })?,
+        head_ref: providers::review_capture::change_request_head_ref(
+            identity.scope().instance().kind(),
+            number,
+        ),
+    })
+}
+
+enum ReviewFileRepository {
+    Linked { path: PathBuf, common: PathBuf },
+    Managed { root: git_engine::ManagedReviewRoot, request: git_engine::ManagedReviewRequest },
+}
+
+async fn resolve_review_file_repository(
+    scope: &ReviewAnalysisScope,
+    repository: &store::ProviderRepositoryRecord,
+    pull_request: &store::PullRequestRecord,
+    app_data_dir: &Path,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<Option<ReviewFileRepository>, Error> {
+    let repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
+    if let Some(link) =
+        store.find_repository_provider_link_by_provider_repository(repository_id).await?
+    {
+        let local = store.find_repository(link.local_repository_id.clone()).await?;
+        if let Some(local) = local {
+            let common = PathBuf::from(local.canonical_git_dir.as_str());
+            for worktree in store.list_worktrees(local.id).await? {
+                let path = PathBuf::from(worktree.last_known_path.as_str());
+                match std::fs::metadata(&path) {
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => {
+                        return Err(Error::Repo {
+                            operation: REVIEW_WORKTREE_PROBE_OPERATION,
+                            path: Some(path),
+                            detail: error.to_string(),
+                        });
+                    }
+                }
+                let metadata = git_engine::repository_metadata(&path)?;
+                if metadata.common() != common {
+                    return Err(invalid(REVIEW_REPOSITORY_UNAVAILABLE));
+                }
+                return Ok(Some(ReviewFileRepository::Linked { path, common }));
+            }
+        }
+        return Ok(None);
+    }
+    let account_id = store::RecordId::parse(&scope.provider_account_id)?;
+    let account = store.find_provider_account(account_id.clone()).await?.ok_or_else(missing)?;
+    let registered = provider
+        .registered_inbox_accounts()
+        .await?
+        .into_iter()
+        .find(|candidate| candidate.provider_account_id == account_id)
+        .ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+    let connection = provider.review_capture_connection(&registered.connection_id).await?;
+    let identity = managed_review_identity(&connection, &account, repository)?;
+    let number =
+        u64::try_from(pull_request.number).map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
+    let request = managed_review_request(&identity, scope, number)?;
+    let root = git_engine::ManagedReviewRoot::open(app_data_dir)?;
+    Ok(Some(ReviewFileRepository::Managed { root, request }))
+}
+
+pub async fn get_review_file_diff_for_review(
+    scope: ReviewAnalysisScope,
+    file_id: String,
+    app_data_dir: PathBuf,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+) -> Result<Option<DiffFile>, Error> {
+    provider.require_registered_provider_account(&scope.provider_account_id).await?;
+    let selector = store::ReviewPublicationSelector {
+        provider_account_id: scope.provider_account_id.clone(),
+        provider_repository_id: scope.provider_repository_id.clone(),
+        pull_request_id: scope.pull_request_id.clone(),
+    };
+    if store.current_review_analysis_scope(selector.clone()).await?.as_ref() != Some(&scope) {
+        return Ok(None);
+    }
+    let repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
+    let repository =
+        store.find_provider_repository(repository_id.clone()).await?.ok_or_else(missing)?;
+    let pull_request = store
+        .find_pull_request(store::RecordId::parse(&scope.pull_request_id)?)
+        .await?
+        .ok_or_else(missing)?;
+    if repository.provider_account_id.as_str() != scope.provider_account_id
+        || pull_request.provider_repository_id != repository_id
+        || pull_request.state != store::PullRequestState::Open
+        || pull_request.head_oid.as_str() != scope.head_oid
+    {
+        return Ok(None);
+    }
+    require_current_order_rule_digest(&repository, &scope, store).await?;
+    let Some(file) = store.get_review_analysis_file(scope.clone(), file_id).await? else {
+        return Ok(None);
+    };
+    if matches!(file.line_coverage, ReviewFileLineCoverage::Unavailable { .. }) {
+        return Ok(None);
+    }
+    let publication = store.snapshot_review_publication(selector.clone()).await?;
+    let link =
+        store.find_repository_provider_link_by_provider_repository(repository_id.clone()).await?;
+    let Some(access) = resolve_review_file_repository(
+        &scope,
+        &repository,
+        &pull_request,
+        &app_data_dir,
+        store,
+        provider,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let projection_scope = scope.clone();
+    let diff = tokio::task::spawn_blocking(move || match access {
+        ReviewFileRepository::Linked { path, common } => {
+            let metadata = git_engine::repository_metadata(&path)?;
+            if metadata.common() != common {
+                return Err(invalid(REVIEW_REPOSITORY_UNAVAILABLE));
+            }
+            git_engine::with_repository_binding(&path, &metadata, || {
+                let path = path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+                project_review_file(path, &projection_scope, &file, &|| Ok(()))
+            })
+        }
+        ReviewFileRepository::Managed { root, request } => {
+            git_engine::managed_review::with_managed_review_repository(
+                &root,
+                &request,
+                false,
+                |path| {
+                    let path =
+                        path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+                    project_review_file(path, &projection_scope, &file, &|| Ok(()))
+                },
+            )
+        }
+    })
+    .await
+    .map_err(|_| Error::Ipc { detail: REVIEW_DIFF_TASK_ENDED.to_owned() })??;
+    provider.require_registered_provider_account(&scope.provider_account_id).await?;
+    if store.current_review_analysis_scope(selector.clone()).await?.as_ref() != Some(&scope)
+        || store.snapshot_review_publication(selector).await? != publication
+        || store.find_provider_repository(repository_id.clone()).await?.as_ref()
+            != Some(&repository)
+        || store.find_repository_provider_link_by_provider_repository(repository_id).await? != link
+        || store.find_pull_request(store::RecordId::parse(&scope.pull_request_id)?).await?.as_ref()
+            != Some(&pull_request)
+    {
+        return Ok(None);
+    }
+    Ok(diff)
+}
 
 fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
@@ -267,75 +479,19 @@ pub async fn get_review_precompute_progress(
     queue.progress(pull_request.id.as_str(), head_oid)
 }
 
-pub async fn get_review_file_diff_for_checkout(
-    scope: ReviewAnalysisScope,
-    file_id: String,
-    repo_path: String,
-    store: &Arc<store::SqlStore>,
+pub async fn get_review_precompute_progress_from_source(
+    review: &WorkspaceReview,
+    head_oid: &str,
+    app_data_dir: &Path,
+    store: &store::SqlStore,
     provider: &ProviderService,
-) -> Result<Option<DiffFile>, Error> {
-    provider.require_registered_provider_account(&scope.provider_account_id).await?;
-    let selector = store::ReviewPublicationSelector {
-        provider_account_id: scope.provider_account_id.clone(),
-        provider_repository_id: scope.provider_repository_id.clone(),
-        pull_request_id: scope.pull_request_id.clone(),
-    };
-    if store.current_review_analysis_scope(selector.clone()).await?.as_ref() != Some(&scope) {
+) -> Result<Option<ReviewRepositoryProgress>, Error> {
+    let (_, _, pull_request) = resolve_review_record(review, store, provider).await?;
+    if pull_request.head_oid.as_str() != head_oid {
         return Ok(None);
     }
-    let repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
-    let pull_request_id = store::RecordId::parse(&scope.pull_request_id)?;
-    let repository =
-        store.find_provider_repository(repository_id.clone()).await?.ok_or_else(missing)?;
-    let pull_request = store.find_pull_request(pull_request_id).await?.ok_or_else(missing)?;
-    if repository.provider_account_id.as_str() != scope.provider_account_id
-        || pull_request.provider_repository_id != repository_id
-        || pull_request.state != store::PullRequestState::Open
-        || pull_request.head_oid.as_str() != scope.head_oid
-    {
-        return Ok(None);
-    }
-    require_current_order_rule_digest(&repository, &scope, store).await?;
-    let Some(file) = store.get_review_analysis_file(scope.clone(), file_id).await? else {
-        return Ok(None);
-    };
-    if matches!(file.line_coverage, ReviewFileLineCoverage::Unavailable { .. }) {
-        return Ok(None);
-    }
-    let link = store
-        .find_repository_provider_link_by_provider_repository(repository_id.clone())
-        .await?
-        .ok_or_else(|| invalid(REVIEW_CHECKOUT_MISMATCH))?;
-    let local =
-        store.find_repository(link.local_repository_id.clone()).await?.ok_or_else(missing)?;
-    let expected_common = local.canonical_git_dir.as_str().to_owned();
-    let publication = store.snapshot_review_publication(selector.clone()).await?;
-    let projection_scope = scope.clone();
-    let diff = tokio::task::spawn_blocking(move || {
-        let metadata = git_engine::repository_metadata(&repo_path)?;
-        if metadata.common() != Path::new(&expected_common) {
-            return Err(invalid(REVIEW_CHECKOUT_MISMATCH));
-        }
-        git_engine::with_repository_binding(Path::new(&repo_path), &metadata, || {
-            project_review_file(&repo_path, &projection_scope, &file, &|| Ok(()))
-        })
-    })
-    .await
-    .map_err(|_| Error::Ipc { detail: REVIEW_DIFF_TASK_ENDED.to_owned() })??;
-    provider.require_registered_provider_account(&scope.provider_account_id).await?;
-    if store.current_review_analysis_scope(selector.clone()).await?.as_ref() != Some(&scope)
-        || store.snapshot_review_publication(selector).await? != publication
-        || store.find_provider_repository(repository_id.clone()).await?.as_ref()
-            != Some(&repository)
-        || store.find_pull_request(store::RecordId::parse(&scope.pull_request_id)?).await?.as_ref()
-            != Some(&pull_request)
-        || store.find_repository(link.local_repository_id.clone()).await?.as_ref() != Some(&local)
-        || store.find_repository_provider_link_by_provider_repository(repository_id).await?.as_ref()
-            != Some(&link)
-    {
-        return Ok(None);
-    }
-    Ok(diff)
+    workspace_runtime::review_progress::query(app_data_dir, pull_request.id.as_str(), head_oid)
+        .await
 }
 
 pub fn project_review_file(

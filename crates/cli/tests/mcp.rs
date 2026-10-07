@@ -2538,6 +2538,8 @@ fn initialize_and_list_match_the_clap_tree() {
     for advertised in [
         "repo.identity",
         "repo.state",
+        "repo.path.canonicalize",
+        "repo.path.probe",
         "graph",
         "graph.index-status",
         "graph.range",
@@ -2590,6 +2592,34 @@ fn initialize_and_list_match_the_clap_tree() {
     let log = actual.iter().find(|tool| tool["name"] == "log").unwrap();
     assert_eq!(log["inputSchema"]["properties"]["limit"]["type"], "integer");
     assert_eq!(log["inputSchema"]["properties"]["refs"]["type"], "array");
+}
+
+#[test]
+fn repository_path_tools_are_advertised_and_dispatch_without_a_store() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("uncreated-path-tool-data");
+    let path = fixture.path.to_str().expect("repository path");
+    let missing = fixture.temp.path().join("missing");
+    let missing = missing.to_str().expect("missing path");
+    let mut server = Server::start_with_data_dir(&fixture.path, &data);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("tool list");
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    for name in ["repo.path.canonicalize", "repo.path.probe"] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).expect("path tool");
+        assert!(schema_accepts(&tool["inputSchema"], &json!({"path": path})), "{name}");
+    }
+
+    let canonical = call_tool(&mut server, 2, "repo.path.canonicalize", json!({"path": path}));
+    assert_eq!(canonical["result"]["isError"], false, "{canonical}");
+    assert_eq!(canonical["result"]["structuredContent"]["result"], path);
+    let absent = call_tool(&mut server, 3, "repo.path.probe", json!({"path": missing}));
+    assert_eq!(absent["result"]["isError"], false, "{absent}");
+    assert_eq!(absent["result"]["structuredContent"]["result"], false);
+    let refused = call_tool(&mut server, 4, "repo.path.canonicalize", json!({"path": missing}));
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert_eq!(refused["result"]["structuredContent"]["code"], "repo");
+    assert!(!data.exists(), "path tools created application data");
 }
 
 #[test]

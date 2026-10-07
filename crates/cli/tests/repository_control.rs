@@ -25,6 +25,67 @@ fn json(data: &Path, args: &[&str]) -> Value {
 }
 
 #[test]
+fn repository_paths_are_inspected_without_opening_or_recording_a_repository() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository");
+    std::fs::create_dir(&repository).expect("repository directory");
+    let canonical = repository.canonicalize().expect("canonical path");
+    let selected = root.path().join(".").join("repository");
+    let missing = root.path().join("missing");
+    let data = root.path().join("uncreated-data");
+    let selected = selected.to_str().expect("selected path");
+    let missing = missing.to_str().expect("missing path");
+
+    let resolved =
+        json(&data, &["--repo", missing, "--json", "repo", "path", "canonicalize", selected]);
+    assert_eq!(resolved["status"], "success", "{resolved}");
+    assert_eq!(resolved["command"], "repo.path.canonicalize");
+    assert_eq!(resolved["result"], canonical.to_str().expect("canonical path text"));
+    let human = gv(&data, &["repo", "path", "canonicalize", selected]);
+    assert!(human.status.success(), "{human:?}");
+    assert_eq!(human.stdout, format!("{}\n", canonical.display()).as_bytes());
+
+    let present = json(&data, &["--repo", missing, "--json", "repo", "path", "probe", selected]);
+    assert_eq!(present["status"], "success", "{present}");
+    assert_eq!(present["command"], "repo.path.probe");
+    assert_eq!(present["result"], true);
+    let absent = json(&data, &["--json", "repo", "path", "probe", missing]);
+    assert_eq!(absent["status"], "success", "{absent}");
+    assert_eq!(absent["result"], false);
+    let human = gv(&data, &["repo", "path", "probe", missing]);
+    assert!(human.status.success(), "{human:?}");
+    assert_eq!(human.stdout, b"false\n");
+
+    let failed = json(&data, &["--json", "repo", "path", "canonicalize", missing]);
+    assert_eq!(failed["status"], "failure", "{failed}");
+    assert_eq!(failed["code"], "repo");
+    assert_eq!(failed["class"], "internal");
+    let human = gv(&data, &["repo", "path", "canonicalize", missing]);
+    assert!(!human.status.success(), "{human:?}");
+    assert!(String::from_utf8_lossy(&human.stderr).contains("canonicalize_repository_path"));
+    for operation in ["canonicalize", "probe"] {
+        let refused = json(
+            &data,
+            &[
+                "--remote",
+                root.path().to_str().expect("remote runtime"),
+                "--grant",
+                "main",
+                "--json",
+                "repo",
+                "path",
+                operation,
+                selected,
+            ],
+        );
+        assert_eq!(refused["status"], "failure", "{refused}");
+        assert_eq!(refused["code"], "validation");
+        assert_eq!(refused["class"], "invalid_input");
+    }
+    assert!(!data.exists(), "path inspection created application data");
+}
+
+#[test]
 fn open_list_and_revoke_repository_grant_with_typed_missing_path() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");

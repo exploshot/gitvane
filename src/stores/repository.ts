@@ -107,6 +107,15 @@ interface RepositoryRefreshEntry {
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
 const repositoryDiffReads = new WeakMap<object, ReturnType<typeof createLatestReadQueue<symbol>>>()
 const repositoryLoads = new WeakMap<object, Map<TabId, Promise<RepositoryLoadResult>>>()
+const worktreeLoads = new WeakMap<object, Map<string, Promise<Result<Worktree[], IpcError>>>>()
+
+function worktreeLoadEntries(store: object): Map<string, Promise<Result<Worktree[], IpcError>>> {
+  const existing = worktreeLoads.get(store)
+  if (existing !== undefined) return existing
+  const created = new Map<string, Promise<Result<Worktree[], IpcError>>>()
+  worktreeLoads.set(store, created)
+  return created
+}
 
 function loadEntries(store: object): Map<TabId, Promise<RepositoryLoadResult>> {
   const existing = repositoryLoads.get(store)
@@ -204,10 +213,13 @@ export interface RepositoryTabHandles {
   refreshGeneration: number
   statusGeneration: number
   worktreeGeneration: number
+  checkoutWorktreeListGeneration: number | null
   worktreeMutationGeneration: number
   agentWorktreeLeaseGeneration: number
   diffFileGeneration: number
   commitDiffFileGeneration: number
+  pathSelectionGeneration: number
+  pendingCommitPath: string | null
   diffGeneration: number
   commitDiffGeneration: number
   loadGeneration: number
@@ -297,10 +309,13 @@ function initialTabHandles(): RepositoryTabHandles {
     refreshGeneration: 0,
     statusGeneration: 0,
     worktreeGeneration: 0,
+    checkoutWorktreeListGeneration: null,
     worktreeMutationGeneration: 0,
     agentWorktreeLeaseGeneration: 0,
     diffFileGeneration: 0,
     commitDiffFileGeneration: 0,
+    pathSelectionGeneration: 0,
+    pendingCommitPath: null,
     diffGeneration: 0,
     commitDiffGeneration: 0,
     loadGeneration: 0,
@@ -368,10 +383,13 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     refreshGeneration: source.refreshGeneration,
     statusGeneration: source.statusGeneration,
     worktreeGeneration: source.worktreeGeneration,
+    checkoutWorktreeListGeneration: source.checkoutWorktreeListGeneration,
     worktreeMutationGeneration: source.worktreeMutationGeneration,
     agentWorktreeLeaseGeneration: source.agentWorktreeLeaseGeneration,
     diffFileGeneration: source.diffFileGeneration,
     commitDiffFileGeneration: source.commitDiffFileGeneration,
+    pathSelectionGeneration: source.pathSelectionGeneration,
+    pendingCommitPath: source.pendingCommitPath,
     diffGeneration: source.diffGeneration,
     commitDiffGeneration: source.commitDiffGeneration,
     loadGeneration: source.loadGeneration,
@@ -419,7 +437,15 @@ function selectedCommitOf(state: RepositoryTabState): CommitNode | undefined {
 }
 
 function isCommitNode(value: unknown): value is CommitNode {
-  return isRecord(value) && typeof value.sha === 'string' && Array.isArray(value.parents)
+  return isRecord(value) && typeof value.sha === 'string'
+    && Array.isArray(value.parents) && value.parents.every(parent => typeof parent === 'string')
+    && isRecord(value.author) && typeof value.author.name === 'string' && typeof value.author.email === 'string'
+    && typeof value.author.timestamp === 'number' && Number.isFinite(value.author.timestamp)
+    && typeof value.author.offsetMinutes === 'number' && Number.isFinite(value.author.offsetMinutes)
+    && isRecord(value.committer) && typeof value.committer.name === 'string' && typeof value.committer.email === 'string'
+    && typeof value.committer.timestamp === 'number' && Number.isFinite(value.committer.timestamp)
+    && typeof value.committer.offsetMinutes === 'number' && Number.isFinite(value.committer.offsetMinutes)
+    && typeof value.summary === 'string' && (value.body === null || typeof value.body === 'string')
 }
 
 function isBranchRef(value: unknown): value is BranchRef {
@@ -456,14 +482,8 @@ function isRefreshStatus(value: unknown): value is RepositoryStatus {
 }
 
 function isRefreshGraph(value: unknown): value is CommitGraph {
-  const signature = (item: unknown) => isRecord(item) && typeof item.name === 'string' && typeof item.email === 'string'
-    && typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)
-    && typeof item.offsetMinutes === 'number' && Number.isFinite(item.offsetMinutes)
   return isRecord(value) && isCommitNodeArray(value.nodes) && isGraphLayout(value.layout, value.nodes)
     && value.layout.every((row, index) => row.row === index)
-    && value.nodes.every(commit => commit.parents.every(parent => typeof parent === 'string')
-    && signature(commit.author) && signature(commit.committer) && typeof commit.summary === 'string'
-    && (commit.body === null || typeof commit.body === 'string'))
 }
 
 export function isGraphLayout(value: unknown, nodes: readonly CommitNode[], rowOffset = 0): value is GraphLayoutRow[] {
@@ -672,15 +692,20 @@ export const useRepositoryStore = defineStore('repository', {
         const reloaded = this.resolveTab(scope)
         if (reloaded === null || repoPath !== reloaded.state.repoPath
           || reloaded.handles.loadGeneration !== reloadGeneration) return false
-        if (reloaded.state.loadState !== 'ready' || reloaded.state.graphLoadError !== null
-          || reloaded.state.branchLoadError !== null) {
+        if (reloaded.state.loadState !== 'ready') {
           reloaded.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.refreshFailed }
           return false
         }
+        const refreshFailed = reloaded.state.graphLoadError !== null || reloaded.state.branchLoadError !== null
+        reloaded.handles.checkoutWorktreeListGeneration = reloadGeneration
         await this.loadWorktrees(scope)
         const settled = this.resolveTab(scope)
         if (settled === null || repoPath !== settled.state.repoPath
           || settled.handles.loadGeneration !== reloadGeneration) return false
+        if (refreshFailed) {
+          settled.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.refreshFailed }
+          return false
+        }
         if (settled.state.worktreeLoadState !== 'ready') {
           settled.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.worktreeRefreshFailed }
           return false
@@ -1073,6 +1098,7 @@ export const useRepositoryStore = defineStore('repository', {
     resetWorktrees(tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
       if (tab === null) return
+      if (tab.state.repoPath !== null) worktreeLoadEntries(toRaw(this)).delete(tab.state.repoPath)
       ++tab.handles.worktreeGeneration
       ++tab.handles.worktreeMutationGeneration
       ++tab.handles.agentWorktreeLeaseGeneration
@@ -1094,11 +1120,26 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null) return
       tab.state.worktreeDraft = { ...tab.state.worktreeDraft, branch }
     },
-    async loadWorktrees(tabId: TabId | null = null, lazy = false): Promise<void> {
+    loadWorktrees(tabId: TabId | null = null, lazy = false): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
+      if (tab === null || tab.state.worktreeMutationPending || tab.state.repoPath === null) return Promise.resolve()
+      const repoPath = tab.state.repoPath
+      const entries = worktreeLoadEntries(toRaw(this))
+      const pending = entries.get(repoPath)
+      if (pending !== undefined) return this.performWorktreeLoad(scope, lazy, pending)
+      const result = (async () => commands.listWorktrees(repoPath))()
+      entries.set(repoPath, result)
+      void result.then(() => {
+        if (entries.get(repoPath) === result) entries.delete(repoPath)
+      }, () => {
+        if (entries.get(repoPath) === result) entries.delete(repoPath)
+      })
+      return this.performWorktreeLoad(scope, lazy, result)
+    },
+    async performWorktreeLoad(scope: TabId | null, lazy: boolean, listing: Promise<Result<Worktree[], IpcError>>): Promise<void> {
+      const tab = this.resolveTab(scope)
       if (tab === null) return
-      if (tab.state.worktreeMutationPending) return
       const repoPath = tab.state.repoPath
       const generation = ++tab.handles.worktreeGeneration
       const confirmation = tab.state.worktreeConfirmation?.kind === 'remove'
@@ -1111,7 +1152,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.worktreeLoadState = 'loading'
       try {
-        const result = await commands.listWorktrees(repoPath)
+        const result = await listing
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return
         if (result.status === 'error') {
@@ -1433,6 +1474,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.commitDiffLoadState = 'idle'
       tab.state.commitDiffError = null
       tab.state.selectedPath = null
+      tab.handles.pendingCommitPath = null
     },
     selectUncommitted(tabId: TabId | null = null): void {
       const scope = tabId ?? this.activeTabId
@@ -1460,7 +1502,14 @@ export const useRepositoryStore = defineStore('repository', {
         return
       }
       tab.state.selectedSha = sha
+      tab.handles.pendingCommitPath = null
       await this.loadCommitDiff(scope)
+    },
+    retainCommitPathForRetry(path: string, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null || tab.state.selectedSha === null || tab.state.commitDiffLoadState !== 'error'
+        || tab.state.commitDiffFileSummaries.length !== 0) return
+      tab.handles.pendingCommitPath = path
     },
     async selectPath(path: string, tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
@@ -1471,6 +1520,8 @@ export const useRepositoryStore = defineStore('repository', {
         tab.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
         return
       }
+      ++tab.handles.pathSelectionGeneration
+      tab.handles.pendingCommitPath = null
       tab.state.selectedPath = path
       await this.hydrateDiffFile('commit', scope)
     },
@@ -1564,6 +1615,7 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
+      const pendingCommitPath = tab.handles.pendingCommitPath
       this.resetCommitDiff(scope)
       const owner = tab.handles.diffReadOwner.commit
       const generation = tab.handles.commitDiffGeneration
@@ -1571,6 +1623,7 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       const commit = selectedCommitOf(tab.state)
       if (repoPath === null || commit === undefined) return
+      tab.handles.pendingCommitPath = pendingCommitPath
       const current = (): RepositoryTabSlice | null => {
         const live = this.resolveTab(scope)
         return live !== null && live.handles.diffReadOwner.commit === owner && generation === live.handles.commitDiffGeneration
@@ -1592,7 +1645,11 @@ export const useRepositoryStore = defineStore('repository', {
           }
           live.state.commitDiffFileSummaries = markRaw(result.data.map(({ oldPath, newPath, status }) => ({ oldPath, newPath, status })))
           const first = result.data[0]
-          live.state.selectedPath = first === undefined ? null : diffFilePath(first)
+          const restored = pendingCommitPath === null ? undefined
+            : result.data.find(file => diffFilePath(file) === pendingCommitPath)
+          const selected = restored ?? first
+          live.state.selectedPath = selected === undefined ? null : diffFilePath(selected)
+          live.handles.pendingCommitPath = null
           live.state.commitDiffLoadState = 'ready'
           if (live.state.selectedPath !== null) await this.hydrateDiffFile('commit', scope, false, true)
         } catch (reason: unknown) {

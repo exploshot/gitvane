@@ -1,6 +1,8 @@
 export const WORKTREE_COPY = {
   heading: 'Worktrees',
   idle: 'Open a repository to manage its worktrees.',
+  repositoryLoading: 'Loading repository…',
+  repositoryUnavailable: 'This repository is unavailable. Reopen it to manage its worktrees.',
   loading: 'Loading worktrees…',
   empty: 'No worktrees.',
   refresh: 'Refresh',

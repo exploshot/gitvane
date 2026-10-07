@@ -2,6 +2,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -10,12 +12,14 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
 import type { RepositoryTabViewRecord } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { WorktreeState } from '@/types/generated/bindings'
+import type { IpcError, WorktreeState } from '@/types/generated/bindings'
 
 const SLOW_REPO = '/repos/slow'
 const SECOND_REPO = '/repos/second'
 const PARENT_REPO_PATH = '/repos/parent'
 const LINKED_WORKTREE_PATH = '/Volumes/data/Development/next-git-gui-dashboard-workspace/.claude/worktrees/stash-backend'
+const ALTERNATE_FILE_PATH = 'alternate.ts'
+const INDEX_SNAPSHOT = 'renewed-index'
 
 function validWorktreeState(): WorktreeState {
   return {
@@ -154,6 +158,842 @@ describe('useRepositoryNavigation', () => {
     expect(shell.managingWorktrees).toBe(true)
     expect(repository.selectedSha).toBe('commit')
     expect(repository.selectedPath).toBe('src/file.ts')
+  })
+
+  it('restores valid commit, file, history selection and worktree view after a grant renewal', async () => {
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+    }
+    repository.$patch({
+      repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
+      selectedSha: childCommit.sha, selectedPath: diffFile.newPath, historySelection,
+    })
+    const shell = useShellStore()
+    shell.repositorySurface = 'rebase'
+    shell.managingWorktrees = true
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({
+        repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, historySelection: null, commitGraph: [childCommit, rootCommit],
+      })
+      return { status: 'ready' }
+    })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, commitDiffFileSummaries: [diffFile] })
+    })
+    const selectPath = vi.spyOn(repository, 'selectPath').mockImplementation(async path => {
+      repository.selectedPath = path
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+    expect(load).toHaveBeenCalledWith(SLOW_REPO, tabId)
+    expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId)
+    expect(selectPath).toHaveBeenCalledWith(diffFile.newPath, tabId)
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe(diffFile.newPath)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+    expect(shell.repositorySurface).toBe('rebase')
+    expect(shell.managingWorktrees).toBe(true)
+  })
+
+  it('restores a saved file after a renewed commit diff fails and a retry validates it', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const alternateFile = { ...diffFile, oldPath: ALTERNATE_FILE_PATH, newPath: ALTERNATE_FILE_PATH }
+    const diffFailure: IpcError = { code: 'diff', message: 'Diff temporarily unavailable' }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+      selectedSha: childCommit.sha, selectedPath: ALTERNATE_FILE_PATH })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, commitGraph: [childCommit] })
+      return { status: 'ready' }
+    })
+    const listDiffFiles = vi.spyOn(commands, 'listDiffFiles')
+      .mockResolvedValueOnce({ status: 'error', error: diffFailure })
+      .mockResolvedValueOnce({ status: 'ok', data: [diffFile, alternateFile] })
+    const getDiffFile = vi.spyOn(commands, 'getDiffFile').mockImplementation(async (_repo, _target, path) => ({
+      status: 'ok', data: path === ALTERNATE_FILE_PATH ? alternateFile : diffFile,
+    }))
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBeNull()
+    expect(repository.commitDiffFileSummaries).toHaveLength(0)
+    expect(repository.commitDiffLoadState).toBe('error')
+    expect(repository.commitDiffError).toEqual(diffFailure)
+
+    await repository.retryCommitDiff(tabId)
+
+    expect(listDiffFiles).toHaveBeenCalledTimes(2)
+    expect(repository.commitDiffLoadState).toBe('ready')
+    expect(repository.selectedPath).toBe(ALTERNATE_FILE_PATH)
+    expect(repository.commitDiffFiles).toEqual([alternateFile])
+    expect(getDiffFile).toHaveBeenCalledTimes(1)
+    expect(getDiffFile).toHaveBeenCalledWith(SLOW_REPO,
+      { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, ALTERNATE_FILE_PATH)
+  })
+
+  it.each([
+    { renewedFiles: ['first.ts', ALTERNATE_FILE_PATH], expectedPath: ALTERNATE_FILE_PATH },
+    { renewedFiles: ['first.ts'], expectedPath: 'first.ts' },
+  ])('validates a saved working file against the renewed diff $renewedFiles', async ({ renewedFiles, expectedPath }) => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', workingDiffPath: ALTERNATE_FILE_PATH })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        workingDiffPath: null, diffFileSummaries: [], diffFiles: [] })
+      return { status: 'ready' }
+    })
+    const files = renewedFiles.map(path => ({ oldPath: path, newPath: path, status: 'modified' as const }))
+    const listDiffFiles = vi.spyOn(commands, 'listDiffFiles').mockResolvedValue({ status: 'ok', data: files })
+    vi.spyOn(commands, 'getDiffFile').mockImplementation(async (_repo, _target, path) => ({
+      status: 'ok', data: { ...diffFile, oldPath: path, newPath: path, status: 'modified' },
+    }))
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+    expect(listDiffFiles).toHaveBeenCalledWith(SLOW_REPO, repository.resolveTab(tabId)?.state.diffTarget)
+    await vi.waitFor(() => expect(repository.diffLoadState).toBe('ready'))
+    expect(repository.diffFileSummaries.map(file => file.newPath)).toEqual(renewedFiles)
+    expect(repository.workingDiffPath).toBe(expectedPath)
+    await vi.waitFor(() => expect(repository.diffFiles[0]?.newPath).toBe(expectedPath))
+    expect(repository.diffError).toBeNull()
+  })
+
+  it('preserves a newer file choice while the restored commit diff is loading', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const alternateFile = { ...diffFile, oldPath: ALTERNATE_FILE_PATH, newPath: ALTERNATE_FILE_PATH }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+      selectedSha: childCommit.sha, selectedPath: diffFile.newPath })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, commitGraph: [childCommit] })
+      return { status: 'ready' }
+    })
+    const pendingDiff: { resolve: (() => void) | null } = { resolve: null }
+    vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, selectedPath: diffFile.newPath,
+        commitDiffFileSummaries: [diffFile, alternateFile] })
+      await new Promise<void>(resolve => { pendingDiff.resolve = resolve })
+    })
+    vi.spyOn(repository, 'hydrateDiffFile').mockResolvedValue(undefined)
+    const selectPath = vi.spyOn(repository, 'selectPath')
+
+    const opening = useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })
+    await vi.waitFor(() => expect(repository.selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
+    await repository.selectPath(ALTERNATE_FILE_PATH, tabId)
+    const finishDiff = pendingDiff.resolve
+    if (finishDiff === null) throw new Error('The commit diff must be pending')
+    finishDiff()
+    expect(await opening).toEqual({ status: 'opened' })
+
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe(ALTERNATE_FILE_PATH)
+    expect(selectPath).toHaveBeenCalledTimes(1)
+  })
+
+  it('restores validated selections and the worktree view when renewing a failed grant', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+    }
+    repository.$patch({
+      repoPath: SLOW_REPO, loadState: 'error', selectedSha: childCommit.sha,
+      selectedPath: diffFile.newPath, historySelection,
+    })
+    const shell = useShellStore()
+    shell.repositorySurface = 'rebase'
+    shell.managingWorktrees = true
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({
+        repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, historySelection: null, commitGraph: [childCommit, rootCommit],
+      })
+      return { status: 'ready' }
+    })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, commitDiffFileSummaries: [diffFile] })
+    })
+    const selectPath = vi.spyOn(repository, 'selectPath').mockImplementation(async path => {
+      repository.selectedPath = path
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId)
+    expect(selectPath).toHaveBeenCalledWith(diffFile.newPath, tabId)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+    expect(shell.repositorySurface).toBe('rebase')
+    expect(shell.managingWorktrees).toBe(true)
+  })
+
+  it('retains commit, file and history selections through a failed grant reload and restores them on retry', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
+      selectedSha: childCommit.sha, selectedPath: diffFile.newPath, historySelection })
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Grant expired' }
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      const first = load.mock.calls.length === 1
+      repository.$patch({ repoPath: path, loadState: first ? 'error' : 'ready', error: first ? refusal : null,
+        loadGeneration: repository.loadGeneration + 1, selectedSha: null, selectedPath: null,
+        historySelection: null, commitGraph: first ? [] : [childCommit, rootCommit] })
+      return first ? { status: 'unavailable', error: refusal } : { status: 'ready' }
+    })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, commitDiffFileSummaries: [diffFile] })
+    })
+    const selectPath = vi.spyOn(repository, 'selectPath').mockImplementation(async path => {
+      repository.selectedPath = path
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
+      .toEqual({ status: 'unavailable', error: refusal })
+    expect(repository.selectedSha).toBeNull()
+    expect(repository.selectedPath).toBeNull()
+    expect(repository.historySelection).toBeNull()
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
+      .toEqual({ status: 'opened' })
+
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId)
+    expect(selectPath).toHaveBeenCalledWith(diffFile.newPath, tabId)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+  })
+
+  it('validates and restores selected and saved commits outside the renewed graph window through the index', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', selectedSha: childCommit.sha,
+      selectedPath: diffFile.newPath, historySelection, commitGraph: [childCommit, rootCommit] })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, historySelection: null, commitGraph: [], indexedCommits: [] })
+      return { status: 'ready' }
+    })
+    const status = vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
+      status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 2, totalCount: 2, isComplete: true },
+    })
+    const position = vi.spyOn(commands, 'getCommitPosition').mockImplementation(async (_path, _snapshot, sha) => ({
+      status: 'ok', data: sha === rootCommit.sha ? 0 : sha === childCommit.sha ? 1 : null,
+    }))
+    const range = vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, snapshot, start) => ({
+      status: 'ok', data: { snapshot, start, nodes: [start === 0 ? rootCommit : childCommit], layout: [],
+        indexedCount: 2, isComplete: true, layoutPending: false },
+    }))
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, commitDiffFileSummaries: [diffFile] })
+    })
+    const selectPath = vi.spyOn(repository, 'selectPath').mockImplementation(async path => {
+      repository.selectedPath = path
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
+    expect(status).toHaveBeenCalledOnce()
+    expect(position).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index', rootCommit.sha)
+    expect(position).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index', childCommit.sha)
+    expect(range).toHaveBeenCalledTimes(2)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration, node: rootCommit })
+    expect(repository.indexedCommits.some(node => node.sha === childCommit.sha)).toBe(true)
+    expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId)
+    expect(selectPath).toHaveBeenCalledWith(diffFile.newPath, tabId)
+  })
+
+  it('settles grant reopening while an off-window selected commit waits for indexing', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', selectedSha: childCommit.sha,
+      commitGraph: [childCommit] })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, commitGraph: [] })
+      return { status: 'ready' }
+    })
+    const pendingStatus: { resolve: ((value: Awaited<ReturnType<typeof commands.getCommitIndexStatus>>) => void) | null } = { resolve: null }
+    const status = vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(() => new Promise(resolve => {
+      pendingStatus.resolve = resolve
+    }))
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    vi.spyOn(commands, 'getCommitRange').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, start: 0, nodes: [childCommit], layout: [], indexedCount: 1,
+      isComplete: true, layoutPending: false,
+    } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+    const settled = vi.fn()
+    const opening = useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })
+    void opening.then(settled)
+    await vi.waitFor(() => expect(status).toHaveBeenCalledOnce())
+    try {
+      await vi.waitFor(() => expect(settled).toHaveBeenCalledWith({ status: 'opened' }))
+      expect(selectCommit).not.toHaveBeenCalled()
+    } finally {
+      const finishStatus = pendingStatus.resolve
+      if (finishStatus === null) throw new Error('The index status request must be pending')
+      finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
+    }
+    expect(await opening).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
+    expect(repository.selectedSha).toBe(childCommit.sha)
+  })
+
+  it('reloads a new grant during selection restoration and carries the saved selection forward', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', selectedSha: childCommit.sha,
+      selectedPath: diffFile.newPath, historySelection, commitGraph: [childCommit, rootCommit] })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, historySelection: null,
+        commitGraph: load.mock.calls.length === 1 ? [] : [childCommit, rootCommit] })
+      return { status: 'ready' }
+    })
+    const pendingStatus: { resolve: ((value: Awaited<ReturnType<typeof commands.getCommitIndexStatus>>) => void) | null } = { resolve: null }
+    const status = vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(() => new Promise(resolve => {
+      pendingStatus.resolve = resolve
+    }))
+    vi.spyOn(commands, 'getCommitPosition').mockImplementation(async (_path, _snapshot, sha) => ({
+      status: 'ok', data: sha === childCommit.sha ? 0 : 1,
+    }))
+    vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, snapshot, start) => ({
+      status: 'ok', data: { snapshot, start, nodes: [start === 0 ? childCommit : rootCommit], layout: [],
+        indexedCount: 2, isComplete: true, layoutPending: false },
+    }))
+    vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, commitDiffFileSummaries: [diffFile] })
+    })
+    vi.spyOn(repository, 'selectPath').mockImplementation(async path => {
+      repository.selectedPath = path
+    })
+    const navigation = useRepositoryNavigation()
+
+    const opening = navigation.openPath(SLOW_REPO, null, { reloadGranted: true })
+    await vi.waitFor(() => expect(status).toHaveBeenCalledOnce())
+    expect(await navigation.openPath(SLOW_REPO)).toEqual({ status: 'opened' })
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
+      .toEqual({ status: 'opened' })
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(repository.commitGraph).toEqual([childCommit, rootCommit])
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe(diffFile.newPath)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+    const finishStatus = pendingStatus.resolve
+    if (finishStatus === null) throw new Error('The index status request must be pending')
+    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 2, totalCount: 2, isComplete: true } })
+    expect(await opening).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
+
+    expect(load).toHaveBeenCalledWith(SLOW_REPO, tabId)
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe(diffFile.newPath)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+  })
+
+  it('uses the user commit choice on a second renewal while an old lookup is pending', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', selectedSha: childCommit.sha,
+      commitGraph: [childCommit, rootCommit] })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, commitGraph: [rootCommit], indexedCommits: [] })
+      return { status: 'ready' }
+    })
+    const pendingStatus: { resolve: ((value: Awaited<ReturnType<typeof commands.getCommitIndexStatus>>) => void) | null } = { resolve: null }
+    vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(() => new Promise(resolve => {
+      pendingStatus.resolve = resolve
+    }))
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    const range = vi.spyOn(commands, 'getCommitRange').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, start: 0, nodes: [childCommit], layout: [], indexedCount: 1,
+      isComplete: true, layoutPending: false,
+    } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+    const navigation = useRepositoryNavigation()
+
+    const first = navigation.openPath(SLOW_REPO, null, { reloadGranted: true })
+    await vi.waitFor(() => expect(commands.getCommitIndexStatus).toHaveBeenCalledOnce())
+    await repository.selectCommit(rootCommit.sha, tabId)
+    expect(await navigation.openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    const finishStatus = pendingStatus.resolve
+    if (finishStatus === null) throw new Error('The old index lookup must be pending')
+    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
+    expect(await first).toEqual({ status: 'opened' })
+
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(selectCommit).toHaveBeenCalledTimes(2)
+    expect(selectCommit).toHaveBeenLastCalledWith(rootCommit.sha, tabId)
+    expect(repository.selectedSha).toBe(rootCommit.sha)
+    expect(range).not.toHaveBeenCalled()
+  })
+
+  it('drops a malformed off-window commit during grant renewal', async () => {
+    useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', selectedSha: childCommit.sha,
+      commitGraph: [childCommit] })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, commitGraph: [], indexedCommits: [] })
+      return { status: 'ready' }
+    })
+    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true,
+    } })
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    vi.spyOn(commands, 'getCommitRange').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, start: 0,
+      nodes: [{ sha: childCommit.sha, parents: childCommit.parents } as typeof childCommit],
+      layout: [], indexedCount: 1, isComplete: true, layoutPending: false,
+    } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit')
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(repository.commitIndexError?.code).toBe('validation'))
+    expect(repository.selectedSha).toBeNull()
+    expect(repository.indexedCommits).toHaveLength(0)
+    expect(selectCommit).not.toHaveBeenCalled()
+  })
+
+  it('reloads a new grant while an off-window history restoration remains pending', async () => {
+    useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', selectedSha: childCommit.sha,
+      historySelection, commitGraph: [childCommit, rootCommit] })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, historySelection: null,
+        commitGraph: load.mock.calls.length === 1 ? [childCommit] : [childCommit, rootCommit] })
+      return { status: 'ready' }
+    })
+    const pendingStatus: { resolve: ((value: Awaited<ReturnType<typeof commands.getCommitIndexStatus>>) => void) | null } = { resolve: null }
+    const status = vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(() => new Promise(resolve => {
+      pendingStatus.resolve = resolve
+    }))
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    vi.spyOn(commands, 'getCommitRange').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, start: 0, nodes: [rootCommit], layout: [],
+      indexedCount: 2, isComplete: true, layoutPending: false,
+    } })
+    vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
+      .toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(status).toHaveBeenCalledOnce())
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
+      .toEqual({ status: 'opened' })
+    expect(load).toHaveBeenCalledTimes(2)
+    const finishStatus = pendingStatus.resolve
+    if (finishStatus === null) throw new Error('The index status request must be pending')
+    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 2, totalCount: 2, isComplete: true } })
+
+    await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+  })
+
+  it('allows a new grant reload if the repository becomes unavailable during history restoration', async () => {
+    useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', historySelection, commitGraph: [rootCommit] })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        historySelection: null, commitGraph: load.mock.calls.length === 1 ? [] : [rootCommit] })
+      return { status: 'ready' }
+    })
+    const pendingStatus: { resolve: ((value: Awaited<ReturnType<typeof commands.getCommitIndexStatus>>) => void) | null } = { resolve: null }
+    const status = vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(() => new Promise(resolve => {
+      pendingStatus.resolve = resolve
+    }))
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
+      .toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(status).toHaveBeenCalledOnce())
+    repository.loadState = 'error'
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
+      .toEqual({ status: 'opened' })
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+
+    const finishStatus = pendingStatus.resolve
+    if (finishStatus === null) throw new Error('The index status request must be pending')
+    finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
+    await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
+  })
+
+  it('restores saved history to its own tab when another tab becomes active during index lookup', async () => {
+    const workspace = useWorkspaceStore()
+    const first = workspace.openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [rootCommit], historySelection })
+    const second = workspace.openRepositoryTab(SECOND_REPO)
+    const other = repository.resolveTab(second)
+    if (other === null) throw new Error('The second repository must own a tab')
+    other.state.repoPath = SECOND_REPO
+    other.state.loadState = 'ready'
+    other.state.selectedSha = childCommit.sha
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        historySelection: null, commitGraph: [] })
+      return { status: 'ready' }
+    })
+    const pendingStatus: { resolve: ((value: Awaited<ReturnType<typeof commands.getCommitIndexStatus>>) => void) | null } = { resolve: null }
+    const status = vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(() => new Promise(resolve => {
+      pendingStatus.resolve = resolve
+    }))
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    vi.spyOn(commands, 'getCommitRange').mockResolvedValue({ status: 'ok', data: {
+      snapshot: 'renewed-index', start: 0, nodes: [rootCommit], layout: [],
+      indexedCount: 1, isComplete: true, layoutPending: false,
+    } })
+    const navigation = useRepositoryNavigation()
+
+    const opening = navigation.openPath(SLOW_REPO, null, { reloadGranted: true })
+    await vi.waitFor(() => expect(status).toHaveBeenCalledOnce())
+    expect(navigation.activateTab(second)).toBe(true)
+    const finishStatus = pendingStatus.resolve
+    if (finishStatus === null) throw new Error('The index status request must be pending')
+    finishStatus({ status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 1, totalCount: 1, isComplete: true } })
+    expect(await opening).toEqual({ status: 'opened' })
+
+    await vi.waitFor(() => expect(repository.resolveTab(first)?.state.historySelection?.sha).toBe(rootCommit.sha))
+
+    expect(repository.resolveTab(first)?.state.historySelection).toEqual({
+      ...historySelection, loadGeneration: repository.resolveTab(first)?.handles.loadGeneration,
+    })
+    expect(repository.resolveTab(second)?.state.historySelection).toBeNull()
+    expect(repository.resolveTab(second)?.state.selectedSha).toBe(childCommit.sha)
+  })
+
+  it.each([
+    { choice: 'a newly selected commit', clear: false, expectedSha: rootCommit.sha },
+    { choice: 'a return to uncommitted', clear: true, expectedSha: null },
+  ])('preserves $choice while the saved commit index lookup is pending', async ({ clear, expectedSha }) => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: childCommit.sha,
+      path: null, node: childCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+      selectedSha: childCommit.sha, historySelection })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, historySelection: null, commitGraph: [rootCommit] })
+      return { status: 'ready' }
+    })
+    const pendingStatus: { resolve: ((value: Awaited<ReturnType<typeof commands.getCommitIndexStatus>>) => void) | null } = { resolve: null }
+    const status = vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(() => new Promise(resolve => {
+      pendingStatus.resolve = resolve
+    }))
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    vi.spyOn(commands, 'getCommitRange').mockResolvedValue({ status: 'ok', data: {
+      snapshot: 'renewed-index', start: 0, nodes: [childCommit], layout: [],
+      indexedCount: 1, isComplete: true, layoutPending: false,
+    } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+
+    const opening = useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })
+    await vi.waitFor(() => expect(status).toHaveBeenCalledOnce())
+    await repository.selectCommit(rootCommit.sha, tabId)
+    if (clear) repository.selectUncommitted(tabId)
+    const finishStatus = pendingStatus.resolve
+    if (finishStatus === null) throw new Error('The index status request must be pending')
+    finishStatus({ status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 1, totalCount: 1, isComplete: true } })
+    expect(await opening).toEqual({ status: 'opened' })
+
+    expect(selectCommit).toHaveBeenCalledTimes(1)
+    expect(repository.selectedSha).toBe(expectedSha)
+    expect(repository.historySelection).toBeNull()
+  })
+
+  it('restores the current commit and settles opening while saved history remains unindexed', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
+      selectedSha: childCommit.sha, historySelection })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, historySelection: null, commitGraph: [childCommit] })
+      return { status: 'ready' }
+    })
+    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 2, isComplete: false,
+    } })
+    const position = vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: null })
+    vi.spyOn(commands, 'getCommitIndexProgress').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 2, isComplete: false,
+    } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+
+    const opening = useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })
+    await vi.waitFor(() => expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
+
+    expect(await opening).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(position).toHaveBeenCalledWith(SLOW_REPO, INDEX_SNAPSHOT, rootCommit.sha))
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.historySelection).toBeNull()
+    repository.selectUncommitted(tabId)
+  })
+
+  it('retries saved commits outside the graph window as the renewed index grows', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
+      selectedSha: childCommit.sha, historySelection })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, historySelection: null, commitGraph: [], indexedCommits: [] })
+      return { status: 'ready' }
+    })
+    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
+      snapshot: 'renewed-index', indexedCount: 1, totalCount: 2, isComplete: false,
+    } })
+    let complete = false
+    const progress = vi.spyOn(commands, 'getCommitIndexProgress').mockImplementation(async () => {
+      complete = true
+      return { status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 2, totalCount: 2, isComplete: true } }
+    })
+    const position = vi.spyOn(commands, 'getCommitPosition').mockImplementation(async (_path, _snapshot, sha) => {
+      if (!complete) return { status: 'ok', data: null }
+      return { status: 'ok', data: sha === rootCommit.sha ? 0 : 1 }
+    })
+    vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, snapshot, start) => ({
+      status: 'ok', data: { snapshot, start, nodes: [start === 0 ? rootCommit : childCommit], layout: [],
+        indexedCount: 2, isComplete: true, layoutPending: false },
+    }))
+    vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+    await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
+
+    expect(progress).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index')
+    expect(position).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index', rootCommit.sha)
+    expect(position).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index', childCommit.sha)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.indexedCommits.some(node => node.sha === childCommit.sha)).toBe(true)
+    expect(repository.selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId)
+  })
+
+  it.each(['ready', 'error'] as const)('drops selections absent from the renewed repository after a %s tab state', async loadState => {
+    useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    repository.$patch({
+      repoPath: SLOW_REPO, loadState, commitGraph: [childCommit],
+      selectedSha: childCommit.sha, selectedPath: diffFile.newPath,
+      historySelection: {
+        repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: childCommit.sha,
+        path: diffFile.newPath, node: childCommit, graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      },
+    })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({
+        repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, historySelection: null, commitGraph: [rootCommit],
+      })
+      return { status: 'ready' }
+    })
+    const selectCommit = vi.spyOn(repository, 'selectCommit')
+    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
+      status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 1, totalCount: 1, isComplete: true },
+    })
+    const position = vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: null })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+    await vi.waitFor(() => expect(position).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index', childCommit.sha))
+    expect(selectCommit).not.toHaveBeenCalled()
+    expect(repository.selectedSha).toBeNull()
+    expect(repository.selectedPath).toBeNull()
+    expect(repository.historySelection).toBeNull()
+    expect(repository.commitIndexError).toBeNull()
+  })
+
+  it.each(['status', 'position', 'range', 'rejection'] as const)(
+    'surfaces a %s index lookup failure after reload instead of treating the saved commit as absent',
+    async failure => {
+      useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+      const repository = useRepositoryStore()
+      const indexError: IpcError = { code: 'git', message: 'Index lookup failed' }
+      repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+        selectedSha: childCommit.sha })
+      vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+        repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+          selectedSha: null, commitGraph: [] })
+        return { status: 'ready' }
+      })
+      vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(async () => failure === 'status'
+        ? { status: 'error', error: indexError }
+        : { status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
+      vi.spyOn(commands, 'getCommitPosition').mockImplementation(async () => {
+        if (failure === 'rejection') throw new Error(indexError.message)
+        return failure === 'position' ? { status: 'error', error: indexError } : { status: 'ok', data: 0 }
+      })
+      vi.spyOn(commands, 'getCommitRange').mockImplementation(async () => failure === 'range'
+        ? { status: 'error', error: indexError }
+        : { status: 'ok', data: { snapshot: INDEX_SNAPSHOT, start: 0, nodes: [childCommit], layout: [],
+          indexedCount: 1, isComplete: true, layoutPending: false } })
+
+      expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+      await vi.waitFor(() => expect(repository.commitIndexError).toEqual(failure === 'rejection'
+        ? { code: 'ipc', message: indexError.message } : indexError))
+      expect(repository.selectedSha).toBeNull()
+    },
+  )
+
+  it('retries a saved commit after a transient index lookup failure on grant renewal', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const indexError: IpcError = { code: 'git', message: 'Index lookup failed' }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit], selectedSha: childCommit.sha })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, commitGraph: [], commitIndexError: null })
+      return { status: 'ready' }
+    })
+    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
+      status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true },
+    })
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    const range = vi.spyOn(commands, 'getCommitRange')
+      .mockResolvedValueOnce({ status: 'error', error: indexError })
+      .mockResolvedValueOnce({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, start: 0,
+        nodes: [childCommit], layout: [], indexedCount: 1, isComplete: true, layoutPending: false } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(repository.commitIndexError).toEqual(indexError))
+    expect(repository.selectedSha).toBeNull()
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(range).toHaveBeenCalledTimes(2)
+    expect(range).toHaveBeenCalledWith(SLOW_REPO, INDEX_SNAPSHOT, 0, 1, null)
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.commitIndexError).toBeNull()
+  })
+
+  it('retains a failed index lookup selection through ready tab activation before grant renewal', async () => {
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const indexError: IpcError = { code: 'git', message: 'Index lookup failed' }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit], selectedSha: childCommit.sha })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, commitGraph: [], commitIndexError: null })
+      return { status: 'ready' }
+    })
+    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true,
+    } })
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    const range = vi.spyOn(commands, 'getCommitRange')
+      .mockResolvedValueOnce({ status: 'error', error: indexError })
+      .mockResolvedValueOnce({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, start: 0,
+        nodes: [childCommit], layout: [], indexedCount: 1, isComplete: true, layoutPending: false } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+    const navigation = useRepositoryNavigation()
+
+    expect(await navigation.openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(repository.commitIndexError).toEqual(indexError))
+    workspace.openRepositoryTab(SECOND_REPO)
+    expect(navigation.activateTab(tabId)).toBe(true)
+    expect(await navigation.openPath(SLOW_REPO)).toEqual({ status: 'opened' })
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(repository.selectedSha).toBeNull()
+
+    expect(await navigation.openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(range).toHaveBeenCalledTimes(2)
+    expect(repository.selectedSha).toBe(childCommit.sha)
+  })
+
+  it('keeps the commit but drops a selected file missing after grant renewal', async () => {
+    useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    repository.$patch({
+      repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+      selectedSha: childCommit.sha, selectedPath: 'removed.ts',
+    })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({
+        repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, commitGraph: [childCommit],
+      })
+      return { status: 'ready' }
+    })
+    vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, selectedPath: diffFile.newPath, commitDiffFileSummaries: [diffFile] })
+    })
+    const selectPath = vi.spyOn(repository, 'selectPath')
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe(diffFile.newPath)
+    expect(selectPath).not.toHaveBeenCalled()
   })
 
   it('loads a different exact path and resets repository-specific tools', async () => {

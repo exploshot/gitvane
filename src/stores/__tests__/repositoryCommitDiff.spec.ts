@@ -65,6 +65,42 @@ describe('repository store commit selection', () => {
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(2)
   })
 
+  it('falls back to the first file when a saved path is absent from the retried commit diff', async () => {
+    const store = openStore()
+    const diffFailure = { code: 'diff' as const, message: 'List unavailable' }
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: diffFailure })
+      .mockResolvedValueOnce({ status: 'ok', data: [diffFile, secondFile] })
+
+    await store.selectCommit(childCommit.sha)
+    store.retainCommitPathForRetry('removed.ts')
+    expect(store.selectedPath).toBeNull()
+    expect(store.commitDiffError).toEqual(diffFailure)
+
+    await store.retryCommitDiff()
+
+    expect(store.commitDiffLoadState).toBe('ready')
+    expect(store.selectedPath).toBe(firstPath)
+    expect(store.pendingCommitPath).toBeNull()
+    expect(commands.getDiffFile).toHaveBeenCalledWith(REPO_PATH,
+      { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, firstPath)
+  })
+
+  it('discards a saved retry path when another commit is selected', async () => {
+    const store = openStore()
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: { code: 'diff', message: 'List unavailable' } })
+      .mockResolvedValueOnce({ status: 'ok', data: [diffFile, secondFile] })
+
+    await store.selectCommit(childCommit.sha)
+    store.retainCommitPathForRetry(SECOND_PATH)
+    await store.selectCommit(rootCommit.sha)
+
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(store.selectedPath).toBe(firstPath)
+    expect(store.pendingCommitPath).toBeNull()
+    expect(commands.getDiffFile).toHaveBeenCalledWith(REPO_PATH,
+      { kind: 'emptyTreeToTree', newSha: rootCommit.sha }, firstPath)
+  })
+
   it('retries only the failed historical file and ignores completion after changing context', async () => {
     const store = openStore()
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })

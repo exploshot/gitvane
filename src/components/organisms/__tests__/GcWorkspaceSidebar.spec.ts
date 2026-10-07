@@ -14,6 +14,7 @@ import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { matchPreview, savedPrViewPage } from '@/tests/support/savedPrViewFixtures'
 import GcSubtreeDialogs from '@/components/molecules/GcSubtreeDialogs.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
+import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import {
@@ -22,16 +23,17 @@ import {
 } from '@/constants/explorer'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { STASH_COPY } from '@/constants/stash'
+import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostSpecs, RepositoryStatus, StashEntry, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), removeWorktree: vi.fn(),
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), checkoutBranch: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   remoteHostSpecs: vi.fn(),
-  listAgentWorktreeOwners: vi.fn(),
+  listAgentWorktreeOwners: vi.fn(), listAgentWorktreeLeases: vi.fn(),
   listRemotes: vi.fn(), fetchRemote: vi.fn(), previewBranchIntegration: vi.fn(),
   resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), listSavedPrViews: vi.fn(), previewSavedPrViewMatches: vi.fn(),
 }))
@@ -131,6 +133,7 @@ beforeEach(() => {
   navigation.openWorktree.mockResolvedValue(null)
   seedWorktrees(worktrees)
   commands.listAgentWorktreeOwners.mockResolvedValue({ status: 'ok', data: { state: 'available', value: { rows: [] } } })
+  commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: { ...linkedStatus, entries: [] } } })
   commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
   commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
@@ -202,6 +205,261 @@ describe('GcWorkspaceSidebar Explorer', () => {
 
     expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
     expect(commands.getWorktreeStates).toHaveBeenCalledTimes(2)
+  })
+
+  it('issues one worktree list request when checkout reloads the repository', async () => {
+    const { pinia, store } = mountSidebar(true)
+    useWorkspaceStore(pinia).openRepositoryTab(REPO_PATH)
+    await flushPromises()
+    commands.listWorktrees.mockClear()
+    const checkoutFeature = { ...feature, fullName: `refs/heads/${LINKED_BRANCH}` }
+    store.$patch({ branches: [head, checkoutFeature] })
+    commands.checkoutBranch.mockResolvedValue({
+      status: 'ok', data: { headOid: FEATURE_SHA, branchName: LINKED_BRANCH, refusalReason: null },
+    })
+    vi.spyOn(store, 'loadRepository').mockImplementation(async path => {
+      store.$patch({ repoPath: path, loadState: 'ready', loadGeneration: store.loadGeneration + 1,
+        branches: [{ ...head, isHead: false }, { ...checkoutFeature, isHead: true }], branchLoadError: null, graphLoadError: null })
+      return { status: 'ready' }
+    })
+
+    expect(await store.checkoutBranch(checkoutFeature.fullName)).toBe(true)
+    await flushPromises()
+
+    expect(commands.checkoutBranch).toHaveBeenCalledOnce()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
+  })
+
+  it('keeps the mounted manager and sidebar on one checkout worktree request', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('checkout-tab')
+    const checkoutFeature = { ...feature, fullName: `refs/heads/${LINKED_BRANCH}` }
+    store.$patch({ repoPath: REPO_PATH, branches: [head, checkoutFeature], branchesLoaded: true,
+      remoteEntriesLoaded: true, status, loadState: 'ready' })
+    const wrapper = mount(GcWorkspaceSidebar, {
+      props: { managingWorktrees: true, now: NOW },
+      slots: { worktrees: GcWorktreeManager },
+      global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(wrapper.findComponent(GcWorktreeManager).exists()).toBe(true)
+    expect(wrapper.findAll(ui('explorer-worktree'))).toHaveLength(worktrees.length)
+    commands.listWorktrees.mockClear()
+    const pendingListings: Array<(result: { status: 'ok'; data: Worktree[] }) => void> = []
+    commands.listWorktrees.mockImplementation(() => new Promise<{ status: 'ok'; data: Worktree[] }>(
+      resolve => { pendingListings.push(resolve) },
+    ))
+    commands.checkoutBranch.mockResolvedValue({
+      status: 'ok', data: { headOid: FEATURE_SHA, branchName: LINKED_BRANCH, refusalReason: null },
+    })
+    vi.spyOn(store, 'loadRepository').mockImplementation(async path => {
+      store.$patch({ repoPath: path, loadState: 'ready', loadGeneration: store.loadGeneration + 1,
+        branches: [{ ...head, isHead: false }, { ...checkoutFeature, isHead: true }],
+        branchLoadError: null, graphLoadError: null, worktreeRows: [], worktreeLoadState: 'idle' })
+      await nextTick()
+      return { status: 'ready' }
+    })
+
+    const checkout = store.checkoutBranch(checkoutFeature.fullName)
+    await flushPromises()
+
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(pendingListings).toHaveLength(1)
+    pendingListings[0]?.({ status: 'ok', data: worktrees })
+    expect(await checkout).toBe(true)
+    await flushPromises()
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(wrapper.findAll(ui('explorer-worktree'))).toHaveLength(worktrees.length)
+    expect(wrapper.getComponent(GcWorktreeManager).findAll('[data-worktree-path]')).toHaveLength(worktrees.length)
+  })
+
+  it('waits for sibling states when the mounted sidebar starts the shared list before the manager', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.$patch({ repoPath: REPO_PATH, loadState: 'ready', status,
+      branchesLoaded: true, remoteEntriesLoaded: true })
+    let finishList: ((value: { status: 'ok'; data: Worktree[] }) => void) | undefined
+    let finishStates: ((value: { status: 'ok'; data: { path: string; state: WorktreeState; error: null }[] }) => void) | undefined
+    commands.listWorktrees.mockImplementationOnce(() => new Promise<{ status: 'ok'; data: Worktree[] }>(
+      resolve => { finishList = resolve },
+    ))
+    commands.getWorktreeStates.mockImplementationOnce(() => new Promise<{
+      status: 'ok'; data: { path: string; state: WorktreeState; error: null }[]
+    }>(resolve => { finishStates = resolve }))
+
+    const sidebar = mount(GcWorkspaceSidebar, {
+      props: { now: NOW }, global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    const manager = mount(GcWorktreeManager, {
+      global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    finishList?.({ status: 'ok', data: worktrees })
+    await flushPromises()
+
+    expect(commands.getWorktreeStates).toHaveBeenCalledOnce()
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(REPO_PATH, worktrees.map(worktree => worktree.path))
+    expect(store.worktreeLoadState).toBe('loading')
+    expect(manager.get('[role="status"]').text()).toBe(WORKTREE_COPY.loading)
+    expect(manager.findAll('[data-worktree-path]')).toHaveLength(0)
+
+    finishStates?.({ status: 'ok', data: worktrees.map(worktree => ({
+      path: worktree.path,
+      state: { worktree, isCurrent: worktree.path === REPO_PATH,
+        status: worktree.path === REPO_PATH ? status : linkedStatus },
+      error: null,
+    })) })
+    await flushPromises()
+
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows.every(row => row.state !== null)).toBe(true)
+    expect(sidebar.findAll(ui('explorer-worktree'))).toHaveLength(worktrees.length)
+    expect(manager.findAll('[data-worktree-path]')).toHaveLength(worktrees.length)
+  })
+
+  it.each(['graph', 'branches'] as const)('keeps one list owner with both views mounted after a %s reload error', async failure => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('checkout-tab')
+    const checkoutFeature = { ...feature, fullName: `refs/heads/${LINKED_BRANCH}` }
+    store.$patch({ repoPath: REPO_PATH, branches: [head, checkoutFeature], branchesLoaded: true,
+      remoteEntriesLoaded: true, status, loadState: 'ready' })
+    const wrapper = mount(GcWorkspaceSidebar, {
+      props: { managingWorktrees: true, now: NOW },
+      slots: { worktrees: GcWorktreeManager },
+      global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(wrapper.findComponent(GcWorktreeManager).exists()).toBe(true)
+    commands.listWorktrees.mockClear()
+    const pendingListings: Array<(result: { status: 'ok'; data: Worktree[] }) => void> = []
+    commands.listWorktrees.mockImplementation(() => new Promise(resolve => { pendingListings.push(resolve) }))
+    commands.checkoutBranch.mockResolvedValue({
+      status: 'ok', data: { headOid: FEATURE_SHA, branchName: LINKED_BRANCH, refusalReason: null },
+    })
+    vi.spyOn(store, 'loadRepository').mockImplementation(async path => {
+      store.$patch({ repoPath: path, loadState: 'ready', loadGeneration: store.loadGeneration + 1,
+        graphLoadError: failure === 'graph' ? { code: 'git', message: 'Graph unavailable' } : null,
+        branchLoadError: failure === 'branches' ? { code: 'git', message: 'Branches unavailable' } : null,
+        worktreeRows: [], worktreeLoadState: 'idle' })
+      await nextTick()
+      return { status: 'ready' }
+    })
+
+    const checkout = store.checkoutBranch(checkoutFeature.fullName)
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(pendingListings).toHaveLength(1)
+    pendingListings[0]?.({ status: 'ok', data: worktrees })
+    expect(await checkout).toBe(false)
+    await flushPromises()
+
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.branchCheckoutError?.message).toBe(SWITCHER_COPY.refreshFailed)
+    expect(wrapper.getComponent(GcWorktreeManager).findAll('[data-worktree-path]')).toHaveLength(worktrees.length)
+  })
+
+  it('keeps a failed checkout worktree list unavailable until an explicit retry', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('checkout-tab')
+    const checkoutFeature = { ...feature, fullName: `refs/heads/${LINKED_BRANCH}` }
+    store.$patch({ repoPath: REPO_PATH, branches: [head, checkoutFeature], branchesLoaded: true,
+      remoteEntriesLoaded: true, status, loadState: 'ready' })
+    const mountManager = () => mount(GcWorkspaceSidebar, {
+      props: { managingWorktrees: true, now: NOW },
+      slots: { worktrees: GcWorktreeManager },
+      global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    let wrapper = mountManager()
+    await flushPromises()
+    commands.listWorktrees.mockClear()
+    const listFailure = { code: 'worktree', message: 'Worktree list unavailable' }
+    commands.listWorktrees.mockResolvedValueOnce({ status: 'error', error: listFailure })
+    commands.checkoutBranch.mockResolvedValue({
+      status: 'ok', data: { headOid: FEATURE_SHA, branchName: LINKED_BRANCH, refusalReason: null },
+    })
+    vi.spyOn(store, 'loadRepository').mockImplementation(async path => {
+      store.$patch({ repoPath: path, loadState: 'ready', loadGeneration: store.loadGeneration + 1,
+        branches: [{ ...head, isHead: false }, { ...checkoutFeature, isHead: true }],
+        branchLoadError: null, graphLoadError: null, worktreeRows: [], worktreeLoadState: 'idle' })
+      await nextTick()
+      return { status: 'ready' }
+    })
+
+    expect(await store.checkoutBranch(checkoutFeature.fullName)).toBe(false)
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(store.worktreeLoadState).toBe('error')
+    expect(store.worktreeError).toEqual(listFailure)
+    expect(wrapper.getComponent(GcWorktreeManager).get('[role="alert"]').text()).toBe(listFailure.message)
+
+    wrapper.unmount()
+    wrapper = mountManager()
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+
+    await wrapper.getComponent(GcWorktreeManager).get('button').trigger('click')
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    expect(store.worktreeLoadState).toBe('ready')
+  })
+
+  it.each(['graph', 'branches', 'repository'] as const)('lists worktrees only while checkout %s reload keeps the repository available', async failure => {
+    const { pinia, store, wrapper } = mountSidebar(true)
+    useWorkspaceStore(pinia).openRepositoryTab(REPO_PATH)
+    await flushPromises()
+    commands.listWorktrees.mockClear()
+    const checkoutFeature = { ...feature, fullName: `refs/heads/${LINKED_BRANCH}` }
+    store.$patch({ branches: [head, checkoutFeature] })
+    commands.checkoutBranch.mockResolvedValue({
+      status: 'ok', data: { headOid: FEATURE_SHA, branchName: LINKED_BRANCH, refusalReason: null },
+    })
+    vi.spyOn(store, 'loadRepository').mockImplementation(async path => {
+      store.$patch({ repoPath: path, loadGeneration: store.loadGeneration + 1,
+        loadState: failure === 'repository' ? 'error' : 'ready',
+        graphLoadError: failure === 'graph' ? { code: 'git', message: 'Graph unavailable' } : null,
+        branchLoadError: failure === 'branches' ? { code: 'git', message: 'Branches unavailable' } : null,
+        worktreeRows: [], worktreeLoadState: 'idle' })
+      return failure === 'repository'
+        ? { status: 'unavailable', error: { code: 'repository_not_in_session', message: 'Repository unavailable' } }
+        : { status: 'ready' }
+    })
+
+    expect(await store.checkoutBranch(checkoutFeature.fullName)).toBe(false)
+    await flushPromises()
+
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(failure === 'repository' ? 0 : 1)
+    if (failure === 'repository') {
+      expect(wrapper.findAll(ui('explorer-worktree'))).toHaveLength(0)
+      expect(sectionCount(wrapper, 'worktrees')).toBe(EXPLORER_COPY.countUnknown)
+      expect(wrapper.get('[data-tree-key="section:worktrees/note:error"]').text()).toBe(EXPLORER_COPY.repositoryUnavailable)
+    } else expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
+    expect(store.branchCheckoutPending).toBe(false)
+    expect(store.worktreeLoadState).toBe(failure === 'repository' ? 'idle' : 'ready')
+  })
+
+  it('hides worktree rows when a list succeeds after the repository becomes unavailable', async () => {
+    const pendingList: { resolve: ((value: { status: 'ok'; data: Worktree[] }) => void) | null } = { resolve: null }
+    commands.listWorktrees.mockImplementationOnce(() => new Promise(resolve => { pendingList.resolve = resolve }))
+    const { store, wrapper } = mountSidebar(true)
+    await vi.waitFor(() => expect(commands.listWorktrees).toHaveBeenCalledOnce())
+
+    store.loadState = 'error'
+    const resolveList = pendingList.resolve
+    if (resolveList === null) throw new Error('The worktree list request must be pending')
+    resolveList({ status: 'ok', data: worktrees })
+    await flushPromises()
+
+    expect(store.worktreeRows).toHaveLength(worktrees.length)
+    expect(wrapper.findAll(ui('explorer-worktree'))).toHaveLength(0)
+    expect(wrapper.findAll(ui('explorer-worktree-badge'))).toHaveLength(0)
+    expect(sectionCount(wrapper, 'worktrees')).toBe(EXPLORER_COPY.countUnknown)
+    expect(wrapper.get('[data-tree-key="section:worktrees/note:error"]').text()).toBe(EXPLORER_COPY.repositoryUnavailable)
   })
 
   it('puts each section action on its own header instead of a separate nav row or footer', async () => {

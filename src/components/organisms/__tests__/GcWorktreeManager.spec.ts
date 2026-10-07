@@ -133,6 +133,7 @@ async function mountManager() {
   const store = useRepositoryStore(pinia)
   const workspace = useWorkspaceStore(pinia)
   store.repoPath = current.path
+  store.loadState = 'ready'
   const wrapper = mount(GcWorktreeManager, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
   expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
@@ -184,10 +185,12 @@ async function mountTabbedManager() {
   const store = useRepositoryStore(pinia)
   store.registerTab('tab-a')
   store.repoPath = current.path
+  store.loadState = 'ready'
   store.registerTab('tab-b')
   const parked = store.tabStates['tab-b']
   if (parked === undefined) throw new Error('Missing parked tab-b state')
   parked.repoPath = current.path
+  parked.loadState = 'ready'
   const wrapper = mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
   expect(store.activeTabId).toBe('tab-a')
@@ -217,6 +220,35 @@ function button(wrapper: ManagerWrapper | Omit<DOMWrapper<Element>, 'exists'>, l
 }
 
 describe('GcWorktreeManager', () => {
+  it('hides a worktree list that completes after the repository becomes unavailable', async () => {
+    let finishList: ((result: { status: 'ok'; data: Worktree[] }) => void) | undefined
+    commands.listWorktrees.mockImplementationOnce(() => new Promise<{ status: 'ok'; data: Worktree[] }>(
+      resolve => { finishList = resolve },
+    ))
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.$patch({ repoPath: current.path, loadState: 'ready' })
+    const wrapper = mount(GcWorktreeManager, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    store.$patch({ loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository unavailable' } })
+    expect(finishList).toBeTypeOf('function')
+    finishList?.({ status: 'ok', data: records })
+    await flushPromises()
+
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows).toHaveLength(records.length)
+    expect(wrapper.get('[role="status"]').text()).toBe(WORKTREE_COPY.repositoryUnavailable)
+    expect(wrapper.findAll('[data-worktree-path]')).toHaveLength(0)
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(button(wrapper, WORKTREE_COPY.refresh).attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain(WORKTREE_COPY.prune)
+
+    store.$patch({ loadState: 'ready', error: null })
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('[data-worktree-path]')).toHaveLength(records.length)
+  })
+
   it('offers meaningful worktree actions from the context menu', async () => {
     const { wrapper, store, workspace } = await mountManager()
     const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)

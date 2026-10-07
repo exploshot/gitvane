@@ -74,6 +74,22 @@ function deferred<T>() {
 }
 
 describe('repository worktree slice', () => {
+  it('shares an in-flight list request between worktree callers for one repository', async () => {
+    const store = useRepositoryStore()
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    const pending = deferred<Result<Worktree[], IpcError>>()
+    commands.listWorktrees.mockReturnValueOnce(pending.promise)
+
+    const sidebar = store.loadWorktrees(null, true)
+    const manager = store.loadWorktrees()
+    expect(commands.listWorktrees).toHaveBeenCalledOnce()
+    pending.resolve({ status: 'ok', data: records })
+    await Promise.all([sidebar, manager])
+
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows).toHaveLength(records.length)
+  })
+
   it('keeps rollback failures distinct from ordinary worktree errors', () => {
     const reason = { code: 'worktree_rollback_failed', message: 'Cleanup failed' }
     expect(worktreeError(reason)).toEqual(reason)

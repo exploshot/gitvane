@@ -34,7 +34,7 @@ const remoteConnections = useRemoteConnectionsStore()
 const props = withDefaults(defineProps<{ initialBranch?: string }>(), { initialBranch: '' })
 const navigation = useRepositoryNavigation()
 const {
-  repoPath, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, worktreeError,
+  repoPath, loadState, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, worktreeError,
   worktreeMutationPending, worktreeConfirmation, agentWorktreeLeases, agentWorktreeLeasesUnavailable,
 } = storeToRefs(store)
 const actions = useWorktreeActions()
@@ -44,16 +44,17 @@ const {
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmRemoval, selectMainline,
 } = actions.confirmation
+const repositoryReady = computed(() => repoPath.value !== null && loadState.value === 'ready')
 const busy = computed(() => worktreeLoadState.value === 'loading' || worktreeMutationPending.value
   || actionPending.value || confirmationState.value !== null)
-const canPrune = computed(() => worktreeRows.value.some((row) => row.worktree.prunable))
+const canPrune = computed(() => repositoryReady.value && worktreeRows.value.some((row) => row.worktree.prunable))
 const { unavailable: menuUnavailable, labels: menuLabels } = CONTEXT_MENU_COPY
 
 const clock = useClock()
 const leaseByWorktreePath = computed(() => new Map(
   agentWorktreeLeases.value.map((lease) => [lease.worktreePath, lease]),
 ))
-const rowsWithLease = computed(() => worktreeRows.value.map((row) => {
+const rowsWithLease = computed(() => (repositoryReady.value ? worktreeRows.value : []).map((row) => {
   const lease = leaseByWorktreePath.value.get(row.worktree.path) ?? null
   const blockedReason = lease !== null ? AGENT_LEASE_COPY.mutationBlocked
     : agentWorktreeLeasesUnavailable.value ? AGENT_LEASE_COPY.leaseStatusUnknown
@@ -72,7 +73,7 @@ function remainingLabel(lease: AgentWorktreeLease): string {
 }
 
 function worktreeActions(row: WorktreeRow, blockedReason: string | null): ContextMenuAction[] {
-  if (row.worktree.unavailableReason != null) return []
+  if (!repositoryReady.value || row.worktree.unavailableReason != null) return []
   const removable = !row.worktree.locked && canPrepareRemoval(row) && blockedReason === null
   const branchName = row.worktree.branchName
   const removalReason = blockedReason ?? (busy.value ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval)
@@ -87,7 +88,7 @@ function worktreeActions(row: WorktreeRow, blockedReason: string | null): Contex
   ]
 }
 function canPrepareRemoval(row: WorktreeRow): boolean {
-  return row.worktree.unavailableReason == null && row.worktree.path !== repoPath.value
+  return repositoryReady.value && row.worktree.unavailableReason == null && row.worktree.path !== repoPath.value
     && (row.state === null ? row.error === null : !row.state.isCurrent)
 }
 const worktreeOpenError = ref<IpcError | null>(null)
@@ -104,30 +105,42 @@ watch(() => [store.activeTabId, Object.keys(store.tabStates)] as const, ([active
 watch(() => props.initialBranch, branch => { if (branch.trim()) store.setWorktreeDraftBranch(branch) }, { immediate: true })
 
 function refreshWorktrees(): void {
+  if (!repositoryReady.value) return
   void store.loadWorktrees()
   void store.loadAgentWorktreeLeases()
 }
 
 // NGG-150: a tab switch alone must not re-trigger a load.
 watch(
-  () => [store.activeTabId, repoPath.value, loadGeneration.value] as const,
-  ([tabId, , generation]) => {
+  () => ({ tabId: store.activeTabId, path: repoPath.value, generation: loadGeneration.value,
+    state: loadState.value, checkoutPending: store.branchCheckoutPending }),
+  ({ tabId, generation, checkoutPending }, previous) => {
     const key = tabId ?? UNATTACHED_TAB_KEY
+    if (!repositoryReady.value) {
+      loadedGeneration.delete(key)
+      return
+    }
+    if (checkoutPending) return
     if (loadedGeneration.get(key) === generation) return
     loadedGeneration.set(key, generation)
+    if (store.checkoutWorktreeListGeneration === generation || (previous?.checkoutPending && worktreeLoadState.value !== 'idle')) {
+      if (worktreeLoadState.value === 'ready') void store.loadAgentWorktreeLeases()
+      return
+    }
     refreshWorktrees()
   },
   { immediate: true },
 )
 
 async function createWorktree(): Promise<void> {
+  if (!repositoryReady.value) return
   const scope = store.activeTabId
   const { name, path, branch } = worktreeDraft.value
   if (await store.addWorktree(name, path, branch, scope)) store.resetWorktreeDraft(scope)
 }
 
 async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<void> {
-  if (row.worktree.unavailableReason != null) return
+  if (!repositoryReady.value || row.worktree.unavailableReason != null) return
   const path = row.worktree.path
   const branchName = row.worktree.branchName
   if (action === 'open') {
@@ -148,6 +161,7 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
 }
 
 function requestBreakLease(leaseId: string): void {
+  if (!repositoryReady.value) return
   store.requestBreakAgentWorktreeLease(leaseId)
 }
 </script>
@@ -157,11 +171,13 @@ function requestBreakLease(leaseId: string): void {
     <section :aria-label="WORKTREE_COPY.heading" :aria-busy="busy" data-ui="worktree-manager" class="flex flex-col gap-gc-12 p-gc-14 font-sans text-gc-13 text-tx">
       <div class="flex flex-wrap items-center justify-between gap-gc-8">
         <GcSectionLabel :label="WORKTREE_COPY.heading" />
-        <GcButton :disabled="repoPath === null || busy" @click="refreshWorktrees()">
+        <GcButton :disabled="!repositoryReady || busy" @click="refreshWorktrees()">
           {{ WORKTREE_COPY.refresh }}
         </GcButton>
       </div>
       <p v-if="repoPath === null" class="text-tx3">{{ WORKTREE_COPY.idle }}</p>
+      <p v-else-if="loadState === 'error'" role="status" class="text-tx3">{{ WORKTREE_COPY.repositoryUnavailable }}</p>
+      <p v-else-if="!repositoryReady" role="status" class="text-tx3">{{ WORKTREE_COPY.repositoryLoading }}</p>
       <template v-else>
         <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">
           <label class="flex flex-col gap-gc-4">

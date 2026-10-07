@@ -175,10 +175,12 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
 
   function worktreesSection(): ExplorerTreeSection {
     const state = sources.worktreeLoadState()
-    const count = state === 'ready' ? trees.value.length : sources.repoPath() === null ? 0 : null
+    const unavailable = sources.repositoryUnavailable()
+    const count = unavailable ? null : state === 'ready' ? trees.value.length : sources.repoPath() === null ? 0 : null
     return {
-      id: 'worktrees', count, defaultExpanded: state === 'loading' || hasEntries(count),
+      id: 'worktrees', count, defaultExpanded: unavailable || state === 'loading' || hasEntries(count),
       body: key => {
+        if (unavailable) return [note(key, 'error', 'muted', EXPLORER_COPY.repositoryUnavailable)]
         if (state === 'loading') return [note(key, 'loading', 'status', WORKTREE_COPY.loading)]
         if (state === 'error') return []
         if (trees.value.length > 0) return trees.value.flatMap(tree => worktreeRows(key, tree))

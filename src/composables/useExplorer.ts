@@ -35,7 +35,7 @@ export function explorerDirtyCount(status: RepositoryStatus): number {
 
 export function useExplorer() {
   const store = useRepositoryStore()
-  const { localBranches, remoteBranches, remoteEntries, tags, worktreeRows, worktreeLoadState } = storeToRefs(store)
+  const { localBranches, remoteBranches, remoteEntries, tags, loadState, worktreeRows, worktreeLoadState } = storeToRefs(store)
   const { valid, groups } = useRepositoryStatusGroups()
   const query = ref('')
   const matches = (branch: BranchRef): boolean => matchesExplorerQuery(query.value, branch.name)
@@ -70,7 +70,7 @@ export function useExplorer() {
   const workingChanges = computed(() => valid.value
     ? new Set(groups.value.flatMap((group) => group.entries.map((entry) => entry.path))).size
     : null)
-  const trees = computed<ExplorerWorktree[]>(() => worktreeLoadState.value === 'ready'
+  const trees = computed<ExplorerWorktree[]>(() => loadState.value === 'ready' && worktreeLoadState.value === 'ready'
     ? worktreeRows.value.map((row) => {
       const missing = row.state !== null && (row.state.worktree.prunable || row.state.worktree.unavailableReason != null)
       return {

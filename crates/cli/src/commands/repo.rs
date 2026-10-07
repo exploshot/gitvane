@@ -97,7 +97,10 @@ pub enum SettingsCommand {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct IdentityResult {
-    repository: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository_path: Option<String>,
     commit: Option<CommitIdentity>,
     change_token: String,
 }
@@ -233,11 +236,12 @@ fn settings_text(settings: &AppSettings) -> String {
 pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         RepoCommand::Identity => {
-            let repository = match target {
-                Target::Local(local) => {
-                    repository_identity_from_directory(local.path())?.as_str().to_owned()
-                }
-                Target::Remote(_) => target.repository_path()?.to_owned(),
+            let (repository, repository_path) = match target {
+                Target::Local(local) => (
+                    Some(repository_identity_from_directory(local.path())?.as_str().to_owned()),
+                    None,
+                ),
+                Target::Remote(_) => (None, Some(target.repository_path()?.to_owned())),
             };
             let result = target.read(ReadOperation::CommitIdentity {}).await?;
             let ReadResult::CommitIdentity(commit) = result else {
@@ -247,8 +251,13 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             let ReadResult::ChangeToken(change_token) = result else {
                 return Err(result_mismatch(IDENTITY_COMMAND));
             };
-            let identity = IdentityResult { repository, commit, change_token };
-            Output::new(IDENTITY_COMMAND, &identity, format!("{}\n", identity.repository))
+            let identity = IdentityResult { repository, repository_path, commit, change_token };
+            let text = match (&identity.repository, &identity.repository_path) {
+                (Some(repository), _) => format!("{repository}\n"),
+                (_, Some(path)) => format!("{path}\n"),
+                _ => return Err(result_mismatch(IDENTITY_COMMAND)),
+            };
+            Output::new(IDENTITY_COMMAND, &identity, text)
         }
         RepoCommand::State { paths } => {
             if paths.is_empty() {

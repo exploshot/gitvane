@@ -193,6 +193,75 @@ async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn remote_repository_identity_names_its_path_separately() {
+    let root = setup();
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+
+    let identity = gv_remote(root.path(), &["repo", "identity"]).await;
+    assert_eq!(identity["status"], "success", "{identity}");
+    assert_eq!(
+        identity["result"]["repositoryPath"],
+        root.path().join("repository").to_str().unwrap()
+    );
+    assert!(identity["result"].get("repository").is_none());
+    assert!(identity["result"]["commit"].is_object());
+}
+
+#[tokio::test]
+async fn remote_index_snapshot_reads_reject_unbound_seed_filters() {
+    let root = setup();
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+
+    let repository = git2::Repository::open(root.path().join("repository")).unwrap();
+    let oid = repository.head().unwrap().target().unwrap().to_string();
+    let indexed = gv_remote(root.path(), &["graph", "index-status", "--solo-ref", &oid]).await;
+    assert_eq!(indexed["status"], "success", "{indexed}");
+    let snapshot = indexed["result"]["snapshot"].as_str().unwrap();
+    for command in [
+        vec!["graph", "index-progress", snapshot, "--solo-ref", &oid],
+        vec!["graph", "range", snapshot, "0", "1", "--hidden-ref", "refs/heads/other"],
+        vec!["graph", "position", snapshot, &oid, "--solo-ref", &oid],
+    ] {
+        let cli = Cli::try_parse_from(
+            [
+                "gv".to_owned(),
+                "--remote".to_owned(),
+                root.path().display().to_string(),
+                "--grant".to_owned(),
+                "Fixture repository".to_owned(),
+            ]
+            .into_iter()
+            .chain(command.into_iter().map(str::to_owned)),
+        )
+        .unwrap();
+        let failure = commands::run(cli.command, &cli.global).await.expect_err("filter refusal");
+        assert_eq!(failure.code(), "validation");
+        assert_eq!(failure.class(), shared_errors::ErrorClass::InvalidInput);
+        assert!(failure.message().contains("--solo-ref or --hidden-ref"));
+    }
+}
+
+#[tokio::test]
 async fn remote_log_graph_and_oneline_use_daemon_git_rendering() {
     let root = setup();
     let repository_path = root.path().join("repository");

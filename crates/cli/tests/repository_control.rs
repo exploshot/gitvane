@@ -71,7 +71,10 @@ fn identity_worktree_state_and_human_output_are_available() {
     let path = fixture.path.to_str().expect("path");
     let identity = json(data.path(), &["--repo", path, "--json", "repo", "identity"]);
     assert_eq!(identity["status"], "success");
-    assert!(identity["result"]["repository"].as_str().is_some());
+    let directory_identity = shared_types::RepositoryIdentity::from_directory(&fixture.path)
+        .expect("directory identity");
+    assert_eq!(identity["result"]["repository"], directory_identity.as_str());
+    assert!(identity["result"].get("repositoryPath").is_none());
     assert!(identity["result"]["commit"].is_object());
     assert!(identity["result"]["changeToken"].as_str().is_some());
 
@@ -97,27 +100,64 @@ fn identity_worktree_state_and_human_output_are_available() {
 }
 
 #[test]
-fn local_index_commands_report_owned_snapshots_unavailable() {
+fn local_index_commands_rebuild_a_complete_snapshot_across_processes() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let path = fixture.path.to_str().expect("path");
-    for command in [
-        vec!["graph", "index-status"],
-        vec!["graph", "index-progress", "previous-snapshot"],
-        vec!["graph", "range", "previous-snapshot", "0", "1"],
-        vec!["graph", "position", "previous-snapshot", "deadbeef"],
-    ] {
-        let mut args = vec!["--repo", path, "--json"];
-        args.extend(command);
-        let unavailable = json(data.path(), &args);
-        assert_eq!(unavailable["status"], "failure", "{unavailable}");
-        assert_eq!(unavailable["code"], "process_state_unavailable", "{unavailable}");
-        assert_eq!(unavailable["class"], "unavailable", "{unavailable}");
-        assert!(
-            unavailable["message"].as_str().expect("message").contains("GitVane GUI process"),
-            "{unavailable}"
-        );
-    }
+    let indexed = json(data.path(), &["--repo", path, "--json", "graph", "index-status"]);
+    assert_eq!(indexed["status"], "success", "{indexed}");
+    assert_eq!(indexed["result"]["isComplete"], true);
+    assert_eq!(indexed["result"]["indexedCount"], 1);
+    let snapshot = indexed["result"]["snapshot"].as_str().expect("snapshot");
+
+    let progress =
+        json(data.path(), &["--repo", path, "--json", "graph", "index-progress", snapshot]);
+    assert_eq!(progress["status"], "success", "{progress}");
+    assert_eq!(progress["result"], indexed["result"]);
+
+    let range =
+        json(data.path(), &["--repo", path, "--json", "graph", "range", snapshot, "0", "1"]);
+    assert_eq!(range["status"], "success", "{range}");
+    assert_eq!(range["result"]["nodes"].as_array().expect("nodes").len(), 1);
+    assert_eq!(range["result"]["nodes"][0]["sha"], fixture.head.to_string());
+
+    let position = json(
+        data.path(),
+        &["--repo", path, "--json", "graph", "position", snapshot, &fixture.head.to_string()],
+    );
+    assert_eq!(position["status"], "success", "{position}");
+    assert_eq!(position["result"], 0);
+}
+
+#[test]
+fn local_index_reads_bind_snapshot_to_the_requested_filter_and_current_refs() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let oid = fixture.head.to_string();
+    let indexed =
+        json(data.path(), &["--repo", path, "--json", "graph", "index-status", "--solo-ref", &oid]);
+    assert_eq!(indexed["status"], "success", "{indexed}");
+    let snapshot = indexed["result"]["snapshot"].as_str().expect("snapshot");
+    let range = json(
+        data.path(),
+        &["--repo", path, "--json", "graph", "range", snapshot, "0", "1", "--solo-ref", &oid],
+    );
+    assert_eq!(range["status"], "success", "{range}");
+    assert_eq!(range["result"]["nodes"].as_array().expect("nodes").len(), 1);
+
+    let wrong_filter =
+        json(data.path(), &["--repo", path, "--json", "graph", "index-progress", snapshot]);
+    assert_eq!(wrong_filter["status"], "failure", "{wrong_filter}");
+    assert_eq!(wrong_filter["code"], "validation");
+
+    fixture.repo.reference("refs/heads/new-tip", fixture.head, false, "fixture").expect("ref");
+    let changed_refs = json(
+        data.path(),
+        &["--repo", path, "--json", "graph", "index-progress", snapshot, "--solo-ref", &oid],
+    );
+    assert_eq!(changed_refs["status"], "failure", "{changed_refs}");
+    assert_eq!(changed_refs["code"], "validation");
 }
 
 #[test]

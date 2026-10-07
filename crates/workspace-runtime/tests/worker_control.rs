@@ -26,6 +26,52 @@ const PUBLICATION_WAIT_CHECK: Duration = Duration::from_millis(250);
 const LIST_RESULT_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[test]
+fn worker_control_stays_in_admitted_gitdir_after_repository_path_swap() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repository");
+    let replacement_path = root.path().join("replacement");
+    let parked_path = root.path().join("parked");
+    git2::Repository::init(&repository_path).unwrap();
+    git2::Repository::init(&replacement_path).unwrap();
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&repository_path).unwrap();
+    scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
+    let admission = scope.admit(&repository_path).unwrap();
+    let original_gitdir = repository_path.join(".git");
+    let owner_path = original_gitdir.join(OWNER_LOCK_FILE);
+    std::fs::write(&owner_path, VALID_LEASE_ID.as_bytes()).unwrap();
+    let owner = std::fs::File::options().read(true).write(true).open(owner_path).unwrap();
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let advisory = AgentLeaseAdvisory::new(
+        admission.canonical().to_str().unwrap().to_owned(),
+        WORKER_OWNER.to_owned(),
+        WORKER_TASK.to_owned(),
+        VALID_LEASE_ID.to_owned(),
+        u64::MAX,
+        AgentLeaseAdvisoryStatus::Active,
+    )
+    .unwrap();
+    std::fs::write(
+        original_gitdir.join(ADVISORY_FILE),
+        encode_agent_lease_advisory(&advisory).unwrap(),
+    )
+    .unwrap();
+
+    std::fs::rename(&repository_path, &parked_path).unwrap();
+    std::fs::rename(&replacement_path, &repository_path).unwrap();
+
+    assert_eq!(listed_worker(&admission).unwrap().unwrap().lease_id, VALID_LEASE_ID);
+    request_worker_stop(&admission, VALID_LEASE_ID).unwrap();
+    assert!(worker_stop_requested(&admission, VALID_LEASE_ID).unwrap());
+    assert_eq!(
+        std::fs::read(parked_path.join(".git").join(STOP_REQUEST_FILE)).unwrap(),
+        VALID_LEASE_ID.as_bytes()
+    );
+    assert!(!repository_path.join(".git").join(ADVISORY_LOCK_FILE).exists());
+    assert!(!repository_path.join(".git").join(STOP_REQUEST_FILE).exists());
+}
+
+#[test]
 fn listed_worker_without_owner_returns_none() {
     let root = tempfile::tempdir().unwrap();
     let repository_path = root.path().join("repository");

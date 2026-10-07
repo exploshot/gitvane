@@ -1,5 +1,5 @@
 use crate::repository_scope::RepositoryAdmission;
-use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags, flock, open, openat, renameat, unlinkat};
+use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags, flock, openat, renameat, unlinkat};
 use rustix::io::Errno;
 use shared_errors::{Error, Result};
 use shared_types::agent_lease::{
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 const ADVISORY: &str = "gitvane-lease.json";
 const ADVISORY_LOCK: &str = "gitvane-lease.lock";
 const OWNER_LOCK: &str = "gitvane-lease.owner.lock";
+const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STOP_REQUEST_TEMP_PREFIX: &str = "gitvane-lease-stop-tmp";
 const STOP_REQUEST_RANDOM_BYTES: usize = 16;
@@ -208,15 +209,13 @@ fn validate_stop_request(bytes: &[u8]) -> Result<()> {
 }
 
 fn worker_metadata_directory(admission: &RepositoryAdmission) -> Result<File> {
-    let path = admission.canonical().to_str().ok_or_else(unavailable)?;
-    let directory = git_engine::worktree_metadata_directory(path)?;
-    let descriptor = open(
-        &directory,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|_| unavailable())?;
-    Ok(File::from(descriptor))
+    let gitdir = admission.gitdir();
+    let common = admission.common();
+    if gitdir != common && gitdir.parent() != Some(common.join(WORKTREE_ADMIN_DIRECTORY).as_path())
+    {
+        return Err(unavailable());
+    }
+    admission.pinned_gitdir().map_err(|_| unavailable())
 }
 
 fn unavailable() -> Error {

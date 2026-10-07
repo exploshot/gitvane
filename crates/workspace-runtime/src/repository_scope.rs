@@ -831,10 +831,17 @@ pub struct RepositoryAdmission {
     grant: AuthorizedGrant,
     directory_identity: RepositoryIdentity,
     directory_pin: std::sync::Arc<std::fs::File>,
+    #[cfg(unix)]
+    gitdir_pin: std::sync::Arc<std::fs::File>,
     authority: std::sync::Arc<()>,
 }
 
 impl RepositoryAdmission {
+    #[cfg(unix)]
+    pub fn pinned_gitdir(&self) -> shared_errors::Result<std::fs::File> {
+        self.gitdir_pin.try_clone().map_err(|_| refuse_repository(&self.local))
+    }
+
     pub fn matches_directory(&self, directory: &std::fs::File) -> shared_errors::Result<bool> {
         let expected = self.directory_pin.metadata().map_err(|_| refuse_repository(&self.local))?;
         let actual = directory.metadata().map_err(|_| refuse_repository(&self.local))?;
@@ -900,6 +907,23 @@ impl RepositoryScope {
         #[cfg(unix)]
         let (directory_identity, directory_pin) =
             pin_authorized_directory(path, &canonical, &grant)?;
+        #[cfg(unix)]
+        let gitdir_pin = {
+            let descriptor = rustix::fs::open(
+                metadata.gitdir(),
+                rustix::fs::OFlags::RDONLY
+                    | rustix::fs::OFlags::DIRECTORY
+                    | rustix::fs::OFlags::NOFOLLOW
+                    | rustix::fs::OFlags::CLOEXEC,
+                rustix::fs::Mode::empty(),
+            )
+            .map_err(|_| refuse_repository(path))?;
+            let file = std::fs::File::from(descriptor);
+            if !metadata.matches_gitdir_directory(&file).map_err(|_| refuse_repository(path))? {
+                return Err(refuse_repository(path));
+            }
+            std::sync::Arc::new(file)
+        };
         #[cfg(not(unix))]
         let (directory_identity, directory_pin) = RepositoryIdentity::open_directory(&canonical)
             .map_err(map_repository_identity_error)?;
@@ -915,6 +939,8 @@ impl RepositoryScope {
             grant,
             directory_identity,
             directory_pin: std::sync::Arc::new(directory_pin),
+            #[cfg(unix)]
+            gitdir_pin,
             authority: std::sync::Arc::clone(&self.authority),
         })
     }

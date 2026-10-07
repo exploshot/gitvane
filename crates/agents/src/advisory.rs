@@ -60,13 +60,21 @@ impl AdvisoryPublication {
         owner_lock.set_len(0).map_err(fault)?;
         owner_lock.write_all(lease_id.to_hex().as_bytes()).map_err(fault)?;
         owner_lock.sync_all().map_err(fault)?;
-        drop(publication_lock);
         let mut publication = Self { directory, _owner_lock: owner_lock, lease_id, active: false };
-        publication.refresh(service)?;
+        publication.refresh_locked(service, &publication_lock)?;
         Ok(publication)
     }
 
     pub(crate) fn refresh(&mut self, service: &LeaseService) -> WorkerResult<()> {
+        let publication_lock = self.lock()?;
+        self.refresh_locked(service, &publication_lock)
+    }
+
+    fn refresh_locked(
+        &mut self,
+        service: &LeaseService,
+        publication_lock: &File,
+    ) -> WorkerResult<()> {
         let snapshot = service
             .snapshot()?
             .into_iter()
@@ -76,11 +84,10 @@ impl AdvisoryPublication {
         let observed_ms = u64::try_from(observed_at.as_millis()).map_err(fault)?;
         let advisory = snapshot.to_advisory(observed_ms).map_err(fault)?;
         let bytes = encode_agent_lease_advisory(&advisory).map_err(fault)?;
-        self.write(&bytes)
+        self.write(&bytes, publication_lock)
     }
 
-    fn write(&mut self, bytes: &[u8]) -> WorkerResult<()> {
-        let _lock = self.lock()?;
+    fn write(&mut self, bytes: &[u8], _publication_lock: &File) -> WorkerResult<()> {
         let existing = self.read_existing()?;
         if self.active {
             let advisory = decode_agent_lease_advisory(

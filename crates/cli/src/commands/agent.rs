@@ -1,7 +1,7 @@
 use crate::GlobalArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::{Local, Target};
+use crate::target::{Local, Remote, Target};
 use crate::views;
 use clap::Subcommand;
 use gitvane_core::model_providers::{self, ModelProviderSnapshot};
@@ -234,8 +234,23 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         Target::Local(local) => local,
         Target::Remote(_) => return run_remote(command, target).await,
     };
-    if matches!(&command, RunCommand::Start { .. }) {
-        return Err(host_unavailable());
+    if matches!(
+        &command,
+        RunCommand::Start { .. }
+            | RunCommand::Show { .. }
+            | RunCommand::List { .. }
+            | RunCommand::Replay { .. }
+            | RunCommand::Pause { .. }
+            | RunCommand::Resume { .. }
+            | RunCommand::Cancel { .. }
+    ) {
+        match Remote::discover_for_repository(local.path()).await? {
+            Some(remote) => return run_remote(command, &Target::Remote(Box::new(remote))).await,
+            None if matches!(&command, RunCommand::Start { .. }) => {
+                return Err(host_unavailable());
+            }
+            None => {}
+        }
     }
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);

@@ -7,6 +7,7 @@ mod prepare_bootstrap;
 mod worker_catalog;
 
 use daemon_binding::{DaemonReadBinding, WorkerHost};
+use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use shared_errors::{Error, Result};
 use shared_types::daemon_probe::{
@@ -384,7 +385,7 @@ async fn initialize_agent_runs(
         .and_then(|bundle| {
             bundle.runner(
                 Arc::clone(&store),
-                Arc::new(workspace_runtime::agent_run_microvm::NoEgressGateway),
+                Arc::new(ProviderSessionGateway::configured(Arc::clone(&store))),
             )
         }) {
             Ok(runner) => services = services.with_micro_vm_runner(runner),

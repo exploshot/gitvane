@@ -121,3 +121,11 @@ fn daemon_drains_sessions_before_stopping_history_index() {
     assert!(index_joined.is_some(), "history index shutdown is missing");
     assert!(drained.unwrap() < index_joined.unwrap());
 }
+
+#[test]
+fn daemon_guest_uses_configured_provider_gateway() {
+    let source = include_str!("../src/main.rs");
+    let setup = source.split("async fn initialize_agent_runs(").nth(1).expect("agent run setup");
+    assert!(setup.contains("ProviderSessionGateway::configured(Arc::clone(&store))"));
+    assert!(!setup.contains("NoEgressGateway"));
+}

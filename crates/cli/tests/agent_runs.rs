@@ -258,6 +258,17 @@ fn stopped_daemon_reports_typed_agent_run_unavailable() {
         .unwrap();
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+    let fixture = common::repository();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["agent", "run", "start", "--request", "{}"])
+        .env("GITVANE_DAEMON_RUNTIME_DIR", runtime.path())
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
 }
 
 #[tokio::test]

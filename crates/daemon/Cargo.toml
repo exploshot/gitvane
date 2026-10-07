@@ -20,6 +20,7 @@ getrandom = { workspace = true }
 sha2 = { workspace = true }
 
 git-engine = { workspace = true }
+gitvane-core = { workspace = true }
 store = { workspace = true }
 
 [dev-dependencies]

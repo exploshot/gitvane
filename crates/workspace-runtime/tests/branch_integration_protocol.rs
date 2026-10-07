@@ -11,7 +11,7 @@ const SOURCE_OID: &str = "1111111111111111111111111111111111111111";
 const TARGET_OID: &str = "2222222222222222222222222222222222222222";
 const WORKTREE: &str = "/repo";
 const SEQUENCER: &str = "/repo/.git/rebase";
-const EXPECTED_READ_OPERATIONS: usize = 6;
+const EXPECTED_READ_OPERATIONS: usize = 7;
 const EXPECTED_MUTATION_OPERATIONS: usize = 8;
 
 #[test]
@@ -26,7 +26,21 @@ fn branch_integration_reads_round_trip_for_remote_targets() {
     };
     let reads = [
         (
-            ReadOperation::PreviewBranchIntegration { source_ref: SOURCE_REF.to_owned() },
+            ReadOperation::PreviewBranchIntegration {
+                source_ref: SOURCE_REF.to_owned(),
+                target_ref: None,
+            },
+            ReadResult::PreviewBranchIntegration(BranchIntegrationPreview {
+                source_ref: SOURCE_REF.to_owned(),
+                source_oid: SOURCE_OID.to_owned(),
+                candidates: Vec::new(),
+            }),
+        ),
+        (
+            ReadOperation::PreviewBranchIntegration {
+                source_ref: SOURCE_REF.to_owned(),
+                target_ref: Some(TARGET_REF.to_owned()),
+            },
             ReadResult::PreviewBranchIntegration(BranchIntegrationPreview {
                 source_ref: SOURCE_REF.to_owned(),
                 source_oid: SOURCE_OID.to_owned(),

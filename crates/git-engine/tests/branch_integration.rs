@@ -25,6 +25,8 @@ const MAIN_CONTENT: &str = "main\n";
 const SHARED_HISTORY_COMMITS: usize = 200_000;
 const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
 const INTEGRATION_SESSION_FILE: &str = "gitvane-branch-integration.json";
+const DAMAGED_WORKTREE: &str = "damaged-integration";
+const DAMAGED_MARKER: &str = "{damaged";
 #[cfg(unix)]
 const OVERSIZED_SESSION_BYTES: usize = 16 * 1024 + 1;
 #[cfg(unix)]
@@ -378,6 +380,52 @@ fn active_merge_abort_restores_target_checkout() {
     assert_eq!(fixture.repository.state(), git2::RepositoryState::Clean);
     assert_eq!(tip(&fixture.repository, MAIN), main);
     assert_eq!(fs::read_to_string(fixture.path.join(FILE)).expect("restored file"), MAIN_CONTENT);
+}
+
+#[test]
+fn damaged_unavailable_worktree_marker_does_not_hide_healthy_merge_session() {
+    let fixture = Fixture::new();
+    let main = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT)],
+        "main conflict",
+    );
+    checkout(&fixture.repository);
+    let request = fixture.request(MAIN, main, BranchIntegrationOperation::Merge);
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("conflict");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
+
+    let path = fixture.directory.path().join(DAMAGED_WORKTREE);
+    let base = fixture.repository.find_commit(fixture.base).expect("base commit");
+    let branch = fixture.repository.branch(DAMAGED_WORKTREE, &base, false).expect("branch");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    fixture.repository.worktree(DAMAGED_WORKTREE, &path, Some(&options)).expect("worktree");
+    let marker = fixture
+        .repository
+        .path()
+        .join("worktrees")
+        .join(DAMAGED_WORKTREE)
+        .join(INTEGRATION_SESSION_FILE);
+    fs::write(marker, DAMAGED_MARKER).expect("damaged marker");
+    fs::remove_dir_all(&path).expect("remove linked worktree");
+
+    let worktrees = git_engine::list_worktrees(fixture.path()).expect("worktrees");
+    assert!(worktrees.iter().any(|tree| {
+        tree.path == path.to_str().expect("worktree path") && tree.unavailable_reason.is_some()
+    }));
+    let sessions = git_engine::list_branch_integration_sessions(fixture.path())
+        .expect("healthy session listing");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request, request);
+    assert!(sessions[0].unavailable_reason.is_none());
 }
 
 #[test]

@@ -11,6 +11,14 @@ pub fn preview_branch_integration_impl(
     git_engine::preview_branch_integration(repo_path, source_ref)
 }
 
+pub fn preview_branch_integration_scoped_impl(
+    repo_path: &str,
+    source_ref: &str,
+    target_ref: Option<&str>,
+) -> Result<BranchIntegrationPreview, Error> {
+    git_engine::preview_branch_integration_scoped(repo_path, source_ref, target_ref)
+}
+
 pub fn preview_branch_integration_undo_impl(
     repo_path: &str,
     branch_ref: &str,

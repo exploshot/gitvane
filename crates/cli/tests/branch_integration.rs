@@ -243,7 +243,7 @@ fn branch_integration_run_requires_confirmation_and_refuses_stale_preview() {
 }
 
 #[test]
-fn branch_integration_run_accepts_selected_pair_beyond_preview_target_limit() {
+fn branch_integration_targeted_preview_and_run_beyond_preview_target_limit() {
     let fixture = Fixture::new();
     for index in 0..=PREVIEW_TARGET_LIMIT {
         let reference = format!("refs/heads/extra-{index:04}");
@@ -252,6 +252,12 @@ fn branch_integration_run_accepts_selected_pair_beyond_preview_target_limit() {
     let (preview_exit, preview) =
         json_in(&fixture.path, ["branch", "integrate", "preview", FEATURE]);
     assert_ne!(preview_exit, 0, "{preview}");
+    let (targeted_exit, targeted) =
+        json_in(&fixture.path, ["branch", "integrate", "preview", FEATURE, "--target-ref", MAIN]);
+    assert_eq!(targeted_exit, 0, "{targeted}");
+    let candidates = targeted["result"]["candidates"].as_array().expect("targeted candidates");
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["targetRef"], MAIN);
     let (run_exit, run) = fixture.run("fast-forward", fixture.base);
     assert_eq!(run_exit, 0, "{run}");
     assert_eq!(fixture.repository.refname_to_id(MAIN).expect("main tip"), fixture.source);

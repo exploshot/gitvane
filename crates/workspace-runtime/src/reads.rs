@@ -83,6 +83,7 @@ pub enum ReadOperation {
     NativeRebaseInProgress {},
     PreviewBranchIntegration {
         source_ref: String,
+        target_ref: Option<String>,
     },
     PreviewBranchIntegrationUndo {
         branch_ref: String,
@@ -720,9 +721,13 @@ fn dispatch_read(
         ReadOperation::NativeRebaseInProgress {} => {
             git_engine::native_rebase_in_progress(path).map(ReadResult::NativeRebaseInProgress)
         }
-        ReadOperation::PreviewBranchIntegration { source_ref } => {
-            crate::branch_integration::preview_branch_integration_impl(path, &source_ref)
-                .map(ReadResult::PreviewBranchIntegration)
+        ReadOperation::PreviewBranchIntegration { source_ref, target_ref } => {
+            crate::branch_integration::preview_branch_integration_scoped_impl(
+                path,
+                &source_ref,
+                target_ref.as_deref(),
+            )
+            .map(ReadResult::PreviewBranchIntegration)
         }
         ReadOperation::PreviewBranchIntegrationUndo {
             branch_ref,

@@ -63,6 +63,7 @@ const SOURCE_COUNT_EXCEEDS_BOUND: &str = "source commit count exceeds its bound"
 const TARGET_COUNT_EXCEEDS_BOUND: &str = "target commit count exceeds its bound";
 const PREVIEW_TARGET_COUNT_EXCEEDS_BOUND: &str =
     "branch integration target count exceeds its bound";
+const PREVIEW_TARGET_UNAVAILABLE: &str = "target branch is unavailable in the integration preview";
 const INVALID_CANDIDATE_STATE: &str = "invalid integration candidate state";
 const INVALID_SOURCE_STATE: &str = "invalid source worktree state";
 const REBASE_COUNT_EXCEEDS_BOUND: &str = "rebase commit count exceeds its bound";
@@ -388,11 +389,42 @@ pub fn preview_branch_integration(
     repo_path: &str,
     source_ref: &str,
 ) -> Result<BranchIntegrationPreview, Error> {
+    preview_branch_integration_scoped(repo_path, source_ref, None)
+}
+
+pub fn preview_branch_integration_scoped(
+    repo_path: &str,
+    source_ref: &str,
+    target_ref: Option<&str>,
+) -> Result<BranchIntegrationPreview, Error> {
     let repo = open_repository(repo_path)?;
     let repo_root = canonical_path(current_path(&repo)?)?;
     let source_oid = tip(&repo, source_ref)?;
     let worktrees = list_worktrees(repo_path)?;
     let source_reason = source_worktree_reason(&repo_root, source_ref, &worktrees)?;
+    if let Some(target_ref) = target_ref {
+        branch_name(target_ref)?;
+        let target = repo.find_reference(target_ref).map_err(|error| {
+            if error.code() == ErrorCode::NotFound {
+                Error::Validation { reason: PREVIEW_TARGET_UNAVAILABLE.to_owned() }
+            } else {
+                git_err(OPERATION, error)
+            }
+        })?;
+        let target_oid = target.peel_to_commit().map_err(|error| git_err(OPERATION, error))?.id();
+        return Ok(BranchIntegrationPreview {
+            source_ref: source_ref.to_owned(),
+            source_oid: source_oid.to_string(),
+            candidates: vec![candidate(
+                &repo,
+                &repo_root,
+                BranchTip { name: source_ref, oid: source_oid },
+                BranchTip { name: target_ref, oid: target_oid },
+                &worktrees,
+                &source_reason,
+            )?],
+        });
+    }
     let mut candidates = Vec::new();
     let refs =
         repo.branches(Some(git2::BranchType::Local)).map_err(|error| git_err(OPERATION, error))?;
@@ -1045,7 +1077,11 @@ pub fn list_branch_integration_sessions(
     let mut sessions = Vec::new();
     for tree in &worktrees {
         if let Some(reason) = tree.unavailable_reason {
-            if let Some(marker) = unavailable_session_marker(&repo, &tree.path)? {
+            let marker = match unavailable_session_marker(&repo, &tree.path) {
+                Ok(marker) => marker,
+                Err(_) => continue,
+            };
+            if let Some(marker) = marker {
                 sessions.push(BranchIntegrationSession {
                     source_worktree_path: (marker.request.operation
                         == BranchIntegrationOperation::Rebase)

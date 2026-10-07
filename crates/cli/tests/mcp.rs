@@ -29,6 +29,7 @@ const OVERSIZED_PREVIEW_BRANCH_COUNT: usize = 180;
 const OVERSIZED_PREVIEW_BRANCH_PADDING: usize = 900;
 const INTEGRATION_RECEIPTS_PER_CANDIDATE: usize = 3;
 const LATE_PREVIEW_TARGET: &str = "refs/heads/zz-late-target";
+const PREVIEW_TARGET_LIMIT: usize = 1024;
 
 #[test]
 fn branch_integration_tools_are_advertised_with_confirmation() {
@@ -324,6 +325,60 @@ fn mcp_targeted_preview_issues_a_receipt_beyond_the_default_candidate_limit() {
     assert!(applied["error"].is_null(), "{applied}");
     assert_eq!(applied["result"]["structuredContent"]["result"]["kind"], "applied");
     assert_eq!(fixture.repo.refname_to_id(LATE_PREVIEW_TARGET).unwrap(), source);
+}
+
+#[test]
+fn mcp_targeted_preview_and_run_above_branch_limit() {
+    let (fixture, source) = integration_repository();
+    for index in 0..=PREVIEW_TARGET_LIMIT {
+        let reference = format!("refs/heads/extra-{index:04}");
+        fixture.repo.reference(&reference, fixture.head, true, "fixture").expect("branch");
+    }
+    let mut server = Server::start(&fixture.path);
+    let unscoped = call_tool(
+        &mut server,
+        1836,
+        "branch.integrate.preview",
+        json!({"source_ref": "refs/heads/feature"}),
+    );
+    assert_eq!(unscoped["result"]["isError"], true, "{unscoped}");
+    let preview = call_tool(
+        &mut server,
+        1837,
+        "branch.integrate.preview",
+        json!({"source_ref": "refs/heads/feature", "target_ref": "refs/heads/main"}),
+    );
+    assert!(preview["error"].is_null(), "{preview}");
+    let result = &preview["result"]["structuredContent"]["result"];
+    let candidates = result["candidates"].as_array().expect("targeted candidates");
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["targetRef"], "refs/heads/main");
+    let receipts = result["previewReceipts"].as_array().expect("targeted receipts");
+    let receipt = receipts
+        .iter()
+        .find(|entry| {
+            entry["targetRef"] == "refs/heads/main" && entry["operation"] == "fast-forward"
+        })
+        .expect("target receipt")["previewReceipt"]
+        .as_str()
+        .expect("receipt token");
+    let applied = call_tool(
+        &mut server,
+        1838,
+        "branch.integrate.run",
+        json!({
+            "source_ref": "refs/heads/feature",
+            "target_ref": "refs/heads/main",
+            "operation": "fast-forward",
+            "expected_source_oid": source.to_string(),
+            "expected_target_oid": fixture.head.to_string(),
+            "confirm": true,
+            "preview_receipt": receipt,
+        }),
+    );
+    assert!(applied["error"].is_null(), "{applied}");
+    assert_eq!(applied["result"]["structuredContent"]["result"]["kind"], "applied");
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").expect("main tip"), source);
 }
 
 #[test]

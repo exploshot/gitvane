@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -312,6 +312,33 @@ pub fn configure_repository_selection(
     }
 }
 
+fn lexical_absolute_path(path: &Path) -> Result<PathBuf, Error> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| Error::Repo {
+                operation: REPOSITORY_METADATA_OPERATION,
+                path: Some(path.to_path_buf()),
+                detail: error.to_string(),
+            })?
+            .join(path)
+    };
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::Normal(_) | Component::RootDir | Component::Prefix(_) => {
+                normalized.push(component.as_os_str());
+            }
+        }
+    }
+    Ok(normalized)
+}
+
 pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;
     let selection = REPOSITORY_SELECTION.get().filter(|selection| selection.root == path);
@@ -326,15 +353,23 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     })?;
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
-        if let Some(binding) = binding.as_ref().filter(|binding| {
-            binding.workdir.as_path() == Path::new(repo_path) || binding.workdir == path
-        }) {
-            if path != binding.workdir {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
-            }
-            let metadata = repository_directories(&repository)?;
-            if metadata != binding.metadata {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        if let Some(binding) = binding.as_ref() {
+            let requested = lexical_absolute_path(Path::new(repo_path))?;
+            if requested == binding.workdir
+                || Path::new(repo_path) == binding.workdir
+                || path == binding.workdir
+            {
+                if path != binding.workdir {
+                    return Err(Error::Validation {
+                        reason: REPOSITORY_METADATA_CHANGED.to_owned(),
+                    });
+                }
+                let metadata = repository_directories(&repository)?;
+                if metadata != binding.metadata {
+                    return Err(Error::Validation {
+                        reason: REPOSITORY_METADATA_CHANGED.to_owned(),
+                    });
+                }
             }
         }
         Ok(())

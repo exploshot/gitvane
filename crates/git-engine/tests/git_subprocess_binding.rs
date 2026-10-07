@@ -122,6 +122,27 @@ fn bound_open_refuses_repository_path_redirected_to_another_checkout() {
 }
 
 #[test]
+fn bound_open_refuses_parent_component_redirect_to_sibling_repository() {
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("repo");
+    git2::Repository::init(&checkout).unwrap();
+    let admitted = git_engine::repository_metadata(checkout.to_str().unwrap()).unwrap();
+    std::fs::rename(&checkout, root.path().join("parked")).unwrap();
+    let sibling = root.path().join("sibling");
+    std::fs::create_dir(&sibling).unwrap();
+    let replacement = sibling.join("repo");
+    git2::Repository::init(&replacement).unwrap();
+    std::os::unix::fs::symlink(&replacement, &checkout).unwrap();
+    let requested = checkout.join("..").join("repo");
+    assert_eq!(requested.canonicalize().unwrap(), replacement.canonicalize().unwrap());
+
+    let result = git_engine::with_repository_binding(&checkout, &admitted, || {
+        git_engine::repository_metadata(requested.to_str().unwrap())
+    });
+    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+}
+
+#[test]
 fn bound_open_refuses_replaced_repository_through_canonical_equivalent_path() {
     let root = tempfile::tempdir().unwrap();
     let checkout = root.path().join("checkout");

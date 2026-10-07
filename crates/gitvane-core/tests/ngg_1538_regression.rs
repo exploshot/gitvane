@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use gitvane_core::provider_accounts::{
-    admit_provider_issue_repository, persist_pat_profile_with_credential, refuse_oauth_replacement,
+    admit_provider_issue_repository, disconnect_profile, persist_oauth_profile_with_credential,
+    persist_pat_profile_with_credential,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::profile_scope;
@@ -241,17 +242,55 @@ fn provider_issue_admission_requires_the_granted_repository_to_resolve_unambiguo
 }
 
 #[test]
-fn cli_oauth_replacement_refuses_an_existing_gui_credential() {
+fn cli_oauth_publication_refuses_an_existing_gui_credential() {
     let directory = tempfile::tempdir().unwrap();
     let database = store::open_app_sql_store(directory.path()).unwrap();
     store::put_provider_profile(&database, &profile(true)).unwrap();
-    let refusal = refuse_oauth_replacement(&database, &profile(true)).unwrap_err();
+    let refusal = persist_oauth_profile_with_credential(&database, &profile(true), true, || {
+        panic!("existing credential must not be replaced")
+    })
+    .unwrap_err();
     assert!(
         matches!(refusal, Error::ProviderAccountInUse { connection_id } if connection_id == CONNECTION_ID)
     );
     assert!(
         store::get_provider_profile(&database, CONNECTION_ID).unwrap().unwrap().oauth.is_some()
     );
+}
+
+#[tokio::test]
+async fn oauth_sign_in_racing_disconnect_leaves_no_account() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let oauth = Arc::new(saved_oauth(FUTURE));
+    let (saving, started) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let publishing_database = Arc::clone(&database);
+    let publishing = tokio::task::spawn_blocking(move || {
+        persist_oauth_profile_with_credential(&publishing_database, &profile(true), false, || {
+            saving.send(()).unwrap();
+            released.recv().unwrap();
+            Ok(())
+        })
+    });
+    started.await.unwrap();
+    let disconnecting_database = Arc::clone(&database);
+    let disconnecting_oauth = Arc::clone(&oauth);
+    let mut disconnecting = tokio::task::spawn_blocking(move || {
+        disconnect_profile(
+            &disconnecting_database,
+            CONNECTION_ID,
+            &CountingApiCredentials::default(),
+            disconnecting_oauth.as_ref(),
+        )
+    });
+    let blocked = tokio::time::timeout(LOCK_WAIT, &mut disconnecting).await.is_err();
+    release.send(()).unwrap();
+    publishing.await.unwrap().unwrap();
+    disconnecting.await.unwrap().unwrap();
+    assert!(blocked);
+    assert!(store::get_provider_profile(&database, CONNECTION_ID).unwrap().is_none());
+    assert_eq!(oauth.writes.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

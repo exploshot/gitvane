@@ -78,10 +78,6 @@ impl SignInSink for AccountSink {
                 completion, transport, &sessions,
             )
             .await?;
-            gitvane_core::provider_accounts::refuse_oauth_replacement(
-                &self.database,
-                &prepared.profile,
-            )?;
             let guard = gitvane_core::provider_accounts::begin_oauth_publication(
                 &self.database,
                 &prepared.profile,
@@ -95,6 +91,7 @@ impl SignInSink for AccountSink {
                 prepared.scope,
                 prepared.envelope,
                 guard,
+                true,
             )
             .await?;
             let account = prepared.account;

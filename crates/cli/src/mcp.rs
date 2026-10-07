@@ -1,5 +1,4 @@
 use crate::commands::account::{AccountCommand, ProviderAccountCommand};
-use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -7,7 +6,7 @@ use crate::{Cli, Command, GlobalArgs, Target, commands};
 use clap::{Arg, ArgAction, CommandFactory, Parser};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
@@ -51,10 +50,11 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.disconnect",
     "issue.tracker.bind",
     "issue.tracker.unbind",
+    "issue.provider.list",
+    "issue.provider.show",
     "feedback.submit",
 ];
-const GRANTED_PROVIDER_TOOLS: &[&str] =
-    &["account.provider.map", "issue.provider.list", "issue.provider.show"];
+const GRANTED_PROVIDER_TOOLS: &[&str] = &["account.provider.map"];
 const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.bindings",
     "issue.tracker.preview",
@@ -78,6 +78,8 @@ const MCP_PARTIAL_FAILURE_BUDGET_DIVISOR: usize = 2;
 const MCP_EMBEDDED_REPLY_COPIES: usize = 2;
 const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply limit";
 const MCP_RESPONSE_TOO_LARGE: &str = "MCP tool response exceeds the reply limit";
+const TRACKER_ASSET_TOOL: &str = "issue.tracker.asset";
+const TRACKER_ASSET_TOO_LARGE_CODE: &str = "mcp_asset_too_large";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -450,6 +452,9 @@ async fn call(
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
     let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
+        Ok(output) if call.name == TRACKER_ASSET_TOOL => {
+            return asset_tool_response(id, output);
+        }
         Ok(mut output) => {
             if bound_output(&mut output)? {
                 output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
@@ -462,6 +467,20 @@ async fn call(
     tool_response(id, reply, is_error)
 }
 
+pub fn asset_tool_response(id: Value, output: Output) -> Result<Value, Error> {
+    let reply = Reply::from_output(&output);
+    let response = unbounded_tool_response(&id, &reply, output.is_error())?;
+    if serde_json::to_vec(&response).map_err(json_error)?.len() > MCP_OUTPUT_BUDGET_BYTES {
+        let failure = Failure::Remote {
+            code: TRACKER_ASSET_TOO_LARGE_CODE,
+            class: ErrorClass::Refused,
+            message: MCP_RESPONSE_TOO_LARGE.to_owned(),
+        };
+        return tool_response(id, Reply::failure(&failure), true);
+    }
+    Ok(response)
+}
+
 pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
     bound_failure_reply_to_budget(reply, MCP_OUTPUT_BUDGET_BYTES)
 }
@@ -469,17 +488,7 @@ pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
 fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, Error> {
     let mut budget = MCP_OUTPUT_BUDGET_BYTES;
     loop {
-        let text = reply.to_json()?;
-        let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
-        let response = json!({
-            "jsonrpc": "2.0",
-            "id": id.clone(),
-            "result": {
-                "content": [{"type": "text", "text": text}],
-                "structuredContent": structured,
-                "isError": is_error
-            }
-        });
+        let response = unbounded_tool_response(&id, &reply, is_error)?;
         let response_bytes = serde_json::to_vec(&response).map_err(json_error)?.len();
         if response_bytes <= MCP_OUTPUT_BUDGET_BYTES {
             return Ok(response);
@@ -496,6 +505,20 @@ fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, E
         }
         bound_tool_reply_to_budget(&mut reply, budget)?;
     }
+}
+
+fn unbounded_tool_response(id: &Value, reply: &Reply, is_error: bool) -> Result<Value, Error> {
+    let text = reply.to_json()?;
+    let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
+    Ok(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": structured,
+            "isError": is_error
+        }
+    }))
 }
 
 fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {
@@ -881,15 +904,6 @@ async fn run_contained(
     } = &command
     {
         admit_provider_issue(global, connection_id, full_path).await?;
-    }
-    if let Command::Issue { command: IssueCommand::Provider { command: provider } } = &command {
-        let (connection_id, repository) = match provider {
-            ProviderIssueCommand::List { connection_id, repository, .. }
-            | ProviderIssueCommand::Show { connection_id, repository, .. } => {
-                (connection_id, repository)
-            }
-        };
-        admit_provider_issue(global, connection_id, repository).await?;
     }
     commands::run_with_placement(
         command,

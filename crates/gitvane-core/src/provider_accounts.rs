@@ -254,13 +254,30 @@ pub async fn publish_oauth_connection(
     scope: identity::AccountScope,
     envelope: OAuthCredentialEnvelope,
     guard: SignInCommitGuard,
+    refuse_existing_oauth: bool,
 ) -> Result<SignInCommitGuard> {
     tokio::task::spawn_blocking(move || {
-        persist_profile_with_credential(&database, &profile, || credentials.save(&scope, &envelope))
+        persist_oauth_profile_with_credential(&database, &profile, refuse_existing_oauth, || {
+            credentials.save(&scope, &envelope)
+        })
     })
     .await
     .map_err(|_| Error::Validation { reason: CREDENTIAL_TASK_FAILED.to_owned() })??;
     Ok(guard)
+}
+
+pub fn persist_oauth_profile_with_credential(
+    database: &store::SqlStore,
+    profile: &ProviderProfile,
+    refuse_existing_oauth: bool,
+    save_credential: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    with_account_refresh_lock(database, &profile.account.connection_id, || {
+        if refuse_existing_oauth {
+            refuse_oauth_replacement(database, profile)?;
+        }
+        persist_profile_with_credential(database, profile, save_credential)
+    })
 }
 
 pub fn connect_transport(request: &ProviderConnectRequest) -> Result<Arc<dyn HttpTransport>> {

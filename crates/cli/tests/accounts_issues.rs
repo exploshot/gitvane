@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use clap::{CommandFactory, Parser};
 use gitvane_cli::{Cli, commands::Command};
+use gitvane_core::issue_trackers::TrackerPersistence;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
@@ -41,6 +42,36 @@ fn borrowed_tracker_failure_keeps_typed_credential_exit() {
     let failure = gitvane_cli::Failure::from(&error);
     assert_eq!(failure.code(), "missing_credential");
     assert_eq!(failure.exit_code(), 7);
+}
+
+#[test]
+fn partial_tracker_connect_has_nonzero_typed_exit_and_repair_details() {
+    let connection = TrackerConnection {
+        connection_id: "tracker".to_owned(),
+        base_url: "https://tracker.example".to_owned(),
+        label: "Tracker".to_owned(),
+    };
+    let outcome = TrackerPersistence::Partial {
+        connection,
+        previously_configured: false,
+        metadata_error: Box::new(shared_errors::Error::Validation {
+            reason: "metadata write failed".to_owned(),
+        }),
+        cleanup_error: Some(Box::new(shared_errors::Error::Validation {
+            reason: "credential cleanup failed".to_owned(),
+        })),
+    };
+    let output = gitvane_cli::commands::issue::tracker_connect_output(outcome).unwrap();
+    assert_ne!(output.exit_code(), 0);
+    let reply = gitvane_cli::reply::Reply::from_output(&output);
+    let json: serde_json::Value = serde_json::from_str(&reply.to_json().unwrap()).unwrap();
+    assert_eq!(json["status"], "failure");
+    assert_eq!(json["code"], "tracker_connect_partial");
+    assert_eq!(json["class"], "conflict");
+    assert_eq!(json["result"]["kind"], "partial");
+    assert_eq!(json["result"]["credentials"], "cleanupUncertain");
+    assert!(json["result"]["metadataError"].as_str().unwrap().contains("metadata write failed"));
+    assert!(json["result"]["cleanupError"].as_str().unwrap().contains("credential cleanup failed"));
 }
 
 #[test]

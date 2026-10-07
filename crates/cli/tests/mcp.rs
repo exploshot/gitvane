@@ -6,7 +6,7 @@ use gitvane_cli::{
     Cli,
     mcp::{
         MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES,
-        bound_failure_reply, bound_output,
+        asset_tool_response, bound_failure_reply, bound_output,
     },
     reply::{Output, Reply},
 };
@@ -158,16 +158,16 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
 }
 
 #[test]
-fn mcp_with_a_remote_grant_selector_advertises_only_routable_provider_and_tracker_tools() {
+fn mcp_grant_without_provider_identity_withholds_provider_issue_reads() {
     let temp = tempfile::tempdir().unwrap();
     let mut server = Server::start_remote(temp.path(), "admitted-repository");
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1540, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(tools.len() >= 2);
-    for name in ["account.provider.map", "issue.provider.list", "issue.provider.show"] {
-        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
-    }
+    assert!(tools.iter().any(|tool| tool["name"] == "account.provider.map"));
     for name in [
+        "issue.provider.list",
+        "issue.provider.show",
         "issue.tracker.bindings",
         "issue.tracker.preview",
         "issue.tracker.asset",
@@ -175,6 +175,15 @@ fn mcp_with_a_remote_grant_selector_advertises_only_routable_provider_and_tracke
         "issue.tracker.open",
     ] {
         assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
+    }
+    for name in ["issue.provider.list", "issue.provider.show"] {
+        let refused = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
+            "params": {"name": name, "arguments": {
+                "connection_id": "account", "repository": "team/other"
+            }}
+        }));
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
     }
     let map = server.send(&json!({
         "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
@@ -184,6 +193,31 @@ fn mcp_with_a_remote_grant_selector_advertises_only_routable_provider_and_tracke
     }));
     assert_eq!(map["result"]["isError"], true);
     assert_failure(&map["result"]["structuredContent"], "remote_transport", "transport");
+}
+
+#[test]
+fn mcp_asset_reply_refuses_oversize_without_truncating_base64() {
+    let small_base64 = "AQID";
+    let small = Output::new(
+        "issue.tracker.asset",
+        &json!({"assetId": "icon", "base64": small_base64}),
+        format!("{small_base64}\n"),
+    )
+    .unwrap();
+    let delivered = asset_tool_response(json!(1537), small).unwrap();
+    assert_eq!(delivered["result"]["isError"], false);
+    assert_eq!(delivered["result"]["structuredContent"]["result"]["base64"], small_base64);
+    let base64 = "A".repeat(MCP_OUTPUT_BUDGET_BYTES);
+    let output = Output::new(
+        "issue.tracker.asset",
+        &json!({"assetId": "icon", "base64": base64.clone()}),
+        format!("{base64}\n"),
+    )
+    .unwrap();
+    let reply = asset_tool_response(json!(1538), output).unwrap();
+    assert_eq!(reply["result"]["isError"], true);
+    assert_failure(&reply["result"]["structuredContent"], "mcp_asset_too_large", "refused");
+    assert!(serde_json::to_vec(&reply).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
 }
 
 #[cfg(unix)]

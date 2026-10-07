@@ -985,6 +985,7 @@ impl ProviderService {
                 scope,
                 envelope,
                 publication,
+                false,
             )
             .await;
             let publication = match saved {

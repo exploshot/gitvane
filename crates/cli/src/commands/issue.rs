@@ -4,7 +4,7 @@ use std::sync::Arc;
 use clap::Subcommand;
 use gitvane_core::issue_trackers::{self, TrackerPersistence, TrackerService};
 use serde::Serialize;
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::{
     RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerIssueOutcome,
     TrackerIssuePreview,
@@ -21,6 +21,8 @@ const TRACKER_TOKEN_ENV_MISSING: &str = "issue tracker token environment variabl
 const MAX_INLINE_TRACKER_ASSETS: usize = 8;
 const MAX_INLINE_TRACKER_BYTES: usize = 32 * 1024;
 const INLINE_ASSET_LIMIT_REACHED: &str = "inline asset limit reached";
+const TRACKER_CONNECT_PARTIAL_CODE: &str = "tracker_connect_partial";
+const TRACKER_CONNECT_PARTIAL_MESSAGE: &str = "Issue tracker connection requires repair";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum IssueCommand {
@@ -275,6 +277,41 @@ enum ConnectOutcome {
     },
 }
 
+pub fn tracker_connect_output(persistence: TrackerPersistence) -> Result<Output, Failure> {
+    let outcome = match persistence {
+        TrackerPersistence::Connected(connection) => ConnectOutcome::Connected { connection },
+        TrackerPersistence::Partial {
+            connection,
+            previously_configured,
+            metadata_error,
+            cleanup_error,
+        } => ConnectOutcome::Partial {
+            connection,
+            credentials: if previously_configured { "saved" } else { "cleanupUncertain" },
+            metadata_error: metadata_error.to_string(),
+            cleanup_error: cleanup_error.map(|error| error.to_string()),
+        },
+    };
+    let partial = matches!(&outcome, ConnectOutcome::Partial { .. });
+    let output = Output::new(
+        "issue.tracker.connect",
+        &outcome,
+        format!(
+            "{}\n",
+            if partial { TRACKER_CONNECT_PARTIAL_MESSAGE } else { "Issue tracker connected" }
+        ),
+    )?;
+    if partial {
+        Ok(output.with_partial_failure(Failure::Remote {
+            code: TRACKER_CONNECT_PARTIAL_CODE,
+            class: ErrorClass::Conflict,
+            message: TRACKER_CONNECT_PARTIAL_MESSAGE.to_owned(),
+        }))
+    } else {
+        Ok(output)
+    }
+}
+
 fn tracker_service() -> Result<TrackerService, Failure> {
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     Ok(TrackerService::new(store))
@@ -371,34 +408,7 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
             })?;
             let connection = TrackerConnection { connection_id, base_url, label };
             let outcome = issue_trackers::connect_impl(&service, connection, token).await?;
-            let outcome = match outcome {
-                TrackerPersistence::Connected(connection) => {
-                    ConnectOutcome::Connected { connection }
-                }
-                TrackerPersistence::Partial {
-                    connection,
-                    previously_configured,
-                    metadata_error,
-                    cleanup_error,
-                } => ConnectOutcome::Partial {
-                    connection,
-                    credentials: if previously_configured { "saved" } else { "cleanupUncertain" },
-                    metadata_error: metadata_error.to_string(),
-                    cleanup_error: cleanup_error.map(|error| error.to_string()),
-                },
-            };
-            Output::new(
-                "issue.tracker.connect",
-                &outcome,
-                format!(
-                    "{outcome_kind}\n",
-                    outcome_kind = match &outcome {
-                        ConnectOutcome::Connected { .. } => "Issue tracker connected",
-                        ConnectOutcome::Partial { .. } =>
-                            "Issue tracker connection requires repair",
-                    }
-                ),
-            )
+            tracker_connect_output(outcome)
         }
         TrackerCommand::Disconnect { connection_id } => {
             let connection = issue_trackers::list_connections_impl(&service)

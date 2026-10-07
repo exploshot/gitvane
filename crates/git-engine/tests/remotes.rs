@@ -22,6 +22,8 @@ use git_engine::{
     fetch_remote, fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, push_branch,
     push_branch_with_checkpoint, push_refspec_with_checkpoint,
 };
+#[cfg(target_os = "macos")]
+use git_engine::{list_remotes_pinned, repository_metadata, with_repository_binding};
 use git2::{Oid, WorktreeAddOptions};
 use shared_errors::{Error, Result};
 
@@ -38,6 +40,14 @@ const OVERLAPPING_REF: &str = "refs/heads/team/main";
 const FIXTURE_REFLOG: &str = "fixture remote branch";
 const UNREACHABLE_REMOTE_URL: &str = "https://127.0.0.1:1/invalid.git";
 const LIST_FIXTURE: &str = "remotes-list";
+#[cfg(target_os = "macos")]
+const PINNED_LIST_FIXTURE: &str = "remotes-pinned-list";
+#[cfg(target_os = "macos")]
+const PINNED_URL_REWRITE_KEY: &str = "url.https://github.com/.insteadOf";
+#[cfg(target_os = "macos")]
+const PINNED_URL_REWRITE_PREFIX: &str = "gh:";
+#[cfg(target_os = "macos")]
+const PINNED_REWRITTEN_REMOTE: &str = "gh:team/project.git";
 const LINKED_REMOTE_WORKTREE: &str = "linked-remotes";
 const GITLAB_REMOTE: &str = "gitlab";
 const SSH_REMOTE: &str = "ssh";
@@ -656,6 +666,34 @@ fn list_remotes_reports_the_configured_origin() {
             let entry = entries.iter().find(|entry| entry.name == name).unwrap();
             assert_eq!(entry.sanitized_url, sanitized_url);
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pinned_list_remotes_matches_linked_worktree_and_url_rewrite() {
+    let fixture = BareRemoteFixture::new(PINNED_LIST_FIXTURE);
+    fixture
+        .local
+        .config()
+        .unwrap()
+        .set_str(PINNED_URL_REWRITE_KEY, PINNED_URL_REWRITE_PREFIX)
+        .unwrap();
+    fixture.local.remote_set_url(ORIGIN, PINNED_REWRITTEN_REMOTE).unwrap();
+    let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    let branch = fixture.local.branch(LINKED_REMOTE_WORKTREE, &head, false).unwrap();
+    let linked_path = fixture.root().join(LINKED_REMOTE_WORKTREE);
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    fixture.local.worktree(LINKED_REMOTE_WORKTREE, &linked_path, Some(&options)).unwrap();
+
+    for path in [fixture.local.workdir().unwrap(), linked_path.as_path()] {
+        let metadata = repository_metadata(path.to_str().unwrap()).unwrap();
+        let directory = fs::File::open(path).unwrap();
+        let pinned =
+            with_repository_binding(path, &metadata, || list_remotes_pinned(&directory)).unwrap();
+        let ordinary = list_remotes(path.to_str().unwrap()).unwrap();
+        assert_eq!(pinned, ordinary);
     }
 }
 

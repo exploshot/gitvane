@@ -844,6 +844,19 @@ impl RepositoryAdmission {
         git_engine::with_repository_binding(&self.canonical, &self.metadata, operation)
     }
 
+    pub fn with_checked_directory<T>(
+        &self,
+        operation: impl FnOnce(&std::fs::File) -> shared_errors::Result<T>,
+    ) -> shared_errors::Result<T> {
+        let unavailable =
+            || shared_errors::Error::RepositoryPathUnavailable { path: self.local.clone() };
+        let directory = std::fs::File::open(&self.canonical).map_err(|_| unavailable())?;
+        if !self.matches_directory(&directory).map_err(|_| unavailable())? {
+            return Err(unavailable());
+        }
+        self.with_binding(|| operation(&directory))
+    }
+
     pub fn with_workdir_binding<T>(
         &self,
         operation: impl FnOnce(PathBuf) -> shared_errors::Result<T>,

@@ -1168,12 +1168,11 @@ impl DaemonReadBinding {
                 } else {
                     let shared =
                         inspect_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))?;
-                    let worker =
-                        if shared.as_ref().is_some_and(|view| worker_repository_lease(view)) {
-                            listed_worker(&admission)?
-                        } else {
-                            None
-                        };
+                    let worker = if shared.as_ref().is_some_and(worker_repository_lease) {
+                        listed_worker(&admission)?
+                    } else {
+                        None
+                    };
                     if !worker.as_ref().is_some_and(|entry| {
                         entry.lease_id == lease_id.as_str()
                             && entry

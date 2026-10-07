@@ -101,7 +101,7 @@ const JOB_OWNER: &str =
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 pub enum Target {
-    Local(Local),
+    Local(Box<Local>),
     Remote(Box<Remote>),
 }
 
@@ -193,7 +193,7 @@ impl Target {
                     lease,
                 )?;
                 local.owner_runtime = global.daemon.clone();
-                Ok(Self::Local(local))
+                Ok(Self::Local(Box::new(local)))
             }
         }
     }

@@ -15,7 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
+use workspace_runtime::jobs::GitOperationKind;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_scope::RepositoryScope;
 

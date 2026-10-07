@@ -10,8 +10,12 @@ use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::io::Write;
 use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::{Command, Output};
+#[cfg(unix)]
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use workspace_runtime::local_agent_review::LocalReviewer;
 
@@ -47,6 +51,12 @@ struct RunCount {
 
 struct FakeReviewer;
 
+#[cfg(unix)]
+struct ReplacingReviewer {
+    path: PathBuf,
+    parked: PathBuf,
+}
+
 impl LocalReviewer for FakeReviewer {
     fn review<'a>(
         &'a self,
@@ -54,6 +64,160 @@ impl LocalReviewer for FakeReviewer {
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<Option<String>>> + Send + 'a>> {
         Box::pin(async { Ok(Some(FAKE_REVIEW.to_owned())) })
     }
+}
+
+#[cfg(unix)]
+impl LocalReviewer for ReplacingReviewer {
+    fn review<'a>(
+        &'a self,
+        _request: shared_types::agent_runtime::AgentRunRequest,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async move {
+            std::fs::rename(&self.path, &self.parked).expect("park original repository");
+            std::os::unix::fs::symlink(&self.parked, &self.path)
+                .expect("replace original path with symlink");
+            Ok(Some(FAKE_REVIEW.to_owned()))
+        })
+    }
+}
+
+#[cfg(unix)]
+fn admitted_review_request(
+    fixture: &common::Fixture,
+) -> shared_types::local_agent_review::StartLocalAgentReviewRequest {
+    let head = detached_commit(fixture, fixture.head, SECOND_CONTENT);
+    let path = fixture.path.to_str().expect("repository path");
+    let created = git_engine::create_local_pull_request(
+        path,
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+            title: "admitted review".to_owned(),
+            base: fixture.head.to_string(),
+            head: head.to_string(),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("create local review");
+    let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
+        panic!("local review refused")
+    };
+    shared_types::local_agent_review::StartLocalAgentReviewRequest {
+        repository_path: path.to_owned(),
+        local_pull_request_id: shared_types::LocalPullRequestId::new(REVIEW_ID),
+        expected_revision_oid: shared_types::LocalPullRequestRevisionOid::new(record.revision_oid),
+    }
+}
+
+#[cfg(unix)]
+fn local_target(fixture: &common::Fixture) -> gitvane_cli::target::Local {
+    gitvane_cli::target::Local::open(
+        fixture.path.clone(),
+        fixture.path.clone(),
+        fixture.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("local target")
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_agent_review_saves_report_with_valid_admission() {
+    let fixture = common::repository();
+    let request = admitted_review_request(&fixture);
+    let local = local_target(&fixture);
+    let store = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
+    );
+    let outcome = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
+        &local,
+        &FakeReviewer,
+        Arc::clone(&store),
+        request.clone(),
+    )
+    .await
+    .expect("admitted review");
+    assert!(matches!(
+        outcome,
+        shared_types::local_agent_review::LocalAgentReviewOutcome::Available(_)
+    ));
+    let saved = store::list_local_agent_reviews(
+        store.as_ref(),
+        request.repository_path,
+        request.local_pull_request_id.as_str().to_owned(),
+        0,
+    )
+    .await
+    .expect("saved reports");
+    assert_eq!(saved.len(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_agent_review_rejects_replaced_repository_before_preparation() {
+    let fixture = common::repository();
+    let replacement = common::repository();
+    let request = admitted_review_request(&fixture);
+    let local = local_target(&fixture);
+    let parked = fixture.temp.path().join("parked-repository");
+    std::fs::rename(&fixture.path, &parked).expect("park original repository");
+    std::fs::rename(&replacement.path, &fixture.path).expect("replace repository");
+    let store = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
+    );
+    let outcome = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
+        &local,
+        &FakeReviewer,
+        store,
+        request,
+    )
+    .await
+    .expect("typed unavailable review");
+    assert!(matches!(
+        outcome,
+        shared_types::local_agent_review::LocalAgentReviewOutcome::Unavailable(
+            shared_types::local_agent_review::LocalAgentReviewAvailability::RepositoryUnavailable
+        )
+    ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_agent_review_rejects_replaced_repository_before_completion() {
+    let fixture = common::repository();
+    let request = admitted_review_request(&fixture);
+    let local = local_target(&fixture);
+    let store = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
+    );
+    let reviewer = ReplacingReviewer {
+        path: fixture.path.clone(),
+        parked: fixture.temp.path().join("parked-repository"),
+    };
+    let outcome = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
+        &local,
+        &reviewer,
+        Arc::clone(&store),
+        request.clone(),
+    )
+    .await
+    .expect("typed unavailable review");
+    assert!(matches!(
+        outcome,
+        shared_types::local_agent_review::LocalAgentReviewOutcome::Unavailable(
+            shared_types::local_agent_review::LocalAgentReviewAvailability::RepositoryUnavailable
+        )
+    ));
+    let saved = store::list_local_agent_reviews(
+        store.as_ref(),
+        request.repository_path,
+        request.local_pull_request_id.as_str().to_owned(),
+        0,
+    )
+    .await
+    .expect("saved reports");
+    assert!(saved.is_empty());
 }
 
 fn command(repo: &Path, data: &Path, args: &[&str], json_output: bool) -> Output {

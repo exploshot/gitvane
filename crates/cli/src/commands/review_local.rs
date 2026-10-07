@@ -21,6 +21,7 @@ use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
 };
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
+use workspace_runtime::local_agent_review::{self, LocalReviewer};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality;
 
@@ -227,6 +228,56 @@ fn services(
     Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }
 
+fn unavailable_review_admission(error: Error) -> Result<LocalAgentReviewOutcome, Failure> {
+    match error {
+        Error::Validation { .. } => Ok(LocalAgentReviewOutcome::Unavailable(
+            LocalAgentReviewAvailability::RepositoryUnavailable,
+        )),
+        other => match local_agent_review::admission_unavailability(&other) {
+            Some(reason) => Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+            None => Err(other.into()),
+        },
+    }
+}
+
+pub async fn start_admitted_local_agent_review(
+    local: &Local,
+    reviewer: &dyn LocalReviewer,
+    store: Arc<store::SqlStore>,
+    mut request: StartLocalAgentReviewRequest,
+) -> Result<LocalAgentReviewOutcome, Failure> {
+    check_repository(local, &request.repository_path)?;
+    request.repository_path = repository(local)?.to_owned();
+    let scope = local.scope();
+    let admission = match scope.admit(local.path()) {
+        Ok(admission) => admission,
+        Err(error) => return unavailable_review_admission(error),
+    };
+    if let Err(error) = scope.validate_repository_admission(&admission) {
+        return unavailable_review_admission(error);
+    }
+    let prepared =
+        match admission.with_binding(|| local_agent_review::prepare_local_agent_review(request))? {
+            Ok(prepared) => prepared,
+            Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+        };
+    let reviewed = reviewer.review(prepared.run_request()).await;
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = scope.validate_repository_admission(&admission) {
+            return unavailable_review_admission(error);
+        }
+        Ok(admission.with_binding(|| {
+            gitvane_core::stack_journal::block_on(local_agent_review::complete_local_agent_review(
+                store.as_ref(),
+                prepared,
+                reviewed,
+            ))
+        })?)
+    })
+    .await
+    .map_err(|error| Error::Ipc { detail: error.to_string() })?
+}
+
 pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
     match command {
@@ -336,19 +387,13 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
             output(AGENT_CAPABILITY_COMMAND, "agentCapability", &result)
         }
         LocalCommand::Agent { command: AgentReviewCommand::Start { request, resource_dir } } => {
-            let mut request: StartLocalAgentReviewRequest = parse(&request)?;
+            let request: StartLocalAgentReviewRequest = parse(&request)?;
             check_repository(local, &request.repository_path)?;
-            request.repository_path = repository(local)?.to_owned();
             let sql = sql()?;
             let services = services(local, Arc::clone(&sql), resource_dir)?;
             let result = if services.local_reviewer_available() {
                 services.reconcile().await?;
-                workspace_runtime::local_agent_review::start_local_agent_review(
-                    &services,
-                    sql.as_ref(),
-                    request,
-                )
-                .await?
+                start_admitted_local_agent_review(local, services.as_ref(), sql, request).await?
             } else {
                 LocalAgentReviewOutcome::Unavailable(
                     LocalAgentReviewAvailability::RuntimeUnavailable,

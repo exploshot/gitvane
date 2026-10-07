@@ -918,6 +918,10 @@ pub fn start_owned_process(
     Ok((process, output))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the caller supplies process ownership and both identity recorders"
+)]
 pub(crate) fn start_owned_process_raw_recorded(
     service: Arc<LeaseService>,
     worktree: WorktreeHandle,
@@ -967,6 +971,10 @@ pub fn start_owned_process_with_recorder_for_test(
     Ok((process, output))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "process launch keeps ownership and recording inputs explicit"
+)]
 fn start_owned_process_inner(
     service: Arc<LeaseService>,
     worktree: WorktreeHandle,
@@ -1041,6 +1049,7 @@ fn start_owned_process_inner(
     ))
 }
 
+#[expect(clippy::too_many_arguments, reason = "the monitor needs each owned process resource")]
 fn run(
     context: WorkerContext,
     launch: WorkerProcessLaunch,
@@ -1080,6 +1089,7 @@ fn run(
     reported.recv().map_err(|_| WorkerError::JoinFailed)?
 }
 
+#[expect(clippy::too_many_arguments, reason = "the monitor needs each owned process resource")]
 fn monitor_inner(
     context: WorkerContext,
     launch: &WorkerProcessLaunch,

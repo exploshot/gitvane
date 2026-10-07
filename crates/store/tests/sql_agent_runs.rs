@@ -1,5 +1,6 @@
 use std::sync::{Arc, Barrier};
 
+use diesel::connection::SimpleConnection;
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
@@ -486,8 +487,9 @@ fn pending_idle_wake_includes_only_the_current_session_inbox() {
     let pending =
         runtime.block_on(store.pending_agent_run_inbox_wake(run_id, 0)).expect("pending wake");
     assert_eq!(pending.as_deref(), Some(SESSION_WAKE_DELIVERY_ID));
+    let bus = store.bus().expect("GUI bus capability");
     let pending_signal = runtime
-        .block_on(store.pending_bus_delivery_sequences(SESSION_WAKE_RUN_ID.to_owned()))
+        .block_on(bus.pending_bus_delivery_sequences(SESSION_WAKE_RUN_ID.to_owned()))
         .expect("pending signal");
     assert!(!pending_signal.is_empty());
     runtime.block_on(store.close()).expect("close store");
@@ -498,8 +500,9 @@ fn pending_idle_wake_includes_only_the_current_session_inbox() {
     let stale =
         runtime.block_on(store.pending_agent_run_inbox_wake(run_id, 0)).expect("stale wake");
     assert!(stale.is_none());
+    let bus = store.bus().expect("reopened GUI bus capability");
     let stale_signal = runtime
-        .block_on(store.pending_bus_delivery_sequences(SESSION_WAKE_RUN_ID.to_owned()))
+        .block_on(bus.pending_bus_delivery_sequences(SESSION_WAKE_RUN_ID.to_owned()))
         .expect("stale signal");
     assert!(stale_signal.is_empty());
 }

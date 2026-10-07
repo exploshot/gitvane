@@ -800,7 +800,8 @@ fn pool_history_persisted_shape_excludes_credentials() {
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
     let revision = store
         .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(subscription))
-        .expect("add subscription account");
+        .expect("add subscription account")
+        .1;
     store
         .mutate_configured_account_registry(
             revision,

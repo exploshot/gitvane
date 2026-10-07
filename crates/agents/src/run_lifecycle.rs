@@ -732,11 +732,10 @@ async fn observe_direct_process_wait(
         Ok(outcome) => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
         Err(_) => RunnerLiveness::Unknown,
     };
-    if matches!(settled, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced) {
-        if let Err(error) = store.record_agent_run_process_exit(run_id, attempt, fence.get()).await
-        {
-            eprintln!("agent run exit proof unavailable: {error}");
-        }
+    if matches!(settled, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced)
+        && let Err(error) = store.record_agent_run_process_exit(run_id, attempt, fence.get()).await
+    {
+        eprintln!("agent run exit proof unavailable: {error}");
     }
     settled
 }
@@ -1696,8 +1695,8 @@ impl RunLifecycle {
         }
         let cancelled =
             self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await?;
-        if handle.is_some_and(|handle| handle.isolation() == IsolationClass::DirectProcess) {
-            if let Err(error) = self
+        if handle.is_some_and(|handle| handle.isolation() == IsolationClass::DirectProcess)
+            && let Err(error) = self
                 .runner
                 .complete_recovery(RunnerStopProof::owned_process_exited(
                     run_id,
@@ -1705,9 +1704,8 @@ impl RunLifecycle {
                     permit.grant().record().fence(),
                 ))
                 .await
-            {
-                eprintln!("agent run cancel proof retirement unavailable: {error}");
-            }
+        {
+            eprintln!("agent run cancel proof retirement unavailable: {error}");
         }
         Ok(cancelled)
     }
@@ -1868,8 +1866,8 @@ impl RunLifecycle {
         }
         let paused =
             self.transition(run_id, intent.run.revision, RunTransition::Paused, now_ms).await?;
-        if handle.isolation() == IsolationClass::DirectProcess {
-            if let Err(error) = self
+        if handle.isolation() == IsolationClass::DirectProcess
+            && let Err(error) = self
                 .runner
                 .complete_recovery(RunnerStopProof::owned_process_exited(
                     run_id,
@@ -1877,9 +1875,8 @@ impl RunLifecycle {
                     permit.grant().record().fence(),
                 ))
                 .await
-            {
-                eprintln!("agent run pause proof retirement unavailable: {error}");
-            }
+        {
+            eprintln!("agent run pause proof retirement unavailable: {error}");
         }
         Ok(paused)
     }

@@ -31,7 +31,7 @@ use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_se
 use crate::{
     AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch, MicroVmBackendHandle,
     RepositoryLeaseFence, RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness,
-    RunnerStopProof, RunnerStopReport, RunnerStopVerdict,
+    RunnerStopProof, RunnerStopReport,
 };
 use crate::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,

@@ -1,3 +1,4 @@
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -745,6 +746,54 @@ describe('useRepositoryNavigation', () => {
     expect(selectCommit).toHaveBeenCalledTimes(1)
     expect(repository.selectedSha).toBe(expectedSha)
     expect(repository.historySelection).toBeNull()
+  })
+
+  it('keeps an explicit return to working changes while a renewed repository load is pending', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit], selectedSha: childCommit.sha })
+    let finishLoad!: () => void
+    let pendingLoad = true
+    vi.spyOn(repository, 'loadRepository').mockImplementation(path => {
+      repository.$patch({ repoPath: path, loadState: 'loading', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, commitGraph: [] })
+      if (!pendingLoad) {
+        repository.$patch({ loadState: 'ready' })
+        return Promise.resolve({ status: 'ready' as const })
+      }
+      pendingLoad = false
+      return new Promise<{ status: 'ready' }>(resolve => {
+        finishLoad = () => {
+          repository.$patch({ loadState: 'ready' })
+          resolve({ status: 'ready' })
+        }
+      })
+    })
+    const indexStatus = vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true,
+    } })
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    vi.spyOn(commands, 'getCommitRange').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, start: 0, nodes: [childCommit], layout: [],
+      indexedCount: 1, isComplete: true, layoutPending: false,
+    } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+
+    const navigation = useRepositoryNavigation()
+    const opening = navigation.openPath(SLOW_REPO, null, { reloadGranted: true })
+    expect(repository.selectedSha).toBeNull()
+    repository.selectUncommitted(tabId)
+    finishLoad()
+    expect(await opening).toEqual({ status: 'opened' })
+    await flushPromises()
+    expect(await navigation.openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await flushPromises()
+
+    expect(indexStatus).not.toHaveBeenCalled()
+    expect(selectCommit).not.toHaveBeenCalled()
+    expect(repository.selectedSha).toBeNull()
   })
 
   it('restores the current commit and settles opening while saved history remains unindexed', async () => {

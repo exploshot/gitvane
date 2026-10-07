@@ -144,6 +144,13 @@ const REVIEW_ANALYSIS_COMMAND: &str = "analyze_pull_request";
 const REVIEW_ANALYSIS_QUEUE_WORK: &str = "review_precompute_work";
 const REVIEW_ANALYSIS_QUEUE_ADMISSION: &str = "enqueue_current_with_subscription";
 const REVIEW_ANALYSIS_RUN: &str = "run_review_analysis";
+const REVIEW_PRECOMPUTE_CORE_SOURCE: &str = "../crates/gitvane-core/src/review_analysis_start.rs";
+const REVIEW_PRECOMPUTE_LINK_SOURCE: &str = "../crates/gitvane-core/src/review_analysis.rs";
+const REVIEW_PRECOMPUTE_COMMANDS: [(&str, &str); 3] = [
+    (REVIEW_ANALYSIS_COMMAND, REVIEW_ANALYSIS_QUEUE_ADMISSION),
+    ("get_review_analysis_manifest", "enqueue_current_with_progress"),
+    ("sync_pull_requests", "reconcile_review_precomputes"),
+];
 const REVIEW_REPOSITORY_SOURCE: &str = "src/review_repository.rs";
 const REVIEW_REPOSITORY_RUN: &str = "run";
 const REVIEW_REPOSITORY_ANALYZED: &str = "analyzed";
@@ -3641,6 +3648,110 @@ fn local_closure_shadowing_core_import_passes_audit() {
     assert!(!scan.dispatches);
 }
 
+fn verified_review_precompute_commands(universe: &Universe) -> BTreeSet<String> {
+    let analysis = parse(REVIEW_ANALYSIS_SOURCE);
+    let functions = free_functions(&analysis);
+    let work = functions.get(REVIEW_ANALYSIS_QUEUE_WORK).expect("review precompute worker");
+    let Some(syn::Stmt::Expr(Expr::If(branch), None)) = work.block.stmts.get(1) else {
+        panic!("review precompute must select its managed path after resolving the target");
+    };
+    assert!(branch.else_branch.is_none());
+    let Expr::Binary(condition) = branch.cond.as_ref() else {
+        panic!("review precompute must distinguish linked and managed repositories");
+    };
+    assert!(matches!(&condition.op, syn::BinOp::And(_)));
+    let Expr::MethodCall(missing_access) = condition.left.as_ref() else {
+        panic!("review precompute must test linked repository access");
+    };
+    assert_eq!(missing_access.method, "is_none");
+    let Expr::Field(access) = missing_access.receiver.as_ref() else {
+        panic!("review precompute must test the resolved target's repository access");
+    };
+    assert!(matches!(&access.member, syn::Member::Named(name) if name == "repository_access"));
+    assert!(forwards_binding(&access.base, "target"));
+    let Expr::Unary(custom_driver) = condition.right.as_ref() else {
+        panic!("review precompute must keep custom drivers on the admitted path");
+    };
+    assert!(matches!(&custom_driver.op, syn::UnOp::Not(_)));
+    let Expr::MethodCall(driver) = custom_driver.expr.as_ref() else {
+        panic!("review precompute must test for a custom driver");
+    };
+    assert_eq!(driver.method, "has_custom_driver");
+    assert!(forwards_binding(&driver.receiver, "service"));
+    let worker_calls = history_call_names(&work.block);
+    assert!(worker_calls.contains("resolve_review_target"));
+    assert!(worker_calls.contains(REVIEW_ANALYSIS_RUN));
+    let run = functions.get(REVIEW_ANALYSIS_RUN).expect("review analysis worker");
+    let run_calls = history_call_names(&run.block);
+    assert!(run_calls.contains("prepare_repository"));
+    assert!(run_calls.contains("revalidate_repository"));
+    assert!(run_calls.contains(REVIEW_PUBLICATION_HELPER));
+    let publication =
+        functions.get(REVIEW_PUBLICATION_HELPER).expect("review analysis publication");
+    let publication_calls = history_call_names(&publication.block);
+    assert!(publication_calls.contains(REVIEW_REPOSITORY_ACCESS));
+    assert!(publication_calls.contains(REVIEW_REPOSITORY_RUN));
+    let managed_calls = history_call_names(&branch.then_branch);
+    assert!(managed_calls.contains("start_review_analysis"));
+    assert!(managed_calls.contains("repository_scope_handle"));
+
+    let target = functions.get("resolve_review_target").expect("review target resolver");
+    assert!(history_call_names(&target.block).contains("linked_repository"));
+    let repository = parse(REVIEW_REPOSITORY_SOURCE);
+    let repository_functions = free_functions(&repository);
+    let linked = repository_functions.get("linked_repository").expect("linked repository gate");
+    let linked_calls = history_call_names(&linked.block);
+    assert!(linked_calls.contains("admitted_worktree_for_common_directory"));
+    assert!(linked_calls.contains("admit"));
+    let checked =
+        impl_method(&repository, "ResolvedReviewRepository", REVIEW_REPOSITORY_RUN_CHECKED);
+    let checked_calls = history_call_names(&checked.block);
+    assert!(checked_calls.contains("validate_repository_admission"));
+    assert!(checked_calls.contains("with_binding"));
+    assert!(checked_calls.contains(MANAGED_REVIEW_RUN_HELPER));
+
+    let core = parse(REVIEW_PRECOMPUTE_CORE_SOURCE);
+    let core_functions = free_functions(&core);
+    let start = core_functions.get("start_review_analysis").expect("core review start");
+    let start_calls = history_call_names(&start.block);
+    assert!(start_calls.contains("admitted_linked_review_repository"));
+    assert!(start_calls.contains("validate_repository_admission"));
+    assert!(start_calls.contains("with_binding"));
+    let core_link = parse(REVIEW_PRECOMPUTE_LINK_SOURCE);
+    let core_link_functions = free_functions(&core_link);
+    let admitted = core_link_functions
+        .get("admitted_linked_review_repository")
+        .expect("core linked repository gate");
+    assert!(history_call_names(&admitted.block).contains("admitted_linked_repository"));
+    let admitted =
+        core_link_functions.get("admitted_linked_repository").expect("core repository admission");
+    let admission_calls = history_call_names(&admitted.block);
+    assert!(admission_calls.contains("admitted_worktree_for_common_directory"));
+    assert!(admission_calls.contains("admit"));
+
+    let mut covered = BTreeSet::new();
+    for (command, queue_entry) in REVIEW_PRECOMPUTE_COMMANDS {
+        let (_, body) = universe.commands.get(command).expect("registered precompute command");
+        let calls = history_call_names(body);
+        assert!(
+            calls.contains(REVIEW_ANALYSIS_QUEUE_WORK),
+            "{command} must call the audited worker"
+        );
+        assert!(calls.contains(queue_entry), "{command} must retain queue admission");
+        assert!(covered.insert(command.to_owned()));
+    }
+    assert_eq!(covered.len(), REVIEW_PRECOMPUTE_COMMANDS.len());
+    covered
+}
+
+#[test]
+fn review_precompute_commands_retain_repository_admission() {
+    assert_eq!(
+        verified_review_precompute_commands(&universe()).len(),
+        REVIEW_PRECOMPUTE_COMMANDS.len()
+    );
+}
+
 #[test]
 fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let imported_helper = "resolve_review_pull_request_id_impl";
@@ -3670,6 +3781,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     );
     let universe = universe();
     let admitted_identity_core = verified_admitted_identity_core_commands(&universe);
+    let admitted_review_precompute = verified_review_precompute_commands(&universe);
     let helpers = engine_helper_sites();
     let helper_imports: BTreeMap<_, _> = universe
         .files
@@ -3771,9 +3883,12 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
                 && helper == RECENT_REPOSITORY_DISCOVERY_HELPER
             {
                 recent_repository_discovery.insert((name.clone(), helper.clone()));
-            } else if !PRE_GRANT_INPUT_VALIDATORS.iter().any(|(command, validator_helper, _, _)| {
-                name.as_str() == *command && helper == *validator_helper
-            }) {
+            } else if !(helper == REVIEW_ANALYSIS_QUEUE_WORK
+                && admitted_review_precompute.contains(name))
+                && !PRE_GRANT_INPUT_VALIDATORS.iter().any(|(command, validator_helper, _, _)| {
+                    name.as_str() == *command && helper == *validator_helper
+                })
+            {
                 escaping
                     .push(format!("{name} calls the engine-reaching helper `{helper}` directly"));
             }

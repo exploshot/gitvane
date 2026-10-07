@@ -138,7 +138,8 @@ export function useRepositoryNavigation() {
       saving.stop = watch(() => {
         const live = repository.resolveTab(tabId)
         return [live?.state.selectedSha, live?.state.selectedPath,
-          live?.state.workingDiffPath, live?.state.historySelection]
+          live?.state.workingDiffPath, live?.state.historySelection,
+          live?.handles.pathSelectionGeneration]
       }, (current, previous) => {
         if (saving.loading || saving.applying || saved.get(tabId) !== saving) return
         const live = repository.resolveTab(tabId)
@@ -151,6 +152,7 @@ export function useRepositoryNavigation() {
           && (current[2] === saving.selection.workingDiffPath
             || firstWorkingPath !== undefined && current[2] === diffFilePath(firstWorkingPath))
         if (current[0] !== previous[0] || current[3] !== previous[3]
+          || current[4] !== previous[4]
           || (current[1] !== previous[1] && !automaticCommitPath)
           || (current[2] !== previous[2] && !automaticWorkingPath)) forgetSelection(repository, tabId)
       }, { flush: 'sync' })
@@ -162,6 +164,7 @@ export function useRepositoryNavigation() {
       finally { saving.applying = false }
     }
     const loadGeneration = target.handles.loadGeneration
+    const selectionGeneration = target.handles.pathSelectionGeneration
     let workingPending = false
     let selectedPending = false
     let historyPending = false
@@ -171,7 +174,11 @@ export function useRepositoryNavigation() {
     }
     try {
       const loaded = await repository.loadRepository(repoPath, tabId)
-      if (saving !== null) saving.loading = false
+      if (saving !== null) {
+        saving.loading = false
+        if (saved.get(tabId) === saving
+          && repository.resolveTab(tabId)?.handles.pathSelectionGeneration !== selectionGeneration) forgetSelection(repository, tabId)
+      }
       if (loaded.status === 'unavailable') {
         return loaded
       }
@@ -194,6 +201,7 @@ export function useRepositoryNavigation() {
             const live = stillCurrent()
             return live !== null && live.state.selectedSha === reloadedSha && live.state.selectedPath === reloadedPath
               && live.state.historySelection === reloadedHistory
+              && live.handles.pathSelectionGeneration === selectionGeneration
               && live.handles.commitDiffGeneration === reloadedDiffGeneration ? live : null
           }
           let snapshot: ReturnType<typeof commands.getCommitIndexStatus> | null = null

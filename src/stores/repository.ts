@@ -1500,6 +1500,7 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
+      ++tab.handles.pathSelectionGeneration
       tab.state.selectedSha = null
       this.resetCommitDiff(scope)
     },

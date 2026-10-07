@@ -37,6 +37,7 @@ VM_SSH_HOST = '127.0.0.1'
 VM_SSH_USER = 'gitvane'
 GUEST_SCALE_REPOSITORY = f'/home/{VM_SSH_USER}/scale.git'
 GUEST_DAEMON = f'/home/{VM_SSH_USER}/gitvane-daemon'
+FIXTURE_MANIFEST = 'gitvane-e2e-fixture.json'
 PUSH_PROBE = Path(__file__).with_name('auto_scale_push.py')
 EXPECTED_DAEMON_TARGETS = {
     ('Linux', 'x86_64'): 'x86_64-unknown-linux-musl',
@@ -76,6 +77,10 @@ def assert_release_push(result):
            or value < 0 or value > PUSH_BUDGET_MS for value in samples):
         raise RuntimeError(f'release daemon push event exceeded {PUSH_BUDGET_MS} ms')
     return max(samples)
+
+
+def refs_digest(output):
+    return hashlib.sha256('\n'.join(sorted(output.splitlines())).encode()).hexdigest()
 
 
 def reserve_port(state_dir, owner):
@@ -188,7 +193,6 @@ class ProcessTracker:
             except Exception as error:
                 self.error = error
                 return
-            self.snapshot(result.stdout)
 
     def stop(self):
         self.stop_event.set()
@@ -257,10 +261,41 @@ class ScaleRunner:
                             timeout, input_text, self.environment)
 
     def fixture(self):
+        self.fixture_identity = self.repository_identity()
         public_key = validate_ssh_key(self.args.public_key.read_text().strip())
         client = IncusClient(endpoint=self.args.incus_endpoint, ca_file=self.args.incus_ca,
                              cert_file=self.args.incus_cert, key_file=self.args.incus_key)
-        auto_scale_incus.run(client, public_key, self.args.source, self.args.fixture_binary)
+        auto_scale_incus.run(client, public_key, self.args.source, self.args.fixture_binary,
+                             self.fixture_identity)
+
+    def repository_identity(self):
+        source = self.args.repository.resolve()
+        bare = self.command(['git', '-C', str(source), 'rev-parse', '--is-bare-repository'],
+                            AUDIT_TIMEOUT_SECONDS)
+        if bare != 'true':
+            raise RuntimeError('scale repository must be bare')
+        manifest = json.loads((source / FIXTURE_MANIFEST).read_text())
+        if (not isinstance(manifest, dict)
+                or manifest.get('scale') != auto_scale_incus.SCALE_NAME
+                or type(manifest.get('commits')) is not int
+                or manifest['commits'] < auto_scale_incus.MINIMUM_COMMITS
+                or type(manifest.get('branches')) is not int or manifest['branches'] <= 0
+                or type(manifest.get('objectFiles')) is not int or manifest['objectFiles'] <= 0
+                or not isinstance(manifest.get('head'), str)
+                or len(manifest['head']) != auto_scale_incus.HEAD_OID_HEX_DIGITS
+                or re.fullmatch(r'[0-9a-f]+', manifest['head']) is None):
+            raise RuntimeError('local scale fixture manifest is invalid')
+        count = int(self.command(['git', '-C', str(source), 'rev-list', '--count', '--all'],
+                                 FIXTURE_TRANSFER_TIMEOUT_SECONDS))
+        head = self.command(['git', '-C', str(source), 'rev-parse', 'HEAD'],
+                            AUDIT_TIMEOUT_SECONDS)
+        branches = self.command(['git', '-C', str(source), 'for-each-ref',
+                                 '--format=%(refname)', 'refs/heads/'], AUDIT_TIMEOUT_SECONDS)
+        if (count != manifest['commits'] or head != manifest['head']
+                or len(branches.splitlines()) != manifest['branches']):
+            raise RuntimeError('local scale repository does not match its manifest')
+        refs = self.command(['git', '-C', str(source), 'show-ref'], AUDIT_TIMEOUT_SECONDS)
+        return {'manifest': manifest, 'refsSha256': refs_digest(refs)}
 
     def boot(self):
         if self.run_dir.exists():
@@ -282,17 +317,12 @@ class ScaleRunner:
         return value
 
     def provision_scale_fixture(self):
-        metadata = self.metadata()
         reject_transfer_links(self.args.repository)
+        if self.repository_identity() != self.fixture_identity:
+            raise RuntimeError('local scale fixture identity changed after Incus verification')
+        metadata = self.metadata()
         source = self.args.repository.resolve()
-        bare = self.command(['git', '-C', str(source), 'rev-parse', '--is-bare-repository'],
-                            AUDIT_TIMEOUT_SECONDS)
-        if bare != 'true':
-            raise RuntimeError('scale repository must be bare for guest transfer')
-        expected = int(self.command(['git', '-C', str(source), 'rev-list', '--count', '--all'],
-                                    FIXTURE_TRANSFER_TIMEOUT_SECONDS))
-        if expected < auto_scale_incus.MINIMUM_COMMITS:
-            raise RuntimeError('host scale repository has too few commits')
+        expected = self.fixture_identity['manifest']['commits']
         self.command([
             'scp', '-r', '-i', metadata['ssh_key'], '-P', str(self.port),
             '-o', f'UserKnownHostsFile={metadata["known_hosts"]}',
@@ -306,6 +336,17 @@ class ScaleRunner:
         ], FIXTURE_TRANSFER_TIMEOUT_SECONDS, environment=self.environment))
         if actual != expected:
             raise RuntimeError(f'QEMU scale fixture commit count mismatch: {actual} != {expected}')
+        head = self.command([
+            sys.executable, str(VM), 'ssh', '--port', str(self.port),
+            'git', '-C', GUEST_SCALE_REPOSITORY, 'rev-parse', 'HEAD',
+        ], AUDIT_TIMEOUT_SECONDS, environment=self.environment)
+        refs = self.command([
+            sys.executable, str(VM), 'ssh', '--port', str(self.port),
+            'git', '-C', GUEST_SCALE_REPOSITORY, 'show-ref',
+        ], AUDIT_TIMEOUT_SECONDS, environment=self.environment)
+        if (head != self.fixture_identity['manifest']['head']
+                or refs_digest(refs) != self.fixture_identity['refsSha256']):
+            raise RuntimeError('QEMU scale fixture identity mismatch')
         self.guest_repository = GUEST_SCALE_REPOSITORY
 
     def measure_push(self):
@@ -327,6 +368,8 @@ class ScaleRunner:
         return json.loads(output)
 
     def run_ui(self):
+        if self.repository_identity() != self.fixture_identity:
+            raise RuntimeError('local scale fixture identity changed before UI probe')
         auto_scale_ui.run_started(self.args.repository, self.args.app_binary, self.probe_groups)
 
     def audit_guest(self):

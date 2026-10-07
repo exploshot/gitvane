@@ -1,8 +1,10 @@
 import importlib.util
 import io
+import json
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -53,6 +55,70 @@ class AutoScaleIncusTests(unittest.TestCase):
             auto_scale_incus.run(client, 'ssh-ed25519 AAAA fixture',
                                  '/srv/nixpkgs', '/srv/e2e_fixtures')
         client.delete.assert_called_once()
+
+    def test_scale_fixture_checks_local_identity_before_deleting_incus_vm(self):
+        client = Mock()
+        identity = {'manifest': {'scale': 'large', 'head': 'a' * 40},
+                    'refsSha256': 'b' * 64}
+        auto_scale_incus.run(client, 'ssh-ed25519 AAAA fixture',
+                             '/srv/nixpkgs', '/srv/e2e_fixtures', identity)
+        commands = [call.args[1] for call in client.exec.call_args_list]
+        checks = [command for command in commands if len(command) > 3
+                  and command[:2] == ['python3', '-c'] and command[3] == json.dumps(identity)]
+        self.assertEqual(len(checks), 1)
+        self.assertIn('refsSha256', checks[0][2])
+        self.assertIn('rev-parse', checks[0][2])
+        compile(checks[0][2], '<incus identity check>', 'exec')
+        client.delete.assert_called_once()
+
+    def test_scale_fixture_identity_mismatch_still_deletes_incus_vm(self):
+        client = Mock()
+        client.exec.side_effect = [None] * 6 + [RuntimeError('fixture identity mismatch')]
+        with self.assertRaisesRegex(RuntimeError, 'fixture identity mismatch'):
+            auto_scale_incus.run(client, 'ssh-ed25519 AAAA fixture',
+                                 '/srv/nixpkgs', '/srv/e2e_fixtures',
+                                 {'manifest': {}, 'refsSha256': 'b' * 64})
+        client.delete.assert_called_once()
+
+    def test_incus_identity_check_rejects_manifest_head_and_reference_mismatches(self):
+        manifest = {'scale': 'large', 'commits': auto_scale_incus.MINIMUM_COMMITS,
+                    'objectFiles': 1, 'head': 'a' * 40}
+        references = f"{'a' * 40} refs/heads/main\n"
+        identity = {'manifest': manifest, 'refsSha256': auto_scale.refs_digest(references)}
+        cases = [
+            ({**identity, 'manifest': {**manifest, 'head': 'b' * 40}},
+             'a' * 40, references, 'manifest identity mismatch'),
+            (identity, 'b' * 40, references, 'HEAD identity mismatch'),
+            (identity, 'a' * 40, f"{'b' * 40} refs/heads/main\n",
+             'references identity mismatch'),
+        ]
+        self.assertEqual(len(cases), 3)
+        for expected, head, refs, message in cases:
+            with self.subTest(message=message):
+                responses = [subprocess.CompletedProcess([], 0, head),
+                             subprocess.CompletedProcess([], 0, refs)]
+                with patch.object(auto_scale_incus.Path, 'read_text',
+                                  return_value=json.dumps(manifest)):
+                    with patch.object(subprocess, 'run', side_effect=responses):
+                        with patch.object(sys, 'argv', ['python3', json.dumps(expected)]):
+                            with self.assertRaisesRegex(AssertionError, message):
+                                exec(auto_scale_incus.IDENTITY_CHECK, {})
+
+    def test_combined_runner_passes_verified_local_identity_to_incus(self):
+        runner = object.__new__(auto_scale.ScaleRunner)
+        runner.args = Mock(public_key=Mock(), source='/srv/nixpkgs',
+                           fixture_binary='/srv/e2e_fixtures', incus_endpoint='https://incus',
+                           incus_ca=Path('/tmp/ca'), incus_cert=Path('/tmp/cert'),
+                           incus_key=Path('/tmp/key'))
+        runner.args.public_key.read_text.return_value = 'ssh-ed25519 AAAA fixture'
+        identity = {'manifest': {'head': 'a' * 40}, 'refsSha256': 'b' * 64}
+        runner.repository_identity = Mock(return_value=identity)
+        with patch.object(auto_scale, 'IncusClient') as client:
+            with patch.object(auto_scale.auto_scale_incus, 'run') as incus_run:
+                runner.fixture()
+        self.assertEqual(runner.fixture_identity, identity)
+        incus_run.assert_called_once_with(client.return_value, 'ssh-ed25519 AAAA fixture',
+                                          '/srv/nixpkgs', '/srv/e2e_fixtures', identity)
 
     def test_auto_scale_measures_release_push_and_leaves_no_resources(self):
         calls = []
@@ -144,20 +210,24 @@ class AutoScaleIncusTests(unittest.TestCase):
             runner.port = 2222
             runner.digest = 'a' * 64
             runner.args = Mock(repository=Path(directory), daemon_bundle=Path('/tmp/bundle'))
+            runner.fixture_identity = {'manifest': {'commits': auto_scale_incus.MINIMUM_COMMITS,
+                                                    'head': 'a' * 40},
+                                       'refsSha256': auto_scale.refs_digest('ref output')}
+            runner.repository_identity = Mock(return_value=runner.fixture_identity)
             runner.environment = {'GITVANE_REMOTE_VM_PORT_OWNER': 'this-run'}
             runner.metadata = Mock(return_value={
                 'ssh_key': '/tmp/key', 'known_hosts': '/tmp/hosts',
                 'repo_path': '/home/gitvane/fixture-repo',
             })
             count = str(auto_scale_incus.MINIMUM_COMMITS)
-            runner.command = Mock(side_effect=['true', count, '', count, '', '{}'])
+            runner.command = Mock(side_effect=['', count, 'a' * 40, 'ref output', '', '{}'])
             runner.provision_scale_fixture()
-            transfer = runner.command.call_args_list[2]
+            transfer = runner.command.call_args_list[0]
             self.assertEqual(transfer.args[0][0], 'scp')
             self.assertEqual(transfer.args[0][-1],
                              f'{auto_scale.VM_SSH_USER}@{auto_scale.VM_SSH_HOST}:'
                              f'{auto_scale.GUEST_SCALE_REPOSITORY}')
-            guest_count = runner.command.call_args_list[3]
+            guest_count = runner.command.call_args_list[1]
             self.assertEqual(guest_count.args[0][-6:],
                              ['git', '-C', auto_scale.GUEST_SCALE_REPOSITORY,
                               'rev-list', '--count', '--all'])
@@ -176,12 +246,72 @@ class AutoScaleIncusTests(unittest.TestCase):
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.port = 2222
             runner.args = Mock(repository=Path(directory))
+            runner.fixture_identity = {'manifest': {'commits': auto_scale_incus.MINIMUM_COMMITS},
+                                       'refsSha256': 'b' * 64}
+            runner.repository_identity = Mock(return_value=runner.fixture_identity)
             runner.environment = {}
             runner.metadata = Mock(return_value={'ssh_key': '/tmp/key', 'known_hosts': '/tmp/hosts'})
-            runner.command = Mock(side_effect=['true', str(auto_scale_incus.MINIMUM_COMMITS), '', '8'])
+            runner.command = Mock(side_effect=['', '8'])
             with self.assertRaisesRegex(RuntimeError, 'QEMU scale fixture commit count mismatch'):
                 runner.provision_scale_fixture()
             self.assertFalse(hasattr(runner, 'guest_repository'))
+
+    def test_scale_fixture_rejects_different_local_identity_before_qemu_transfer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.args = Mock(repository=Path(directory))
+            runner.fixture_identity = {'manifest': {'head': 'a' * 40},
+                                       'refsSha256': 'b' * 64}
+            runner.repository_identity = Mock(return_value={
+                'manifest': {'head': 'c' * 40}, 'refsSha256': 'd' * 64,
+            })
+            runner.metadata = Mock(return_value={})
+            runner.command = Mock()
+            with self.assertRaisesRegex(RuntimeError, 'identity'):
+                runner.provision_scale_fixture()
+            runner.command.assert_not_called()
+
+    def test_scale_repository_rejects_manifest_with_unrelated_head(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            (repository / 'gitvane-e2e-fixture.json').write_text(json.dumps({
+                'scale': 'large', 'commits': auto_scale_incus.MINIMUM_COMMITS,
+                'branches': 1, 'objectFiles': 1, 'head': 'a' * 40,
+            }))
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.args = Mock(repository=repository)
+            runner.command = Mock(side_effect=['true', str(auto_scale_incus.MINIMUM_COMMITS),
+                                               'b' * 40, 'refs/heads/main'])
+            with self.assertRaisesRegex(RuntimeError, 'manifest'):
+                runner.repository_identity()
+
+    def test_scale_fixture_rejects_qemu_ref_identity_mismatch_before_probe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.port = 2222
+            runner.environment = {}
+            runner.fixture_identity = {'manifest': {'commits': auto_scale_incus.MINIMUM_COMMITS,
+                                                    'head': 'a' * 40}, 'refsSha256': 'b' * 64}
+            runner.repository_identity = Mock(return_value=runner.fixture_identity)
+            runner.metadata = Mock(return_value={'ssh_key': '/tmp/key',
+                                                 'known_hosts': '/tmp/hosts'})
+            runner.command = Mock(side_effect=['', str(auto_scale_incus.MINIMUM_COMMITS),
+                                               'a' * 40, 'different refs'])
+            runner.args = Mock(repository=Path(directory))
+            with self.assertRaisesRegex(RuntimeError, 'identity'):
+                runner.provision_scale_fixture()
+            self.assertFalse(hasattr(runner, 'guest_repository'))
+
+    def test_ui_probe_rejects_repository_changed_after_qemu_probe(self):
+        runner = object.__new__(auto_scale.ScaleRunner)
+        runner.fixture_identity = {'manifest': {'head': 'a' * 40}, 'refsSha256': 'b' * 64}
+        runner.repository_identity = Mock(return_value={
+            'manifest': {'head': 'c' * 40}, 'refsSha256': 'd' * 64,
+        })
+        with patch.object(auto_scale.auto_scale_ui, 'run_started') as ui:
+            with self.assertRaisesRegex(RuntimeError, 'identity'):
+                runner.run_ui()
+        ui.assert_not_called()
 
     def test_scale_fixture_refuses_symlink_before_transfer(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -257,6 +387,30 @@ class AutoScaleIncusTests(unittest.TestCase):
         tracked, remaining = auto_scale.descendants(second, [73], tracked)
         self.assertEqual(tracked, {73, 84})
         self.assertEqual(remaining, ['84 1 84 child child --detach'])
+
+    def test_host_sampler_records_failure_after_tracking_reparented_child(self):
+        sampled_child = threading.Event()
+        calls = []
+
+        def sample(*args, **kwargs):
+            calls.append(None)
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(args[0], 0, '73 1 73 probe probe', '')
+            if len(calls) == 2:
+                sampled_child.set()
+                return subprocess.CompletedProcess(args[0], 0,
+                                                   '84 73 84 child child --detach', '')
+            raise RuntimeError('sampler failed')
+
+        with patch.object(auto_scale.subprocess, 'run', side_effect=sample):
+            with patch.object(auto_scale, 'HOST_PROCESS_AUDIT_POLL_SECONDS', 0.001):
+                tracker = auto_scale.ProcessTracker()
+                tracker.append(73)
+                self.assertTrue(sampled_child.wait(1))
+                tracker.thread.join(1)
+                self.assertIn(84, tracker.known)
+                with self.assertRaisesRegex(RuntimeError, 'sampler failed'):
+                    tracker.stop()
 
     def test_host_audit_rejects_reparented_child_in_another_group(self):
         with tempfile.TemporaryDirectory() as directory:

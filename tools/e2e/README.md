@@ -67,11 +67,13 @@ processes and staging paths, then deletes the VM. Set `E2E_INCUS_SOURCE` and
 Incus endpoint, public key, CA, certificate and key variables above.
 `make test-e2e-auto-scale` runs the Incus scale fixture check, boots a
 headless Ubuntu 24.04 QEMU VM with a cloud-init SSH key, copies the local bare
-scale repository into QEMU, and verifies its commit count before checking
+scale repository into QEMU, and verifies its manifest, HEAD, references, and
+commit count against the Incus fixture before checking
 release daemon push event timing. It then runs the debug UI scale seek and
 audits guest processes, staging directories, and QEMU run state during teardown.
 It retains the QEMU port reservation if cleanup fails. Set the Incus variables
-above, `E2E_SCALE_REPOSITORY` to a local bare million-commit repository,
+above, `E2E_SCALE_REPOSITORY` to a local bare repository with a matching
+`gitvane-e2e-fixture.json` manifest and Git references,
 `E2E_APP_BINARY` to a Dagger-built debug QA MCP executable,
 `E2E_DAEMON_BUNDLE` to a release Linux daemon bundle. The QEMU runner uses `tools/remote-vm/vm` and
 its pinned image, key injection, and SSH host key. It requires the matching

@@ -2910,6 +2910,11 @@ fn graph_parent_remains_an_mcp_tool_alongside_index_subcommands() {
     for name in ["graph", "graph.index-status", "graph.index-progress", "graph.range"] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
+    let progress_tool = tools.iter().find(|tool| tool["name"] == "graph.index-progress").unwrap();
+    assert_eq!(progress_tool["inputSchema"]["properties"]["snapshot"]["type"], "string");
+    assert!(
+        progress_tool["inputSchema"]["required"].as_array().unwrap().contains(&json!("snapshot"))
+    );
     let graph = tools.iter().find(|tool| tool["name"] == "graph").unwrap();
     assert_eq!(graph["inputSchema"]["properties"]["limit"]["type"], "integer");
     let (exit, expected) = json_in(&fixture.path, ["graph", "--limit", "1"]);
@@ -2920,6 +2925,19 @@ fn graph_parent_remains_an_mcp_tool_alongside_index_subcommands() {
     }));
     assert_eq!(actual["result"]["isError"], false, "{actual}");
     assert_eq!(actual["result"]["structuredContent"], expected);
+
+    let (status_exit, status) = json_in(&fixture.path, ["graph", "index-status"]);
+    assert_eq!(status_exit, 0, "{status}");
+    let snapshot = status["result"]["snapshot"].as_str().unwrap();
+    let indexed = server.send(&json!({
+        "jsonrpc": "2.0", "id": 202, "method": "tools/call",
+        "params": {"name": "graph.index-progress", "arguments": {"snapshot": snapshot}}
+    }));
+    assert_eq!(indexed["result"]["isError"], false, "{indexed}");
+    let reply = &indexed["result"]["structuredContent"];
+    assert_eq!(reply["status"], "success", "{reply}");
+    assert_eq!(reply["command"], "graph.index-progress");
+    assert_eq!(reply["result"]["snapshot"], snapshot);
 }
 
 #[test]

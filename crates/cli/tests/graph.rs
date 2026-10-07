@@ -164,6 +164,37 @@ fn graph_refuses_an_unreadable_repository_with_a_typed_error() {
 }
 
 #[test]
+fn graph_index_progress_reports_local_snapshot_and_refuses_a_mismatched_filter() {
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    let (status_exit, status) =
+        json_in(&fixture.path, ["graph", "index-status", "--solo-ref", &oid]);
+    assert_eq!(status_exit, 0, "{status}");
+    let snapshot = status["result"]["snapshot"].as_str().unwrap();
+
+    let (progress_exit, progress) =
+        json_in(&fixture.path, ["graph", "index-progress", snapshot, "--solo-ref", &oid]);
+    assert_eq!(progress_exit, 0, "{progress}");
+    assert_eq!(progress["status"], "success", "{progress}");
+    assert_eq!(progress["schemaVersion"], 1);
+    assert_eq!(progress["command"], "graph.index-progress");
+    assert_eq!(progress["result"]["snapshot"], snapshot);
+    assert!(progress["result"]["indexedCount"].as_u64().unwrap() <= 1);
+    assert!(progress["result"]["isComplete"].as_bool().is_some());
+
+    let human = gv_in(&fixture.path, ["graph", "index-progress", snapshot, "--solo-ref", &oid]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains(" commits indexed; complete "), "{text}");
+    assert!(text.ends_with('\n'), "{text}");
+
+    let (refused_exit, refused) = json_in(&fixture.path, ["graph", "index-progress", snapshot]);
+    assert_eq!(refused_exit, 2, "{refused}");
+    assert_failure(&refused, "validation", "invalid_input");
+    assert!(refused["message"].as_str().unwrap().contains("snapshot no longer matches"));
+}
+
+#[test]
 fn graph_pages_reconstruct_the_full_graph_across_processes() {
     let fixture = common::repository();
     let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();

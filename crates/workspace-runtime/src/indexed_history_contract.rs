@@ -72,6 +72,7 @@ impl ReadOperation {
             | Self::BranchIntegrationSessions {}
             | Self::BranchIntegrationMovedCommits { .. }
             | Self::BranchIntegrationConflicts { .. }
+            | Self::BranchHygiene { .. }
             | Self::Worktrees { .. }
             | Self::WorktreeState { .. }
             | Self::WorktreeStates { .. }

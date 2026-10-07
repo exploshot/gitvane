@@ -383,6 +383,45 @@ describe('GcAgentsView', () => {
     expect(shell.repositorySurface).toBe(returnSurface)
   })
 
+  it.each(['home', 'review'] as const)('returns to the saved repository surface from %s', async origin => {
+    const pinia = createPinia()
+    useRepositoryStore(pinia).repoPath = AGENT_TEST_REPOSITORY
+    const shell = useShellStore(pinia)
+    shell.registerTab('repository-tab')
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    shell.navigate({ view: origin, surface: shell.repositorySurface })
+    shell.openAgentRun(agentRun().runId)
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(shell.canGoBack).toBe(true)
+    expect(shell.past[shell.past.length - 1]?.view).toBe(origin)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToRepository)
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositorySurface).toBe('rebase')
+  })
+
+  it('returns home when the repository disappears after opening a run', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    repository.repoPath = AGENT_TEST_REPOSITORY
+    const shell = useShellStore(pinia)
+    shell.registerTab('repository-tab')
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    shell.navigate({ view: 'review', surface: shell.repositorySurface })
+    shell.openAgentRun(agentRun().runId)
+    repository.repoPath = null
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(shell.canGoBack).toBe(true)
+    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(shell.activeView).toBe('home')
+  })
+
   it('shows a typed unavailable state on every run surface when history is missing', async () => {
     mocks.getAgentRunDetail.mockRejectedValueOnce({ ipcError: { code: 'agent_run_not_found' } })
     const { wrapper } = mountView(null, agentRun().runId)

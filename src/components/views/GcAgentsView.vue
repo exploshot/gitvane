@@ -76,9 +76,8 @@ function selectRun(runId: AgentRunId | null): void {
   if (runId !== null) void nextTick(() => { if (selectedRunId.value === runId && viewElement.value !== null) viewElement.value.scrollTop = 0 })
 }
 
-function returnToRepository(): void {
-  if (shell.canGoBack) shell.goBack()
-  else shell.navigate({ view: shell.repositoryOpen ? 'repository' : 'home', surface: shell.repositorySurface })
+function returnFromWorkspace(): void {
+  shell.navigate({ view: shell.repositoryOpen ? 'repository' : 'home', surface: shell.repositorySurface })
 }
 
 function act(runId: AgentRunId, action: AgentRunAction): void {
@@ -204,7 +203,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
     <section v-if="selectedRunId !== null" class="grid gap-gc-12" data-ui="agent-workspace">
       <div class="flex flex-wrap items-center justify-between gap-gc-8">
         <h2 class="text-gc-14 font-semibold text-tx1">{{ AGENT_WORKSPACE_COPY.title }} · {{ selectedRunId }}</h2>
-        <GcButton data-ui="agent-workspace.return" @click="returnToRepository">{{ AGENT_WORKSPACE_COPY.returnToRepository }}</GcButton>
+        <GcButton data-ui="agent-workspace.return" @click="returnFromWorkspace">{{ shell.repositoryOpen ? AGENT_WORKSPACE_COPY.returnToRepository : AGENT_WORKSPACE_COPY.returnToHome }}</GcButton>
       </div>
       <nav class="flex flex-wrap gap-gc-8" :aria-label="AGENT_WORKSPACE_COPY.title">
         <GcButton v-for="tab in AGENT_WORKSPACE_SURFACES" :key="tab" size="row"

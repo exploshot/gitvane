@@ -414,8 +414,23 @@ fn update_submodule_from_bound_source(
     if uninitialized {
         require_parent_source_url(repository, source)?;
         let rewritten = Cell::new(false);
+        let deadline = Instant::now() + SUBMODULE_FETCH_TIME_BUDGET;
+        let failure = Rc::new(Cell::new(None));
         let cloned = {
             let mut builder = git2::build::RepoBuilder::new();
+            builder.clone_local(git2::build::CloneLocal::None);
+            let mut callbacks = RemoteCallbacks::new();
+            let transfer_failure = Rc::clone(&failure);
+            callbacks.transfer_progress(move |_| {
+                fetch_checkpoint(deadline, checkpoint, &transfer_failure)
+            });
+            let sideband_failure = Rc::clone(&failure);
+            callbacks.sideband_progress(move |_| {
+                fetch_checkpoint(deadline, checkpoint, &sideband_failure)
+            });
+            let mut options = FetchOptions::new();
+            options.remote_callbacks(callbacks);
+            builder.fetch_options(options);
             builder.remote_create(|child, name, url| {
                 let remote = child.remote(name, url)?;
                 if url != source || remote.url()? != source {
@@ -429,7 +444,14 @@ fn update_submodule_from_bound_source(
         if rewritten.get() {
             return Err(source_rewritten());
         }
+        if let Some(error) = failure.take() {
+            return Err(error);
+        }
         cloned.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        checkpoint()?;
+        if Instant::now() >= deadline {
+            return Err(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() });
+        }
     } else {
         let child = submodule.open().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
         match child.find_commit(recorded) {

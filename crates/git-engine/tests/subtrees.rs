@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -14,6 +15,9 @@ const README_FILE: &str = "README.md";
 const README_BODY: &str = "root\n";
 const DISCOVERY_LIMIT: usize = 5_000;
 const NO_CONFIG_SEARCH_PATH: &str = "";
+const FETCH_REVOCATION_CHECKPOINT: usize = 4;
+const REVOCATION_FILE: &str = "lib.txt";
+const REVOCATION_PREFIX: &str = "vendor/lib";
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -528,6 +532,141 @@ fn pull_subtree_advances_last_sync_commit() {
     let content =
         std::fs::read_to_string(main.directory.path().join("vendor/lib/lib.txt")).unwrap();
     assert_eq!(content, "lib v2\n");
+}
+
+#[test]
+fn subtree_add_and_pull_observe_source_revocation_during_fetch() {
+    let remote = Fixture::new();
+    remote.add_root_file(REVOCATION_FILE, "first\n");
+    remote.commit_with_message("source first");
+    let remote_path = remote.path_argument();
+    for pull in [false, true] {
+        let main = Fixture::new();
+        configure_identity(&main.repository);
+        main.commit_with_message("main root");
+        if pull {
+            git_engine::add_subtree(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+            )
+            .unwrap();
+            remote.add_root_file(REVOCATION_FILE, "second\n");
+            remote.commit_with_message("source second");
+        }
+        let original_head = main.repository.head().unwrap().target();
+        let calls = Cell::new(0);
+        let checkpoint = || {
+            let next = calls.get() + 1;
+            calls.set(next);
+            if next >= FETCH_REVOCATION_CHECKPOINT {
+                Err(Error::RepositoryNotInSession {
+                    path: Some(remote.directory.path().to_path_buf()),
+                })
+            } else {
+                Ok(())
+            }
+        };
+        let result = if pull {
+            git_engine::pull_subtree_with_remote(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+                None,
+                &checkpoint,
+            )
+        } else {
+            git_engine::add_subtree_with_remote(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+                None,
+                &checkpoint,
+            )
+        };
+        assert!(matches!(result, Err(Error::RepositoryNotInSession { .. })), "{result:?}");
+        assert!(calls.get() >= FETCH_REVOCATION_CHECKPOINT);
+        assert_eq!(main.repository.head().unwrap().target(), original_head);
+        if !pull {
+            assert!(!main.directory.path().join(REVOCATION_PREFIX).exists());
+        }
+    }
+}
+
+#[test]
+fn subtree_add_and_pull_rollback_when_source_revoked_before_commit() {
+    let remote = Fixture::new();
+    remote.add_root_file(REVOCATION_FILE, "first\n");
+    remote.commit_with_message("source first");
+    let remote_path = remote.path_argument();
+    for pull in [false, true] {
+        let main = Fixture::new();
+        configure_identity(&main.repository);
+        main.commit_with_message("main root");
+        if pull {
+            git_engine::add_subtree(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+            )
+            .unwrap();
+            remote.add_root_file(REVOCATION_FILE, "second\n");
+            remote.commit_with_message("source second");
+        }
+        let original_head = main.repository.head().unwrap().target();
+        let expected = if pull { Some("first\n") } else { None };
+        let checkpoint = || {
+            let file = main.directory.path().join(REVOCATION_PREFIX).join(REVOCATION_FILE);
+            if std::fs::read_to_string(file).ok().as_deref() != expected {
+                Err(Error::RepositoryNotInSession {
+                    path: Some(remote.directory.path().to_path_buf()),
+                })
+            } else {
+                Ok(())
+            }
+        };
+        let result = if pull {
+            git_engine::pull_subtree_with_remote(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+                None,
+                &checkpoint,
+            )
+        } else {
+            git_engine::add_subtree_with_remote(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+                None,
+                &checkpoint,
+            )
+        };
+        assert!(matches!(result, Err(Error::RepositoryNotInSession { .. })), "{result:?}");
+        assert_eq!(main.repository.head().unwrap().target(), original_head);
+        match expected {
+            Some(body) => assert_eq!(
+                std::fs::read_to_string(
+                    main.directory.path().join(REVOCATION_PREFIX).join(REVOCATION_FILE)
+                )
+                .unwrap(),
+                body
+            ),
+            None => assert!(!main.directory.path().join(REVOCATION_PREFIX).exists()),
+        }
+    }
 }
 
 #[test]

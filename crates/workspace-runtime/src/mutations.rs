@@ -1063,6 +1063,7 @@ fn dispatch_mutation(
             &request.git_ref,
             request.squash,
             request.configured_remote.as_ref(),
+            checkpoint,
         )
         .map(MutationResult::AddSubtree),
         MutationOperation::PullSubtree { request } => git_engine::pull_subtree_with_remote(
@@ -1072,6 +1073,7 @@ fn dispatch_mutation(
             &request.git_ref,
             request.squash,
             request.configured_remote.as_ref(),
+            checkpoint,
         )
         .map(MutationResult::PullSubtree),
         MutationOperation::SaveStash { request } => {

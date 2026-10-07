@@ -531,6 +531,7 @@ fn scratch_import_refuses_repository_url_rewrite_before_connecting() {
         source_path,
         FETCH_REF,
         true,
+        &|| Ok(()),
     )
     .unwrap_err();
     assert!(

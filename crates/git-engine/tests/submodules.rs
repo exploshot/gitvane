@@ -55,6 +55,7 @@ const SUBMODULE_GITDIR_UNOWNED_REASON: &str =
     "submodule Git directory is not owned by this repository";
 const SUBMODULE_FETCH_TIMEOUT_REASON: &str = "submodule fetch exceeded its time budget";
 const FETCH_CALLBACK_CHECKPOINT_CALL: usize = 4;
+const CLONE_CALLBACK_CHECKPOINT_CALL: usize = 3;
 const FETCH_TIMEOUT_CALLBACK_DELAY: Duration = Duration::from_millis(10_050);
 const INSTEAD_OF_SUFFIX: &str = ".insteadOf";
 
@@ -1503,6 +1504,65 @@ fn bound_submodule_download_checks_cancellation_during_transfer() {
     let child = Repository::open(fixture.parent_path().join(UPDATED_PATH)).unwrap();
     assert_eq!(child.head().unwrap().target(), Some(original));
     assert!(child.find_commit(recorded).is_err());
+}
+
+#[test]
+fn bound_submodule_clone_checks_cancellation_during_transfer() {
+    let fixture = Fixture::new();
+    init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    let source = fixture.root().join(ORIGIN_PATH).canonicalize().unwrap();
+    let source_url = source.to_str().unwrap();
+    setup_bound_submodule(&fixture, source_url);
+    std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    let original_head = fixture.parent.head().unwrap().target();
+    let calls = Cell::new(0);
+
+    let result = git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        Some(source_url),
+        || {
+            let next = calls.get() + 1;
+            calls.set(next);
+            if next >= CLONE_CALLBACK_CHECKPOINT_CALL { Err(cancelled_job()) } else { Ok(()) }
+        },
+    );
+
+    assert!(matches!(result, Err(Error::JobCancelled { .. })), "{result:?}");
+    assert!(calls.get() >= CLONE_CALLBACK_CHECKPOINT_CALL);
+    assert_eq!(fixture.parent.head().unwrap().target(), original_head);
+    assert!(!fixture.parent_path().join(UPDATED_PATH).join(CHILD_FILE).exists());
+}
+
+#[test]
+fn bound_submodule_clone_respects_time_budget_during_transfer() {
+    let fixture = Fixture::new();
+    init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    let source = fixture.root().join(ORIGIN_PATH).canonicalize().unwrap();
+    let source_url = source.to_str().unwrap();
+    setup_bound_submodule(&fixture, source_url);
+    std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    let calls = Cell::new(0);
+
+    let result = git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        Some(source_url),
+        || {
+            let next = calls.get() + 1;
+            calls.set(next);
+            if next == CLONE_CALLBACK_CHECKPOINT_CALL {
+                std::thread::sleep(FETCH_TIMEOUT_CALLBACK_DELAY);
+            }
+            Ok(())
+        },
+    );
+
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason == SUBMODULE_FETCH_TIMEOUT_REASON)
+    );
+    assert!(calls.get() >= CLONE_CALLBACK_CHECKPOINT_CALL);
+    assert!(!fixture.parent_path().join(UPDATED_PATH).join(CHILD_FILE).exists());
 }
 
 #[test]

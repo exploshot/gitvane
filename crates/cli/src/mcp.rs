@@ -842,6 +842,7 @@ async fn run_contained(
         global,
         git_engine::WorktreePlacement::ContainedInRepository,
         lease,
+        true,
     )
     .await
 }

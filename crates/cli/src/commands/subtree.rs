@@ -2,6 +2,7 @@ use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
+use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubtreeAddRequest, SubtreePullRequest};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -40,7 +41,7 @@ pub enum SubtreeCommand {
     },
 }
 
-pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<Output, Failure> {
     match command {
         SubtreeCommand::List => {
             let result = target.read(ReadOperation::Subtrees {}).await?;
@@ -51,6 +52,7 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
         }
         SubtreeCommand::Add { prefix, remote_url, git_ref, squash } => {
             let prefix = target.subproject_path_argument(&prefix)?;
+            require_mcp_remote_source(target, mcp, ADD_COMMAND, &prefix, &remote_url)?;
             let requested_remote = remote_url.clone();
             let request =
                 SubtreeAddRequest { prefix, remote_url, git_ref, squash, configured_remote: None };
@@ -66,6 +68,7 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
         }
         SubtreeCommand::Pull { prefix, remote_url, git_ref, squash } => {
             let prefix = target.subproject_path_argument(&prefix)?;
+            require_mcp_remote_source(target, mcp, PULL_COMMAND, &prefix, &remote_url)?;
             let requested_remote = remote_url.clone();
             let request =
                 SubtreePullRequest { prefix, remote_url, git_ref, squash, configured_remote: None };
@@ -80,4 +83,33 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
             )
         }
     }
+}
+
+fn require_mcp_remote_source(
+    target: &Target,
+    mcp: bool,
+    operation: &'static str,
+    prefix: &str,
+    remote_url: &str,
+) -> Result<(), Failure> {
+    if !mcp {
+        return Ok(());
+    }
+    let Target::Local(local) = target else {
+        return Ok(());
+    };
+    let path = local
+        .path()
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: local.path().to_path_buf() })?;
+    let source = git_engine::subtree_source(path, remote_url)?;
+    if git_engine::remote_credential_identity(&source.url)?.is_none() {
+        return Err(Error::SubtreeMutationRefused {
+            operation,
+            prefix: prefix.to_owned(),
+            reason: SubtreeMutationRefusal::UrlRejected,
+        }
+        .into());
+    }
+    Ok(())
 }

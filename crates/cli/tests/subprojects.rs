@@ -30,6 +30,7 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 
 const SUBMODULE_PATH: &str = "vendor/lib";
 const SUBTREE_PREFIX: &str = "vendor/tree";
+const MCP_ADD_PREFIX: &str = "vendor/new-tree";
 const REMOTE_FILE: &str = "library.txt";
 const REMOTE_FIRST: &str = "first\n";
 const REMOTE_SECOND: &str = "second\n";
@@ -634,4 +635,79 @@ fn mcp_advertises_and_executes_all_subproject_commands() {
     assert!(!fixture.temp.path().join("outside").exists());
     drop(input);
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn local_mcp_subtree_mutations_refuse_ungranted_local_sources() {
+    let destination = common::repository();
+    let source = common::repository();
+    let mut config = destination.repo.config().unwrap();
+    config.set_str("user.name", common::AUTHOR).unwrap();
+    config.set_str("user.email", common::EMAIL).unwrap();
+    drop(config);
+    let local = source.path.to_str().unwrap();
+    git_engine::add_subtree(
+        destination.path.to_str().unwrap(),
+        SUBTREE_PREFIX,
+        local,
+        REMOTE_REF,
+        true,
+    )
+    .unwrap();
+    std::fs::write(source.path.join(common::TRACKED), REMOTE_SECOND).unwrap();
+    commit(&source.repo, common::TRACKED, SECOND_COMMIT);
+    destination.repo.remote("local-source", source.path.to_str().unwrap()).unwrap();
+    let original_head = destination.repo.head().unwrap().target();
+    let original_file =
+        std::fs::read(destination.path.join(SUBTREE_PREFIX).join(common::TRACKED)).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&destination.path)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let file_url = format!("file://{local}");
+    for (name, remote_url) in [
+        ("subtree.add", local),
+        ("subtree.pull", local),
+        ("subtree.add", file_url.as_str()),
+        ("subtree.pull", "local-source"),
+    ] {
+        let prefix = if name == "subtree.add" { MCP_ADD_PREFIX } else { SUBTREE_PREFIX };
+        let request = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {
+                "name": name,
+                "arguments": {
+                    "prefix": prefix,
+                    "remote_url": remote_url,
+                    "git_ref": REMOTE_REF
+                }
+            }
+        });
+        input.write_all(serde_json::to_string(&request).unwrap().as_bytes()).unwrap();
+        input.write_all(b"\n").unwrap();
+        input.flush().unwrap();
+        let mut line = String::new();
+        assert!(output.read_line(&mut line).unwrap() > 0);
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert_failure(
+            &response["result"]["structuredContent"],
+            "subtree_mutation_refused",
+            "refused",
+        );
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(destination.repo.head().unwrap().target(), original_head);
+    assert!(!destination.path.join(MCP_ADD_PREFIX).exists());
+    assert_eq!(
+        std::fs::read(destination.path.join(SUBTREE_PREFIX).join(common::TRACKED)).unwrap(),
+        original_file
+    );
 }

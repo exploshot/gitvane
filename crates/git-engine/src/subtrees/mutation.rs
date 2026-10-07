@@ -54,7 +54,7 @@ pub fn add_subtree(
     git_ref: &str,
     squash: bool,
 ) -> Result<SubtreeEntry, Error> {
-    add_subtree_with_remote(repo_path, prefix, remote_url, git_ref, squash, None)
+    add_subtree_with_remote(repo_path, prefix, remote_url, git_ref, squash, None, &|| Ok(()))
 }
 
 pub fn add_subtree_with_remote(
@@ -64,7 +64,9 @@ pub fn add_subtree_with_remote(
     git_ref: &str,
     squash: bool,
     configured_remote: Option<&ConfiguredSubtreeRemote>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SubtreeEntry, Error> {
+    checkpoint()?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(ADD_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(ADD_OPERATION, prefix, &repo)?;
@@ -75,8 +77,15 @@ pub fn add_subtree_with_remote(
     require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
     let url = validated_remote_url(ADD_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let git_ref = validated_git_ref(ADD_OPERATION, prefix, git_ref)?;
-    let fetched =
-        fetch_anonymous(ADD_OPERATION, prefix, &repo, &url.fetch_url, &git_ref, url.configured)?;
+    let fetched = fetch_anonymous(
+        ADD_OPERATION,
+        prefix,
+        &repo,
+        &url.fetch_url,
+        &git_ref,
+        url.configured,
+        checkpoint,
+    )?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(ADD_OPERATION, err))?;
 
     let new_tree_oid =
@@ -98,7 +107,11 @@ pub fn add_subtree_with_remote(
     // see NGG-193: checkout before commit; HEAD must stay at the
     // pre-mutation tree while checking out, or libgit2 treats the
     // untouched worktree as conflicting with the new baseline.
+    checkpoint()?;
     if let Err(err) = checkout_scoped(ADD_OPERATION, &repo, &new_tree, prefix) {
+        return Err(recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, prefix, err));
+    }
+    if let Err(err) = checkpoint() {
         return Err(recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, prefix, err));
     }
     let commit_oid =
@@ -132,7 +145,7 @@ pub fn pull_subtree(
     git_ref: &str,
     squash: bool,
 ) -> Result<SubtreeEntry, Error> {
-    pull_subtree_with_remote(repo_path, prefix, remote_url, git_ref, squash, None)
+    pull_subtree_with_remote(repo_path, prefix, remote_url, git_ref, squash, None, &|| Ok(()))
 }
 
 pub fn pull_subtree_with_remote(
@@ -142,7 +155,9 @@ pub fn pull_subtree_with_remote(
     git_ref: &str,
     squash: bool,
     configured_remote: Option<&ConfiguredSubtreeRemote>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SubtreeEntry, Error> {
+    checkpoint()?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(PULL_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(PULL_OPERATION, prefix, &repo)?;
@@ -159,8 +174,15 @@ pub fn pull_subtree_with_remote(
 
     let url = validated_remote_url(PULL_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let git_ref = validated_git_ref(PULL_OPERATION, prefix, git_ref)?;
-    let fetched =
-        fetch_anonymous(PULL_OPERATION, prefix, &repo, &url.fetch_url, &git_ref, url.configured)?;
+    let fetched = fetch_anonymous(
+        PULL_OPERATION,
+        prefix,
+        &repo,
+        &url.fetch_url,
+        &git_ref,
+        url.configured,
+        checkpoint,
+    )?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(PULL_OPERATION, err))?;
     let previous_split_tree =
         resolve_previous_split_tree(PULL_OPERATION, prefix, &repo, previous_split_oid)?;
@@ -201,7 +223,11 @@ pub fn pull_subtree_with_remote(
     );
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
     // see NGG-193: checkout before commit, same reasoning as add_subtree.
+    checkpoint()?;
     if let Err(err) = checkout_scoped(PULL_OPERATION, &repo, &merged_tree, prefix) {
+        return Err(recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, prefix, err));
+    }
+    if let Err(err) = checkpoint() {
         return Err(recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, prefix, err));
     }
     let commit_oid =
@@ -509,7 +535,9 @@ fn fetch_anonymous<'repo>(
     url: &str,
     git_ref: &str,
     configured: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Commit<'repo>, Error> {
+    checkpoint()?;
     let scheme = sanitized_url(url)
         .map_err(|_| refused(operation, prefix, SubtreeMutationRefusal::UrlRejected))?
         .scheme;
@@ -524,6 +552,7 @@ fn fetch_anonymous<'repo>(
                 FETCH_TIME_BUDGET,
                 configured,
             )?;
+            checkpoint()?;
             let imported = match scratch.path().to_str() {
                 Some(scratch_path) => perform_fetch(
                     operation,
@@ -532,6 +561,7 @@ fn fetch_anonymous<'repo>(
                     scratch_path,
                     super::fetch_process::fetched_ref(),
                     true,
+                    checkpoint,
                 ),
                 None => Err(Error::Validation {
                     reason: "subtree scratch path is not UTF-8".to_string(),
@@ -561,7 +591,7 @@ fn fetch_anonymous<'repo>(
             });
         }
         SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => {
-            perform_fetch(operation, prefix, repo, url, git_ref, true)?
+            perform_fetch(operation, prefix, repo, url, git_ref, true, checkpoint)?
         }
     };
     repo.find_commit(fetched_oid).map_err(|err| git_err(operation, err))
@@ -588,7 +618,9 @@ pub(super) fn perform_fetch(
     url: &str,
     git_ref: &str,
     exact_url: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Oid, Error> {
+    checkpoint()?;
     let mut remote = repo.remote_anonymous(url).map_err(|err| git_err(operation, err))?;
     let resolved = remote.url().map_err(|error| git_err(operation, error))?;
     let scheme = sanitized_url(resolved)
@@ -607,12 +639,27 @@ pub(super) fn perform_fetch(
     options.follow_redirects(RemoteRedirect::None);
     let deadline = Instant::now() + FETCH_TIME_BUDGET;
     let timed_out = Rc::new(Cell::new(false));
+    let failure = Rc::new(Cell::new(None));
 
     let mut callbacks = RemoteCallbacks::new();
     let transfer_timed_out = Rc::clone(&timed_out);
-    callbacks.transfer_progress(move |_progress| !deadline_exceeded(deadline, &transfer_timed_out));
+    let transfer_failure = Rc::clone(&failure);
+    callbacks.transfer_progress(move |_progress| {
+        if let Err(error) = checkpoint() {
+            transfer_failure.set(Some(error));
+            return false;
+        }
+        !deadline_exceeded(deadline, &transfer_timed_out)
+    });
     let sideband_timed_out = Rc::clone(&timed_out);
-    callbacks.sideband_progress(move |_data| !deadline_exceeded(deadline, &sideband_timed_out));
+    let sideband_failure = Rc::clone(&failure);
+    callbacks.sideband_progress(move |_data| {
+        if let Err(error) = checkpoint() {
+            sideband_failure.set(Some(error));
+            return false;
+        }
+        !deadline_exceeded(deadline, &sideband_timed_out)
+    });
     let credentials_timed_out = Rc::clone(&timed_out);
     // see NGG-193: anonymous subtree fetch never supplies credentials; this
     // callback only extends the deadline bound into the auth-negotiation phase.
@@ -633,18 +680,22 @@ pub(super) fn perform_fetch(
     let ref_name = subtree_fetch_ref_name();
     let refspec = format!("+{git_ref}:{ref_name}");
     let fetch_outcome = remote.fetch(&[refspec.as_str()], Some(&mut options), NO_REFLOG_MESSAGE);
-    let outcome = match fetch_outcome {
-        Ok(()) => match repo.refname_to_id(&ref_name) {
-            Ok(oid) => Ok(oid),
-            Err(err) if err.code() == ErrorCode::NotFound => {
-                Err(Error::GitRefNotFound { operation, git_ref: git_ref.to_string() })
+    let outcome = if let Some(error) = failure.take() {
+        Err(error)
+    } else {
+        match fetch_outcome {
+            Ok(()) => checkpoint().and_then(|_| match repo.refname_to_id(&ref_name) {
+                Ok(oid) => Ok(oid),
+                Err(err) if err.code() == ErrorCode::NotFound => {
+                    Err(Error::GitRefNotFound { operation, git_ref: git_ref.to_string() })
+                }
+                Err(err) => Err(git_err(operation, err)),
+            }),
+            Err(_) if timed_out.get() => {
+                Err(Error::Validation { reason: FETCH_TIMED_OUT_REASON.to_string() })
             }
             Err(err) => Err(git_err(operation, err)),
-        },
-        Err(_) if timed_out.get() => {
-            Err(Error::Validation { reason: FETCH_TIMED_OUT_REASON.to_string() })
         }
-        Err(err) => Err(git_err(operation, err)),
     };
     combine_with_ref_cleanup(operation, prefix, repo, &ref_name, outcome)
 }

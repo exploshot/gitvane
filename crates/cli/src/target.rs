@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UnixStream;
 use workspace_runtime::{
+    agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
     credential_settlement::settle_credentials_off_runtime,
     graph_cache::GraphCacheService,
@@ -354,6 +355,7 @@ impl Target {
     pub async fn break_agent_lease(&self, lease_id: &str) -> Result<(), Failure> {
         match self {
             Self::Local(local) => {
+                parse_agent_lease_id(lease_id)?;
                 let host = local_agent_lease_host().await?;
                 host.break_agent_lease(local.path().to_path_buf(), lease_id.to_owned())
                     .await

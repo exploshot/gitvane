@@ -16,6 +16,7 @@ use workspace_runtime::lease_gate::LeaseMutationAdmission;
 const OWNER: &str = "gui-lease-owner";
 const TASK: &str = "gui-lease-task";
 const FOREIGN_LEASE_ID: &str = "ffffffffffffffffffffffffffffffff";
+const OVERSIZED_LEASE_ID_BYTES: usize = 64 * 1024;
 const LEASE_TTL: Duration = Duration::from_secs(600);
 const EXPECTED_LEASE_COUNT: usize = 1;
 
@@ -117,6 +118,12 @@ async fn local_agent_lease_list_and_break_use_gui_registry_with_scoped_refusal()
     let unknown = command(&fixture.path, &data_dir, true, &["break", FOREIGN_LEASE_ID]);
     assert_eq!(unknown.status.code(), Some(i32::from(EXIT_NOT_FOUND)));
     common::assert_failure(&reply(&unknown), "agent_lease_not_found", "not_found");
+    worker.checkpoint().unwrap();
+
+    let oversized_id = "f".repeat(OVERSIZED_LEASE_ID_BYTES);
+    let oversized = command(&fixture.path, &data_dir, true, &["break", &oversized_id]);
+    assert_eq!(oversized.status.code(), Some(i32::from(EXIT_NOT_FOUND)));
+    common::assert_failure(&reply(&oversized), "agent_lease_not_found", "not_found");
     worker.checkpoint().unwrap();
 
     let broken = command(&fixture.path, &data_dir, true, &["break", &lease_id]);

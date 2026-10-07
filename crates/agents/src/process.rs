@@ -932,6 +932,30 @@ pub(crate) fn start_owned_process_raw_recorded(
     Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
 }
 
+#[cfg(feature = "test-support")]
+pub fn start_owned_process_with_recorder_for_test(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    owner: &str,
+    task: &str,
+    timing: WorkerTiming,
+    launch: WorkerProcessLaunch,
+    recorder: Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
+) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
+    let record: ProcessIdentityRecorder = Arc::new(move |_| recorder());
+    let (process, output, _) = start_owned_process_inner(
+        service,
+        worktree,
+        owner,
+        task,
+        timing,
+        launch,
+        false,
+        Some(record),
+    )?;
+    Ok((process, output))
+}
+
 fn start_owned_process_inner(
     service: Arc<LeaseService>,
     worktree: WorktreeHandle,
@@ -1073,14 +1097,17 @@ fn monitor_inner(
                         child.confirm_group_gone();
                         Ok(())
                     });
+                    let quarantine = if cleanup.is_err() { context.quarantine() } else { Ok(()) };
                     readiness.send_replace(LaunchStatus::Failed);
-                    return launch_failed(
-                        outcome,
-                        match cleanup {
-                            Ok(()) => error,
-                            Err(cleanup) => chain(error, cleanup),
-                        },
-                    );
+                    let failure = match cleanup {
+                        Ok(()) => error,
+                        Err(cleanup) => chain(error, cleanup),
+                    };
+                    let failure = match quarantine {
+                        Ok(()) => failure,
+                        Err(quarantine) => chain(failure, quarantine),
+                    };
+                    return launch_failed(outcome, failure);
                 }
             }
             readiness.send_replace(LaunchStatus::Ready);

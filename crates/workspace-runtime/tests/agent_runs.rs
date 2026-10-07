@@ -370,6 +370,11 @@ struct CompletionRetryRunner {
     completed: Arc<AtomicBool>,
 }
 
+struct PauseRetirementRunner {
+    direct: Arc<DirectProcessRunner>,
+    attempts: Arc<AtomicUsize>,
+}
+
 struct PersistedRetirementRunner {
     store: Arc<store::SqlStore>,
     fail_retirement: bool,
@@ -493,6 +498,40 @@ impl AgentRunner for CompletionRetryRunner {
             completed.store(true, Ordering::Release);
             Ok(())
         })
+    }
+}
+
+impl AgentRunner for PauseRetirementRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.direct.isolation()
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        self.direct.start(context)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        self.direct.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        self.direct.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: shared_types::agent_runtime::RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        self.direct.recover_lost(run_id, attempt, fence)
+    }
+
+    fn complete_recovery(&self, proof: agents::RunnerStopProof) -> AgentRunFuture<()> {
+        if self.attempts.fetch_add(1, Ordering::AcqRel) == 0 {
+            return Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) });
+        }
+        self.direct.complete_recovery(proof)
     }
 }
 
@@ -5282,6 +5321,84 @@ async fn paused_direct_process_runs_retire_exit_proofs() {
             .await
             .expect("exit proof lookup")
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn failed_pause_proof_retirement_completes_live_cleanup() {
+    let (mut fixture, direct) = direct_runner_fixture(PROCESS_ARGUMENT).await;
+    let attempts = Arc::new(AtomicUsize::new(0));
+    fixture.services =
+        fixture.services.clone().with_runner_for_test(Arc::new(PauseRetirementRunner {
+            direct,
+            attempts: Arc::clone(&attempts),
+        }));
+    let submitted = fixture.services.submit(request(&fixture.path)).await.expect("submit run");
+    let paused = tokio::time::timeout(
+        TEST_OPERATION_DEADLINE,
+        fixture.services.pause(submitted.run_id, submitted.revision),
+    )
+    .await
+    .expect("pause deadline")
+    .expect("pause after retirement failure");
+    assert_eq!(paused.state, RunState::Paused);
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    let repeated =
+        fixture.services.pause(paused.run_id, paused.revision).await.expect("idempotent pause");
+    assert_eq!(repeated, paused);
+    let cancelled = fixture
+        .services
+        .cancel(paused.run_id, paused.revision)
+        .await
+        .expect("paused run lease released");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+}
+
+#[tokio::test]
+async fn restart_retires_paused_direct_process_identity() {
+    let (fixture, runner) = direct_runner_fixture(PROCESS_ARGUMENT).await;
+    let submitted = fixture.services.submit(request(&fixture.path)).await.expect("submit run");
+    let paused =
+        fixture.services.pause(submitted.run_id, submitted.revision).await.expect("pause run");
+    assert_eq!(paused.state, RunState::Paused);
+    let record = fixture.store.get_agent_run(paused.run_id).await.expect("paused record");
+    let fence = record.lease_fence.expect("lease fence");
+    fixture
+        .store
+        .record_agent_run_process_exit(paused.run_id, record.run.attempt, fence)
+        .await
+        .expect("simulate unretired paused proof");
+    let Fixture { _scratch, scope, services: original, scheduler, store, .. } = fixture;
+    drop(original);
+    drop(runner);
+    let pending = store
+        .list_terminal_direct_process_identities(None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("pending paused proof");
+    assert_eq!(pending.len(), EXPECTED_RESTART_RETIREMENTS);
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("restart lease service"),
+    );
+    let restarted = RunServices::new(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        Arc::clone(&leases),
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("restarted services")
+    .with_runner_for_test(Arc::new(DirectProcessRunner::new(leases, Arc::clone(&store))));
+    restarted.reconcile().await.expect("restart reconciliation");
+    let pending = store
+        .list_terminal_direct_process_identities(None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("retired paused proof");
+    assert!(pending.is_empty());
+    assert_eq!(
+        store.get_agent_run(paused.run_id).await.expect("paused run").run.state,
+        RunState::Paused
     );
 }
 

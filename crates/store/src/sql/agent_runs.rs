@@ -608,6 +608,7 @@ impl AgentRunRepository {
                 encode(&RunState::Completed)?,
                 encode(&RunState::Failed)?,
                 encode(&RunState::Cancelled)?,
+                encode(&RunState::Paused)?,
             ]))
             .into_boxed();
         if let Some(after) = after {

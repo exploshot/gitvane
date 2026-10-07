@@ -1677,13 +1677,17 @@ impl RunLifecycle {
         let paused =
             self.transition(run_id, intent.run.revision, RunTransition::Paused, now_ms).await?;
         if handle.isolation() == IsolationClass::DirectProcess {
-            self.runner
+            if let Err(error) = self
+                .runner
                 .complete_recovery(RunnerStopProof::owned_process_exited(
                     run_id,
                     current.run.attempt,
                     permit.grant().record().fence(),
                 ))
-                .await?;
+                .await
+            {
+                eprintln!("agent run pause proof retirement unavailable: {error}");
+            }
         }
         Ok(paused)
     }

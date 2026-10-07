@@ -21,6 +21,8 @@ pub use worker::{
 mod process;
 #[cfg(feature = "test-support")]
 pub use process::process_identity_json_for_test;
+#[cfg(feature = "test-support")]
+pub use process::start_owned_process_with_recorder_for_test;
 pub use process::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerCompletion,
     ContainedWorkerSession, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,

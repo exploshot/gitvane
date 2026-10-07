@@ -4,7 +4,7 @@ use agents::{
     MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, SystemLeaseClock, WORKER_PROCESS_OUTPUT_OPERATION,
     WORKER_PROCESS_RUNTIME_OPERATION, WorkerOutputReceiver, WorkerProcessLaunch,
     WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
-    start_owned_contained_worker, start_owned_process,
+    start_owned_contained_worker, start_owned_process, start_owned_process_with_recorder_for_test,
 };
 use rustix::io::Errno;
 use rustix::process::{
@@ -1325,6 +1325,62 @@ async fn launch_readiness_requires_a_spawned_child() {
     assert!(result.is_err());
     let updates = collect(&fixture.service, &mut failed_output).await;
     assert_eq!(updates.len(), 1);
+}
+
+#[tokio::test]
+async fn failed_identity_recording_quarantines_when_descendant_escapes_group_cleanup() {
+    let fixture = Fixture::new();
+    let marker = fixture.root.path().join(LAUNCH_MARKER);
+    let recorder = Arc::new(move || {
+        let started = Instant::now();
+        while !marker.exists() && started.elapsed() < WAIT {
+            std::thread::sleep(HEARTBEAT);
+        }
+        Err(WorkerError::JoinFailed)
+    });
+    let script = format!(
+        "exec perl -MPOSIX -e 'pipe($reader, $writer) or die; \
+         $child = fork(); defined $child or die; \
+         if (!$child) {{ close $reader; setpgid(0, 0) == 0 or die; \
+         syswrite($writer, \"x\", 1) == 1 or die; close $writer; \
+         exec \"sleep\", \"{ESCAPED_DESCENDANT_SECONDS}\" }} \
+         close $writer; sysread($reader, $ready, 1) == 1 or die; close $reader; \
+         setpgid(0, $child) == 0 or die; \
+         open my $marker, \">\", \"{LAUNCH_MARKER}\" or die; \
+         print $marker \"$$ $child\\n\"; close $marker; \
+         sleep {ESCAPED_DESCENDANT_SECONDS}'"
+    );
+    let (process, mut output) = start_owned_process_with_recorder_for_test(
+        Arc::clone(&fixture.service),
+        fixture.worktree(),
+        "fixture-owner",
+        "process-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch { profile: Arc::new(shell(&script)), input: None, limits: limits() },
+        recorder,
+    )
+    .unwrap();
+    assert!(matches!(
+        tokio::time::timeout(WAIT, process.wait_started()).await.unwrap(),
+        Err(WorkerError::JoinFailed)
+    ));
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    let ids: Vec<i32> = fs::read_to_string(fixture.root.path().join(LAUNCH_MARKER))
+        .unwrap()
+        .split_whitespace()
+        .map(|id| id.parse().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    let descendant = Pid::from_raw(ids[1]).unwrap();
+    let survivor = test_kill_process_group(descendant);
+    let _stopped = kill_process_group(descendant, Signal::KILL);
+    assert!(survivor.is_ok());
+    assert!(has_group_signal_failure(&error.error));
+    assert_eq!(terminal(&drain(&mut output).await), WorkerOutcome::LaunchFailed {});
+    let snapshot = fixture.service.snapshot().unwrap();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(format!("{:?}", snapshot[0].status), "Quarantined");
+    assert!(fixture.occupied());
 }
 
 #[tokio::test]

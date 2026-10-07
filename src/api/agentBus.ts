@@ -3,7 +3,7 @@ import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { AGENT_BUS_RECENT_SEQUENCE } from '@/constants/agentBus'
 import { commands } from '@/types/generated/bindings'
 import type {
-  AgentRunId, BusChanged, BusConversationPage, BusDeliveryId, BusMailbox, BusMessage, BusPageRequest,
+  AgentRunId, BusChanged, BusConversationPage, BusDeliveryId, BusMailbox, BusMessage, BusPage, BusPageRequest,
   BusPrincipalId, BusReviewBridge, BusSubscription, MailboxMode, SendBusMessageRequest,
 } from '@/types/generated/bindings'
 
@@ -23,6 +23,14 @@ export async function getAgentBusMailboxes(runId: AgentRunId): Promise<BusMailbo
 
 export async function setAgentBusMailboxMode(runId: AgentRunId, principalId: BusPrincipalId, mode: MailboxMode): Promise<void> {
   unwrapIpc(await commands.setAgentBusMailboxMode(runId, principalId, mode), AgentBusApiError)
+}
+
+export async function listAgentBusHeldDeliveries(runId: AgentRunId, request: BusPageRequest): Promise<BusPage> {
+  return unwrapIpc(await commands.listAgentBusHeldDeliveries(runId, request), AgentBusApiError)
+}
+
+export async function releaseAgentBusHeldDelivery(runId: AgentRunId, principalId: BusPrincipalId, deliveryId: BusDeliveryId): Promise<void> {
+  unwrapIpc(await commands.releaseAgentBusHeldDelivery(runId, principalId, deliveryId), AgentBusApiError)
 }
 
 export async function bridgeReviewBusComment(reviewRef: string, commentId: string, body: string): Promise<BusReviewBridge> {

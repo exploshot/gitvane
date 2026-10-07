@@ -5,7 +5,7 @@ export const AGENT_BUS_INITIAL_SEQUENCE = 0
 export const AGENT_BUS_FOCUS_PAGE_BUDGET = 20
 export const AGENT_BUS_UNAVAILABLE_CODES = new Set([
   'agent_bus_storage_unavailable', 'agent_bus_unknown_principal',
-  'repository_not_found', 'repository_path_unavailable', 'repository_not_in_session', 'ipc',
+  'repo', 'repository_not_found', 'repository_path_unavailable', 'repository_not_in_session', 'ipc',
 ])
 
 export const AGENT_BUS_COPY = {
@@ -37,6 +37,8 @@ export const AGENT_BUS_COPY = {
   openReviewThread: 'Open in agent messages',
   reviewBridgeFailed: 'Review thread could not be opened in agent messages.',
   releaseHeld: 'Release held message',
+  heldMessages: 'Held messages',
+  moreHeld: 'Load more held messages',
   receipt: 'Delivery receipts',
   deliveryState: {
     pending: 'Pending',

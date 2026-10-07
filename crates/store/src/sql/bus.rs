@@ -1399,13 +1399,16 @@ pub(crate) fn release_held_bus_delivery(
     connection: &mut SqliteConnection,
     human_id: &str,
     delivery_id: &str,
+    recipient_id: Option<&str>,
 ) -> Result<Option<String>> {
     write_transaction(connection, RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
         require_human(connection, human_id)?;
         let recipient = diesel::sql_query(
-            "SELECT recipient_id FROM bus_deliveries WHERE id = ? AND state = 'held'",
+            "SELECT recipient_id FROM bus_deliveries WHERE id = ? AND state = 'held' AND (? IS NULL OR recipient_id = ?)",
         )
         .bind::<Text, _>(delivery_id)
+        .bind::<Nullable<Text>, _>(recipient_id)
+        .bind::<Nullable<Text>, _>(recipient_id)
         .get_result::<RecipientIdRow>(connection)
         .optional()
         .map_err(sql_err(RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -1413,9 +1416,11 @@ pub(crate) fn release_held_bus_delivery(
             return Ok(None);
         }
         let changed = diesel::sql_query(
-            "UPDATE bus_deliveries SET state = 'pending' WHERE id = ? AND state = 'held'",
+            "UPDATE bus_deliveries SET state = 'pending' WHERE id = ? AND state = 'held' AND (? IS NULL OR recipient_id = ?)",
         )
         .bind::<Text, _>(delivery_id)
+        .bind::<Nullable<Text>, _>(recipient_id)
+        .bind::<Nullable<Text>, _>(recipient_id)
         .execute(connection)
         .map_err(sql_err(RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT))?;
         if changed == 1 {

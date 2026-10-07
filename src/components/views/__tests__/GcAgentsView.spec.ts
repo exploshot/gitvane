@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 
 const busMocks = vi.hoisted(() => ({
   getAgentBusMailboxes: vi.fn(), setAgentBusMailboxMode: vi.fn(),
+  listAgentBusHeldDeliveries: vi.fn(), releaseAgentBusHeldDelivery: vi.fn(),
   listBusInbox: vi.fn(), listRecentBusInbox: vi.fn(), sendBusMessage: vi.fn(),
   getBusMailboxMode: vi.fn(), releaseHeldBusDelivery: vi.fn(), setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
 }))
@@ -53,6 +54,8 @@ beforeEach(() => {
   for (const mock of Object.values(busMocks)) mock.mockReset()
   busMocks.getAgentBusMailboxes.mockResolvedValue([])
   busMocks.setAgentBusMailboxMode.mockResolvedValue(undefined)
+  busMocks.listAgentBusHeldDeliveries.mockResolvedValue({ rows: [], nextSeq: 0, hasMore: false })
+  busMocks.releaseAgentBusHeldDelivery.mockResolvedValue(undefined)
   for (const mock of Object.values(commands)) mock.mockReset()
   mocks.listAgentRuns.mockResolvedValue({ rows: [agentRun()], nextCursor: null })
   mocks.getAgentRunReplay.mockResolvedValue(agentReplay())
@@ -75,6 +78,36 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: str
 }
 
 describe('GcAgentsView', () => {
+  it('lists and releases a delivery held before switching the run inbox back to Accept', async () => {
+    const runId = agentRun().runId
+    let mode = 'accept'
+    let held = false
+    busMocks.getAgentBusMailboxes.mockImplementation(async () => [{ principalId: runId, kind: 'agentRun', mode }])
+    busMocks.setAgentBusMailboxMode.mockImplementation(async (_runId, _principalId, nextMode) => {
+      mode = nextMode
+      if (nextMode === 'hold') held = true
+    })
+    busMocks.listAgentBusHeldDeliveries.mockImplementation(async () => ({
+      rows: held ? [{ id: 'held-delivery', messageId: 'held-message', threadId: 'thread',
+        sender: 'human', kind: 'note', state: 'held', sentAtMs: 1 }] : [],
+      nextSeq: held ? 1 : 0, hasMore: false,
+    }))
+    busMocks.releaseAgentBusHeldDelivery.mockImplementation(async () => { held = false })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('accept')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-mailboxes.held.agentRun"]').text()).toContain('held-message')
+    await wrapper.get('[data-ui="agent-mailboxes.held.agentRun"] button').trigger('click')
+    await flushPromises()
+    expect(busMocks.releaseAgentBusHeldDelivery).toHaveBeenCalledWith(runId, runId, 'held-delivery')
+    expect(wrapper.find('[data-ui="agent-mailboxes.held.agentRun"]').exists()).toBe(false)
+  })
+
   it('agents_view_changes_selected_inbox_mode', async () => {
     const runId = agentRun().runId
     busMocks.getAgentBusMailboxes.mockResolvedValue([
@@ -135,6 +168,22 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
     await flushPromises()
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
+  })
+
+  it('shows unavailable when the repository directory disappears after selection', async () => {
+    const runId = agentRun().runId
+    busMocks.getAgentBusMailboxes.mockResolvedValue([{ principalId: runId, kind: 'agentRun', mode: 'accept' }])
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    busMocks.setAgentBusMailboxMode.mockRejectedValueOnce(new AgentBusApiError({
+      code: 'repo', message: 'No such file or directory',
+    }))
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)

@@ -2,7 +2,7 @@ use crate::error::IpcError;
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
-    BusChanged, BusConversationPage, BusDelivery, BusDeliveryId, BusMailbox, BusMessage,
+    BusChanged, BusConversationPage, BusDelivery, BusDeliveryId, BusMailbox, BusMessage, BusPage,
     BusPageRequest, BusPrincipalId, BusReceipt, BusReviewBridge, BusSubscription, MailboxMode,
     SendBusMessageRequest,
 };
@@ -91,8 +91,37 @@ pub async fn set_agent_bus_mailbox_mode(
     state: State<'_, BusService>,
     runs: State<'_, Arc<RunServices>>,
 ) -> Result<(), IpcError> {
-    runs.get(run_id).await?;
-    Ok(state.set_run_mailbox_mode(run_id, principal_id, mode).await?)
+    Ok(runs.set_run_bus_mailbox_mode(state.inner().clone(), run_id, principal_id, mode).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_agent_bus_held_deliveries(
+    run_id: AgentRunId,
+    request: BusPageRequest,
+    state: State<'_, BusService>,
+    runs: State<'_, Arc<RunServices>>,
+) -> Result<BusPage, IpcError> {
+    Ok(runs.held_run_bus_page(&state, run_id, request).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn release_agent_bus_held_delivery(
+    run_id: AgentRunId,
+    principal_id: BusPrincipalId,
+    delivery_id: BusDeliveryId,
+    state: State<'_, BusService>,
+    runs: State<'_, Arc<RunServices>>,
+) -> Result<(), IpcError> {
+    let released = runs
+        .release_held_run_bus_delivery(state.inner().clone(), run_id, principal_id, delivery_id)
+        .await?;
+    if released {
+        Ok(())
+    } else {
+        Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference }.into())
+    }
 }
 
 #[tauri::command]

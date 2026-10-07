@@ -665,10 +665,16 @@ impl GuiBusStore {
         &self,
         human_id: String,
         delivery_id: String,
+        recipient_id: Option<String>,
     ) -> Result<Option<String>> {
         self.store
             .with_state(move |state| {
-                bus::release_held_bus_delivery(state.connection()?, &human_id, &delivery_id)
+                bus::release_held_bus_delivery(
+                    state.connection()?,
+                    &human_id,
+                    &delivery_id,
+                    recipient_id.as_deref(),
+                )
             })
             .await
     }

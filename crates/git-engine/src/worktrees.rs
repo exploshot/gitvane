@@ -1715,14 +1715,14 @@ pub struct WorktreePruneResult {
 pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     let repo = open_repository(repo_path)?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
-    let (recovered_staged_paths, mut unrecovered_staged_paths) = recover_staged_removals(&repo)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
-    let mut pruned = Vec::new();
     let mut checkout_parents = HashSet::new();
-    if let Some(parent) = repo.workdir().and_then(Path::parent) {
-        checkout_parents.insert(parent.to_path_buf());
+    if let Some(workdir) = repo.workdir() {
+        checkout_parents.insert(workdir.to_path_buf());
+        if let Some(parent) = workdir.parent() {
+            checkout_parents.insert(parent.to_path_buf());
+        }
     }
-
     for name in names.iter() {
         let name = name
             .map_err(|err| git_err(LIST_OPERATION, err))?
@@ -1731,6 +1731,17 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         if let Some(parent) = worktree.path().parent() {
             checkout_parents.insert(parent.to_path_buf());
         }
+    }
+
+    let (recovered_staged_paths, mut unrecovered_staged_paths) =
+        recover_staged_removals(&repo, &checkout_parents)?;
+    let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
+    let mut pruned = Vec::new();
+    for name in names.iter() {
+        let name = name
+            .map_err(|err| git_err(LIST_OPERATION, err))?
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
+        let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
             let record = worktree_record(&repo, &worktree)?;
             worktree.prune(None).map_err(|err| git_err(PRUNE_OPERATION, err))?;
@@ -1748,7 +1759,10 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     })
 }
 
-fn recover_staged_removals(repo: &Repository) -> Result<(Vec<String>, Vec<String>), Error> {
+fn recover_staged_removals(
+    repo: &Repository,
+    checkout_parents: &HashSet<PathBuf>,
+) -> Result<(Vec<String>, Vec<String>), Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     match std::fs::symlink_metadata(&recovery) {
         Ok(metadata) if metadata.is_dir() => {}
@@ -1772,15 +1786,15 @@ fn recover_staged_removals(repo: &Repository) -> Result<(Vec<String>, Vec<String
             continue;
         }
         let marker = entry.path();
-        let record = read_removal_record(&marker)?;
+        let record = read_removal_record(&marker);
         let result = match record {
             RemovalRecordRead::Checkout(record)
-                if removal_record_matches(repo, &marker, &record) =>
+                if removal_record_matches(repo, checkout_parents, &marker, &record) =>
             {
                 recover_staged_removal(&record, &marker)?
             }
             RemovalRecordRead::Admin(record)
-                if admin_removal_record_matches(repo, &marker, &record) =>
+                if admin_removal_record_matches(repo, checkout_parents, &marker, &record) =>
             {
                 recover_staged_admin(&record, &marker)?
             }
@@ -1789,7 +1803,10 @@ fn recover_staged_removals(repo: &Repository) -> Result<(Vec<String>, Vec<String
         match result {
             Some(path) => recovered.push(path),
             None => {
-                if !directory_missing(&marker, PRUNE_OPERATION)? {
+                if !matches!(
+                    std::fs::symlink_metadata(&marker),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                ) {
                     unrecovered.push(path_as_string(&marker, PRUNE_OPERATION)?);
                 }
             }
@@ -1800,52 +1817,61 @@ fn recover_staged_removals(repo: &Repository) -> Result<(Vec<String>, Vec<String
     Ok((recovered, unrecovered))
 }
 
-fn read_removal_record(path: &Path) -> Result<RemovalRecordRead, Error> {
-    let metadata = std::fs::symlink_metadata(path)
-        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+fn read_removal_record(path: &Path) -> RemovalRecordRead {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return RemovalRecordRead::Invalid;
+    };
     if !metadata.is_file() || metadata.len() > MAX_REMOVAL_RECORD_BYTES {
-        return Ok(RemovalRecordRead::Invalid);
+        return RemovalRecordRead::Invalid;
     }
-    let file = std::fs::File::open(path)
-        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-    if !file
-        .metadata()
-        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
-        .is_file()
-    {
-        return Ok(RemovalRecordRead::Invalid);
+    let Ok(file) = std::fs::File::open(path) else {
+        return RemovalRecordRead::Invalid;
+    };
+    let Ok(opened) = file.metadata() else {
+        return RemovalRecordRead::Invalid;
+    };
+    if !opened.is_file() {
+        return RemovalRecordRead::Invalid;
     }
     let mut bytes = Vec::new();
-    file.take(MAX_REMOVAL_RECORD_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-    if bytes.len() as u64 > MAX_REMOVAL_RECORD_BYTES {
-        return Ok(RemovalRecordRead::Invalid);
+    if file.take(MAX_REMOVAL_RECORD_BYTES + 1).read_to_end(&mut bytes).is_err() {
+        return RemovalRecordRead::Invalid;
     }
-    let name = path
-        .file_name()
-        .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY))?;
+    if bytes.len() as u64 > MAX_REMOVAL_RECORD_BYTES {
+        return RemovalRecordRead::Invalid;
+    }
+    let Some(name) = path.file_name() else {
+        return RemovalRecordRead::Invalid;
+    };
     if name.to_string_lossy().starts_with(REMOVAL_ADMIN_STAGING_PREFIX) {
         match serde_json::from_slice(&bytes) {
-            Ok(record) => Ok(RemovalRecordRead::Admin(record)),
-            Err(_) => Ok(RemovalRecordRead::Invalid),
+            Ok(record) => RemovalRecordRead::Admin(record),
+            Err(_) => RemovalRecordRead::Invalid,
         }
     } else {
         match serde_json::from_slice(&bytes) {
-            Ok(record) => Ok(RemovalRecordRead::Checkout(record)),
-            Err(_) => Ok(RemovalRecordRead::Invalid),
+            Ok(record) => RemovalRecordRead::Checkout(record),
+            Err(_) => RemovalRecordRead::Invalid,
         }
     }
 }
 
-fn removal_record_matches(repo: &Repository, marker: &Path, record: &RemovalRecord) -> bool {
+fn removal_record_matches(
+    repo: &Repository,
+    checkout_parents: &HashSet<PathBuf>,
+    marker: &Path,
+    record: &RemovalRecord,
+) -> bool {
     let Some(checkout_parent) = record.checkout.parent() else {
         return false;
     };
     let Some(admin_name) = record.admin.file_name() else {
         return false;
     };
+    let staging_root = checkout_parent.join(REMOVAL_STAGING_DIRECTORY);
     record.version == REMOVAL_RECORD_VERSION
+        && checkout_parents.contains(checkout_parent)
+        && std::fs::symlink_metadata(&staging_root).is_ok_and(|metadata| metadata.is_dir())
         && record.checkout.is_absolute()
         && record.staging.is_absolute()
         && record.admin.is_absolute()
@@ -1853,8 +1879,7 @@ fn removal_record_matches(repo: &Repository, marker: &Path, record: &RemovalReco
         && ![&record.checkout, &record.staging, &record.admin, &record.staged_admin]
             .iter()
             .any(|path| has_parent_component(path))
-        && record.staging.parent()
-            == Some(checkout_parent.join(REMOVAL_STAGING_DIRECTORY).as_path())
+        && record.staging.parent() == Some(staging_root.as_path())
         && record.staging.file_name() == marker.file_name()
         && record.admin == repo.commondir().join(WORKTREE_ADMIN_DIR).join(admin_name)
         && record.staged_admin.parent() == Some(repo.commondir())
@@ -1866,13 +1891,18 @@ fn removal_record_matches(repo: &Repository, marker: &Path, record: &RemovalReco
 
 fn admin_removal_record_matches(
     repo: &Repository,
+    checkout_parents: &HashSet<PathBuf>,
     marker: &Path,
     record: &AdminRemovalRecord,
 ) -> bool {
     let Some(admin_name) = record.admin.file_name() else {
         return false;
     };
+    let Some(checkout_parent) = record.checkout.parent() else {
+        return false;
+    };
     record.version == REMOVAL_RECORD_VERSION
+        && checkout_parents.contains(checkout_parent)
         && record.checkout.is_absolute()
         && record.admin.is_absolute()
         && record.staged_admin.is_absolute()
@@ -1961,8 +1991,9 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
             return Ok(None);
         }
         if staging == RemovalMatch::Present {
-            remove_staged_directory(&record.staging)
-                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            if std::fs::remove_dir(&record.staging).is_err() {
+                return Ok(None);
+            }
         }
         remove_removal_record(marker, PRUNE_OPERATION)?;
         return Ok(None);
@@ -1976,8 +2007,9 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     }
     if staging == RemovalMatch::Present {
-        remove_staged_directory(&record.staging)
-            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+        if std::fs::remove_dir(&record.staging).is_err() {
+            return Ok(None);
+        }
     }
     if staged_admin == RemovalMatch::Present || admin == RemovalMatch::Present {
         remove_staged_directory(&record.staged_admin)
@@ -2007,7 +2039,18 @@ fn list_unrecovered_staged_removals(
     }
     for parent in checkout_parents {
         let staging_root = parent.join(REMOVAL_STAGING_DIRECTORY);
+        let staging_root_is_directory = match std::fs::symlink_metadata(&staging_root) {
+            Ok(metadata) if metadata.is_dir() => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Ok(_) | Err(_) => {
+                paths.insert(path_as_string(&staging_root, PRUNE_OPERATION)?);
+                false
+            }
+        };
         for root in [parent.as_path(), staging_root.as_path()] {
+            if root == staging_root.as_path() && !staging_root_is_directory {
+                continue;
+            }
             let entries = match std::fs::read_dir(root) {
                 Ok(entries) => entries,
                 Err(error)

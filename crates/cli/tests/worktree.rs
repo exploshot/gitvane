@@ -610,10 +610,42 @@ fn worktree_prune_lists_unrecovered_staging_without_deleting_it() {
     let output = gv_in(&fixture.path, ["worktree", "prune"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let human = String::from_utf8(output.stdout).unwrap();
-    assert!(human.contains(&format!("Unrecovered staged directory {}", legacy.display())));
-    assert!(human.contains(&format!("Unrecovered staged directory {}", staging_dir.display())));
+    assert!(human.contains(&format!("Unrecovered staging path {}", legacy.display())));
+    assert!(human.contains(&format!("Unrecovered staging path {}", staging_dir.display())));
     assert!(legacy.join(STAGED_FILE).exists());
     assert!(staging_dir.join(STAGED_FILE).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_prune_reports_unreadable_record_path_in_json_and_human_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+    const RECORD_PREFIX: &str = "gitvane-worktree-removal-";
+    const UNREADABLE_MODE: u32 = 0o000;
+
+    let fixture = common::repository();
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let recovery = repo.commondir().join(RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(format!("{RECORD_PREFIX}unreadable"));
+    std::fs::write(&marker, b"unreadable record").unwrap();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(UNREADABLE_MODE)).unwrap();
+    assert!(std::fs::File::open(&marker).is_err());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    assert_eq!(reply["result"]["data"]["unrecoveredStagedPaths"], serde_json::json!([marker]));
+    assert!(marker.exists());
+
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let human = String::from_utf8(output.stdout).unwrap();
+    assert!(human.contains(&format!("Unrecovered staging path {}", marker.display())));
+    assert!(marker.exists());
 }
 
 #[cfg(unix)]

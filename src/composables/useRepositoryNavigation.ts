@@ -3,6 +3,7 @@ import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
+import { INDEX_POLL_MS } from '@/composables/useIndexedHistory'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { isCommitNodeArray, useRepositoryStore } from '@/stores/repository'
@@ -90,50 +91,78 @@ export function useRepositoryNavigation() {
     if (!resuming) shell.managingWorktrees = false
     const loaded = await repository.loadRepository(repoPath, tabId)
     if (loaded.status === 'unavailable') return loaded
-    const current = repository.resolveTab(tabId)
-    if (current?.state.repoPath === repoPath && current.state.loadState === 'ready') {
-      if (selection !== null && current.handles.loadGeneration === selection.loadGeneration + 1) {
-        const restoredGeneration = current.handles.loadGeneration
+    const reloaded = repository.resolveTab(tabId)
+    if (reloaded?.state.repoPath === repoPath && reloaded.state.loadState === 'ready') {
+      if (selection !== null && reloaded.handles.loadGeneration === selection.loadGeneration + 1) {
+        const restoredGeneration = reloaded.handles.loadGeneration
+        const reloadedSha = reloaded.state.selectedSha
+        const reloadedPath = reloaded.state.selectedPath
+        let expectedHistory = reloaded.state.historySelection
+        const reloadedDiffGeneration = reloaded.handles.commitDiffGeneration
         const history = selection.historySelection
         const stillCurrent = () => {
           const live = repository.resolveTab(tabId)
           return live !== null && live.state.repoPath === repoPath && live.state.loadState === 'ready'
-            && live.handles.loadGeneration === restoredGeneration
+            && live.handles.loadGeneration === restoredGeneration ? live : null
         }
-        let snapshot: Promise<string | null> | null = null
+        const restorableSelection = () => {
+          const live = stillCurrent()
+          return live !== null && live.state.selectedSha === reloadedSha && live.state.selectedPath === reloadedPath
+            && live.state.historySelection === expectedHistory
+            && live.handles.commitDiffGeneration === reloadedDiffGeneration ? live : null
+        }
+        let snapshot: Promise<{ token: string; complete: boolean } | null> | null = null
         const renewedNode = async (sha: string) => {
-          const graphNode = current.state.commitGraph.find(node => node.sha === sha)
+          const live = restorableSelection()
+          if (live === null) return null
+          const graphNode = live.state.commitGraph.find(node => node.sha === sha)
           if (graphNode !== undefined) return graphNode
           try {
             snapshot ??= commands.getCommitIndexStatus(repoPath, null, false).then(result =>
-              result.status === 'ok' && typeof result.data?.snapshot === 'string' ? result.data.snapshot : null)
-            const token = await snapshot
-            if (token === null || !stillCurrent()) return null
-            const position = await commands.getCommitPosition(repoPath, token, sha)
-            if (position.status === 'error' || position.data === null || !Number.isSafeInteger(position.data)
-              || position.data < 0 || !stillCurrent()) return null
-            const range = await commands.getCommitRange(repoPath, token, position.data, 1, null)
-            if (range.status === 'error' || !stillCurrent() || range.data.snapshot !== token
-              || range.data.start !== position.data || !isCommitNodeArray(range.data.nodes)
-              || range.data.nodes.length !== 1) return null
-            const node = range.data.nodes[0]
-            return node?.sha === sha ? node : null
+              result.status === 'ok' && typeof result.data?.snapshot === 'string'
+                && typeof result.data.isComplete === 'boolean'
+                ? { token: result.data.snapshot, complete: result.data.isComplete } : null)
+            let index = await snapshot
+            while (index !== null && restorableSelection() !== null) {
+              const position = await commands.getCommitPosition(repoPath, index.token, sha)
+              if (position.status === 'error' || restorableSelection() === null) return null
+              if (position.data !== null) {
+                if (!Number.isSafeInteger(position.data) || position.data < 0) return null
+                const range = await commands.getCommitRange(repoPath, index.token, position.data, 1, null)
+                if (range.status === 'error' || restorableSelection() === null || range.data.snapshot !== index.token
+                  || range.data.start !== position.data || !isCommitNodeArray(range.data.nodes)
+                  || range.data.nodes.length !== 1) return null
+                const node = range.data.nodes[0]
+                return node?.sha === sha ? node : null
+              }
+              if (index.complete) return null
+              await new Promise<void>(resolve => setTimeout(resolve, INDEX_POLL_MS))
+              if (restorableSelection() === null) return null
+              const progress = await commands.getCommitIndexProgress(repoPath, index.token)
+              if (progress.status === 'error' || restorableSelection() === null
+                || progress.data.snapshot !== index.token || typeof progress.data.isComplete !== 'boolean') return null
+              index = { token: index.token, complete: progress.data.isComplete }
+            }
           } catch {
             return null
           }
+          return null
         }
         const historyNode = history?.repoPath === repoPath ? await renewedNode(history.sha) : null
-        if (history !== null && historyNode !== null && stillCurrent()) {
-          current.state.historySelection = { ...history, loadGeneration: restoredGeneration, node: historyNode }
+        const historyTab = restorableSelection()
+        if (history !== null && historyNode !== null && historyTab !== null) {
+          historyTab.state.historySelection = { ...history, loadGeneration: restoredGeneration, node: historyNode }
+          expectedHistory = historyTab.state.historySelection
         }
         const selectedNode = selection.selectedSha === null ? null : await renewedNode(selection.selectedSha)
-        if (selectedNode !== null && stillCurrent()) {
-          if (!current.state.commitGraph.some(node => node.sha === selectedNode.sha)) {
+        const selectedTab = restorableSelection()
+        if (selectedNode !== null && selectedTab !== null) {
+          if (!selectedTab.state.commitGraph.some(node => node.sha === selectedNode.sha)) {
             repository.rememberIndexedCommit(selectedNode, tabId)
           }
           await repository.selectCommit(selectedNode.sha, tabId)
           const selected = repository.resolveTab(tabId)
-          if (selected !== null && selected.state.repoPath === repoPath
+          if (selected !== null && selected.state.repoPath === repoPath && selected.state.loadState === 'ready'
             && selected.handles.loadGeneration === restoredGeneration
             && selected.state.selectedSha === selectedNode.sha && selection.selectedPath !== null
             && selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {

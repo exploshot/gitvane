@@ -1011,7 +1011,7 @@ else:
 
         def audit(container, budget):
             audit_deadlines.append(budget)
-            if budget == deadline:
+            if budget > audit_deadlines[0]:
                 final_audits.append(container)
                 return [name] if len(final_audits) == 1 else []
             return []
@@ -1024,6 +1024,44 @@ else:
         self.assertEqual(len(final_audits), 2)
         self.assertLess(remove.call_args_list[0].args[1], deadline)
         self.assertTrue(all(budget <= deadline for budget in audit_deadlines))
+
+    def test_container_cleanup_reserves_confirmation_after_slow_final_removal(self):
+        name = 'gitvane-e2e-012345abcdef'
+        clock = [0.0]
+        deadline = auto_fast_full.CLEANUP_BUDGET_SECONDS
+        removal_deadlines = []
+        audit_deadlines = []
+        present = [True]
+
+        def remove(container, budget):
+            removal_deadlines.append(budget)
+            if len(removal_deadlines) == 1:
+                return False
+            clock[0] = budget
+            present[0] = False
+            return True
+
+        def audit(container, budget):
+            audit_deadlines.append(budget)
+            if clock[0] >= budget:
+                raise RuntimeError('confirmation exceeded its budget')
+            if budget == removal_deadlines[0]:
+                return []
+            return [name] if present[0] else []
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        with patch.object(auto_fast_full.time, 'monotonic', side_effect=lambda: clock[0]):
+            with patch.object(auto_fast_full.time, 'sleep', side_effect=advance):
+                with patch.object(auto_fast_full, 'POLL_SECONDS', deadline):
+                    with patch.object(auto_fast_full, 'remove_container', side_effect=remove):
+                        with patch.object(auto_fast_full, 'audit_container', side_effect=audit):
+                            self.assertEqual(auto_fast_full.cleanup_container(name, deadline), [])
+        self.assertEqual(len(removal_deadlines), 2)
+        self.assertLess(removal_deadlines[0], removal_deadlines[1])
+        self.assertLess(removal_deadlines[1], deadline)
+        self.assertEqual(audit_deadlines[-2:], [removal_deadlines[1], deadline])
 
     def test_cleanup_reports_container_and_host_audit_failures(self):
         with tempfile.TemporaryDirectory() as directory:

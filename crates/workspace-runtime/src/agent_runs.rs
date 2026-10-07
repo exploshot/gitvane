@@ -41,6 +41,7 @@ use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::agent_tooling::{CliSessionId, LimitSignal, ModelField};
 use shared_types::microvm::GuestExit;
+use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
@@ -637,6 +638,57 @@ impl RunServices {
                 Err(error) => eprintln!("agent run recovery completion unavailable: {error}"),
             }
         }
+    }
+
+    async fn retry_unsettled_microvm_recoveries(&self) -> Result<bool> {
+        if self.runner.isolation() != IsolationClass::MicroVm {
+            return Ok(false);
+        }
+        let records = self.store.list_unsettled_microvms().await?;
+        let mut attempted = HashSet::new();
+        let mut pending = false;
+        for record in records {
+            if record.session.state != MicroVmState::Stopping {
+                continue;
+            }
+            let run = match self.store.get_agent_run(record.session.run_id).await {
+                Ok(run) => run,
+                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => continue,
+                Err(error) => return Err(error),
+            };
+            if !matches!(
+                run.run.state,
+                RunState::Completed | RunState::Failed | RunState::Cancelled
+            ) || run.run.required_isolation != IsolationClass::MicroVm
+                || run.lease_fence != Some(record.run_fence)
+                || !attempted.insert(record.session.run_id)
+            {
+                continue;
+            }
+            let fence = match RepositoryLeaseFence::new(record.run_fence) {
+                Ok(fence) => fence,
+                Err(error) => {
+                    eprintln!("agent run recovery fence invalid: {error}");
+                    continue;
+                }
+            };
+            match self.runner.recover_lost(run.run.run_id, run.run.attempt, fence).await {
+                Ok(Some(proof))
+                    if proof.matches_attempt(run.run.run_id, run.run.attempt, fence) =>
+                {
+                    if let Err(error) = self.runner.complete_recovery(proof).await {
+                        eprintln!("agent run recovery completion unavailable: {error}");
+                        pending = true;
+                    }
+                }
+                Ok(_) => pending = true,
+                Err(error) => {
+                    eprintln!("agent run recovery proof unavailable: {error}");
+                    pending = true;
+                }
+            }
+        }
+        Ok(pending)
     }
 
     #[cfg(feature = "test-support")]
@@ -2872,6 +2924,7 @@ impl RunServices {
     }
 
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
+        let recovery_pending = self.retry_unsettled_microvm_recoveries().await?;
         if self.reconciled.load(Ordering::Acquire) {
             self.reconcile_terminal_recovery().await;
             self.retry_pending_recovery_proofs().await;
@@ -3117,7 +3170,11 @@ impl RunServices {
                     self.reconciled.store(true, Ordering::Release);
                     #[cfg(feature = "test-support")]
                     self.state_notify.notify_waiters();
-                    if queued || waiting || !self.pending_recovery_proofs.lock().await.is_empty() {
+                    if queued
+                        || waiting
+                        || recovery_pending
+                        || !self.pending_recovery_proofs.lock().await.is_empty()
+                    {
                         self.start_queue_worker();
                         self.queue_notify.notify_one();
                     }
@@ -3139,6 +3196,9 @@ impl RunServices {
                 }
                 services.reconcile_terminal_recovery().await;
                 services.retry_pending_recovery_proofs().await;
+                if let Err(error) = services.retry_unsettled_microvm_recoveries().await {
+                    eprintln!("agent run microVM retirement retry failed: {error}");
+                }
                 let interval = match services.drain_queue().await {
                     Ok(true) => QUEUE_RETRY_INTERVAL,
                     Ok(false) => QUEUE_IDLE_INTERVAL,

@@ -36,7 +36,9 @@ use shared_types::agent_tooling::{
     AgentRole, CliSessionId, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, ModelField,
     PositiveTimestamp, ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
 };
-use shared_types::microvm::{SessionEvent, TeardownReport};
+use shared_types::microvm::{
+    GuestArchitecture, MicroVmState, SessionDescription, SessionEvent, TeardownReport,
+};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
@@ -52,7 +54,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::{AccountRegistryMutation, open_app_sql_store};
+use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_bus::BusService;
@@ -149,6 +151,13 @@ const LIMIT_RETRY_ATTEMPTS: u64 = 1;
 const FAILED_TERMINAL_TRANSITIONS: usize = 6;
 const ONE_RECONCILE_FAILURE: usize = 1;
 const SUCCESSFUL_RETIREMENT_ATTEMPTS: usize = 2;
+const FIRST_RUN_ATTEMPT: u64 = 1;
+const EXPECTED_PENDING_MICROVM_RECORDS: usize = 1;
+const EXPECTED_RESTART_RETIREMENTS: usize = 1;
+const MICROVM_GUEST_DIGEST: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const RECOVERED_PROCESS_IDENTITY: &str = "recovered-process";
+const RECOVERED_WORKTREE_IDENTITY: &str = "recovered-worktree";
 const LIMIT_RECORD: &str = "{\"type\":\"system\",\"subtype\":\"api_retry\",\"error_status\":429}";
 const TERMINAL_LIMIT_RECORD: &str = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
 const CODEX_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
@@ -359,6 +368,89 @@ struct CompletionRetryRunner {
     direct: DirectProcessRunner,
     attempts: Arc<AtomicUsize>,
     completed: Arc<AtomicBool>,
+}
+
+struct PersistedRetirementRunner {
+    store: Arc<store::SqlStore>,
+    fail_retirement: bool,
+    retirements: Arc<AtomicUsize>,
+}
+
+impl AgentRunner for PersistedRetirementRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let run_id = context.run_id;
+        Box::pin(async move {
+            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        let run_id = handle.run_id();
+        Box::pin(async move {
+            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
+        })
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        let run_id = handle.run_id();
+        Box::pin(async move {
+            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
+        })
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: shared_types::agent_runtime::RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        let store = Arc::clone(&self.store);
+        Box::pin(async move {
+            let records = store.list_unsettled_microvms().await?;
+            Ok(records
+                .iter()
+                .any(|record| {
+                    record.session.run_id == run_id
+                        && record.run_fence == fence.get()
+                        && record.session.state == MicroVmState::Stopping
+                })
+                .then(|| agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+        })
+    }
+
+    fn complete_recovery(&self, proof: agents::RunnerStopProof) -> AgentRunFuture<()> {
+        let store = Arc::clone(&self.store);
+        let fail_retirement = self.fail_retirement;
+        let retirements = Arc::clone(&self.retirements);
+        Box::pin(async move {
+            retirements.fetch_add(1, Ordering::AcqRel);
+            if fail_retirement {
+                return Err(Error::AgentRun { reason: AgentRunError::Persistence });
+            }
+            let records = store.list_unsettled_microvms().await?;
+            for record in records.into_iter().filter(|record| {
+                record.session.state == MicroVmState::Stopping
+                    && proof.matches_attempt(
+                        record.session.run_id,
+                        shared_types::agent_runtime::RunAttempt::new(FIRST_RUN_ATTEMPT),
+                        RepositoryLeaseFence::new(record.run_fence).expect("recorded fence"),
+                    )
+            }) {
+                store
+                    .transition_microvm_state(
+                        record.session.session_id,
+                        MicroVmState::Stopping,
+                        MicroVmState::Stopped,
+                    )
+                    .await?;
+            }
+            Ok(())
+        })
+    }
 }
 
 impl AgentRunner for CompletionRetryRunner {
@@ -1296,7 +1388,16 @@ async fn wait_for_run_lease_release(fixture: &Fixture, run_id: AgentRunId) {
 }
 
 async fn prepare_for_restart(fixture: &Fixture) -> store::AgentRunRecord {
-    let queued = fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("run");
+    prepare_for_restart_with_isolation(fixture, IsolationClass::DirectProcess).await
+}
+
+async fn prepare_for_restart_with_isolation(
+    fixture: &Fixture,
+    isolation: IsolationClass,
+) -> store::AgentRunRecord {
+    let mut request = request(&fixture.path);
+    request.required_isolation = isolation;
+    let queued = fixture.services.admit_queued_for_test(request).await.expect("run");
     let current = fixture.store.get_agent_run(queued.run_id).await.expect("queued row");
     let hold = hold_run_lease(fixture, queued.run_id);
     let record = hold.grant().record();
@@ -5672,6 +5773,105 @@ async fn reconciliation_retries_recovery_retirement_after_terminal_commit() {
     .await
     .expect("retirement deadline");
     assert!(attempts.load(Ordering::Acquire) >= SUCCESSFUL_RETIREMENT_ATTEMPTS);
+}
+
+#[tokio::test]
+async fn restart_retires_terminal_microvm_recovery_record() {
+    let fixture = microvm_fixture().await;
+    let prepared = prepare_for_restart_with_isolation(&fixture, IsolationClass::MicroVm).await;
+    let fence = prepared.lease_fence.expect("run fence");
+    let description = SessionDescription::new(
+        prepared.run.run_id,
+        IsolationClass::MicroVm,
+        GuestArchitecture::X86_64,
+        MICROVM_GUEST_DIGEST.to_owned(),
+    )
+    .expect("session description");
+    let session_id = description.session_id.clone();
+    fixture
+        .store
+        .record_microvm_preparing(NewMicroVmRecord {
+            session: description,
+            run_fence: fence,
+            sidecar_digest: None,
+            process_identity: RECOVERED_PROCESS_IDENTITY.to_owned(),
+            scratch_path: fixture._scratch.path().to_str().expect("scratch path").to_owned(),
+            worktree_identity: RECOVERED_WORKTREE_IDENTITY.to_owned(),
+        })
+        .await
+        .expect("record microVM");
+    fixture
+        .store
+        .transition_microvm_state(session_id.clone(), MicroVmState::Preparing, MicroVmState::Failed)
+        .await
+        .expect("failed microVM");
+    fixture
+        .store
+        .transition_microvm_state(session_id.clone(), MicroVmState::Failed, MicroVmState::Stopping)
+        .await
+        .expect("stopping microVM");
+    let Fixture { _scratch: scratch, scope, services: original, scheduler, store, .. } = fixture;
+    drop(original);
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    let first_retirements = Arc::new(AtomicUsize::new(0));
+    let services = RunServices::new(
+        Arc::clone(&scope),
+        Arc::clone(&store),
+        scheduler.clone(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        microvm_config(),
+    )
+    .expect("run services")
+    .with_runner_for_test(Arc::new(PersistedRetirementRunner {
+        store: Arc::clone(&store),
+        fail_retirement: true,
+        retirements: Arc::clone(&first_retirements),
+    }));
+    let first = services.reconcile().await.expect("first reconciliation");
+    assert_eq!(first.examined, 1);
+    assert_eq!(first.settled, 1);
+    assert_eq!(
+        store.get_agent_run(prepared.run.run_id).await.expect("run").run.state,
+        RunState::Failed
+    );
+    let pending = store.list_unsettled_microvms().await.expect("microVM records");
+    assert_eq!(pending.len(), EXPECTED_PENDING_MICROVM_RECORDS);
+    assert_eq!(pending[0].session.state, MicroVmState::Stopping);
+    assert!(first_retirements.load(Ordering::Acquire) >= EXPECTED_RESTART_RETIREMENTS);
+    drop(services);
+    drop(store);
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("restart lease service"),
+    );
+    let restarted_retirements = Arc::new(AtomicUsize::new(0));
+    let restarted = RunServices::new(
+        scope,
+        Arc::clone(&reopened),
+        scheduler,
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        microvm_config(),
+    )
+    .expect("restarted services")
+    .with_runner_for_test(Arc::new(PersistedRetirementRunner {
+        store: Arc::clone(&reopened),
+        fail_retirement: false,
+        retirements: Arc::clone(&restarted_retirements),
+    }));
+    let second = restarted.reconcile().await.expect("restart reconciliation");
+    assert_eq!(second.examined, 0);
+    assert_eq!(restarted_retirements.load(Ordering::Acquire), EXPECTED_RESTART_RETIREMENTS);
+    assert!(reopened.list_unsettled_microvms().await.expect("settled records").is_empty());
+    assert_eq!(
+        reopened.get_agent_run(prepared.run.run_id).await.expect("terminal run").run.state,
+        RunState::Failed
+    );
 }
 
 #[tokio::test]

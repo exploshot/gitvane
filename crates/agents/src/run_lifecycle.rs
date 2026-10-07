@@ -1751,24 +1751,6 @@ impl RunLifecycle {
                 )
                 .await;
         }
-        if let Some(proof) = proof
-            && let Err(error) = self.runner.complete_recovery(proof).await
-        {
-            eprintln!("agent run recovery completion unavailable: {error}");
-            if current.run.state == RunState::RecoveryBlocked
-                && current.run.failure == Some(RunFailure::StopUnconfirmed)
-            {
-                return Ok(current);
-            }
-            return self
-                .transition(
-                    current.run.run_id,
-                    current.run.revision,
-                    RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
-                    now_ms,
-                )
-                .await;
-        }
         if current.run.worktree_id.is_some()
             && let Err(error) = self.inspect_worktree(&current, &scope).await
         {
@@ -1781,6 +1763,11 @@ impl RunLifecycle {
                         now_ms,
                     )
                     .await?;
+                if let Some(proof) = proof
+                    && let Err(error) = self.runner.complete_recovery(proof).await
+                {
+                    eprintln!("agent run recovery completion unavailable: {error}");
+                }
                 let cleaned = self
                     .transition(
                         failed.run.run_id,
@@ -1808,6 +1795,11 @@ impl RunLifecycle {
         };
         let settled =
             self.transition(current.run.run_id, current.run.revision, transition, now_ms).await?;
+        if let Some(proof) = proof
+            && let Err(error) = self.runner.complete_recovery(proof).await
+        {
+            eprintln!("agent run recovery completion unavailable: {error}");
+        }
         if settled.run.state == RunState::Failed && settled.run.worktree_id.is_some() {
             self.transition(
                 settled.run.run_id,

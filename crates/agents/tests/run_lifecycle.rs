@@ -16,7 +16,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::CliSessionId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use store::{AgentRunRecord, open_app_sql_store};
 
@@ -359,6 +359,70 @@ impl AgentRunner for FencedRunner {
 
 struct CompletionRetryRunner {
     attempts: Arc<AtomicUsize>,
+}
+
+struct TransitionConflictRunner {
+    store: Arc<store::SqlStore>,
+    injected: Arc<AtomicBool>,
+    retired: Arc<AtomicBool>,
+}
+
+impl AgentRunner for TransitionConflictRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::DirectProcess
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        FencedRunner(self.isolation()).start(context)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        FencedRunner(self.isolation()).inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        FencedRunner(self.isolation()).stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        let store = Arc::clone(&self.store);
+        let injected = Arc::clone(&self.injected);
+        let retired = Arc::clone(&self.retired);
+        Box::pin(async move {
+            if !injected.swap(true, Ordering::AcqRel) {
+                let current = store.get_agent_run(run_id).await?;
+                let (next, step) = apply_run_transition(
+                    &current,
+                    &RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                    NEXT_TIME,
+                )?;
+                store.transition_agent_run(run_id, current.run.revision, next, step).await?;
+            }
+            Ok((!retired.load(Ordering::Acquire))
+                .then(|| agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+        })
+    }
+
+    fn complete_recovery(&self, proof: agents::RunnerStopProof) -> AgentRunFuture<()> {
+        let store = Arc::clone(&self.store);
+        let retired = Arc::clone(&self.retired);
+        Box::pin(async move {
+            let current = store.get_agent_run(run_id()).await?;
+            assert_eq!(current.run.state, RunState::Failed);
+            assert!(proof.matches_attempt(
+                current.run.run_id,
+                current.run.attempt,
+                RepositoryLeaseFence::new(FIRST_FENCE).expect("fence")
+            ));
+            retired.store(true, Ordering::Release);
+            Ok(())
+        })
+    }
 }
 
 impl AgentRunner for CompletionRetryRunner {
@@ -807,7 +871,7 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
 }
 
 #[tokio::test]
-async fn reconciliation_retries_completion_before_terminal_settlement() {
+async fn reconciliation_keeps_terminal_state_when_retirement_fails() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
@@ -819,7 +883,7 @@ async fn reconciliation_retries_completion_before_terminal_settlement() {
         Arc::new(CompletionRetryRunner { attempts: Arc::clone(&attempts) }),
     );
     let lease = Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE));
-    let blocked = lifecycle
+    let settled = lifecycle
         .reconcile_one(
             prepared,
             RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
@@ -827,10 +891,46 @@ async fn reconciliation_retries_completion_before_terminal_settlement() {
             NEXT_TIME,
         )
         .await
-        .expect("recovery remains retryable");
-    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
-    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+        .expect("terminal transition persists");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
     assert_eq!(attempts.load(Ordering::Acquire), 1);
+    let persisted = store.get_agent_run(run_id()).await.expect("persisted terminal run");
+    assert_eq!(persisted.run.state, RunState::Failed);
+}
+
+#[tokio::test]
+async fn reconciliation_retains_proof_when_terminal_transition_conflicts() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
+    let prepared =
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let injected = Arc::new(AtomicBool::new(false));
+    let retired = Arc::new(AtomicBool::new(false));
+    let lifecycle = RunLifecycle::new(
+        Arc::clone(&store),
+        Arc::new(TransitionConflictRunner {
+            store: Arc::clone(&store),
+            injected: Arc::clone(&injected),
+            retired: Arc::clone(&retired),
+        }),
+    );
+    let lease = Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE));
+    assert!(matches!(
+        lifecycle
+            .reconcile_one(
+                prepared,
+                RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
+                ReconcileObservation::LostHandle,
+                NEXT_TIME,
+            )
+            .await,
+        Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+    ));
+    assert!(!retired.load(Ordering::Acquire));
+    let blocked = store.get_agent_run(run_id()).await.expect("retryable run");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
     let settled = lifecycle
         .reconcile_one(
             blocked,
@@ -839,10 +939,9 @@ async fn reconciliation_retries_completion_before_terminal_settlement() {
             NEXT_TIME,
         )
         .await
-        .expect("retry completion");
+        .expect("retry transition");
     assert_eq!(settled.run.state, RunState::Failed);
-    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
-    assert_eq!(attempts.load(Ordering::Acquire), 2);
+    assert!(retired.load(Ordering::Acquire));
 }
 
 #[test]

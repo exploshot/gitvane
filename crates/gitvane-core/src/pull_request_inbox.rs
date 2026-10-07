@@ -516,6 +516,11 @@ async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: Pr
     for account in accounts {
         let lock = gate.account_lock(&account.id.connection_id).await;
         let _held = lock.lock().await;
+        let _account_lock = pull_request_inbox_sweep::acquire_account_inbox_lock(
+            store,
+            &account.id.provider_account_id,
+        )
+        .await?;
         let now = clock.unix_seconds()?;
         let claim = store
             .claim_pull_request_inbox_poll(

@@ -15,6 +15,24 @@ pub const PR_INBOX_BUCKETS: [PrInboxBucket; 2] =
     [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested];
 const MISSING_POLL_SCHEDULE: &str = "inbox account poll schedule is missing";
 const POLL_DELAY_UNREPRESENTABLE: &str = "inbox account poll delay is unrepresentable";
+const INBOX_LOCK_TASK_FAILED: &str = "inbox account lock task failed";
+const INBOX_LOCK_OPERATION: &str = "pull_request_inbox_lock";
+const INBOX_LOCK_TABLE: &str = "pull_request_inbox_state";
+
+pub async fn acquire_account_inbox_lock(
+    store: &SqlStore,
+    account: &RecordId,
+) -> Result<store::PullRequestInboxLockGuard, Error> {
+    let lock = store.pull_request_inbox_lock();
+    let account = account.clone();
+    tokio::task::spawn_blocking(move || lock.acquire(&account)).await.map_err(|error| {
+        Error::Store {
+            operation: INBOX_LOCK_OPERATION,
+            table: INBOX_LOCK_TABLE.to_owned(),
+            detail: format!("{INBOX_LOCK_TASK_FAILED}: {error}"),
+        }
+    })?
+}
 
 pub struct InboxPage<C> {
     pub observations: Vec<PullRequestInboxObservation>,
@@ -270,6 +288,7 @@ pub async fn sweep_connected_accounts<S: InboxPageSource>(
     for account in accounts {
         let lock = gate.account_lock(account.connection_id).await;
         let _held = lock.lock().await;
+        let _account_lock = acquire_account_inbox_lock(store, account.provider_account_id).await?;
         match &account.source {
             Ok(source) => {
                 let membership =

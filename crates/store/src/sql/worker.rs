@@ -672,6 +672,10 @@ impl SqlStore {
         crate::ProviderRefreshLock::new(self.path.clone())
     }
 
+    pub fn pull_request_inbox_lock(&self) -> crate::PullRequestInboxLock {
+        crate::PullRequestInboxLock::new(self.path.clone())
+    }
+
     pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
         self.bus_with_clock(Arc::new(SystemBusClock))
     }

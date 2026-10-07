@@ -13,12 +13,14 @@ use std::ffi::OsString;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, StoredDeployment,
     StoredProviderKind,
 };
+use tokio::sync::Notify;
 
 const ACCOUNT_ONE: &str = "one";
 const ACCOUNT_TWO: &str = "two";
@@ -27,6 +29,22 @@ const PROVIDER_ORIGIN: &str = "https://github.com:443";
 const FILTER_NAME: &str = "Needles";
 const VIEW_NAME: &str = "Shared name";
 const PROVIDER_POLL_INTERVAL_SECONDS: u64 = 3_600;
+const LONG_POLL_START_SECONDS: i64 = 1_700_000_000;
+const LONG_POLL_ELAPSED_SECONDS: i64 = 61;
+const LONG_POLL_CONTENTION_WAIT_MS: u64 = 50;
+
+struct TestClock(AtomicI64);
+
+impl providers::contract::time::Clock for TestClock {
+    fn unix_seconds(&self) -> Result<i64, shared_errors::Error> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct PollHold {
+    started: Notify,
+    release: Notify,
+}
 
 fn json_command(data_dir: &Path, arguments: &[&str]) -> (i32, Value) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -550,9 +568,10 @@ struct ScriptedInboxSource {
     pages:
         Mutex<HashMap<PrInboxBucket, VecDeque<providers::contract::inbox::PullRequestInboxPage>>>,
     signal: providers::transport::conditional::InboxSignalPoll,
-    polls: AtomicUsize,
+    polls: Arc<AtomicUsize>,
     committed: AtomicUsize,
     cursors: Mutex<Vec<Option<String>>>,
+    poll_hold: Option<Arc<PollHold>>,
 }
 
 impl ScriptedInboxSource {
@@ -586,9 +605,10 @@ impl ScriptedInboxSource {
                     Box::new(validator),
                 )],
             },
-            polls: AtomicUsize::new(0),
+            polls: Arc::new(AtomicUsize::new(0)),
             committed: AtomicUsize::new(0),
             cursors: Mutex::new(Vec::new()),
+            poll_hold: None,
         }
     }
 
@@ -680,7 +700,14 @@ impl gitvane_core::pull_request_inbox::PullRequestInboxSource for ScriptedInboxS
     fn poll_signal(&self) -> FakeFuture<'_, providers::transport::conditional::InboxSignalPoll> {
         self.polls.fetch_add(1, Ordering::SeqCst);
         let signal = self.signal.clone();
-        Box::pin(async move { Ok(signal) })
+        let hold = self.poll_hold.clone();
+        Box::pin(async move {
+            if let Some(hold) = hold {
+                hold.started.notify_one();
+                hold.release.notified().await;
+            }
+            Ok(signal)
+        })
     }
 
     fn commit_signal(
@@ -764,6 +791,87 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
             > gitvane_core::pull_request_inbox::MIN_PR_INBOX_POLL_SECONDS
     );
     assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn peer_poll_cannot_reclaim_an_account_during_a_long_gui_poll() {
+    let directory = tempfile::tempdir().expect("directory");
+    let gui = Arc::new(store::open_app_sql_store(directory.path()).expect("gui store"));
+    let peer = Arc::new(store::open_peer_sql_store(directory.path()).expect("peer store"));
+    let account = RecordId::parse(&account_async(&gui, ACCOUNT_ONE).await).expect("account id");
+    let clock = Arc::new(TestClock(AtomicI64::new(LONG_POLL_START_SECONDS)));
+    let hold = Arc::new(PollHold { started: Notify::new(), release: Notify::new() });
+    let mut gui_source = ScriptedInboxSource::new(
+        ACCOUNT_ONE,
+        providers::contract::inbox::InboxSignal::Changed { poll_interval: None },
+    );
+    gui_source.poll_hold = Some(Arc::clone(&hold));
+    for bucket in [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested] {
+        gui_source.script(
+            bucket,
+            providers::contract::inbox::PullRequestInboxPage::new(
+                Vec::new(),
+                None,
+                providers::transport::pagination::RateLimit::default(),
+            )
+            .expect("empty page"),
+        );
+    }
+    let peer_source = ScriptedInboxSource::new(
+        ACCOUNT_ONE,
+        providers::contract::inbox::InboxSignal::Changed { poll_interval: None },
+    );
+    let peer_polls = Arc::clone(&peer_source.polls);
+    let gui_account = account.clone();
+    let gui_clock = Arc::clone(&clock);
+    let first = tokio::spawn(async move {
+        let accounts = [gitvane_core::pull_request_inbox::InboxAccount {
+            id: gitvane_core::provider_service::InboxAccountId {
+                connection_id: ACCOUNT_ONE.to_owned(),
+                provider_account_id: gui_account,
+            },
+            source: Ok(gui_source),
+        }];
+        gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
+            &gui,
+            &Default::default(),
+            &accounts,
+            &NoopInboxSink,
+            gui_clock.as_ref(),
+        )
+        .await
+    });
+    hold.started.notified().await;
+    clock.0.store(LONG_POLL_START_SECONDS + LONG_POLL_ELAPSED_SECONDS, Ordering::SeqCst);
+    let peer_clock = Arc::clone(&clock);
+    let peer_started = Arc::new(Notify::new());
+    let peer_start = Arc::clone(&peer_started);
+    let second = tokio::spawn(async move {
+        peer_start.notify_one();
+        let accounts = [gitvane_core::pull_request_inbox::InboxAccount {
+            id: gitvane_core::provider_service::InboxAccountId {
+                connection_id: ACCOUNT_ONE.to_owned(),
+                provider_account_id: account,
+            },
+            source: Ok(peer_source),
+        }];
+        gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
+            &peer,
+            &Default::default(),
+            &accounts,
+            &NoopInboxSink,
+            peer_clock.as_ref(),
+        )
+        .await
+    });
+    peer_started.notified().await;
+    tokio::time::sleep(std::time::Duration::from_millis(LONG_POLL_CONTENTION_WAIT_MS)).await;
+    assert_eq!(peer_polls.load(Ordering::SeqCst), 0);
+    hold.release.notify_one();
+    first.await.expect("gui task").expect("gui poll");
+    second.await.expect("peer task").expect("peer poll");
+    assert_eq!(peer_polls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

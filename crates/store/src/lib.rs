@@ -28,6 +28,7 @@ mod error_tests;
 mod job_sequence_ledger;
 mod provider_profiles;
 mod provider_refresh_lock;
+mod pull_request_inbox_lock;
 mod recovery;
 mod redb_sqlite_migration;
 #[cfg(test)]
@@ -101,6 +102,7 @@ pub use durable::{
     get_workspace_session, put_app_settings, put_workspace_session, store_identity,
 };
 pub use provider_refresh_lock::ProviderRefreshLock;
+pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
 pub use recovery::{
     CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,
 };

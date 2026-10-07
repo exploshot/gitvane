@@ -169,6 +169,7 @@ function isPollOutcome(value: unknown): value is PrInboxPollOutcome {
   return fields(value) && typeof value.changed === 'boolean' && count(value.nextPollAfterSeconds)
     && Array.isArray(value.accountPollIntervals)
     && value.accountPollIntervals.every((interval) => fields(interval) && text(interval.connectionId) && count(interval.seconds))
+    && Array.isArray(value.changedConnectionIds) && value.changedConnectionIds.every(text)
     && Array.isArray(value.changedRepositories) && value.changedRepositories.every(isChangedRepository)
 }
 

@@ -145,6 +145,7 @@ pub struct PrInboxPollOutcome {
     pub changed: bool,
     pub next_poll_after_seconds: u32,
     pub account_poll_intervals: Vec<PrInboxAccountPollInterval>,
+    pub changed_connection_ids: Vec<String>,
     pub changed_repositories: Vec<PrInboxChangedRepository>,
 }
 

@@ -40,6 +40,7 @@ const CHANGED_REPOSITORY = { connectionId: CONNECTION_ID, remoteId: REMOTE_ID }
 function pollOutcome(changed: boolean, nextPollAfterSeconds: number) {
   return ok({ changed, nextPollAfterSeconds,
     accountPollIntervals: [{ connectionId: CONNECTION_ID, seconds: nextPollAfterSeconds }],
+    changedConnectionIds: changed ? [CONNECTION_ID] : [],
     changedRepositories: [] })
 }
 let wrapper: VueWrapper | undefined
@@ -128,7 +129,7 @@ describe('pull request inbox auto refresh', () => {
       accountPollIntervals: [
         { connectionId: CONNECTION_ID, seconds: PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond },
         { connectionId: otherConnectionId, seconds: otherIntervalSeconds },
-      ], changedRepositories: [],
+      ], changedConnectionIds: [], changedRepositories: [],
     }))
     const { pinia } = await setup()
     const dashboard = usePullRequestDashboardStore(pinia)
@@ -219,14 +220,14 @@ describe('pull request inbox auto refresh', () => {
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
   })
 
-  it('reloads on changed polls and on the changed event while listening', async () => {
+  it('reloads on changed polls and on a distinct changed event while listening', async () => {
     tauri.isTauri.mockReturnValue(true)
     mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(true, SECONDS_ABOVE_FLOOR))
     const { load, store } = await setup()
     expect(tauri.listen).toHaveBeenCalledWith(PR_INBOX_CHANGED_EVENT, expect.any(Function))
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(1)
-    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
+    emitChanged({ connectionIds: [OTHER_CONNECTION_ID], repositories: [] })
     expect(load).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
@@ -270,7 +271,7 @@ describe('pull request inbox auto refresh', () => {
     emitChanged({ connectionIds: [OTHER_CONNECTION_ID], repositories: [] })
     await flushPromises()
 
-    expect(load).toHaveBeenCalledTimes(3)
+    expect(load).toHaveBeenCalledTimes(2)
     finishPoll(pollOutcome(false, SECONDS_ABOVE_FLOOR))
     await flushPromises()
   })
@@ -296,12 +297,12 @@ describe('pull request inbox auto refresh', () => {
     tauri.isTauri.mockReturnValue(true)
     const { load } = await setup()
     expect(tauri.listen).toHaveBeenCalledTimes(1)
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(0)
 
     mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(true, SECONDS_ABOVE_FLOOR))
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
 
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
   })
 
   it('reloads and syncs once when a poll emits its changed event before returning', async () => {
@@ -322,6 +323,28 @@ describe('pull request inbox auto refresh', () => {
 
     expect(load).toHaveBeenCalledTimes(1)
     expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads an account-only change once when its event arrives before the poll result', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { pinia, load } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    const views = useSavedPrViewsStore(pinia)
+    views.providerAccountId = 'account-1'
+    dashboard.activeView = { accountId: 'account-1', filter: { state: 'open' } }
+    const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
+    const refreshMatchCounts = vi.spyOn(views, 'refreshMatchCounts').mockResolvedValue(undefined)
+    mockCommands.pollPullRequestInbox.mockImplementationOnce(async () => {
+      emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
+      return pollOutcome(true, SECONDS_ABOVE_FLOOR)
+    })
+
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
 
   it('drops a delayed event for a changed poll outcome already reloaded', async () => {
@@ -347,6 +370,18 @@ describe('pull request inbox auto refresh', () => {
     expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
   })
 
+  it('reloads an account-only change once when its event arrives after the poll result', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { load } = await setup()
+    mockCommands.pollPullRequestInbox.mockResolvedValueOnce(pollOutcome(true, SECONDS_ABOVE_FLOOR))
+
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
   it('reloads the selected view and its match count when an inbox change arrives', async () => {
     tauri.isTauri.mockReturnValue(true)
     const { pinia, load } = await setup()
@@ -359,7 +394,7 @@ describe('pull request inbox auto refresh', () => {
 
     emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
 
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
@@ -422,17 +457,20 @@ describe('pull request inbox auto refresh', () => {
 
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
 
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
 
-  it('reloads account status after an unchanged poll', async () => {
+  it('reloads zero times for a quiet sweep', async () => {
     tauri.isTauri.mockReturnValue(true)
-    const { load } = await setup()
+    const { load, pinia } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(0)
+    expect(reload).toHaveBeenCalledTimes(0)
   })
 
   it('stops polling and unlistens on unmount', async () => {

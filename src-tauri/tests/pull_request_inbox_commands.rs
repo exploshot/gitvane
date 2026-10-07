@@ -825,6 +825,7 @@ async fn successful_sweep_commits_and_persists_validators_and_emits_once() {
         }],
     }];
     assert_eq!(sink.events(), expected_events);
+    assert_eq!(outcome.changed_connection_ids, expected_events[0].connection_ids);
     assert_eq!(outcome.changed_repositories, expected_events[0].repositories);
     let fake = accounts[0].source.as_ref().unwrap();
     let commits = fake.commits.lock().unwrap().clone();
@@ -841,6 +842,7 @@ async fn successful_sweep_commits_and_persists_validators_and_emits_once() {
     let unchanged =
         poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
     assert!(!unchanged.changed);
+    assert!(unchanged.changed_connection_ids.is_empty());
     assert_eq!(unchanged.next_poll_after_seconds, MIN_PR_INBOX_POLL_SECONDS);
     assert_eq!(fake.fetches.load(Ordering::SeqCst), fetches_before);
     assert_eq!(sink.events(), expected_events);

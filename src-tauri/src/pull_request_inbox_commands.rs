@@ -574,7 +574,7 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
         .collect();
     if changed {
         sink.inbox_changed(PrInboxChangedEvent {
-            connection_ids: changed_connection_ids,
+            connection_ids: changed_connection_ids.clone(),
             repositories: changed_repositories.clone(),
         })?;
     }
@@ -588,6 +588,7 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
         changed,
         next_poll_after_seconds,
         account_poll_intervals,
+        changed_connection_ids,
         changed_repositories,
     })
 }

@@ -92,14 +92,13 @@ export function usePullRequestInboxAutoRefresh(): void {
         dashboard.setProviderPollIntervalMs(interval.connectionId, pollDelayMs(interval.seconds))
       }
       if (alive && outcome.changed) {
-        const key = changeKey([], outcome.changedRepositories)
+        const key = changeKey(outcome.changedConnectionIds, outcome.changedRepositories)
         if (!pollEventKeys.has(key)) {
           pollEventKeys.add(key)
           pendingOutcomeKey = key
           await reloadChangedCache(outcome.changedRepositories)
         }
       }
-      else if (alive && !outcome.changed) await store.load()
     } catch {
       if (alive) store.error = PR_INBOX_COPY.pollFailed
     } finally {

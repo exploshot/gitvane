@@ -648,7 +648,7 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
     let Some(confirm) = args.confirm else {
         let preview_store = Arc::clone(&store);
         let preview_path = repo_path_string(local)?;
-        let preview_canonical = identity_path(local)?;
+        let preview_canonical = super::identity_path(local)?;
         let preview_stack_id = current.stack_id.clone();
         let preview_edge = edge.clone();
         let preview_upstream = current.upstream_branch.clone();

@@ -178,8 +178,15 @@ fn provider_account_error_has_one_owner() {
     let modules = scan_named_modules(&["provider_commands.rs", "review_analysis_commands.rs"]);
     let references: usize = modules.iter().map(|(_, uses)| uses.provider_account_refs).sum();
     let literals: usize = modules.iter().map(|(_, uses)| uses.provider_account_literals).sum();
-    assert!(references >= 9, "provider account error call population shrank");
-    assert_eq!(literals, 1);
+    let source =
+        syn::parse_file(include_str!("../../../crates/gitvane-core/src/provider_service.rs"))
+            .unwrap();
+    let mut owner = StructuralUses::default();
+    owner.visit_file(&source);
+    assert!(owner.provider_account_refs >= 9, "provider account error call population shrank");
+    assert_eq!(owner.provider_account_literals, 1);
+    assert_eq!(references, 0);
+    assert_eq!(literals, 0);
 }
 
 #[test]

@@ -1,5 +1,4 @@
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 use workspace_runtime::transport::TransportOperation;
@@ -9,9 +8,8 @@ pub mod feedback;
 pub mod history_purge;
 
 use dispatch::{
-    GitOperationKind, GrantSource, run_git_operation, run_repository_mutation,
-    run_repository_operation, run_repository_read, run_repository_read_in_lane,
-    run_repository_transport,
+    GitOperationKind, run_git_operation, run_repository_mutation, run_repository_operation,
+    run_repository_read, run_repository_read_in_lane, run_repository_transport,
 };
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,

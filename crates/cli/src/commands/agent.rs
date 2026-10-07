@@ -14,7 +14,7 @@ use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::AgentRunDetail;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunRequest, AgentWorktreeOwnership,
-    AgentWorktreeOwnershipSnapshot, RunState, validate_agent_run_repository_path,
+    AgentWorktreeOwnershipSnapshot, RunState,
 };
 use shared_types::model_pool_history::ModelPoolObservability;
 use std::path::{Path, PathBuf};
@@ -435,7 +435,7 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         | RunCommand::Artifact { .. }
         | RunCommand::Author { .. }
         | RunCommand::Session { .. }
-        | RunCommand::Owners => return Err(remote_unavailable()),
+        | RunCommand::Owners { .. } => return Err(remote_unavailable()),
     };
     match target.agent_run(operation).await? {
         AgentRunResult::Run(run) => run_output(name, &run),

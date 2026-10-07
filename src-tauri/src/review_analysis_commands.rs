@@ -21,10 +21,10 @@ use shared_errors::{
 use shared_types::{
     DiffFile, InboxRanking, JobId, MAX_REVIEW_NODE_EXPANSION_BATCH, ReviewAnalysis,
     ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnalysisStage,
-    ReviewDensity, ReviewFile, ReviewLineUnavailableReason, ReviewNoTextualChangeReason,
-    ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules,
-    ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest, WorkspaceReview,
+    ReviewDensity, ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeExpansion,
+    ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules, ReviewRepositoryPhase,
+    ReviewRepositoryProgress, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    SetReviewNodesExpandedRequest, WorkspaceReview,
 };
 use tauri::{State, ipc::Channel};
 
@@ -51,7 +51,6 @@ use workspace_runtime::review_precompute::{
     ReviewPrecomputeStatus,
 };
 
-const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
 const REVIEW_REMOTE_UNRESOLVED: &str =
     "No git remote in this repository matches the review provider repository";

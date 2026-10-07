@@ -125,7 +125,7 @@ impl Failure {
         Ok(Self::Local(Error::Validation { reason }))
     }
 
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> &str {
         match self {
             Self::Local(error) => error.code(),
             Self::LocalWithWarning { error, .. } => error.code(),
@@ -414,7 +414,7 @@ pub enum Reply {
     },
     Failure {
         schema_version: u32,
-        code: &'static str,
+        code: String,
         class: &'static str,
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -423,7 +423,7 @@ pub enum Reply {
     #[serde(rename = "failure")]
     PartialFailure {
         schema_version: u32,
-        code: &'static str,
+        code: String,
         class: &'static str,
         message: String,
         command: &'static str,
@@ -438,7 +438,7 @@ impl Reply {
         if let Some(failure) = &output.failure {
             return Self::PartialFailure {
                 schema_version: SCHEMA_VERSION,
-                code: failure.code(),
+                code: failure.code().to_owned(),
                 class: failure.class().as_str(),
                 message: failure.message(),
                 command: output.command,
@@ -468,7 +468,7 @@ impl Reply {
     pub fn failure(failure: &Failure) -> Self {
         Self::Failure {
             schema_version: SCHEMA_VERSION,
-            code: failure.code(),
+            code: failure.code().to_owned(),
             class: failure.class().as_str(),
             message: failure.message(),
             warning: failure.warning().map(str::to_owned),

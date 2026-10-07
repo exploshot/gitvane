@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use gitvane_core::stack_commands::{STACK_SERVICES, StackExecutionScope};
 use gitvane_core::stack_import_binding::{
@@ -37,7 +36,6 @@ const STACK_BRANCH_SUMMARY_STALE: &str = "stack changed; refresh before reading 
 const OVERLAP_PATH_NOT_UTF8: &str = "worktree path is not valid UTF-8";
 static OVERLAP_COORDINATOR: OnceLock<workspace_runtime::overlap::OverlapCoordinator> =
     OnceLock::new();
-const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
 impl StackImportProviderSource for ProviderService {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
         Box::pin(async move {

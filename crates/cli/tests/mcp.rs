@@ -36,6 +36,7 @@ const OVERSIZED_PREVIEW_BRANCH_PADDING: usize = 900;
 const INTEGRATION_RECEIPTS_PER_CANDIDATE: usize = 3;
 const LATE_PREVIEW_TARGET: &str = "refs/heads/zz-late-target";
 const PREVIEW_TARGET_LIMIT: usize = 1024;
+const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 
 #[test]
 fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
@@ -3254,8 +3255,8 @@ fn mcp_warning_shares_the_result_reply_budget() {
     let numbers = vec![json!(u64::MAX); MCP_OUTPUT_BUDGET_BYTES / u64::MAX.to_string().len()];
     let mut reply = Reply::PartialFailure {
         schema_version: gitvane_cli::reply::SCHEMA_VERSION,
-        code: "validation",
-        class: "invalid_input",
+        code: HOST_FAILURE_CODE.to_owned(),
+        class: "unavailable",
         message: "\0".repeat(MCP_OUTPUT_BUDGET_BYTES),
         command: "status",
         result: Value::Array(numbers),
@@ -3265,9 +3266,10 @@ fn mcp_warning_shares_the_result_reply_budget() {
     bound_failure_reply(&mut reply).unwrap();
     let serialized = reply.to_json().unwrap();
     assert!(serialized.len() <= MCP_OUTPUT_BUDGET_BYTES, "reply length: {}", serialized.len());
-    let Reply::PartialFailure { result, warning, .. } = reply else {
+    let Reply::PartialFailure { code, result, warning, .. } = reply else {
         panic!("expected a partial failure");
     };
+    assert_eq!(code, HOST_FAILURE_CODE);
     let kept = result.as_array().unwrap();
     assert!(!kept.is_empty());
     assert!(kept.len() < MCP_OUTPUT_BUDGET_BYTES / u64::MAX.to_string().len());

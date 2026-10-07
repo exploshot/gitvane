@@ -63,6 +63,8 @@ const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 const STARTUP_REPOSITORY_COUNT: usize = 2;
+const MISSING_FIXTURE_ANALYSIS: &str = "fixture review analysis is unavailable";
+const DISCONNECTED_ACCOUNT_ID: &str = "disconnected-account";
 const HEAD_FILE: &str = "HEAD";
 const RELINK_TIMESTAMP_INCREMENT: i64 = 1;
 const RELINK_RECONCILIATION_DIGEST: &str =
@@ -82,7 +84,7 @@ async fn analyze_pull_request_manifest_impl(
         .get_review_analysis_manifest(scope)
         .await
         .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
+        .ok_or_else(|| IpcError::not_found(MISSING_FIXTURE_ANALYSIS))
 }
 async fn load_analysis(
     store: &store::SqlStore,
@@ -2478,7 +2480,7 @@ impl ManagedCommandFixture {
         load_analysis(&self.store, manifest.scope)
             .await
             .map_err(IpcError::from)?
-            .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
+            .ok_or_else(|| IpcError::not_found(MISSING_FIXTURE_ANALYSIS))
     }
 
     fn sandbox(&self) -> std::path::PathBuf {
@@ -3199,82 +3201,56 @@ fn managed_identity_rejects_foreign_account_before_preparation() {
 }
 
 #[tokio::test]
-async fn superseded_card_blocked_in_resolution_does_not_delay_newest_card() {
+async fn managed_card_diff_aborts_when_checkpoint_cancels_projection() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
 
-    const DEADLINE: Duration = Duration::from_secs(5);
-    const POLL: Duration = Duration::from_millis(1);
     let fixture = ManagedCommandFixture::new(false, false).await;
     let analysis = fixture.analyze().await.unwrap();
     assert!(analysis.files.len() >= MINIMUM_MANAGED_FILE_POPULATION);
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&calls);
-    let (entered, mut started) = tokio::sync::mpsc::unbounded_channel();
-    let service = fixture.service.with_opener(Arc::new(move |root, request, control| {
-        if observed.fetch_add(1, Ordering::SeqCst) == 0 {
-            entered.send(()).unwrap();
-            let deadline = std::time::Instant::now() + DEADLINE;
-            loop {
-                control.check()?;
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "superseded resolution was not cancelled"
-                );
-                std::thread::sleep(POLL);
+    let error = gitvane_core::review_analysis::get_review_file_diff_for_review(
+        analysis.scope,
+        analysis.files[0].id.clone(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(move || {
+            if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(())
+            } else {
+                Err(Error::ReviewAnalysisCancelled)
             }
-        }
-        crate::ipc::dispatch::managed_review::open_review_sandbox(root, request, control)
-    }));
-    let job = |sequence| JobId { query_key: "blocked-card-resolution".to_owned(), sequence };
-    let old = get_review_file_diff_impl(
-        analysis.scope.clone(),
-        analysis.files[0].id.clone(),
-        job(1),
-        &fixture.store,
-        &fixture.provider,
-        &service,
-    );
-    tokio::pin!(old);
-    tokio::select! {
-        result = &mut old => panic!("old resolution completed before supersession: {result:?}"),
-        signal = tokio::time::timeout(DEADLINE, started.recv()) => assert_eq!(signal.unwrap(), Some(())),
-    }
-    let newest = get_review_file_diff_impl(
-        analysis.scope.clone(),
-        analysis.files[0].id.clone(),
-        job(2),
-        &fixture.store,
-        &fixture.provider,
-        &service,
-    );
-    let (old, newest) =
-        tokio::time::timeout(DEADLINE, async { tokio::join!(old, newest) }).await.unwrap();
-    assert!(old.is_err());
-    assert!(newest.unwrap().is_some());
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+        }),
+    )
+    .await
+    .expect_err("projection must observe cancellation after its initial checkpoint");
+    assert!(matches!(error, Error::ReviewAnalysisCancelled));
+    assert!(calls.load(Ordering::SeqCst) >= 2);
 }
 
 #[tokio::test]
-async fn failed_card_read_is_recorded_as_failed() {
+async fn disconnected_account_card_read_is_recorded_as_failed() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let analysis = fixture.analyze().await.unwrap();
     assert!(analysis.files.len() >= MINIMUM_MANAGED_FILE_POPULATION);
-    let service = fixture.service.with_opener(Arc::new(|_, _, _| {
-        Err(repository_refused(ReviewRepositoryRejection::StorageUnavailable))
-    }));
+    let mut scope = analysis.scope;
+    scope.provider_account_id = DISCONNECTED_ACCOUNT_ID.to_owned();
     let job = JobId { query_key: "failed-card-read".to_owned(), sequence: 1 };
     let error = get_review_file_diff_impl(
-        analysis.scope.clone(),
+        scope,
         analysis.files[0].id.clone(),
         job.clone(),
         &fixture.store,
         &fixture.provider,
-        &service,
+        &fixture.service,
     )
     .await
-    .expect_err("repository failure must fail the card read");
-    let expected = repository_refused(ReviewRepositoryRejection::StorageUnavailable);
+    .expect_err("disconnected account must fail the card read");
+    let expected = Error::Validation {
+        reason: gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
+    };
     assert_eq!(error, IpcError::from(&expected));
     match scheduler().poll(&job).unwrap().phase {
         shared_types::JobPhase::Failed { detail } => assert_eq!(detail, expected.to_string()),

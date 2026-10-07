@@ -11,7 +11,7 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::managed_review::{
     CredentialSource, ManagedReviewControl, ManagedReviewLease, ManagedReviewRequest,
     ManagedReviewRoot, find_review_sandbox, new_review_control, open_review_root,
-    open_review_sandbox, prepare_review_sandbox, run_review_sandbox, run_review_sandbox_controlled,
+    prepare_review_sandbox, run_review_sandbox,
 };
 use crate::ipc::dispatch::{
     GitOperationKind, JobContext, admitted_worktree_for_common_directory, repository_scope,
@@ -32,8 +32,6 @@ pub struct ReviewRepositoryService {
     app_data_dir: PathBuf,
     #[cfg(debug_assertions)]
     preparer: Option<Arc<PreparationDriver>>,
-    #[cfg(debug_assertions)]
-    opener: Option<Arc<PreparationDriver>>,
 }
 
 pub(crate) struct ReviewLinkIdentity {
@@ -49,6 +47,10 @@ impl Drop for PreparationCancellation {
     }
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the linked admission retains its validated repository binding"
+)]
 pub(crate) enum ResolvedReviewRepository {
     Linked {
         admission: RepositoryAdmission,
@@ -128,7 +130,7 @@ impl ReviewRepositoryService {
     pub(crate) fn has_custom_driver(&self) -> bool {
         #[cfg(debug_assertions)]
         {
-            self.preparer.is_some() || self.opener.is_some()
+            self.preparer.is_some()
         }
         #[cfg(not(debug_assertions))]
         {
@@ -141,51 +143,12 @@ impl ReviewRepositoryService {
             app_data_dir,
             #[cfg(debug_assertions)]
             preparer: None,
-            #[cfg(debug_assertions)]
-            opener: None,
         }
     }
 
     #[cfg(debug_assertions)]
     pub fn with_preparer(app_data_dir: PathBuf, preparer: Arc<PreparationDriver>) -> Self {
-        Self { app_data_dir, preparer: Some(preparer), opener: None }
-    }
-
-    #[cfg(debug_assertions)]
-    pub fn with_opener(mut self, opener: Arc<PreparationDriver>) -> Self {
-        self.opener = Some(opener);
-        self
-    }
-
-    pub(crate) async fn open(
-        &self,
-        request: ManagedReviewRequest,
-        scope: ReviewAnalysisScope,
-        context: JobContext,
-    ) -> shared_errors::Result<ResolvedReviewRepository> {
-        let app_data_dir = self.app_data_dir.clone();
-        #[cfg(debug_assertions)]
-        let opener = self.opener.clone();
-        blocking(move || {
-            context.checkpoint()?;
-            let root = Arc::new(open_review_root(&app_data_dir)?);
-            let control =
-                ManagedReviewControl::with_checkpoint(Arc::new(move || context.checkpoint()));
-            #[cfg(debug_assertions)]
-            let lease = match opener {
-                Some(driver) => driver(&root, &request, &control)?,
-                None => open_review_sandbox(&root, &request, &control)?,
-            };
-            #[cfg(not(debug_assertions))]
-            let lease = open_review_sandbox(&root, &request, &control)?;
-            Ok(ResolvedReviewRepository::Managed {
-                lease: Arc::new(lease),
-                root,
-                request: Arc::new(request),
-                scope,
-            })
-        })
-        .await
+        Self { app_data_dir, preparer: Some(preparer) }
     }
 
     pub(crate) async fn find(
@@ -333,40 +296,6 @@ impl ResolvedReviewRepository {
         self.run_checked(true, |_, _| Ok(())).await
     }
 
-    pub(crate) async fn run_in_context<T: Send + 'static>(
-        self: &Arc<Self>,
-        context: JobContext,
-        operation: impl FnOnce(&Path, &JobContext) -> shared_errors::Result<T> + Send + 'static,
-    ) -> shared_errors::Result<T> {
-        let repository = Arc::clone(self);
-        blocking(move || {
-            context.checkpoint()?;
-            match repository.as_ref() {
-                Self::Linked { admission, .. } => {
-                    repository_scope().validate_repository_admission(admission)?;
-                    admission.with_binding(|| {
-                        context.checkpoint()?;
-                        operation(repository.path(), &context)
-                    })
-                }
-                Self::Managed { root, request, .. } => {
-                    let checkpoint = context.clone();
-                    let control = ManagedReviewControl::with_checkpoint(Arc::new(move || {
-                        checkpoint.checkpoint()
-                    }));
-                    run_review_sandbox_controlled(root, request, &control, |path| {
-                        context.checkpoint()?;
-                        if path != repository.path() {
-                            return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
-                        }
-                        operation(path, &context)
-                    })
-                }
-            }
-        })
-        .await
-    }
-
     async fn run_checked<T: serde::Serialize + Send + 'static>(
         self: &Arc<Self>,
         successful_analysis: bool,
@@ -402,13 +331,5 @@ impl ResolvedReviewRepository {
                 Ok(result)
             })
             .await
-    }
-}
-
-pub(crate) fn card_selector(scope: &ReviewAnalysisScope) -> store::ReviewPublicationSelector {
-    store::ReviewPublicationSelector {
-        provider_account_id: scope.provider_account_id.clone(),
-        provider_repository_id: scope.provider_repository_id.clone(),
-        pull_request_id: scope.pull_request_id.clone(),
     }
 }

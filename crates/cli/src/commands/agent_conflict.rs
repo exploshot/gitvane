@@ -486,7 +486,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         scheduler,
         leases,
         host,
-        bus,
+        Some(bus),
     )
     .map_err(|_| host_unavailable())?;
     let services = Arc::new(

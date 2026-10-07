@@ -4,7 +4,7 @@ use shared_types::{
     GetLatestLocalCheckRunRequest, LocalCheckRun, LocalCheckRunRefusal, LocalRepositoryIdentity,
     RunLocalChecksOutcome, RunLocalChecksRequest,
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, Runtime, State};

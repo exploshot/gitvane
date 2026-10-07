@@ -500,7 +500,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 121] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 119] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -509,8 +509,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 121] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
-    (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_sandbox"),
-    (MANAGED_REVIEW_DISPATCH_SOURCE, "run_review_sandbox_controlled"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "find_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
@@ -6847,11 +6845,6 @@ fn managed_review_dispatch_requires_root_request_and_control_capabilities() {
     let functions = free_functions(&source);
     assert!(functions.len() >= MINIMUM_MANAGED_DISPATCH_FUNCTIONS);
     for (helper, engine, bindings) in [
-        (
-            "open_review_sandbox",
-            "open_managed_review_repository_controlled",
-            vec!["root", "request", "control"],
-        ),
         ("find_review_sandbox", "find_managed_review_repository", vec!["root", "request"]),
         (
             "prepare_review_sandbox",

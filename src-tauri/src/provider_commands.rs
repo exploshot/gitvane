@@ -6,9 +6,7 @@ use gitvane_core::provider_commands::{
     self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
 };
 pub use gitvane_core::provider_service::Connection;
-pub(crate) use gitvane_core::provider_service::{
-    PROVIDER_ACCOUNT_NOT_CONNECTED, submit_review_to_provider,
-};
+pub(crate) use gitvane_core::provider_service::submit_review_to_provider;
 use providers::contract::auth::ApiCredentialStore;
 use providers::contract::dto as domain;
 use providers::oauth::secret::OAuthCredentialStore;

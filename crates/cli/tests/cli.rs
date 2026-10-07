@@ -46,6 +46,22 @@ fn human_git_output_escapes_terminal_controls_and_json_keeps_raw_values() {
 }
 
 #[test]
+fn host_failure_preserves_runtime_code_in_json_reply() {
+    use gitvane_cli::reply::{Failure, Reply};
+    use shared_errors::ErrorClass;
+
+    let failure = Failure::Host {
+        code: "remote_host_unavailable".to_owned(),
+        class: ErrorClass::Unavailable,
+        message: "remote session ended".to_owned(),
+    };
+    let reply = serde_json::to_value(Reply::failure(&failure)).unwrap();
+    assert_eq!(reply["status"], "failure");
+    assert_eq!(reply["code"], "remote_host_unavailable");
+    assert_eq!(reply["class"], "unavailable");
+}
+
+#[test]
 fn terminal_output_escapes_bidirectional_formatting_characters() {
     let raw = "before\u{202e}reversed\u{2066}isolated\u{2069}after";
     assert_eq!(

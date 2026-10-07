@@ -1210,7 +1210,7 @@ fn bound_failure_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), 
         Reply::Failure { schema_version, code, class, message, warning } => (
             Reply::Failure {
                 schema_version: *schema_version,
-                code,
+                code: code.clone(),
                 class,
                 message: String::new(),
                 warning: None,
@@ -1230,7 +1230,7 @@ fn bound_failure_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), 
         } => (
             Reply::PartialFailure {
                 schema_version: *schema_version,
-                code,
+                code: code.clone(),
                 class,
                 message: String::new(),
                 command,
@@ -1739,7 +1739,9 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
             }
             if RESOURCE_DIR_TOOLS.contains(&name) {
                 let overridden = match &cli.command {
-                    Command::Review { command: commands::ReviewCommand::Local { command } } => {
+                    Command::Review {
+                        command: commands::review::ReviewCommand::Local { command },
+                    } => {
                         matches!(
                             command,
                             commands::review_local::LocalCommand::Check {

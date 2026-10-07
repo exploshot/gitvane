@@ -450,7 +450,7 @@ async fn resolve(
 ) -> Result<Output, Failure> {
     let resolutions: Vec<ConflictResolution> = serde_json::from_str(json)
         .map_err(|_| Error::Validation { reason: INVALID_RESOLUTIONS.to_owned() })?;
-    let resolved_paths = resolutions.iter().map(|item| item.path.clone()).collect();
+    let resolved_paths: Vec<String> = resolutions.iter().map(|item| item.path.clone()).collect();
     let result = target
         .mutate(MutationOperation::ResolveBranchIntegrationConflicts {
             source_worktree_path: session.source_worktree_path.clone(),

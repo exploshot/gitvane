@@ -87,7 +87,7 @@ impl AdvisorySchedulerStatus {
             message: error.message.clone(),
             refusal: error.refusal.clone(),
         });
-        Ok(self.inner.record(&converted.map(Clone::clone))?.into())
+        Ok(self.inner.record(&converted.cloned())?.into())
     }
 }
 

@@ -284,7 +284,7 @@ async fn handle(
     registry: Arc<providers::oauth::attempt::SignInRegistry>,
 ) -> shared_errors::Result<()> {
     let mut body = Vec::new();
-    stream
+    (&mut stream)
         .take(SERVICE_REQUEST_LIMIT + 1)
         .read_to_end(&mut body)
         .await

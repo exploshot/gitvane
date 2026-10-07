@@ -3949,7 +3949,8 @@ fn persist_account_registry(store: &store::SqlStore, registry: &AccountRegistry)
                 revision,
                 AccountRegistryMutation::Add(account.clone()),
             )
-            .expect("persist account");
+            .expect("persist account")
+            .1;
     }
     assert_eq!(store.load_configured_account_registry().expect("persisted registry"), *registry);
 }

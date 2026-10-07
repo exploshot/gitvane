@@ -4,6 +4,7 @@ mod subject {
     const ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000097";
     const ACCOUNT_TIMESTAMP: i64 = 1;
     const ACCOUNT_CAP: usize = 1;
+    const INCREASED_CAP: usize = 2;
     const LOOPBACK_ENDPOINT: &str = "http://127.0.0.1:1";
 
     fn endpoint_profile() -> AccountProfile {
@@ -54,31 +55,114 @@ mod subject {
     }
 
     #[test]
-    fn mutation_revision_mismatch_is_a_typed_conflict() {
+    fn committed_mutation_reports_its_own_revision_after_peer_removal() {
         let directory = tempfile::tempdir().expect("temporary directory");
-        let store = store::open_app_sql_store(directory.path()).expect("sql store");
+        let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));
+        let profiles = directory.path().join("profiles");
         let (_, initial_revision) =
             store.load_configured_account_registry_revision().expect("initial registry");
         let profile = endpoint_profile();
         let account = profile.id.clone();
-        let mutated_revision = store
+        let (applied_registry, applied_revision) = store
             .mutate_configured_account_registry(
                 initial_revision,
                 AccountRegistryMutation::Add(profile),
             )
             .expect("add account");
-        let later_revision = store
+        let (_, later_revision) = store
             .mutate_configured_account_registry(
-                mutated_revision.clone(),
+                applied_revision.clone(),
                 AccountRegistryMutation::Remove(account),
             )
             .expect("remove account");
+        assert_ne!(applied_revision, later_revision);
+        let prepared = prepare_applied_mutation(
+            Arc::clone(&store),
+            &profiles,
+            &applied_registry,
+            applied_revision.clone(),
+        )
+        .expect("committed mutation snapshot");
+        assert_eq!(prepared.snapshot.revision, applied_revision);
+        assert_eq!(prepared.snapshot.accounts.len(), 1);
+        assert_eq!(prepared.snapshot.accounts[0].id, ACCOUNT_ID);
+        assert_eq!(prepared.snapshot.accounts[0].concurrency_cap, ACCOUNT_CAP);
+        assert!(store.load_model_account_pool_state().expect("pool state").is_none());
+    }
 
-        assert!(matches!(
-            verify_mutation_revision(&mutated_revision, &later_revision),
-            Err(Error::AccountRegistry { reason: AccountRegistryRejection::RevisionConflict })
-        ));
-        verify_mutation_revision(&mutated_revision, &mutated_revision)
-            .expect("matching mutation revision");
+    #[test]
+    fn snapshot_retries_when_registry_changes_before_pool_read() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));
+        let profiles = directory.path().join("profiles");
+        let initial = snapshot(Arc::clone(&store), &profiles).expect("initial snapshot");
+        let profile = endpoint_profile();
+        let account = profile.id.clone();
+        let added = mutate(
+            Arc::clone(&store),
+            &profiles,
+            initial.revision,
+            AccountRegistryMutation::Add(profile),
+        )
+        .expect("add account");
+        let (old_registry, old_revision) =
+            store.load_configured_account_registry_revision().expect("old registry");
+        assert_eq!(old_revision, added.revision);
+        let (_, new_revision) = store
+            .mutate_configured_account_registry(
+                old_revision.clone(),
+                AccountRegistryMutation::Remove(account),
+            )
+            .expect("remove account between reads");
+        assert!(store.load_model_account_pool_state().expect("pool state").is_none());
+        let stale = prepare_snapshot_at_revision(
+            Arc::clone(&store),
+            &profiles,
+            &old_registry,
+            old_revision,
+        )
+        .expect("retryable snapshot");
+        assert!(stale.is_none());
+        let fresh = snapshot(store, &profiles).expect("current snapshot");
+        assert_eq!(fresh.revision, new_revision);
+        assert!(fresh.accounts.is_empty());
+    }
+
+    #[test]
+    fn snapshot_retries_before_exposing_new_capacity_with_old_revision() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));
+        let profiles = directory.path().join("profiles");
+        let initial = snapshot(Arc::clone(&store), &profiles).expect("initial snapshot");
+        let profile = endpoint_profile();
+        let account = profile.id.clone();
+        let added = mutate(
+            Arc::clone(&store),
+            &profiles,
+            initial.revision,
+            AccountRegistryMutation::Add(profile),
+        )
+        .expect("add account");
+        let (old_registry, old_revision) =
+            store.load_configured_account_registry_revision().expect("old registry");
+        assert_eq!(old_revision, added.revision);
+        let increased = mutate(
+            Arc::clone(&store),
+            &profiles,
+            old_revision.clone(),
+            AccountRegistryMutation::SetConcurrency { account, concurrency_cap: INCREASED_CAP },
+        )
+        .expect("increase capacity between reads");
+        let stale = prepare_snapshot_at_revision(
+            Arc::clone(&store),
+            &profiles,
+            &old_registry,
+            old_revision,
+        )
+        .expect("retryable snapshot");
+        assert!(stale.is_none());
+        let fresh = snapshot(store, &profiles).expect("current snapshot");
+        assert_eq!(fresh.revision, increased.revision);
+        assert_eq!(fresh.accounts[0].concurrency_cap, INCREASED_CAP);
     }
 }

@@ -1,8 +1,6 @@
 use agents::{AccountPool, CoolingUntil, ModelAccount, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
-use shared_errors::{
-    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, Result,
-};
+use shared_errors::{AgentHistoryRejection, AgentRunError, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind,
 };
@@ -20,6 +18,7 @@ const CODEX_MODEL_FAMILY: &str = "codex";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task failed";
+const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 
 #[derive(Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -85,8 +84,30 @@ pub fn snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<ModelProvid
 }
 
 fn prepare_snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<PreparedSnapshot> {
-    let (registry, revision) = store.load_configured_account_registry_revision()?;
-    snapshot_from_registry(store, profile_root, &registry, revision)
+    for _ in 0..MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS {
+        let (registry, revision) = store.load_configured_account_registry_revision()?;
+        if let Some(prepared) =
+            prepare_snapshot_at_revision(Arc::clone(&store), profile_root, &registry, revision)?
+        {
+            return Ok(prepared);
+        }
+    }
+    Err(unavailable())
+}
+
+fn prepare_snapshot_at_revision(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+    registry: &AccountRegistry,
+    revision: String,
+) -> Result<Option<PreparedSnapshot>> {
+    let prepared =
+        snapshot_from_registry(Arc::clone(&store), profile_root, registry, revision.clone(), true);
+    let (_, current_revision) = store.load_configured_account_registry_revision()?;
+    if current_revision != revision {
+        return Ok(None);
+    }
+    prepared.map(Some)
 }
 
 fn snapshot_from_registry(
@@ -94,6 +115,7 @@ fn snapshot_from_registry(
     profile_root: &Path,
     registry: &AccountRegistry,
     revision: String,
+    include_pool: bool,
 ) -> Result<PreparedSnapshot> {
     if registry.accounts().is_empty() {
         return Ok(PreparedSnapshot {
@@ -106,24 +128,27 @@ fn snapshot_from_registry(
             probes: Vec::new(),
         });
     }
-    let pool = AccountPool::load_existing(store, Arc::new(SystemAccountPoolClock))?
-        .ok_or_else(unavailable)?;
-    let statuses = pool.snapshot()?;
-    if statuses.len() != registry.accounts().len() {
-        return Err(unavailable());
-    }
-    let mut accounts = Vec::with_capacity(statuses.len());
+    let statuses = if include_pool {
+        match AccountPool::load_existing(store, Arc::new(SystemAccountPoolClock))? {
+            Some(pool) => pool.snapshot()?,
+            None => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+    let mut accounts = Vec::with_capacity(registry.accounts().len());
     let mut probes = Vec::new();
     for profile in registry.accounts() {
-        let status =
-            statuses.iter().find(|entry| entry.id == profile.id).ok_or_else(unavailable)?;
+        let status = statuses.iter().find(|entry| entry.id == profile.id);
         let lane = match &profile.credential {
             AccountCredentialReference::SubscriptionProfile => ModelProviderLane::Subscription,
             AccountCredentialReference::ApiKey { .. } => ModelProviderLane::ApiKey,
             AccountCredentialReference::Endpoint { .. } => ModelProviderLane::Local,
         };
         let account = account_view(profile, status, lane, profile_root)?;
-        if let AccountCredentialReference::Endpoint { url } = &profile.credential {
+        if let (Some(_), AccountCredentialReference::Endpoint { url }) =
+            (status, &profile.credential)
+        {
             probes.push((accounts.len(), url.clone()));
         }
         accounts.push(account);
@@ -254,18 +279,23 @@ fn mutate_prepared(
     expected_revision: String,
     mutation: AccountRegistryMutation,
 ) -> Result<PreparedSnapshot> {
-    let mutated_revision = store.mutate_configured_account_registry(expected_revision, mutation)?;
-    let (registry, revision) = store.load_configured_account_registry_revision()?;
-    verify_mutation_revision(&mutated_revision, &revision)?;
-    reconcile_pool(Arc::clone(&store), &registry)?;
-    snapshot_from_registry(store, profile_root, &registry, revision)
+    let (registry, revision) =
+        store.mutate_configured_account_registry(expected_revision, mutation)?;
+    prepare_applied_mutation(store, profile_root, &registry, revision)
 }
 
-fn verify_mutation_revision(mutated_revision: &str, snapshot_revision: &str) -> Result<()> {
-    if mutated_revision != snapshot_revision {
-        return Err(Error::AccountRegistry { reason: AccountRegistryRejection::RevisionConflict });
+fn prepare_applied_mutation(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+    registry: &AccountRegistry,
+    revision: String,
+) -> Result<PreparedSnapshot> {
+    let (_, current_revision) = store.load_configured_account_registry_revision()?;
+    let include_pool = current_revision == revision;
+    if include_pool {
+        reconcile_pool(Arc::clone(&store), registry)?;
     }
-    Ok(())
+    snapshot_from_registry(store, profile_root, registry, revision, include_pool)
 }
 
 fn reconcile_pool(store: Arc<SqlStore>, registry: &AccountRegistry) -> Result<()> {
@@ -287,24 +317,28 @@ pub(crate) fn model_accounts(registry: &AccountRegistry) -> Vec<ModelAccount> {
             tool: profile.tool,
             enabled: profile.enabled,
             concurrency_cap: profile.concurrency_cap,
-            model_families: vec![
-                match profile.tool {
-                    AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,
-                    AccountToolKind::Codex => CODEX_MODEL_FAMILY,
-                }
-                .to_owned(),
-            ],
+            model_families: model_accounts_for_tool(profile.tool),
         })
         .collect()
 }
 
+fn model_accounts_for_tool(tool: AccountToolKind) -> Vec<String> {
+    vec![
+        match tool {
+            AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,
+            AccountToolKind::Codex => CODEX_MODEL_FAMILY,
+        }
+        .to_owned(),
+    ]
+}
+
 fn account_view(
     profile: &AccountProfile,
-    status: &PoolAccountStatus,
+    status: Option<&PoolAccountStatus>,
     lane: ModelProviderLane,
     profile_root: &Path,
 ) -> Result<ModelProviderAccount> {
-    let cooling = status.cooling.map(|until| match until {
+    let cooling = status.and_then(|status| status.cooling).map(|until| match until {
         CoolingUntil::Stated(at) => ModelProviderCooling { until_ms: at.value(), estimated: false },
         CoolingUntil::Estimated(at) => {
             ModelProviderCooling { until_ms: at.value(), estimated: true }
@@ -331,6 +365,9 @@ fn account_view(
         }
         AccountCredentialReference::Endpoint { .. } => ModelProviderAvailability::SignedOut,
     };
+    if status.is_none() {
+        availability = ModelProviderAvailability::Unavailable;
+    }
     let login_command = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
             match providers::model_provider_status::terminal_login_command(
@@ -351,10 +388,10 @@ fn account_view(
         tool: profile.tool,
         label: profile.label.clone(),
         lane,
-        enabled: status.enabled,
-        concurrency_cap: status.concurrency_cap,
-        model_families: status.model_families.clone(),
-        running: status.running,
+        enabled: profile.enabled,
+        concurrency_cap: profile.concurrency_cap,
+        model_families: model_accounts_for_tool(profile.tool),
+        running: status.map_or(0, |status| status.running),
         cooling,
         availability,
         login_command,

@@ -187,7 +187,8 @@ fn persist_registry(store: &SqlStore, registry: &AccountRegistry) {
                 revision,
                 AccountRegistryMutation::Add(profile.clone()),
             )
-            .expect("account persisted");
+            .expect("account persisted")
+            .1;
     }
 }
 

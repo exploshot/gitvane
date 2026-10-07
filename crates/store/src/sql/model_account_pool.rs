@@ -432,7 +432,7 @@ impl SqlStore {
         &self,
         expected_revision: String,
         mutation: AccountRegistryMutation,
-    ) -> Result<String> {
+    ) -> Result<(AccountRegistry, String)> {
         self.call_blocking(move |connection| {
             write_transaction(
                 connection,
@@ -486,7 +486,7 @@ impl SqlStore {
                         .execute(connection)
                         .map_err(|_| persistence())?;
                     }
-                    Ok(revision(&payload))
+                    Ok((next, revision(&payload)))
                 },
             )
         })

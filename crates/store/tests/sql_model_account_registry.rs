@@ -46,12 +46,14 @@ fn registry_mutations_preserve_order_settings_and_revision() {
     let (empty, initial_revision) =
         store.load_configured_account_registry_revision().expect("empty registry");
     assert!(empty.accounts().is_empty());
-    let first_revision = store
+    let (first_registry, first_revision) = store
         .mutate_configured_account_registry(
             initial_revision.clone(),
             AccountRegistryMutation::Add(profile(FIRST_ID)),
         )
         .expect("first account");
+    assert_eq!(first_registry.accounts().len(), 1);
+    assert_eq!(first_registry.accounts()[0].id, id(FIRST_ID));
     let conflict = store.mutate_configured_account_registry(
         initial_revision,
         AccountRegistryMutation::Add(profile(SECOND_ID)),
@@ -60,25 +62,25 @@ fn registry_mutations_preserve_order_settings_and_revision() {
         conflict,
         Err(Error::AccountRegistry { reason: Rejection::RevisionConflict })
     ));
-    let second_revision = store
+    let (_, second_revision) = store
         .mutate_configured_account_registry(
             first_revision,
             AccountRegistryMutation::Add(profile(SECOND_ID)),
         )
         .expect("second account");
-    let third_revision = store
+    let (_, third_revision) = store
         .mutate_configured_account_registry(
             second_revision,
             AccountRegistryMutation::Reorder(vec![id(SECOND_ID), id(FIRST_ID)]),
         )
         .expect("reordered accounts");
-    let fourth_revision = store
+    let (_, fourth_revision) = store
         .mutate_configured_account_registry(
             third_revision,
             AccountRegistryMutation::SetEnabled { account: id(FIRST_ID), enabled: false },
         )
         .expect("disabled first account");
-    let fifth_revision = store
+    let (_, fifth_revision) = store
         .mutate_configured_account_registry(
             fourth_revision,
             AccountRegistryMutation::SetConcurrency {
@@ -95,7 +97,7 @@ fn registry_mutations_preserve_order_settings_and_revision() {
     assert_eq!(registry.accounts()[0].concurrency_cap, INCREASED_CONCURRENCY);
     assert_eq!(registry.accounts()[1].id, id(FIRST_ID));
     assert!(!registry.accounts()[1].enabled);
-    let final_revision = store
+    let (_, final_revision) = store
         .mutate_configured_account_registry(
             fifth_revision,
             AccountRegistryMutation::Remove(id(FIRST_ID)),
@@ -149,7 +151,7 @@ fn active_lease_allows_disable_but_refuses_removal() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("sql store");
     let (_, initial_revision) = store.load_configured_account_registry_revision().expect("empty");
-    let revision = store
+    let (_, revision) = store
         .mutate_configured_account_registry(
             initial_revision,
             AccountRegistryMutation::Add(profile(FIRST_ID)),
@@ -170,7 +172,7 @@ fn active_lease_allows_disable_but_refuses_removal() {
             Err(Error::AccountRegistry { reason: Rejection::AccountInUse { .. } })
         ));
     }
-    let disabled_revision = store
+    let (_, disabled_revision) = store
         .mutate_configured_account_registry(
             revision,
             AccountRegistryMutation::SetEnabled { account: id(FIRST_ID), enabled: false },
@@ -188,7 +190,7 @@ fn stale_pool_admission_cannot_lease_disabled_account() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("sql store");
     let (_, revision) = store.load_configured_account_registry_revision().expect("empty");
-    let revision = store
+    let (_, revision) = store
         .mutate_configured_account_registry(
             revision,
             AccountRegistryMutation::Add(profile(FIRST_ID)),
@@ -226,7 +228,7 @@ fn stale_pool_admission_obeys_reduced_registry_cap() {
     let (_, revision) = store.load_configured_account_registry_revision().expect("empty");
     let mut account = profile(FIRST_ID);
     account.concurrency_cap = INCREASED_CONCURRENCY;
-    let revision = store
+    let (_, revision) = store
         .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account))
         .expect("account added");
     let before = serde_json::json!({
@@ -264,7 +266,7 @@ fn lease_replacement_rechecks_registry_eligibility() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("sql store");
     let (_, revision) = store.load_configured_account_registry_revision().expect("empty");
-    let revision = store
+    let (_, revision) = store
         .mutate_configured_account_registry(
             revision,
             AccountRegistryMutation::Add(profile(FIRST_ID)),

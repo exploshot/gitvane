@@ -99,7 +99,7 @@ export function usePullRequestInboxAutoRefresh(): void {
           await reloadChangedCache(outcome.changedRepositories)
         }
       } else if (alive) {
-        await store.load()
+        await store.refreshAccountStatuses()
       }
     } catch {
       if (alive) store.error = PR_INBOX_COPY.pollFailed

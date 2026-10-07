@@ -493,14 +493,16 @@ describe('pull request inbox auto refresh', () => {
     expect(store.rows).toEqual([row])
   })
 
-  it('reloads the inbox but not the dashboard for a quiet sweep', async () => {
+  it('refreshes account status without reloading the inbox or dashboard for a quiet sweep', async () => {
     tauri.isTauri.mockReturnValue(true)
-    const { load, pinia } = await setup()
+    const { load, pinia, store } = await setup()
+    const refreshAccountStatuses = vi.spyOn(store, 'refreshAccountStatuses')
     const dashboard = usePullRequestDashboardStore(pinia)
     const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(refreshAccountStatuses).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(0)
     expect(reload).toHaveBeenCalledTimes(0)
   })
 

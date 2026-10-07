@@ -1,7 +1,8 @@
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PR_INBOX_COPY, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
+import { PR_INBOX_COPY, PR_INBOX_COUNT_ONLY_LIMIT, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -164,6 +165,88 @@ describe('pull request inbox store', () => {
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
     expect(store.failedAccounts).toHaveLength(1)
     expect(store.syncError).toBeNull()
+  })
+
+  it('refreshes both bucket account statuses atomically without clearing rows', async () => {
+    const complete = inboxAccountStatus({ state: { kind: 'complete' } })
+    const failed = inboxAccountStatus({ state: { kind: 'failed', reason: 'authentication' } })
+    const store = usePullRequestInboxStore()
+    store.bucket = null
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [inboxRow(request.bucket === 'authored' ? 1 : 2)], [
+        { ...complete, bucket: request.bucket },
+      ])))
+    await store.load()
+    const authoredItems = store.pages.authored?.items
+    const reviewItems = store.pages.reviewRequested?.items
+    const rows = store.rows
+    let finishAuthored!: (value: unknown) => void
+    let finishReview!: (value: unknown) => void
+    mockCommands.listPullRequestInbox.mockImplementation((request: { bucket: 'authored' | 'reviewRequested' }) =>
+      new Promise((resolve) => {
+        if (request.bucket === 'authored') finishAuthored = resolve
+        else finishReview = resolve
+      }))
+
+    const refreshing = store.refreshAccountStatuses()
+    expect(store.loading).toBe(false)
+    expect(store.rows).toEqual(rows)
+    expect(store.pages.authored?.items).toBe(authoredItems)
+    finishAuthored(ok(inboxPage('authored', [], [{ ...failed, bucket: 'authored' }])))
+    await flushPromises()
+    expect(store.failedAccounts).toHaveLength(0)
+    expect(store.rows).toEqual(rows)
+    finishReview(ok(inboxPage('reviewRequested', [], [{ ...failed, bucket: 'reviewRequested' }])))
+    await refreshing
+
+    expect(store.failedAccounts).toHaveLength(2)
+    expect(store.rows).toEqual(rows)
+    expect(store.pages.authored?.items).toBe(authoredItems)
+    expect(store.pages.reviewRequested?.items).toBe(reviewItems)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith({
+      bucket: 'reviewRequested', filter: { query: null, includeDrafts: true }, limit: PR_INBOX_COUNT_ONLY_LIMIT,
+    })
+  })
+
+  it('keeps rows and an existing toast stable across repeated background list failures', async () => {
+    const store = usePullRequestInboxStore()
+    await store.load()
+    const rows = store.rows
+    const toastStore = useToastStore()
+    const toastId = toastStore.show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
+    mockCommands.listPullRequestInbox.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Still unavailable' },
+    })
+
+    await store.refreshAccountStatuses()
+    await store.refreshAccountStatuses()
+
+    expect(store.loading).toBe(false)
+    expect(store.rows).toEqual(rows)
+    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
+    expect(toastStore.items.find(toast => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.id).toBe(toastId)
+    expect(toastStore.sequence).toBe(toastId)
+  })
+
+  it('discards account status returned after a newer full load', async () => {
+    const store = usePullRequestInboxStore()
+    await store.load()
+    let finishStatus!: (value: unknown) => void
+    mockCommands.listPullRequestInbox.mockImplementationOnce(() => new Promise((resolve) => { finishStatus = resolve }))
+      .mockResolvedValueOnce(ok(inboxPage('authored', [inboxRow(7)], [
+        inboxAccountStatus({ state: { kind: 'reconnectRequired' } }),
+      ])))
+
+    const refreshing = store.refreshAccountStatuses()
+    await store.load()
+    finishStatus(ok(inboxPage('authored', [], [
+      inboxAccountStatus({ state: { kind: 'failed', reason: 'offline' } }),
+    ])))
+    await refreshing
+
+    expect(store.rows.map(row => row.pullRequest.number)).toEqual([7])
+    expect(store.reconnectAccounts).toHaveLength(1)
+    expect(store.failedAccounts).toHaveLength(0)
   })
 
   it('reports an account with no stored sweep status as never synced, not partial', async () => {

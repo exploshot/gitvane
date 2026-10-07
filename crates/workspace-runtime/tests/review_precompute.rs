@@ -27,7 +27,7 @@ const REPLACEMENT_DIGEST: &str = "replacement-order-rules";
 const REVIEW_TEST_ADMISSION_CAPACITY: usize = 1;
 const REVIEW_TEST_RECORD_CAPACITY: usize = 4;
 const REVIEW_TEST_RESULT_BYTES: usize = 1024;
-const REVIEW_TEST_JOB_SEQUENCE: u64 = 1;
+const REVIEW_TEST_JOB_SEQUENCE: u32 = 1;
 
 #[tokio::test]
 async fn cooperative_review_reads_do_not_take_interactive_admission() {

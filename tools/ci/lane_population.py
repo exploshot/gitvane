@@ -29,7 +29,7 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 21),
     'shared-types': ('shared_types_integration', 387),
     'workspace-runtime': ('workspace_runtime_integration', 592),
-    'gitvane-cli': ('gitvane_cli_integration', 617),
+    'gitvane-cli': ('gitvane_cli_integration', 621),
 }
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
@@ -83,7 +83,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': 'e54972cf5ad4d0defcd08d5a5963939e8e76cf4fad7854e49239ae9010d72a63',
     'workspace-runtime': 'f816fcc9b43a7ef1e1681f37c3faf452157493c9b33e775cfbdebea3e5fbfbc1',
     'workspace-runtime+lease-test-support': '72eb799a7363666a811c74752b91adabe33c9baf4ac4bb29cc7d9079f7b95730',
-    'gitvane-cli': '743c472de8ab9901fd8dab0cc1f17e24c5b76594dcf7d4a9756ac500876bec77',
+    'gitvane-cli': 'bb5409b90ea7f90b09cd0d87632008d7045e7f551121499f9a96611ad7cefb0a',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1981),

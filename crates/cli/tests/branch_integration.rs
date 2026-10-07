@@ -244,7 +244,9 @@ fn branch_integration_merge_conflict_can_be_resolved_and_continued() {
     let session = fixture.session_json();
     let human_sessions = gv_in(&fixture.path, ["branch", "integrate", "sessions"]);
     assert_eq!(human_sessions.status.code(), Some(0));
-    assert!(String::from_utf8(human_sessions.stdout).expect("human session").contains(MAIN));
+    let human_sessions = String::from_utf8(human_sessions.stdout).expect("human session");
+    assert!(human_sessions.contains(MAIN));
+    assert!(human_sessions.contains("(conflicted)"));
     let (conflicts_exit, conflicts) = session_command(&fixture, "conflicts", &session);
     assert_eq!(conflicts_exit, 0, "{conflicts}");
     assert_eq!(conflicts["result"].as_array().expect("conflicts").len(), 1);
@@ -268,6 +270,11 @@ fn branch_integration_merge_conflict_can_be_resolved_and_continued() {
     );
     assert_eq!(resolved_exit, 0, "{resolved}");
     assert_eq!(resolved["result"]["resolvedPaths"], json!([FILE]));
+    let ready = gv_in(&fixture.path, ["branch", "integrate", "sessions"]);
+    assert_eq!(ready.status.code(), Some(0));
+    let ready = String::from_utf8(ready.stdout).expect("ready session");
+    assert!(ready.contains("(ready to continue)"), "{ready}");
+    assert!(!ready.contains("(conflicted)"), "{ready}");
     let (continue_exit, applied) = session_command(&fixture, "continue-merge", &session);
     assert_eq!(continue_exit, 0, "{applied}");
     assert_eq!(applied["result"]["kind"], "applied");
@@ -275,6 +282,26 @@ fn branch_integration_merge_conflict_can_be_resolved_and_continued() {
     let (stale_exit, stale) = session_command(&fixture, "continue-merge", &session);
     assert_eq!(stale_exit, 4, "{stale}");
     assert_eq!(stale["code"], "branch_integration");
+}
+
+#[test]
+fn branch_integration_empty_resolution_reports_no_resolved_paths() {
+    let fixture = Fixture::new();
+    let target = fixture.conflict();
+    let (exit, paused) = fixture.run("merge", target);
+    assert_eq!(exit, 5, "{paused}");
+    let session = fixture.session_json();
+    let human = gv_in(
+        &fixture.path,
+        ["branch", "integrate", "resolve", "--session-json", &session, "--resolutions-json", "[]"],
+    );
+    assert_eq!(human.status.code(), Some(0));
+    let text = String::from_utf8(human.stdout).expect("resolution output");
+    assert!(text.contains("Resolved paths: none"), "{text}");
+    assert!(!text.contains("conflicts resolved"), "{text}");
+    let (conflicts_exit, conflicts) = session_command(&fixture, "conflicts", &session);
+    assert_eq!(conflicts_exit, 0, "{conflicts}");
+    assert_eq!(conflicts["result"].as_array().expect("conflicts").len(), 1);
 }
 
 #[test]

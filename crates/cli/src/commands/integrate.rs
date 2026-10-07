@@ -23,6 +23,7 @@ const ABORT_MERGE_COMMAND: &str = "branch.integrate.abort-merge";
 const CONTINUE_REBASE_COMMAND: &str = "branch.integrate.continue-rebase";
 const ABORT_REBASE_COMMAND: &str = "branch.integrate.abort-rebase";
 const UNDO_COMMAND: &str = "branch.integrate.undo";
+const UNDO_PREVIEW_COMMAND: &str = "branch.integrate.undo-preview";
 const INVALID_SESSION: &str = "invalid branch integration session JSON";
 const INVALID_RESOLUTIONS: &str = "invalid conflict resolutions JSON";
 const REBASE_SESSION_REQUIRED: &str = "a paused rebase session is required";
@@ -32,6 +33,9 @@ const DEFAULT_MOVED_OFFSET: u32 = 0;
 const DEFAULT_MOVED_LIMIT: u32 = 100;
 const EMPTY_SESSIONS: &str = "No branch integration sessions\n";
 const EMPTY_CONFLICTS: &str = "No branch integration conflicts\n";
+const SESSION_CONFLICTED: &str = " (conflicted)";
+const SESSION_READY: &str = " (ready to continue)";
+const NO_RESOLVED_PATHS: &str = "none";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum IntegrationKind {
@@ -127,6 +131,15 @@ pub enum IntegrateCommand {
         #[arg(long, required = true, help = "Confirm moving the branch back to its previous tip")]
         confirm: bool,
     },
+    #[command(about = "Preview moving an integrated branch back to its previous tip")]
+    UndoPreview {
+        #[arg(value_parser = parse_text)]
+        branch_ref: String,
+        #[arg(value_parser = parse_text)]
+        expected_current_oid: String,
+        #[arg(value_parser = parse_text)]
+        previous_oid: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -141,6 +154,14 @@ struct SessionReceipt {
 struct ResolutionReceipt {
     session: BranchIntegrationSession,
     resolved_paths: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UndoPreview {
+    branch_ref: String,
+    expected_current_oid: String,
+    previous_oid: String,
 }
 
 pub async fn run(command: IntegrateCommand, target: &Target) -> Result<Output, Failure> {
@@ -196,6 +217,9 @@ pub async fn run(command: IntegrateCommand, target: &Target) -> Result<Output, F
                 return Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into());
             }
             undo(target, branch_ref, expected_current_oid, previous_oid).await
+        }
+        IntegrateCommand::UndoPreview { branch_ref, expected_current_oid, previous_oid } => {
+            undo_preview(target, branch_ref, expected_current_oid, previous_oid).await
         }
     }
 }
@@ -271,22 +295,25 @@ async fn sessions(target: &Target) -> Result<Output, Failure> {
     let ReadResult::BranchIntegrationSessions(sessions) = result else {
         return Err(result_mismatch(SESSIONS_COMMAND));
     };
-    let text = if sessions.is_empty() {
-        EMPTY_SESSIONS.to_owned()
-    } else {
-        sessions.iter().map(session_text).collect::<Vec<_>>().join("")
-    };
+    let mut text = String::new();
+    for session in &sessions {
+        let remaining = remaining_conflicts(target, session).await?;
+        text.push_str(&session_text(session, remaining.len()));
+    }
+    if sessions.is_empty() {
+        text.push_str(EMPTY_SESSIONS);
+    }
     Output::new(SESSIONS_COMMAND, &sessions, text)
 }
 
-fn session_text(session: &BranchIntegrationSession) -> String {
+fn session_text(session: &BranchIntegrationSession, remaining_conflicts: usize) -> String {
     format!(
         "{:?} {} into {} at {}{}\n",
         session.request.operation,
         views::sanitize(&session.request.source_ref),
         views::sanitize(&session.request.target_ref),
         views::sanitize(&session.worktree_path),
-        if session.pause.is_some() { " (paused)" } else { " (conflicted)" }
+        if remaining_conflicts == 0 { SESSION_READY } else { SESSION_CONFLICTED }
     )
 }
 
@@ -330,19 +357,28 @@ async fn moved(
 }
 
 async fn conflicts(target: &Target, session: BranchIntegrationSession) -> Result<Output, Failure> {
-    let request = if session.source_worktree_path.is_some() { None } else { Some(session.request) };
+    let conflicts = remaining_conflicts(target, &session).await?;
+    let text = conflicts_text(&conflicts);
+    Output::new(CONFLICTS_COMMAND, &conflicts, text)
+}
+
+async fn remaining_conflicts(
+    target: &Target,
+    session: &BranchIntegrationSession,
+) -> Result<Vec<MergeConflict>, Failure> {
+    let request =
+        if session.source_worktree_path.is_some() { None } else { Some(session.request.clone()) };
     let result = target
         .read(ReadOperation::BranchIntegrationConflicts {
-            source_worktree_path: session.source_worktree_path,
-            worktree_path: session.worktree_path,
+            source_worktree_path: session.source_worktree_path.clone(),
+            worktree_path: session.worktree_path.clone(),
             request,
         })
         .await?;
     let ReadResult::BranchIntegrationConflicts(conflicts) = result else {
         return Err(result_mismatch(CONFLICTS_COMMAND));
     };
-    let text = conflicts_text(&conflicts);
-    Output::new(CONFLICTS_COMMAND, &conflicts, text)
+    Ok(conflicts)
 }
 
 fn conflicts_text(conflicts: &[MergeConflict]) -> String {
@@ -379,8 +415,44 @@ async fn resolve(
     let MutationResult::ResolveBranchIntegrationConflicts(()) = result else {
         return Err(result_mismatch(RESOLVE_COMMAND));
     };
+    let text = format!(
+        "Resolved paths: {}\n",
+        if resolved_paths.is_empty() {
+            NO_RESOLVED_PATHS.to_owned()
+        } else {
+            resolved_paths.iter().map(|path| views::sanitize(path)).collect::<Vec<_>>().join(", ")
+        }
+    );
     let receipt = ResolutionReceipt { session, resolved_paths };
-    Output::new(RESOLVE_COMMAND, &receipt, "Branch integration conflicts resolved\n".to_owned())
+    Output::new(RESOLVE_COMMAND, &receipt, text)
+}
+
+async fn undo_preview(
+    target: &Target,
+    branch_ref: String,
+    expected_current_oid: String,
+    previous_oid: String,
+) -> Result<Output, Failure> {
+    let result = target
+        .read(ReadOperation::PreviewBranchIntegration { source_ref: branch_ref.clone() })
+        .await?;
+    let ReadResult::PreviewBranchIntegration(preview) = result else {
+        return Err(result_mismatch(UNDO_PREVIEW_COMMAND));
+    };
+    if preview.source_oid != expected_current_oid {
+        return Err(stale(&branch_ref));
+    }
+    let text = format!(
+        "Undo integration on {}: {} -> {}\n",
+        views::sanitize(&branch_ref),
+        views::sanitize(&expected_current_oid),
+        views::sanitize(&previous_oid)
+    );
+    Output::new(
+        UNDO_PREVIEW_COMMAND,
+        &UndoPreview { branch_ref, expected_current_oid, previous_oid },
+        text,
+    )
 }
 
 async fn continue_merge(

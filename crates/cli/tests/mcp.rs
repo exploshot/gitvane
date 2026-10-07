@@ -44,6 +44,7 @@ fn branch_integration_tools_are_advertised_with_confirmation() {
         "branch.integrate.continue-rebase",
         "branch.integrate.abort-rebase",
         "branch.integrate.undo",
+        "branch.integrate.undo-preview",
     ];
     let actual: Vec<_> = tools
         .iter()
@@ -56,8 +57,10 @@ fn branch_integration_tools_are_advertised_with_confirmation() {
         if matches!(name, "branch.integrate.run" | "branch.integrate.undo") {
             let required = tool["inputSchema"]["required"].as_array().unwrap();
             assert!(required.contains(&json!("confirm")));
+            assert!(required.contains(&json!("preview_receipt")));
             assert_eq!(tool["inputSchema"]["properties"]["confirm"]["type"], "boolean");
             assert_eq!(tool["inputSchema"]["properties"]["confirm"]["const"], true);
+            assert_eq!(tool["inputSchema"]["properties"]["preview_receipt"]["type"], "string");
             assert!(!schema_accepts(&tool["inputSchema"], &json!({"confirm": false})));
         }
     }
@@ -87,6 +90,181 @@ fn branch_integration_tools_are_advertised_with_confirmation() {
         }}
     }));
     assert_eq!(denied["error"]["code"], -32602, "{denied}");
+}
+
+fn integration_repository() -> (common::Fixture, git2::Oid) {
+    let fixture = common::repository();
+    fixture.repo.reference("refs/heads/main", fixture.head, true, "fixture").unwrap();
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let source = fixture
+        .repo
+        .commit(Some("refs/heads/feature"), &signature, &signature, "feature", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    drop(parent);
+    (fixture, source)
+}
+
+fn call_tool(server: &mut Server, id: i32, name: &str, arguments: Value) -> Value {
+    server.send(&json!({
+        "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": {"name": name, "arguments": arguments}
+    }))
+}
+
+#[test]
+fn mcp_integration_requires_a_matching_seen_preview_receipt() {
+    let (fixture, source) = integration_repository();
+    let mut server = Server::start(&fixture.path);
+    let run = json!({
+        "source_ref": "refs/heads/feature",
+        "target_ref": "refs/heads/main",
+        "operation": "fast-forward",
+        "expected_source_oid": source.to_string(),
+        "expected_target_oid": fixture.head.to_string(),
+        "confirm": true,
+    });
+    let without_preview = call_tool(&mut server, 1550, "branch.integrate.run", run.clone());
+    assert_eq!(without_preview["error"]["code"], -32602, "{without_preview}");
+    let preview = call_tool(
+        &mut server,
+        1551,
+        "branch.integrate.preview",
+        json!({"source_ref": "refs/heads/feature"}),
+    );
+    assert!(preview["error"].is_null(), "{preview}");
+    let receipts = preview["result"]["structuredContent"]["result"]["previewReceipts"]
+        .as_array()
+        .expect("preview receipts");
+    let receipt = receipts
+        .iter()
+        .find(|entry| {
+            entry["targetRef"] == "refs/heads/main" && entry["operation"] == "fast-forward"
+        })
+        .expect("matching receipt")["previewReceipt"]
+        .as_str()
+        .expect("receipt token");
+    let mut wrong_operation = run.clone();
+    wrong_operation["operation"] = json!("merge");
+    wrong_operation["preview_receipt"] = json!(receipt);
+    let rejected = call_tool(&mut server, 1552, "branch.integrate.run", wrong_operation);
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+    let mut wrong_tip = run.clone();
+    wrong_tip["expected_target_oid"] = json!(source.to_string());
+    wrong_tip["preview_receipt"] = json!(receipt);
+    let rejected = call_tool(&mut server, 1553, "branch.integrate.run", wrong_tip);
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), fixture.head);
+    let mut confirmed = run;
+    confirmed["preview_receipt"] = json!(receipt);
+    let applied = call_tool(&mut server, 1554, "branch.integrate.run", confirmed.clone());
+    assert!(applied["error"].is_null(), "{applied}");
+    assert_eq!(applied["result"]["structuredContent"]["result"]["kind"], "applied");
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), source);
+    let replayed = call_tool(&mut server, 1555, "branch.integrate.run", confirmed);
+    assert_eq!(replayed["error"]["code"], -32602, "{replayed}");
+}
+
+#[test]
+fn mcp_undo_requires_a_matching_seen_preview_receipt() {
+    let (fixture, source) = integration_repository();
+    let mut server = Server::start(&fixture.path);
+    let preview = call_tool(
+        &mut server,
+        1560,
+        "branch.integrate.preview",
+        json!({"source_ref": "refs/heads/feature"}),
+    );
+    let receipt = preview["result"]["structuredContent"]["result"]["previewReceipts"]
+        .as_array()
+        .expect("preview receipts")
+        .iter()
+        .find(|entry| {
+            entry["targetRef"] == "refs/heads/main" && entry["operation"] == "fast-forward"
+        })
+        .expect("run receipt")["previewReceipt"]
+        .as_str()
+        .expect("receipt token");
+    let applied = call_tool(
+        &mut server,
+        1561,
+        "branch.integrate.run",
+        json!({
+            "source_ref": "refs/heads/feature",
+            "target_ref": "refs/heads/main",
+            "operation": "fast-forward",
+            "expected_source_oid": source.to_string(),
+            "expected_target_oid": fixture.head.to_string(),
+            "confirm": true,
+            "preview_receipt": receipt,
+        }),
+    );
+    assert!(applied["error"].is_null(), "{applied}");
+    let undo = json!({
+        "branch_ref": "refs/heads/main",
+        "expected_current_oid": source.to_string(),
+        "previous_oid": fixture.head.to_string(),
+        "confirm": true,
+    });
+    let missing = call_tool(&mut server, 1562, "branch.integrate.undo", undo.clone());
+    assert_eq!(missing["error"]["code"], -32602, "{missing}");
+    let preview = call_tool(
+        &mut server,
+        1563,
+        "branch.integrate.undo-preview",
+        json!({
+            "branch_ref": "refs/heads/main",
+            "expected_current_oid": source.to_string(),
+            "previous_oid": fixture.head.to_string(),
+        }),
+    );
+    assert!(preview["error"].is_null(), "{preview}");
+    let receipt = preview["result"]["structuredContent"]["result"]["previewReceipt"]
+        .as_str()
+        .expect("undo preview receipt");
+    let mut wrong_previous = undo.clone();
+    wrong_previous["previous_oid"] = json!(source.to_string());
+    wrong_previous["preview_receipt"] = json!(receipt);
+    let rejected = call_tool(&mut server, 1564, "branch.integrate.undo", wrong_previous);
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), source);
+    let mut confirmed = undo;
+    confirmed["preview_receipt"] = json!(receipt);
+    let undone = call_tool(&mut server, 1565, "branch.integrate.undo", confirmed);
+    assert!(undone["error"].is_null(), "{undone}");
+    assert_eq!(undone["result"]["structuredContent"]["result"]["kind"], "undone");
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), fixture.head);
+}
+
+#[test]
+fn mcp_lease_take_cannot_bypass_integration_preview_receipts() {
+    let (fixture, source) = integration_repository();
+    let mut server = Server::start(&fixture.path);
+    let reply = call_tool(
+        &mut server,
+        1566,
+        "lease.take",
+        json!({
+            "owner": "integration-test",
+            "task": "ngg-1544",
+            "command": [
+                "branch.integrate.run",
+                "refs/heads/feature",
+                "refs/heads/main",
+                "fast-forward",
+                "--expected-source-oid",
+                source.to_string(),
+                "--expected-target-oid",
+                fixture.head.to_string(),
+                "--confirm"
+            ]
+        }),
+    );
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), fixture.head);
 }
 
 struct Server {

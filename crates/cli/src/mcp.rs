@@ -2,10 +2,12 @@ use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
 use crate::{Cli, Command, GlobalArgs, Target, commands};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Arg, ArgAction, CommandFactory, Parser};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use shared_errors::Error;
+use shared_types::BranchIntegrationPreview;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
@@ -44,8 +46,16 @@ const NESTED_UNKNOWN: &str = "lease.take trailing command must name an advertise
 const NESTED_TAKE: &str = "lease.take must not nest another lease.take";
 const NESTED_COMMAND_ARG: &str = "command";
 const CONFIRM_ARGUMENT: &str = "confirm";
+const PREVIEW_RECEIPT_ARGUMENT: &str = "preview_receipt";
 const INTEGRATE_RUN_TOOL: &str = "branch.integrate.run";
 const INTEGRATE_UNDO_TOOL: &str = "branch.integrate.undo";
+const INTEGRATE_PREVIEW_TOOL: &str = "branch.integrate.preview";
+const INTEGRATE_UNDO_PREVIEW_TOOL: &str = "branch.integrate.undo-preview";
+const PREVIEW_RECEIPT_REQUIRED: &str = "confirmation requires a matching MCP preview receipt";
+const NESTED_PREVIEW_REQUIRED: &str = "integration confirmation must be a direct MCP tool call";
+const RECEIPT_OPERATION: &str = "cli_mcp_preview_receipt";
+const RECEIPT_BYTES: usize = 24;
+const INTEGRATION_OPERATIONS: [&str; 3] = ["fast-forward", "merge", "rebase"];
 const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
 pub const MCP_OUTPUT_BUDGET_BYTES: usize = 131_072;
@@ -96,6 +106,95 @@ struct Tool {
     command: clap::Command,
 }
 
+#[derive(Default)]
+struct PreviewReceipts(BTreeMap<String, Value>);
+
+impl PreviewReceipts {
+    fn issue(&mut self, payload: Value) -> Result<String, Error> {
+        let mut bytes = [0; RECEIPT_BYTES];
+        getrandom::fill(&mut bytes).map_err(|error| Error::Repo {
+            operation: RECEIPT_OPERATION,
+            path: None,
+            detail: error.to_string(),
+        })?;
+        let token = URL_SAFE_NO_PAD.encode(bytes);
+        self.0.insert(token.clone(), payload);
+        Ok(token)
+    }
+
+    fn confirm(&mut self, tool: &str, arguments: &mut Value) -> Result<(), Error> {
+        if !matches!(tool, INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL) {
+            return Ok(());
+        }
+        let object =
+            arguments.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        if object.get(CONFIRM_ARGUMENT) != Some(&Value::Bool(true)) {
+            return Err(argument_error(INVALID_TOOL_PARAMS));
+        }
+        let token = object
+            .remove(PREVIEW_RECEIPT_ARGUMENT)
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .ok_or_else(|| argument_error(PREVIEW_RECEIPT_REQUIRED))?;
+        let expected = receipt_payload(tool, object)?;
+        if self.0.get(&token) != Some(&expected) {
+            return Err(argument_error(PREVIEW_RECEIPT_REQUIRED));
+        }
+        self.0.remove(&token);
+        Ok(())
+    }
+
+    fn attach(&mut self, tool: &str, output: &mut Output) -> Result<(), Error> {
+        if tool == INTEGRATE_PREVIEW_TOOL {
+            let preview: BranchIntegrationPreview =
+                serde_json::from_value(output.result.clone()).map_err(json_error)?;
+            self.0.clear();
+            let mut receipts = Vec::new();
+            for candidate in &preview.candidates {
+                for operation in INTEGRATION_OPERATIONS {
+                    let payload = json!({
+                        "source_ref": preview.source_ref,
+                        "target_ref": candidate.target_ref,
+                        "operation": operation,
+                        "expected_source_oid": preview.source_oid,
+                        "expected_target_oid": candidate.target_oid,
+                    });
+                    let receipt = self.issue(payload)?;
+                    receipts.push(json!({
+                        "targetRef": candidate.target_ref,
+                        "operation": operation,
+                        "previewReceipt": receipt,
+                    }));
+                }
+            }
+            output.result["previewReceipts"] = json!(receipts);
+        } else if tool == INTEGRATE_UNDO_PREVIEW_TOOL {
+            self.0.clear();
+            let payload = json!({
+                "branch_ref": output.result["branchRef"],
+                "expected_current_oid": output.result["expectedCurrentOid"],
+                "previous_oid": output.result["previousOid"],
+            });
+            let receipt = self.issue(payload)?;
+            output.result["previewReceipt"] = json!(receipt);
+        }
+        Ok(())
+    }
+}
+
+fn receipt_payload(tool: &str, object: &Map<String, Value>) -> Result<Value, Error> {
+    let names: &[&str] = if tool == INTEGRATE_RUN_TOOL {
+        &["source_ref", "target_ref", "operation", "expected_source_oid", "expected_target_oid"]
+    } else {
+        &["branch_ref", "expected_current_oid", "previous_oid"]
+    };
+    let mut payload = Map::new();
+    for name in names {
+        let value = object.get(*name).ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        payload.insert((*name).to_owned(), value.clone());
+    }
+    Ok(Value::Object(payload))
+}
+
 fn empty_arguments() -> Value {
     json!({})
 }
@@ -106,10 +205,11 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     let mut input = stdin.lock();
     let mut output = stdout.lock();
     let tools = tools();
+    let mut receipts = PreviewReceipts::default();
     while let Some(frame) = read_frame(&mut input)? {
         let oversized = frame.is_err();
         let response = match frame {
-            Ok(bytes) => process(&bytes, global, &tools).await?,
+            Ok(bytes) => process(&bytes, global, &tools, &mut receipts).await?,
             Err(()) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
         };
         if let Some(response) = response {
@@ -208,6 +308,13 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             field["description"] = json!(help.to_string());
         }
         properties.insert(name.to_owned(), field);
+    }
+    if matches!(tool, INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL) {
+        properties.insert(
+            PREVIEW_RECEIPT_ARGUMENT.to_owned(),
+            json!({"type": "string", "minLength": 1, "description": "Receipt from the matching preview tool"}),
+        );
+        required.push(PREVIEW_RECEIPT_ARGUMENT.to_owned());
     }
     let mut schema = json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
     let groups: Vec<_> = command
@@ -364,6 +471,7 @@ async fn process(
     bytes: &[u8],
     global: &GlobalArgs,
     tools: &[Tool],
+    receipts: &mut PreviewReceipts,
 ) -> Result<Option<Value>, Error> {
     let value: Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
@@ -389,7 +497,7 @@ async fn process(
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}
         }),
         "tools/list" => json!({"tools": tools}),
-        "tools/call" => return call(id, request.params, global, tools).await.map(Some),
+        "tools/call" => return call(id, request.params, global, tools, receipts).await.map(Some),
         _ => return Ok(Some(rpc_error(id, METHOD_NOT_FOUND, UNKNOWN_METHOD))),
     };
     Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
@@ -404,8 +512,9 @@ async fn call(
     params: Option<Value>,
     global: &GlobalArgs,
     tools: &[Tool],
+    receipts: &mut PreviewReceipts,
 ) -> Result<Value, Error> {
-    let call: ToolCall = match params {
+    let mut call: ToolCall = match params {
         Some(value) => match serde_json::from_value(value) {
             Ok(call) => call,
             Err(_) => return Ok(rpc_error(id, INVALID_PARAMS, INVALID_TOOL_PARAMS)),
@@ -415,12 +524,23 @@ async fn call(
     let Some(tool) = tools.iter().find(|tool| tool.name == call.name) else {
         return Ok(rpc_error(id, INVALID_PARAMS, UNKNOWN_TOOL));
     };
+    if let Err(error) = receipts.confirm(&call.name, &mut call.arguments) {
+        return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string()));
+    }
     let arguments = match tool_arguments(tool, &call.arguments) {
         Ok(arguments) => arguments,
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
     let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
         Ok(mut output) => {
+            if !output.is_error()
+                && let Err(error) = receipts.attach(&call.name, &mut output)
+            {
+                let failure = Failure::from(error);
+                let mut reply = Reply::failure(&failure);
+                bound_failure_reply(&mut reply)?;
+                return tool_response(id, reply, true);
+            }
             if bound_output(&mut output)? {
                 output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
             }
@@ -898,6 +1018,9 @@ fn parse_nested(
     let (name, consumed) = nested_tool(&words, tools)?;
     if name == LEASE_TAKE_TOOL {
         return Err(validation(NESTED_TAKE));
+    }
+    if matches!(name, INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL) {
+        return Err(validation(NESTED_PREVIEW_REQUIRED));
     }
     parse_tool(name, words.into_iter().skip(consumed).collect(), global)
 }

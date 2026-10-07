@@ -5889,10 +5889,8 @@ fn verified_remote_control_commands() -> BTreeSet<String> {
     assert_eq!(control_helpers, listed, "every control helper must be audited by name");
     verify_authority_chokepoint(impl_method(&service, REMOTE_SERVICE_TYPE, AUTHORITY_CHOKEPOINT))
         .unwrap_or_else(|reason| panic!("{reason}"));
-    for name in ["request"] {
-        let method = impl_method(&routing, "RemoteRoute", name);
-        verify_request_chokepoint(method, true).unwrap_or_else(|reason| panic!("{reason}"));
-    }
+    verify_request_chokepoint(impl_method(&routing, "RemoteRoute", "request"), true)
+        .unwrap_or_else(|reason| panic!("{reason}"));
     for name in ["request", "request_bound"] {
         let method = impl_method(&service, REMOTE_SERVICE_TYPE, name);
         verify_request_chokepoint(method, false).unwrap_or_else(|reason| panic!("{reason}"));

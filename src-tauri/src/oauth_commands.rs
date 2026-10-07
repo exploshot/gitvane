@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use gitvane_core::pr_fact_refresh::FactRefreshEmitter;
 use providers::oauth::attempt::{
     BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,
 };
@@ -10,7 +11,7 @@ use shared_types::provider::{
 use tauri::{AppHandle, State};
 
 use crate::error::IpcError;
-use crate::provider_commands::{FactRefreshEmitter, ProviderService, app_fact_refresh_emitter};
+use crate::provider_commands::{ProviderService, app_fact_refresh_emitter};
 
 const BROWSER_UNAVAILABLE: &str = "the system browser could not be opened";
 

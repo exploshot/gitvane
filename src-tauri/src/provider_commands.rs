@@ -14,6 +14,7 @@ use providers::contract::dto as domain;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::transport::HttpTransport;
 use shared_errors::Error;
+use shared_types::ResolveRemoteBranchReviewRequest;
 use shared_types::provider::*;
 use tauri::{AppHandle, Emitter, State};
 

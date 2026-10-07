@@ -992,7 +992,7 @@ impl RunServices {
     async fn dispatch_fallback_inner(
         &self,
         run_id: AgentRunId,
-        lease: AccountLeaseGuard,
+        mut lease: AccountLeaseGuard,
     ) -> Result<()> {
         let record = self.store.get_agent_run(run_id).await?;
         if record.run.state != RunState::Queued {
@@ -1003,7 +1003,8 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
-        self.drain_queue_locked(None, Some((run_id, lease))).await?;
+        lease.release()?;
+        self.drain_queue_locked(None).await?;
         #[cfg(feature = "test-support")]
         self.state_notify.notify_waiters();
         Ok(())
@@ -1070,7 +1071,7 @@ impl RunServices {
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        self.drain_queue_locked(Some(run.run_id), None).await?;
+        self.drain_queue_locked(Some(run.run_id)).await?;
         Ok(self.store.get_agent_run(run.run_id).await?.run)
     }
 
@@ -1206,7 +1207,6 @@ impl RunServices {
         &self,
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
-        fallback: Option<(AccountLeaseGuard, Option<CliSessionId>)>,
         in_flight_admissions: &HashSet<AgentRunId>,
     ) -> Result<AgentRun> {
         let mut record = self.store.get_agent_run(run.run_id).await?;
@@ -1266,17 +1266,8 @@ impl RunServices {
         if self.store.agent_run_has_unread_output(run.run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run.run_id.to_hex() }));
         }
-        let session = fallback
-            .as_ref()
-            .and_then(|(_, session)| session.clone())
-            .or(record.resume_session_id.clone());
-        let account = match fallback {
-            Some((lease, _)) => {
-                let package = self.account_package(&record)?.ok_or_else(persistence)?;
-                self.prepare_account_dispatch(&record, &package, lease).map(Some)
-            }
-            None => self.acquire_account(&record),
-        };
+        let session = record.resume_session_id.clone();
+        let account = self.acquire_account(&record);
         let account = match account {
             Ok(account) => account,
             Err(error @ Error::AgentTooling { .. })
@@ -2850,7 +2841,7 @@ impl RunServices {
         self.paused_proofs.lock().await.remove(&run_id);
         self.start_queue_worker();
         self.queue_notify.notify_one();
-        self.drain_queue_locked(Some(run_id), None).await?;
+        self.drain_queue_locked(Some(run_id)).await?;
         Ok(self.store.get_agent_run(run_id).await?.run)
     }
 
@@ -3111,14 +3102,10 @@ impl RunServices {
         if Arc::strong_count(&self.queue_lifetime) == 1 {
             return Ok(false);
         }
-        self.drain_queue_locked(None, None).await
+        self.drain_queue_locked(None).await
     }
 
-    async fn drain_queue_locked(
-        &self,
-        submitted_run: Option<AgentRunId>,
-        fallback: Option<(AgentRunId, AccountLeaseGuard)>,
-    ) -> Result<bool> {
+    async fn drain_queue_locked(&self, submitted_run: Option<AgentRunId>) -> Result<bool> {
         let mut cursor = None;
         let mut pending = false;
         loop {
@@ -3164,7 +3151,6 @@ impl RunServices {
             }
         }
         let queued = self.store.list_queued_agent_runs_in_admission_order().await?;
-        let mut fallback = fallback;
         let mut in_flight_admissions = HashSet::new();
         for record in queued {
             if record.input.is_none() {
@@ -3191,14 +3177,7 @@ impl RunServices {
                 continue;
             }
             let run_id = record.run.run_id;
-            let account =
-                if fallback.as_ref().is_some_and(|(fallback_id, _)| *fallback_id == run_id) {
-                    fallback.take().map(|(_, lease)| (lease, None))
-                } else {
-                    None
-                };
-            match self.try_dispatch_locked(record.run, launch, account, &in_flight_admissions).await
-            {
+            match self.try_dispatch_locked(record.run, launch, &in_flight_admissions).await {
                 Ok(run) => pending |= run.state == RunState::Queued,
                 Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { owner, .. } }) => {
                     pending = true;

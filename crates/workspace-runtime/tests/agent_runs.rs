@@ -3831,12 +3831,12 @@ async fn rate_limit_fallback_switch_reuses_run_and_input() {
 }
 
 #[tokio::test]
-async fn fallback_dispatch_yields_global_slot_to_older_queued_run() {
+async fn fallback_releases_only_available_account_for_older_queued_run() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let mut fixture = microvm_fixture().await;
         let older_path = add_repository(&fixture, "fallback-older-repository");
-        let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID, LAST_FALLBACK_ACCOUNT_ID];
-        assert_eq!(ids.len(), EXPECTED_HANDOFF_DISPATCHES);
+        let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID];
+        assert_eq!(ids.len(), EXPECTED_SWITCH_DISPATCHES);
         let pool = model_account_pool_for(&ids);
         let profiles = ids
             .iter()
@@ -3908,6 +3908,15 @@ async fn fallback_dispatch_yields_global_slot_to_older_queued_run() {
             fixture.services.get(older.run_id).await.expect("older queued row").state,
             RunState::Queued
         );
+        let snapshot = pool.snapshot().expect("pool snapshot");
+        assert_eq!(snapshot.len(), EXPECTED_SWITCH_DISPATCHES);
+        assert!(snapshot.iter().any(|account| {
+            account.id.as_str() == MODEL_ACCOUNT_ID && account.cooling.is_some()
+        }));
+        assert!(snapshot.iter().any(|account| {
+            account.id.as_str() == FALLBACK_ACCOUNT_ID
+                && account.running == EXPECTED_LEASED_FALLBACK_ACCOUNTS
+        }));
         fallback.release.notify_one();
         let older_done = wait_for_removed_completion(&fixture.services, older.run_id).await;
         let first_done = wait_for_removed_completion(&fixture.services, started.run_id).await;
@@ -3918,6 +3927,8 @@ async fn fallback_dispatch_yields_global_slot_to_older_queued_run() {
         assert_eq!(calls[0].run_id, started.run_id);
         assert_eq!(calls[1].run_id, older.run_id);
         assert_eq!(calls[2].run_id, started.run_id);
+        assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
+        assert_eq!(calls[2].account_id.as_str(), FALLBACK_ACCOUNT_ID);
         assert_eq!(
             calls[2].resume_session.as_ref().map(CliSessionId::as_str),
             Some(CODEX_SESSION_ID)

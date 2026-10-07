@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentHistoryRejection, AgentRunError, Error};
 use shared_types::account_registry::{AccountId, AccountProfile};
-use shared_types::agent_history::AgentRunDetail;
+use shared_types::agent_history::{
+    AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
+    PoolHistoryRetentionSweepStatus,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentWorktreeOwnership,
     AgentWorktreeOwnershipSnapshot, RunState,
@@ -35,6 +38,8 @@ const REPOSITORY_MISMATCH: &str = "agent run request targets a different reposit
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const PROFILE_INVALID: &str = "model account profile is invalid";
 const ORDER_INVALID: &str = "model account order is invalid";
+const RETENTION_INVALID: &str = "model pool history retention settings are invalid";
+const RETENTION_UNSET: &str = "unset";
 const PAGE_LIMIT: u32 = store::AGENT_RUN_PAGE_LIMIT;
 const ARTIFACT_CHUNK_BYTES: u32 = 8 * 1024;
 const MAX_HUMAN_ROWS: usize = PAGE_LIMIT as usize;
@@ -79,6 +84,9 @@ const REMOVE_ABOUT: &str = "Remove a configured model account";
 const REORDER_ABOUT: &str = "Reorder model accounts from a JSON id array";
 const ENABLE_ABOUT: &str = "Enable or disable a model account";
 const CONCURRENCY_ABOUT: &str = "Set model account concurrency";
+const RETENTION_ABOUT: &str = "Inspect and configure model pool history retention";
+const RETENTION_SHOW_ABOUT: &str = "Show model pool history retention settings and sweep status";
+const RETENTION_SET_ABOUT: &str = "Set model pool history retention from JSON";
 const START_COMMAND: &str = "agent.run.start";
 const SHOW_COMMAND: &str = "agent.run.show";
 const OUTPUT_COMMAND: &str = "agent.run.output";
@@ -102,6 +110,8 @@ const REMOVE_COMMAND: &str = "agent.model.remove";
 const REORDER_COMMAND: &str = "agent.model.reorder";
 const ENABLE_COMMAND: &str = "agent.model.enable";
 const CONCURRENCY_COMMAND: &str = "agent.model.concurrency";
+const RETENTION_SHOW_COMMAND: &str = "agent.model.retention.show";
+const RETENTION_SET_COMMAND: &str = "agent.model.retention.set";
 const POOL_UNAVAILABLE: &str = "unavailable";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
@@ -247,6 +257,11 @@ pub enum ModelCommand {
         #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
     },
+    #[command(about = RETENTION_ABOUT)]
+    Retention {
+        #[command(subcommand)]
+        command: RetentionCommand,
+    },
     #[command(about = ADD_ABOUT)]
     Add {
         #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON model account profile to add")]
@@ -285,6 +300,17 @@ pub enum ModelCommand {
         cap: usize,
         #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
         revision: String,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum RetentionCommand {
+    #[command(about = RETENTION_SHOW_ABOUT)]
+    Show,
+    #[command(about = RETENTION_SET_ABOUT)]
+    Set {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON model pool history retention settings")]
+        settings: String,
     },
 }
 
@@ -693,6 +719,22 @@ pub async fn model_with_store(
             let pool = model_providers::pool_observability(store, run_id).await?;
             let text = pool_text(&pool);
             return bounded_output(POOL_COMMAND, &pool, text);
+        }
+        ModelCommand::Retention { command: RetentionCommand::Show } => {
+            let outcome = store.load_pool_history_retention_outcome()?;
+            return bounded_output(RETENTION_SHOW_COMMAND, &outcome, retention_text(&outcome));
+        }
+        ModelCommand::Retention { command: RetentionCommand::Set { settings } } => {
+            let settings: PoolHistoryRetentionSettings =
+                parse_payload(&settings, RETENTION_INVALID)?;
+            let settings = store::validate_pool_history_retention(settings)?;
+            let outcome = workspace_runtime::agent_history::configure_pool_history_retention(
+                store,
+                Ok(root.to_path_buf()),
+                settings,
+            )
+            .await?;
+            return bounded_output(RETENTION_SET_COMMAND, &outcome, retention_text(&outcome));
         }
         ModelCommand::Add { profile, revision } => {
             let profile: AccountProfile = parse_payload(&profile, PROFILE_INVALID)?;
@@ -1243,6 +1285,33 @@ fn pool_text(pool: &ModelPoolObservability) -> String {
         )
     }));
     lines.join("\n")
+}
+
+fn retention_text(outcome: &PoolHistoryRetentionOutcome) -> String {
+    let settings = outcome.settings;
+    let sweep = match &outcome.sweep {
+        PoolHistoryRetentionSweepStatus::Completed => "completed".to_owned(),
+        PoolHistoryRetentionSweepStatus::Pending => "pending".to_owned(),
+        PoolHistoryRetentionSweepStatus::Failed { reason } => {
+            format!("failed: {}", field(reason))
+        }
+    };
+    format!(
+        "terminalRunAgeMs\t{}\nmaxTerminalRuns\t{}\nbindingAgeMs\t{}\nmaxBindings\t{}\ncapacitySampleLimit\t{}\nsweep\t{}",
+        settings.terminal_run_age_ms,
+        settings.max_terminal_runs,
+        retention_optional(settings.binding_age_ms),
+        retention_optional(settings.max_bindings),
+        settings.capacity_sample_limit,
+        sweep
+    )
+}
+
+fn retention_optional<T: std::fmt::Display>(value: Option<T>) -> String {
+    match value {
+        Some(value) => value.to_string(),
+        None => RETENTION_UNSET.to_owned(),
+    }
 }
 
 const LEASE_LIST_COMMAND: &str = "agent.lease.list";

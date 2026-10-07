@@ -2594,7 +2594,7 @@ fn initialize_and_list_match_the_clap_tree() {
 
 #[test]
 fn agent_interaction_tools_advertise_only_approved_operations() {
-    const EXPECTED_AGENT_TOOLS: usize = 29;
+    const EXPECTED_AGENT_TOOLS: usize = 31;
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
@@ -2622,6 +2622,8 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
         "agent.run.resume",
         "agent.model.snapshot",
         "agent.model.pool",
+        "agent.model.retention.show",
+        "agent.model.retention.set",
         "agent.bus.inbox",
         "agent.bus.read",
         "agent.bus.send",
@@ -2637,6 +2639,10 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
         assert!(names.contains(name), "missing tool {name}");
     }
     let owner_field = tools.iter().find(|tool| tool["name"] == "agent.run.owner-field").unwrap();
+    let retention_set =
+        tools.iter().find(|tool| tool["name"] == "agent.model.retention.set").unwrap();
+    assert_eq!(retention_set["inputSchema"]["required"], json!(["settings"]));
+    assert_eq!(retention_set["inputSchema"]["properties"]["settings"]["type"], "string");
     assert_eq!(
         owner_field["inputSchema"]["properties"]["field"]["enum"],
         json!([

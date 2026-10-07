@@ -98,6 +98,8 @@ export function usePullRequestInboxAutoRefresh(): void {
           pendingOutcomeKey = key
           await reloadChangedCache(outcome.changedRepositories)
         }
+      } else if (alive) {
+        await store.load()
       }
     } catch {
       if (alive) store.error = PR_INBOX_COPY.pollFailed

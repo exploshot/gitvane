@@ -5,10 +5,10 @@ use std::sync::Arc;
 use tauri::Emitter;
 const PROGRESS_EVENT: &str = "history-index-progress";
 
-pub struct HistoryIndexService(workspace_runtime::history_index::HistoryIndexService);
+pub struct HistoryIndexService(Arc<workspace_runtime::history_index::HistoryIndexService>);
 impl HistoryIndexService {
     pub fn new(db: Arc<store::StoreHandle>, app: tauri::AppHandle) -> Self {
-        Self(workspace_runtime::history_index::HistoryIndexService::new(
+        Self(Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
             db,
             crate::ipc::dispatch::repository_scope_handle(),
             crate::ipc::dispatch::history_scheduler(),
@@ -17,7 +17,10 @@ impl HistoryIndexService {
                 app.emit(PROGRESS_EVENT, progress)
                     .map_err(|error| Error::Validation { reason: error.to_string() })
             }),
-        ))
+        )))
+    }
+    pub fn runtime_service(&self) -> Arc<workspace_runtime::history_index::HistoryIndexService> {
+        Arc::clone(&self.0)
     }
     pub(crate) fn start(
         &self,

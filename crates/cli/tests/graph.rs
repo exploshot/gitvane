@@ -3,9 +3,18 @@ use crate::common;
 use clap::Parser;
 use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
 use gitvane_cli::reply::EXIT_UNAVAILABLE;
+use gitvane_cli::target::Local;
 use gitvane_cli::{Cli, Command, GlobalArgs, Target};
-use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, Signature};
+use gitvane_core::conflict_host::start as start_conflict_host;
+use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, GraphSeedFilter, Signature};
+use std::path::Path;
+use std::process::Command as ProcessCommand;
+use std::sync::Arc;
 use std::time::Duration;
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
+use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const PAGED_GRAPH_LIMIT: usize = 2;
@@ -14,6 +23,27 @@ const INDEX_PROGRESS_POLLS: usize = 500;
 const INDEX_PROGRESS_POLL_DELAY: Duration = Duration::from_millis(10);
 const REPEATED_PROGRESS_REQUESTS: usize = 2;
 const FIXTURE_COMMIT_COUNT: u64 = 1;
+
+fn index_progress_in_data_dir(
+    repository: &Path,
+    data_dir: &Path,
+    snapshot: &str,
+    solo_ref: Option<&str>,
+) -> (i32, serde_json::Value) {
+    let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"));
+    command
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .args(["graph", "index-progress", snapshot])
+        .env(workspace_runtime::app_data::DATA_DIR_ENV_VAR, data_dir);
+    if let Some(value) = solo_ref {
+        command.args(["--solo-ref", value]);
+    }
+    let output = command.output().unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
 
 #[test]
 fn graph_closing_rows_keep_every_open_lane_to_the_left() {
@@ -198,6 +228,100 @@ fn graph_index_progress_refuses_unowned_local_snapshot_and_mismatched_filter() {
     assert_eq!(refused_exit, 2, "{refused}");
     assert_failure(&refused, "validation", "invalid_input");
     assert!(refused["message"].as_str().unwrap().contains("snapshot no longer matches"));
+}
+
+#[test]
+fn graph_index_progress_refuses_when_gui_host_is_missing() {
+    let fixture = common::repository();
+    let (status_exit, status) = json_in(&fixture.path, ["graph", "index-status"]);
+    assert_eq!(status_exit, 0, "{status}");
+    let snapshot = status["result"]["snapshot"].as_str().unwrap();
+    let absent_data_dir = fixture.temp.path().join("absent-gui-data");
+
+    let (exit, reply) = index_progress_in_data_dir(&fixture.path, &absent_data_dir, snapshot, None);
+
+    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+    assert_failure(&reply, "process_state_unavailable", "unavailable");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn graph_index_progress_reads_gui_host_owned_snapshot() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("gui-data");
+    let store = Arc::new(store::open_app_sql_store(&data_dir).unwrap());
+    let path = fixture.path.clone();
+    let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
+    let scope = local.scope();
+    let leases = Arc::new(
+        agents::LeaseService::new(
+            DEFAULT_RUN_CAPACITY,
+            Arc::new(agents::SystemLeaseClock::default()),
+        )
+        .unwrap(),
+    );
+    let services = Arc::new(
+        RunServices::new_isolated_no_accounts(
+            Arc::clone(&scope),
+            Arc::clone(&store),
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::default(),
+        )
+        .unwrap(),
+    );
+    let history = Arc::new(HistoryIndexService::new(
+        Arc::new(store::open_in_memory().unwrap()),
+        Arc::clone(&scope),
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    ));
+    let admission = HistoryAdmission::new(
+        Arc::clone(&scope),
+        local.admission().unwrap(),
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
+    let solo_ref = fixture.head.to_string();
+    let started = history
+        .start_admitted_history(
+            fixture.path.to_str().unwrap().to_owned(),
+            Some(GraphSeedFilter { hidden_refs: Vec::new(), solo_ref: Some(solo_ref.clone()) }),
+            admission,
+            false,
+        )
+        .unwrap();
+    let _host = start_conflict_host(
+        &tokio::runtime::Handle::current(),
+        &data_dir,
+        None,
+        store,
+        services,
+        scope,
+        history,
+    )
+    .unwrap();
+
+    let mut completed = false;
+    for _ in 0..INDEX_PROGRESS_POLLS {
+        let (exit, reply) = index_progress_in_data_dir(
+            &fixture.path,
+            &data_dir,
+            &started.snapshot,
+            Some(&solo_ref),
+        );
+        assert_eq!(exit, 0, "{reply}");
+        assert_eq!(reply["status"], "success", "{reply}");
+        assert_eq!(reply["result"]["snapshot"], started.snapshot);
+        if reply["result"]["isComplete"] == true {
+            assert_eq!(reply["result"]["indexedCount"], FIXTURE_COMMIT_COUNT);
+            completed = true;
+            break;
+        }
+        tokio::time::sleep(INDEX_PROGRESS_POLL_DELAY).await;
+    }
+    assert!(completed);
 }
 
 #[tokio::test]

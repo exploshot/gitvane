@@ -639,6 +639,13 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
         )
         .unwrap(),
     );
+    let history = Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
+        Arc::new(store::open_in_memory().unwrap()),
+        Arc::clone(&scope),
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    ));
     let host = start_conflict_host(
         &tokio::runtime::Handle::current(),
         &root,
@@ -646,6 +653,7 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
         store,
         services,
         scope,
+        history,
     )
     .unwrap();
     let client = HostClient::discover(root.clone()).await.unwrap().unwrap();

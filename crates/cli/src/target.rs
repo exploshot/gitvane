@@ -1,7 +1,9 @@
 use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
+use crate::data_dir;
 use crate::reply::{Failure, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
+use gitvane_core::conflict_host::HostClient;
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
@@ -711,11 +713,20 @@ impl Local {
                     Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into()
                 );
             }
-            return Err(Error::ProcessStateUnavailable {
-                state: HISTORY_INDEX_STATE,
-                owner: JOB_OWNER,
-            }
-            .into());
+            let data_dir = data_dir::app_data_dir().map_err(|_| history_progress_unavailable())?;
+            let host = HostClient::discover(data_dir)
+                .await
+                .map_err(|_| history_progress_unavailable())?
+                .ok_or_else(history_progress_unavailable)?;
+            let status = host
+                .commit_index_progress(self.path.clone(), snapshot.clone())
+                .await
+                .map_err(|_| history_progress_unavailable())?;
+            let result = ReadResult::CommitIndexProgress(status);
+            result
+                .validate_indexed_history(&operation)
+                .map_err(|_| history_progress_unavailable())?;
+            return Ok(result);
         }
         if matches!(&operation, ReadOperation::CommitIndexStatus { .. }) {
             let ReadResult::CommitIndexStatus(started) = self.read(operation).await? else {
@@ -868,6 +879,10 @@ impl Local {
             None => Ok(None),
         }
     }
+}
+
+fn history_progress_unavailable() -> Failure {
+    Error::ProcessStateUnavailable { state: HISTORY_INDEX_STATE, owner: JOB_OWNER }.into()
 }
 
 fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {

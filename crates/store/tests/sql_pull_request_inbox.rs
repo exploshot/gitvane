@@ -479,6 +479,109 @@ fn equal_timestamp_inbox_unknown_facts_preserve_cached_values() {
 }
 
 #[test]
+fn quiet_inbox_page_reports_only_data_or_membership_changes() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    let item = open_item("quiet-pr", 1, NEWER_UPDATED_AT);
+    let first = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP,
+    )
+    .expect("first sweep");
+    let inserted = store::apply_pull_request_inbox_page(
+        &mut connection,
+        &first,
+        &[observe(&item)],
+        BASE_TIMESTAMP,
+    )
+    .expect("inserted page");
+    assert_eq!(inserted.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &first,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    )
+    .expect("first sweep finished");
+
+    let second = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second sweep");
+    let unchanged = store::apply_pull_request_inbox_page(
+        &mut connection,
+        &second,
+        &[observe(&item)],
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("unchanged page");
+    assert_eq!(unchanged.applied, 1);
+    assert!(unchanged.changed_remote_ids.is_empty());
+
+    let draft = Item { is_draft: true, ..item };
+    let membership = store::apply_pull_request_inbox_page(
+        &mut connection,
+        &second,
+        &[observe(&draft)],
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("draft page");
+    assert_eq!(membership.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
+
+    let renamed = Item { title: NEWER_TITLE, ..draft };
+    let metadata = store::apply_pull_request_inbox_page(
+        &mut connection,
+        &second,
+        &[observe(&renamed)],
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("renamed page");
+    assert_eq!(metadata.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
+
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &second,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second sweep finished");
+    assert_eq!(
+        sweep(
+            &mut connection,
+            &account,
+            PullRequestInboxBucket::Authored,
+            &[],
+            PullRequestInboxSweepOutcome::Complete,
+            BASE_TIMESTAMP + 2 * STEP,
+        ),
+        1,
+    );
+    let restored = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP + 3 * STEP,
+    )
+    .expect("restored sweep");
+    let stale = Item { updated_at: Some(OLDER_UPDATED_AT), ..renamed };
+    let reentered = store::apply_pull_request_inbox_page(
+        &mut connection,
+        &restored,
+        &[observe(&stale)],
+        BASE_TIMESTAMP + 3 * STEP,
+    )
+    .expect("stale membership restored");
+    assert_eq!(reentered.skipped_stale, 1);
+    assert_eq!(reentered.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
+}
+
+#[test]
 fn a_complete_sweep_evicts_absent_entries_while_a_truncated_sweep_keeps_them() {
     let directory = scratch();
     let mut connection = open_with_accounts(directory.path());

@@ -655,6 +655,29 @@ describe('pull request dashboard store', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('extends an active rate-limit backoff when the provider interval increases', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
+      api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'stale', fetchedAt: null, reason: 'rateLimited' } }))
+      api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
+      const store = usePullRequestDashboardStore()
+      store.setRepository(repository)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(store.nextAutomaticSyncAt()).toBe(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
+      store.setProviderPollIntervalMs(repository.connectionId, LONG_PROVIDER_INTERVAL_MS)
+      expect(store.nextAutomaticSyncAt()).toBe(Date.now() + LONG_PROVIDER_INTERVAL_MS)
+      vi.setSystemTime(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
+      await store.autoRefresh()
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
+      vi.setSystemTime(Date.now() + LONG_PROVIDER_INTERVAL_MS - PR_AUTO_SYNC.failureBackoffMs)
+      await store.autoRefresh()
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
+  })
+
   it('backs off a rate limit discovered by a reload for the longer provider interval', async () => {
     vi.useFakeTimers()
     try {

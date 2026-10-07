@@ -34,6 +34,7 @@ const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const SECONDS_ABOVE_FLOOR = 120
 const SECONDS_BELOW_FLOOR = 5
 const CONNECTION_ID = 'github|account-1'
+const OTHER_CONNECTION_ID = 'github|account-2'
 const REMOTE_ID = '42'
 const CHANGED_REPOSITORY = { connectionId: CONNECTION_ID, remoteId: REMOTE_ID }
 function pollOutcome(changed: boolean, nextPollAfterSeconds: number) {
@@ -254,6 +255,24 @@ describe('pull request inbox auto refresh', () => {
     releases[1]?.()
     await flushPromises()
     expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('reloads distinct account-only events during one poll', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { load } = await setup()
+    let finishPoll!: (value: unknown) => void
+    mockCommands.pollPullRequestInbox.mockImplementationOnce(() => new Promise((resolve) => { finishPoll = resolve }))
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
+    await flushPromises()
+    emitChanged({ connectionIds: [OTHER_CONNECTION_ID], repositories: [] })
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledTimes(3)
+    finishPoll(pollOutcome(false, SECONDS_ABOVE_FLOOR))
+    await flushPromises()
   })
 
   it('runs the coalesced reload after an earlier reload fails', async () => {

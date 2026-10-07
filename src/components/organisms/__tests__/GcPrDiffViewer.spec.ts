@@ -12,8 +12,9 @@ import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
-import type { DiffFile, ProviderChangedFile, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
+import type { DiffFile, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewDraftDto } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   saveReviewDraft: vi.fn(),
@@ -116,6 +117,37 @@ afterEach(() => {
 })
 
 describe('GcPrDiffViewer', () => {
+  it('fails the draft saving task when persistence rejects the save', async () => {
+    seedDraftRecord('tab-1')
+    const drafts = useReviewDraftsStore()
+    drafts.records['tab-1']!.draft = {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: 'ngg-341-pending-local-repo-id', worktreeId: null,
+      baseOid: anchorBaseOid, headOid: anchorHeadOid, state: 'drafting', verdict: 'pending',
+      body: '', comments: [], updatedAt: 0,
+    } satisfies ReviewDraftDto
+    let finish!: (value: { status: 'error'; error: { code: 'store'; message: string } }) => void
+    commands.saveReviewDraft.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const tasks = useBackgroundTasksStore()
+    const fail = vi.spyOn(tasks, 'fail')
+    const settle = vi.spyOn(tasks, 'settle')
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts',
+      reviewTabId: 'tab-1', linkedRepositoryPath: '/path' } })
+    const saving = drafts.saveDraftNow('tab-1')
+    const taskId = tasks.tasks.find(task => task.subject === REVIEW_DRAFT_COPY.saving)?.id
+    expect(taskId).toBeDefined()
+    finish({ status: 'error', error: { code: 'store', message: 'Draft storage is full' } })
+    await saving
+    await flushPromises()
+    expect(fail).toHaveBeenCalledWith(taskId, 'Draft storage is full', null)
+    expect(settle).not.toHaveBeenCalledWith(taskId)
+    expect(tasks.failures.some(failure => failure.message === 'Draft storage is full')).toBe(true)
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: drafts.records['tab-1']!.draft })
+    expect(await drafts.saveDraftNow('tab-1')).toBe(true)
+    expect(settle).toHaveBeenCalledTimes(1)
+    expect(tasks.failures.some(failure => failure.message === 'Draft storage is full')).toBe(false)
+    wrapper.unmount()
+  })
+
   it('reveals and marks an old-side renamed range without selecting an unrelated file', async () => {
     useReviewDiffPreferencesStore().setMode('split')
     const anchor: ReviewAnchor = { filePath: 'src/old-name.ts', side: 'old', lineStart: 4, lineEnd: 5, baseOid: anchorBaseOid, headOid: anchorHeadOid, contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64) }

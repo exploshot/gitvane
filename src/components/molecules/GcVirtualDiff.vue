@@ -12,6 +12,8 @@ import { DiffRowHeights } from '@/composables/diffRowHeights'
 import { findDiffAnchorIndex, useDiffViewport, visibleDiffRows } from '@/composables/useDiffViewport'
 import { useDiffLineSelection } from '@/composables/useDiffLineSelection'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { diffSyntaxLanguage, visibleWordEmphasis } from '@/composables/diffPresentation'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
@@ -34,8 +36,25 @@ watch(() => props.selectionDisabled, disabled => { if (disabled) lineSelection.c
 const { spans, preparing, rowCount } = useDiffViewport(toRef(props, 'hunks'), toRef(props, 'mode'), toRef(props, 'contextKey'), toRef(props, 'gaps'))
 useBackgroundStatusTask({ kind: 'component-progress', active: () => preparing.value,
   subject: () => DIFF_VIEWPORT_COPY.preparing, identityKey: () => props.contextKey })
-useBackgroundStatusTask({ kind: 'component-progress', active: () => props.gaps.some(gap => gap.loading),
-  subject: () => DIFF_CONTEXT_COPY.loading, identityKey: () => props.contextKey })
+const backgroundTasks = useBackgroundTasksStore()
+const gapTasks = new Map<string, BackgroundTaskId>()
+watch(() => props.gaps.map(gap => ({ key: JSON.stringify([props.contextKey, gap.id]), loading: gap.loading, error: gap.error })), gaps => {
+  const current = new Map(gaps.map(gap => [gap.key, gap]))
+  for (const [key, id] of gapTasks) {
+    const gap = current.get(key)
+    if (gap?.loading === true) continue
+    if (gap === undefined) backgroundTasks.abandon(id)
+    else if (gap.error !== null) backgroundTasks.fail(id, gap.error, null)
+    else backgroundTasks.settle(id)
+    gapTasks.delete(key)
+  }
+  for (const gap of gaps) {
+    if (gap.loading && !gapTasks.has(gap.key)) {
+      gapTasks.set(gap.key, backgroundTasks.begin({ kind: 'component-progress', subject: DIFF_CONTEXT_COPY.loading,
+        identityKey: gap.key }))
+    }
+  }
+}, { immediate: true, flush: 'sync' })
 const viewport = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const height = ref<number>(DIFF_VIEWPORT.initialHeight)
@@ -220,7 +239,7 @@ watch(() => props.scrollContainer, (container, previous) => {
   if (container !== null) observer?.observe(container)
   syncExternalScroll()
 }, { immediate: true, flush: 'post' })
-onBeforeUnmount(() => { disposed = true; cancelMeasurements(); observer?.disconnect(); rowObserver?.disconnect(); observed.clear(); props.scrollContainer?.removeEventListener('scroll', syncExternalScroll) })
+onBeforeUnmount(() => { disposed = true; for (const id of gapTasks.values()) backgroundTasks.abandon(id); gapTasks.clear(); cancelMeasurements(); observer?.disconnect(); rowObserver?.disconnect(); observed.clear(); props.scrollContainer?.removeEventListener('scroll', syncExternalScroll) })
 function onScroll(event: Event): void { if (props.scrollContainer === null) scrollTop.value = (event.target as HTMLElement).scrollTop }
 function matchesExpandedLine(line: DiffLine | null): boolean {
   const active = props.activeLine

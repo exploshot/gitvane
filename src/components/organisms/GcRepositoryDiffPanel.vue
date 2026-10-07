@@ -19,7 +19,7 @@ import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffFile, DiffHunk, DiffTarget, HunkSelection, IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
-const props = defineProps<{ file?: DiffFile; path: string; loading?: boolean; error?: IpcError | null; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; target?: DiffTarget | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
+const props = defineProps<{ file?: DiffFile; path: string; loading?: boolean; trackHydration?: boolean; error?: IpcError | null; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; target?: DiffTarget | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
 const dependencyContext = computed<DependencyDiffContext | null>(() => {
   const target = props.target === undefined ? props.file?.context?.target : props.target
   if (target?.kind !== 'treeToTree' && target?.kind !== 'emptyTreeToTree') return null
@@ -57,9 +57,15 @@ const editor = useWorkingFileEditor(
 )
 watch(() => props.contextKey ?? props.comparison, () => editor.detach(), { flush: 'sync' })
 const { phase: editorPhase, content: editorContent, error: editorError, dirty, busy, stale } = editor
-useBackgroundStatusTask({ kind: 'component-progress', active: () => editorPhase.value === 'loading',
+useBackgroundStatusTask({ kind: 'component-progress',
+  status: () => ({ state: editorPhase.value === 'loading', error: editorError.value }),
   repoPath: () => props.repoPath ?? null, subject: () => SOURCE_EDIT_COPY.loading,
-  identityKey: () => props.path, failure: () => editorError.value })
+  identityKey: () => props.path })
+useBackgroundStatusTask({ kind: 'component-progress',
+  status: () => ({ state: props.trackHydration === true && props.loading === true && props.file === undefined,
+    error: props.error?.message ?? null }),
+  repoPath: () => props.repoPath ?? null, subject: () => DIFF_COPY.loadingFile,
+  identityKey: () => diffContextKey.value })
 const textareaContent = computed(() => editorContent.value.replace(/\r\n?/g, '\n'))
 const editorBlocked = computed(() => busy.value || props.file === undefined || props.editPending === true || props.loading === true || props.error != null)
 const inputBlocked = computed(() => busy.value || props.editPending === true && props.loading !== true)

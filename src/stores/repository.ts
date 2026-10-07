@@ -1538,16 +1538,16 @@ export const useRepositoryStore = defineStore('repository', {
           const live = current()
           if (live === null) return
           if (result.status === 'error') {
-            live.state[loadStateKey] = 'error'
             live.state[errorKey] = { ...result.error, message: WORKBENCH_COPY.fileDiffError(path, result.error.message) }
+            live.state[loadStateKey] = 'error'
             return
           }
           const valid = await validateDiffFiles([result.data], () => current() !== null)
           const settled = current()
           if (settled === null) return
           if (!valid || diffFilePath(result.data) !== path) {
-            settled.state[loadStateKey] = 'error'
             settled.state[errorKey] = { code: 'validation', message: WORKBENCH_COPY.fileDiffError(path, SHELL_COPY.invalidDto) }
+            settled.state[loadStateKey] = 'error'
             return
           }
           settled.state[filesKey] = markRaw([result.data])
@@ -1556,8 +1556,8 @@ export const useRepositoryStore = defineStore('repository', {
           const live = current()
           if (live === null) return
           const error = toIpcError(reason, SHELL_COPY.ipcFailed)
-          live.state[loadStateKey] = 'error'
           live.state[errorKey] = { ...error, message: WORKBENCH_COPY.fileDiffError(path, error.message) }
+          live.state[loadStateKey] = 'error'
         }
       }
       if (admitted) await read()

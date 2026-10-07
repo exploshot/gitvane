@@ -954,11 +954,11 @@ const viewPersistence = useWorktreeViewPersistence({
 })
 const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
 useBackgroundStatusTask({
-  kind: 'workspace-restore', active: () => restoringView.value,
-  repoPath: () => repoPath.value,
-  identityKey: () => JSON.stringify([repository.activeTabId, repository.loadGeneration]),
-  failure: () => viewPersistence.restoreFailure.value,
-  cancelled: () => viewPersistence.restoreOutcome.value === 'cancelled',
+  kind: 'workspace-restore',
+  status: () => ({ state: restoringView.value, error: viewPersistence.restoreFailure.value,
+    cancelled: viewPersistence.restoreOutcome.value === 'cancelled' }),
+  repoPath: () => viewPersistence.restoreTask.value?.path ?? null,
+  identityKey: () => viewPersistence.restoreTask.value === null ? null : String(viewPersistence.restoreTask.value.id),
 })
 watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,
   repository.loadState, repository.worktreeLoadState, repository.loadGeneration] as const, () => {
@@ -1116,7 +1116,7 @@ watch(tab, async value => {
           <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
           <GcResizeHandle v-if="showDiff && !focused" :model-value="displayedDiffHeight" axis="y" @update:model-value="diffHeight = $event" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="availableDiffHeight" :label="copy.resizeDiff" />
           <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${displayedDiffHeight}px` }">
-            <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused" @retry="retryDiff">
+            <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :track-hydration="inspectionPath === null && filePath !== null" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused" @retry="retryDiff">
               <template #actions="{ selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
                   <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}</GcButton>

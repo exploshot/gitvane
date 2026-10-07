@@ -137,25 +137,25 @@ export function useWorkingFileEditor(
       const result = await commands.readWorkingFile(repo, file)
       if (request !== generation) return
       if (result.status === 'error') {
-        phase.value = 'unavailable'
         error.value = result.error.message
+        phase.value = 'unavailable'
         return
       }
       const data: unknown = result.data
       if (!isWorkingFileRead(data, file)) {
-        phase.value = 'unavailable'
         error.value = SOURCE_EDIT_COPY.invalid
+        phase.value = 'unavailable'
         return
       }
       const draft = readDraft(key)
       if (data.kind === 'unavailable') {
+        error.value = SOURCE_UNAVAILABLE_COPY[data.reason]
         if (draft === undefined) {
           phase.value = 'unavailable'
         } else {
           adopt(draft.content, draft.original, draft.version)
           stale.value = true
         }
-        error.value = SOURCE_UNAVAILABLE_COPY[data.reason]
         return
       }
       if (draft === undefined || sameVersion(draft.version, data.version)) {
@@ -167,8 +167,8 @@ export function useWorkingFileEditor(
       error.value = SOURCE_EDIT_COPY.stale
     } catch (reason: unknown) {
       if (request !== generation) return
-      phase.value = 'unavailable'
       error.value = errorMessage(reason, SOURCE_EDIT_COPY.failed)
+      phase.value = 'unavailable'
     }
   }
 

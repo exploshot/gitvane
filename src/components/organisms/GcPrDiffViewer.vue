@@ -92,9 +92,10 @@ const {
   cancelEditComment,
   saveEditComment,
 } = lineComments
-useBackgroundStatusTask({ kind: 'component-progress', active: () => draftsSaving.value,
+useBackgroundStatusTask({ kind: 'component-progress',
+  status: () => ({ state: draftsSaving.value, error: draftRecord.value?.error ?? null }),
   repoPath: () => props.linkedRepositoryPath ?? null, subject: () => draftCopy.saving,
-  identityKey: () => props.reviewTabId ?? null, failure: () => draftRecord.value?.error ?? null })
+  identityKey: () => props.reviewTabId ?? null })
 function openComposer(line: DiffLine, event: MouseEvent): void {
   const path = selectedFile.value?.path
   if (path === undefined) return

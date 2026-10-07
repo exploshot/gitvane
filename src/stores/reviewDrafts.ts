@@ -527,7 +527,8 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const save = async (): Promise<boolean> => {
         if (preceding !== undefined) await preceding
         if (this.records[id] !== record || record.draft === null) return false
-        if (record.localRepositoryId === null) { record.syncState = 'unavailable'; record.error = REVIEW_DRAFT_COPY.unavailable; return false }
+        if (record.localRepositoryId === null) { record.error = REVIEW_DRAFT_COPY.unavailable; record.syncState = 'unavailable'; return false }
+        record.error = null
         record.syncState = 'saving'
         const generation = ++record.saveGeneration
         const draft = record.draft
@@ -535,17 +536,17 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         try {
           const result = await commands.saveReviewDraft(request)
           if (record.saveGeneration !== generation) return false
-          if (result.status === 'error') { record.syncState = 'error'; record.error = result.error.message; return false }
+          if (result.status === 'error') { record.error = result.error.message; record.syncState = 'error'; return false }
           const reconciled = reconcileDraft(draft, request, result.data)
           record.draft = reconciled.draft
           for (const comment of result.data.comments) record.persistedCommentIds[comment.id] = true
-          record.syncState = reconciled.hasLocalEdits ? 'unsynced' : 'saved'
           record.error = null
+          record.syncState = reconciled.hasLocalEdits ? 'unsynced' : 'saved'
           return true
         } catch (error) {
           if (record.saveGeneration !== generation) return false
-          record.syncState = 'error'
           record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
+          record.syncState = 'error'
           return false
         }
       }

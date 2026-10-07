@@ -81,6 +81,24 @@ describe('working file editing in the diff panel', () => {
     expect(tasks.tasks).toHaveLength(0)
   })
 
+  it('fails the editor opening task when the file read fails', async () => {
+    let finish!: (value: { status: 'error'; error: IpcError }) => void
+    readWorkingFile.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const tasks = useBackgroundTasksStore()
+    const fail = vi.spyOn(tasks, 'fail')
+    const settle = vi.spyOn(tasks, 'settle')
+    const { wrapper } = panel()
+    await wrapper.get(EDIT).trigger('click')
+    const taskId = tasks.tasks.find(task => task.subject === SOURCE_EDIT_COPY.loading)?.id
+    expect(taskId).toBeDefined()
+    finish({ status: 'error', error: { code: 'git', message: 'File unavailable' } })
+    await flushPromises()
+    expect(fail).toHaveBeenCalledWith(taskId, 'File unavailable', null)
+    expect(settle).not.toHaveBeenCalledWith(taskId)
+    expect(tasks.failures.some(failure => failure.message === 'File unavailable')).toBe(true)
+    expect(wrapper.get(ERROR).text()).toContain('File unavailable')
+  })
+
   it('marks a non-editable comparison read-only and offers no edit action', () => {
     const wrapper = mount(GcRepositoryDiffPanel, { props: base })
     expect(wrapper.find(EDIT).exists()).toBe(false)

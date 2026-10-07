@@ -1581,12 +1581,78 @@ it('abandons the prior workspace restore on supersession and unmount', async () 
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
 })
 
+it('keeps the pending restore task bound to its request until the new path activates', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const begin = vi.spyOn(tasks, 'begin')
+  commands.getWorktreeViewState.mockImplementation(() => new Promise(() => {}))
+  repository.$patch({ repoPath: '/first-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await nextTick()
+  const restores = () => begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')
+  expect(restores()).toHaveLength(1)
+  repository.repoPath = '/second-repo'
+  expect(restores()).toHaveLength(1)
+  await nextTick()
+  expect(restores()).toHaveLength(2)
+  expect(restores().map(([start]) => start.repoPath)).toEqual(['/first-repo', '/second-repo'])
+  wrapper.unmount()
+})
+
 
 function pendingFile() {
   let resolve!: (value: { status: 'ok'; data: DiffFile } | { status: 'error'; error: { code: 'git'; message: string } }) => void
   const promise = new Promise<Parameters<typeof resolve>[0]>(done => { resolve = done })
   return { promise, resolve }
 }
+
+it('tracks direct diff file reads through supersession, failure and retry success', async () => {
+  const first = diffFile
+  const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts' }
+  const third = { ...diffFile, oldPath: 'third.ts', newPath: 'third.ts' }
+  const { store, wrapper, pinia } = mountView()
+  const tasks = useBackgroundTasksStore(pinia)
+  const begin = vi.spyOn(tasks, 'begin')
+  const abandon = vi.spyOn(tasks, 'abandon')
+  const fail = vi.spyOn(tasks, 'fail')
+  const settle = vi.spyOn(tasks, 'settle')
+  store.$patch({ repoPath: '/repo', workingDiffPath: first.newPath, diffFiles: [first],
+    diffFileSummaries: summaries([first, second, third]), diffLoadState: 'ready' })
+  await flushPromises()
+  const secondRead = pendingFile()
+  const thirdRead = pendingFile()
+  commands.getDiffFile.mockImplementation((_repo: string, _target: DiffTarget, path: string) => path === second.newPath ? secondRead.promise : thirdRead.promise)
+  const secondRequest = store.selectDiffPath(second.newPath)
+  await nextTick()
+  const directTasks = () => tasks.tasks.filter(task => task.subject === DIFF_COPY.loadingFile)
+  expect(directTasks()).toHaveLength(1)
+  const secondId = directTasks()[0]!.id
+  const thirdRequest = store.selectDiffPath(third.newPath)
+  await nextTick()
+  expect(abandon).toHaveBeenCalledWith(secondId)
+  expect(directTasks()).toHaveLength(1)
+  const thirdId = directTasks()[0]!.id
+  expect(thirdId).not.toBe(secondId)
+  secondRead.resolve({ status: 'ok', data: second })
+  thirdRead.resolve({ status: 'error', error: { code: 'git', message: 'third unavailable' } })
+  await Promise.all([secondRequest, thirdRequest])
+  await flushPromises()
+  expect(fail).toHaveBeenCalledWith(thirdId, expect.stringContaining('third unavailable'), null)
+  expect(directTasks()).toHaveLength(0)
+  const retryRead = pendingFile()
+  commands.getDiffFile.mockReturnValue(retryRead.promise)
+  const retry = store.selectDiffPath(third.newPath)
+  await nextTick()
+  const retryId = directTasks()[0]?.id
+  expect(retryId).toBeDefined()
+  retryRead.resolve({ status: 'ok', data: third })
+  await retry
+  await flushPromises()
+  expect(settle).toHaveBeenCalledWith(retryId)
+  expect(begin.mock.calls.filter(([start]) => start.subject === DIFF_COPY.loadingFile)).toHaveLength(3)
+  wrapper.unmount()
+})
 
 it.each(['commit', 'working'] as const)('keeps the %s diff shell mounted through file loads, stale replies, errors and close', async kind => {
   const first = diffFile

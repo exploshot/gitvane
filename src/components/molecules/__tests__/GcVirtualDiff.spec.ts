@@ -11,6 +11,7 @@ import type { DecorationSpan, DependencyDecorations } from '@/constants/dependen
 import type { AdvisoryFreshness } from '@/types/generated/bindings'
 import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
 import type { DiffContextGap } from '@/constants/diffContext'
+import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { DiffHunk } from '@/types/generated/bindings'
@@ -53,6 +54,29 @@ function withoutVueScope(element: Element): string {
 }
 
 describe('GcVirtualDiff', () => {
+  it('tracks concurrent context gaps separately and fails only the rejected read', async () => {
+    const tasks = useBackgroundTasksStore()
+    const fail = vi.spyOn(tasks, 'fail')
+    const settle = vi.spyOn(tasks, 'settle')
+    const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 7, head: [], tail: [],
+      loading: true, error: null, allowUp: true, allowDown: false }
+    const other: DiffContextGap = { ...gap, id: 1, oldStart: 10, newStart: 10 }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], contextKey: 'selected-file', gaps: [gap, other] } })
+    const reads = () => tasks.tasks.filter(task => task.subject === DIFF_CONTEXT_COPY.loading)
+    expect(reads()).toHaveLength(2)
+    const failedId = reads().find(task => task.identityKey === JSON.stringify(['selected-file', gap.id]))?.id
+    const completedId = reads().find(task => task.identityKey === JSON.stringify(['selected-file', other.id]))?.id
+    expect(failedId).toBeDefined()
+    expect(completedId).toBeDefined()
+    await wrapper.setProps({ gaps: [{ ...gap, loading: false, error: 'Context unavailable' }, other] })
+    expect(fail).toHaveBeenCalledWith(failedId, 'Context unavailable', null)
+    expect(settle).not.toHaveBeenCalledWith(failedId)
+    expect(reads().map(task => task.id)).toEqual([completedId])
+    await wrapper.setProps({ gaps: [{ ...gap, loading: false, error: 'Context unavailable' }, { ...other, loading: false }] })
+    expect(settle).toHaveBeenCalledWith(completedId)
+    expect(reads()).toHaveLength(0)
+  })
+
   it('undecorated_line_text_is_identical_to_the_plain_path', async () => {
     const modes: ('unified' | 'split')[] = ['unified', 'split']
     expect(mixedHunk.lines.length).toBeGreaterThan(0)

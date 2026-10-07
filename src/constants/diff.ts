@@ -11,6 +11,7 @@ export const DIFF_COPY = {
   oldSha: 'Old commit SHA',
   newSha: 'New commit SHA',
   load: 'Load diff',
+  loadingFile: 'Loading diff file…',
   idle: 'Choose a comparison and load its diff.',
   error: 'Unable to load diff',
   empty: 'No changes in this comparison.',

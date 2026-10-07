@@ -162,6 +162,7 @@ export async function flushWorktreeViewPatchesOnClose(): Promise<void> {
 export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   const remoteMemory = new Map<string, WorktreeViewState>()
   const restoring = ref(false)
+  const restoreTask = shallowRef<{ id: number; path: string } | null>(null)
   const restoreOutcome = ref<'cancelled' | 'completed' | null>(null)
   const restoreError = ref<string | null>(null)
   const error = computed(() => queued.value.get(adapter.path.value ?? '')?.message
@@ -220,6 +221,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     if (previousPath !== null && !isRemoteRepository(previousPath) && queued.value.has(previousPath)) void drain([previousPath])
     const request = ++generation
     activeKey = key; activePath = path; activeReady = ready; loaded = false; interactionArmed = false
+    restoreTask.value = ready && key !== null && path !== null ? { id: request, path } : null
     previous = key === null || path === null ? null : clone(snapshot.value)
     editsSinceRead = {}; notice.value = null; restoreError.value = null
     restoreOutcome.value = null
@@ -293,5 +295,5 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     if (restoreError.value !== null) { activeKey = null; await activate() }
   }
   onScopeDispose(() => { void flush(); activeFlushers.delete(flush); disposed = true; generation += 1; clearTimer() })
-  return { restoring, restoreOutcome, error, restoreFailure: restoreError, notice, capture, flush, interact, retry, clearNotice }
+  return { restoring, restoreTask, restoreOutcome, error, restoreFailure: restoreError, notice, capture, flush, interact, retry, clearNotice }
 }

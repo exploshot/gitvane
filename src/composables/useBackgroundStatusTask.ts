@@ -4,33 +4,42 @@ import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 
-interface StatusTaskSource {
+interface StatusTaskDetails {
   kind: BackgroundTaskKind
-  active: () => boolean
   repoPath?: () => string | null
   subject?: () => string | null
   identityKey?: () => string | null
+}
+
+type StatusTaskSource = StatusTaskDetails & ({
+  status: () => { state: boolean; error: string | null; cancelled?: boolean }
+  active?: never
+  failure?: never
+  cancelled?: never
+} | {
+  status?: never
+  active: () => boolean
   failure?: () => string | null
   cancelled?: () => boolean
-}
+})
 
 export function useBackgroundStatusTask(source: StatusTaskSource): void {
   const tasks = useBackgroundTasksStore()
   let active: { id: BackgroundTaskId; key: string } | null = null
-  watch(() => [source.active(), source.repoPath?.() ?? null, source.subject?.() ?? null,
-    source.identityKey?.() ?? null] as const, ([busy, repoPath, subject, identityKey]) => {
+  watch(() => [source.status?.() ?? { state: source.active?.() === true, error: source.failure?.() ?? null,
+    cancelled: source.cancelled?.() }, source.repoPath?.() ?? null, source.subject?.() ?? null,
+    source.identityKey?.() ?? null] as const, ([status, repoPath, subject, identityKey]) => {
     const key = JSON.stringify([repoPath, subject, identityKey])
     if (active !== null && active.key !== key) {
       tasks.abandon(active.id)
       active = null
     }
-    if (busy) {
+    if (status.state) {
       if (active === null) active = { id: tasks.begin({ kind: source.kind, repoPath, subject, identityKey }), key }
     } else if (active !== null) {
-      const failure = source.failure?.() ?? null
-      if (source.cancelled?.() === true) tasks.abandon(active.id)
-      else if (failure === null) tasks.settle(active.id)
-      else tasks.fail(active.id, failure, null)
+      if (status.cancelled === true) tasks.abandon(active.id)
+      else if (status.error === null) tasks.settle(active.id)
+      else tasks.fail(active.id, status.error, null)
       active = null
     }
   }, { immediate: true, flush: 'sync' })

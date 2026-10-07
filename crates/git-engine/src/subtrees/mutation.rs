@@ -14,6 +14,7 @@ use shared_types::{SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry};
 
 use crate::conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
+use crate::remotes::classify_remote_url;
 use crate::repository::{git_err, open_repository};
 use crate::submodules::gitmodules::sanitized_url;
 
@@ -58,9 +59,10 @@ pub fn add_subtree(
     require_prefix_absent(ADD_OPERATION, prefix, &head_tree, &prefix_path)?;
     require_prefix_not_submodule(ADD_OPERATION, prefix, &repo, &head_tree)?;
     require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
-    let url = validated_remote_url(ADD_OPERATION, prefix, remote_url)?;
+    let url = validated_remote_url(ADD_OPERATION, prefix, &repo, remote_url)?;
     let git_ref = validated_git_ref(ADD_OPERATION, prefix, git_ref)?;
-    let fetched = fetch_anonymous(ADD_OPERATION, prefix, &repo, &url.fetch_url, &git_ref)?;
+    let fetched =
+        fetch_anonymous(ADD_OPERATION, prefix, &repo, &url.fetch_url, &git_ref, url.configured)?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(ADD_OPERATION, err))?;
 
     let new_tree_oid =
@@ -130,9 +132,10 @@ pub fn pull_subtree(
     let previous_split_oid =
         Oid::from_str(&previous_split).map_err(|err| git_err(PULL_OPERATION, err))?;
 
-    let url = validated_remote_url(PULL_OPERATION, prefix, remote_url)?;
+    let url = validated_remote_url(PULL_OPERATION, prefix, &repo, remote_url)?;
     let git_ref = validated_git_ref(PULL_OPERATION, prefix, git_ref)?;
-    let fetched = fetch_anonymous(PULL_OPERATION, prefix, &repo, &url.fetch_url, &git_ref)?;
+    let fetched =
+        fetch_anonymous(PULL_OPERATION, prefix, &repo, &url.fetch_url, &git_ref, url.configured)?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(PULL_OPERATION, err))?;
     let previous_split_tree =
         resolve_previous_split_tree(PULL_OPERATION, prefix, &repo, previous_split_oid)?;
@@ -366,20 +369,35 @@ fn require_clean_at_prefix(
 struct RemoteUrl {
     fetch_url: String,
     trailer_hint: Option<String>,
+    configured: bool,
 }
 
 fn validated_remote_url(
     operation: &'static str,
     prefix: &str,
+    repo: &Repository,
     remote_url: &str,
 ) -> Result<RemoteUrl, Error> {
-    match sanitized_url(remote_url) {
+    let names = repo.remotes().map_err(|error| git_err(operation, error))?;
+    let configured = names.iter().flatten().any(|name| name == remote_url);
+    let source = if configured {
+        let remote = repo.find_remote(remote_url).map_err(|error| git_err(operation, error))?;
+        remote.url().map_err(|error| git_err(operation, error))?.to_owned()
+    } else {
+        remote_url.to_owned()
+    };
+    match sanitized_url(&source) {
         Ok(url) => {
+            if !matches!(url.scheme, SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative)
+                && classify_remote_url(&url.display).is_err()
+            {
+                return Err(refused(operation, prefix, SubtreeMutationRefusal::UrlRejected));
+            }
             let trailer_hint = match url.scheme {
                 SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => None,
                 _ => Some(url.display.clone()),
             };
-            Ok(RemoteUrl { fetch_url: url.display, trailer_hint })
+            Ok(RemoteUrl { fetch_url: url.display, trailer_hint, configured })
         }
         Err(SubmoduleIssueReason::UrlUnsupportedForm) => {
             Err(refused(operation, prefix, SubtreeMutationRefusal::UrlUnsupportedForm))
@@ -433,6 +451,7 @@ fn fetch_anonymous<'repo>(
     repo: &'repo Repository,
     url: &str,
     git_ref: &str,
+    configured: bool,
 ) -> Result<Commit<'repo>, Error> {
     let scheme = sanitized_url(url)
         .map_err(|_| refused(operation, prefix, SubtreeMutationRefusal::UrlRejected))?
@@ -446,6 +465,7 @@ fn fetch_anonymous<'repo>(
                 url,
                 git_ref,
                 FETCH_TIME_BUDGET,
+                configured,
             )?;
             let imported = match scratch.path().to_str() {
                 Some(scratch_path) => perform_fetch(

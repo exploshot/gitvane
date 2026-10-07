@@ -83,6 +83,8 @@ const SUBMODULE_REMOTE_NAME_INVALID: &str = "submodule remote name is not UTF-8"
 const SUBMODULE_INDEX_MISSING_REASON: &str = "submodule has no recorded commit";
 const SUBMODULE_SOURCE_REWRITTEN_REASON: &str = "submodule source URL was rewritten";
 const SUBMODULE_FETCH_REFS: [&str; 3] = ["refs/heads/*", "refs/tags/*", "HEAD"];
+const SUBMODULE_GITDIR_UNOWNED_REASON: &str =
+    "submodule Git directory is not owned by this repository";
 
 struct Discovery<'repo> {
     configured: BTreeMap<String, Configured>,
@@ -313,6 +315,7 @@ pub fn update_submodule_to_recorded_commit(
     let mut submodule = repository
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    require_owned_child_gitdir(&repository, &workdir, &exact)?;
     let url = submodule
         .url()
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
@@ -345,6 +348,38 @@ pub fn update_submodule_to_recorded_commit(
             .update(false, None)
             .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error)),
     }
+}
+
+fn require_owned_child_gitdir(
+    repository: &Repository,
+    workdir: &Path,
+    path: &str,
+) -> Result<(), Error> {
+    let child_path = workdir.join(path);
+    let child_workdir = match child_path.canonicalize() {
+        Ok(canonical) if canonical.starts_with(workdir) && canonical != workdir => Some(canonical),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(_) | Err(_) => {
+            return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
+        }
+    };
+    let marker = child_path.join(GIT_DIRECTORY);
+    match marker.symlink_metadata() {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(());
+        }
+        Err(_) => {
+            return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
+        }
+    }
+    let child_workdir = child_workdir
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
+    let mut resolver = Resolver::new(workdir);
+    let checkpoint = deadline_checkpoint();
+    validated_gitdir(repository, &child_workdir, path, &mut resolver, &checkpoint)?
+        .map_err(|_| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
+    Ok(())
 }
 
 fn update_submodule_from_bound_source(
@@ -1417,10 +1452,16 @@ fn owned_git_directory(
             Component::Prefix(_) => return Err(SubmoduleRefusal::GitdirEscapesRepository),
         }
     }
+    let modules = common.join(SUBMODULE_MODULES_DIR);
     let root = if normalized.starts_with(child) && normalized != child {
         child
-    } else if normalized.starts_with(common) && normalized != common {
-        common
+    } else if normalized.starts_with(&modules) && normalized != modules {
+        let canonical_modules =
+            modules.canonicalize().map_err(|_| SubmoduleRefusal::GitdirEscapesRepository)?;
+        if canonical_modules != modules {
+            return Err(SubmoduleRefusal::GitdirEscapesRepository);
+        }
+        &modules
     } else {
         return Err(SubmoduleRefusal::GitdirEscapesRepository);
     };
@@ -1444,8 +1485,12 @@ fn child_gitdir_contained(parent: &Repository, child: &Repository, child_workdir
     if gitdir.starts_with(child_workdir) {
         return true;
     }
-    match parent.commondir().canonicalize() {
-        Ok(common) => gitdir.starts_with(&common),
+    let Ok(common) = parent.commondir().canonicalize() else {
+        return false;
+    };
+    let modules = common.join(SUBMODULE_MODULES_DIR);
+    match modules.canonicalize() {
+        Ok(canonical) => canonical == modules && gitdir.starts_with(&canonical),
         Err(_) => false,
     }
 }

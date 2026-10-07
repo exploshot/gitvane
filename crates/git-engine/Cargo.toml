@@ -25,6 +25,7 @@ sha2 = { workspace = true }
 sha1 = { workspace = true }
 rusqlite = { workspace = true }
 regex = { workspace = true }
+url = { workspace = true }
 tree-sitter = { workspace = true }
 tree-sitter-rust = { workspace = true }
 tree-sitter-typescript = { workspace = true }

@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 
@@ -804,6 +805,27 @@ fn child_gitdir_outside_the_repository_is_refused() {
     );
 }
 
+#[test]
+fn child_gitdir_under_parent_gitdir_outside_modules_is_refused() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(GAMMA_PATH);
+    std::fs::create_dir_all(&child_root).unwrap();
+    std::fs::write(
+        child_root.join(GIT_MARKER),
+        format!("{GITDIR_PREFIX}{}\n", fixture.parent.path().join("objects").display()),
+    )
+    .unwrap();
+    fixture.declare(&[declaration(GAMMA_NAME, GAMMA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(GAMMA_PATH, synthetic_oid(40));
+    fixture.commit_parent();
+
+    assert_eq!(
+        fixture.inspect(GAMMA_PATH).checkout,
+        SubmoduleCheckout::Refused { reason: SubmoduleRefusal::GitdirEscapesRepository }
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinked_child_directory_is_refused() {
@@ -1364,6 +1386,53 @@ fn advance_recorded_submodule_commit(fixture: &Fixture, source: &Path) -> Oid {
     parent_index.write().unwrap();
     fixture.commit_parent();
     recorded
+}
+
+fn git_directory_bytes(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut entries = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().to_path_buf();
+            if path.is_dir() {
+                entries.insert(relative, None);
+                pending.push(path);
+            } else {
+                entries.insert(relative, Some(std::fs::read(path).unwrap()));
+            }
+        }
+    }
+    entries
+}
+
+#[test]
+fn submodule_update_refuses_external_gitfile_without_changing_external_gitdir() {
+    for bound in [true, false] {
+        let fixture = Fixture::new();
+        init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+        init_child(fixture.root(), ALTERNATE_ORIGIN_PATH, CHILD_BODY_LONGER);
+        let source = fixture.root().join(ORIGIN_PATH).canonicalize().unwrap();
+        let source_url = source.to_str().unwrap();
+        setup_bound_submodule(&fixture, source_url);
+        advance_recorded_submodule_commit(&fixture, &source);
+        let external_gitdir = fixture.root().join(ALTERNATE_ORIGIN_PATH).join(GIT_MARKER);
+        let child_gitdir = fixture.parent_path().join(UPDATED_PATH).join(GIT_MARKER);
+        std::fs::remove_dir_all(&child_gitdir).unwrap();
+        std::fs::write(&child_gitdir, format!("{GITDIR_PREFIX}{}\n", external_gitdir.display()))
+            .unwrap();
+        let before = git_directory_bytes(&external_gitdir);
+        assert!(!before.is_empty());
+
+        let result = git_engine::update_submodule_to_recorded_commit(
+            &fixture.parent_argument(),
+            UPDATED_PATH,
+            bound.then_some(source_url),
+        );
+
+        assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
+        assert_eq!(git_directory_bytes(&external_gitdir), before);
+    }
 }
 
 #[test]

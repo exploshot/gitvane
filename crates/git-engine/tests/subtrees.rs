@@ -1,3 +1,4 @@
+use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::{Arc, Barrier, Once};
@@ -434,6 +435,46 @@ fn add_subtree_squash_produces_split_trailer_without_mainline() {
     let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
     assert_eq!(listing.entries.len(), 1, "expected exactly one discovered subtree prefix");
     assert_eq!(listing.entries[0].prefix, "vendor/lib");
+}
+
+#[test]
+fn subtree_mutations_reject_unadmitted_network_url_with_configured_header() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit");
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    main.repository.remote("origin", &remote.path_argument()).unwrap();
+    main.repository
+        .config()
+        .unwrap()
+        .set_str("http.extraHeader", "Authorization: Bearer subtree-secret")
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let hostile = format!("http://{}/hostile.git", listener.local_addr().unwrap());
+    let head_before = main.repository.head().unwrap().target();
+
+    let add = git_engine::add_subtree(&main.path_argument(), "vendor/lib", &hostile, "HEAD", true);
+    assert!(matches!(
+        add,
+        Err(Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. })
+    ));
+    assert_eq!(main.repository.head().unwrap().target(), head_before);
+
+    git_engine::add_subtree(&main.path_argument(), "vendor/lib", "origin", "HEAD", true).unwrap();
+    let head_before_pull = main.repository.head().unwrap().target();
+    let pull =
+        git_engine::pull_subtree(&main.path_argument(), "vendor/lib", &hostile, "HEAD", true);
+    assert!(matches!(
+        pull,
+        Err(Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. })
+    ));
+    assert_eq!(main.repository.head().unwrap().target(), head_before_pull);
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
 }
 
 #[test]

@@ -58,9 +58,11 @@ The target starts one ephemeral Docker container with a pinned SSH host key,
 generates and verifies both repositories over SSH, then checks remote directory
 IPC and browser UI selection for small and medium against that live container.
 It measures container startup through cleanup against a 60-second budget,
-stops the QA app process group, removes the container, and fails if its orphan
-audit finds a remaining container or process group. A missing prerequisite
-fails before starting the container.
+stops the QA app process group, removes the container, and audits all host
+processes tagged by this run, including descendants that started new sessions.
+Any process found is terminated and makes acceptance fail, even after cleanup.
+The target runs the live acceptance test with a required executable app binary.
+A missing prerequisite fails before starting the container.
 
 `make test-e2e-auto-scale-ui E2E_SCALE_REPOSITORY=/path/to/scale E2E_SCALE_PROFILE=debug E2E_APP_BINARY=/path/to/ngg`
 starts a Dagger-built debug QA MCP app and opens a repository containing at

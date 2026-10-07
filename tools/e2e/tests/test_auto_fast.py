@@ -162,6 +162,11 @@ elif tool == 'e2e_fixtures':
         (state / 'blocked').write_text(scale)
         time.sleep(BLOCK_SECONDS)
     print(payload)
+elif tool == 'ps':
+    record()
+    detached = state / 'detached'
+    if detached.exists() and not (state / 'detached-exited').exists():
+        print(f'{detached.read_text()} python GITVANE_E2E_RUN_TOKEN={(state / "detached-token").read_text()}')
 else:
     sys.exit(1)
 '''
@@ -174,7 +179,7 @@ class AutoFastTests(unittest.TestCase):
         executables.mkdir()
         state = root / 'state'
         state.mkdir()
-        for name in ('docker', 'ssh', 'ssh-keygen', 'e2e_fixtures'):
+        for name in ('docker', 'ssh', 'ssh-keygen', 'e2e_fixtures', 'ps'):
             executable = executables / name
             executable.write_text(f'#!{sys.executable}\n{FAKE_EXECUTABLE}')
             executable.chmod(0o700)
@@ -258,7 +263,7 @@ import time
 from pathlib import Path
 
 state = Path('state')
-(state / 'path').write_text(sys.argv[sys.argv.index('--app-binary') + 1])
+(state / 'path').write_text(os.environ['E2E_APP_BINARY'])
 (state / 'context').write_text(os.environ['DOCKER_CONTEXT'])
 (state / 'docker_host').write_text(str('DOCKER_HOST' in os.environ))
 
@@ -282,32 +287,6 @@ else:
         release.write_text('#!/bin/sh\ntest -e state/cleaned || touch state/released_early\ntouch state/released\n')
         release.chmod(0o700)
         return state, release, binary.parent
-
-    def test_auto_fast_completes_both_scales_under_60_seconds(self):
-        app_name = os.environ.get('E2E_APP_BINARY')
-        if not app_name:
-            self.skipTest('E2E_APP_BINARY is required for the live IPC acceptance run')
-        fixture = Path(os.environ.get('E2E_FIXTURE_BINARY',
-                                      str(FULL_SOURCE.parents[2] / 'dist/e2e/e2e_fixtures')))
-        environment = dict(os.environ, DOCKER_CONTEXT=auto_fast_full.LOCAL_DOCKER_CONTEXT)
-        environment.pop('DOCKER_HOST', None)
-        started = time.monotonic()
-        with patch.dict(os.environ, environment, clear=True):
-            result = auto_fast_full.run_fast(fixture.resolve(), Path(app_name).resolve())
-        elapsed = time.monotonic() - started
-        self.assertEqual(set(result['manifests']), set(auto_fast.EXPECTED_FIXTURES))
-        self.assertEqual(len(result['manifests']), len(auto_fast.EXPECTED_FIXTURES))
-        for scale, expected in auto_fast.EXPECTED_FIXTURES.items():
-            manifest = result['manifests'][scale]
-            self.assertEqual(manifest['scale'], scale)
-            self.assertGreater(manifest['commits'], 0)
-            self.assertEqual({key: manifest[key] for key in expected}, expected)
-        self.assertEqual(result['ui']['selected'], list(auto_fast.EXPECTED_FIXTURES))
-        self.assertLess(result['elapsedSeconds'], auto_fast_full.RUNTIME_BUDGET_SECONDS)
-        self.assertLess(elapsed, auto_fast_full.RUNTIME_BUDGET_SECONDS)
-        self.assertEqual(result['orphans'], [])
-        self.assertEqual(auto_fast_full.audit_container(
-            result['containerName'], time.monotonic() + auto_fast_full.COMMAND_LIMIT_SECONDS), [])
 
     def test_fake_driver_validates_git_fixtures_budget_and_orphan_audit(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -424,7 +403,127 @@ else:
 
     def test_make_fast_target_pins_default_docker_context(self):
         makefile = (FULL_SOURCE.parents[2] / 'Makefile').read_text()
-        self.assertIn('env -u DOCKER_HOST DOCKER_CONTEXT=default python3 tools/e2e/auto_fast_full.py', makefile)
+        self.assertIn('env -u DOCKER_HOST DOCKER_CONTEXT=default python3 -m unittest discover -s tools/e2e -p auto_fast_acceptance.py', makefile)
+
+    def test_live_acceptance_is_lane_only_and_missing_app_fails(self):
+        module_path = FULL_SOURCE.with_name('auto_fast_acceptance.py')
+        spec = importlib.util.spec_from_file_location('auto_fast_acceptance', module_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        suite = unittest.TestLoader().discover(str(FULL_SOURCE.parent / 'tests'))
+
+        def test_names(item):
+            if isinstance(item, unittest.TestSuite):
+                for child in item:
+                    yield from test_names(child)
+            else:
+                yield item.id().split('.')[-1]
+
+        self.assertGreater(suite.countTestCases(), 0)
+        self.assertNotIn('test_auto_fast_completes_both_scales_under_60_seconds',
+                         set(test_names(suite)))
+        case = module.AutoFastAcceptance('test_auto_fast_completes_both_scales_under_60_seconds')
+        with patch.dict(os.environ, {'E2E_APP_BINARY': ''}):
+            with self.assertRaisesRegex(AssertionError, 'E2E_APP_BINARY is required'):
+                case.test_auto_fast_completes_both_scales_under_60_seconds()
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'app'
+            binary.write_text('')
+            with patch.dict(os.environ, {'E2E_APP_BINARY': str(binary)}):
+                with self.assertRaisesRegex(AssertionError, 'not executable'):
+                    case.test_auto_fast_completes_both_scales_under_60_seconds()
+
+    def test_mac_process_scan_matches_only_run_token_and_scrubs_ps_environment(self):
+        token = 'a' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
+        other = 'b' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
+        output = (f'110 app GITVANE_E2E_RUN_TOKEN={token}\n'
+                  f'111 app GITVANE_E2E_RUN_TOKEN={other}\n'
+                  f'112 app GITVANE_E2E_RUN_TOKEN={token}suffix\n')
+        with patch.object(auto_fast_full.sys, 'platform', 'darwin'):
+            with patch.dict(os.environ, {auto_fast_full.RUN_TOKEN_ENV: token}):
+                with patch.object(auto_fast_full.subprocess, 'run',
+                                  return_value=SimpleNamespace(stdout=output)) as process:
+                    self.assertEqual(auto_fast_full.scan_runner_processes(token), [110])
+        self.assertNotIn(auto_fast_full.RUN_TOKEN_ENV, process.call_args.kwargs['env'])
+        self.assertEqual(process.call_args.args[0][:2], ['ps', '-Ewwx'])
+
+    def test_run_ownership_rotates_token_and_restores_environment(self):
+        with patch.dict(os.environ, {auto_fast_full.RUN_TOKEN_ENV: 'previous'}):
+            with patch.object(auto_fast_full.secrets, 'token_hex', side_effect=['first', 'second']):
+                with auto_fast_full.run_ownership() as first:
+                    self.assertEqual(os.environ[auto_fast_full.RUN_TOKEN_ENV], first)
+                    with auto_fast_full.run_ownership() as second:
+                        self.assertNotEqual(first, second)
+                        self.assertEqual(os.environ[auto_fast_full.RUN_TOKEN_ENV], second)
+                    self.assertEqual(os.environ[auto_fast_full.RUN_TOKEN_ENV], first)
+            self.assertEqual(os.environ[auto_fast_full.RUN_TOKEN_ENV], 'previous')
+
+    def test_linux_process_scan_matches_exact_environment_and_current_user(self):
+        token = 'a' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            owned = root / '99999991'
+            owned.mkdir()
+            (owned / 'environ').write_bytes(f'PATH=/bin\0GITVANE_E2E_RUN_TOKEN={token}\0'.encode())
+            other = root / '99999992'
+            other.mkdir()
+            (other / 'environ').write_bytes(f'GITVANE_E2E_RUN_TOKEN={token}suffix\0'.encode())
+            real_path = Path
+            with patch.object(auto_fast_full.sys, 'platform', 'linux'):
+                with patch.object(auto_fast_full, 'Path', side_effect=lambda value: root if value == '/proc' else real_path(value)):
+                    self.assertEqual(auto_fast_full.scan_runner_processes(token), [99999991])
+                    with patch.object(auto_fast_full.os, 'getuid', return_value=os.getuid() + 1):
+                        self.assertEqual(auto_fast_full.scan_runner_processes(token), [])
+
+    def test_host_audit_reports_all_survivors_before_termination(self):
+        token = 'a' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
+        observed = [[42], [42, 43], [42, 43], [42, 43], []]
+        with patch.object(auto_fast_full, 'scan_runner_processes', side_effect=observed):
+            with patch.object(auto_fast_full, 'SHUTDOWN_SECONDS', 0):
+                with patch.object(auto_fast_full.os, 'kill') as kill:
+                    orphans = auto_fast_full.audit_host_processes(token, time.monotonic() + 1)
+        self.assertEqual(orphans, ['process:42', 'process:43'])
+        self.assertEqual({call.args for call in kill.call_args_list},
+                         {(42, signal.SIGTERM), (43, signal.SIGTERM),
+                          (42, signal.SIGKILL), (43, signal.SIGKILL)})
+
+    def test_runner_reports_detached_child_and_cleans_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, fixture, app, state = self.fake_runner(directory)
+            child_code = (
+                'import os, signal, sys; from pathlib import Path; '
+                'state=Path(os.environ["FAKE_E2E_STATE"]); '
+                'state.joinpath("child-token").write_text(os.environ["GITVANE_E2E_RUN_TOKEN"]); '
+                'signal.signal(signal.SIGTERM, lambda *_: '
+                '(state.joinpath("detached-exited").write_text("yes"), sys.exit(0))); '
+                'signal.pause()'
+            )
+            app.write_text(
+                f'#!{sys.executable}\nimport os, signal, subprocess, sys\nfrom pathlib import Path\n'
+                f'state = Path(os.environ["FAKE_E2E_STATE"])\n'
+                f'child = subprocess.Popen([sys.executable, "-c", {child_code!r}], start_new_session=True)\n'
+                f'(state / "detached").write_text(str(child.pid))\n'
+                f'(state / "detached-token").write_text(os.environ["GITVANE_E2E_RUN_TOKEN"])\n'
+                'signal.pause()\n'
+            )
+            bridge, connection, driver = self.fake_bridge()
+
+            def wait_for_child(*args):
+                deadline = time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS
+                while not (state / 'child-token').exists() and time.monotonic() < deadline:
+                    time.sleep(SIGNAL_TEST_POLL_SECONDS)
+                self.assertTrue((state / 'child-token').exists())
+                return connection, driver
+
+            with patch.dict(os.environ, environment, clear=True):
+                with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                    with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                        with patch.object(auto_fast_full, 'wait_for_bridge', side_effect=wait_for_child):
+                            with self.assertRaisesRegex(RuntimeError, 'process:') as caught:
+                                auto_fast_full.run_fast(fixture, app)
+            self.assertIn(f'process:{(state / "detached").read_text()}', str(caught.exception))
+            self.assertEqual((state / 'child-token').read_text(), (state / 'detached-token').read_text())
+            self.assertTrue((state / 'detached-exited').exists())
 
     def test_make_fast_target_quotes_app_binary_from_environment(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -596,9 +695,9 @@ else:
             auto_fast_full.assert_acceptance({**manifests, 'medium': {**manifests['medium'], 'commits': 0}}, 0, [])
         with self.assertRaisesRegex(RuntimeError, 'budget'):
             auto_fast_full.assert_acceptance(manifests, auto_fast_full.RUNTIME_BUDGET_SECONDS, [])
-        with self.assertRaisesRegex(RuntimeError, 'containers remain'):
+        with self.assertRaisesRegex(RuntimeError, 'orphans found'):
             auto_fast_full.assert_acceptance(manifests, 0, ['gitvane-e2e-012345abcdef'])
-        with self.assertRaisesRegex(RuntimeError, 'containers remain'):
+        with self.assertRaisesRegex(RuntimeError, 'orphans found'):
             auto_fast_full.assert_acceptance(manifests, 0, None)
 
     def test_app_ssh_wrapper_passes_identity_and_pinned_known_hosts(self):
@@ -671,8 +770,9 @@ else:
                         with patch.object(auto_fast_full.drivers, 'DockerDriver') as driver_type:
                             driver = driver_type.return_value
                             driver.create.side_effect = terminate
-                            with self.assertRaises(SystemExit) as exited:
-                                auto_fast_full.run_fast(fixture, app)
+                            with patch.object(auto_fast_full, 'scan_runner_processes', return_value=[]):
+                                with self.assertRaises(SystemExit) as exited:
+                                    auto_fast_full.run_fast(fixture, app)
             self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
             self.assertNotIn('create resumed', calls)
             self.assertTrue(any(argv[:3] == ['docker', 'rm', '--force'] for argv in calls))
@@ -702,8 +802,9 @@ else:
                     with patch.object(auto_fast_full, 'configure_ssh', return_value=fixture):
                         with patch.object(auto_fast_full.drivers, 'DockerDriver') as driver_type:
                             driver_type.return_value.create.side_effect = RuntimeError('launch failed')
-                            with self.assertRaisesRegex(RuntimeError, 'launch failed'):
-                                auto_fast_full.run_fast(fixture, app)
+                            with patch.object(auto_fast_full, 'scan_runner_processes', return_value=[]):
+                                with self.assertRaisesRegex(RuntimeError, 'launch failed'):
+                                    auto_fast_full.run_fast(fixture, app)
             self.assertIn('removal finished', calls)
             audits = [call for call in calls if isinstance(call, list) and call[:2] == ['docker', 'ps']]
             self.assertEqual(len(audits), 1)
@@ -804,8 +905,7 @@ else:
     def test_fast_container_audit_rejects_orphan(self):
         name = 'gitvane-e2e-012345abcdef'
         with patch.object(auto_fast_full, 'command', return_value=SimpleNamespace(stdout=name, returncode=0)):
-            with self.assertRaisesRegex(RuntimeError, 'container remains'):
-                auto_fast_full.audit_container(name, 100)
+            self.assertEqual(auto_fast_full.audit_container(name, 100), [name])
 
     def test_fast_ui_checks_ipc_and_both_visible_repositories(self):
         entries = [{'name': name, 'isGitRepository': True} for name in auto_fast.EXPECTED_FIXTURES]

@@ -330,7 +330,7 @@ test-e2e-auto-fast: gate-lock-acquire
 	trap 'forward_signal=TERM; exit 143' TERM; trap 'forward_signal=HUP; exit 129' HUP; \
 	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
 	test -n "$${E2E_APP_BINARY:-}" && test -x "$$E2E_APP_BINARY" || { echo 'Set E2E_APP_BINARY to a Dagger-built debug QA MCP executable' >&2; exit 1; }; \
-	env -u DOCKER_HOST DOCKER_CONTEXT=default python3 tools/e2e/auto_fast_full.py --fixture-bin dist/e2e/e2e_fixtures --app-binary "$$E2E_APP_BINARY" & runner=$$!; \
+	env -u DOCKER_HOST DOCKER_CONTEXT=default python3 -m unittest discover -s tools/e2e -p auto_fast_acceptance.py & runner=$$!; \
 	status=0; wait "$$runner" || status=$$?; runner=; exit "$$status"
 
 .PHONY: test-e2e-auto-scale-ui

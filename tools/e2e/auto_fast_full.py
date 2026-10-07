@@ -3,6 +3,8 @@ import fcntl
 import hashlib
 import json
 import os
+import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -35,6 +37,9 @@ GUEST_FIXTURE_ROOT = '/tmp/gitvane-e2e-fast'
 IMAGE = drivers.DEFAULT_DOCKER_IMAGE
 BROWSER_PROBE = Path(__file__).with_name('auto_fast_browser.js')
 REPOSITORY = Path(__file__).resolve().parents[2]
+RUN_TOKEN_ENV = 'GITVANE_E2E_RUN_TOKEN'
+RUN_TOKEN_BYTES = 16
+HOST_AUDIT_POLL_SECONDS = 0.1
 
 
 def command(argv, deadline, check=True):
@@ -113,6 +118,20 @@ def termination_cleanup():
         for signum in signals:
             signal.signal(signum, previous[signum])
     termination.raise_if_pending()
+
+
+@contextmanager
+def run_ownership():
+    previous = os.environ.get(RUN_TOKEN_ENV)
+    token = secrets.token_hex(RUN_TOKEN_BYTES)
+    os.environ[RUN_TOKEN_ENV] = token
+    try:
+        yield token
+    finally:
+        if previous is None:
+            os.environ.pop(RUN_TOKEN_ENV, None)
+        else:
+            os.environ[RUN_TOKEN_ENV] = previous
 
 
 class Termination:
@@ -257,9 +276,77 @@ def audit_container(name, deadline):
     result = command(['docker', 'ps', '-a', '--filter', f'name=^{name}$',
                       '--format', '{{.Names}}'], deadline)
     offenders = [line for line in result.stdout.splitlines() if line == name]
-    if offenders:
-        raise RuntimeError(f'E2E container remains: {offenders}')
     return offenders
+
+
+def scan_runner_processes(token):
+    own_pid = os.getpid()
+    if sys.platform.startswith('linux'):
+        assignment = f'{RUN_TOKEN_ENV}={token}'.encode()
+        offenders = []
+        for entry in Path('/proc').iterdir():
+            if not entry.name.isdecimal():
+                continue
+            pid = int(entry.name)
+            if pid == own_pid:
+                continue
+            try:
+                if entry.stat().st_uid != os.getuid():
+                    continue
+                if assignment in (entry / 'environ').read_bytes().split(b'\0'):
+                    offenders.append(pid)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        return sorted(offenders)
+    if sys.platform == 'darwin':
+        environment = dict(os.environ)
+        environment.pop(RUN_TOKEN_ENV, None)
+        result = subprocess.run(['ps', '-Ewwx', '-U', str(os.getuid()), '-o', 'pid=', '-o', 'command='],
+                                capture_output=True, text=True, check=True,
+                                timeout=COMMAND_LIMIT_SECONDS, env=environment)
+        assignment = re.compile(rf'(?<!\S){RUN_TOKEN_ENV}={re.escape(token)}(?!\S)')
+        offenders = []
+        for line in result.stdout.splitlines():
+            parts = line.strip().split(maxsplit=1)
+            if len(parts) == 2 and parts[0].isdecimal() and int(parts[0]) != own_pid:
+                if assignment.search(parts[1]):
+                    offenders.append(int(parts[0]))
+        return sorted(offenders)
+    raise RuntimeError(f'unsupported host process audit platform: {sys.platform}')
+
+
+def audit_host_processes(token, deadline):
+    observed = set()
+
+    def owned_processes():
+        found = set(scan_runner_processes(token))
+        observed.update(found)
+        return found
+
+    owned_processes()
+    for pid in owned_processes():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+    if observed:
+        remaining = owned_processes()
+        grace_deadline = min(deadline, time.monotonic() + SHUTDOWN_SECONDS)
+        while remaining and time.monotonic() < grace_deadline:
+            time.sleep(min(HOST_AUDIT_POLL_SECONDS, grace_deadline - time.monotonic()))
+            remaining = owned_processes()
+        for pid in remaining & owned_processes():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                continue
+        remaining = owned_processes()
+        while remaining and time.monotonic() < deadline:
+            time.sleep(min(HOST_AUDIT_POLL_SECONDS, deadline - time.monotonic()))
+            remaining = owned_processes()
+        if remaining:
+            raise RuntimeError(f'E2E host processes survived cleanup: {sorted(observed)}; remaining: {sorted(remaining)}')
+    return [f'process:{pid}' for pid in sorted(observed)]
 
 
 def remove_container(name, deadline):
@@ -269,14 +356,14 @@ def remove_container(name, deadline):
 
 
 def assert_acceptance(manifests, elapsed, orphans):
+    if orphans != []:
+        raise RuntimeError(f'E2E orphans found before cleanup: {orphans}')
     if set(manifests) != set(auto_fast.EXPECTED_FIXTURES):
         raise RuntimeError('fast E2E did not populate both repositories')
     for name in auto_fast.EXPECTED_FIXTURES:
         auto_fast.assert_manifest(name, json.dumps(manifests[name]))
     if elapsed >= RUNTIME_BUDGET_SECONDS:
         raise RuntimeError(f'fast E2E took {elapsed:.3f}s, budget {RUNTIME_BUDGET_SECONDS}s')
-    if orphans != []:
-        raise RuntimeError(f'E2E containers remain: {orphans}')
 
 
 def verify_fixture_git(driver, container, scale, path, manifest):
@@ -305,11 +392,12 @@ def verify_local_docker_context(deadline):
 
 
 def run_fast(fixture_binary, app_binary, image=IMAGE):
-    with termination_cleanup() as termination:
-        return run_fast_owned(fixture_binary, app_binary, image, termination)
+    with run_ownership() as token:
+        with termination_cleanup() as termination:
+            return run_fast_owned(fixture_binary, app_binary, image, termination, token)
 
 
-def run_fast_owned(fixture_binary, app_binary, image, termination):
+def run_fast_owned(fixture_binary, app_binary, image, termination, token):
     if not fixture_binary.is_file() or not os.access(fixture_binary, os.X_OK):
         raise RuntimeError(f'fixture binary is missing or not executable: {fixture_binary}')
     if not app_binary.is_file() or not os.access(app_binary, os.X_OK):
@@ -356,7 +444,11 @@ def run_fast_owned(fixture_binary, app_binary, image, termination):
                     if launched:
                         remove_container(name, cleanup_deadline)
                 finally:
-                    orphans = audit_container(name, cleanup_deadline)
+                    try:
+                        containers = audit_container(name, cleanup_deadline)
+                    finally:
+                        processes = audit_host_processes(token, cleanup_deadline)
+                    orphans = containers + processes
     elapsed = time.monotonic() - started
     assert_acceptance(manifests, elapsed, orphans)
     return {'containerName': name, 'manifests': manifests, 'ui': ui,

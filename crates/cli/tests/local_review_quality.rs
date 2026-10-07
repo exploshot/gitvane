@@ -358,6 +358,81 @@ async fn local_review_agent_settle_reports_unavailable_when_repository_disappear
 
 #[cfg(unix)]
 #[tokio::test]
+async fn local_review_agent_settle_refuses_git_swap_during_settlement_before_mutation() {
+    let fixture = common::repository();
+    let start = admitted_review_request(&fixture);
+    let local = local_target(&fixture);
+    let store = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
+    );
+    let reviewed = workspace_runtime::local_agent_review::start_local_agent_review(
+        &FakeReviewer,
+        store.as_ref(),
+        start.clone(),
+    )
+    .await
+    .expect("saved review");
+    let shared_types::local_agent_review::LocalAgentReviewOutcome::Available(report) = reviewed
+    else {
+        panic!("review unavailable")
+    };
+    assert_eq!(report.suggestions.len(), 1);
+    let request = shared_types::local_agent_review::SettleLocalAgentSuggestionRequest {
+        repository_path: start.repository_path,
+        local_pull_request_id: start.local_pull_request_id,
+        expected_revision_oid: report.source_revision_oid.clone(),
+        suggestion_id: report.suggestions[0].id.clone(),
+        accept: true,
+    };
+    let replacement_gitdir = fixture.temp.path().join("replacement.git");
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(fixture.path.join(".git"))
+        .arg(&replacement_gitdir)
+        .status()
+        .expect("copy Git metadata");
+    assert!(copied.success());
+    let parked_gitdir = fixture.temp.path().join("parked.git");
+    let live_gitdir = fixture.path.join(".git");
+    let admission = local.scope().admit(local.path()).expect("settle admission");
+
+    let outcome = gitvane_cli::commands::review_local::settle_admitted_local_agent_suggestion_with(
+        &local,
+        admission,
+        Arc::clone(&store),
+        request,
+        move |store, repository_path, request| {
+            std::fs::rename(&live_gitdir, &parked_gitdir).expect("park Git metadata");
+            std::fs::rename(&replacement_gitdir, &live_gitdir).expect("swap Git metadata");
+            gitvane_core::stack_journal::block_on(
+                workspace_runtime::local_agent_review::settle_admitted_local_agent_suggestion(
+                    store,
+                    repository_path,
+                    request,
+                ),
+            )
+        },
+    )
+    .await
+    .expect("typed settlement outcome");
+    assert!(matches!(
+        outcome,
+        shared_types::local_agent_review::LocalAgentSuggestionOutcome::Unavailable(
+            shared_types::local_agent_review::LocalAgentReviewAvailability::RepositoryUnavailable
+        )
+    ));
+    let id = git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID");
+    let reopened =
+        git_engine::open_local_pull_request(fixture.path.to_str().expect("repository path"), &id)
+            .expect("replacement review");
+    let git_engine::OpenLocalPullRequestOutcome::Found(reopened) = reopened else {
+        panic!("replacement review missing")
+    };
+    assert_eq!(reopened.revision_oid, report.source_revision_oid.as_str());
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn local_review_latest_check_reports_unavailable_when_repository_disappears_or_git_is_replaced()
  {
     for replace_git in [false, true] {

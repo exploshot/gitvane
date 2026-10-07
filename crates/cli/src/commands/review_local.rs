@@ -343,6 +343,45 @@ pub async fn start_admitted_local_agent_review(
     .map_err(|error| Error::Ipc { detail: error.to_string() })?
 }
 
+pub async fn settle_admitted_local_agent_suggestion_with<F>(
+    local: &Local,
+    admission: RepositoryAdmission,
+    store: Arc<store::SqlStore>,
+    request: SettleLocalAgentSuggestionRequest,
+    operation: F,
+) -> Result<LocalAgentSuggestionOutcome, Failure>
+where
+    F: FnOnce(
+            &store::SqlStore,
+            &str,
+            &SettleLocalAgentSuggestionRequest,
+        ) -> Result<LocalAgentSuggestionOutcome, Error>
+        + Send
+        + 'static,
+{
+    let scope = local.scope();
+    let repository_path = repository(local)?.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let result = admission.with_binding(|| {
+            scope.validate_repository_admission(&admission)?;
+            let outcome = operation(store.as_ref(), &repository_path, &request)?;
+            scope.validate_repository_admission(&admission)?;
+            Ok(outcome)
+        });
+        match result {
+            Ok(outcome) => Ok(outcome),
+            Err(error) => {
+                unavailable_repository_admission(error)?;
+                Ok(LocalAgentSuggestionOutcome::Unavailable(
+                    LocalAgentReviewAvailability::RepositoryUnavailable,
+                ))
+            }
+        }
+    })
+    .await
+    .map_err(|error| Error::Ipc { detail: error.to_string() })?
+}
+
 pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
     match command {
@@ -510,22 +549,22 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                 &request.repository_path,
             )? {
                 Some(admission) => {
-                    let sql = sql()?;
-                    let result = workspace_runtime::local_agent_review::settle_admitted_local_agent_suggestion(
-                            sql.as_ref(),
-                            repository(local)?,
-                            &request,
-                        )
-                        .await?;
-                    match local.scope().validate_repository_admission(&admission) {
-                        Ok(()) => result,
-                        Err(error) => {
-                            unavailable_repository_admission(error)?;
-                            LocalAgentSuggestionOutcome::Unavailable(
-                                LocalAgentReviewAvailability::RepositoryUnavailable,
+                    settle_admitted_local_agent_suggestion_with(
+                        local,
+                        admission,
+                        sql()?,
+                        request,
+                        |store, repository_path, request| {
+                            gitvane_core::stack_journal::block_on(
+                                workspace_runtime::local_agent_review::settle_admitted_local_agent_suggestion(
+                                    store,
+                                    repository_path,
+                                    request,
+                                ),
                             )
-                        }
-                    }
+                        },
+                    )
+                    .await?
                 }
                 None => LocalAgentSuggestionOutcome::Unavailable(
                     LocalAgentReviewAvailability::RepositoryUnavailable,

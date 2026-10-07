@@ -1,6 +1,7 @@
 use super::{
-    across_filesystem_enabled, observed_ref_target, repository_directories,
-    subprocess_git_directory, with_repository_binding,
+    across_filesystem_enabled, observed_ref_target, open_repository, open_repository_directory,
+    open_repository_worktree, repository_directories, subprocess_git_directory,
+    with_repository_binding,
 };
 use shared_errors::Error;
 
@@ -57,4 +58,43 @@ fn bound_subprocess_refuses_replaced_git_directory_at_same_path() {
     let result =
         with_repository_binding(&checkout, &admitted, || subprocess_git_directory(&original));
     assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[cfg(unix)]
+#[test]
+fn bound_opens_reject_aliases_redirected_to_replacement_repository() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let original = git2::Repository::init(&checkout).expect("original repository");
+    let admitted = repository_directories(&original).expect("admitted metadata");
+    let replacement_path = root.path().join("replacement");
+    let replacement = git2::Repository::init(&replacement_path).expect("replacement repository");
+    let workdir_alias = root.path().join("workdir-alias");
+    let gitdir_alias = root.path().join("gitdir-alias");
+    std::os::unix::fs::symlink(&checkout, &workdir_alias).expect("workdir alias");
+    std::os::unix::fs::symlink(original.path(), &gitdir_alias).expect("gitdir alias");
+
+    with_repository_binding(&checkout, &admitted, || {
+        let workdir = workdir_alias.to_str().expect("workdir path");
+        open_repository(workdir)?;
+        open_repository_worktree(&workdir_alias, OPERATION)?;
+        open_repository_directory(&gitdir_alias, OPERATION)?;
+        std::fs::remove_file(&workdir_alias).expect("remove workdir alias");
+        std::fs::remove_file(&gitdir_alias).expect("remove gitdir alias");
+        std::os::unix::fs::symlink(&replacement_path, &workdir_alias)
+            .expect("redirect workdir alias");
+        std::os::unix::fs::symlink(replacement.path(), &gitdir_alias)
+            .expect("redirect gitdir alias");
+        assert!(matches!(open_repository(workdir), Err(Error::Validation { .. })));
+        assert!(matches!(
+            open_repository_worktree(&workdir_alias, OPERATION),
+            Err(Error::Validation { .. })
+        ));
+        assert!(matches!(
+            open_repository_directory(&gitdir_alias, OPERATION),
+            Err(Error::Validation { .. })
+        ));
+        Ok(())
+    })
+    .expect("bound checks");
 }

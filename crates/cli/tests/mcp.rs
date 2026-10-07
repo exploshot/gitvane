@@ -1299,7 +1299,14 @@ impl Server {
         current_directory: Option<&std::path::Path>,
         data_dir: Option<&std::path::Path>,
     ) -> Self {
-        Self::start_with_options_and_network(repository, current_directory, data_dir, false, false)
+        Self::start_with_options_and_network(
+            repository,
+            current_directory,
+            data_dir,
+            false,
+            false,
+            false,
+        )
     }
 
     fn start_in_with_network(
@@ -1307,7 +1314,21 @@ impl Server {
         data_dir: Option<&std::path::Path>,
         allow_network: bool,
     ) -> Self {
-        Self::start_with_options_and_network(repository, None, data_dir, allow_network, false)
+        Self::start_with_options_and_network(
+            repository,
+            None,
+            data_dir,
+            allow_network,
+            false,
+            false,
+        )
+    }
+
+    fn start_with_path_inspection(
+        repository: &std::path::Path,
+        data_dir: &std::path::Path,
+    ) -> Self {
+        Self::start_with_options_and_network(repository, None, Some(data_dir), false, false, true)
     }
 
     fn start_with_options_and_network(
@@ -1316,6 +1337,7 @@ impl Server {
         data_dir: Option<&std::path::Path>,
         allow_network: bool,
         authorize_conflict_operations: bool,
+        allow_path_inspection: bool,
     ) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
         command.arg("--repo").arg(repository).arg("mcp");
@@ -1324,6 +1346,9 @@ impl Server {
         }
         if authorize_conflict_operations {
             command.arg("--authorize-conflict-operations");
+        }
+        if allow_path_inspection {
+            command.arg("--allow-path-inspection");
         }
         if let Some(current_directory) = current_directory {
             command.current_dir(current_directory);
@@ -1343,12 +1368,20 @@ impl Server {
     }
 
     fn start_remote(runtime: &std::path::Path, grant: &str) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--remote")
-            .arg(runtime)
-            .arg("--grant")
-            .arg(grant)
-            .arg("mcp")
+        Self::start_remote_with_path_inspection(runtime, grant, false)
+    }
+
+    fn start_remote_with_path_inspection(
+        runtime: &std::path::Path,
+        grant: &str,
+        allow_path_inspection: bool,
+    ) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+        command.arg("--remote").arg(runtime).arg("--grant").arg(grant).arg("mcp");
+        if allow_path_inspection {
+            command.arg("--allow-path-inspection");
+        }
+        let mut child = command
             .env("GITVANE_DATA_DIR", runtime)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1368,7 +1401,7 @@ impl Server {
         repository: &std::path::Path,
         data_dir: Option<&std::path::Path>,
     ) -> Self {
-        Self::start_with_options_and_network(repository, None, data_dir, false, true)
+        Self::start_with_options_and_network(repository, None, data_dir, false, true, false)
     }
 
     fn send(&mut self, request: &Value) -> Value {
@@ -2506,6 +2539,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "repo.grant.revoke",
         "repo.settings.show",
         "repo.settings.set",
+        "repo.path.canonicalize",
+        "repo.path.probe",
         "remote-host.connect",
         "remote-host.launch",
         "remote-host.ack",
@@ -2538,8 +2573,6 @@ fn initialize_and_list_match_the_clap_tree() {
     for advertised in [
         "repo.identity",
         "repo.state",
-        "repo.path.canonicalize",
-        "repo.path.probe",
         "graph",
         "graph.index-status",
         "graph.range",
@@ -2595,13 +2628,29 @@ fn initialize_and_list_match_the_clap_tree() {
 }
 
 #[test]
-fn repository_path_tools_are_advertised_and_dispatch_without_a_store() {
+fn repository_path_tools_require_explicit_mcp_permission() {
+    let fixture = common::repository();
+    let outside = tempfile::tempdir().expect("outside repository");
+    let path = outside.path().to_str().expect("outside path");
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("tool list");
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    for (id, name) in [(2, "repo.path.canonicalize"), (3, "repo.path.probe")] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
+        let refused = call_tool(&mut server, id, name, json!({"path": path}));
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    }
+}
+
+#[test]
+fn repository_path_tools_are_advertised_with_permission_and_dispatch_without_a_store() {
     let fixture = common::repository();
     let data = fixture.temp.path().join("uncreated-path-tool-data");
     let path = fixture.path.to_str().expect("repository path");
     let missing = fixture.temp.path().join("missing");
     let missing = missing.to_str().expect("missing path");
-    let mut server = Server::start_with_data_dir(&fixture.path, &data);
+    let mut server = Server::start_with_path_inspection(&fixture.path, &data);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().expect("tool list");
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
@@ -2620,6 +2669,22 @@ fn repository_path_tools_are_advertised_and_dispatch_without_a_store() {
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert_eq!(refused["result"]["structuredContent"]["code"], "repo");
     assert!(!data.exists(), "path tools created application data");
+}
+
+#[test]
+fn remote_mcp_hides_repository_path_tools_even_with_path_inspection_permission() {
+    let runtime = tempfile::tempdir().expect("runtime");
+    let path = runtime.path().to_str().expect("runtime path");
+    let mut server =
+        Server::start_remote_with_path_inspection(runtime.path(), "admitted-repository", true);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("tool list");
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    for (id, name) in [(2, "repo.path.canonicalize"), (3, "repo.path.probe")] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
+        let refused = call_tool(&mut server, id, name, json!({"path": path}));
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    }
 }
 
 #[test]
@@ -2726,7 +2791,7 @@ fn mcp_host_can_select_conflict_authorization_and_network_access_together() {
     let fixture = common::repository();
     let data = fixture.temp.path().join("mcp-combined-host-options");
     let mut server =
-        Server::start_with_options_and_network(&fixture.path, None, Some(&data), true, true);
+        Server::start_with_options_and_network(&fixture.path, None, Some(&data), true, true, false);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 122, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty());

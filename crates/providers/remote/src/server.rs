@@ -51,7 +51,7 @@ const READ_CANCELLATION_GRACE: Duration = Duration::from_millis(250);
 #[derive(Default)]
 struct RequestChunks {
     bytes: Vec<u8>,
-    permits: Vec<OwnedSemaphorePermit>,
+    permit: Option<OwnedSemaphorePermit>,
     started: Option<Instant>,
 }
 
@@ -61,7 +61,7 @@ impl RequestChunks {
         frame: &[u8],
         limit: usize,
         budget: &Arc<Semaphore>,
-    ) -> Result<Option<(Vec<u8>, Vec<OwnedSemaphorePermit>)>> {
+    ) -> Result<Option<(Vec<u8>, OwnedSemaphorePermit)>> {
         let Some((&kind, payload)) = frame.split_first() else {
             return Err(transport("empty request chunk"));
         };
@@ -88,13 +88,18 @@ impl RequestChunks {
         let permit = Arc::clone(budget)
             .try_acquire_many_owned(reservation)
             .map_err(|_| transport("request chunk byte capacity exhausted"))?;
-        self.permits.push(permit);
+        match &mut self.permit {
+            Some(held) => held.merge(permit),
+            None => self.permit = Some(permit),
+        }
         self.bytes.extend_from_slice(payload);
         match kind {
             REQUEST_CHUNK_CONTINUATION => Ok(None),
             REQUEST_CHUNK_FINAL => {
                 self.started = None;
-                Ok(Some((std::mem::take(&mut self.bytes), std::mem::take(&mut self.permits))))
+                let permit =
+                    self.permit.take().ok_or_else(|| transport("request chunk permit missing"))?;
+                Ok(Some((std::mem::take(&mut self.bytes), permit)))
             }
             _ => Err(transport("invalid request chunk marker")),
         }
@@ -196,7 +201,7 @@ struct Completion {
     id: RequestId,
     response: Result<Vec<u8>>,
     _slot: OwnedSemaphorePermit,
-    _bytes: Vec<OwnedSemaphorePermit>,
+    _bytes: OwnedSemaphorePermit,
 }
 
 #[derive(Default)]
@@ -447,13 +452,13 @@ impl<H: ReadHandler> RemoteServer<H> {
                                 if chunks.started.is_some() { return Err(transport("request chunks interrupted")); }
                                 if text.len() > self.limits.request_bytes { return Err(transport("request frame exceeds limit")); }
                                 let message: ClientMessage<H::Operation> = serde_json::from_str(&text).map_err(|_| transport("invalid client message"))?;
-                                Some((message, text.len(), Vec::new()))
+                                Some((message, text.len(), None))
                             }
                             Some(Ok(Message::Binary(frame))) => {
                                 match chunks.accept(&frame, self.limits.request_bytes, &self.bytes)? {
-                                    Some((bytes, permits)) => {
+                                    Some((bytes, permit)) => {
                                         let request = binding.decode_transfer_request(&bytes)?;
-                                        Some((ClientMessage::Request(request), bytes.len(), permits))
+                                        Some((ClientMessage::Request(request), bytes.len(), Some(permit)))
                                     }
                                     None => None,
                                 }
@@ -463,7 +468,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                             Some(Ok(Message::Close(_))) | None => return Ok(()),
                             _ => return Err(transport("unsupported or failed WebSocket frame")),
                         };
-                        if let Some((message, request_size, chunk_permits)) = message {
+                        if let Some((message, request_size, chunk_permit)) = message {
                                 match message {
                                     ClientMessage::Cancel(cancel) => {
                                         binding.validate_cancel(&cancel)?;
@@ -478,7 +483,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         }
                                         let grant = self.handler.resolve_grant(&request)?;
                                         replay.accept(&request, &grant)?;
-                                        let reservation = if chunk_permits.is_empty() {
+                                        let reservation = if chunk_permit.is_none() {
                                             request_size * REQUEST_BUFFER_COPIES + self.limits.response_bytes
                                         } else {
                                             self.limits.response_bytes
@@ -491,7 +496,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         let (slot, byte_permit) = match capacity {
                                             Ok(permits) => permits,
                                             Err(_) => {
-                                                drop(chunk_permits);
+                                                drop(chunk_permit);
                                                 let response: RpcResponse<H::Output> = RpcResponse::Failure(RpcErrorResponse {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
@@ -502,8 +507,10 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                 continue;
                                             }
                                         };
-                                        let mut bytes = chunk_permits;
-                                        bytes.push(byte_permit);
+                                        let mut bytes = byte_permit;
+                                        if let Some(permit) = chunk_permit {
+                                            bytes.merge(permit);
+                                        }
                                         let cancellation = Cancellation::default();
                                         let active_cancellation = cancellation.clone();
                                         let request_id = request.id;

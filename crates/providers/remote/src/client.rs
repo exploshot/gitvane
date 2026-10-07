@@ -219,7 +219,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let slot = Arc::clone(&self.slots)
             .try_acquire_owned()
             .map_err(|_| transport("client request capacity exhausted"))?;
-        let mut budget = self.admit_bytes(self.reservation).await?;
+        let measuring = self.admit_bytes(self.reservation).await?;
         let request = RpcRequest {
             jsonrpc: JsonRpcVersion::V2,
             protocol_version: REMOTE_PROTOCOL_VERSION,
@@ -243,9 +243,8 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         if reservation as usize > self.buffered_bytes {
             return Err(transport("client request byte capacity exhausted"));
         }
-        if reservation > self.reservation {
-            budget.merge(self.admit_bytes(reservation - self.reservation).await?);
-        }
+        drop(measuring);
+        let budget = self.admit_bytes(reservation).await?;
         let frame = self.binding.encode_transfer_request(&request)?;
         if frame.len() != frame_len {
             return Err(transport("request encoding changed during admission"));

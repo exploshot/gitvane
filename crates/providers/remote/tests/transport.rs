@@ -12,7 +12,7 @@ use providers_remote::{
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
-use shared_types::remote_codec::{decode_welcome, encode_hello};
+use shared_types::remote_codec::{ProtocolBinding, decode_welcome, encode_hello};
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
 use tokio::net::{UnixListener, UnixStream};
@@ -27,6 +27,9 @@ const REAP_GRACE_EXCEEDED: Duration = Duration::from_secs(1);
 const MUTATION_REAP_TEST_TIMEOUT: Duration = Duration::from_millis(250);
 const STUCK_READ_BURST: usize = 32;
 const PARTIAL_CHUNKS_FOR_BUDGET: usize = 2;
+const REQUEST_BUFFER_COPIES: usize = 2;
+const CONCURRENT_LARGE_REQUESTS: usize = 2;
+const LARGE_REQUEST_PADDING_FRAMES: usize = 5;
 const SESSION_CLOSE_LIMIT: Duration = Duration::from_millis(750);
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
 const CONNECTION_CLOSED: &str = "remote connection closed";
@@ -254,7 +257,7 @@ async fn connect_with(
     Ok((client, task))
 }
 fn reservation(limits: &TransportLimits) -> usize {
-    limits.request_bytes * 2 + limits.response_bytes
+    limits.request_bytes * REQUEST_BUFFER_COPIES + limits.response_bytes
 }
 async fn spawn_request(
     client: &Arc<RemoteClient<Operation, u32>>,
@@ -879,6 +882,44 @@ async fn burst_beyond_active_byte_capacity_within_pending_completes_without_refu
 #[tokio::test]
 async fn minimum_valid_byte_budget_admits_one_request_and_queues_the_next() -> TestResult {
     held_burst_queues_beyond_active_bytes_and_completes(1, 2).await
+}
+
+#[tokio::test]
+async fn concurrent_large_requests_acquire_full_byte_reservations_without_deadlock() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    let initial = reservation(&bounded);
+    bounded.buffered_bytes = initial * (CONCURRENT_LARGE_REQUESTS + 1);
+    bounded.pending = CONCURRENT_LARGE_REQUESTS + 1;
+    let (client, task) =
+        connect_with(server(Arc::clone(&state), limits())?, bounded.clone()).await?;
+    let client = Arc::new(client);
+    let padding = "x".repeat(bounded.request_bytes * LARGE_REQUEST_PADDING_FRAMES);
+    let mut frame = request(client.welcome())?;
+    frame.id = RequestId::new(u64::MAX)?;
+    frame.method = RpcMethod::RepositoryMutation;
+    frame.params = Operation::PaddedMutation { padding: padding.clone() };
+    let binding = ProtocolBinding::from_welcome(&hello()?, client.welcome())?;
+    let full =
+        binding.transfer_request_len(&frame)? * REQUEST_BUFFER_COPIES + bounded.response_bytes;
+    assert!(full > initial * CONCURRENT_LARGE_REQUESTS && full <= bounded.buffered_bytes);
+
+    let held = spawn_request(&client, Operation::Held { value: 1 }).await;
+    count(&state.started, 1).await?;
+    let first =
+        spawn_request(&client, Operation::PaddedMutation { padding: padding.clone() }).await;
+    let second =
+        spawn_request(&client, Operation::PaddedMutation { padding: padding.clone() }).await;
+    state.release.notify_waiters();
+
+    assert_eq!(value(timeout(WAIT, held).await???)?, 1);
+    let expected = u32::try_from(padding.len())?;
+    assert_eq!(value(timeout(WAIT, first).await???)?, expected);
+    assert_eq!(value(timeout(WAIT, second).await???)?, expected);
+    assert_eq!(state.started.load(Ordering::SeqCst), CONCURRENT_LARGE_REQUESTS + 1);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
 }
 
 #[tokio::test]

@@ -123,7 +123,7 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.length).toBeGreaterThan(1)
     await store.loadLazyWorktreeStatuses()
     expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
-    expect(commands.getWorktreeStates).toHaveBeenCalledWith(current.path, pending.map(row => row.path))
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(current.path, pending.map(row => row.path), 'interactive')
     expect(peak).toBe(1)
     expect(store.worktreeRows.every(row => row.state !== null)).toBe(true)
     expect(store.worktreeRows.at(-1)?.state?.worktree.path).toBe(pending.at(-1)?.path)
@@ -249,7 +249,7 @@ describe('repository worktree slice', () => {
   it('loads every worktree and its current status through IPC', async () => {
     const store = await readyStore()
     expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)
-    expect(commands.getWorktreeStates).toHaveBeenCalledWith(current.path, records.map(record => record.path))
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(current.path, records.map(record => record.path), 'interactive')
     for (const row of store.worktreeRows) expect(row.state).toEqual(state(row.worktree))
   })
 

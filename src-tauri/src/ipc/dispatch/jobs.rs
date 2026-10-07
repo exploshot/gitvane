@@ -6,6 +6,7 @@ use shared_types::{JobCancelRequest, JobId, JobProgress};
 
 use super::GitOperationKind;
 use crate::error::IpcError;
+use workspace_runtime::jobs::JobLane;
 
 pub use workspace_runtime::jobs::{JobContext, MutationInterruption, SchedulerLimits};
 
@@ -49,15 +50,16 @@ impl GitScheduler {
         self.0.run_read_async(job, operation).await
     }
 
-    pub async fn run_read(
+    pub async fn run_read_in_lane(
         &self,
         scope: std::sync::Arc<workspace_runtime::repository_scope::RepositoryScope>,
         path: PathBuf,
         operation: workspace_runtime::reads::ReadOperation,
         services: workspace_runtime::reads::ReadServices,
         job: Option<JobId>,
+        lane: JobLane,
     ) -> Result<workspace_runtime::reads::ReadResult, IpcError> {
-        workspace_runtime::reads::execute_read(
+        workspace_runtime::reads::execute_read_in_lane(
             scope,
             &self.0,
             services,
@@ -65,6 +67,7 @@ impl GitScheduler {
             operation,
             job,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            lane,
         )
         .await
         .map_err(IpcError::from)

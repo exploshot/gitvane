@@ -372,6 +372,25 @@ pub async fn run_repository_read(
     services: workspace_runtime::reads::ReadServices,
     job: Option<JobId>,
 ) -> Result<workspace_runtime::reads::ReadResult, IpcError> {
+    run_repository_read_in_lane(
+        route,
+        repo_path,
+        operation,
+        services,
+        job,
+        workspace_runtime::jobs::JobLane::Interactive,
+    )
+    .await
+}
+
+pub async fn run_repository_read_in_lane(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    operation: workspace_runtime::reads::ReadOperation,
+    services: workspace_runtime::reads::ReadServices,
+    job: Option<JobId>,
+    lane: workspace_runtime::jobs::JobLane,
+) -> Result<workspace_runtime::reads::ReadResult, IpcError> {
     let path = match parse_repository_endpoint(&repo_path)? {
         RepositoryEndpoint::Local { path } => path,
         RepositoryEndpoint::Remote { .. } => {
@@ -379,7 +398,9 @@ pub async fn run_repository_read(
         }
     };
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
-    scheduler().run_read(repository_scope_handle(), path, operation, services, job).await
+    scheduler()
+        .run_read_in_lane(repository_scope_handle(), path, operation, services, job, lane)
+        .await
 }
 
 pub async fn run_repository_mutation(
@@ -447,7 +468,7 @@ pub async fn run_repository_review_commit_fetch(
     custom_repository_mutation_on(
         scheduler(),
         repo_path,
-        GitOperationKind::TransportMutation,
+        GitOperationKind::BackgroundTransportMutation,
         || {},
         move |path, _, checkpoint| {
             checkpoint()?;
@@ -675,7 +696,9 @@ fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
         | GitOperationKind::Refresh
         | GitOperationKind::HeavyRead
         | GitOperationKind::BackgroundRead => Ok(()),
-        GitOperationKind::Mutation | GitOperationKind::TransportMutation => {
+        GitOperationKind::Mutation
+        | GitOperationKind::TransportMutation
+        | GitOperationKind::BackgroundTransportMutation => {
             Err(shared_errors::Error::Validation { reason: LEGACY_READ_ONLY.to_owned() })
         }
     }

@@ -320,26 +320,25 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(bus_service.clone());
     let event_app = app.handle().clone();
     let overlap_store = Arc::clone(&sql_store);
-    let overlap_epochs = Arc::new(ngg::overlap_watch::OverlapWatchEpochs::default());
+    let overlap_epochs = Arc::new(workspace_runtime::overlap_watch::OverlapWatchEpochs::default());
     let overlap_generations = Arc::new(Mutex::new(HashMap::<String, String>::new()));
     app.manage(Arc::new(ngg::repository_watch::RepositoryWatchService::new(move |event| {
         let repo_path = event.repo_path.clone();
-        let epoch = overlap_epochs.advance(&repo_path)?;
-        ngg::stack_commands::cancel_worktree_overlaps(&repo_path)?;
+        let epoch = overlap_epochs
+            .advance_event(&event, || ngg::stack_commands::cancel_worktree_overlaps(&repo_path))?;
         event_app
             .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, &event)
             .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })?;
-        if event.error.is_some() || event.unavailable_reason.is_some() {
+        let Some(epoch) = epoch else {
             return Ok(());
-        }
+        };
         let task_app = event_app.clone();
         let task_store = Arc::clone(&overlap_store);
         let task_epochs = Arc::clone(&overlap_epochs);
         let task_generations = Arc::clone(&overlap_generations);
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(OVERLAP_DEBOUNCE).await;
             let result: Result<(), shared_errors::Error> = async {
-                if !task_epochs.is_latest(&repo_path, epoch)? {
+                if !task_epochs.begin_replacement(&repo_path, epoch, OVERLAP_DEBOUNCE).await? {
                     return Ok(());
                 }
                 let report =

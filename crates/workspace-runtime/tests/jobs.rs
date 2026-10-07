@@ -1320,8 +1320,12 @@ async fn superseding_reads_cancels_running_async_read_but_keeps_equal_or_newer_r
 
 #[tokio::test]
 async fn superseding_reads_preserves_queued_and_running_mutations() {
-    let kinds = [GitOperationKind::Mutation, GitOperationKind::TransportMutation];
-    assert_eq!(kinds.len(), 2);
+    let kinds = [
+        GitOperationKind::Mutation,
+        GitOperationKind::TransportMutation,
+        GitOperationKind::BackgroundTransportMutation,
+    ];
+    assert_eq!(kinds.len(), 3);
     for kind in kinds {
         let scheduler = GitScheduler::default();
         let id = job(SUPERSEDED_QUERY);

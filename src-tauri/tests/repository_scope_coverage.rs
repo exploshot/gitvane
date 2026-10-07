@@ -44,13 +44,14 @@ const AGENT_TOOLING_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("set_mcp_server_activation", "set_mcp_server_activation", "admit_path"),
     ("get_tooling_configuration_status", "get_tooling_configuration_status", "admit_path"),
 ];
-const CHOKEPOINTS: [&str; 14] = [
+const CHOKEPOINTS: [&str; 15] = [
     "admit_conflict_agent_repository",
     "run_repository_operation",
     "run_repository_identity_operation",
     "run_repository_workdir_operation",
     "run_repository_job",
     "run_repository_read",
+    "run_repository_read_in_lane",
     "run_repository_mutation",
     "run_custom_repository_mutation",
     "run_custom_repository_identity_mutation",
@@ -83,11 +84,15 @@ const PARSE_REPOSITORY_ENDPOINT: &str = "parse_repository_endpoint";
 const REMOTE_UNSUPPORTED_ERROR_CONSTRUCTOR: &str = "Err";
 const REMOTE_UNSUPPORTED_ERROR_VARIANT: &str = "RepositoryEndpointUnsupported";
 const LOCAL_PATH_METHOD: &str = "local_path";
-const REMOTE_ENDPOINT_DISPATCH_SITES: [&str; 4] =
-    ["identity_on", "run_repository_read", "run_repository_mutation", "run_repository_transport"];
+const REMOTE_ENDPOINT_DISPATCH_SITES: [&str; 4] = [
+    "identity_on",
+    "run_repository_read_in_lane",
+    "run_repository_mutation",
+    "run_repository_transport",
+];
 const REMOTE_ROUTING_MODULE: &str = "remote_routing";
 const REMOTE_ROUTED_DISPATCH_SITES: [(&str, &str); 3] = [
-    ("run_repository_read", "read_job"),
+    ("run_repository_read_in_lane", "read_job"),
     ("run_repository_mutation", "mutation"),
     ("run_repository_transport", "repository_transport"),
 ];
@@ -4476,7 +4481,7 @@ struct ScheduledReadClosures {
 }
 impl<'ast> Visit<'ast> for ScheduledReadClosures {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        if call.method == "run" {
+        if call.method == "run" || call.method == "run_read_in_lane" {
             for argument in &call.args {
                 if let Expr::Closure(closure) = argument {
                     self.bodies.push((*closure.body).clone());
@@ -4586,9 +4591,9 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         assert!(matches!(functions[helper].vis, syn::Visibility::Inherited));
     }
     let mut execute = OrderedReadCalls::default();
-    execute.visit_block(&functions["execute_read"].block);
+    execute.visit_block(&functions["execute_read_in_lane"].block);
     let mut scheduled = ScheduledReadClosures::default();
-    scheduled.visit_block(&functions["execute_read"].block);
+    scheduled.visit_block(&functions["execute_read_in_lane"].block);
     assert_eq!(scheduled.bodies.len(), 2);
     let mut admission = OrderedReadCalls::default();
     admission.visit_expr(&scheduled.bodies[0]);
@@ -4601,7 +4606,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
             < execution.calls.iter().position(|call| call == "dispatch_read").unwrap()
     );
     let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
-    assert_eq!(execute.calls.iter().filter(|call| *call == "run").count(), 2);
+    assert_eq!(execute.calls.iter().filter(|call| *call == "run_read_in_lane").count(), 2);
     assert!(position("admit") < position("validate_repository_admission"));
     assert!(position("validate_repository_admission") < position("dispatch_read"));
     assert!(position("checkpoint") < position("dispatch_read"));
@@ -4609,7 +4614,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         let mut calls = OrderedReadCalls::default();
         calls.visit_block(&function.block);
         if calls.calls.iter().any(|call| call == "dispatch_read") {
-            assert!(["execute_read", "execute_admitted_read"].contains(&name.as_str()));
+            assert!(["execute_read_in_lane", "execute_admitted_read"].contains(&name.as_str()));
         }
         for helper in ["graph_page", "log_page"] {
             if name != helper && calls.calls.iter().any(|call| call == helper) {
@@ -4641,7 +4646,11 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     for (name, (_, block)) in &universe.commands {
         let mut calls = OrderedReadCalls::default();
         calls.visit_block(block);
-        if calls.calls.iter().any(|call| call == "run_repository_read") {
+        if calls
+            .calls
+            .iter()
+            .any(|call| call == "run_repository_read" || call == "run_repository_read_in_lane")
+        {
             assert_eq!(calls.variants.len(), 1, "{name} must select one typed operation");
             let variant = calls.variants.iter().next().unwrap();
             assert_eq!(
@@ -4734,7 +4743,8 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
             "{name} serves {variant} and must route through the admitted history adapter"
         );
         assert!(
-            !calls.contains("run_repository_read"),
+            !calls.contains("run_repository_read")
+                && !calls.contains("run_repository_read_in_lane"),
             "{name} was counted as an admitted history path yet also dispatches a typed read"
         );
         assert!(covered.insert(name.clone()), "{name} is covered twice");
@@ -4763,17 +4773,17 @@ fn typed_reads_preserve_admission_before_dispatch() {
         .items
         .iter()
         .find_map(|item| match item {
-            syn::Item::Fn(f) if f.sig.ident == "run_repository_read" => Some(f),
+            syn::Item::Fn(f) if f.sig.ident == "run_repository_read_in_lane" => Some(f),
             _ => None,
         })
         .unwrap();
     let mut calls = OrderedReadCalls::default();
     calls.visit_block(&function.block);
     assert!(calls.calls.iter().any(|call| call == "repository_scope_handle"));
-    assert!(calls.calls.iter().any(|call| call == "run_read"));
+    assert!(calls.calls.iter().any(|call| call == "run_read_in_lane"));
     let mut adapter = OrderedReadCalls::default();
     adapter.visit_file(&parse("src/ipc/dispatch/jobs.rs"));
-    assert_eq!(adapter.calls.iter().filter(|call| *call == "execute_read").count(), 1);
+    assert_eq!(adapter.calls.iter().filter(|call| *call == "execute_read_in_lane").count(), 1);
 }
 
 fn verified_mutation_registry_commands() -> BTreeSet<String> {

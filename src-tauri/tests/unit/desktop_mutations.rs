@@ -386,7 +386,11 @@ async fn legacy_wrappers_reject_mutation_kinds_before_any_callback() {
     let path = repository(root.path(), "read-only");
     let effects = Arc::new(AtomicUsize::new(0));
     let mut refusals = Vec::new();
-    for kind in [GitOperationKind::Mutation, GitOperationKind::TransportMutation] {
+    for kind in [
+        GitOperationKind::Mutation,
+        GitOperationKind::TransportMutation,
+        GitOperationKind::BackgroundTransportMutation,
+    ] {
         let called = effects.clone();
         refusals.push(
             run_git_operation(kind, move || {
@@ -416,7 +420,7 @@ async fn legacy_wrappers_reject_mutation_kinds_before_any_callback() {
             .unwrap_err(),
         );
     }
-    assert_eq!(refusals.len(), 6);
+    assert_eq!(refusals.len(), 9);
     for refusal in refusals {
         assert_eq!(
             refusal,

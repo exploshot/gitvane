@@ -1656,7 +1656,7 @@ describe('remote worktree inspection and submodule coherence', () => {
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', path)
     await flushPromises()
     expect(wrapper.get('.inspection-summary p').text()).toBe('/linked/\\u202Eevil')
-    expect(commands.getWorktreeStates).toHaveBeenCalledWith('/repo', [path])
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith('/repo', [path], 'interactive')
     expect(commands.listDiffFiles).toHaveBeenCalledWith(path, expect.anything())
   })
 

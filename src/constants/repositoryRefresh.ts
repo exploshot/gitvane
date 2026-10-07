@@ -4,6 +4,13 @@ export const REPOSITORY_REFRESH = {
   tokenPattern: /^[a-f0-9]{40}$/,
 } as const
 
+export const READ_LANE = {
+  interactive: 'interactive',
+  background: 'background',
+} as const
+
+export type ReadLane = (typeof READ_LANE)[keyof typeof READ_LANE]
+
 const MILLISECONDS_PER_SECOND = 1_000
 
 export const REPOSITORY_WATCH_COPY = {

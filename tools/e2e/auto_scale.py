@@ -5,9 +5,12 @@ import math
 import os
 import platform
 import re
+import secrets
+import signal
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import auto_scale_incus
@@ -23,6 +26,9 @@ VM_TIMEOUT_SECONDS = 900
 PUSH_TIMEOUT_SECONDS = 120
 AUDIT_TIMEOUT_SECONDS = 15
 HOST_PROCESS_AUDIT_TIMEOUT_SECONDS = 5
+HOST_PROCESS_AUDIT_POLL_SECONDS = 0.05
+PORT_RESERVATION_ATTEMPTS = 32
+PORT_OWNER_BYTES = 16
 BUNDLE_SCHEMA_VERSION = 1
 VM_SSH_HOST = '127.0.0.1'
 VM_SSH_USER = 'gitvane'
@@ -67,29 +73,65 @@ def assert_release_push(result, digest):
     return max(samples)
 
 
-def choose_port():
-    with socket.socket() as listener:
-        listener.bind((VM_SSH_HOST, 0))
-        return listener.getsockname()[1]
+def reserve_port(state_dir, owner):
+    reservations = state_dir / 'port-reservations'
+    reservations.mkdir(parents=True, exist_ok=True)
+    for _ in range(PORT_RESERVATION_ATTEMPTS):
+        with socket.socket() as listener:
+            listener.bind((VM_SSH_HOST, 0))
+            port = listener.getsockname()[1]
+            reservation = reservations / str(port)
+            try:
+                descriptor = os.open(reservation, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                continue
+            try:
+                with os.fdopen(descriptor, 'w') as handle:
+                    handle.write(owner)
+                if (state_dir / 'run' / str(port)).exists():
+                    reservation.unlink()
+                    continue
+                return port, reservation
+            except BaseException:
+                reservation.unlink(missing_ok=True)
+                raise
+    raise RuntimeError('could not reserve a free headless QEMU port')
 
 
 class ScaleRunner:
     def __init__(self, args):
         self.args = args
-        self.port = choose_port()
         self.state_dir = Path(os.environ.get('GITVANE_REMOTE_VM_STATE_DIR',
                                              Path.home() / '.local/state/gitvane-remote-vm')).resolve()
-        self.run_dir = self.state_dir / 'run' / str(self.port)
-        self.environment = dict(os.environ, GITVANE_REMOTE_VM_STATE_DIR=str(self.state_dir))
-        self.boot_attempted = False
         self.digest = release_daemon_digest(args.daemon_bundle)
+        self.owner = secrets.token_hex(PORT_OWNER_BYTES)
+        self.port, self.reservation = reserve_port(self.state_dir, self.owner)
+        self.run_dir = self.state_dir / 'run' / str(self.port)
+        self.environment = dict(os.environ, GITVANE_REMOTE_VM_STATE_DIR=str(self.state_dir),
+                                GITVANE_REMOTE_VM_PORT_OWNER=self.owner)
+        self.boot_attempted = False
+        self.probe_groups = []
 
-    def command(self, argv, timeout, input_text=None, environment=None):
-        result = subprocess.run(argv, input=input_text, capture_output=True, text=True,
-                                timeout=timeout, env=environment, check=False)
-        if result.returncode != 0:
-            raise RuntimeError(f'{argv[0]} exited {result.returncode}: {result.stderr.strip()}')
-        return result.stdout.strip()
+    def command(self, argv, timeout, input_text=None, environment=None, track_process_group=False):
+        if track_process_group:
+            process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True, env=environment,
+                                       start_new_session=True)
+            self.probe_groups.append(process.pid)
+            try:
+                stdout, stderr = process.communicate(input=input_text, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.communicate(timeout=HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
+                raise
+            returncode = process.returncode
+        else:
+            result = subprocess.run(argv, input=input_text, capture_output=True, text=True,
+                                    timeout=timeout, env=environment, check=False)
+            stdout, stderr, returncode = result.stdout, result.stderr, result.returncode
+        if returncode != 0:
+            raise RuntimeError(f'{argv[0]} exited {returncode}: {stderr.strip()}')
+        return stdout.strip()
 
     def vm(self, action, timeout=VM_TIMEOUT_SECONDS, input_text=None):
         return self.command([sys.executable, str(VM), action, '--port', str(self.port)],
@@ -109,11 +151,15 @@ class ScaleRunner:
 
     def metadata(self):
         value = json.loads((self.run_dir / 'meta.json').read_text())
-        if not isinstance(value, dict) or value.get('port') != self.port:
+        if (not isinstance(value, dict) or value.get('port') != self.port
+                or value.get('owner_token') != self.owner
+                or value.get('qemu_identity') != str(self.run_dir / 'overlay.qcow2')
+                or type(value.get('pid')) is not int or value['pid'] <= 0):
             raise RuntimeError('headless QEMU returned invalid run metadata')
         for name in ('ssh_key', 'known_hosts', 'repo_path'):
             if not isinstance(value.get(name), str) or not value[name]:
                 raise RuntimeError(f'headless QEMU omitted {name}')
+        self.vm('status')
         return value
 
     def measure_push(self):
@@ -127,11 +173,11 @@ class ScaleRunner:
                            GITVANE_LIVE_REPO_PATH=metadata['repo_path'],
                            GITVANE_LIVE_DAEMON_BUNDLE=str(self.args.daemon_bundle))
         output = self.command([str(self.args.push_probe)], PUSH_TIMEOUT_SECONDS,
-                              environment=environment)
+                              environment=environment, track_process_group=True)
         return json.loads(output)
 
     def run_ui(self):
-        auto_scale_ui.run_started(self.args.repository, self.args.app_binary)
+        auto_scale_ui.run_started(self.args.repository, self.args.app_binary, self.probe_groups)
 
     def audit_guest(self):
         self.command([sys.executable, str(VM), 'ssh', '--port', str(self.port),
@@ -139,18 +185,42 @@ class ScaleRunner:
                      self.environment)
 
     def shutdown(self):
-        if self.boot_attempted:
+        if self.boot_attempted and (self.run_dir / 'meta.json').is_file():
+            value = json.loads((self.run_dir / 'meta.json').read_text())
+            if not isinstance(value, dict) or value.get('owner_token') != self.owner:
+                raise RuntimeError('refusing to shut down an unowned headless QEMU VM')
             self.vm('down')
 
+    def release_port(self):
+        if self.reservation.read_text() != self.owner:
+            raise RuntimeError('headless QEMU port reservation changed owner')
+        self.reservation.unlink()
+
     def audit_host(self):
+        processes = ''
+        if self.boot_attempted or self.probe_groups:
+            deadline = time.monotonic() + HOST_PROCESS_AUDIT_TIMEOUT_SECONDS
+            groups = set(self.probe_groups)
+            while True:
+                processes = self.command(['ps', '-axo', 'pid=,pgid=,comm=,args='],
+                                         HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
+                if not processes:
+                    raise RuntimeError('host process audit found no process population')
+                offenders = []
+                for line in processes.splitlines():
+                    parts = line.split(None, 3)
+                    if len(parts) >= 3 and parts[1].isdigit() and int(parts[1]) in groups:
+                        offenders.append(line)
+                if not offenders:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError(f'probe process groups remain after shutdown: {offenders}')
+                time.sleep(min(HOST_PROCESS_AUDIT_POLL_SECONDS, remaining))
         if self.boot_attempted:
             if self.run_dir.exists():
                 raise RuntimeError(f'headless QEMU run directory remains: {self.run_dir}')
             token = str(self.run_dir / 'overlay.qcow2')
-            processes = self.command(['ps', '-axo', 'pid=,comm=,args='],
-                                     HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
-            if not processes:
-                raise RuntimeError('host process audit found no process population')
             if any(token in line and re.search(r'\bqemu', line, re.IGNORECASE)
                    for line in processes.splitlines()):
                 raise RuntimeError('headless QEMU process remains after shutdown')
@@ -177,7 +247,7 @@ def run(runner):
                 runner.audit_guest()
             except Exception as error:
                 failures.append(error)
-        for cleanup in (runner.shutdown, runner.audit_host):
+        for cleanup in (runner.shutdown, runner.audit_host, runner.release_port):
             try:
                 cleanup()
             except Exception as error:

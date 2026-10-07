@@ -55,6 +55,49 @@ class HostProfileSelectionTest(unittest.TestCase):
         self.assertEqual(len(targets), 2)
 
 
+class PortOwnershipTest(unittest.TestCase):
+    def test_reserved_port_refuses_foreign_up_and_down(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reservations = root / 'port-reservations'
+            reservations.mkdir()
+            (reservations / '2222').write_text('first-run')
+            with patch.object(vm, 'PORT_RESERVATION_ROOT', reservations):
+                with patch.object(vm, 'RUN_DIR_ROOT', root / 'run'):
+                    with patch.dict(vm.os.environ, {vm.PORT_OWNER_ENV: 'second-run'}):
+                        with self.assertRaisesRegex(SystemExit, 'reserved by another run'):
+                            vm.cmd_up(Mock(port=2222, bind=vm.DEFAULT_BIND_ADDR,
+                                           authorized_keys_file=None))
+                        with self.assertRaisesRegex(SystemExit, 'reserved by another run'):
+                            vm.cmd_down(Mock(port=2222))
+                        with patch.object(vm, 'running_meta', return_value=None):
+                            with self.assertRaisesRegex(SystemExit, 'reserved by another run'):
+                                vm.cmd_status(Mock(port=2222))
+                            with self.assertRaisesRegex(SystemExit, 'reserved by another run'):
+                                vm.cmd_ssh(Mock(port=2222))
+            self.assertEqual((reservations / '2222').read_text(), 'first-run')
+
+    def test_owned_port_refuses_an_unowned_vm_metadata_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reservations = root / 'port-reservations'
+            reservations.mkdir()
+            (reservations / '2222').write_text('this-run')
+            run_dir = root / 'run' / '2222'
+            run_dir.mkdir(parents=True)
+            (run_dir / 'meta.json').write_text(json.dumps({'port': 2222, 'owner_token': 'other-run'}))
+            with patch.object(vm, 'PORT_RESERVATION_ROOT', reservations):
+                with patch.object(vm, 'RUN_DIR_ROOT', root / 'run'):
+                    with patch.dict(vm.os.environ, {vm.PORT_OWNER_ENV: 'this-run'}):
+                        with patch.object(vm, 'running_meta', return_value={'owner_token': 'other-run'}):
+                            with self.assertRaisesRegex(SystemExit, 'belongs to another run'):
+                                vm.cmd_up(Mock(port=2222, bind=vm.DEFAULT_BIND_ADDR,
+                                               authorized_keys_file=None))
+                        with self.assertRaisesRegex(SystemExit, 'belongs to another run'):
+                            vm.cmd_down(Mock(port=2222))
+            self.assertTrue(run_dir.exists())
+
+
 class AuthorizedKeyValidationTest(unittest.TestCase):
     VALID_LINES = [
         'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJv1234567890abcdefghijklmnop marc@laptop',
@@ -204,10 +247,10 @@ class CachedFirmwareTest(unittest.TestCase):
                 recorded_before = json.loads(stamp.read_text())
                 second = vm.ensure_cached_firmware(source, cache)
                 recorded_after = json.loads(stamp.read_text())
+                self.assertEqual(len(cache.read_bytes()), vm.FIRMWARE_PFLASH_SIZE_BYTES)
         self.assertEqual(first, cache)
         self.assertEqual(second, cache)
         self.assertEqual(recorded_before, recorded_after)
-        self.assertEqual(len(cache.read_bytes()), vm.FIRMWARE_PFLASH_SIZE_BYTES)
 
 
 if __name__ == '__main__':

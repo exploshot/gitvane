@@ -89,6 +89,9 @@ const INDEX_LOCK_FILE: &str = "index.lock";
 const CHERRY_PICK_HEAD_FILE: &str = "CHERRY_PICK_HEAD";
 const HELD_LOCK: &[u8] = b"held";
 const WORKTREE_LOCK_REASON: &str = "held by the fixture";
+const SWAP_FILTER_NAME: &str = "swap";
+const SWAPPED_CHECKOUT_CONTENT: &str = "substituted checkout\n";
+const SWAPPED_INDEX_CONTENT: &str = "substituted index\n";
 const REPAUSE_PREFIXES: [&str; 5] = [
     STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
     STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
@@ -6781,6 +6784,69 @@ fn refreshing_a_stale_checkout_lets_the_half_applied_restore_finish() {
 
     assert_eq!(restored.restored_refs.len(), LINEAR_BRANCHES.len());
     scenario.assert_refs_at_originals();
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+#[test]
+fn refresh_rejects_worktree_swap_during_checkout() {
+    run_refresh_directory_swap(false);
+}
+
+#[test]
+fn refresh_rejects_admin_swap_during_checkout() {
+    run_refresh_directory_swap(true);
+}
+
+fn run_refresh_directory_swap(swap_admin: bool) {
+    let name = if swap_admin { "refresh-admin-swap" } else { "refresh-worktree-swap" };
+    let (scenario, operation, _) = completed_linear_restack(name);
+    let linked = link_worktree(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_C);
+    let workdir = linked.workdir().unwrap().to_path_buf();
+    let admin = linked.path().to_path_buf();
+    let swapped_path = if swap_admin { &admin } else { &workdir };
+    let saved_path = scenario.fixture.root().join("saved-linked-directory");
+    let marker = scenario.fixture.root().join("swap-triggered");
+    let script = scenario.fixture.root().join("swap-filter.sh");
+    let substituted_file = if swap_admin { "index" } else { TRACKED_FILE };
+    let substituted_content =
+        if swap_admin { SWAPPED_INDEX_CONTENT } else { SWAPPED_CHECKOUT_CONTENT };
+    let script_body = format!(
+        "if [ ! -e '{}' ]; then\n: > '{}'\nmv '{}' '{}'\nmkdir '{}'\nprintf '{}' > '{}/{}'\nfi\ncat\n",
+        marker.display(),
+        marker.display(),
+        swapped_path.display(),
+        saved_path.display(),
+        swapped_path.display(),
+        substituted_content,
+        swapped_path.display(),
+        substituted_file
+    );
+    fs::write(&script, script_body).unwrap();
+    let attributes = scenario.fixture.root().join("swap-attributes");
+    fs::write(&attributes, format!("{TRACKED_FILE} filter={SWAP_FILTER_NAME}\n")).unwrap();
+    let mut config = linked.config().unwrap();
+    config
+        .set_str(&format!("filter.{SWAP_FILTER_NAME}.smudge"), &format!("sh {}", script.display()))
+        .unwrap();
+    config.set_str("core.attributesFile", attributes.to_str().unwrap()).unwrap();
+
+    let error = refresh(&scenario, &scenario.validated, &operation)
+        .expect_err("directory swap during checkout must fail closed");
+    assert!(marker.exists(), "smudge filter must perform the swap");
+    match error {
+        Error::StackCheckoutRefreshFailed { source, .. } => {
+            assert!(matches!(source.as_ref(), Error::Validation { .. }), "{source:?}");
+        }
+        other => panic!("expected typed refresh failure: {other:?}"),
+    }
+    assert_eq!(
+        fs::read_to_string(swapped_path.join(substituted_file)).unwrap(),
+        substituted_content
+    );
+    fs::remove_dir_all(swapped_path).unwrap();
+    fs::rename(&saved_path, swapped_path).unwrap();
     drop(linked);
     unlink_worktree(&scenario);
 }

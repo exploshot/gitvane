@@ -4,6 +4,8 @@ use shared_errors::Error;
 use std::cell::RefCell;
 use std::ffi::OsStr;
 #[cfg(unix)]
+use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,6 +29,10 @@ const REPOSITORY_METADATA_OPERATION: &str = "repository_metadata";
 const REPOSITORY_METADATA_CHANGED: &str = "repository metadata changed during the Git operation";
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const OPEN_OPERATION: &str = "open";
+const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
+const INDEX_FILE_NAME: &str = "index";
+const OBJECTS_DIRECTORY_NAME: &str = "objects";
+const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
 
 #[derive(PartialEq, Eq)]
 struct RepositorySelection {
@@ -40,7 +46,101 @@ static REPOSITORY_SELECTION: OnceLock<RepositorySelection> = OnceLock::new();
 #[derive(Clone)]
 struct RepositoryBinding {
     workdir: PathBuf,
+    #[cfg(unix)]
+    workdir_identity: RepositoryFileIdentity,
     metadata: RepositoryMetadata,
+}
+
+#[cfg(unix)]
+pub(crate) struct LinkedWorktreeWriteGuard {
+    workdir: PathBuf,
+    workdir_pin: std::fs::File,
+    gitdir: PathBuf,
+    gitdir_pin: std::fs::File,
+    common: PathBuf,
+    common_pin: std::fs::File,
+    objects: PathBuf,
+    objects_pin: std::fs::File,
+}
+
+#[cfg(unix)]
+impl LinkedWorktreeWriteGuard {
+    pub(crate) fn new(repository: &Repository) -> Result<Self, Error> {
+        let workdir = repository
+            .workdir()
+            .ok_or_else(|| Error::Validation { reason: WORKDIR_REQUIRED.to_owned() })?;
+        let metadata = repository_directories(repository)?;
+        let guard = Self {
+            workdir: workdir.to_path_buf(),
+            workdir_pin: pin_directory(workdir)?,
+            gitdir: metadata.gitdir.clone(),
+            gitdir_pin: pin_directory(&metadata.gitdir)?,
+            common: metadata.common.clone(),
+            common_pin: pin_directory(&metadata.common)?,
+            objects: metadata.common.join(OBJECTS_DIRECTORY_NAME),
+            objects_pin: pin_directory(&metadata.common.join(OBJECTS_DIRECTORY_NAME))?,
+        };
+        guard.verify()?;
+        verify_worktree_binding(workdir, repository)?;
+        Ok(guard)
+    }
+
+    pub(crate) fn verify(&self) -> Result<(), Error> {
+        for (path, pin) in [
+            (&self.workdir, &self.workdir_pin),
+            (&self.gitdir, &self.gitdir_pin),
+            (&self.common, &self.common_pin),
+            (&self.objects, &self.objects_pin),
+        ] {
+            if directory_identity(path)? != file_identity(pin)? {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn checkout_path(&self) -> PathBuf {
+        PathBuf::from(format!("{FD_DIRECTORY_PREFIX}/{}", self.workdir_pin.as_raw_fd()))
+    }
+
+    pub(crate) fn workdir_pin(&self) -> &std::fs::File {
+        &self.workdir_pin
+    }
+
+    pub(crate) fn matches_workdir_pin(&self, pin: &std::fs::File) -> Result<bool, Error> {
+        Ok(file_identity(&self.workdir_pin)? == file_identity(pin)?)
+    }
+
+    pub(crate) fn attach_index(&self, repository: &Repository) -> Result<(), Error> {
+        self.verify()?;
+        let selected = repository.index().map_err(|error| git_err(INDEX_OPERATION, error))?;
+        let default_index = self.gitdir.join(INDEX_FILE_NAME);
+        if selected.path() != Some(default_index.as_path()) {
+            return Err(Error::Validation { reason: EXTERNAL_INDEX_UNSUPPORTED.to_owned() });
+        }
+        let path =
+            format!("{FD_DIRECTORY_PREFIX}/{}/{INDEX_FILE_NAME}", self.gitdir_pin.as_raw_fd());
+        let mut index =
+            git2::Index::open(Path::new(&path)).map_err(|error| git_err(INDEX_OPERATION, error))?;
+        repository.set_index(&mut index).map_err(|error| git_err(INDEX_OPERATION, error))?;
+        self.verify()
+    }
+
+    pub(crate) fn attach_object_database(&self, repository: &Repository) -> Result<(), Error> {
+        self.verify()?;
+        let path = format!("{FD_DIRECTORY_PREFIX}/{}", self.objects_pin.as_raw_fd());
+        let odb = git2::Odb::open_ext(Path::new(&path), repository.object_format())
+            .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+        repository.set_odb(&odb).map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+        self.verify()
+    }
+}
+
+#[cfg(unix)]
+fn pin_directory(path: &Path) -> Result<std::fs::File, Error> {
+    let pin = std::fs::File::open(path).map_err(|error| repository_directory_error(path, error))?;
+    file_identity(&pin)?;
+    Ok(pin)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,7 +194,12 @@ pub fn with_repository_binding<T>(
             });
         }
     }
-    let current = RepositoryBinding { workdir: workdir.to_path_buf(), metadata: metadata.clone() };
+    let current = RepositoryBinding {
+        workdir: workdir.to_path_buf(),
+        #[cfg(unix)]
+        workdir_identity: directory_identity(workdir)?,
+        metadata: metadata.clone(),
+    };
     let restore = Restore(REPOSITORY_BINDING.with(|binding| binding.replace(Some(current))));
     let result = operation();
     drop(restore);
@@ -172,12 +277,21 @@ fn repository_directories_with_common_pin(
 
 #[cfg(unix)]
 fn directory_identity(path: &Path) -> Result<RepositoryFileIdentity, Error> {
-    let file = std::fs::File::open(path).map_err(|error| Error::Repo {
+    let file =
+        std::fs::File::open(path).map_err(|error| repository_directory_error(path, error))?;
+    file_identity(&file)
+}
+
+#[cfg(unix)]
+fn repository_directory_error(path: &Path, error: std::io::Error) -> Error {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return Error::RepositoryPathUnavailable { path: path.to_path_buf() };
+    }
+    Error::Repo {
         operation: REPOSITORY_METADATA_OPERATION,
         path: Some(path.to_path_buf()),
         detail: error.to_string(),
-    })?;
-    file_identity(&file)
+    }
 }
 
 #[cfg(unix)]
@@ -421,6 +535,19 @@ pub(crate) fn open_admitted_linked_worktree(
     with_admitted_worktree(path, operation, || open_repository_worktree(path, operation))
 }
 
+#[cfg(unix)]
+pub(crate) fn open_admitted_linked_worktree_for_write(
+    path: &Path,
+    operation: &'static str,
+) -> Result<(Repository, LinkedWorktreeWriteGuard), Error> {
+    with_admitted_worktree(path, operation, || {
+        let repository = open_repository_worktree(path, operation)?;
+        let guard = LinkedWorktreeWriteGuard::new(&repository)?;
+        verify_worktree_binding(path, &repository)?;
+        Ok((repository, guard))
+    })
+}
+
 pub(crate) fn with_admitted_worktree<T>(
     path: &Path,
     operation: &'static str,
@@ -435,6 +562,8 @@ pub(crate) fn with_admitted_worktree<T>(
         path: Some(path.to_path_buf()),
         detail: error.to_string(),
     })?;
+    #[cfg(unix)]
+    let requested_identity = directory_identity(&requested)?;
     if requested == outer.workdir {
         if path != outer.workdir.as_path() {
             return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
@@ -492,7 +621,14 @@ pub(crate) fn with_admitted_worktree<T>(
     {
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     }
-    with_repository_binding(&requested, &metadata, action)
+    with_repository_binding(&requested, &metadata, || {
+        let result = action()?;
+        #[cfg(unix)]
+        if directory_identity(&requested)? != requested_identity {
+            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        }
+        Ok(result)
+    })
 }
 
 pub(crate) fn open_repository_from_worktree(
@@ -517,6 +653,16 @@ fn verify_worktree_binding(path: &Path, repository: &Repository) -> Result<(), E
                 detail: error.to_string(),
             })?;
             if requested != binding.workdir
+                || {
+                    #[cfg(unix)]
+                    {
+                        directory_identity(path)? != binding.workdir_identity
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        false
+                    }
+                }
                 || repository_directories(repository)? != binding.metadata
             {
                 return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });

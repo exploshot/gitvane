@@ -112,6 +112,17 @@ fn settings_from_row(row: SettingsRow) -> Result<PoolHistoryRetentionSettings> {
     validate(settings).map_err(|_| unavailable())
 }
 
+fn sweep_from_row(row: &SettingsRow) -> Result<PoolHistoryRetentionSweepStatus> {
+    match (row.sweep_status.as_str(), row.sweep_failure_reason.as_ref()) {
+        (PENDING, None) => Ok(PoolHistoryRetentionSweepStatus::Pending),
+        (COMPLETED, None) => Ok(PoolHistoryRetentionSweepStatus::Completed),
+        (FAILED, Some(reason)) => {
+            Ok(PoolHistoryRetentionSweepStatus::Failed { reason: reason.clone() })
+        }
+        _ => Err(unavailable()),
+    }
+}
+
 fn write_settings_on_connection(
     connection: &mut diesel::SqliteConnection,
     settings: PoolHistoryRetentionSettings,
@@ -139,15 +150,20 @@ impl SqlStore {
                     sweep: PoolHistoryRetentionSweepStatus::Completed,
                 });
             };
-            let sweep = match (row.sweep_status.as_str(), row.sweep_failure_reason.as_ref()) {
-                (PENDING, None) => PoolHistoryRetentionSweepStatus::Pending,
-                (COMPLETED, None) => PoolHistoryRetentionSweepStatus::Completed,
-                (FAILED, Some(reason)) => {
-                    PoolHistoryRetentionSweepStatus::Failed { reason: reason.clone() }
-                }
-                _ => return Err(unavailable()),
-            };
+            let sweep = sweep_from_row(&row)?;
             Ok(PoolHistoryRetentionOutcome { settings: settings_from_row(row)?, sweep })
+        })
+    }
+
+    pub fn pending_pool_history_retention_generation(&self) -> Result<Option<u64>> {
+        self.call_blocking(|connection| {
+            let Some(row) = load_optional_row(connection)? else {
+                return Ok(None);
+            };
+            if sweep_from_row(&row)? != PoolHistoryRetentionSweepStatus::Pending {
+                return Ok(None);
+            }
+            Ok(Some(u64::try_from(row.sweep_generation).map_err(|_| unavailable())?))
         })
     }
 

@@ -212,10 +212,109 @@ async fn pending_retention_failure_is_visible_through_status_read() {
     .expect("failed continuation status");
 }
 
+#[tokio::test]
+async fn retention_scheduler_completes_pending_generation_after_restart() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    seed_capacity_samples(directory.path());
+    let mut settings = store.load_pool_history_retention().expect("settings");
+    settings.capacity_sample_limit = RETAINED_SAMPLE_COUNT as u32;
+    let (_, generation) = store.begin_pool_history_retention_sweep(settings).expect("start sweep");
+    drop(store);
+
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("restarted store"));
+    assert_eq!(
+        store.pending_pool_history_retention_generation().expect("pending generation"),
+        Some(generation)
+    );
+    let service = AgentHistoryService::new(Arc::clone(&store), directory.path().to_path_buf());
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        service.run_retention_sweeps(AGENT_HISTORY_RETENTION_INTERVAL, stopped).await
+    });
+    wait_for_sample_bound(directory.path()).await;
+    tokio::time::timeout(CONTINUATION_DEADLINE, async {
+        loop {
+            if store.load_pool_history_retention_outcome().expect("retention outcome").sweep
+                == PoolHistoryRetentionSweepStatus::Completed
+            {
+                break;
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("completed pending generation");
+    stop.send(true).expect("stop signal");
+    task.await.expect("scheduler joined").expect("scheduler stopped");
+    assert_eq!(
+        store.pending_pool_history_retention_generation().expect("settled generation"),
+        None
+    );
+
+    let database = store::sql_database_path(directory.path());
+    let mut connection =
+        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
+            .expect("connection");
+    let recorded: GenerationRow = diesel::sql_query(
+        "SELECT sweep_generation AS generation FROM pool_history_retention_settings",
+    )
+    .get_result(&mut connection)
+    .expect("recorded generation");
+    assert_eq!(recorded.generation, i64::try_from(generation).expect("generation bound"));
+}
+
+#[tokio::test]
+async fn retention_scheduler_records_pending_generation_failure_after_restart() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let settings = store.load_pool_history_retention().expect("settings");
+    let (_, generation) = store.begin_pool_history_retention_sweep(settings).expect("start sweep");
+    drop(store);
+
+    let blocked_root = directory.path().join("agent-artifacts");
+    std::fs::write(&blocked_root, b"").expect("block artifact directory");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("restarted store"));
+    let service = AgentHistoryService::new(Arc::clone(&store), directory.path().to_path_buf());
+    let (_stop, stopped) = watch::channel(false);
+    let failure = tokio::time::timeout(
+        STARTUP_DEADLINE,
+        service.run_retention_sweeps(AGENT_HISTORY_RETENTION_INTERVAL, stopped),
+    )
+    .await
+    .expect("failed startup sweep")
+    .expect_err("retention failure");
+    assert_eq!(
+        store.load_pool_history_retention_outcome().expect("failed outcome").sweep,
+        PoolHistoryRetentionSweepStatus::Failed { reason: failure.code().to_owned() }
+    );
+    assert_eq!(
+        store.pending_pool_history_retention_generation().expect("settled generation"),
+        None
+    );
+
+    let database = store::sql_database_path(directory.path());
+    let mut connection =
+        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
+            .expect("connection");
+    let recorded: GenerationRow = diesel::sql_query(
+        "SELECT sweep_generation AS generation FROM pool_history_retention_settings",
+    )
+    .get_result(&mut connection)
+    .expect("recorded generation");
+    assert_eq!(recorded.generation, i64::try_from(generation).expect("generation bound"));
+}
+
 #[derive(QueryableByName)]
 struct RunCount {
     #[diesel(sql_type = BigInt)]
     count: i64,
+}
+
+#[derive(QueryableByName)]
+struct GenerationRow {
+    #[diesel(sql_type = BigInt)]
+    generation: i64,
 }
 
 #[tokio::test]

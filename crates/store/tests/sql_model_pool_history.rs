@@ -89,6 +89,28 @@ const MISSING_RUN_RELEASED_AT_MS: i64 = CONFIGURED_NOW_MS + 1;
 const MISSING_RUN_PRUNE_AT_MS: i64 = MISSING_RUN_RELEASED_AT_MS + CONFIGURED_BINDING_AGE_MS + 1;
 
 #[test]
+fn pending_pool_history_retention_generation_is_available_after_reopen() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let settings = store.load_pool_history_retention().expect("default settings");
+    let (_, generation) = store.begin_pool_history_retention_sweep(settings).expect("start sweep");
+    drop(store);
+
+    let reopened = open_app_sql_store(directory.path()).expect("reopened store");
+    assert_eq!(
+        reopened.pending_pool_history_retention_generation().expect("pending generation"),
+        Some(generation)
+    );
+    reopened
+        .finish_pool_history_retention_sweep(generation, PoolHistoryRetentionSweepStatus::Completed)
+        .expect("finish sweep");
+    assert_eq!(
+        reopened.pending_pool_history_retention_generation().expect("finished generation"),
+        None
+    );
+}
+
+#[test]
 fn pool_history_retention_sweep_status_survives_reopen_and_ignores_stale_completion() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");

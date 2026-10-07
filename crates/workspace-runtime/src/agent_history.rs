@@ -199,6 +199,7 @@ impl AgentHistoryService {
         if interval.is_zero() {
             return Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest });
         }
+        let mut pending_generation = self.store.pending_pool_history_retention_generation()?;
         let mut next_tick = tokio::time::Instant::now();
         loop {
             if *stopped.borrow() {
@@ -206,7 +207,29 @@ impl AgentHistoryService {
             }
             tokio::select! {
                 _ = tokio::time::sleep_until(next_tick) => {
-                    let delay = if self.sweep_configured_tick().await? {
+                    let has_more = match self.sweep_configured_tick().await {
+                        Ok(has_more) => has_more,
+                        Err(error) => {
+                            if let Some(generation) = pending_generation {
+                                self.store.finish_pool_history_retention_sweep(
+                                    generation,
+                                    PoolHistoryRetentionSweepStatus::Failed {
+                                        reason: error.code().to_owned(),
+                                    },
+                                )?;
+                            }
+                            return Err(error);
+                        }
+                    };
+                    if !has_more
+                        && let Some(generation) = pending_generation.take()
+                    {
+                        self.store.finish_pool_history_retention_sweep(
+                            generation,
+                            PoolHistoryRetentionSweepStatus::Completed,
+                        )?;
+                    }
+                    let delay = if has_more {
                         AGENT_HISTORY_RETENTION_CONTINUATION_DELAY
                     } else {
                         interval

@@ -348,13 +348,22 @@ async fn selected_review_tab_repository(
     global: &GlobalArgs,
     mcp: bool,
 ) -> Result<Option<SelectedRepository>, Failure> {
-    match selected_repository(global).await {
-        Ok(selected) => Ok(Some(selected)),
-        Err(Failure::Local(Error::RepositoryNotFound { .. })) if !mcp && global.repo.is_none() => {
-            Ok(None)
-        }
-        Err(error) => Err(error),
+    if !mcp && global.repo.is_none() {
+        return Ok(None);
     }
+    Ok(Some(selected_repository(global).await?))
+}
+
+fn review_tab_identity(
+    sql: &store::SqlStore,
+    connection_id: &str,
+) -> Result<gitvane_core::review_drafts::ConnectedAccountIdentity, Failure> {
+    let profile =
+        store::get_provider_profile(sql, connection_id)?.ok_or_else(|| Error::Validation {
+            reason: gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
+        })?;
+    let scope = gitvane_core::provider_commands::profile_scope(&profile)?;
+    Ok(gitvane_core::provider_adapter::scope_identity(&scope)?)
 }
 
 pub async fn run_global(
@@ -379,9 +388,7 @@ pub async fn run_global(
             }
         }
         let sql = sql_store()?;
-        let service = provider_service(&sql)?;
-        service.restore().await?;
-        let identity = service.connected_account_identity_from_connection(&connection_id).await?;
+        let identity = review_tab_identity(&sql, connection_id)?;
         let local = Local::open(
             repo_path.clone(),
             repo_path.clone(),
@@ -408,9 +415,7 @@ pub async fn run_global(
         }
         let selected = selected_review_tab_repository(global, mcp).await?;
         let sql = sql_store()?;
-        let service = provider_service(&sql)?;
-        service.restore().await?;
-        let identity = service.connected_account_identity_from_connection(&connection_id).await?;
+        let identity = review_tab_identity(&sql, connection_id)?;
         return resolve_review_tab_repository_scoped(
             &sql,
             &identity,
@@ -894,6 +899,13 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
         Error,
     > {
         Box::pin(async move {
+            if self.selected_common.is_some()
+                && expected_link
+                    .as_ref()
+                    .is_some_and(|link| link.local_repository_id != repository.id)
+            {
+                return Err(Error::RepositoryNotInSession { path: None });
+            }
             let path = self.scope.admitted_worktree_for_common_directory(Path::new(
                 repository.canonical_git_dir.as_str(),
             ))?;

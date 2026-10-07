@@ -575,35 +575,26 @@ fn worktree_prune_removes_administrative_files_for_a_missing_directory() {
     let expected_population = 1;
     assert_eq!(pruned.len(), expected_population);
     assert_eq!(pruned[0]["path"], path);
-    assert_eq!(reply["result"]["data"]["recoveredStagedPaths"], serde_json::json!([]));
+    assert_eq!(reply["result"]["data"]["unrecoveredStagedPaths"], serde_json::json!([]));
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert!(repo.find_worktree("wt-prune").is_err());
 }
 
 #[test]
-fn worktree_prune_reports_recovered_staging_without_prunable_registrations() {
+fn worktree_prune_lists_unrecovered_staging_without_deleting_it() {
     const STAGING_PREFIX: &str = "gitvane-worktree-removal-";
     const STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
-    const RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
-    const PROVENANCE_FILE: &str = "provenance";
-    const PROVENANCE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
-    const STAGED_CHECKOUT_DIRECTORY: &str = "checkout";
     const STAGED_FILE: &str = "artifact";
 
     let fixture = common::repository();
     let staging_dir =
         fixture.temp.path().join(STAGING_DIRECTORY).join(format!("{STAGING_PREFIX}fixture"));
-    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
-    std::fs::create_dir_all(&staged).unwrap();
-    std::fs::write(staged.join(STAGED_FILE), b"fixture").unwrap();
-    std::fs::write(staging_dir.join(PROVENANCE_FILE), PROVENANCE_TOKEN).unwrap();
-    let recovery = fixture.repo.commondir().join(RECOVERY_DIRECTORY);
-    std::fs::create_dir(&recovery).unwrap();
-    let marker = recovery.join(staging_dir.file_name().unwrap());
-    let marker_content =
-        format!("{}\n{PROVENANCE_TOKEN}\n{}", staged.display(), fixture.repo.commondir().display());
-    std::fs::write(&marker, &marker_content).unwrap();
+    std::fs::create_dir_all(&staging_dir).unwrap();
+    std::fs::write(staging_dir.join(STAGED_FILE), b"fixture").unwrap();
+    let legacy = fixture.temp.path().join(format!("{STAGING_PREFIX}legacy"));
+    std::fs::create_dir(&legacy).unwrap();
+    std::fs::write(legacy.join(STAGED_FILE), b"legacy").unwrap();
 
     let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
 
@@ -611,44 +602,17 @@ fn worktree_prune_reports_recovered_staging_without_prunable_registrations() {
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
     let data = &reply["result"]["data"];
     assert_eq!(data["prunedRegistrations"], serde_json::json!([]));
-    assert_eq!(data["recoveredStagedPaths"], serde_json::json!([staged]));
-    assert!(!staged.exists());
-    assert!(std::fs::read_dir(&recovery).unwrap().next().is_none());
+    assert_eq!(data["unrecoveredStagedPaths"], serde_json::json!([legacy, staging_dir]));
+    assert!(legacy.join(STAGED_FILE).exists());
+    assert!(staging_dir.join(STAGED_FILE).exists());
 
-    std::fs::create_dir_all(&staged).unwrap();
-    std::fs::write(staged.join(STAGED_FILE), b"fixture").unwrap();
-    std::fs::write(staging_dir.join(PROVENANCE_FILE), PROVENANCE_TOKEN).unwrap();
-    std::fs::write(&marker, marker_content).unwrap();
     let output = gv_in(&fixture.path, ["worktree", "prune"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .contains(&format!("Recovered staged directory {}", staged.display()))
-    );
-}
-
-#[test]
-fn worktree_prune_reports_legacy_marker_without_deleting_its_directory() {
-    const STAGING_PREFIX: &str = "gitvane-worktree-removal-";
-    const RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
-    const STAGED_FILE: &str = "artifact";
-
-    let fixture = common::repository();
-    let staged = fixture.temp.path().join(format!("{STAGING_PREFIX}legacy"));
-    std::fs::create_dir(&staged).unwrap();
-    std::fs::write(staged.join(STAGED_FILE), b"fixture").unwrap();
-    let recovery = fixture.repo.commondir().join(RECOVERY_DIRECTORY);
-    std::fs::create_dir(&recovery).unwrap();
-    let marker = recovery.join(staged.file_name().unwrap());
-    std::fs::write(&marker, staged.to_str().unwrap()).unwrap();
-
-    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
-
-    assert_ne!(exit, 0);
-    assert_failure(&reply, "worktree", "internal");
-    assert!(staged.join(STAGED_FILE).exists());
-    assert!(marker.exists());
+    let human = String::from_utf8(output.stdout).unwrap();
+    assert!(human.contains(&format!("Unrecovered staged directory {}", legacy.display())));
+    assert!(human.contains(&format!("Unrecovered staged directory {}", staging_dir.display())));
+    assert!(legacy.join(STAGED_FILE).exists());
+    assert!(staging_dir.join(STAGED_FILE).exists());
 }
 
 #[test]

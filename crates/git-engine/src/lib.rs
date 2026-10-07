@@ -53,6 +53,7 @@ mod review_diff;
 mod revision;
 mod stack_push;
 mod stack_submission;
+pub mod staged_directory_removal;
 mod staging;
 mod stash;
 mod status;

@@ -62,7 +62,6 @@ fn metadata_directory_resolves_the_linked_worktree_inside_its_common_git_directo
 }
 const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
 const EXPECTED_PRUNED_WORKTREE_COUNT: usize = 1;
-const EXPECTED_RECOVERED_STAGING_COUNT: usize = 1;
 const FEATURE_BRANCH: &str = "feature";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
@@ -81,8 +80,6 @@ const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
 const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
 const STAGED_CHECKOUT_DIRECTORY: &str = "checkout";
 const REMOVAL_PROVENANCE_FILE: &str = "provenance";
-const REMOVAL_PROVENANCE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
-const WRONG_REMOVAL_PROVENANCE_TOKEN: &str = "fedcba9876543210fedcba9876543210";
 #[cfg(unix)]
 const CHECKOUT_LEASE_FILE: &str = "gitvane-checkout.lock";
 #[cfg(unix)]
@@ -527,6 +524,7 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
 
     assert!(!checkout.exists());
     assert!(!admin.exists());
+    assert!(!fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY).exists());
     assert_eq!(fixture.repo.worktrees().expect("worktree names must list").len(), 0);
     let checkout_entries = std::fs::read_dir(&fixture.path)
         .expect("checkout parent must be readable")
@@ -574,50 +572,17 @@ fn remove_worktree_stages_beside_checkout_under_a_different_directory_root() {
     assert!(staging_root.is_dir());
     assert!(std::fs::read_dir(&staging_root).unwrap().next().is_none());
     assert!(!fixture.repo.commondir().join(REMOVAL_STAGING_DIRECTORY).exists());
-
-    let staging_dir = staging_root.join(format!("{CHECKOUT_STAGING_PREFIX}recovery"));
-    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
-    std::fs::create_dir(&staging_dir).expect("staging directory must be creatable");
-    std::fs::create_dir(&staged).expect("staged checkout must be creatable");
-    let marker = write_recovery_marker(&fixture, &staging_dir);
-    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).expect("staging must recover");
-    assert_eq!(pruned.recovered_staged_paths, vec![staged.to_string_lossy().into_owned()]);
-    assert!(!marker.exists());
-    assert!(!staging_dir.exists());
-}
-
-fn write_recovery_marker(fixture: &Fixture, staging_dir: &Path) -> PathBuf {
-    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
-    std::fs::create_dir_all(&recovery).unwrap();
-    std::fs::write(staging_dir.join(REMOVAL_PROVENANCE_FILE), REMOVAL_PROVENANCE_TOKEN).unwrap();
-    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
-    let marker = recovery.join(staging_dir.file_name().unwrap());
-    std::fs::write(
-        &marker,
-        format!(
-            "{}\n{REMOVAL_PROVENANCE_TOKEN}\n{}",
-            staged.display(),
-            fixture.repo.commondir().display()
-        ),
-    )
-    .unwrap();
-    marker
 }
 
 #[test]
-fn prune_recovers_staged_removal_while_files_are_created() {
-    let fixture = build_fixture("prune-staged-removal");
-    let staging_dir = fixture
-        .path
-        .join(REMOVAL_STAGING_DIRECTORY)
-        .join(format!("{CHECKOUT_STAGING_PREFIX}fixture"));
-    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
-    std::fs::create_dir_all(&staged).unwrap();
+fn remove_staged_directory_retries_after_injected_directory_not_empty_with_concurrent_writer() {
+    let fixture = build_fixture("remove-staged-retry");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}retry"));
+    std::fs::create_dir(&staged).unwrap();
     for index in 0..STAGED_DELETE_FIXTURE_FILES {
         std::fs::write(staged.join(format!("file-{index}")), b"fixture").unwrap();
     }
     assert!(std::fs::read_dir(&staged).unwrap().count() > 1);
-    let marker = write_recovery_marker(&fixture, &staging_dir);
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let writer = std::thread::spawn({
         let staged = staged.clone();
@@ -634,141 +599,20 @@ fn prune_recovers_staged_removal_while_files_are_created() {
         }
     });
     started_rx.recv().unwrap();
-
-    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+    let mut attempts = 0;
+    git_engine::staged_directory_removal::remove_staged_directory_with(&staged, |path| {
+        attempts += 1;
+        if attempts == 1 {
+            Err(std::io::Error::from(std::io::ErrorKind::DirectoryNotEmpty))
+        } else {
+            std::fs::remove_dir_all(path)
+        }
+    })
+    .unwrap();
     writer.join().unwrap();
 
-    assert!(pruned.pruned_registrations.is_empty());
-    assert_eq!(pruned.recovered_staged_paths.len(), EXPECTED_RECOVERED_STAGING_COUNT);
-    assert!(pruned.recovered_staged_paths.contains(&staged.to_string_lossy().into_owned()));
+    assert!(attempts > 1);
     assert!(!staged.exists());
-    assert!(!staging_dir.exists());
-    assert!(!marker.exists());
-}
-
-#[test]
-fn prune_rejects_marker_outside_checkout_staging_layout() {
-    let fixture = build_fixture("prune-marker-outside-staging");
-    let outside = tempfile::tempdir().unwrap();
-    let staging_dir = outside.path().join(format!("{CHECKOUT_STAGING_PREFIX}outside"));
-    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
-    std::fs::create_dir_all(&staged).unwrap();
-    std::fs::write(staged.join("keep"), b"unrelated").unwrap();
-    let marker = write_recovery_marker(&fixture, &staging_dir);
-
-    let error = git_engine::prune_worktrees(repo_path(&fixture)).unwrap_err();
-
-    assert!(matches!(error, Error::Worktree { operation: "prune", .. }));
-    assert!(staged.join("keep").exists());
-    assert!(marker.exists());
-}
-
-#[test]
-fn prune_preserves_legacy_marker_target_with_matching_basename_outside_repository() {
-    let fixture = build_fixture("prune-legacy-marker-outside");
-    let outside = tempfile::tempdir().unwrap();
-    let staged = outside.path().join(format!("{CHECKOUT_STAGING_PREFIX}outside"));
-    std::fs::create_dir(&staged).unwrap();
-    std::fs::write(staged.join("keep"), b"unrelated").unwrap();
-    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
-    std::fs::create_dir(&recovery).unwrap();
-    let marker = recovery.join(staged.file_name().unwrap());
-    std::fs::write(&marker, staged.to_str().unwrap()).unwrap();
-
-    let error = git_engine::prune_worktrees(repo_path(&fixture)).unwrap_err();
-
-    assert!(matches!(error, Error::Worktree { operation: "prune", .. }));
-    assert!(staged.join("keep").exists());
-    assert!(marker.exists());
-}
-
-#[test]
-fn prune_rejects_staged_checkout_without_matching_provenance() {
-    let fixture = build_fixture("prune-marker-wrong-provenance");
-    let staging_dir = fixture
-        .path
-        .join(REMOVAL_STAGING_DIRECTORY)
-        .join(format!("{CHECKOUT_STAGING_PREFIX}wrong-provenance"));
-    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
-    std::fs::create_dir_all(&staged).unwrap();
-    std::fs::write(staged.join("keep"), b"unrelated").unwrap();
-    let marker = write_recovery_marker(&fixture, &staging_dir);
-    std::fs::write(staging_dir.join(REMOVAL_PROVENANCE_FILE), WRONG_REMOVAL_PROVENANCE_TOKEN)
-        .unwrap();
-
-    let error = git_engine::prune_worktrees(repo_path(&fixture)).unwrap_err();
-
-    assert!(matches!(error, Error::Worktree { operation: "prune", .. }));
-    assert!(staged.join("keep").exists());
-    assert!(marker.exists());
-}
-
-#[test]
-fn prune_rejects_staged_checkout_for_another_repository_identity() {
-    let fixture = build_fixture("prune-marker-wrong-repository");
-    let other = build_fixture("prune-marker-other-repository");
-    let staging_dir = fixture
-        .path
-        .join(REMOVAL_STAGING_DIRECTORY)
-        .join(format!("{CHECKOUT_STAGING_PREFIX}wrong-repository"));
-    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
-    std::fs::create_dir_all(&staged).unwrap();
-    std::fs::write(staged.join("keep"), b"unrelated").unwrap();
-    let marker = write_recovery_marker(&fixture, &staging_dir);
-    std::fs::write(
-        &marker,
-        format!(
-            "{}\n{REMOVAL_PROVENANCE_TOKEN}\n{}",
-            staged.display(),
-            other.repo.commondir().display()
-        ),
-    )
-    .unwrap();
-
-    let error = git_engine::prune_worktrees(repo_path(&fixture)).unwrap_err();
-
-    assert!(matches!(error, Error::Worktree { operation: "prune", .. }));
-    assert!(staged.join("keep").exists());
-    assert!(marker.exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn prune_waits_for_repository_lease_and_preserves_marker_without_staged_checkout() {
-    let fixture = build_fixture("prune-pending-removal");
-    let staging_dir = fixture
-        .path
-        .join(REMOVAL_STAGING_DIRECTORY)
-        .join(format!("{CHECKOUT_STAGING_PREFIX}pending"));
-    std::fs::create_dir_all(&staging_dir).unwrap();
-    let marker = write_recovery_marker(&fixture, &staging_dir);
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .open(fixture.repo.commondir().join(CHECKOUT_LEASE_FILE))
-        .unwrap();
-    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
-    let repo_path = repo_path(&fixture).to_string();
-    let (started_tx, started_rx) = std::sync::mpsc::channel();
-    let (result_tx, result_rx) = std::sync::mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        started_tx.send(()).unwrap();
-        result_tx.send(git_engine::prune_worktrees(&repo_path)).unwrap();
-    });
-    started_rx.recv().unwrap();
-
-    assert!(matches!(
-        result_rx.recv_timeout(WORKTREE_LEASE_OBSERVATION_DELAY),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-    ));
-    drop(lock);
-    let result = result_rx.recv_timeout(WORKTREE_LEASE_RELEASE_TIMEOUT).unwrap().unwrap();
-    worker.join().unwrap();
-
-    assert!(result.recovered_staged_paths.is_empty());
-    assert!(marker.exists());
-    assert!(staging_dir.exists());
 }
 
 #[cfg(unix)]
@@ -814,7 +658,8 @@ fn remove_worktree_waits_for_repository_lease() {
 
 #[cfg(unix)]
 #[test]
-fn prune_preserves_unmarked_legacy_staging_directories() {
+fn prune_lists_legacy_staging_without_deleting_it_or_a_forged_marker_target() {
+    const REMOVAL_PROVENANCE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
     let fixture = build_fixture("prune-legacy-finder-staging");
     let staged = fixture
         .path
@@ -834,14 +679,40 @@ fn prune_preserves_unmarked_legacy_staging_directories() {
     std::fs::create_dir(&empty).unwrap();
     let admin_staged = fixture.repo.commondir().join(format!("{ADMIN_STAGING_PREFIX}unmarked"));
     std::fs::create_dir(&admin_staged).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let forged_dir = outside
+        .path()
+        .join(REMOVAL_STAGING_DIRECTORY)
+        .join(format!("{CHECKOUT_STAGING_PREFIX}forged"));
+    let forged = forged_dir.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::create_dir_all(&forged).unwrap();
+    std::fs::write(forged.join("keep"), b"unrelated").unwrap();
+    std::fs::write(forged_dir.join(REMOVAL_PROVENANCE_FILE), REMOVAL_PROVENANCE_TOKEN).unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(forged_dir.file_name().unwrap());
+    std::fs::write(
+        &marker,
+        format!(
+            "{}\n{REMOVAL_PROVENANCE_TOKEN}\n{}",
+            forged.display(),
+            fixture.repo.commondir().display()
+        ),
+    )
+    .unwrap();
 
     let pruned = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 
     assert!(pruned.pruned_registrations.is_empty());
-    assert!(pruned.recovered_staged_paths.is_empty());
+    assert_eq!(
+        pruned.unrecovered_staged_paths,
+        vec![empty.to_string_lossy().into_owned(), staged.to_string_lossy().into_owned()]
+    );
     assert!(staged.exists());
     assert!(empty.exists());
     assert!(admin_staged.exists());
+    assert!(forged.join("keep").exists());
+    assert!(marker.exists());
 }
 
 #[test]
@@ -1172,7 +1043,7 @@ fn prune_worktrees_removes_prunable_worktree_metadata() {
         pruned.pruned_registrations[0].path,
         worktree_path(&fixture, PRUNABLE_WORKTREE_PATH).to_string_lossy().into_owned()
     );
-    assert!(pruned.recovered_staged_paths.is_empty());
+    assert!(pruned.unrecovered_staged_paths.is_empty());
 
     let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
     assert_population_and_count(

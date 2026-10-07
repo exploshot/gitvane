@@ -455,3 +455,47 @@ fn branch_hygiene_remove_and_undo_preserve_backup_receipts() {
     assert_eq!(undone["result"]["restoredTipOid"], fixture.head.to_string());
     assert!(fixture.repo.find_branch("landed", git2::BranchType::Local).is_ok());
 }
+
+#[test]
+fn branch_hygiene_remove_and_undo_reject_parent_flags_without_mutating() {
+    let fixture = common::repository();
+    let head = fixture.repo.find_commit(fixture.head).unwrap();
+    let branch = fixture.repo.branch("landed", &head, false).unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let linked_path = fixture.temp.path().join("landed-worktree");
+    fixture.repo.worktree("landed", &linked_path, Some(&options)).unwrap();
+    let (_, report) = json_in(&fixture.path, ["branch", "hygiene"]);
+    let entries = report["result"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    let request = json!({
+        "branchName": "landed",
+        "observedTipOid": entries[0]["tipOid"],
+        "observedVerdict": entries[0]["verdict"]
+    })
+    .to_string();
+    let flags: [&[&str]; 3] = [&["--base", "HEAD"], &["--cleanup"], &["--cleanup", "--dry-run"]];
+    for flag in &flags {
+        let mut args = vec!["branch", "hygiene"];
+        args.extend_from_slice(flag);
+        args.extend(["remove", "HEAD", &request, "--yes"]);
+        let (exit, reply) = json_in(&fixture.path, args);
+        assert_eq!(exit, 2, "{reply}");
+        common::assert_failure(&reply, "validation", "invalid_input");
+        assert!(linked_path.exists());
+        assert!(fixture.repo.find_branch("landed", git2::BranchType::Local).is_ok());
+    }
+    let (exit, removed) =
+        json_in(&fixture.path, ["branch", "hygiene", "remove", "HEAD", &request, "--yes"]);
+    assert_eq!(exit, 0, "{removed}");
+    assert!(!linked_path.exists());
+    for flag in &flags {
+        let mut args = vec!["branch", "hygiene"];
+        args.extend_from_slice(flag);
+        args.extend(["undo", "landed", "--yes"]);
+        let (exit, reply) = json_in(&fixture.path, args);
+        assert_eq!(exit, 2, "{reply}");
+        common::assert_failure(&reply, "validation", "invalid_input");
+        assert!(fixture.repo.find_branch("landed", git2::BranchType::Local).is_err());
+    }
+}

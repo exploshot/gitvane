@@ -356,7 +356,8 @@ pub async fn stream_log_json(
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
-    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None).await
+    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None, false)
+        .await
 }
 
 pub(crate) async fn run_with_placement(
@@ -364,6 +365,7 @@ pub(crate) async fn run_with_placement(
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
+    mcp_input_scope: bool,
 ) -> Result<Output, Failure> {
     if matches!(&command, Command::Mcp) {
         return Err(
@@ -374,7 +376,7 @@ pub(crate) async fn run_with_placement(
         return schema::run();
     }
     let target = Target::open_leased(global, lease).await?;
-    let output = dispatch(command, &target, global, placement).await;
+    let output = dispatch(command, &target, global, placement, mcp_input_scope).await;
     let closed = target.close().await;
     Failure::settle(output, closed)
 }
@@ -384,6 +386,7 @@ async fn dispatch(
     target: &Target,
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
+    mcp_input_scope: bool,
 ) -> Result<Output, Failure> {
     match command {
         Command::Mcp => {
@@ -391,7 +394,7 @@ async fn dispatch(
         }
         Command::Pr { command } => pr::run(command, target).await,
         Command::Review { command } => review::run(command, target).await,
-        Command::Git { command } => git::run(command, target).await,
+        Command::Git { command } => git::run(command, target, mcp_input_scope).await,
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target, placement).await,

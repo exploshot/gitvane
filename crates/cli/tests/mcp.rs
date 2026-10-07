@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -26,6 +26,8 @@ const INLINE_CONFLICT_COUNT: usize = 5;
 const INLINE_CONFLICT_BYTES: usize = git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES / 4;
 const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
 const MERGED_CONTENT_BYTE: u8 = b'x';
+#[cfg(unix)]
+const MCP_RESPONSE_TIMEOUT_MS: i32 = 5_000;
 
 #[test]
 fn mcp_patch_apply_accepts_large_inline_and_file_inputs() {
@@ -40,7 +42,7 @@ fn mcp_patch_apply_accepts_large_inline_and_file_inputs() {
         "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+{}\n",
         "x".repeat(FILE_PATCH_BYTES)
     );
-    let input = fixture.temp.path().join("mcp.patch");
+    let input = fixture.path.join("mcp.patch");
     std::fs::write(&input, &patch).unwrap();
     let from_file = server.send(&json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -64,6 +66,85 @@ fn mcp_patch_apply_accepts_large_inline_and_file_inputs() {
         std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(),
         format!("one\n{}\n", "y".repeat(INLINE_PATCH_BYTES))
     );
+}
+
+#[test]
+fn mcp_file_inputs_require_regular_files_in_the_granted_repository() {
+    let fixture = common::repository();
+    let patch = "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+outside\n";
+    let outside = fixture.temp.path().join("outside.patch");
+    std::fs::write(&outside, patch).unwrap();
+    let (_, read) = json_in(&fixture.path, ["git", "file", "read", common::TRACKED]);
+    let save = fixture.temp.path().join("outside-save.json");
+    std::fs::write(
+        &save,
+        json!({
+            "path": common::TRACKED,
+            "content": "outside\n",
+            "version": read["result"]["version"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let conflicts = fixture.temp.path().join("outside-conflicts.json");
+    std::fs::write(&conflicts, "[]").unwrap();
+    let mut server = Server::start(&fixture.path);
+    for (id, name, path, yes) in [
+        (101, "git.patch.apply", &outside, true),
+        (102, "git.file.save", &save, false),
+        (103, "git.conflicts.resolve-plan", &conflicts, true),
+    ] {
+        let arguments = if yes {
+            json!({"input_file": path.to_str().unwrap(), "yes": true})
+        } else {
+            json!({"input_file": path.to_str().unwrap()})
+        };
+        let reply = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+        assert!(
+            reply["result"]["structuredContent"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("granted repository"),
+            "{reply}"
+        );
+    }
+    let directory = fixture.path.join("input-directory");
+    std::fs::create_dir(&directory).unwrap();
+    let directory_reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 104, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"input_file": directory.to_str().unwrap(), "yes": true}}
+    }));
+    assert_failure(&directory_reply["result"]["structuredContent"], "validation", "invalid_input");
+    assert!(
+        directory_reply["result"]["structuredContent"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("regular file"),
+        "{directory_reply}"
+    );
+    #[cfg(unix)]
+    {
+        let link = fixture.path.join("input-link.patch");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let linked = server.send(&json!({
+            "jsonrpc": "2.0", "id": 105, "method": "tools/call",
+            "params": {"name": "git.patch.apply", "arguments": {"input_file": link.to_str().unwrap(), "yes": true}}
+        }));
+        assert_failure(&linked["result"]["structuredContent"], "validation", "invalid_input");
+    }
+    let nested = take(
+        &mut server,
+        106,
+        &["git", "patch", "apply", "--input-file", outside.to_str().unwrap(), "--yes"],
+    );
+    assert_eq!(nested["result"]["isError"], true, "{nested}");
+    assert_failure(&nested["result"]["structuredContent"], "validation", "invalid_input");
+    assert_eq!(std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(), "one\n");
 }
 
 struct Server {
@@ -99,6 +180,23 @@ impl Server {
         let mut line = String::new();
         let bytes = self.output.read_line(&mut line).unwrap();
         assert!(bytes > 0, "gv mcp closed before a JSON-RPC response");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn send_with_timeout(&mut self, request: &Value) -> Value {
+        self.input.write_all(serde_json::to_string(request).unwrap().as_bytes()).unwrap();
+        self.input.write_all(b"\n").unwrap();
+        self.input.flush().unwrap();
+        let mut descriptor = libc::pollfd {
+            fd: self.output.get_ref().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut descriptor, 1, MCP_RESPONSE_TIMEOUT_MS) };
+        assert_eq!(ready, 1, "MCP server did not answer the nested input request");
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     }
 }
@@ -1228,6 +1326,41 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
         !followup["result"]["tools"].as_array().unwrap().is_empty(),
         "json-rpc stream desynchronised after lease.take: {followup}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_lease_take_rejects_nested_stdin_input_and_answers_followup() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let commands: [&[&str]; 3] = [
+        &["git", "file", "save", "--input-file", "-"],
+        &["git.patch.apply", "--input-file", "-", "--yes"],
+        &["git", "conflicts", "resolve-plan", "--input-file", "-", "--yes"],
+    ];
+    let command_count = commands.len();
+    for (id, command) in commands.into_iter().enumerate() {
+        let reply = server.send_with_timeout(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "lease.take", "arguments": {
+                "owner": "marc", "task": "ngg-1542", "command": command
+            }}
+        }));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+        assert!(
+            reply["result"]["structuredContent"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("input_file"),
+            "{reply}"
+        );
+        let followup = server.send_with_timeout(&json!({
+            "jsonrpc": "2.0", "id": id + command_count, "method": "tools/list"
+        }));
+        assert!(!followup["result"]["tools"].as_array().unwrap().is_empty(), "{followup}");
+    }
+    assert_no_lease(&fixture.path);
 }
 
 #[test]

@@ -29,6 +29,7 @@ const REMOVAL_BRANCH_HELP: &str = "Branch name to restore";
 const REMOVAL_CONFIRM_HELP: &str = "Confirm after reviewing the branch hygiene report";
 const CONFIRM_REQUIRED: &str = "branch removal requires --yes after reviewing branch hygiene";
 const INVALID_REMOVAL_REQUEST: &str = "invalid branch removal request";
+const MUTATION_HYGIENE_FLAGS: &str = "hygiene parent flags cannot be used with remove or undo";
 const DEFAULT_HYGIENE_BASE: &str = "HEAD";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const WORKTREE_REMOVE_IGNORED_CODE: &str = "worktree_remove_ignored";
@@ -152,8 +153,8 @@ pub enum BranchCommand {
     Hygiene {
         #[command(subcommand)]
         command: Option<HygieneCommand>,
-        #[arg(help = "Base revision used to classify branches", long, value_parser = crate::parse_text, default_value = DEFAULT_HYGIENE_BASE)]
-        base: String,
+        #[arg(help = "Base revision used to classify branches", long, value_parser = crate::parse_text)]
+        base: Option<String>,
         #[arg(help = "Remove landed and superseded branches", long)]
         cleanup: bool,
         #[arg(help = "Show cleanup actions without applying them", long, requires = "cleanup")]
@@ -222,10 +223,20 @@ pub enum HygieneCommand {
 
 pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        BranchCommand::Hygiene { command: Some(command), .. } => {
+        BranchCommand::Hygiene { command: Some(command), base, cleanup, dry_run } => {
+            if base.is_some() || cleanup || dry_run {
+                return Err(shared_errors::Error::Validation {
+                    reason: MUTATION_HYGIENE_FLAGS.to_owned(),
+                }
+                .into());
+            }
             hygiene_mutation(command, target).await
         }
         BranchCommand::Hygiene { command: None, base, cleanup, dry_run } => {
+            let base = match base {
+                Some(base) => base,
+                None => DEFAULT_HYGIENE_BASE.to_owned(),
+            };
             if cleanup {
                 let local = target.local()?;
                 let path = local.path().to_str().ok_or_else(|| {

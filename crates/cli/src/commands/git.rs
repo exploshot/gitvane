@@ -69,6 +69,8 @@ const INPUT_FILE_HELP: &str = "Read input from a file, or - for standard input";
 const INPUT_OPERATION: &str = "cli_input";
 const INPUT_TOO_LARGE: &str = "input exceeds the command limit";
 const INPUT_NOT_UTF8: &str = "input is not UTF-8";
+const MCP_INPUT_OUTSIDE_GRANT: &str = "MCP input file must be inside the granted repository";
+const MCP_INPUT_NOT_REGULAR: &str = "MCP input file must be a regular file";
 const JSON_OVERHEAD_BYTES: usize = 1024 * 1024;
 const JSON_STRING_ESCAPE_MULTIPLIER: usize = 6;
 const JSON_BYTE_ARRAY_MULTIPLIER: usize = 4;
@@ -249,18 +251,67 @@ fn read_input(
     value: Option<String>,
     file: Option<PathBuf>,
     limit: usize,
+    target: &Target,
+    mcp_input_scope: bool,
 ) -> Result<String, Failure> {
     let text = match (value, file) {
         (Some(value), None) => value,
         (None, Some(path)) if path.to_str() == Some(STDIN_PATH) => {
+            if mcp_input_scope {
+                return Err(Error::Validation {
+                    reason: crate::mcp::MCP_STDIN_UNAVAILABLE.to_owned(),
+                }
+                .into());
+            }
             read_bounded(std::io::stdin().lock(), limit)?
         }
         (None, Some(path)) => {
+            let path = if mcp_input_scope {
+                let root = target.local()?.path();
+                let canonical = path.canonicalize().map_err(|error| Error::Repo {
+                    operation: INPUT_OPERATION,
+                    path: Some(path),
+                    detail: error.to_string(),
+                })?;
+                if !canonical.starts_with(root) {
+                    return Err(
+                        Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into()
+                    );
+                }
+                if !canonical
+                    .metadata()
+                    .map_err(|error| Error::Repo {
+                        operation: INPUT_OPERATION,
+                        path: Some(canonical.clone()),
+                        detail: error.to_string(),
+                    })?
+                    .is_file()
+                {
+                    return Err(
+                        Error::Validation { reason: MCP_INPUT_NOT_REGULAR.to_owned() }.into()
+                    );
+                }
+                canonical
+            } else {
+                path
+            };
             let source = std::fs::File::open(&path).map_err(|error| Error::Repo {
                 operation: INPUT_OPERATION,
-                path: Some(path),
+                path: Some(path.clone()),
                 detail: error.to_string(),
             })?;
+            if mcp_input_scope
+                && !source
+                    .metadata()
+                    .map_err(|error| Error::Repo {
+                        operation: INPUT_OPERATION,
+                        path: Some(path),
+                        detail: error.to_string(),
+                    })?
+                    .is_file()
+            {
+                return Err(Error::Validation { reason: MCP_INPUT_NOT_REGULAR.to_owned() }.into());
+            }
             read_bounded(source, limit)?
         }
         _ => return Err(Error::Validation { reason: INVALID_JSON.to_owned() }.into()),
@@ -298,19 +349,27 @@ fn structured_text<T: Serialize>(value: &T) -> Result<String, Failure> {
     Ok(format!("{}\n", crate::output::terminal_safe(&text)))
 }
 
-pub async fn run(command: GitCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(
+    command: GitCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
     match command {
-        GitCommand::File { command } => file(command, target).await,
-        GitCommand::Patch { command } => patch(command, target).await,
+        GitCommand::File { command } => file(command, target, mcp_input_scope).await,
+        GitCommand::Patch { command } => patch(command, target, mcp_input_scope).await,
         GitCommand::Diff { command } => diff(command, target).await,
         GitCommand::Hunk { command } => hunk(command, target).await,
         GitCommand::HistoryEdit { command } => history_edit(command, target).await,
         GitCommand::Rebase { command } => rebase(command, target).await,
-        GitCommand::Conflicts { command } => conflicts(command, target).await,
+        GitCommand::Conflicts { command } => conflicts(command, target, mcp_input_scope).await,
     }
 }
 
-async fn file(command: FileCommand, target: &Target) -> Result<Output, Failure> {
+async fn file(
+    command: FileCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
     match command {
         FileCommand::Read { path } => {
             let path = target.path_argument(&path)?;
@@ -327,7 +386,8 @@ async fn file(command: FileCommand, target: &Target) -> Result<Output, Failure> 
             Output::new(FILE_READ, &file, text)
         }
         FileCommand::Save { request, input_file } => {
-            let request = read_input(request, input_file, FILE_SAVE_INPUT_BYTES)?;
+            let request =
+                read_input(request, input_file, FILE_SAVE_INPUT_BYTES, target, mcp_input_scope)?;
             let mut request: WorkingFileSaveRequest = json_request(&request)?;
             request.path = target.repository_path_argument(&request.path)?;
             let result = target.mutate(MutationOperation::SaveWorkingFile { request }).await?;
@@ -349,11 +409,21 @@ async fn file(command: FileCommand, target: &Target) -> Result<Output, Failure> 
     }
 }
 
-async fn patch(command: PatchCommand, target: &Target) -> Result<Output, Failure> {
+async fn patch(
+    command: PatchCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
     match command {
         PatchCommand::Apply { patch, input_file, yes } => {
             confirmed(yes)?;
-            let patch = read_input(patch, input_file, git_engine::MAX_PATCH_BYTES)?;
+            let patch = read_input(
+                patch,
+                input_file,
+                git_engine::MAX_PATCH_BYTES,
+                target,
+                mcp_input_scope,
+            )?;
             let result = target
                 .mutate(MutationOperation::ApplyPatch {
                     request: PatchApplyRequest { patch_text: patch },
@@ -482,10 +552,15 @@ async fn rebase(command: RebasePlanCommand, target: &Target) -> Result<Output, F
     }
 }
 
-async fn conflicts(command: ConflictPlanCommand, target: &Target) -> Result<Output, Failure> {
+async fn conflicts(
+    command: ConflictPlanCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
     let ConflictPlanCommand::ResolvePlan { resolutions, input_file, yes } = command;
     confirmed(yes)?;
-    let resolutions = read_input(resolutions, input_file, CONFLICT_INPUT_BYTES)?;
+    let resolutions =
+        read_input(resolutions, input_file, CONFLICT_INPUT_BYTES, target, mcp_input_scope)?;
     let mut resolutions: Vec<ConflictResolution> = json_request(&resolutions)?;
     for resolution in &mut resolutions {
         resolution.path = target.repository_path_argument(&resolution.path)?;

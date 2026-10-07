@@ -1,3 +1,4 @@
+use crate::commands::git::{ConflictPlanCommand, FileCommand, GitCommand, PatchCommand};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -39,7 +40,7 @@ const TOO_MANY_ARGUMENTS: &str = "too many tool arguments";
 const INVALID_COMMAND: &str = "invalid command arguments";
 const INVALID_FRAME: &str = "invalid JSON-RPC frame";
 const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
-const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
+pub(crate) const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
 const FILE_SAVE_TOOL: &str = "git.file.save";
 const PATCH_APPLY_TOOL: &str = "git.patch.apply";
 const CONFLICT_RESOLVE_TOOL: &str = "git.conflicts.resolve-plan";
@@ -835,6 +836,9 @@ async fn run_tool(
     match cli.command {
         Command::Lease { command: LeaseCommand::Take { owner, task, command } } => {
             let mut nested = parse_nested(command, global, tools)?;
+            if nested_stdin_input(&nested.command) {
+                return Err(validation(MCP_STDIN_UNAVAILABLE));
+            }
             if let Command::Log { limit, .. } = &mut nested.command {
                 *limit =
                     Some(limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)));
@@ -870,6 +874,23 @@ async fn run_tool(
     }
 }
 
+fn nested_stdin_input(command: &Command) -> bool {
+    let input_file = match command {
+        Command::Git {
+            command: GitCommand::File { command: FileCommand::Save { input_file, .. } },
+        }
+        | Command::Git {
+            command: GitCommand::Patch { command: PatchCommand::Apply { input_file, .. } },
+        }
+        | Command::Git {
+            command:
+                GitCommand::Conflicts { command: ConflictPlanCommand::ResolvePlan { input_file, .. } },
+        } => input_file,
+        _ => return false,
+    };
+    input_file.as_deref().and_then(std::path::Path::to_str) == Some(STDIN_PATH)
+}
+
 async fn run_contained(
     command: Command,
     global: &GlobalArgs,
@@ -880,6 +901,7 @@ async fn run_contained(
         global,
         git_engine::WorktreePlacement::ContainedInRepository,
         lease,
+        true,
     )
     .await
 }

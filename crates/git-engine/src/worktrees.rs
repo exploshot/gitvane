@@ -158,6 +158,8 @@ struct ValidatedRemovalProvenance {
     staged_checkout_present: bool,
     #[cfg(unix)]
     staging_identity: (u64, u64),
+    #[cfg(unix)]
+    checkout_identity: Option<(u64, u64)>,
 }
 
 struct AddRollback<'a> {
@@ -1649,12 +1651,17 @@ fn recover_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
             continue;
         }
         let recovered = match validated_removal_provenance(repo, &marker)? {
-            Some(validated) if validated.staged_checkout_present => {
-                remove_staged_directory(&validated.provenance.staging_directory)
-                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                true
-            }
             Some(validated) => {
+                #[cfg(unix)]
+                if validated.staged_checkout_present && !recover_staged_checkout(&validated)? {
+                    unrecovered_markers.push(path_as_string(&marker, PRUNE_OPERATION)?);
+                    continue;
+                }
+                #[cfg(not(unix))]
+                if validated.staged_checkout_present {
+                    unrecovered_markers.push(path_as_string(&marker, PRUNE_OPERATION)?);
+                    continue;
+                }
                 #[cfg(unix)]
                 let result =
                     crate::staged_directory_removal::remove_staged_directory_without_checkout(
@@ -1681,6 +1688,45 @@ fn recover_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
         }
     }
     Ok(unrecovered_markers)
+}
+
+#[cfg(unix)]
+fn recover_staged_checkout(validated: &ValidatedRemovalProvenance) -> Result<bool, Error> {
+    let Some(checkout_identity) = validated.checkout_identity else {
+        return Ok(false);
+    };
+    let staging = &validated.provenance.staging_directory;
+    let checkout = staging.join(STAGED_CHECKOUT_DIRECTORY);
+    let removed = crate::staged_directory_removal::record_staged_checkout_snapshot(
+        staging,
+        STAGED_CHECKOUT_DIRECTORY,
+        validated.staging_identity,
+        checkout_identity,
+    )
+    .and_then(|entries| {
+        crate::staged_directory_removal::remove_snapshot_directory_bound(
+            &checkout,
+            &entries,
+            validated.staging_identity,
+            checkout_identity,
+            GITLINK_FILE,
+        )
+    });
+    match removed {
+        Ok(()) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::InvalidData
+                    | std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::NotADirectory
+                    | std::io::ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    }
 }
 
 fn validated_removal_provenance(
@@ -1794,8 +1840,14 @@ fn validated_removal_provenance(
         return Ok(None);
     }
     let staged_checkout = provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY);
+    #[cfg(unix)]
+    let mut checkout_identity = None;
     let staged_checkout_present = match std::fs::symlink_metadata(&staged_checkout) {
         Ok(metadata) if metadata.is_dir() => {
+            #[cfg(unix)]
+            {
+                checkout_identity = Some((metadata.dev(), metadata.ino()));
+            }
             if !staged_checkout_gitlink_matches(
                 &staged_checkout.join(GITLINK_FILE),
                 &provenance.admin,
@@ -1827,6 +1879,8 @@ fn validated_removal_provenance(
         staged_checkout_present,
         #[cfg(unix)]
         staging_identity: (staging_metadata.dev(), staging_metadata.ino()),
+        #[cfg(unix)]
+        checkout_identity,
     }))
 }
 

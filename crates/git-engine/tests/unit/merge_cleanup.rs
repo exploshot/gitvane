@@ -1,6 +1,11 @@
 use git_engine::staged_directory_removal::{
     SnapshotEntry, SnapshotKind, remove_snapshot_directory,
 };
+#[cfg(unix)]
+use git_engine::staged_directory_removal::{
+    record_staged_checkout_snapshot, remove_snapshot_directory_bound,
+    remove_snapshot_directory_with,
+};
 
 const CHANGED_MTIME_OFFSET: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -208,4 +213,123 @@ fn snapshot_removal_refuses_replaced_recovery_directory() {
     assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::InvalidData));
     assert_eq!(std::fs::read(staged.join("tracked")).expect("replacement retained"), b"tracked");
     assert_eq!(std::fs::read(displaced.join("tracked")).expect("displaced retained"), b"tracked");
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_removal_restores_replacement_swapped_after_identity_check() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let staged = root.path().join("recovery");
+    let displaced = root.path().join("displaced");
+    std::fs::create_dir(&staged).expect("staged checkout");
+    let tracked = staged.join("tracked");
+    std::fs::write(&tracked, b"original").expect("original file");
+    let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
+    record_entries(&staged, &mut entries);
+    let mut swapped = false;
+
+    let result = remove_snapshot_directory_with(&staged, &entries, |path| {
+        if !swapped {
+            std::fs::rename(path, &displaced)?;
+            std::fs::write(path, b"replacement")?;
+            swapped = true;
+        }
+        Ok(())
+    });
+
+    assert!(swapped);
+    assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::InvalidData));
+    assert_eq!(std::fs::read(&tracked).expect("replacement retained"), b"replacement");
+    assert_eq!(std::fs::read(&displaced).expect("original retained"), b"original");
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_checkout_snapshot_refuses_replaced_staging_directory() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let staging = root.path().join("staging");
+    let checkout = staging.join("checkout");
+    let displaced = root.path().join("displaced");
+    std::fs::create_dir_all(&checkout).expect("staged checkout");
+    std::fs::write(checkout.join("tracked"), b"original").expect("original file");
+    let staging_metadata = std::fs::symlink_metadata(&staging).expect("staging metadata");
+    let checkout_metadata = std::fs::symlink_metadata(&checkout).expect("checkout metadata");
+    let staging_identity = (staging_metadata.dev(), staging_metadata.ino());
+    let checkout_identity = (checkout_metadata.dev(), checkout_metadata.ino());
+    let entries =
+        record_staged_checkout_snapshot(&staging, "checkout", staging_identity, checkout_identity)
+            .expect("validated snapshot");
+    assert!(!entries.is_empty());
+    std::fs::rename(&staging, &displaced).expect("displace staging");
+    std::fs::create_dir_all(&checkout).expect("replacement staging");
+    std::fs::write(checkout.join("tracked"), b"replacement").expect("replacement file");
+
+    let result = remove_snapshot_directory_bound(
+        &checkout,
+        &entries,
+        staging_identity,
+        checkout_identity,
+        "tracked",
+    );
+
+    assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::InvalidData));
+    assert_eq!(
+        std::fs::read(checkout.join("tracked")).expect("replacement retained"),
+        b"replacement"
+    );
+    assert_eq!(
+        std::fs::read(displaced.join("checkout/tracked")).expect("original retained"),
+        b"original"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_checkout_snapshot_preserves_file_added_after_recording() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let staging = root.path().join("staging");
+    let checkout = staging.join("checkout");
+    std::fs::create_dir_all(&checkout).expect("staged checkout");
+    std::fs::write(checkout.join("tracked"), b"original").expect("original file");
+    let staging_metadata = std::fs::symlink_metadata(&staging).expect("staging metadata");
+    let checkout_metadata = std::fs::symlink_metadata(&checkout).expect("checkout metadata");
+    let staging_identity = (staging_metadata.dev(), staging_metadata.ino());
+    let checkout_identity = (checkout_metadata.dev(), checkout_metadata.ino());
+    let entries =
+        record_staged_checkout_snapshot(&staging, "checkout", staging_identity, checkout_identity)
+            .expect("validated snapshot");
+    assert_eq!(entries.len(), 1);
+    std::fs::write(checkout.join("late"), b"keep").expect("late file");
+
+    let result = remove_snapshot_directory_bound(
+        &checkout,
+        &entries,
+        staging_identity,
+        checkout_identity,
+        "tracked",
+    );
+
+    assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty));
+    assert_eq!(std::fs::read(checkout.join("late")).expect("late file retained"), b"keep");
+    assert_eq!(
+        std::fs::read(checkout.join("tracked")).expect("protected file retained"),
+        b"original"
+    );
+    std::fs::remove_file(checkout.join("late")).expect("remove unexpected file");
+    let retry_entries =
+        record_staged_checkout_snapshot(&staging, "checkout", staging_identity, checkout_identity)
+            .expect("retry snapshot");
+    remove_snapshot_directory_bound(
+        &checkout,
+        &retry_entries,
+        staging_identity,
+        checkout_identity,
+        "tracked",
+    )
+    .expect("retry removal");
+    assert!(!checkout.exists());
 }

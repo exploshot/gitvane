@@ -745,6 +745,23 @@ fn prune_staging_without_checkout_preserves_directory_added_after_validation() {
     assert!(!recovered);
     assert!(added_checkout.join("keep").is_file());
     assert!(staged.is_dir());
+    assert_eq!(
+        std::fs::read(staged.join(REMOVAL_PROVENANCE_FILE)).unwrap(),
+        staged.file_name().unwrap().as_encoded_bytes()
+    );
+    std::fs::remove_dir_all(&added_checkout).unwrap();
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(&staged).unwrap();
+    assert!(
+        git_engine::staged_directory_removal::remove_staged_directory_without_checkout(
+            &staged,
+            REMOVAL_PROVENANCE_FILE,
+            MACOS_FINDER_FILE,
+            (metadata.dev(), metadata.ino()),
+        )
+        .unwrap()
+    );
+    assert!(!staged.exists());
 }
 
 #[cfg(unix)]
@@ -792,7 +809,7 @@ fn prune_staging_without_checkout_does_not_delete_symlink_replacement_target() {
     assert!(std::fs::symlink_metadata(&staged).unwrap().file_type().is_symlink());
     assert_eq!(std::fs::read(victim.join(REMOVAL_PROVENANCE_FILE)).unwrap(), b"provenance");
     assert_eq!(std::fs::read(victim.join(MACOS_FINDER_FILE)).unwrap(), b"finder");
-    assert!(!moved.join(REMOVAL_PROVENANCE_FILE).exists());
+    assert!(moved.join(REMOVAL_PROVENANCE_FILE).exists());
     assert!(!moved.join(MACOS_FINDER_FILE).exists());
 }
 
@@ -947,6 +964,56 @@ fn prune_removes_validated_staging_parent_and_marker_after_checkout_disappears()
     assert!(!stage.exists());
     assert!(!marker.exists());
     assert!(!recovery.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_removes_validated_staged_checkout_snapshot() {
+    let fixture = build_fixture("prune-validated-staged-checkout");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree created");
+    let checkout = PathBuf::from(added.worktree.path);
+    let staging_root = checkout.parent().unwrap().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir_all(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    let staged_checkout = stage.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::rename(&checkout, &staged_checkout).unwrap();
+    assert!(staged_checkout.join(GITLINK_FILE).is_file());
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(token);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": fixture.repo.commondir().canonicalize().unwrap(),
+            "original_checkout": checkout,
+            "admin": admin,
+            "staging_directory": stage,
+            "token": token,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert_eq!(result.pruned_registrations.len(), EXPECTED_PRUNED_WORKTREE_COUNT);
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(!stage.exists());
+    assert!(!marker.exists());
 }
 
 #[test]

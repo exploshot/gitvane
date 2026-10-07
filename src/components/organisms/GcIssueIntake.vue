@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import GcCard from '@/components/atoms/GcCard.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
+import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
+import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
+import { relativeShort } from '@/composables/useRelativeTime'
+import { useClock } from '@/composables/useClock'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
@@ -9,7 +18,7 @@ import {
   trackerFailureDetail,
 } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
-import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_IN_PROGRESS_STATE_NAMES, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
@@ -30,6 +39,7 @@ const mentionedTrackerIssues = ref<Map<string, TrackerIssuePreview>>(new Map())
 const lookupFailures = ref<Map<string, string>>(new Map())
 const trackerBindings = ref<RepositoryTrackerBinding[]>([])
 const trackerLoading = ref(false)
+const trackerError = ref<string | null>(null)
 const trackerOffsets = ref<Map<string, number | null>>(new Map())
 const trackerHosts = ref<Map<string, string>>(new Map())
 const mentioned = ref<Set<string>>(new Set())
@@ -38,6 +48,15 @@ const providerListReady = ref(false)
 const trackerListReady = ref(false)
 const source = ref<typeof ISSUE_SOURCE_IDS[keyof typeof ISSUE_SOURCE_IDS]>(ISSUE_SOURCE_IDS.all)
 const filter = ref<typeof ISSUE_FILTER_IDS[keyof typeof ISSUE_FILTER_IDS]>(ISSUE_FILTER_IDS.open)
+const issueState = ref<typeof ISSUE_STATE_IDS[keyof typeof ISSUE_STATE_IDS]>(ISSUE_STATE_IDS.open)
+const sort = ref<typeof ISSUE_SORT_IDS[keyof typeof ISSUE_SORT_IDS]>(ISSUE_SORT_IDS.updated)
+const search = ref('')
+const selectedKey = ref<string | null>(null)
+const menuKey = ref<string | null>(null)
+const listElement = ref<HTMLElement | null>(null)
+const lastSyncedAt = ref<number | null>(null)
+const now = useClock()
+const branchLinks = ref<Map<string, string[]>>(new Map())
 const providerSource = ref<typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab>(ISSUE_SOURCE_IDS.github)
 const providerLogin = ref<string | null>(null)
 const providerIssues = computed(() => [...new Map([...issues.value, ...mentionedProviderIssues.value.values()]
@@ -45,12 +64,12 @@ const providerIssues = computed(() => [...new Map([...issues.value, ...mentioned
 const allTrackerIssues = computed(() => [...new Map([...trackerIssues.value, ...mentionedTrackerIssues.value.values()]
   .map(issue => [`${issue.connectionId}:${issue.issueId}`, issue] as const)).values()])
 const visibleProvider = computed(() => source.value !== ISSUE_SOURCE_IDS.youtrack && (source.value === ISSUE_SOURCE_IDS.all || source.value === providerSource.value)
-  ? (filter.value === ISSUE_FILTER_IDS.mentioned ? providerIssues.value : issues.value).filter(issue => filter.value === ISSUE_FILTER_IDS.open || filter.value === ISSUE_FILTER_IDS.assigned
+  ? (filter.value === ISSUE_FILTER_IDS.mentioned || issueState.value === ISSUE_STATE_IDS.closed ? providerIssues.value : issues.value).filter(issue => filter.value === ISSUE_FILTER_IDS.open || filter.value === ISSUE_FILTER_IDS.assigned
     ? filter.value === ISSUE_FILTER_IDS.open || (providerLogin.value !== null && issue.assignees.some(assignee => assignee.toLowerCase() === providerLogin.value?.toLowerCase()))
     : mentioned.value.has(`#${issue.number}`) || (repository !== null && [...mentioned.value].some(reference => reference.endsWith(`#${issue.number}`)
       && referenceMatchesRepository(reference.slice(0, -`#${issue.number}`.length), repository?.fullPath ?? '')))) : [])
 const visibleTracker = computed(() => source.value === ISSUE_SOURCE_IDS.all || source.value === ISSUE_SOURCE_IDS.youtrack
-  ? (filter.value === ISSUE_FILTER_IDS.mentioned ? allTrackerIssues.value : trackerIssues.value)
+  ? (filter.value === ISSUE_FILTER_IDS.mentioned || (issueState.value === ISSUE_STATE_IDS.closed && filter.value !== ISSUE_FILTER_IDS.assigned) ? allTrackerIssues.value : trackerIssues.value)
     .filter(issue => filter.value !== ISSUE_FILTER_IDS.mentioned || mentioned.value.has(issue.issueId)) : [])
 type VisibleIssue = { kind: 'provider'; key: string; issue: ProviderIssue; source: typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab }
   | { kind: 'tracker'; key: string; issue: TrackerIssuePreview; source: typeof ISSUE_SOURCE_IDS.youtrack }
@@ -58,6 +77,33 @@ const visibleIssues = computed<VisibleIssue[]>(() => [
   ...visibleProvider.value.map(issue => ({ kind: 'provider' as const, key: `${providerSource.value}:${issue.number}`, issue, source: providerSource.value })),
   ...visibleTracker.value.map(issue => ({ kind: 'tracker' as const, key: `${issue.connectionId}:${issue.issueId}`, issue, source: ISSUE_SOURCE_IDS.youtrack })),
 ])
+function entryId(entry: VisibleIssue): string { return entry.kind === 'provider' ? `#${entry.issue.number}` : entry.issue.issueId }
+function entryTitle(entry: VisibleIssue): string { return entry.kind === 'provider' ? entry.issue.title : entry.issue.summary }
+function entryState(entry: VisibleIssue): typeof ISSUE_STATE_IDS[keyof typeof ISSUE_STATE_IDS] {
+  if (entry.kind === 'provider') return entry.issue.state === 'closed' ? ISSUE_STATE_IDS.closed : ISSUE_STATE_IDS.open
+  if (entry.issue.resolvedAtMillis !== null) return ISSUE_STATE_IDS.closed
+  return entry.issue.state !== null && ISSUE_IN_PROGRESS_STATE_NAMES.has(entry.issue.state.name.toLowerCase())
+    ? ISSUE_STATE_IDS.inProgress : ISSUE_STATE_IDS.open
+}
+function entryTime(entry: VisibleIssue): number | null {
+  return entry.kind === 'tracker' ? entry.issue.updatedAtMillis : null
+}
+const displayIssues = computed(() => visibleIssues.value.filter(entry => {
+  const query = search.value.trim().toLocaleLowerCase()
+  return entryState(entry) === issueState.value
+    && (query.length === 0 || `${entryId(entry)} ${entryTitle(entry)}`.toLocaleLowerCase().includes(query))
+}).sort((left, right) => {
+  if (sort.value === ISSUE_SORT_IDS.title) return entryTitle(left).localeCompare(entryTitle(right))
+  if (sort.value === ISSUE_SORT_IDS.id) return entryId(left).localeCompare(entryId(right))
+  return (entryTime(right) ?? 0) - (entryTime(left) ?? 0) || entryId(right).localeCompare(entryId(left))
+}))
+const selected = computed(() => displayIssues.value.find(entry => entry.key === selectedKey.value) ?? null)
+const syncedLabel = computed(() => {
+  if (lastSyncedAt.value === null) return copy.notSynced
+  const age = relativeShort(Math.floor(lastSyncedAt.value / ISSUE_TIME_UNIT_MS), now.value)
+  return loadError.value !== null || trackerError.value !== null ? copy.partialSync(age) : copy.synced(age)
+})
+const hasTrackerPages = computed(() => [...trackerOffsets.value.values()].some(offset => offset !== null))
 const nextCursor = ref<string | null>(null)
 const cursor = ref<string | null>(null)
 const history = ref<(string | null)[]>([])
@@ -73,6 +119,29 @@ let generation = 0
 let trackerRequest = 0
 let mentionRequest = 0
 let issueLookupRequest = 0
+let syncTimer: ReturnType<typeof setTimeout> | undefined
+let nextSyncAt = 0
+
+function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
+function scheduleSync(): void {
+  clearSyncTimer()
+  if (props.repoPath === null || document.visibilityState === 'hidden' || (state.value.kind !== 'ready' && trackerBindings.value.length === 0)) return
+  syncTimer = setTimeout(() => {
+    syncTimer = undefined
+    if (document.visibilityState === 'hidden') return
+    if (loading.value || trackerLoading.value) { scheduleSync(); return }
+    refresh()
+  }, Math.max(nextSyncAt - Date.now(), ISSUE_SYNC_MINIMUM_DELAY_MS))
+}
+function onFocus(): void {
+  if (props.repoPath === null || (state.value.kind !== 'ready' && trackerBindings.value.length === 0)) return
+  if (Date.now() >= nextSyncAt && !loading.value && !trackerLoading.value) refresh()
+  else scheduleSync()
+}
+function onVisibility(): void {
+  if (document.visibilityState === 'hidden') clearSyncTimer()
+  else onFocus()
+}
 
 function failure(path: string): void {
   toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
@@ -80,6 +149,7 @@ function failure(path: string): void {
 
 function unavailableRemoteSession(): void {
   generation += 1
+  clearSyncTimer()
   repository = null
   issues.value = []
   mentionedProviderIssues.value = new Map()
@@ -90,6 +160,11 @@ function unavailableRemoteSession(): void {
 }
 
 function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure): void {
+  trackerError.value = reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason)
+  if (typeof reason === 'object' && 'rateLimited' in reason) {
+    nextSyncAt = Math.max(nextSyncAt, Date.now() + reason.rateLimited.retryAfterSeconds * ISSUE_TIME_UNIT_MS)
+  } else nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
+  scheduleSync()
   toasts.show({ key: trackerIssueToastKey(path, connectionId),
     kind: 'error', message: copy.trackerFailed,
     details: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
@@ -100,7 +175,7 @@ type MentionLookup = { kind: 'provider'; number: number; key: string }
 
 async function loadMentionedIssues(path: string, owner: number): Promise<void> {
   const requestId = ++issueLookupRequest
-  if (filter.value !== ISSUE_FILTER_IDS.mentioned || !mentionsReady.value || !providerListReady.value || !trackerListReady.value) return
+  if ((filter.value !== ISSUE_FILTER_IDS.mentioned && issueState.value !== ISSUE_STATE_IDS.closed) || !mentionsReady.value || !providerListReady.value || !trackerListReady.value) return
   const target = repository
   const pending: MentionLookup[] = []
   for (const reference of mentioned.value) {
@@ -133,7 +208,7 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
     }
     return { kind: 'tracker' as const, lookup, result: await commands.getIssueTrackerPreview(path, lookup.connectionId, lookup.issueId) }
   }))
-  if (owner !== generation || requestId !== issueLookupRequest || filter.value !== ISSUE_FILTER_IDS.mentioned) return
+  if (owner !== generation || requestId !== issueLookupRequest || (filter.value !== ISSUE_FILTER_IDS.mentioned && issueState.value !== ISSUE_STATE_IDS.closed)) return
   const providerFound = new Map(mentionedProviderIssues.value)
   const trackerFound = new Map(mentionedTrackerIssues.value)
   const failures = new Map(lookupFailures.value)
@@ -194,15 +269,24 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
   }
   const assigned = filter.value === ISSUE_FILTER_IDS.assigned
   trackerLoading.value = true
-  if (!more) { trackerListReady.value = false; trackerIssues.value = []; trackerOffsets.value = new Map() }
+  trackerError.value = null
+  const taskId = background.begin({ kind: 'issues', repoPath: path, subject: copy.youtrack })
+  let failed = false
+  let unavailable = false
+  if (!more) {
+    trackerListReady.value = false
+    if (!refresh) trackerIssues.value = []
+    trackerOffsets.value = new Map()
+  }
   try {
     const [connections, bindings] = await Promise.all([
       useIssueTrackerStore().listConnections(), commands.getIssueTrackerBindings(path, refresh),
     ])
     if (owner !== generation || requestId !== trackerRequest) return
-    if (connections.status === 'error') { trackerFailure(path, 'connections'); return }
+    if (connections.status === 'error') { failed = true; trackerFailure(path, 'connections'); return }
     if (bindings.status === 'error') {
-      if (!isUnavailableRepositoryError(bindings.error)) trackerFailure(path, 'bindings')
+      unavailable = isUnavailableRepositoryError(bindings.error)
+      if (!unavailable) { failed = true; trackerFailure(path, 'bindings') }
       return
     }
     trackerHosts.value = new Map(connections.data.map(connection => [connection.connectionId, new URL(connection.baseUrl).host]))
@@ -212,6 +296,7 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     const reportFailure = (connectionId: string, reason?: TrackerIssueListFailure): void => {
       if (reportedFailures.has(connectionId)) return
       reportedFailures.add(connectionId)
+      failed = true
       trackerFailure(path, connectionId, reason)
     }
     for (const lookup of bindings.data.lookupFailures) {
@@ -244,11 +329,22 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
         reportFailure(request.connectionId, outcome.data.reason)
       }
     }
-    trackerIssues.value = [...found.values()]
+    if (!failed || found.size > 0) trackerIssues.value = [...found.values()]
     trackerOffsets.value = offsets
+    if (!failed) {
+      lastSyncedAt.value = Date.now()
+      nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_INTERVAL_MS)
+      scheduleSync()
+    }
   } catch {
-    if (owner === generation && requestId === trackerRequest) trackerFailure(path, 'connections')
+    if (owner === generation && requestId === trackerRequest) { failed = true; trackerFailure(path, 'connections') }
   } finally {
+    if (owner !== generation || requestId !== trackerRequest || unavailable) background.abandon(taskId)
+    else if (failed) background.fail(taskId, copy.trackerFailed, {
+      available: () => owner === generation && path === props.repoPath,
+      run: () => { void loadTrackers(path, generation, more, true) },
+    })
+    else background.settle(taskId)
     if (owner === generation && requestId === trackerRequest) {
       trackerLoading.value = false
       trackerListReady.value = true
@@ -271,14 +367,19 @@ async function loadMentions(path: string, owner: number): Promise<void> {
       return
     }
     const references = new Set<string>()
+    const links = new Map<string, string[]>()
     for (const branch of branches.data) {
       if (branch.kind !== 'localBranch' && branch.kind !== 'remoteBranch') continue
       for (const reference of parseBranchIssueReferences(branch)) {
         if (reference.kind === 'mergeRequest') continue
-        references.add(reference.repository === null ? reference.issueId : `${reference.repository.toLowerCase()}${reference.issueId}`)
+        const id = reference.repository === null ? reference.issueId : `${reference.repository.toLowerCase()}${reference.issueId}`
+        references.add(id)
+        const names = links.get(id) ?? []
+        if (!names.includes(branch.name)) links.set(id, [...names, branch.name])
       }
     }
     mentioned.value = references
+    branchLinks.value = links
     mentionsReady.value = true
     void loadMentionedIssues(path, owner)
   } catch (error) {
@@ -311,10 +412,15 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
     if (owner !== generation || path !== props.repoPath) return
     if (result.status === 'error') {
       loadError.value = copy.loadFailed
+      nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
+      scheduleSync()
       failure(path)
       return
     }
     issues.value = result.data.items
+    lastSyncedAt.value = Date.now()
+    nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_INTERVAL_MS)
+    scheduleSync()
     nextCursor.value = result.data.nextCursor
     cursor.value = pageCursor
     if (navigation === 'refresh') history.value = []
@@ -324,6 +430,8 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
   } catch {
     if (owner === generation && path === props.repoPath) {
       loadError.value = copy.loadFailed
+      nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
+      scheduleSync()
       failure(path)
     }
   } finally {
@@ -353,13 +461,20 @@ async function resolve(path: string | null): Promise<void> {
   nextCursor.value = null
   loading.value = false
   loadError.value = null
+  trackerError.value = null
+  selectedKey.value = null
+  menuKey.value = null
+  lastSyncedAt.value = null
+  branchLinks.value = new Map()
+  nextSyncAt = Date.now() + ISSUE_SYNC_INTERVAL_MS
+  clearSyncTimer()
   if (path === null) { trackerRequest += 1; mentionRequest += 1; trackerIssues.value = []; trackerLoading.value = false; state.value = { kind: 'notLinked', reason: 'noRepository' }; return }
+  state.value = { kind: 'loading' }
   trackerIssues.value = []
   trackerOffsets.value = new Map()
   mentioned.value = new Set()
   void loadTrackers(path, owner)
   if (!isRemoteRepository(path)) void loadMentions(path, owner)
-  state.value = { kind: 'loading' }
   try {
     const link = await resolveRepositoryIssueProviderLink(path)
     if (owner !== generation) return
@@ -397,7 +512,10 @@ async function resolve(path: string | null): Promise<void> {
 }
 
 function refresh(): void {
-  if (loading.value) return
+  if (loading.value || trackerLoading.value || props.repoPath === null) return
+  if (state.value.kind !== 'ready' && trackerBindings.value.length === 0) { void resolve(props.repoPath); return }
+  nextSyncAt = Date.now() + ISSUE_SYNC_INTERVAL_MS
+  scheduleSync()
   lookupFailures.value = new Map()
   mentionedProviderIssues.value = new Map()
   mentionedTrackerIssues.value = new Map()
@@ -429,6 +547,7 @@ async function startWork(id: string, title: string): Promise<void> {
     mentioned.value = new Set([...mentioned.value, ...parseIssueReferences(branchName).map(reference => reference.issueId)])
     void loadMentionedIssues(path, owner)
     await useRepositoryStore().refreshRepository()
+    refresh()
   } catch {
     if (owner === generation && path === props.repoPath) {
       toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed })
@@ -482,75 +601,247 @@ watch(filter, (current, previous) => {
   if (current === ISSUE_FILTER_IDS.assigned || previous === ISSUE_FILTER_IDS.assigned) void loadTrackers(props.repoPath, generation)
   else if (current === ISSUE_FILTER_IDS.mentioned) void loadMentionedIssues(props.repoPath, generation)
 })
+watch(issueState, current => {
+  issueLookupRequest += 1
+  if (current === ISSUE_STATE_IDS.closed && props.repoPath !== null) void loadMentionedIssues(props.repoPath, generation)
+})
+watch(displayIssues, entries => {
+  if (selectedKey.value !== null && !entries.some(entry => entry.key === selectedKey.value)) selectedKey.value = null
+})
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('focus', onFocus)
+  scheduleSync()
+})
+onBeforeUnmount(() => {
+  clearSyncTimer()
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('focus', onFocus)
+})
+
+function selectEntry(entry: VisibleIssue): void { selectedKey.value = entry.key; menuKey.value = null }
+function onRowClick(event: MouseEvent, entry: VisibleIssue): void {
+  selectEntry(entry)
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
+}
+function toggleMenu(entry: VisibleIssue): void {
+  const open = menuKey.value !== entry.key
+  selectEntry(entry)
+  menuKey.value = open ? entry.key : null
+}
+function openEntry(entry: VisibleIssue): void {
+  if (entry.kind === 'provider') void open(entry.issue)
+  else void openTracker(entry.issue)
+  menuKey.value = null
+}
+function startEntry(entry: VisibleIssue): void {
+  void startWork(entryId(entry), entryTitle(entry))
+  menuKey.value = null
+}
+function entryAssignee(entry: VisibleIssue): string | null {
+  return entry.kind === 'provider' ? entry.issue.assignees[0] ?? null
+    : entry.issue.assignees[0]?.name ?? entry.issue.assignees[0]?.login ?? null
+}
+function entryInitials(entry: VisibleIssue): string {
+  return entryAssignee(entry)?.slice(0, ISSUE_AVATAR_INITIALS_LENGTH).toLocaleUpperCase() ?? copy.noAssigneeInitials
+}
+function entryStateLabel(entry: VisibleIssue): string {
+  return entry.kind === 'tracker' ? entry.issue.state?.name ?? (entry.issue.resolvedAtMillis === null ? copy.allOpen : copy.closed)
+    : entry.issue.state
+}
+function linkedBranches(entry: VisibleIssue): string[] {
+  const id = entryId(entry)
+  const exact = branchLinks.value.get(id) ?? []
+  if (entry.kind === 'tracker') return exact
+  const target = repository
+  const qualified = [...branchLinks.value.entries()].filter(([key]) => target !== null && key.endsWith(id)
+    && referenceMatchesRepository(key.slice(0, -id.length), target.fullPath))
+    .flatMap(([, names]) => names)
+  return [...new Set([...exact, ...qualified])]
+}
+function updatedLabel(entry: VisibleIssue): string {
+  const time = entryTime(entry)
+  return time === null ? copy.noUpdated : relativeShort(Math.floor(time / ISSUE_TIME_UNIT_MS), now.value)
+}
+function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number): void {
+  if (event.target instanceof HTMLButtonElement && event.key !== 'Escape') return
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    const offset = event.key === 'ArrowDown' ? 1 : -1
+    const next = displayIssues.value[Math.max(0, Math.min(displayIssues.value.length - 1, index + offset))]
+    if (next !== undefined) {
+      selectEntry(next)
+      void nextTick(() => [...(listElement.value?.querySelectorAll<HTMLElement>('[data-issue-key]') ?? [])]
+        .find(row => row.dataset.issueKey === next.key)?.focus())
+    }
+  } else if (event.key === 'Enter') { event.preventDefault(); selectEntry(entry) }
+  else if (event.key === 'Escape') { selectedKey.value = null; menuKey.value = null }
+  else if (event.key.toLowerCase() === 's') { event.preventDefault(); startEntry(entry) }
+  else if (event.key.toLowerCase() === 'o') { event.preventDefault(); openEntry(entry) }
+}
 </script>
 
 <template>
   <section class="issue-intake" :aria-label="copy.title" :data-issues-state="state.kind">
-    <h3>{{ copy.title }}</h3>
-    <button v-if="state.kind === 'ready' || trackerBindings.length > 0" data-ui="issues.refresh" type="button" :disabled="loading" @click="refresh">{{ copy.refresh }}</button>
-    <p v-if="state.kind === 'loading'" role="status">{{ copy.loading }}</p>
-    <template v-else-if="state.kind === 'notLinked'">
-      <p>{{ copy[state.reason] }}</p>
-      <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
-    </template>
-    <p v-else-if="state.kind === 'ambiguousRepositories'">{{ copy.ambiguous }}</p>
-    <p v-else-if="state.kind === 'error'" role="status">{{ copy.loadFailed }}</p>
-    <template v-else>
-      <p v-if="loading" role="status">{{ copy.loading }}</p>
-      <p v-if="loadError" role="status">{{ copy.loadFailed }}</p>
-      <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status">{{ copy.continue }}</p>
-    </template>
-    <div v-if="repoPath !== null" class="filters">
-      <label>{{ copy.source }}
+    <GcWorkspaceToolbar class="issue-toolbar">
+      <h1 class="issue-heading">{{ copy.title }}</h1>
+      <label class="issue-search">
+        <span class="sr-only">{{ copy.searchLabel }}</span>
+        <GcIcon name="search" size="control" class="text-tx3" />
+        <input v-model="search" type="search" :aria-label="copy.searchLabel" :placeholder="copy.searchPlaceholder">
+      </label>
+      <div class="issue-pills" role="group" :aria-label="copy.stateFilter">
+        <button v-for="option in ISSUE_STATE_OPTIONS" :key="option.id" type="button" class="issue-pill"
+          :class="issueState === option.id ? 'issue-pill-active' : ''" :aria-pressed="issueState === option.id"
+          @click="issueState = option.id">{{ option.label }}</button>
+      </div>
+      <label class="issue-select"><span class="sr-only">{{ copy.source }}</span>
         <select v-model="source" :aria-label="copy.source">
-          <option :value="ISSUE_SOURCE_IDS.all">{{ copy.allSources }}</option><option :value="ISSUE_SOURCE_IDS.github">{{ copy.github }}</option>
-          <option :value="ISSUE_SOURCE_IDS.gitlab">{{ copy.gitlab }}</option><option :value="ISSUE_SOURCE_IDS.youtrack">{{ copy.youtrack }}</option>
+          <option :value="ISSUE_SOURCE_IDS.all">{{ copy.allSources }}</option>
+          <option :value="ISSUE_SOURCE_IDS.github">{{ copy.github }}</option>
+          <option :value="ISSUE_SOURCE_IDS.gitlab">{{ copy.gitlab }}</option>
+          <option :value="ISSUE_SOURCE_IDS.youtrack">{{ copy.youtrack }}</option>
         </select>
       </label>
-      <label>{{ copy.filter }}
+      <label class="issue-select"><span class="sr-only">{{ copy.filter }}</span>
         <select v-model="filter" :aria-label="copy.filter">
-          <option :value="ISSUE_FILTER_IDS.open">{{ copy.allOpen }}</option><option :value="ISSUE_FILTER_IDS.assigned">{{ copy.assigned }}</option>
+          <option :value="ISSUE_FILTER_IDS.open">{{ copy.allOpen }}</option>
+          <option :value="ISSUE_FILTER_IDS.assigned">{{ copy.assigned }}</option>
           <option :value="ISSUE_FILTER_IDS.mentioned">{{ copy.mentioned }}</option>
         </select>
       </label>
+      <label class="issue-select"><span class="sr-only">{{ copy.sort }}</span>
+        <select v-model="sort" :aria-label="copy.sort">
+          <option v-for="option in ISSUE_SORT_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
+        </select>
+      </label>
+      <div class="issue-sync">
+        <span data-ui="issues.synced" class="text-gc-11 text-tx3">{{ syncedLabel }}</span>
+        <button v-if="repoPath !== null" data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" @click="refresh">
+          <GcIcon name="spinner" size="control" :class="loading || trackerLoading ? 'issue-spin' : ''" />
+          {{ copy.refresh }}
+        </button>
+      </div>
+    </GcWorkspaceToolbar>
+    <div class="issue-content">
+      <GcCard class="issue-card">
+        <div class="issue-main">
+          <div v-if="state.kind === 'notLinked'" class="issue-message">
+            <GcEmptyState icon="warning" :line="copy[state.reason]" />
+            <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
+          </div>
+          <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="warning" :line="copy.ambiguous" />
+          <div v-else-if="state.kind === 'error'" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
+          <div v-if="loadError" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
+          <div v-if="trackerError" role="status"><GcEmptyState icon="warning" :line="copy.trackerFailed" :detail="trackerError" /></div>
+          <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>
+          <ul v-if="displayIssues.length" ref="listElement" class="issue-rows" role="listbox" :aria-label="copy.title">
+            <li v-for="(entry, index) in displayIssues" :key="entry.key" :data-source="entry.source" :data-issue-key="entry.key"
+              role="option" :aria-selected="selectedKey === entry.key" :tabindex="selectedKey === entry.key || selectedKey === null && index === 0 ? 0 : -1"
+              class="issue-row group" :class="selectedKey === entry.key ? 'issue-row-selected' : ''"
+              :style="{ height: `${ISSUE_ROW_HEIGHT_PX}px` }" @click="onRowClick($event, entry)" @keydown="onRowKeydown($event, entry, index)"
+              @contextmenu.prevent="selectEntry(entry); menuKey = entry.key">
+              <span class="issue-id">{{ entryId(entry) }}</span>
+              <span class="issue-title" :title="entryTitle(entry)">{{ entryTitle(entry) }}</span>
+              <span class="issue-state" :class="`issue-state-${entryState(entry)}`">{{ entryStateLabel(entry) }}</span>
+              <span class="issue-priority" :title="entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority">{{ entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority }}</span>
+              <GcUserAvatar v-if="entryAssignee(entry) !== null" :initials="entryInitials(entry)" :label="entryAssignee(entry) ?? copy.noAssignee" size="row" />
+              <span v-else class="issue-avatar-empty" :title="copy.noAssignee">{{ copy.noAssigneeInitials }}</span>
+              <span class="issue-source" :title="copy[entry.source]" :aria-label="copy[entry.source]">
+                <GcIssueTrackerAvatar v-if="entry.kind === 'tracker'" :asset="entry.issue.project.icon" :label="entry.issue.project.key" :reference="{ connectionId: entry.issue.connectionId, issueId: entry.issue.issueId }" />
+                <GcIcon v-else :name="entry.source === ISSUE_SOURCE_IDS.github ? 'repository' : 'remote'" size="utility" />
+              </span>
+              <span class="issue-updated">{{ updatedLabel(entry) }}</span>
+              <span class="issue-actions">
+                <button type="button" data-ui="issue.open" :aria-label="copy.open" :title="copy.open" :disabled="opening" @click.stop="openEntry(entry)"><GcIcon name="externalLink" size="utility" /></button>
+                <button type="button" data-ui="issue.start" :aria-label="copy.startWork" :title="copy.startWork" :disabled="starting" @click.stop="startEntry(entry)"><GcIcon name="branch" size="utility" /></button>
+                <button type="button" data-ui="issue.menu" :aria-label="copy.contextActions" :title="copy.contextActions" @click.stop="toggleMenu(entry)"><GcIcon name="moreHorizontal" size="utility" /></button>
+              </span>
+              <div v-if="menuKey === entry.key" class="issue-menu" role="menu" :aria-label="copy.contextActions">
+                <button role="menuitem" type="button" @click.stop="startEntry(entry)">{{ copy.startWork }}</button>
+                <button role="menuitem" type="button" @click.stop="openEntry(entry)">{{ copy.open }}</button>
+              </div>
+            </li>
+          </ul>
+          <GcEmptyState v-else-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && trackerError === null && nextCursor === null"
+            icon="search" :line="visibleIssues.length || issueState !== ISSUE_STATE_IDS.open ? copy.noResults : copy.empty" :detail="issueState === ISSUE_STATE_IDS.closed ? copy.closedLimited : undefined" />
+          <div v-if="state.kind === 'ready' && (issues.length || history.length || nextCursor !== null)" class="pages">
+            <button type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</button>
+            <button type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</button>
+          </div>
+          <button v-if="hasTrackerPages" type="button" class="issue-more" :disabled="trackerLoading" @click="moreTrackers">{{ copy.loadMore }}</button>
+        </div>
+        <aside v-if="selected" class="issue-detail" :aria-label="copy.details">
+          <header class="issue-detail-header">
+            <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ entryTitle(selected) }}</h2></div>
+            <button type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></button>
+          </header>
+          <div class="issue-detail-body">
+            <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
+            <section><h3>{{ copy.description }}</h3><div v-if="selected.kind === 'tracker' && selected.issue.descriptionExcerpt" v-html="renderSafeMarkdown(selected.issue.descriptionExcerpt)" /><p v-else>{{ copy.noDescription }}</p></section>
+            <section><h3>{{ copy.comments }}</h3><p>{{ selected.kind === 'tracker' ? selected.issue.commentCount ?? copy.noComments : copy.noComments }}</p></section>
+            <section><h3>{{ copy.branches }}</h3><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><p v-else>{{ copy.noBranches }}</p></section>
+            <section v-if="selected.kind === 'tracker' && selected.issue.linkedIssues.length"><h3>{{ copy.linkedIssues }}</h3><ul><li v-for="link in selected.issue.linkedIssues" :key="`${link.linkType}:${link.issueId}`">{{ link.linkType }} · {{ link.issueId }} {{ link.summary }}</li></ul></section>
+            <div class="issue-detail-actions"><button type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</button><button type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</button></div>
+          </div>
+        </aside>
+      </GcCard>
+      <p class="issue-shortcuts">{{ copy.shortcutHint }}</p>
     </div>
-    <p v-if="trackerLoading" role="status">{{ copy.loading }}</p>
-    <ul v-if="visibleIssues.length">
-      <li v-for="entry in visibleIssues" :key="entry.key" :data-source="entry.source">
-          <span class="source">{{ copy[entry.source] }}{{ entry.kind === 'tracker' ? ` · ${trackerHosts.get(entry.issue.connectionId) ?? entry.issue.connectionId}` : '' }}</span>
-        <template v-if="entry.kind === 'provider'">
-          <strong>#{{ entry.issue.number }} {{ entry.issue.title }}</strong>
-          <span>{{ entry.issue.state }} · {{ entry.issue.author }}</span>
-          <span v-if="entry.issue.labels.length">{{ entry.issue.labels.join(', ') }}</span>
-          <button type="button" :disabled="opening" @click="open(entry.issue)">{{ copy.open }}</button>
-          <button type="button" :disabled="starting" @click="startWork(`#${entry.issue.number}`, entry.issue.title)">{{ copy.startWork }}</button>
-        </template>
-        <template v-else>
-          <strong>{{ entry.issue.issueId }} {{ entry.issue.summary }}</strong>
-          <span>{{ entry.issue.state?.name ?? (entry.issue.resolvedAtMillis === null ? copy.allOpen : copy.closed) }} · {{ entry.issue.assignees.map(assignee => assignee.name ?? assignee.login).join(', ') }}</span>
-          <span v-if="entry.issue.labels.length">{{ entry.issue.labels.join(', ') }}</span>
-          <button type="button" :disabled="opening" @click="openTracker(entry.issue)">{{ copy.open }}</button>
-          <button type="button" :disabled="starting" @click="startWork(entry.issue.issueId, entry.issue.summary)">{{ copy.startWork }}</button>
-        </template>
-      </li>
-    </ul>
-    <div v-if="state.kind === 'ready' && (issues.length || history.length || nextCursor !== null)" class="pages">
-      <button type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</button>
-      <button type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</button>
-    </div>
-    <button v-if="[...trackerOffsets.values()].some(offset => offset !== null)" type="button" :disabled="trackerLoading" @click="moreTrackers">{{ copy.loadMore }}</button>
-    <p v-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && visibleIssues.length === 0 && nextCursor === null">{{ copy.empty }}</p>
   </section>
 </template>
 
 <style scoped>
-.issue-intake { display: grid; gap: 10px; margin-top: 20px; max-width: 620px; }
-ul { list-style: none; padding: 0; margin: 0; }
-li { display: grid; gap: 7px; padding: 10px 0; border-top: 1px solid var(--gc-bd); overflow-wrap: anywhere; }
-.pages { display: flex; gap: 8px; }
-button { width: fit-content; padding: 5px 8px; border: 1px solid var(--gc-bd); border-radius: 4px; }
+.issue-intake { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; gap: var(--gc-island-gap); }
+.issue-toolbar { flex-wrap: wrap; }
+.issue-heading { font-size: var(--gc-size-13); font-weight: 650; white-space: nowrap; }
+.issue-search { display: flex; align-items: center; flex: 1; min-width: 160px; gap: 6px; border: 1px solid var(--gc-bd); border-radius: 7px; padding: 4px 10px; background: var(--gc-panel); }
+.issue-search input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--gc-tx); background: transparent; }
+.issue-pills { display: flex; gap: 6px; }
+.issue-pill { white-space: nowrap; border: 1px solid var(--gc-bd); border-radius: 20px; padding: 4px 12px; color: var(--gc-tx3); font-size: 12px; }
+.issue-pill-active { border-color: var(--gc-ac); color: var(--gc-tx); background: var(--gc-acbg); }
+.issue-select select { max-width: 150px; border: 1px solid var(--gc-bd); border-radius: 7px; padding: 5px 8px; color: var(--gc-tx); background: var(--gc-panel); font-size: 12px; }
+.issue-sync { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
+.issue-sync-button, .issue-link-button, .pages button, .issue-more, .issue-detail-actions button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 5px 8px; font-size: 12px; }
+.issue-content { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; gap: var(--gc-island-gap); overflow: hidden; }
+.issue-card { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.issue-main { flex: 1; min-width: 0; overflow-y: auto; }
+.issue-message { display: flex; align-items: center; }
+.issue-notice { padding: 8px 14px; color: var(--gc-tx3); font-size: 12px; }
+.issue-rows { list-style: none; margin: 0; padding: 0; }
+.issue-row { display: flex; position: relative; align-items: center; gap: 10px; min-width: 0; border-bottom: 1px solid var(--gc-bd); padding: 0 14px; cursor: pointer; font-size: 12px; }
+.issue-row:hover { background: var(--gc-elev); }
+.issue-row-selected { background: var(--gc-acbg); }
+.issue-row:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
+.issue-id { width: 72px; flex: none; overflow: hidden; color: var(--gc-tx3); font-family: monospace; text-overflow: ellipsis; white-space: nowrap; }
+.issue-title { min-width: 0; flex: 1; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.issue-state { max-width: 100px; flex: none; overflow: hidden; border-radius: 20px; padding: 2px 8px; color: var(--gc-tx2); background: var(--gc-elev); text-overflow: ellipsis; white-space: nowrap; }
+.issue-state-inProgress { color: var(--gc-ac2); background: var(--gc-acbg); }
+.issue-state-closed { color: var(--gc-tx3); }
+.issue-priority { width: 70px; flex: none; overflow: hidden; color: var(--gc-tx2); text-overflow: ellipsis; white-space: nowrap; }
+.issue-avatar-empty, .issue-source { display: inline-flex; width: 22px; height: 22px; flex: none; align-items: center; justify-content: center; border-radius: 50%; color: var(--gc-tx3); background: var(--gc-elev); font-size: 11px; }
+.issue-source { color: var(--gc-ac2); }
+.issue-updated { width: 52px; flex: none; color: var(--gc-tx3); text-align: right; white-space: nowrap; }
+.issue-actions { display: flex; width: 78px; flex: none; justify-content: flex-end; opacity: 0; }
+.issue-row:hover .issue-actions, .issue-row-selected .issue-actions, .issue-row:focus-within .issue-actions { opacity: 1; }
+.issue-actions button, .issue-detail-header button { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; border-radius: 4px; color: var(--gc-tx3); }
+.issue-actions button:hover, .issue-detail-header button:hover { color: var(--gc-tx); background: var(--gc-elev); }
+.issue-menu { position: absolute; z-index: 10; top: 32px; right: 10px; display: grid; min-width: 150px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 4px; background: var(--gc-panel); box-shadow: 0 8px 20px #0003; }
+.issue-menu button { padding: 6px 8px; border-radius: 4px; text-align: left; }
+.issue-menu button:hover { background: var(--gc-elev); }
+.issue-detail { width: min(38%, 420px); min-width: 280px; overflow-y: auto; border-left: 1px solid var(--gc-bd); background: var(--gc-panel); }
+.issue-detail-header { display: flex; gap: 8px; align-items: flex-start; border-bottom: 1px solid var(--gc-bd); padding: 14px; }
+.issue-detail-header h2 { overflow-wrap: anywhere; }
+.issue-detail-body { display: grid; gap: 18px; padding: 14px; font-size: 12px; overflow-wrap: anywhere; }
+.issue-detail-body h3 { margin-bottom: 6px; color: var(--gc-tx3); font-size: 11px; }
+.issue-detail-body p, .issue-detail-body li { color: var(--gc-tx2); }
+.issue-detail-meta, .issue-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; color: var(--gc-tx3); }
+.issue-branch { display: flex; align-items: center; gap: 6px; }
+.pages { display: flex; gap: 8px; padding: 8px 14px; }
+.issue-more { margin: 8px 14px; }
+.issue-shortcuts { padding: 0 12px; color: var(--gc-tx3); font-size: 11px; }
 button:disabled { opacity: .5; }
-.filters { display: flex; gap: 10px; }
-.filters label { display: grid; gap: 4px; }
-.source { color: var(--gc-ac2); font-size: 12px; }
+.issue-spin { animation: issue-spin 1s linear infinite; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@keyframes issue-spin { to { transform: rotate(360deg); } }
 </style>

@@ -1156,7 +1156,7 @@ watch(tab, async value => {
         <GcDiffViewer :fixed-target="activeStashPreview !== null" />
       </div>
       <GcRepositoryPullRequestsPanel v-else-if="surface === 'pullRequests'" :repo-path="repoPath" />
-      <div v-else-if="surface === 'issues'" class="min-h-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcIssueIntake :repo-path="repoPath" /></div>
+      <div v-else-if="surface === 'issues'" class="min-h-0 min-w-0 flex-1"><GcIssueIntake :repo-path="repoPath" /></div>
       <GcStackPanel v-else-if="surface === 'stacks'" :repo-path="repoPath" @open-history="openStackHistory" @open-diff="openStackDiff" />
       <div v-else class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div v-if="branchIntegration.mergeRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">

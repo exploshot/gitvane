@@ -1,5 +1,26 @@
+import { PR_ROW_HEIGHT_PX } from '@/constants/pullRequestDashboard'
+
 export const ISSUE_MENTION_LOOKUP_LIMIT = 100
 export const TRACKER_HOVER_LOOKUP_CONCURRENCY = 3
+export const ISSUE_ROW_HEIGHT_PX = PR_ROW_HEIGHT_PX
+export const ISSUE_SYNC_INTERVAL_MS = 300_000
+export const ISSUE_SYNC_FAILURE_BACKOFF_MS = 600_000
+export const ISSUE_SYNC_MINIMUM_DELAY_MS = 1_000
+export const ISSUE_TIME_UNIT_MS = 1_000
+export const ISSUE_AVATAR_INITIALS_LENGTH = 2
+export const ISSUE_IN_PROGRESS_STATE_NAMES = new Set(['in progress', 'in review', 'doing'])
+export const ISSUE_STATE_IDS = { open: 'open', inProgress: 'inProgress', closed: 'closed' } as const
+export const ISSUE_STATE_OPTIONS = [
+  { id: ISSUE_STATE_IDS.open, label: 'Open' },
+  { id: ISSUE_STATE_IDS.inProgress, label: 'In progress' },
+  { id: ISSUE_STATE_IDS.closed, label: 'Closed' },
+] as const
+export const ISSUE_SORT_IDS = { updated: 'updated', title: 'title', id: 'id' } as const
+export const ISSUE_SORT_OPTIONS = [
+  { id: ISSUE_SORT_IDS.updated, label: 'Recently updated' },
+  { id: ISSUE_SORT_IDS.title, label: 'Title A–Z' },
+  { id: ISSUE_SORT_IDS.id, label: 'Issue ID' },
+] as const
 export const REPOSITORY_UNAVAILABLE_ERROR_CODES = new Set([
   'repository_not_found', 'repository_not_in_session', 'repository_path_unavailable',
   'repository_endpoint_unsupported', 'repo', 'transport',
@@ -34,6 +55,16 @@ export const REPOSITORY_ISSUES_COPY = {
   mentionLimit: `Only the first ${ISSUE_MENTION_LOOKUP_LIMIT} referenced issues can be loaded at once.`,
   connectionUnavailable: 'The YouTrack connection is unavailable.',
   providerUnavailable: 'The Git provider is unavailable.',
+  searchLabel: 'Search issues', searchPlaceholder: 'Search issues…',
+  stateFilter: 'Filter issues by state', sort: 'Sort issues',
+  synced: (age: string) => `Synced ${age}`, partialSync: (age: string) => `Partially synced ${age}`, notSynced: 'Not synced yet',
+  details: 'Issue details', description: 'Description', comments: 'Comments',
+  branches: 'Linked branches', linkedIssues: 'Linked issues', noDescription: 'No description available.',
+  noBranches: 'No linked branches.', noComments: 'Comments unavailable', noUpdated: '—',
+  noPriority: '—', noAssignee: 'Unassigned', noAssigneeInitials: '?', noResults: 'No issues match these filters.',
+  closedLimited: 'Closed issues are shown when referenced by a branch.',
+  contextActions: 'Issue actions', dismissDetails: 'Close issue details',
+  shortcutHint: '↑/↓ select · Enter details · S start work · O open in provider · Esc close',
 } as const
 
 export const ISSUE_SOURCE_IDS = { all: 'all', github: 'github', gitlab: 'gitlab', youtrack: 'youtrack' } as const

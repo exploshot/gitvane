@@ -8,8 +8,10 @@ import re
 import secrets
 import signal
 import socket
+import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -34,6 +36,8 @@ BUNDLE_SCHEMA_VERSION = 1
 VM_SSH_HOST = '127.0.0.1'
 VM_SSH_USER = 'gitvane'
 GUEST_SCALE_REPOSITORY = f'/home/{VM_SSH_USER}/scale.git'
+GUEST_DAEMON = f'/home/{VM_SSH_USER}/gitvane-daemon'
+PUSH_PROBE = Path(__file__).with_name('auto_scale_push.py')
 EXPECTED_DAEMON_TARGETS = {
     ('Linux', 'x86_64'): 'x86_64-unknown-linux-musl',
     ('Darwin', 'arm64'): 'aarch64-unknown-linux-musl',
@@ -62,10 +66,9 @@ def release_daemon_digest(bundle):
     return digest
 
 
-def assert_release_push(result, digest):
-    if (not isinstance(result, dict) or result.get('profile') != 'release'
-            or result.get('daemonSha256') != digest):
-        raise RuntimeError('push probe did not use the verified release daemon')
+def assert_release_push(result):
+    if not isinstance(result, dict):
+        raise RuntimeError('release daemon probe returned invalid measurements')
     samples = result.get('pushToEventMs')
     if not isinstance(samples, list) or len(samples) < MINIMUM_PUSH_SAMPLES:
         raise RuntimeError('push probe returned too few latency samples')
@@ -108,6 +111,94 @@ def process_group_alive(pgid):
     return True
 
 
+def reject_transfer_links(root):
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise RuntimeError('scale transfer source must be a real directory')
+    def fail_scan(error):
+        raise RuntimeError(f'scale transfer cannot be scanned: {error}')
+    for directory, names, files in os.walk(root, followlinks=False, onerror=fail_scan):
+        for name in names + files:
+            path = Path(directory) / name
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                raise RuntimeError(f'scale transfer contains a symlink: {path}')
+            if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                raise RuntimeError(f'scale transfer contains a special file: {path}')
+
+
+def descendants(processes, roots, known):
+    entries = {}
+    for line in processes.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) >= 4 and all(value.isdigit() for value in parts[:3]):
+            entries[int(parts[0])] = (int(parts[1]), int(parts[2]), line)
+    if not entries:
+        raise RuntimeError('host process audit found no process population')
+    tracked = set(roots) | set(known)
+    changed = True
+    while changed:
+        before = len(tracked)
+        tracked.update(pid for pid, (parent, group, _) in entries.items()
+                       if parent in tracked or group in roots)
+        changed = len(tracked) != before
+    return tracked, [line for pid, (_, _, line) in entries.items() if pid in tracked]
+
+
+class ProcessTracker:
+    def __init__(self):
+        self.roots = []
+        self.known = set()
+        self.error = None
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+        self.thread.start()
+
+    def append(self, pid):
+        with self.lock:
+            self.roots.append(pid)
+            self.known.add(pid)
+        try:
+            self.scan()
+        except Exception as error:
+            self.error = error
+
+    def scan(self):
+        result = subprocess.run(['ps', '-axo', 'pid=,ppid=,pgid=,comm=,args='],
+                                capture_output=True, text=True, check=False,
+                                timeout=HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
+        if result.returncode:
+            raise RuntimeError('host descendant sampler failed')
+        self.snapshot(result.stdout)
+
+    def snapshot(self, processes):
+        with self.lock:
+            tracked, offenders = descendants(processes, self.roots, self.known)
+            self.known.update(tracked)
+            return offenders
+
+    def watch(self):
+        while not self.stop_event.wait(HOST_PROCESS_AUDIT_POLL_SECONDS):
+            with self.lock:
+                active = bool(self.roots)
+            if not active:
+                continue
+            try:
+                self.scan()
+            except Exception as error:
+                self.error = error
+                return
+            self.snapshot(result.stdout)
+
+    def stop(self):
+        self.stop_event.set()
+        self.thread.join(timeout=HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
+        if self.thread.is_alive():
+            raise RuntimeError('host descendant sampler did not stop')
+        if self.error is not None:
+            raise self.error
+
+
 class ScaleRunner:
     def __init__(self, args):
         self.args = args
@@ -120,7 +211,7 @@ class ScaleRunner:
         self.environment = dict(os.environ, GITVANE_REMOTE_VM_STATE_DIR=str(self.state_dir),
                                 GITVANE_REMOTE_VM_PORT_OWNER=self.owner)
         self.boot_attempted = False
-        self.probe_groups = []
+        self.probe_groups = ProcessTracker()
 
     def command(self, argv, timeout, input_text=None, environment=None, track_process_group=False):
         if track_process_group:
@@ -192,6 +283,7 @@ class ScaleRunner:
 
     def provision_scale_fixture(self):
         metadata = self.metadata()
+        reject_transfer_links(self.args.repository)
         source = self.args.repository.resolve()
         bare = self.command(['git', '-C', str(source), 'rev-parse', '--is-bare-repository'],
                             AUDIT_TIMEOUT_SECONDS)
@@ -220,16 +312,18 @@ class ScaleRunner:
         metadata = self.metadata()
         if not hasattr(self, 'guest_repository'):
             raise RuntimeError('QEMU scale fixture was not verified')
-        environment = dict(self.environment,
-                           GITVANE_LIVE_SSH_HOST=VM_SSH_HOST,
-                           GITVANE_LIVE_SSH_PORT=str(self.port),
-                           GITVANE_LIVE_SSH_USER=VM_SSH_USER,
-                           GITVANE_LIVE_SSH_KEY=metadata['ssh_key'],
-                           GITVANE_LIVE_SSH_KNOWN_HOSTS=metadata['known_hosts'],
-                           GITVANE_LIVE_REPO_PATH=self.guest_repository,
-                           GITVANE_LIVE_DAEMON_BUNDLE=str(self.args.daemon_bundle))
-        output = self.command([str(self.args.push_probe)], PUSH_TIMEOUT_SECONDS,
-                              environment=environment, track_process_group=True)
+        self.command([
+            'scp', '-p', '-i', metadata['ssh_key'], '-P', str(self.port),
+            '-o', f'UserKnownHostsFile={metadata["known_hosts"]}',
+            '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes',
+            '-o', 'ConnectTimeout=5', str(self.args.daemon_bundle / 'gitvane-daemon'),
+            f'{VM_SSH_USER}@{VM_SSH_HOST}:{GUEST_DAEMON}',
+        ], FIXTURE_TRANSFER_TIMEOUT_SECONDS, track_process_group=True)
+        output = self.command([
+            sys.executable, str(VM), 'ssh', '--port', str(self.port),
+            'python3', '-', GUEST_DAEMON, self.guest_repository, self.digest,
+        ], PUSH_TIMEOUT_SECONDS, input_text=PUSH_PROBE.read_text(),
+            environment=self.environment, track_process_group=True)
         return json.loads(output)
 
     def run_ui(self):
@@ -256,24 +350,18 @@ class ScaleRunner:
 
     def audit_host(self):
         processes = ''
-        if self.boot_attempted or self.probe_groups:
+        self.probe_groups.stop()
+        if self.boot_attempted or self.probe_groups.roots:
             deadline = time.monotonic() + HOST_PROCESS_AUDIT_TIMEOUT_SECONDS
-            groups = set(self.probe_groups)
             while True:
-                processes = self.command(['ps', '-axo', 'pid=,pgid=,comm=,args='],
+                processes = self.command(['ps', '-axo', 'pid=,ppid=,pgid=,comm=,args='],
                                          HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
-                if not processes:
-                    raise RuntimeError('host process audit found no process population')
-                offenders = []
-                for line in processes.splitlines():
-                    parts = line.split(None, 3)
-                    if len(parts) >= 3 and parts[1].isdigit() and int(parts[1]) in groups:
-                        offenders.append(line)
+                offenders = self.probe_groups.snapshot(processes)
                 if not offenders:
                     break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise RuntimeError(f'probe process groups remain after shutdown: {offenders}')
+                    raise RuntimeError(f'probe descendants remain after shutdown: {offenders}')
                 time.sleep(min(HOST_PROCESS_AUDIT_POLL_SECONDS, remaining))
         if self.boot_attempted:
             if self.run_dir.exists():
@@ -296,7 +384,7 @@ def run(runner):
         runner.boot()
         booted = True
         runner.provision_scale_fixture()
-        maximum = assert_release_push(runner.measure_push(), runner.digest)
+        maximum = assert_release_push(runner.measure_push())
         runner.run_ui()
     except Exception as error:
         failures.append(error)
@@ -335,16 +423,15 @@ def main():
     parser.add_argument('--repository', type=Path, default=os.environ.get('E2E_SCALE_REPOSITORY'))
     parser.add_argument('--app-binary', type=Path, default=os.environ.get('E2E_APP_BINARY'))
     parser.add_argument('--daemon-bundle', type=Path, default=os.environ.get('E2E_DAEMON_BUNDLE'))
-    parser.add_argument('--push-probe', type=Path, default=os.environ.get('E2E_PUSH_PROBE'))
     args = parser.parse_args()
     for name, value in vars(args).items():
         if value is None:
             parser.error(f'{name.replace("_", "-")} is required')
     for path in (args.public_key, args.incus_ca, args.incus_cert, args.incus_key,
-                 args.app_binary, args.push_probe):
+                 args.app_binary):
         if not path.is_file():
             parser.error(f'missing required file: {path}')
-    for path in (args.app_binary, args.push_probe):
+    for path in (args.app_binary,):
         if not os.access(path, os.X_OK):
             parser.error(f'file is not executable: {path}')
     if not args.repository.is_dir():

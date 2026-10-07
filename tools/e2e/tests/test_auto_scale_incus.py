@@ -62,7 +62,6 @@ class AutoScaleIncusTests(unittest.TestCase):
             getattr(runner, name).side_effect = lambda step=name: calls.append(step)
         runner.release_port.side_effect = lambda: calls.append('release_port')
         runner.measure_push.side_effect = lambda: (calls.append('measure_push') or {
-            'profile': 'release', 'daemonSha256': runner.digest,
             'pushToEventMs': [auto_scale.PUSH_BUDGET_MS - 1] * auto_scale.MINIMUM_PUSH_SAMPLES,
         })
         with redirect_stdout(io.StringIO()) as output:
@@ -76,7 +75,6 @@ class AutoScaleIncusTests(unittest.TestCase):
         calls = []
         runner = Mock(digest='a' * 64)
         runner.measure_push.return_value = {
-            'profile': 'release', 'daemonSha256': runner.digest,
             'pushToEventMs': [auto_scale.PUSH_BUDGET_MS - 1]
                              * (auto_scale.MINIMUM_PUSH_SAMPLES - 1)
                              + [auto_scale.PUSH_BUDGET_MS + 1],
@@ -141,45 +139,66 @@ class AutoScaleIncusTests(unittest.TestCase):
             runner.vm.assert_called_once_with('status')
 
     def test_scale_fixture_is_copied_into_qemu_and_counted_before_probe(self):
-        runner = object.__new__(auto_scale.ScaleRunner)
-        runner.port = 2222
-        runner.args = Mock(repository=Path('/tmp/large.git'), push_probe=Path('/tmp/probe'),
-                           daemon_bundle=Path('/tmp/bundle'))
-        runner.environment = {'GITVANE_REMOTE_VM_PORT_OWNER': 'this-run'}
-        runner.metadata = Mock(return_value={
-            'ssh_key': '/tmp/key', 'known_hosts': '/tmp/hosts',
-            'repo_path': '/home/gitvane/fixture-repo',
-        })
-        count = str(auto_scale_incus.MINIMUM_COMMITS)
-        runner.command = Mock(side_effect=['true', count, '', count, '{}'])
-        runner.provision_scale_fixture()
-        transfer = runner.command.call_args_list[2]
-        self.assertEqual(transfer.args[0][0], 'scp')
-        self.assertEqual(transfer.args[0][-1],
-                         f'{auto_scale.VM_SSH_USER}@{auto_scale.VM_SSH_HOST}:'
-                         f'{auto_scale.GUEST_SCALE_REPOSITORY}')
-        guest_count = runner.command.call_args_list[3]
-        self.assertEqual(guest_count.args[0][-6:],
-                         ['git', '-C', auto_scale.GUEST_SCALE_REPOSITORY,
-                          'rev-list', '--count', '--all'])
-        runner.measure_push()
-        self.assertEqual(runner.command.call_args.kwargs['environment']['GITVANE_LIVE_REPO_PATH'],
-                         auto_scale.GUEST_SCALE_REPOSITORY)
+        with tempfile.TemporaryDirectory() as directory:
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.port = 2222
+            runner.digest = 'a' * 64
+            runner.args = Mock(repository=Path(directory), daemon_bundle=Path('/tmp/bundle'))
+            runner.environment = {'GITVANE_REMOTE_VM_PORT_OWNER': 'this-run'}
+            runner.metadata = Mock(return_value={
+                'ssh_key': '/tmp/key', 'known_hosts': '/tmp/hosts',
+                'repo_path': '/home/gitvane/fixture-repo',
+            })
+            count = str(auto_scale_incus.MINIMUM_COMMITS)
+            runner.command = Mock(side_effect=['true', count, '', count, '', '{}'])
+            runner.provision_scale_fixture()
+            transfer = runner.command.call_args_list[2]
+            self.assertEqual(transfer.args[0][0], 'scp')
+            self.assertEqual(transfer.args[0][-1],
+                             f'{auto_scale.VM_SSH_USER}@{auto_scale.VM_SSH_HOST}:'
+                             f'{auto_scale.GUEST_SCALE_REPOSITORY}')
+            guest_count = runner.command.call_args_list[3]
+            self.assertEqual(guest_count.args[0][-6:],
+                             ['git', '-C', auto_scale.GUEST_SCALE_REPOSITORY,
+                              'rev-list', '--count', '--all'])
+            runner.measure_push()
+            self.assertEqual(runner.command.call_args_list[4].args[0][-1],
+                             f'{auto_scale.VM_SSH_USER}@{auto_scale.VM_SSH_HOST}:'
+                             f'{auto_scale.GUEST_DAEMON}')
+            probe = runner.command.call_args_list[5]
+            self.assertEqual(probe.args[0][-3:],
+                             [auto_scale.GUEST_DAEMON, auto_scale.GUEST_SCALE_REPOSITORY,
+                              runner.digest])
+            self.assertEqual(probe.kwargs['input_text'], auto_scale.PUSH_PROBE.read_text())
 
     def test_scale_fixture_rejects_qemu_count_mismatch_before_probe(self):
-        runner = object.__new__(auto_scale.ScaleRunner)
-        runner.port = 2222
-        runner.args = Mock(repository=Path('/tmp/large.git'))
-        runner.environment = {}
-        runner.metadata = Mock(return_value={'ssh_key': '/tmp/key', 'known_hosts': '/tmp/hosts'})
-        runner.command = Mock(side_effect=['true', str(auto_scale_incus.MINIMUM_COMMITS), '', '8'])
-        with self.assertRaisesRegex(RuntimeError, 'QEMU scale fixture commit count mismatch'):
-            runner.provision_scale_fixture()
-        self.assertFalse(hasattr(runner, 'guest_repository'))
+        with tempfile.TemporaryDirectory() as directory:
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.port = 2222
+            runner.args = Mock(repository=Path(directory))
+            runner.environment = {}
+            runner.metadata = Mock(return_value={'ssh_key': '/tmp/key', 'known_hosts': '/tmp/hosts'})
+            runner.command = Mock(side_effect=['true', str(auto_scale_incus.MINIMUM_COMMITS), '', '8'])
+            with self.assertRaisesRegex(RuntimeError, 'QEMU scale fixture commit count mismatch'):
+                runner.provision_scale_fixture()
+            self.assertFalse(hasattr(runner, 'guest_repository'))
+
+    def test_scale_fixture_refuses_symlink_before_transfer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'objects').mkdir()
+            (root / 'objects' / 'outside').symlink_to(root.parent, target_is_directory=True)
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.args = Mock(repository=root)
+            runner.metadata = Mock(return_value={})
+            runner.command = Mock()
+            with self.assertRaisesRegex(RuntimeError, 'contains a symlink'):
+                runner.provision_scale_fixture()
+            runner.command.assert_not_called()
 
     def test_timed_out_probe_kills_and_reaps_process_group(self):
         runner = object.__new__(auto_scale.ScaleRunner)
-        runner.probe_groups = []
+        runner.probe_groups = Mock()
         process = Mock(pid=73)
         timeout = subprocess.TimeoutExpired(['probe'], 1)
         process.communicate.side_effect = [timeout, ('', ''), ('', '')]
@@ -194,7 +213,7 @@ class AutoScaleIncusTests(unittest.TestCase):
             unittest.mock.call(73, auto_scale.signal.SIGKILL),
         ])
         self.assertEqual(process.communicate.call_count, 3)
-        self.assertEqual(runner.probe_groups, [73])
+        runner.probe_groups.append.assert_called_once_with(73)
 
     def test_shutdown_without_metadata_still_stops_owned_qemu(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -207,60 +226,81 @@ class AutoScaleIncusTests(unittest.TestCase):
 
     def test_push_probe_process_group_is_recorded(self):
         runner = object.__new__(auto_scale.ScaleRunner)
-        runner.probe_groups = []
+        runner.probe_groups = Mock()
         process = Mock(pid=73, returncode=0)
         process.communicate.return_value = ('probe result', '')
         with patch.object(auto_scale.subprocess, 'Popen', return_value=process) as launch:
             self.assertEqual(runner.command(['probe'], 5, track_process_group=True), 'probe result')
-        self.assertEqual(runner.probe_groups, [73])
+        runner.probe_groups.append.assert_called_once_with(73)
         self.assertTrue(launch.call_args.kwargs['start_new_session'])
 
     def test_scale_audit_rejects_background_probe_descendants(self):
         with tempfile.TemporaryDirectory() as directory:
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.boot_attempted = False
-            runner.probe_groups = [73, 83]
+            runner.probe_groups = Mock(roots=[73, 83])
             runner.command = Mock()
-            for group in runner.probe_groups:
+            for group in runner.probe_groups.roots:
                 with self.subTest(group=group):
-                    runner.command.return_value = f'999 {group} child child --background'
+                    runner.command.return_value = f'999 1 {group} child child --background'
+                    runner.probe_groups.snapshot.return_value = [runner.command.return_value]
                     with patch.object(auto_scale.Path, 'home', return_value=Path(directory)):
                         with patch.object(auto_scale, 'HOST_PROCESS_AUDIT_TIMEOUT_SECONDS', 0):
-                            with self.assertRaisesRegex(RuntimeError, 'probe process groups remain'):
+                            with self.assertRaisesRegex(RuntimeError, 'probe descendants remain'):
                                 runner.audit_host()
 
-    def test_auto_scale_rejects_unverified_probe_result(self):
-        valid = {
-            'profile': 'release', 'daemonSha256': 'a' * 64,
-            'pushToEventMs': [auto_scale.PUSH_BUDGET_MS] * auto_scale.MINIMUM_PUSH_SAMPLES,
-        }
+    def test_host_audit_tracks_child_after_new_session_and_reparenting(self):
+        first = '73 1 73 probe probe\n84 73 84 child child --detach'
+        second = '84 1 84 child child --detach'
+        tracked, initial = auto_scale.descendants(first, [73], set())
+        self.assertEqual(len(initial), 2)
+        tracked, remaining = auto_scale.descendants(second, [73], tracked)
+        self.assertEqual(tracked, {73, 84})
+        self.assertEqual(remaining, ['84 1 84 child child --detach'])
+
+    def test_host_audit_rejects_reparented_child_in_another_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.boot_attempted = False
+            tracker = Mock(roots=[73], known={73, 84})
+            tracker.snapshot.side_effect = lambda output: auto_scale.descendants(
+                output, tracker.roots, tracker.known)[1]
+            runner.probe_groups = tracker
+            runner.command = Mock(return_value='84 1 84 child child --detach')
+            with patch.object(auto_scale.Path, 'home', return_value=Path(directory)):
+                with patch.object(auto_scale, 'HOST_PROCESS_AUDIT_TIMEOUT_SECONDS', 0):
+                    with self.assertRaisesRegex(RuntimeError, 'probe descendants remain'):
+                        runner.audit_host()
+
+    def test_auto_scale_rejects_invalid_measurements(self):
+        valid = {'pushToEventMs': [auto_scale.PUSH_BUDGET_MS]
+                 * auto_scale.MINIMUM_PUSH_SAMPLES}
         cases = [
-            {**valid, 'profile': 'debug'},
-            {**valid, 'daemonSha256': 'b' * 64},
             {**valid, 'pushToEventMs': []},
             {**valid, 'pushToEventMs': [True] * auto_scale.MINIMUM_PUSH_SAMPLES},
         ]
-        self.assertEqual(len(cases), 4)
+        self.assertEqual(len(cases), 2)
         for result in cases:
             with self.subTest(result=result):
                 with self.assertRaises(RuntimeError):
-                    auto_scale.assert_release_push(result, valid['daemonSha256'])
+                    auto_scale.assert_release_push(result)
 
     def test_auto_scale_audits_qemu_process_and_host_staging(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.boot_attempted = True
-            runner.probe_groups = []
+            runner.probe_groups = Mock(roots=[])
+            runner.probe_groups.snapshot.return_value = []
             runner.run_dir = home / 'run' / '2222'
             runner.command = Mock(return_value=(
-                f'42 42 qemu-system-x86_64 qemu-system-x86_64 '
+                f'42 1 42 qemu-system-x86_64 qemu-system-x86_64 '
                 f'-drive file={runner.run_dir / "overlay.qcow2"}'
             ))
             with patch.object(auto_scale.Path, 'home', return_value=home):
                 with self.assertRaisesRegex(RuntimeError, 'QEMU process remains'):
                     runner.audit_host()
-                runner.command.return_value = '1 1 python3 python3 worker.py'
+                runner.command.return_value = '1 0 1 python3 python3 worker.py'
                 staging = home / '.gitvane-stage-leftover'
                 staging.mkdir()
                 with self.assertRaisesRegex(RuntimeError, 'staging directories remain'):

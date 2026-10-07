@@ -1,0 +1,111 @@
+import hashlib
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
+
+
+SOURCE = Path(__file__).resolve().parents[1] / 'auto_scale_push.py'
+SPEC = importlib.util.spec_from_file_location('auto_scale_push', SOURCE)
+auto_scale_push = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(auto_scale_push)
+
+
+class ScalePushProbeTests(unittest.TestCase):
+    def test_measure_pushes_each_commit_and_waits_for_matching_daemon_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory) / 'scale.git'
+            welcome = {'sessionId': 's' * 32, 'incarnation': 'i' * 32}
+            grant = {'grantId': 'g' * 32}
+            commands = []
+            heads = ['old-head'] + [f'new-head-{index}'
+                                    for index in range(auto_scale_push.SAMPLES)]
+            next_commit = iter(heads[1:])
+            def checked(command, **kwargs):
+                commands.append(command)
+                if 'symbolic-ref' in command:
+                    return 'refs/heads/main'
+                if 'hash-object' in command:
+                    return 'empty-tree'
+                if 'commit-tree' in command:
+                    return next(next_commit)
+                if 'rev-parse' in command:
+                    return heads.pop(0)
+                return ''
+            with patch.object(auto_scale_push, 'checked', side_effect=checked):
+                with patch.object(auto_scale_push, 'wait_for_head',
+                                  side_effect=[(1000000, 1)]
+                                  + [(2000000 + index, index + 2)
+                                     for index in range(auto_scale_push.SAMPLES)]) as wait:
+                    with patch.object(auto_scale_push.time, 'monotonic_ns', return_value=2000000):
+                        samples = auto_scale_push.measure(repository, Mock(), welcome,
+                                                          grant, Path(directory))
+            pushes = [command for command in commands if 'push' in command]
+            self.assertEqual(len(pushes), auto_scale_push.SAMPLES)
+            self.assertEqual(len(samples), auto_scale_push.SAMPLES)
+            self.assertEqual(wait.call_count, auto_scale_push.SAMPLES + 1)
+            self.assertEqual(wait.call_args_list[0].args[3], 'old-head')
+            self.assertEqual([entry.args[3] for entry in wait.call_args_list[1:]],
+                             [f'new-head-{index}' for index in range(auto_scale_push.SAMPLES)])
+            self.assertEqual([entry.args[5] for entry in wait.call_args_list[1:]],
+                             ['refs/heads/main'] * auto_scale_push.SAMPLES)
+            self.assertTrue(all(sample <= auto_scale_push.PUSH_BUDGET_MS for sample in samples))
+
+    def test_matching_invalidation_requires_ref_change_and_exact_head(self):
+        welcome = {'sessionId': 's' * 32, 'incarnation': 'i' * 32}
+        grant = {'grantId': 'g' * 32}
+        base = {'method': 'repository.invalidated', 'protocolVersion':
+                auto_scale_push.PROTOCOL_VERSION, 'sessionId': welcome['sessionId'],
+                'incarnation': welcome['incarnation'], 'grantId': grant['grantId'],
+                'kind': 'changed', 'updatedRefs': ['refs/heads/main']}
+        with patch.object(auto_scale_push, 'receive_json', side_effect=[
+                {**base, 'sequence': '1', 'headOid': 'old'},
+                {**base, 'sequence': '2', 'headOid': 'new'}]):
+            received, sequence = auto_scale_push.wait_for_head(
+                Mock(), welcome, grant, 'new', 0, 'refs/heads/main')
+        self.assertGreater(received, 0)
+        self.assertEqual(sequence, 2)
+        with patch.object(auto_scale_push, 'receive_json', return_value={
+                **base, 'sequence': '3', 'headOid': 'new', 'updatedRefs': []}):
+            with self.assertRaisesRegex(RuntimeError, 'incomplete'):
+                auto_scale_push.wait_for_head(
+                    Mock(), welcome, grant, 'new', 2, 'refs/heads/main')
+
+    def test_guest_binary_digest_is_checked_before_daemon_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'daemon'
+            binary.write_bytes(b'wrong binary')
+            with patch.object(auto_scale_push.subprocess, 'Popen') as launch:
+                with self.assertRaisesRegex(RuntimeError, 'digest differs'):
+                    auto_scale_push.run(binary, Path(directory), 'a' * 64)
+            launch.assert_not_called()
+
+    def test_verified_binary_starts_daemon_and_stops_it_after_measurement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'daemon'
+            binary.write_bytes(b'release binary')
+            digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+            process = Mock(pid=42, returncode=0)
+            process.poll.return_value = None
+            connection = MagicMock()
+            catalog = {'grantId': 'g' * 32, 'repositoryPath': str(Path(directory))}
+            identity = json.dumps({'product': 'gitvane-daemon',
+                                   'protocolVersion': auto_scale_push.PROTOCOL_VERSION})
+            with patch.object(auto_scale_push, 'checked', return_value=identity) as checked:
+                with patch.object(auto_scale_push.subprocess, 'Popen', return_value=process) as launch:
+                    with patch.object(auto_scale_push.Path, 'home', return_value=Path(directory)):
+                        with patch.object(auto_scale_push.Path, 'exists', side_effect=[True, False]):
+                            with patch.object(auto_scale_push, 'connect_daemon', return_value=(
+                                    connection, {'sessionId': 's' * 32}, catalog)):
+                                with patch.object(auto_scale_push, 'measure',
+                                                  return_value=[1] * auto_scale_push.SAMPLES) as measure:
+                                    with patch.object(auto_scale_push.os, 'killpg') as kill:
+                                        samples = auto_scale_push.run(binary, Path(directory), digest)
+            self.assertEqual(samples, [1] * auto_scale_push.SAMPLES)
+            checked.assert_called_once_with([str(binary), '--probe'])
+            self.assertEqual(launch.call_args.args[0][0], str(binary))
+            measure.assert_called_once()
+            kill.assert_called_once_with(42, auto_scale_push.signal.SIGTERM)
+            process.communicate.assert_called_once()

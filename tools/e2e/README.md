@@ -73,27 +73,17 @@ audits guest processes, staging directories, and QEMU run state during teardown.
 It retains the QEMU port reservation if cleanup fails. Set the Incus variables
 above, `E2E_SCALE_REPOSITORY` to a local bare million-commit repository,
 `E2E_APP_BINARY` to a Dagger-built debug QA MCP executable,
-`E2E_DAEMON_BUNDLE` to a release Linux daemon bundle, and `E2E_PUSH_PROBE` to
-an executable live push probe. The QEMU runner uses `tools/remote-vm/vm` and
+`E2E_DAEMON_BUNDLE` to a release Linux daemon bundle. The QEMU runner uses `tools/remote-vm/vm` and
 its pinned image, key injection, and SSH host key. It requires the matching
 QEMU, SSH, and cloud-init seed tools on the host.
 
-The push probe receives `GITVANE_LIVE_SSH_HOST`, `GITVANE_LIVE_SSH_PORT`,
-`GITVANE_LIVE_SSH_USER`, `GITVANE_LIVE_SSH_KEY`,
-`GITVANE_LIVE_SSH_KNOWN_HOSTS`, `GITVANE_LIVE_REPO_PATH`, and
-`GITVANE_LIVE_DAEMON_BUNDLE`. It must deploy and start that bundle's release
-daemon in the VM, push at least seven commits to the watched repository, wait
-for the matching client invalidation after each push, stop the daemon, and
-write one JSON object to stdout:
-
-```json
-{"profile":"release","daemonSha256":"<bundle sha256>","pushToEventMs":[100,101,102,103,104,105,106]}
-```
-
-The combined runner verifies the bundle manifest and digest, checks every
-sample is finite and at most 150 ms, and rejects missing or debug-profile
-measurements. The probe is supplied externally because the live VM timing
-measurement has not been run in this worktree. The Incus fixture, local UI
+The repository-owned `auto_scale_push.py` is sent to the guest over the pinned
+SSH connection. It verifies the copied release daemon digest, starts the daemon,
+authenticates to its socket, and waits for an initial watch event. It then pushes
+seven commits to the guest's disposable repository copy and measures each
+matching head invalidation after the completed push. The probe stops the daemon
+and checks that its socket is removed. The runner rejects non-finite or over
+150 ms measurements. The Incus fixture, local UI
 repository, and QEMU push repository are independently provisioned; their
 checks do not imply that the debug UI opened the guest's repository.
 

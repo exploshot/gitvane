@@ -434,9 +434,6 @@ pub enum Error {
     )]
     ProviderAccountInUse { connection_id: String },
 
-    #[error("provider account {connection_id} OAuth access is unavailable; re-authenticate")]
-    ProviderOAuthUnavailable { connection_id: String },
-
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
 

@@ -34,6 +34,10 @@ const REFRESH_TOO_SOON: &str =
 const REFRESH_SATURATED: &str = "the provider refresh limiter is saturated; retry shortly";
 
 pub type MetadataFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+pub type RefreshLockFuture<'a> = Pin<Box<dyn Future<Output = Result<Box<dyn Send>>> + Send + 'a>>;
+pub trait OAuthRefreshLock: Send + Sync {
+    fn acquire(&self, scope: &AccountScope) -> RefreshLockFuture<'_>;
+}
 pub trait OAuthMetadataSink: Send + Sync {
     fn record(&self, scope: AccountScope, record: ProviderOAuthGrantRecord) -> MetadataFuture<'_>;
 }
@@ -60,6 +64,7 @@ pub struct OAuthSessionParts {
     pub transport: Arc<dyn HttpTransport>,
     pub clock: Arc<dyn Clock>,
     pub refresh_limiter: Arc<RefreshLimiter>,
+    pub refresh_lock: Option<Arc<dyn OAuthRefreshLock>>,
 }
 
 pub struct PreparedSession {
@@ -194,12 +199,29 @@ impl OAuthSession {
 
     async fn rotate(&self, seen: u64) -> Result<ApiToken> {
         let _serialized = self.rotation.lock().await;
+        let _account_lock = match &self.parts.refresh_lock {
+            Some(lock) => Some(lock.acquire(&self.parts.scope).await?),
+            None => None,
+        };
         let refresh = {
             let mut state = self.state.lock().await;
             let active = self.active(&mut state)?;
             self.repair(active).await?;
             if active.generation != seen {
                 return active.envelope.access().to_api_token();
+            }
+            if self.parts.refresh_lock.is_some() {
+                let current = self.parts.credentials.load(&self.parts.scope)?;
+                if current.binding() != &binding(&self.parts) {
+                    return Err(invalid_session());
+                }
+                if current != active.envelope {
+                    active.envelope = current;
+                    active.generation = active.generation.saturating_add(1);
+                    if !self.is_stale(active.envelope.expires_at())? {
+                        return active.envelope.access().to_api_token();
+                    }
+                }
             }
             active.envelope.refresh().cloned().ok_or_else(|| Error::Provider {
                 provider: self.parts.config.kind().label().to_owned(),

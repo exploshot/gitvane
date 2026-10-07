@@ -159,6 +159,7 @@ impl Fixture {
             transport: self.transport.clone(),
             clock: self.clock.clone(),
             refresh_limiter: self.refresh_limiter.clone(),
+            refresh_lock: None,
         }
     }
     fn session(&self) -> Arc<OAuthSession> {

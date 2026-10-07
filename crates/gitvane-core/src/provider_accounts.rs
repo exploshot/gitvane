@@ -11,7 +11,8 @@ use providers::oauth::secret::{
     OAuthCredentialEnvelope, OAuthCredentialStore, OsOAuthCredentialStore,
 };
 use providers::oauth::session::{
-    MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
+    MetadataFuture, OAuthMetadataSink, OAuthRefreshLock, OAuthSession, OAuthSessionParts,
+    RefreshLockFuture,
 };
 use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig, origin::InstanceOrigin,
@@ -37,6 +38,7 @@ const ACCOUNT_MISSING: &str = "provider account is not configured";
 const PROFILE_MISSING: &str = "Provider profile does not exist";
 const PENDING_ACCOUNT: &str = "pending";
 const PROFILE_TABLE: &str = "provider_profiles_v1";
+const REFRESH_LOCK_TASK_FAILED: &str = "Provider refresh lock task failed";
 const CREDENTIAL_TASK_FAILED: &str =
     "Provider credential task failed; reconnect to inspect saved state";
 
@@ -81,35 +83,22 @@ pub fn admit_provider_issue_repository(
     Ok(())
 }
 
-pub fn cli_read_token(
-    profile: &ProviderProfile,
-    supplied: Option<ApiToken>,
-    credentials: &dyn ApiCredentialStore,
-    oauth_credentials: &dyn OAuthCredentialStore,
-    clock: &dyn Clock,
-) -> Result<ApiToken> {
-    let Some(record) = profile.oauth.as_ref() else {
-        return headless_token(profile, supplied, credentials);
-    };
-    if let Some(token) = supplied {
-        return Ok(token);
+struct StoreOAuthRefreshLock {
+    lock: store::ProviderRefreshLock,
+}
+
+impl OAuthRefreshLock for StoreOAuthRefreshLock {
+    fn acquire(&self, scope: &identity::AccountScope) -> RefreshLockFuture<'_> {
+        let lock = self.lock.clone();
+        let connection_id = scope.id();
+        Box::pin(async move {
+            let guard =
+                tokio::task::spawn_blocking(move || lock.acquire(&connection_id)).await.map_err(
+                    |_| Error::Validation { reason: REFRESH_LOCK_TASK_FAILED.to_owned() },
+                )??;
+            Ok(Box::new(guard) as Box<dyn Send>)
+        })
     }
-    let unavailable =
-        || Error::ProviderOAuthUnavailable { connection_id: profile.account.connection_id.clone() };
-    let scope = profile_scope(profile)?;
-    let envelope = oauth_credentials.load(&scope).map_err(|_| unavailable())?;
-    if envelope.binding().scope_id != scope.id()
-        || envelope.binding().client_id != record.client_id
-        || envelope.binding().grant != record.grant
-    {
-        return Err(unavailable());
-    }
-    if let Some(expiry) = envelope.expires_at() {
-        if expiry <= clock.unix_seconds()? {
-            return Err(unavailable());
-        }
-    }
-    envelope.access().to_api_token()
 }
 
 struct ProfileMetadataSink {
@@ -145,8 +134,17 @@ pub fn session_dependencies(
     oauth_credentials: Arc<dyn OAuthCredentialStore>,
 ) -> Result<Arc<SessionDependencies>> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    session_dependencies_with_clock(database, oauth_credentials, clock)
+}
+
+fn session_dependencies_with_clock(
+    database: Arc<store::SqlStore>,
+    oauth_credentials: Arc<dyn OAuthCredentialStore>,
+    clock: Arc<dyn Clock>,
+) -> Result<Arc<SessionDependencies>> {
     Ok(Arc::new(SessionDependencies {
         oauth_credentials,
+        refresh_lock: Arc::new(StoreOAuthRefreshLock { lock: database.provider_refresh_lock() }),
         metadata: Arc::new(ProfileMetadataSink { database }),
         refresh_limiter: oauth_refresh_limiter(Arc::clone(&clock))?,
         clock,
@@ -196,6 +194,7 @@ pub async fn prepare_oauth_connection(
             transport: Arc::clone(&transport),
             clock: Arc::clone(&sessions.clock),
             refresh_limiter: Arc::clone(&sessions.refresh_limiter),
+            refresh_lock: Some(Arc::clone(&sessions.refresh_lock)),
         },
         completion.token,
     )?;
@@ -430,7 +429,7 @@ pub struct Session {
 
 impl Session {
     pub async fn open(
-        store: &store::SqlStore,
+        store: Arc<store::SqlStore>,
         connection_id: &str,
         supplied: Option<ApiToken>,
     ) -> Result<Self> {
@@ -439,29 +438,35 @@ impl Session {
             connection_id,
             supplied,
             &OsApiCredentialStore,
-            &OsOAuthCredentialStore,
-            &SystemClock,
+            Arc::new(OsOAuthCredentialStore),
+            Arc::new(SystemClock),
             &SystemProviderTransportFactory,
         )
         .await
     }
 
     pub async fn open_with_dependencies(
-        store: &store::SqlStore,
+        store: Arc<store::SqlStore>,
         connection_id: &str,
         supplied: Option<ApiToken>,
         credentials: &dyn ApiCredentialStore,
-        oauth_credentials: &dyn OAuthCredentialStore,
-        clock: &dyn Clock,
+        oauth_credentials: Arc<dyn OAuthCredentialStore>,
+        clock: Arc<dyn Clock>,
         transport_factory: &dyn ProviderTransportFactory,
     ) -> Result<Self> {
-        let profile = store::get_provider_profile(store, connection_id)?.ok_or_else(|| {
+        let profile = store::get_provider_profile(&store, connection_id)?.ok_or_else(|| {
             Error::RecordNotFound { table: ACCOUNT_TABLE, detail: ACCOUNT_MISSING.to_owned() }
         })?;
-        let token = cli_read_token(&profile, supplied, credentials, oauth_credentials, clock)?;
+        let sessions =
+            session_dependencies_with_clock(Arc::clone(&store), oauth_credentials, clock)?;
+        let credential = match (profile.oauth.as_ref(), supplied) {
+            (_, Some(token)) => AdapterCredential::Token(token),
+            (Some(_), None) => AdapterCredential::Stored { credentials, sessions: &sessions },
+            (None, None) => AdapterCredential::Token(headless_token(&profile, None, credentials)?),
+        };
         let restored = restore_adapter_with_transport(
             &profile,
-            AdapterCredential::Token(token),
+            credential,
             transport_factory.for_profile(&profile)?,
         )?;
         restored.adapter.verify_connection().await?;

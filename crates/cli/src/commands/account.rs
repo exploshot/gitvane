@@ -287,14 +287,14 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
             )
         }
         ProviderAccountCommand::Map { connection_id, full_path, token_env } => {
-            let store = provider_store()?;
+            let store = Arc::new(provider_store()?);
             let supplied = token_env
                 .map(|name| token(&name, &connection_id))
                 .transpose()?
                 .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
                 .transpose()?;
             let session =
-                gitvane_core::provider_accounts::Session::open(&store, &connection_id, supplied)
+                gitvane_core::provider_accounts::Session::open(store, &connection_id, supplied)
                     .await?;
             let mapped = session.map(&full_path).await?;
             Output::new(

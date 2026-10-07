@@ -177,6 +177,7 @@ thread_local! {
 }
 
 pub struct SqlStore {
+    path: PathBuf,
     sender: Option<mpsc::Sender<Job>>,
     worker: Option<std::thread::JoinHandle<()>>,
     bus_enabled: bool,
@@ -345,12 +346,13 @@ fn start_store(
         WorkerState {
             connection: Some(connection),
             gui_owner_lock,
-            path,
+            path: path.clone(),
             closed: false,
             schema_policy,
         },
     )?;
     Ok(SqlStore {
+        path,
         sender: Some(sender),
         worker: Some(worker),
         bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
@@ -665,6 +667,10 @@ impl GuiBusStore {
 }
 
 impl SqlStore {
+    pub fn provider_refresh_lock(&self) -> crate::ProviderRefreshLock {
+        crate::ProviderRefreshLock::new(self.path.clone())
+    }
+
     pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
         self.bus_with_clock(Arc::new(SystemBusClock))
     }

@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::Arc;
 
 use clap::Subcommand;
@@ -17,6 +18,9 @@ use crate::target::Target;
 
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const TRACKER_TOKEN_ENV_MISSING: &str = "issue tracker token environment variable is unavailable";
+const MAX_INLINE_TRACKER_ASSETS: usize = 8;
+const MAX_INLINE_TRACKER_BYTES: usize = 32 * 1024;
+const INLINE_ASSET_LIMIT_REACHED: &str = "inline asset limit reached";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum IssueCommand {
@@ -119,15 +123,91 @@ pub enum TrackerCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    #[command(about = "Retrieve an issue attachment as base64")]
-    Asset {
-        #[arg(long, value_parser = crate::parse_text)]
-        connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
-        issue_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
-        asset_id: String,
-    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlineTrackerAsset {
+    asset_id: String,
+    base64: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlineTrackerAssetUnavailable {
+    asset_id: String,
+    reason: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackerPreviewWithAssets {
+    #[serde(flatten)]
+    pub outcome: TrackerIssueOutcome,
+    pub assets: Vec<InlineTrackerAsset>,
+    pub unavailable_assets: Vec<InlineTrackerAssetUnavailable>,
+}
+
+pub async fn inline_preview_assets<F, Fut>(
+    mut outcome: TrackerIssueOutcome,
+    mut fetch: F,
+) -> TrackerPreviewWithAssets
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<Vec<u8>, Error>>,
+{
+    let mut assets = Vec::new();
+    let mut unavailable_assets = Vec::new();
+    let mut total_bytes = 0;
+    let mut attempted_assets = 0;
+    if let TrackerIssueOutcome::Found { issue } = &mut outcome {
+        let mut references = Vec::new();
+        if let Some(asset) = issue.project.icon.take() {
+            references.push((asset, true, 0));
+        }
+        for (index, assignee) in issue.assignees.iter_mut().enumerate() {
+            if let Some(asset) = assignee.avatar.take() {
+                references.push((asset, false, index));
+            }
+        }
+        for (asset, project, index) in references {
+            let asset_id = asset.asset_id.clone();
+            if attempted_assets >= MAX_INLINE_TRACKER_ASSETS
+                || total_bytes >= MAX_INLINE_TRACKER_BYTES
+            {
+                unavailable_assets.push(InlineTrackerAssetUnavailable {
+                    asset_id,
+                    reason: INLINE_ASSET_LIMIT_REACHED.to_owned(),
+                });
+                continue;
+            }
+            attempted_assets += 1;
+            match fetch(asset_id.clone()).await {
+                Ok(bytes) if bytes.len() <= MAX_INLINE_TRACKER_BYTES - total_bytes => {
+                    total_bytes += bytes.len();
+                    assets.push(InlineTrackerAsset {
+                        asset_id,
+                        base64: base64::Engine::encode(
+                            &base64::engine::general_purpose::STANDARD,
+                            bytes,
+                        ),
+                    });
+                    if project {
+                        issue.project.icon = Some(asset);
+                    } else {
+                        issue.assignees[index].avatar = Some(asset);
+                    }
+                }
+                Ok(_) => unavailable_assets.push(InlineTrackerAssetUnavailable {
+                    asset_id,
+                    reason: INLINE_ASSET_LIMIT_REACHED.to_owned(),
+                }),
+                Err(error) => unavailable_assets
+                    .push(InlineTrackerAssetUnavailable { asset_id, reason: error.to_string() }),
+            }
+        }
+    }
+    TrackerPreviewWithAssets { outcome, assets, unavailable_assets }
 }
 
 #[derive(Serialize)]
@@ -349,15 +429,33 @@ async fn run_repository_tracker(
         TrackerCommand::Preview { connection_id, issue_id } => {
             let result = issue_trackers::preview_admitted(
                 service,
-                repo_path,
-                connection_id,
-                issue_id,
+                repo_path.clone(),
+                connection_id.clone(),
+                issue_id.clone(),
                 |store, repo_path| async move {
                     bindings(store, repo_path).await.map_err(Failure::from)
                 },
             )
             .await?;
-            Output::new("issue.tracker.preview", &result, preview_text(&result))
+            let result = inline_preview_assets(result, |asset_id| {
+                let repo_path = repo_path.clone();
+                let connection_id = connection_id.clone();
+                let issue_id = issue_id.clone();
+                async move {
+                    issue_trackers::asset_admitted(
+                        service,
+                        repo_path,
+                        connection_id,
+                        issue_id,
+                        asset_id,
+                        bindings,
+                    )
+                    .await
+                }
+            })
+            .await;
+            let text = preview_text(&result.outcome);
+            Output::new("issue.tracker.preview", &result, text)
         }
         TrackerCommand::Assigned { connection_id, project_key, offset } => {
             let result = issue_trackers::list_assigned_admitted(
@@ -383,20 +481,6 @@ async fn run_repository_tracker(
             .await?;
             Output::new("issue.tracker.open", &result, issue_list_text(&result))
         }
-        TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
-            let bytes = issue_trackers::asset_admitted(
-                service,
-                repo_path,
-                connection_id,
-                issue_id,
-                asset_id,
-                bindings,
-            )
-            .await?;
-            let encoded =
-                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes);
-            Output::new("issue.tracker.asset", &encoded, format!("{encoded}\n"))
-        }
         TrackerCommand::Connections
         | TrackerCommand::Connect { .. }
         | TrackerCommand::Disconnect { .. } => Err(Error::Validation {
@@ -407,7 +491,7 @@ async fn run_repository_tracker(
 }
 
 async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> {
-    let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
         ProviderIssueCommand::List { connection_id, repository, cursor, token_env } => {
             let supplied = token_env
@@ -415,9 +499,12 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                 .transpose()?
                 .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
                 .transpose()?;
-            let session =
-                gitvane_core::provider_accounts::Session::open(&store, &connection_id, supplied)
-                    .await?;
+            let session = gitvane_core::provider_accounts::Session::open(
+                Arc::clone(&store),
+                &connection_id,
+                supplied,
+            )
+            .await?;
             let mapped = session.map(&repository).await?;
             let result = session.issues(mapped, cursor).await?;
             let text = result
@@ -434,9 +521,12 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                 .transpose()?
                 .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
                 .transpose()?;
-            let session =
-                gitvane_core::provider_accounts::Session::open(&store, &connection_id, supplied)
-                    .await?;
+            let session = gitvane_core::provider_accounts::Session::open(
+                Arc::clone(&store),
+                &connection_id,
+                supplied,
+            )
+            .await?;
             let mapped = session.map(&repository).await?;
             let result = session.issue(mapped, number).await?;
             Output::new(

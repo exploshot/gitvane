@@ -1,9 +1,8 @@
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gitvane_core::provider_accounts::{
-    admit_provider_issue_repository, cli_read_token, refuse_oauth_replacement,
-};
+use gitvane_core::provider_accounts::{admit_provider_issue_repository, refuse_oauth_replacement};
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::profile_scope;
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
@@ -25,7 +24,7 @@ const CONNECTION_ID: &str = "github|https://api.github.com:443|1538";
 const ACCESS: &str = "ngg-1538-access";
 const REFRESH: &str = "ngg-1538-refresh";
 const NOW: i64 = 100;
-const FUTURE: i64 = NOW + 1;
+const FUTURE: i64 = NOW + 3600;
 const PAST: i64 = NOW - 1;
 
 fn profile(oauth: bool) -> ProviderProfile {
@@ -215,38 +214,19 @@ fn cli_oauth_replacement_refuses_an_existing_gui_credential() {
 }
 
 #[test]
-fn cli_oauth_read_uses_only_the_unexpired_access_token() {
-    let saved = saved_oauth(FUTURE);
-    assert!(cli_read_token(&profile(true), None, &NoApiCredentials, &saved, &FixedClock).is_ok());
-    assert_eq!(saved.reads.load(Ordering::SeqCst), 1);
-    assert_eq!(saved.writes.load(Ordering::SeqCst), 0);
-}
-
-#[test]
-fn cli_oauth_read_refuses_expiry_without_refreshing() {
-    let saved = saved_oauth(NOW);
-    let refusal =
-        cli_read_token(&profile(true), None, &NoApiCredentials, &saved, &FixedClock).err().unwrap();
-    assert!(
-        matches!(refusal, Error::ProviderOAuthUnavailable { connection_id } if connection_id == CONNECTION_ID)
-    );
-    assert_eq!(saved.reads.load(Ordering::SeqCst), 1);
-    assert_eq!(saved.writes.load(Ordering::SeqCst), 0);
-}
-
 #[tokio::test]
 async fn cli_oauth_profile_maps_and_reads_issues_without_a_supplied_token() {
     let directory = tempfile::tempdir().unwrap();
-    let database = store::open_app_sql_store(directory.path()).unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
     store::put_provider_profile(&database, &profile(true)).unwrap();
-    let saved = saved_oauth(FUTURE);
+    let saved = Arc::new(saved_oauth(FUTURE));
     let session = gitvane_core::provider_accounts::Session::open_with_dependencies(
-        &database,
+        database,
         CONNECTION_ID,
         None,
         &NoApiCredentials,
-        &saved,
-        &FixedClock,
+        saved.clone(),
+        Arc::new(FixedClock),
         &OAuthHttpFactory,
     )
     .await
@@ -258,4 +238,103 @@ async fn cli_oauth_profile_maps_and_reads_issues_without_a_supplied_token() {
     assert_eq!(session.issue(repository, 7).await.unwrap().title, "Signed-in issue");
     assert_eq!(saved.reads.load(Ordering::SeqCst), 1);
     assert_eq!(saved.writes.load(Ordering::SeqCst), 0);
+}
+
+struct RotatingOAuth {
+    envelope: Mutex<OAuthCredentialEnvelope>,
+    writes: AtomicUsize,
+}
+
+impl OAuthCredentialStore for RotatingOAuth {
+    fn load(&self, _: &AccountScope) -> Result<OAuthCredentialEnvelope> {
+        Ok(self.envelope.lock().unwrap().clone())
+    }
+
+    fn save(&self, _: &AccountScope, envelope: &OAuthCredentialEnvelope) -> Result<()> {
+        *self.envelope.lock().unwrap() = envelope.clone();
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Err(Error::Validation { reason: "unexpected disconnect".to_owned() })
+    }
+}
+
+struct RefreshHttp {
+    refreshes: Arc<AtomicUsize>,
+}
+
+impl HttpTransport for RefreshHttp {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let refreshes = Arc::clone(&self.refreshes);
+        Box::pin(async move {
+            let body = if request.url().path() == "/login/oauth/access_token" {
+                refreshes.fetch_add(1, Ordering::SeqCst);
+                serde_json::json!({
+                    "access_token": "rotated-access",
+                    "refresh_token": "rotated-refresh",
+                    "expires_in": 3600,
+                    "scope": "repo"
+                })
+            } else {
+                assert_eq!(
+                    request.headers().get("authorization").unwrap().to_str().unwrap(),
+                    "Bearer rotated-access"
+                );
+                serde_json::json!({"id": 1538, "login": "reviewer"})
+            };
+            Ok(HttpResponse {
+                status: StatusCode::OK,
+                headers: HeaderMap::new(),
+                body: body.to_string().into_bytes(),
+            })
+        })
+    }
+}
+
+struct RefreshHttpFactory {
+    refreshes: Arc<AtomicUsize>,
+}
+
+impl ProviderTransportFactory for RefreshHttpFactory {
+    fn for_profile(&self, _: &ProviderProfile) -> Result<Arc<dyn HttpTransport>> {
+        Ok(Arc::new(RefreshHttp { refreshes: Arc::clone(&self.refreshes) }))
+    }
+}
+
+#[tokio::test]
+async fn expired_cli_oauth_sessions_share_the_gui_account_refresh_lock() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    store::put_provider_profile(&database, &profile(true)).unwrap();
+    let saved = Arc::new(RotatingOAuth {
+        envelope: Mutex::new(saved_oauth(NOW).envelope),
+        writes: AtomicUsize::new(0),
+    });
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let factory = RefreshHttpFactory { refreshes: Arc::clone(&refreshes) };
+    let first = gitvane_core::provider_accounts::Session::open_with_dependencies(
+        Arc::clone(&database),
+        CONNECTION_ID,
+        None,
+        &NoApiCredentials,
+        saved.clone(),
+        Arc::new(FixedClock),
+        &factory,
+    );
+    let second = gitvane_core::provider_accounts::Session::open_with_dependencies(
+        Arc::clone(&database),
+        CONNECTION_ID,
+        None,
+        &NoApiCredentials,
+        saved.clone(),
+        Arc::new(FixedClock),
+        &factory,
+    );
+    let (first, second) = tokio::join!(first, second);
+    assert!(first.is_ok());
+    assert!(second.is_ok());
+    assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+    assert_eq!(saved.writes.load(Ordering::SeqCst), 1);
 }

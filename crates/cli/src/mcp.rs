@@ -1,3 +1,4 @@
+use crate::commands::account::{AccountCommand, ProviderAccountCommand};
 use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
@@ -52,7 +53,14 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.unbind",
     "feedback.submit",
 ];
-const PROVIDER_ISSUE_TOOLS: &[&str] = &["issue.provider.list", "issue.provider.show"];
+const GRANTED_PROVIDER_TOOLS: &[&str] =
+    &["account.provider.map", "issue.provider.list", "issue.provider.show"];
+const LOCAL_TRACKER_TOOLS: &[&str] = &[
+    "issue.tracker.bindings",
+    "issue.tracker.preview",
+    "issue.tracker.assigned",
+    "issue.tracker.open",
+];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
@@ -156,7 +164,8 @@ fn collect_tools(
             } else {
                 let name = path.join(".");
                 if !OPERATOR_ONLY_TOOLS.contains(&name.as_str())
-                    && (!PROVIDER_ISSUE_TOOLS.contains(&name.as_str())
+                    && (!LOCAL_TRACKER_TOOLS.contains(&name.as_str()) || global.remote.is_none())
+                    && (!GRANTED_PROVIDER_TOOLS.contains(&name.as_str())
                         || (global.remote.is_some() && global.grant.is_some()))
                 {
                     result.push(Tool {
@@ -863,6 +872,15 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
+    if let Command::Account {
+        command:
+            AccountCommand::Provider {
+                command: ProviderAccountCommand::Map { connection_id, full_path, .. },
+            },
+    } = &command
+    {
+        admit_provider_issue(global, connection_id, full_path).await?;
+    }
     if let Command::Issue { command: IssueCommand::Provider { command: provider } } = &command {
         let (connection_id, repository) = match provider {
             ProviderIssueCommand::List { connection_id, repository, .. }

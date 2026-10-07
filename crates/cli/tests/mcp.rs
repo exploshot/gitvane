@@ -54,6 +54,7 @@ impl Server {
             .arg("--grant")
             .arg(grant)
             .arg("mcp")
+            .env("GITVANE_DATA_DIR", runtime)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -99,7 +100,7 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
 }
 
 #[test]
-fn ungranted_mcp_withholds_provider_issue_tools() {
+fn ungranted_mcp_withholds_repository_provider_tools() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let initialized = server.send(&json!({
@@ -112,18 +113,17 @@ fn ungranted_mcp_withholds_provider_issue_tools() {
     assert!(tools.len() >= 1);
     for name in [
         "account.provider.list",
-        "account.provider.map",
         "issue.tracker.connections",
         "issue.tracker.bindings",
         "issue.tracker.preview",
         "issue.tracker.assigned",
         "issue.tracker.open",
-        "issue.tracker.asset",
         "feedback.kinds",
     ] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
     for name in [
+        "account.provider.map",
         "issue.provider.list",
         "issue.provider.show",
         "account.provider.connect",
@@ -147,18 +147,41 @@ fn ungranted_mcp_withholds_provider_issue_tools() {
         }}
     }));
     assert_eq!(refused["error"]["code"], -32602);
+    let refused_map = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1541, "method": "tools/call",
+        "params": {"name": "account.provider.map", "arguments": {
+            "connection_id": "account", "full_path": "team/other"
+        }}
+    }));
+    assert_eq!(refused_map["error"]["code"], -32602);
 }
 
 #[test]
-fn mcp_with_a_remote_grant_selector_advertises_provider_issue_tools() {
+fn mcp_with_a_remote_grant_selector_advertises_only_routable_provider_and_tracker_tools() {
     let temp = tempfile::tempdir().unwrap();
     let mut server = Server::start_remote(temp.path(), "admitted-repository");
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1540, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(tools.len() >= 2);
-    for name in ["issue.provider.list", "issue.provider.show"] {
+    for name in ["account.provider.map", "issue.provider.list", "issue.provider.show"] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
+    for name in [
+        "issue.tracker.bindings",
+        "issue.tracker.preview",
+        "issue.tracker.assigned",
+        "issue.tracker.open",
+    ] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
+    }
+    let map = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
+        "params": {"name": "account.provider.map", "arguments": {
+            "connection_id": "missing", "full_path": "team/other"
+        }}
+    }));
+    assert_eq!(map["result"]["isError"], true);
+    assert_failure(&map["result"]["structuredContent"], "remote_transport", "transport");
 }
 
 #[cfg(unix)]
@@ -793,6 +816,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.provider.connect",
         "account.provider.disconnect",
         "account.provider.oauth.availability",
+        "account.provider.map",
         "issue.provider.list",
         "issue.provider.show",
         "issue.tracker.connect",

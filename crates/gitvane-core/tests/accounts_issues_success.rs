@@ -290,12 +290,12 @@ async fn provider_connect_restore_map_read_and_disconnect_use_injected_credentia
         Error::Validation { .. }
     ));
     let headless = gitvane_core::provider_accounts::Session::open_with_dependencies(
-        &sql,
+        Arc::clone(&sql),
         &connected.connection_id,
         None,
         credentials.as_ref(),
-        &providers::oauth::secret::OsOAuthCredentialStore,
-        &providers::contract::time::SystemClock,
+        Arc::new(providers::oauth::secret::OsOAuthCredentialStore),
+        Arc::new(providers::contract::time::SystemClock),
         http.as_ref(),
     )
     .await

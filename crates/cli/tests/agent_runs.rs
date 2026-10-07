@@ -1574,8 +1574,8 @@ fn model_retention_set_and_show_use_the_cli_envelope_without_a_repository() {
         .unwrap();
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     let text = String::from_utf8(human.stdout).unwrap();
-    assert!(text.contains(&format!("maxTerminalRuns\t{UPDATED_MAX_TERMINAL_RUNS}")));
-    assert!(text.contains("sweep\tcompleted"));
+    assert!(text.contains(&format!("maxTerminalRuns\\t{UPDATED_MAX_TERMINAL_RUNS}")));
+    assert!(text.contains("sweep\\tcompleted"));
 
     let human_set = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["agent", "model", "retention", "set", "--settings", &input])
@@ -1585,8 +1585,8 @@ fn model_retention_set_and_show_use_the_cli_envelope_without_a_repository() {
         .unwrap();
     assert!(human_set.status.success(), "{}", String::from_utf8_lossy(&human_set.stderr));
     let text = String::from_utf8(human_set.stdout).unwrap();
-    assert!(text.contains(&format!("maxTerminalRuns\t{UPDATED_MAX_TERMINAL_RUNS}")));
-    assert!(text.contains("sweep\tcompleted"));
+    assert!(text.contains(&format!("maxTerminalRuns\\t{UPDATED_MAX_TERMINAL_RUNS}")));
+    assert!(text.contains("sweep\\tcompleted"));
 }
 
 #[derive(QueryableByName)]

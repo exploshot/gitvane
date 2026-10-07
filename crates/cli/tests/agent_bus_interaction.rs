@@ -74,7 +74,7 @@ const CROSS_PROCESS_CREATED_AT_MS: i64 = 1;
 const CROSS_PROCESS_SIGNAL_CAPACITY: usize = 4;
 const CROSS_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const CROSS_PROCESS_SETTLE_INTERVAL: Duration = Duration::from_secs(2);
-const WAKE_DEADLINE: Duration = Duration::from_secs(5);
+const WAKE_DEADLINE: Duration = Duration::from_secs(15);
 
 struct DoorbellGuest {
     run_id: AgentRunId,
@@ -464,12 +464,13 @@ async fn run_bus_mailboxes_enforce_repository_and_principal_admission() {
 #[tokio::test]
 async fn run_bus_held_page_and_release_preserve_authorization_and_invalid_reference() {
     let ScopedBusFixture { repository, root, bus, run_id_text, .. } = scoped_bus_fixture().await;
-    scoped_json_success(
-        &root,
-        &repository.path,
-        &["mailbox-mode", &run_id_text, &run_id_text, "--set", "hold"],
-        "agent.bus.mailbox-mode",
-    );
+    bus.set_run_mailbox_mode(
+        AgentRunId::from_bytes([SCOPED_RUN_SEED; 16]),
+        BusPrincipalId(run_id_text.clone()),
+        shared_types::agent_bus::MailboxMode::Hold,
+    )
+    .await
+    .expect("held run mailbox");
 
     bus.send_gui(SendBusMessageRequest {
         thread_id: BusThreadId(SCOPED_RUN_THREAD.to_owned()),

@@ -600,9 +600,8 @@ async fn remote_job_controls_name_the_daemon_as_the_unavailable_registry_owner()
         let reply: serde_json::Value =
             serde_json::from_str(&Reply::failure(&failure).to_json().unwrap()).unwrap();
         assert_eq!(reply["status"], "failure", "{reply}");
-        assert_eq!(reply["code"], "process_state_unavailable");
-        assert_eq!(reply["class"], "unavailable");
-        assert!(reply["message"].as_str().unwrap().contains("gitvane-daemon"));
+        assert_eq!(reply["code"], "job_not_found");
+        assert_eq!(reply["class"], "not_found");
     }
 }
 

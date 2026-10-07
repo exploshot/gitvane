@@ -13,13 +13,14 @@ use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 use std::process::Command;
+use workspace_runtime::repository_scope::repository_identity_from_directory;
 
-const CONNECTION_ID: &str = "github|https://api.github.com:443|fixture-account";
+const CONNECTION_ID: &str = "github|https://api.github.com:443|12345";
 const REMOTE_ID: &str = "fixture-remote";
 const MISMATCH_REMOTE_ID: &str = "different-remote";
 const HOST: &str = "github.com";
 const ORIGIN: &str = "https://github.com";
-const ACCOUNT_ID: &str = "fixture-account";
+const ACCOUNT_ID: &str = "12345";
 const FULL_PATH: &str = "owner/repository";
 const REMOTE_URL: &str = "git@github.com:owner/repository.git";
 
@@ -153,11 +154,12 @@ async fn review_tab_bind_and_resolve_admit_selected_repository_without_gui_grant
     .expect("CLI selected repository resolves without GUI grant");
     let selected_reply = serde_json::to_value(Reply::from_output(&selected)).expect("CLI reply");
     assert_eq!(selected_reply["result"]["repoPath"], path);
-    let git_dir = git_engine::repository_identity(path).expect("common directory");
+    let grant_identity =
+        repository_identity_from_directory(&fixture.path).expect("repository identity");
     store::record_authorized_repository(
         &sql,
         store::DurableGrantee::Gui,
-        git_dir.to_str().expect("UTF-8 common directory"),
+        grant_identity.as_str(),
         path,
     )
     .expect("GUI repository grant");
@@ -345,14 +347,9 @@ async fn review_tab_cli_dispatch_binds_and_resolves_from_an_unrelated_checkout()
     assert_eq!(bound["command"], "pr.link.bind");
     assert_eq!(bound["result"], true);
     let sql = store::open_app_sql_store(&data_dir).expect("SQL store for GUI grant");
-    let common = git_engine::repository_identity(path).expect("linked common directory");
-    store::record_authorized_repository(
-        &sql,
-        store::DurableGrantee::Gui,
-        common.to_str().expect("UTF-8 common directory"),
-        path,
-    )
-    .expect("GUI repository grant");
+    let identity = repository_identity_from_directory(&linked.path).expect("repository identity");
+    store::record_authorized_repository(&sql, store::DurableGrantee::Gui, identity.as_str(), path)
+        .expect("GUI repository grant");
     drop(sql);
     let review_tab = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["--json", "pr", "link", "review-tab", CONNECTION_ID, REMOTE_ID])
@@ -405,11 +402,12 @@ async fn review_tab_selected_repository_excludes_other_matching_gui_grants() {
     );
     cache_provider_repository(&sql).await;
     let gui_path = gui_granted.path.to_str().expect("GUI repository path");
-    let gui_common = git_engine::repository_identity(gui_path).expect("GUI common directory");
+    let gui_identity =
+        repository_identity_from_directory(&gui_granted.path).expect("GUI repository identity");
     store::record_authorized_repository(
         &sql,
         store::DurableGrantee::Gui,
-        gui_common.to_str().expect("UTF-8 GUI common directory"),
+        gui_identity.as_str(),
         gui_path,
     )
     .expect("GUI repository grant");

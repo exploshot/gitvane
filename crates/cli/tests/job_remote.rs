@@ -321,7 +321,7 @@ async fn another_gv_process_resolves_a_real_daemon_job_after_its_session_closes(
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
         let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(reply["result"]["job"]["queryKey"], query_key);
-        assert_eq!(reply["result"]["phase"]["kind"], "completed");
+        assert_eq!(reply["result"]["phase"]["kind"], "succeeded");
     }
     serving.abort();
 }

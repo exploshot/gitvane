@@ -443,7 +443,10 @@ fn job_issue_and_cross_process_controls_report_registry_owner() {
         assert_eq!(missing["code"], "process_state_unavailable");
         assert_eq!(missing["class"], "unavailable");
         assert!(
-            missing["message"].as_str().expect("message").contains("GUI or another gv process")
+            missing["message"]
+                .as_str()
+                .expect("message")
+                .contains("GUI or a reachable gitvane-daemon")
         );
     }
 }

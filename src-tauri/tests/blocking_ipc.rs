@@ -71,7 +71,11 @@ fn assert_method_runs_in_blocking_ipc(source: &str, function_name: &str, method_
 fn repository_path_resolution_runs_inside_blocking_ipc() {
     let source = include_str!("../src/ipc/mod.rs");
     assert_method_runs_in_blocking_ipc(source, "open_repository", "open_repository");
-    assert_method_runs_in_blocking_ipc(source, "canonicalize_repository_path", "canonicalize");
+    assert_method_runs_in_blocking_ipc(
+        source,
+        "canonicalize_repository_path",
+        "canonicalize_repository_path",
+    );
 }
 
 #[test]

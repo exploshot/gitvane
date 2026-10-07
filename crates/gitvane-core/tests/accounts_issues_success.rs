@@ -475,6 +475,23 @@ async fn admitted_bindings(
     store::get_repository_tracker_bindings(&store, Path::new(&path))
 }
 
+#[derive(Debug)]
+struct PreviewTestError {
+    _error: Error,
+}
+
+impl From<Error> for PreviewTestError {
+    fn from(error: Error) -> Self {
+        Self { _error: error }
+    }
+}
+
+impl From<&Error> for PreviewTestError {
+    fn from(error: &Error) -> Self {
+        Self { _error: error.clone() }
+    }
+}
+
 #[tokio::test]
 async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
     unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
@@ -513,7 +530,9 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
         path.clone(),
         connection.connection_id.clone(),
         "NGG-7".to_owned(),
-        admitted_bindings,
+        |store, path| async move {
+            admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+        },
     )
     .await
     .unwrap();

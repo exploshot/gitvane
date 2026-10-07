@@ -2,9 +2,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use gitvane_core::provider_accounts::persist_pat_profile_with_credential;
+use gitvane_core::provider_commands::profile_scope;
 use providers::contract::auth::ApiToken;
+use providers::contract::identity;
 use providers::contract::time::{Clock, SystemClock};
 use providers::oauth::secret::{OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthSecret};
+use providers::oauth::session::OAuthSession;
 
 use super::*;
 

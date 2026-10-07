@@ -15,9 +15,8 @@ use providers::github::GithubAdapter;
 use providers::review_capture::{
     CapturedReviewFile, ProviderReviewCapture as CapturedReview, ReviewCaptureIdentity,
     ReviewCaptureOutcome, ReviewCaptureRefusal, ReviewCaptureTuple, ReviewComparisonBaseSource,
-    ReviewComparisonCandidate, ReviewInventoryCompleteness, ReviewInventoryCountProvenance,
-    ReviewInventoryProvenance, ReviewInventoryTruncation, ReviewPatchCoverage,
-    ReviewPatchProvenance,
+    ReviewComparisonCandidate, ReviewInventoryCountProvenance, ReviewInventoryProvenance,
+    ReviewInventoryTruncation, ReviewPatchCoverage, ReviewPatchProvenance,
 };
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, origin::InstanceOrigin,
@@ -908,7 +907,7 @@ fn capture(scope: AccountScope) -> CapturedReview {
             source: ReviewComparisonBaseSource::GithubPinnedCompare,
         },
         selected_version: None,
-        inventory_completeness: ReviewInventoryCompleteness::Complete,
+        inventory_completeness: providers::review_capture::ReviewInventoryCompleteness::Complete,
         inventory_provenance: ReviewInventoryProvenance {
             expected_file_count: 1,
             expected_file_count_provenance: ReviewInventoryCountProvenance::GithubPullChangedFiles,

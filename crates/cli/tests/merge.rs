@@ -493,7 +493,7 @@ fn compare_merge_message_with_stock_git(cleanup: Option<&str>) {
     assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
     let actual = gv_fixture.repo.head().unwrap().peel_to_commit().unwrap();
     let expected = git_fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(actual.message(), expected.message());
+    assert_eq!(actual.message().unwrap(), expected.message().unwrap());
     match cleanup {
         None | Some("strip") => assert!(!actual.message().unwrap().contains("# Conflicts:")),
         Some("whitespace") => assert!(actual.message().unwrap().contains("# Conflicts:")),

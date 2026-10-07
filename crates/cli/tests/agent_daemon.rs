@@ -88,7 +88,10 @@ async fn fixture() -> Fixture {
         launch(),
     )
     .unwrap()
-    .with_runner_for_test(Arc::new(DirectProcessRunner::new(Arc::clone(&leases))));
+    .with_runner_for_test(Arc::new(DirectProcessRunner::new(
+        Arc::clone(&leases),
+        Arc::clone(&store),
+    )));
     services.reconcile().await.unwrap();
     let binding = DaemonReadBinding::with_repositories(
         scope,
@@ -289,7 +292,7 @@ async fn daemon_refuses_to_control_gui_owned_run() {
         launch(),
     )
     .unwrap()
-    .with_runner_for_test(Arc::new(DirectProcessRunner::new(leases)));
+    .with_runner_for_test(Arc::new(DirectProcessRunner::new(leases, Arc::clone(&fixture.store))));
     gui.reconcile().await.unwrap();
     let run_id = AgentRunId::from_bytes([GUI_RUN_SEED; 16]);
     let request = AgentRunRequest::new(

@@ -2,7 +2,9 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use providers::contract::auth::ApiToken;
+use gitvane_core::provider_adapter::Adapter;
+use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
+use providers::contract::identity;
 use providers::contract::time::{SleepFuture, Sleeper, SystemClock};
 use providers::github::GithubAdapter;
 use providers::oauth::attempt::{
@@ -10,7 +12,9 @@ use providers::oauth::attempt::{
 };
 use providers::oauth::secret::OAuthCredentialEnvelope;
 use providers::transport::diagnostics::ConnectionFailure;
-use providers::transport::{HttpResponse, ResponseFuture, TransportFault};
+use providers::transport::{
+    ApiClient, HttpResponse, ResponseFuture, TransportFault, origin::InstanceOrigin,
+};
 use reqwest::{StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use shared_types::provider::{ProviderScopeProfile, ProviderSignInState};

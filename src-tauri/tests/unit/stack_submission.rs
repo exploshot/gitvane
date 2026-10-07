@@ -1,6 +1,7 @@
 use crate::error::IpcErrorCode;
 use crate::error::refusal::{IpcRefusal, IpcStackRefusal};
 use gitvane_core::provider_adapter::Adapter;
+use gitvane_core::provider_service::Connection;
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     StackId, StackNode, StackProvenance, StackSubmissionLayer, StackSubmissionRemoteTip,

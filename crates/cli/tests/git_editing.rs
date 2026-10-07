@@ -310,7 +310,7 @@ fn history_edit_apply_requires_confirmation_and_returns_rebase_execution() {
     assert_eq!(exit, 0, "{reply}");
     assert!(reply["result"]["sequencerHeadOid"].as_str().is_some());
     let new_head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(new_head.message(), Some("new message"));
+    assert_eq!(new_head.message().unwrap(), "new message");
 }
 
 #[test]
@@ -375,10 +375,7 @@ fn rebase_parse_reads_large_plan_from_file_and_execute_reads_it_from_stdin() {
     let executed: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{executed}");
     assert_eq!(executed["result"]["appliedStepCount"], 1);
-    assert_eq!(
-        fixture.repo.head().unwrap().peel_to_commit().unwrap().message(),
-        Some(message.as_str())
-    );
+    assert_eq!(fixture.repo.head().unwrap().peel_to_commit().unwrap().message().unwrap(), message);
 }
 
 #[test]

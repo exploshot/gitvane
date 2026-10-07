@@ -1,8 +1,8 @@
 use crate::common;
 
 use agents::{
-    AgentRunFuture, AgentRunner, DirectProcessRunner, RunContext, RunHandle, RunnerLiveness,
-    RunnerStopReport, RunnerStopVerdict,
+    AgentRunFuture, AgentRunner, DirectProcessRunner, RepositoryLeaseFence, RunContext, RunHandle,
+    RunnerLiveness, RunnerStopProof, RunnerStopReport,
 };
 use clap::Parser;
 use common::assert_failure;
@@ -138,8 +138,9 @@ impl AgentRunner for FakeRunner {
         &self,
         run_id: AgentRunId,
         attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        self.direct.recover_lost(run_id, attempt)
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>> {
+        self.direct.recover_lost(run_id, attempt, fence)
     }
 }
 
@@ -157,7 +158,7 @@ async fn run_fixture() -> RunFixture {
         .unwrap(),
     );
     let runner = Arc::new(FakeRunner {
-        direct: DirectProcessRunner::new(Arc::clone(&leases)),
+        direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)),
         starts: AtomicUsize::new(0),
         stops: AtomicUsize::new(0),
     });

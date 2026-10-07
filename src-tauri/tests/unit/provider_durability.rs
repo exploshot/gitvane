@@ -1,4 +1,6 @@
+use gitvane_core::provider_accounts::persist_profile_with_credential;
 use providers::contract::auth::ApiToken;
+use providers::contract::identity;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;

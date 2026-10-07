@@ -6,6 +6,10 @@ use std::time::Duration;
 
 use providers::contract::auth::ApiToken;
 use providers::contract::time::Clock;
+use providers::contract::{
+    auth::{AuthScheme, BoundCredential},
+    identity,
+};
 use reqwest::header::HeaderMap;
 use reqwest::{Method, Request, StatusCode};
 use serde_json::{Value, json};
@@ -13,6 +17,7 @@ use serde_json::{Value, json};
 use super::*;
 
 use crate::error::IpcErrorCode;
+use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::review_drafts::{
     AnchorReconciliationPlan, apply_review_draft_anchors, confirm_review_draft_submission_impl,
     delete_draft_comment_impl, discard_review_draft_impl, plan_review_draft_anchors,
@@ -22,6 +27,7 @@ use gitvane_core::review_drafts::{
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::diagnostics::ConnectionFailure;
+use providers::transport::{ApiClient, origin::InstanceOrigin};
 use providers::transport::{HttpResponse, ResponseFuture, TransportFault, TransportResult};
 use shared_types::review_draft_ipc::{
     AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto, ReviewDraftVerdictDto,

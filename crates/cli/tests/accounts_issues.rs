@@ -18,7 +18,7 @@ use shared_types::provider::{
 };
 use shared_types::{
     RepositoryTrackerBinding, TrackerAsset, TrackerAssignee, TrackerConnection,
-    TrackerIssueOutcome, TrackerIssuePreview, TrackerProject,
+    TrackerIssueOutcome, TrackerIssuePreview, TrackerProject, TrackerStateCategory,
 };
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
@@ -159,6 +159,7 @@ async fn tracker_preview_inlines_available_assets_and_types_missing_assets() {
         },
         issue_type: None,
         state: None,
+        state_category: TrackerStateCategory::Open,
         priority: None,
         assignees: vec![TrackerAssignee {
             login: "reviewer".to_owned(),
@@ -175,6 +176,9 @@ async fn tracker_preview_inlines_available_assets_and_types_missing_assets() {
         linked_issues: Vec::new(),
         subtask_progress: None,
         estimate_minutes: None,
+        spent_minutes: None,
+        comment_count: None,
+        latest_comment: None,
     };
     let preview = gitvane_cli::commands::issue::inline_preview_assets(
         TrackerIssueOutcome::Found { issue: Box::new(issue) },

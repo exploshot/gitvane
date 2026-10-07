@@ -1484,11 +1484,12 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CursorRecordingPageSour
         &self,
         cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
-        let mut guard = self.recorded_cursor.lock().unwrap();
-        if guard.is_none() {
-            *guard = Some(cursor.clone());
+        {
+            let mut guard = self.recorded_cursor.lock().unwrap();
+            if guard.is_none() {
+                *guard = Some(cursor.clone());
+            }
         }
-        drop(guard);
         self.inner.fetch_page(cursor)
     }
 }

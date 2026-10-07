@@ -1,7 +1,7 @@
 use crate::common;
 use agents::{
     AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, RepositoryLeaseFence,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    RunContext, RunHandle, RunnerLiveness, RunnerStopProof, RunnerStopReport, SystemLeaseClock,
 };
 use clap::Parser;
 use diesel::connection::SimpleConnection;
@@ -169,8 +169,9 @@ impl AgentRunner for DoorbellRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: shared_types::agent_runtime::RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

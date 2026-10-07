@@ -259,6 +259,8 @@ pub struct StoredBusMailbox {
     pub kind: String,
     #[diesel(sql_type = Text)]
     pub mode: String,
+    #[diesel(sql_type = BigInt)]
+    pub revision: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, QueryableByName)]
@@ -285,7 +287,7 @@ pub(crate) fn run_mailboxes(
     run_id: &str,
 ) -> Result<Vec<StoredBusMailbox>> {
     require_human(connection, human_id)?;
-    diesel::sql_query("SELECT p.id AS principal_id, p.kind, m.mode FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id JOIN agent_runs r ON r.run_id = p.run_id WHERE p.run_id = ? AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled') AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) ORDER BY p.kind")
+    diesel::sql_query("SELECT p.id AS principal_id, p.kind, m.mode, m.revision FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id JOIN agent_runs r ON r.run_id = p.run_id WHERE p.run_id = ? AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled') AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) ORDER BY p.kind")
         .bind::<Text, _>(run_id)
         .load(connection)
         .map_err(sql_err(MAILBOX_OPERATION, SQL_DATABASE_SUBJECT))

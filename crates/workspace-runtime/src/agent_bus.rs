@@ -169,6 +169,7 @@ impl BusService {
                     principal_id: BusPrincipalId(row.principal_id),
                     kind,
                     mode: mailbox_mode(&row.mode)?,
+                    revision: row.revision,
                 })
             })
             .collect()

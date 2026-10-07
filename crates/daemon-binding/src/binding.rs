@@ -19,6 +19,8 @@ use shared_types::remote_workers::{
     WorkerTaskId, WorkerTaskInput,
 };
 use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
+use workspace_runtime::agent_run_remote::{self, AgentRunResult, PERSISTENT_AGENT_RUN_HOST};
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
@@ -450,6 +452,7 @@ pub struct DaemonReadBinding {
     repositories: Arc<Vec<(ProtocolText, Arc<RepositoryAdmission>)>>,
     workers: Option<Arc<WorkerHost>>,
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
+    agent_runs: Option<Arc<RunServices>>,
 }
 
 #[derive(Default)]
@@ -575,6 +578,7 @@ impl DaemonReadBinding {
             repositories: Arc::new(Vec::new()),
             workers: None,
             transport_credentials: None,
+            agent_runs: None,
         }
     }
 
@@ -588,6 +592,11 @@ impl DaemonReadBinding {
 
     pub fn with_worker_host(mut self, host: WorkerHost) -> Self {
         self.workers = Some(Arc::new(host));
+        self
+    }
+
+    pub fn with_agent_runs(mut self, services: Arc<RunServices>) -> Self {
+        self.agent_runs = Some(services);
         self
     }
 
@@ -2059,6 +2068,17 @@ impl ReadHandler for DaemonReadBinding {
                 let result = self.worker_control(authority, operation);
                 return result.map(RepositoryResult::WorkerControl);
             }
+            RepositoryOperation::AgentRun(operation) => {
+                stop.checkpoint()?;
+                let services = self.agent_runs.as_ref().ok_or_else(|| Error::AgentRun {
+                    reason: shared_errors::AgentRunError::IsolationUnavailable {
+                        required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+                    },
+                })?;
+                let result: AgentRunResult =
+                    agent_run_remote::execute(services, &grant.admission, operation).await?;
+                return Ok(RepositoryResult::AgentRun(result));
+            }
             params => RpcRequest { params, ..request },
         };
         let key = request.id.value().to_string();
@@ -2137,6 +2157,7 @@ impl ReadHandler for DaemonReadBinding {
                 RepositoryOperation::HostClone(_)
                 | RepositoryOperation::LeaseControl(_)
                 | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
+                RepositoryOperation::AgentRun(_) => Err(refusal(SESSION_REFUSED)),
             }
         };
         cancellable(&self.scheduler, &job, method, pull, cancellation, future).await
@@ -2187,7 +2208,7 @@ async fn cancellable<T>(
                 RpcMethod::RepositoryMutation => scheduler.cancel_queued_mutation(job).map(|_| ()),
                 RpcMethod::RepositoryTransport if pull => scheduler.cancel(&JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser }).map(|_| ()),
                 RpcMethod::RepositoryTransport => scheduler.cancel_queued_mutation(job).map(|_| ()),
-                RpcMethod::HostClone | RpcMethod::RepositoryLeaseControl | RpcMethod::RepositoryWorkerControl => Ok(()),
+                RpcMethod::HostClone | RpcMethod::RepositoryLeaseControl | RpcMethod::RepositoryWorkerControl | RpcMethod::RepositoryAgentRun => Ok(()),
             };
             let result = future.await;
             cancellation_result?;

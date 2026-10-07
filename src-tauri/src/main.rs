@@ -304,10 +304,7 @@ fn register_remote_transport(
 fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     ngg::ipc::dispatch::initialize_credential_warnings(app.handle().clone())?;
     app.manage(ngg::desktop_workers::initialize()?);
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
+    let app_data_dir = workspace_runtime::app_data::app_data_dir()?;
     app.manage(Arc::new(ngg::review_repository::ReviewRepositoryService::new(
         app_data_dir.clone(),
     )));
@@ -435,8 +432,10 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         }
     };
     let tooling_service = ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store));
-    let mcp_host = Arc::new(ngg::agent_tooling_commands::DesktopMcpHost::new(
-        tooling_service.as_ref(),
+    let mcp_host = Arc::new(agent_mcp::run_host::SharedMcpHost::new(
+        tooling_service.tooling(),
+        ngg::ipc::dispatch::repository_scope_handle(),
+        ngg::ipc::dispatch::scheduler().runtime_clone(),
         Arc::clone(&sql_store),
         bus_service.clone(),
     ));

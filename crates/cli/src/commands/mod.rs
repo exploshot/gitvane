@@ -393,7 +393,14 @@ pub(crate) async fn run_with_placement(
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
     }
-    let target = Target::open_leased(global, lease).await?;
+    let agent_run = matches!(&command, Command::Agent { command: agent::AgentCommand::Run { .. } });
+    let target = match Target::open_leased(global, lease).await {
+        Ok(target) => target,
+        Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
+            return Err(agent::host_unavailable());
+        }
+        Err(error) => return Err(error),
+    };
     let output = dispatch(command, &target, global, placement, mcp).await;
     let closed = target.close().await;
     Failure::settle(output, closed)

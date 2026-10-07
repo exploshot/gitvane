@@ -1097,6 +1097,107 @@ fn add_repository(fixture: &Fixture, name: &str) -> PathBuf {
     path
 }
 
+#[tokio::test]
+async fn granted_daemon_reconciliation_preserves_foreign_gui_queue() {
+    let fixture = fixture().await;
+    let foreign = add_repository(&fixture, "foreign-repository");
+    let queued =
+        fixture.services.admit_queued_for_test(request(&foreign)).await.expect("queued run");
+    assert_eq!(queued.state, RunState::Queued);
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&fixture.path).expect("repository identity"),
+            &fixture.path,
+            GrantSource::HostConfiguration,
+        )
+        .expect("daemon grant");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("daemon leases"),
+    );
+    let daemon = RunServices::new(
+        scope,
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("daemon services")
+    .with_granted_scope();
+    daemon.reconcile().await.expect("daemon reconciliation");
+    let after = fixture.store.get_agent_run(queued.run_id).await.expect("foreign run").run;
+    assert_eq!(after, queued);
+    verify_gui_reconciliation_preserves_live_daemon_run_outside_gui_grants().await;
+}
+
+async fn verify_gui_reconciliation_preserves_live_daemon_run_outside_gui_grants() {
+    let fixture = fixture().await;
+    let foreign = add_repository(&fixture, "daemon-repository");
+    let queued =
+        fixture.services.admit_queued_for_test(request(&foreign)).await.expect("queued daemon run");
+    let admission = Arc::new(fixture.scope.admit(&foreign).expect("daemon admission"));
+    let worktree =
+        agent_worktree_path(foreign.to_str().expect("daemon repository path"), queued.run_id)
+            .expect("daemon worktree path");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("daemon lease service"),
+    );
+    let hold = LeaseMutationAdmission::new(Arc::clone(&fixture.scope), leases)
+        .acquire_run_lease(admission, OWNER, TASK_REF, &worktree)
+        .expect("live daemon lease");
+    let lease = hold.grant().record();
+    let current = fixture.store.get_agent_run(queued.run_id).await.expect("queued row");
+    let (prepared, step) = apply_run_transition(
+        &current,
+        &RunTransition::Prepare {
+            lease_id: lease.holder().lease_id().to_hex(),
+            fence: lease.fence(),
+            owner_instance_id: lease.holder().owner().to_owned(),
+        },
+        queued.updated_at_ms,
+    )
+    .expect("prepare transition");
+    fixture
+        .store
+        .transition_agent_run(queued.run_id, queued.revision, prepared.clone(), step)
+        .await
+        .expect("persist daemon run");
+    let gui_scope = Arc::new(RepositoryScope::default());
+    gui_scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&fixture.path).expect("GUI identity"),
+            &fixture.path,
+            GrantSource::UserDialog,
+        )
+        .expect("GUI grant");
+    let gui_leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("GUI lease service"),
+    );
+    let gui = RunServices::new(
+        gui_scope,
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        gui_leases,
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("GUI services");
+    for _ in 0..2 {
+        let report = gui.reconcile().await.expect("GUI reconciliation");
+        assert_eq!(report.examined, 1);
+        assert_eq!(report.settled, 0);
+        assert_eq!(
+            fixture.store.get_agent_run(queued.run_id).await.expect("daemon row").run,
+            prepared.run
+        );
+    }
+    hold.release().expect("daemon lease release");
+}
+
 fn agent_root(repository_path: &std::path::Path) -> PathBuf {
     git2::Repository::open(repository_path)
         .expect("repository")

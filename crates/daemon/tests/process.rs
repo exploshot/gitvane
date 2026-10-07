@@ -3,6 +3,9 @@ use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use gitvane_cli::{Cli, commands, reply::Reply};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
+use shared_types::agent_runtime::{
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
+};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
@@ -22,6 +25,7 @@ const LOG_ABBREV: i32 = 12;
 const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const HOST_AGENT_SOCKET_MODE: u32 = 0o600;
+const DAEMON_RUN_SEED: u8 = 91;
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -190,6 +194,65 @@ async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
     let cli = Cli::try_parse_from(arguments).unwrap();
     let output = commands::run(cli.command, &cli.global).await.unwrap();
     serde_json::from_str(&Reply::from_output(&output).to_json().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn daemon_agent_run_start_without_guest_reports_typed_unavailable() {
+    let root = setup();
+    let data = root.path().join("app-data");
+    let mut daemon =
+        daemon_command(root.path(), None).env("GITVANE_DATA_DIR", &data).spawn().unwrap();
+    let stdout = daemon.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+    let absent = Cli::try_parse_from([
+        "gv",
+        "--remote",
+        root.path().to_str().unwrap(),
+        "--grant",
+        "Fixture repository",
+        "agent",
+        "run",
+        "show",
+        "0123456789abcdef0123456789abcdef",
+    ])
+    .unwrap();
+    let missing = commands::run(absent.command, &absent.global).await.unwrap_err();
+    assert_eq!(missing.code(), "agent_run_not_found");
+    let request = AgentRunRequest::new(
+        AgentRunId::from_bytes([DAEMON_RUN_SEED; 16]),
+        root.path().join("repository").to_str().unwrap().to_owned(),
+        RunKind::Reviewer,
+        "daemon-fixture".to_owned(),
+        IsolationClass::MicroVm,
+        AgentRunInput::new(BoundedText::new("Review".to_owned()).unwrap(), Vec::new()).unwrap(),
+    )
+    .unwrap();
+    let arguments = vec![
+        "gv".to_owned(),
+        "--remote".to_owned(),
+        root.path().display().to_string(),
+        "--grant".to_owned(),
+        "Fixture repository".to_owned(),
+        "agent".to_owned(),
+        "run".to_owned(),
+        "start".to_owned(),
+        "--request".to_owned(),
+        serde_json::to_string(&request).unwrap(),
+    ];
+    let cli = Cli::try_parse_from(arguments).unwrap();
+    let failure = commands::run(cli.command, &cli.global).await.unwrap_err();
+    assert_eq!(failure.code(), "agent_run_isolation_unavailable");
+    assert!(data.exists());
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
 }
 
 #[tokio::test]

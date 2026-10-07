@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 #[test]
-fn resolved_daemon_feature_closure_excludes_desktop_and_keyring_packages() {
+fn resolved_daemon_feature_closure_excludes_desktop_packages() {
     let target = if cfg!(target_os = "macos") {
         if cfg!(target_arch = "aarch64") { "aarch64-apple-darwin" } else { "x86_64-apple-darwin" }
     } else if cfg!(target_env = "musl") {
@@ -59,15 +59,7 @@ fn resolved_daemon_feature_closure_excludes_desktop_and_keyring_packages() {
         names.insert(name);
         if matches!(
             name,
-            "ngg"
-                | "providers"
-                | "keyring"
-                | "wry"
-                | "tao"
-                | "gtk"
-                | "gtk-sys"
-                | "webkit2gtk"
-                | "webkit2gtk-sys"
+            "ngg" | "wry" | "tao" | "gtk" | "gtk-sys" | "webkit2gtk" | "webkit2gtk-sys"
         ) || name.starts_with("tauri")
         {
             offenders.push(format!("{name}: {}", node["features"]));
@@ -85,6 +77,8 @@ fn resolved_daemon_feature_closure_excludes_desktop_and_keyring_packages() {
         "workspace-runtime",
         "providers-remote",
         "git-engine",
+        "gitvane-core",
+        "providers",
         "agents",
         "store",
         "tokio",

@@ -10,10 +10,12 @@ use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
 };
 use std::io::{ErrorKind, Read};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixStream;
 use workspace_runtime::{
+    agent_run_remote::{AgentRunOperation, AgentRunResult},
     credential_settlement::settle_credentials_off_runtime,
     graph_cache::GraphCacheService,
     jobs::{GitScheduler, JobContext, MutationInterruption},
@@ -50,10 +52,23 @@ const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
 const TRANSPORT_COMMAND: &str = "transport";
+const AGENT_RUN_COMMAND: &str = "agent run";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
+const DAEMON_RUNTIME_DIRECTORY_ENV: &str = "GITVANE_DAEMON_RUNTIME_DIR";
+const DAEMON_RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
+const DAEMON_RUNTIME_BASE_PREFIX: &str = "gv-";
+#[cfg(target_os = "macos")]
+const DAEMON_RUNTIME_PARENT: &str = "/private/tmp";
+#[cfg(not(target_os = "macos"))]
+const DAEMON_RUNTIME_PARENT: &str = "/tmp";
+const MAX_DISCOVERY_CANDIDATES: usize = 64;
+const DAEMON_RUNTIME_OVERFLOW: &str = "too many daemon runtime directories to discover";
+const DAEMON_RUNTIME_UNTRUSTED: &str = "daemon runtime directory is not private";
+const DAEMON_PRIVATE_DIRECTORY_MODE: u32 = 0o700;
+const DAEMON_PRIVATE_MODE_BITS: u32 = 0o7777;
 const CURRENT_DIRECTORY_PATHSPEC: &str = ".";
 const CURRENT_DIRECTORY_PREFIX: &str = "./";
 
@@ -208,6 +223,18 @@ impl Target {
                 match remote.request(RepositoryOperation::Read(operation)).await? {
                     RepositoryResult::Read(result) => Ok(result),
                     _ => Err(result_mismatch(READ_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn agent_run(&self, operation: AgentRunOperation) -> Result<AgentRunResult, Failure> {
+        match self {
+            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::AgentRun(operation)).await? {
+                    RepositoryResult::AgentRun(result) => Ok(result),
+                    _ => Err(result_mismatch(AGENT_RUN_COMMAND)),
                 }
             }
         }
@@ -638,6 +665,87 @@ pub async fn settle_transport_result(
 }
 
 impl Remote {
+    pub async fn discover_for_repository(repository: &Path) -> Result<Option<Self>, Failure> {
+        let candidates = match std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV) {
+            Some(runtime) => vec![PathBuf::from(runtime)],
+            None => {
+                let base = match std::env::var_os(DAEMON_RUNTIME_BASE_ENV) {
+                    Some(base) => PathBuf::from(base),
+                    None => Path::new(DAEMON_RUNTIME_PARENT)
+                        .join(format!("{DAEMON_RUNTIME_BASE_PREFIX}{}", unsafe {
+                            libc::geteuid()
+                        })),
+                };
+                match std::fs::read_dir(&base) {
+                    Ok(entries) => {
+                        if !private_runtime_directory(&base)? {
+                            return Ok(None);
+                        }
+                        let mut candidates = Vec::new();
+                        for entry in entries {
+                            let entry = entry.map_err(|_| daemon_error())?;
+                            if entry
+                                .file_name()
+                                .to_string_lossy()
+                                .starts_with(DAEMON_RUNTIME_BASE_PREFIX)
+                            {
+                                candidates.push(entry.path());
+                                if candidates.len() > MAX_DISCOVERY_CANDIDATES {
+                                    return Err(Error::Validation {
+                                        reason: DAEMON_RUNTIME_OVERFLOW.to_owned(),
+                                    }
+                                    .into());
+                                }
+                            }
+                        }
+                        candidates
+                    }
+                    Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+                    Err(_) => {
+                        return Err(Error::RemoteTransport { reason: DAEMON_UNREACHABLE }.into());
+                    }
+                }
+            }
+        };
+        let mut selected = None;
+        for runtime in candidates {
+            if !private_runtime_directory(&runtime)? {
+                continue;
+            }
+            let stream = match UnixStream::connect(runtime.join(SOCKET_NAME)).await {
+                Ok(stream) => stream,
+                Err(_) => continue,
+            };
+            let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
+            let client = Client::connect_private_stream(
+                stream,
+                &secret,
+                hello()?,
+                TransportLimits::default(),
+            )
+            .await?;
+            let mut matches = client
+                .repository_grants()
+                .repositories
+                .iter()
+                .filter(|entry| Path::new(&entry.repository_path) == repository)
+                .map(|entry| entry.grant_id.clone());
+            match (matches.next(), matches.next()) {
+                (Some(grant), None) if selected.is_none() => {
+                    selected = Some(Self { client, grant });
+                }
+                (Some(_), Some(_)) => {
+                    return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
+                }
+                (Some(_), None) => {
+                    return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
+                }
+                (None, _) => {}
+            }
+        }
+        Ok(selected)
+    }
+
     async fn open(runtime: &Path, label: &str) -> Result<Self, Failure> {
         let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
         let stream =
@@ -667,6 +775,25 @@ impl Remote {
             RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
         }
     }
+}
+
+fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
+    if !path.is_absolute() {
+        return Err(Error::Validation { reason: DAEMON_RUNTIME_UNTRUSTED.to_owned() }.into());
+    }
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(daemon_error()),
+    };
+    if !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & DAEMON_PRIVATE_MODE_BITS != DAEMON_PRIVATE_DIRECTORY_MODE
+    {
+        return Err(Error::Validation { reason: DAEMON_RUNTIME_UNTRUSTED.to_owned() }.into());
+    }
+    Ok(true)
 }
 
 fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {

@@ -1,3 +1,5 @@
+#[path = "../agent_daemon.rs"]
+mod agent_daemon;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
 #[path = "../branch.rs"]

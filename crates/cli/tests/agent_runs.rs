@@ -246,6 +246,31 @@ fn stale_agent_run_id_preserves_typed_failure() {
     assert_failure(&reply, "agent_run_not_found", "not_found");
 }
 
+#[test]
+fn stopped_daemon_reports_typed_agent_run_unavailable() {
+    let runtime = tempfile::tempdir().unwrap();
+    std::fs::write(runtime.path().join("token"), [71; 32]).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--remote")
+        .arg(runtime.path())
+        .args(["--grant", "Fixture repository", "--json", "agent", "run", "list"])
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+    let fixture = common::repository();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["agent", "run", "start", "--request", "{}"])
+        .env("GITVANE_DAEMON_RUNTIME_DIR", runtime.path())
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+}
+
 #[tokio::test]
 async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     let fixture = run_fixture().await;

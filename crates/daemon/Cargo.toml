@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 agents = { workspace = true }
+agent-mcp = { workspace = true }
 daemon-binding = { path = "../daemon-binding" }
 workspace-runtime = { workspace = true }
 providers-remote = { path = "../providers/remote" }
@@ -19,6 +20,7 @@ getrandom = { workspace = true }
 sha2 = { workspace = true }
 
 git-engine = { workspace = true }
+gitvane-core = { workspace = true }
 store = { workspace = true }
 
 [dev-dependencies]

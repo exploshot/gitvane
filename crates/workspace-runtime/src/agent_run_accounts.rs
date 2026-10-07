@@ -1,0 +1,87 @@
+use agents::{
+    AccountPool, ApiKeyLane, CodexLocalProvider, LaneDispatcher, LocalInferenceLane, ModelAccount,
+    SubscriptionLane, SystemAccountPoolClock,
+};
+use shared_errors::{AgentRunError, Error, Result};
+use shared_types::account_registry::{AccountRegistry, AccountToolKind};
+use std::path::Path;
+use std::sync::Arc;
+use store::SqlStore;
+
+const ACCOUNT_POOL_INITIALIZATION_ATTEMPTS: usize = 8;
+const CLAUDE_MODEL_FAMILY: &str = "claude";
+const CODEX_MODEL_FAMILY: &str = "codex";
+
+pub fn model_accounts_for_tool(tool: AccountToolKind) -> Vec<String> {
+    vec![
+        match tool {
+            AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,
+            AccountToolKind::Codex => CODEX_MODEL_FAMILY,
+        }
+        .to_owned(),
+    ]
+}
+
+pub fn model_accounts(registry: &AccountRegistry) -> Vec<ModelAccount> {
+    registry
+        .accounts()
+        .iter()
+        .map(|profile| ModelAccount {
+            id: profile.id.clone(),
+            credential_id: profile.id.clone(),
+            tool: profile.tool,
+            enabled: profile.enabled,
+            concurrency_cap: profile.concurrency_cap,
+            model_families: model_accounts_for_tool(profile.tool),
+        })
+        .collect()
+}
+
+pub fn configured_pool(
+    store: &Arc<SqlStore>,
+    mut initialize: impl FnMut(&AccountRegistry, String) -> Result<Option<AccountPool>>,
+) -> Result<(AccountRegistry, Option<Arc<AccountPool>>)> {
+    for _ in 0..ACCOUNT_POOL_INITIALIZATION_ATTEMPTS {
+        let (registry, revision) = store.load_configured_account_registry_revision()?;
+        if registry.accounts().is_empty() {
+            let (_, current_revision) = store.load_configured_account_registry_revision()?;
+            if current_revision == revision {
+                return Ok((registry, None));
+            }
+            continue;
+        }
+        if let Some(pool) = initialize(&registry, revision)? {
+            return Ok((registry, Some(Arc::new(pool))));
+        }
+    }
+    Err(Error::AgentRun { reason: AgentRunError::Persistence })
+}
+
+pub fn initialize_model_pool(
+    store: &Arc<SqlStore>,
+    app_data_dir: &Path,
+) -> Result<(AccountRegistry, Option<Arc<AccountPool>>, Option<Arc<LaneDispatcher>>)> {
+    let (registry, pool) = configured_pool(store, |registry, revision| {
+        AccountPool::new_durable_at_revision(
+            registry,
+            model_accounts(registry),
+            Arc::new(SystemAccountPoolClock),
+            Arc::clone(store),
+            revision,
+        )
+    })?;
+    let dispatcher = match &pool {
+        Some(pool) => Some(Arc::new(LaneDispatcher::new(
+            Arc::clone(pool),
+            registry.clone(),
+            vec![
+                Box::new(SubscriptionLane),
+                Box::new(ApiKeyLane::for_account_tools()?),
+                Box::new(LocalInferenceLane::new(CodexLocalProvider::Ollama)),
+            ],
+            app_data_dir.to_path_buf(),
+        )?)),
+        None => None,
+    };
+    Ok((registry, pool, dispatcher))
+}

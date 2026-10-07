@@ -2,7 +2,8 @@ use diesel::RunQueryDsl;
 use diesel::deserialize::QueryableByName;
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
-    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, MAX_LOCAL_CHECK_NAME_BYTES,
+    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS,
+    MAX_LOCAL_CHECK_NAME_BYTES, MAX_LOCAL_CHECK_RUN_RESULTS,
 };
 use store::{
     MAX_LOCAL_CHECK_RUNS_PER_HEAD, latest_local_check_run, latest_local_check_verdict,
@@ -104,6 +105,44 @@ fn definition_bounds_are_refused_before_sql_write() {
     assert!(put_local_check_definition(&mut connection, &repository, &oversized).is_err());
     let listed = list_local_check_definitions(&mut connection, &repository).expect("list");
     assert_eq!(listed.len(), 0, "refused definition population");
+}
+
+#[test]
+fn maximum_definitions_and_review_results_round_trip() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let repository = LocalRepositoryIdentity::new(REPOSITORY);
+    let pull_request = LocalPullRequestId::new(PULL_REQUEST);
+    for index in 0..MAX_LOCAL_CHECK_DEFINITIONS {
+        put_local_check_definition(
+            &mut connection,
+            &repository,
+            &definition(&format!("check-{index}"), "true"),
+        )
+        .expect("definition within limit");
+    }
+    let stored = list_local_check_definitions(&mut connection, &repository).expect("list");
+    assert_eq!(stored.len(), MAX_LOCAL_CHECK_DEFINITIONS);
+    let mut report = run(HEAD_A, 10, LocalCheckVerdict::Green);
+    report.checks = (0..MAX_LOCAL_CHECK_RUN_RESULTS)
+        .map(|index| LocalCheckResult {
+            name: format!("result-{index}"),
+            status: LocalCheckStatus::Passed,
+            output_excerpt: String::new(),
+        })
+        .collect();
+    record_local_check_run(&mut connection, &repository, &pull_request, &report)
+        .expect("record full review");
+    assert_eq!(
+        latest_local_check_run(
+            &mut connection,
+            &repository,
+            &pull_request,
+            &LocalCommitOid::new(HEAD_A),
+        )
+        .expect("latest"),
+        Some(report),
+    );
 }
 
 #[test]

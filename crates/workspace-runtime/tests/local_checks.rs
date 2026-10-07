@@ -10,8 +10,9 @@ use shared_errors::{
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{
-    LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict,
-    MAX_LOCAL_CHECK_OUTPUT_BYTES, RunLocalChecksOutcome,
+    BUILTIN_LOCAL_CHECK_RESULTS, LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal,
+    LocalCheckStatus, LocalCheckVerdict, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    MAX_LOCAL_CHECK_RUN_RESULTS, RunLocalChecksOutcome,
 };
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -25,9 +26,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use workspace_runtime::local_checks::{
-    LocalCheckGuest, WorktreeDirectoryIdentity, classify_wait, finish_check,
-    resolve_local_check_programs, run_local_check_suite, run_local_check_suite_contained,
-    run_local_check_suite_with_backend, run_review_check_suite_contained,
+    LocalCheckGuest, ReviewDependencySources, WorktreeDirectoryIdentity, classify_wait,
+    finish_check, resolve_local_check_programs, run_local_check_suite,
+    run_local_check_suite_contained, run_local_check_suite_with_backend,
+    run_review_check_suite_contained, run_review_check_suite_with_sources,
 };
 
 const PR_ID: &str = "fixture-pr";
@@ -55,6 +57,7 @@ const SCRIPT_OPTION: &str = "-c";
 const ADVISORY_OPERATION: &str = shared_errors::AGENT_LEASE_ADVISORY_OPERATION;
 const NONZERO_EXIT: u8 = 7;
 const SECOND_MANIFEST_DIRECTORY: &str = "two";
+const GUEST_WORKTREE_PREFIX: &str = "/worktree/";
 
 fn guest_frame(payload: &[u8]) -> Vec<u8> {
     let mut frame = u32::try_from(payload.len()).expect("frame length").to_be_bytes().to_vec();
@@ -297,6 +300,23 @@ impl Fixture {
             .len()
     }
 
+    fn commit_all(&mut self) {
+        let repository = Repository::open(self.path()).expect("open fixture");
+        fs::write(self.path().join(FILE_NAME), FILE_CONTENT).expect("restore tracked fixture");
+        let mut index = repository.index().expect("fixture index");
+        index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture");
+        index.write().expect("write fixture index");
+        let tree = repository.find_tree(index.write_tree().expect("fixture tree")).expect("tree");
+        let parent = repository.head().expect("head").peel_to_commit().expect("parent");
+        let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
+        self.head_oid = repository
+            .commit(Some("HEAD"), &signature, &signature, MESSAGE, &tree, &[&parent])
+            .expect("commit fixture")
+            .to_string();
+        self.index_before = fs::read(repository.path().join("index")).expect("read index");
+        fs::write(self.path().join(FILE_NAME), WORKING_CONTENT).expect("working change");
+    }
+
     fn assert_active_checkout_untouched(&self) {
         assert_eq!(
             fs::read_to_string(self.path().join(FILE_NAME)).expect("tracked file"),
@@ -457,6 +477,143 @@ async fn configured_review_checks_do_not_replace_builtin_checks() {
 }
 
 #[tokio::test]
+async fn review_accepts_every_storable_definition_with_builtin_results() {
+    let fixture =
+        Fixture::with_files(&[("Cargo.toml", "[package]\nname = 'fixture'\nversion = '1.0.0'\n")]);
+    let definitions = (0..MAX_LOCAL_CHECK_DEFINITIONS)
+        .map(|index| {
+            fixture.script_definition(&format!("custom-{index}"), "true", NORMAL_TIMEOUT_SECS)
+        })
+        .collect();
+    let outcome = run_review_check_suite_contained(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        definitions,
+        None,
+    )
+    .await
+    .expect("maximum review definitions");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    assert_eq!(run.checks.len(), MAX_LOCAL_CHECK_RUN_RESULTS);
+    assert_eq!(run.checks.len() - BUILTIN_LOCAL_CHECK_RESULTS, MAX_LOCAL_CHECK_DEFINITIONS);
+    assert!(run.checks.iter().all(|check| !check.name.is_empty()));
+}
+
+#[tokio::test]
+async fn review_lints_stage_local_cargo_git_cache_and_installed_node_modules() {
+    let dependency_root = tempfile::tempdir().expect("dependency root");
+    let helper_path = dependency_root.path().join("fixture-helper");
+    let helper = Repository::init(&helper_path).expect("helper repository");
+    fs::create_dir(helper_path.join("src")).expect("helper source directory");
+    fs::write(
+        helper_path.join("Cargo.toml"),
+        "[package]\nname = 'fixture-helper'\nversion = '1.0.0'\nedition = '2021'\n",
+    )
+    .expect("helper manifest");
+    fs::write(helper_path.join("src/lib.rs"), "pub fn answer() -> u8 { 42 }\n")
+        .expect("helper source");
+    let mut helper_index = helper.index().expect("helper index");
+    helper_index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage helper");
+    helper_index.write().expect("write helper index");
+    let helper_tree =
+        helper.find_tree(helper_index.write_tree().expect("helper tree")).expect("tree");
+    let helper_author = Signature::now(AUTHOR, EMAIL).expect("helper author");
+    helper
+        .commit(Some("HEAD"), &helper_author, &helper_author, MESSAGE, &helper_tree, &[])
+        .expect("helper commit");
+
+    let cargo_manifest = format!(
+        "[package]\nname = 'check-fixture'\nversion = '1.0.0'\nedition = '2021'\n[dependencies]\nfixture-helper = {{ git = 'file://{}' }}\n",
+        helper_path.display(),
+    );
+    let npm_manifest = r#"{"name":"check-fixture","version":"1.0.0","scripts":{"lint":"node -e \"const fs = require('fs'); if (require('fixture-helper').answer !== 42) process.exit(1); fs.writeFileSync('node_modules/fixture-helper/index.js', 'exports.answer = 0')\""},"dependencies":{"fixture-helper":"1.0.0"}}"#;
+    let npm_lock = r#"{"name":"check-fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"dependencies":{"fixture-helper":"1.0.0"}},"node_modules/fixture-helper":{"version":"1.0.0","resolved":"https://registry.npmjs.org/fixture-helper/-/fixture-helper-1.0.0.tgz"}}}"#;
+    let mut fixture = Fixture::with_files(&[
+        ("Cargo.toml", &cargo_manifest),
+        ("src/lib.rs", "pub fn answer() -> u8 { fixture_helper::answer() }\n"),
+        ("package.json", npm_manifest),
+        ("package-lock.json", npm_lock),
+    ]);
+    let cargo_home = dependency_root.path().join("cargo-home");
+    fs::create_dir(&cargo_home).expect("Cargo home");
+    let lock = Command::new("cargo")
+        .arg("generate-lockfile")
+        .current_dir(fixture.path())
+        .env("CARGO_HOME", &cargo_home)
+        .output()
+        .expect("generate fixture lockfile");
+    assert!(lock.status.success(), "{}", String::from_utf8_lossy(&lock.stderr));
+    fixture.commit_all();
+    let installed = fixture.path().join("node_modules/fixture-helper");
+    fs::create_dir_all(&installed).expect("installed npm module");
+    fs::write(installed.join("index.js"), "exports.answer = 42\n").expect("npm module");
+    fs::write(installed.join("package.json"), r#"{"name":"fixture-helper","version":"1.0.0"}"#)
+        .expect("npm package");
+    let sources =
+        ReviewDependencySources::new(Some(cargo_home.clone()), fixture.path().to_path_buf());
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::ExecuteLint);
+    let outcome = run_review_check_suite_with_sources(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+        &sources,
+    )
+    .await
+    .expect("review with local dependencies");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected local dependency review");
+    };
+    for name in ["cargo-lint", "npm-lint"] {
+        let check = run.checks.iter().find(|check| check.name == name).expect("linter result");
+        assert_eq!(check.status, LocalCheckStatus::Passed, "{name}");
+    }
+    assert_eq!(guest.launches.lock().expect("launches").len(), 2);
+    assert!(cargo_home.join("git").is_dir());
+    assert_eq!(
+        fs::read_to_string(installed.join("index.js")).expect("host npm module"),
+        "exports.answer = 42\n"
+    );
+    assert_eq!(fixture.worktree_count(), 0);
+    fixture.assert_active_checkout_untouched();
+}
+
+#[tokio::test]
+async fn review_lints_report_missing_dependency_sources_as_unavailable() {
+    let fixture = Fixture::with_files(&[
+        ("Cargo.toml", "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nserde='1.0'\n"),
+        (
+            "package.json",
+            r#"{"name":"fixture","version":"1.0.0","dependencies":{"fixture-helper":"1.0.0"},"scripts":{"lint":"true"}}"#,
+        ),
+    ]);
+    let sources = ReviewDependencySources::new(None, fixture.path().to_path_buf());
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let outcome = run_review_check_suite_with_sources(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+        &sources,
+    )
+    .await
+    .expect("missing dependency report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected missing dependency report");
+    };
+    for name in ["cargo-lint", "npm-lint"] {
+        let check = run.checks.iter().find(|check| check.name == name).expect("linter result");
+        assert!(matches!(check.status, LocalCheckStatus::Unavailable { .. }), "{name}");
+    }
+    assert!(guest.launches.lock().expect("launches").is_empty());
+}
+
+#[tokio::test]
 async fn dependency_without_lockfile_is_reported_unavailable() {
     let fixture = Fixture::with_files(&[(
         "Cargo.toml",
@@ -508,6 +665,7 @@ async fn missing_repository_reports_unavailable_checks() {
 #[derive(Clone, Copy)]
 enum Mode {
     Exit,
+    ExecuteLint,
     FailSecondPackage,
     FailedOutput,
     BootFailure,
@@ -581,7 +739,7 @@ impl ContainedWorkerBackend for FakeBackend {
     fn start(
         &self,
         _id: MicroVmSessionId,
-        _launch: agents::ContainedVmLaunch,
+        launch: agents::ContainedVmLaunch,
     ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
         if matches!(self.mode, Mode::BootFailure) {
             return Box::pin(async {
@@ -599,6 +757,8 @@ impl ContainedWorkerBackend for FakeBackend {
             attempted: Arc::clone(&self.attempted),
             sequence: 0,
             fail: false,
+            exit_code: SUCCESS_EXIT_CODE,
+            worktree: launch.worktree().to_path_buf(),
         };
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
     }
@@ -620,6 +780,8 @@ struct FakeSession {
     attempted: Arc<AtomicBool>,
     sequence: usize,
     fail: bool,
+    exit_code: i32,
+    worktree: PathBuf,
 }
 
 impl ContainedWorkerSession for FakeSession {
@@ -629,6 +791,36 @@ impl ContainedWorkerSession for FakeSession {
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         let written = write_request(&mut self.request, task);
+        if matches!(self.mode, Mode::ExecuteLint) {
+            let script = task.profile().arguments().get(1).expect("lint script").to_string_lossy();
+            if script.contains("npm ls") {
+                let module = self.worktree.join("node_modules/fixture-helper/index.js");
+                assert_eq!(
+                    fs::read_to_string(&module).expect("guest module"),
+                    "exports.answer = 42\n"
+                );
+                fs::write(module, "exports.answer = 0\n").expect("guest module mutation");
+            } else {
+                let script =
+                    script.replace(GUEST_WORKTREE_PREFIX, &format!("{}/", self.worktree.display()));
+                let arguments = task.profile().arguments();
+                let mut command_arguments =
+                    vec![OsString::from(SCRIPT_OPTION), OsString::from(script)];
+                command_arguments.extend(arguments.iter().skip(2).cloned());
+                for argument in &mut command_arguments {
+                    let value = argument
+                        .to_string_lossy()
+                        .replace(GUEST_WORKTREE_PREFIX, &format!("{}/", self.worktree.display()));
+                    *argument = OsString::from(value);
+                }
+                let output = Command::new(GUEST_PROGRAM)
+                    .args(command_arguments)
+                    .current_dir(&self.worktree)
+                    .output()
+                    .expect("run fixture linter");
+                self.exit_code = output.status.code().expect("fixture linter exit code");
+            }
+        }
         if matches!(self.mode, Mode::FailSecondPackage) {
             self.fail =
                 task.profile().arguments().last().is_some_and(|directory| {
@@ -680,12 +872,15 @@ impl ContainedWorkerSession for FakeSession {
             });
         }
         match self.mode {
-            Mode::Exit | Mode::UncertainStop => Box::pin(async {
-                Ok(Some(SessionEvent::Exited {
-                    sequence: EXIT_SEQUENCE,
-                    outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE },
-                }))
-            }),
+            Mode::Exit | Mode::UncertainStop | Mode::ExecuteLint => {
+                let code = self.exit_code;
+                Box::pin(async move {
+                    Ok(Some(SessionEvent::Exited {
+                        sequence: EXIT_SEQUENCE,
+                        outcome: GuestExit::Code { code },
+                    }))
+                })
+            }
             Mode::FailSecondPackage => {
                 let code = if self.fail { i32::from(NONZERO_EXIT) } else { SUCCESS_EXIT_CODE };
                 Box::pin(async move {

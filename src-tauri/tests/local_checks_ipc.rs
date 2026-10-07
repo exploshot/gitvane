@@ -227,10 +227,11 @@ const AUTHOR: &str = "GitVane";
 const EMAIL: &str = "checks@gitvane.invalid";
 const TITLE: &str = "Check fixture";
 const TIMEOUT_SECS: u64 = 60;
-const ISOLATED_TEST: &str = "local_checks_ipc::local_check_ipc_missing_vm_records_unavailable_run";
+const ISOLATED_TEST: &str =
+    "local_checks_ipc::local_check_ipc_missing_vm_and_repository_report_unavailable";
 
 #[tokio::test]
-async fn local_check_ipc_missing_vm_records_unavailable_run() {
+async fn local_check_ipc_missing_vm_and_repository_report_unavailable() {
     if common::delegated_to_isolated_process(ISOLATED_TEST) {
         return;
     }
@@ -317,6 +318,48 @@ async fn local_check_ipc_missing_vm_records_unavailable_run() {
             .await
             .expect("latest run"),
         Some(run)
+    );
+    let ungranted = ngg::local_check_commands::run_local_checks_with_runtime(
+        RunLocalChecksRequest {
+            repository_path: root
+                .path()
+                .join("ungranted")
+                .to_str()
+                .expect("ungranted path")
+                .to_owned(),
+            id: LocalPullRequestId::new(PR_ID),
+            expected_head_oid: LocalCommitOid::new(head.as_str()),
+        },
+        app.state::<Arc<store::SqlStore>>(),
+        app.state::<ngg::local_check_commands::LocalCheckVmCapability>(),
+        app.handle().clone(),
+    )
+    .await
+    .expect_err("missing ungranted repository must remain denied");
+    assert_eq!(ungranted.code, ngg::error::IpcErrorCode::RepositoryNotInSession);
+    drop(repository);
+    std::fs::remove_dir_all(&path).expect("remove granted repository");
+    let unavailable = ngg::local_check_commands::run_local_checks_with_runtime(
+        RunLocalChecksRequest {
+            repository_path: path_text,
+            id: LocalPullRequestId::new(PR_ID),
+            expected_head_oid: LocalCommitOid::new(head.as_str()),
+        },
+        app.state::<Arc<store::SqlStore>>(),
+        app.state::<ngg::local_check_commands::LocalCheckVmCapability>(),
+        app.handle().clone(),
+    )
+    .await
+    .expect("missing granted repository report");
+    let RunLocalChecksOutcome::Started { run } = unavailable else {
+        panic!("expected missing repository report");
+    };
+    assert_eq!(run.checks.len(), 5);
+    assert!(
+        run.checks.iter().all(|check| matches!(
+            check.status,
+            shared_types::LocalCheckStatus::Unavailable { .. }
+        ))
     );
 }
 

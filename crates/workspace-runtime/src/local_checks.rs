@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs::File;
-use std::os::unix::fs::MetadataExt;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,10 +16,10 @@ use dependency_insights::revision;
 use shared_errors::{Error, MicroVmStage, WorkerError};
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
-    DEPENDENCY_ECOSYSTEMS, DependencyInsight, Ecosystem, LocalCheckDefinition, LocalCheckResult,
-    LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
-    MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES, ResolutionState,
-    RunLocalChecksOutcome,
+    BUILTIN_LOCAL_CHECK_RESULTS, DEPENDENCY_ECOSYSTEMS, DependencyInsight, Ecosystem,
+    LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus,
+    LocalCheckVerdict, LocalCommitOid, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    PackageSource, ResolutionState, RunLocalChecksOutcome,
 };
 
 const OWNER: &str = "local-check-runner";
@@ -38,13 +39,28 @@ const MAX_PULL_REQUEST_ID_BYTES: usize = git_engine::MAX_LOCAL_PULL_REQUEST_ID_B
 const REVIEW_CHECK_TIMEOUT_SECS: u64 = 300;
 const DEPENDENCY_FAILURE_EXIT_CODE: i32 = 1;
 const GUEST_COMMAND_NOT_FOUND_EXIT_CODE: i32 = 127;
-const CHECKS_PER_ECOSYSTEM: usize = 2;
+const GUEST_DEPENDENCY_UNAVAILABLE_EXIT_CODE: i32 = 126;
 const CARGO_DEPENDENCY_CHECK: &str = "cargo-dependencies";
 const NPM_DEPENDENCY_CHECK: &str = "npm-dependencies";
 const CARGO_LINT_CHECK: &str = "cargo-lint";
 const NPM_LINT_CHECK: &str = "npm-lint";
-const CARGO_LINT_SCRIPT: &str = "cd \"$1\" && cargo clippy --locked --offline -- -D warnings";
-const NPM_LINT_SCRIPT: &str = "cd \"$1\" && npm run lint";
+const CARGO_LINT_SCRIPT: &str = "cd \"$3\" || exit \"$2\"; CARGO_HOME=\"$1\" cargo metadata --locked --offline --format-version 1 >/dev/null || exit \"$2\"; CARGO_HOME=\"$1\" cargo clippy --locked --offline -- -D warnings";
+const NPM_LINT_SCRIPT: &str =
+    "cd \"$2\" || exit \"$1\"; npm ls --offline --all >/dev/null || exit \"$1\"; npm run lint";
+const DEPENDENCY_COPY_DIRECTORY: &str = ".gitvane-check-deps";
+const CARGO_HOME_DIRECTORY: &str = "cargo";
+const CARGO_REGISTRY_DIRECTORY: &str = "registry";
+const CARGO_GIT_DIRECTORY: &str = "git";
+const NODE_MODULES_DIRECTORY: &str = "node_modules";
+const GUEST_WORKTREE_DIRECTORY: &str = "/worktree";
+const CARGO_HOME_ENVIRONMENT: &str = "CARGO_HOME";
+const HOME_ENVIRONMENT: &str = "HOME";
+const MAX_DEPENDENCY_COPY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_DEPENDENCY_COPY_ENTRIES: usize = 200_000;
+const MAX_DEPENDENCY_COPY_DEPTH: usize = 64;
+const COPIED_FILE_MODE: u32 = 0o600;
+const COPIED_EXECUTABLE_MODE: u32 = 0o700;
+const EXECUTABLE_BITS: u32 = 0o111;
 const GUEST_SCRIPT_OPTION: &str = "-c";
 const ECOSYSTEM_UNDETECTED: &str = "ecosystem manifest was not found at the reviewed commit";
 const REVIEW_SOURCE_UNAVAILABLE: &str = "reviewed revision could not be inspected";
@@ -53,6 +69,40 @@ const REVIEW_DOCUMENT_MISSING: &str = "reviewed dependency document is missing";
 const DEPENDENCY_UNAVAILABLE: &str = "dependency resolution is unavailable";
 const LINTER_UNAVAILABLE: &str = "linter is unavailable in the contained guest";
 const VM_UNAVAILABLE: &str = "contained guest is unavailable";
+const CARGO_CACHE_UNAVAILABLE: &str = "Cargo dependency cache is unavailable";
+const NODE_MODULES_UNAVAILABLE: &str = "installed node_modules are unavailable";
+
+pub struct ReviewDependencySources {
+    cargo_home: Option<PathBuf>,
+    checkout: PathBuf,
+}
+
+impl ReviewDependencySources {
+    pub fn new(cargo_home: Option<PathBuf>, checkout: PathBuf) -> Self {
+        Self { cargo_home, checkout }
+    }
+
+    fn from_environment(repo_path: &str) -> Self {
+        let cargo_home =
+            std::env::var_os(CARGO_HOME_ENVIRONMENT).map(PathBuf::from).or_else(|| {
+                std::env::var_os(HOME_ENVIRONMENT).map(|home| PathBuf::from(home).join(".cargo"))
+            });
+        Self::new(cargo_home, PathBuf::from(repo_path))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ReviewDependencies {
+    None,
+    Cargo { registry: bool, git: bool },
+    Npm,
+    Unknown,
+}
+
+struct CopyBudget {
+    bytes: u64,
+    entries: usize,
+}
 
 struct BackendGuest {
     backend: Arc<dyn ContainedWorkerBackend>,
@@ -236,7 +286,10 @@ pub async fn run_local_check_suite_contained(
     let started_at = timestamp()?;
     let mut results = Vec::with_capacity(checks.len());
     for check in checks {
-        results.push(run_one(repo_path, head_oid, check.definition, check.program, guest).await?);
+        results.push(
+            run_one(repo_path, head_oid, check.definition, check.program, guest, None, None)
+                .await?,
+        );
     }
     Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
 }
@@ -248,18 +301,33 @@ pub async fn run_review_check_suite_contained(
     definitions: Vec<LocalCheckDefinition>,
     guest: Option<&dyn LocalCheckGuest>,
 ) -> Result<RunLocalChecksOutcome, Error> {
+    let sources = ReviewDependencySources::from_environment(repo_path);
+    run_review_check_suite_with_sources(repo_path, pr_id, head_oid, definitions, guest, &sources)
+        .await
+}
+
+pub async fn run_review_check_suite_with_sources(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Option<&dyn LocalCheckGuest>,
+    sources: &ReviewDependencySources,
+) -> Result<RunLocalChecksOutcome, Error> {
     if pr_id.is_empty()
         || pr_id.len() > MAX_PULL_REQUEST_ID_BYTES
         || head_oid.len() != COMMIT_OID_BYTES
         || !head_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || definitions.len()
-            > MAX_LOCAL_CHECK_DEFINITIONS - DEPENDENCY_ECOSYSTEMS.len() * CHECKS_PER_ECOSYSTEM
+        || definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS
     {
         return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
     }
     let mut names = BTreeSet::new();
     for name in [CARGO_DEPENDENCY_CHECK, NPM_DEPENDENCY_CHECK, CARGO_LINT_CHECK, NPM_LINT_CHECK] {
         names.insert(name.to_owned());
+    }
+    if names.len() != BUILTIN_LOCAL_CHECK_RESULTS {
+        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
     }
     for definition in &definitions {
         store::validate_local_check_definition(definition)?;
@@ -283,6 +351,16 @@ pub async fn run_review_check_suite_contained(
                     continue;
                 }
                 let insights = revision::analyze(&documents, &[ecosystem]);
+                let needs: BTreeMap<String, ReviewDependencies> = manifests
+                    .iter()
+                    .map(|manifest| {
+                        let source = match &insights {
+                            Ok(rows) => review_dependencies(ecosystem, manifest, rows),
+                            Err(_) => ReviewDependencies::Unknown,
+                        };
+                        (manifest.to_string(), source)
+                    })
+                    .collect::<BTreeMap<_, _>>();
                 let (status, output_excerpt) = dependency_status(insights);
                 results.push(LocalCheckResult {
                     name: dependency_name.to_owned(),
@@ -296,9 +374,13 @@ pub async fn run_review_check_suite_contained(
                 };
                 for manifest in manifests {
                     let directory = manifest.rsplit_once('/').map_or(".", |(parent, _)| parent);
-                    let result =
-                        run_review_linter(repo_path, head_oid, lint_name, script, directory, guest)
-                            .await?;
+                    let source = needs.get(manifest).copied().ok_or_else(|| Error::Validation {
+                        reason: INVALID_DEFINITIONS.to_owned(),
+                    })?;
+                    let result = run_review_linter(
+                        repo_path, head_oid, lint_name, script, directory, guest, sources, source,
+                    )
+                    .await?;
                     append_excerpt(
                         &mut lint.output_excerpt,
                         &format!("{directory}: {:?}\n{}\n", result.status, result.output_excerpt),
@@ -340,7 +422,7 @@ pub async fn run_review_check_suite_contained(
             results.push(unavailable(&name, LINTER_UNAVAILABLE));
             continue;
         }
-        results.push(run_one(repo_path, head_oid, definition, program, guest).await?);
+        results.push(run_one(repo_path, head_oid, definition, program, guest, None, None).await?);
     }
     Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
 }
@@ -428,6 +510,38 @@ fn dependency_status(
     }
 }
 
+fn review_dependencies(
+    ecosystem: Ecosystem,
+    manifest: &str,
+    insights: &[DependencyInsight],
+) -> ReviewDependencies {
+    let sources = insights
+        .iter()
+        .filter(|insight| insight.identity.manifest_path == manifest)
+        .map(|insight| insight.identity.source)
+        .collect::<BTreeSet<_>>();
+    if sources
+        .iter()
+        .any(|source| matches!(source, PackageSource::PrivateRegistry | PackageSource::Unsupported))
+    {
+        return ReviewDependencies::Unknown;
+    }
+    match ecosystem {
+        Ecosystem::CratesIo => {
+            let registry = sources.contains(&PackageSource::Registry);
+            let git = sources.contains(&PackageSource::Git);
+            ReviewDependencies::Cargo { registry, git }
+        }
+        Ecosystem::Npm => {
+            if sources.iter().any(|source| *source != PackageSource::Path) {
+                ReviewDependencies::Npm
+            } else {
+                ReviewDependencies::None
+            }
+        }
+    }
+}
+
 async fn run_review_linter(
     repo_path: &str,
     head_oid: &str,
@@ -435,7 +549,12 @@ async fn run_review_linter(
     script: &str,
     directory: &str,
     guest: Option<&dyn LocalCheckGuest>,
+    sources: &ReviewDependencySources,
+    dependencies: ReviewDependencies,
 ) -> Result<LocalCheckResult, Error> {
+    if matches!(dependencies, ReviewDependencies::Unknown) {
+        return Ok(unavailable(name, DEPENDENCY_UNAVAILABLE));
+    }
     let Some(guest) = guest else {
         return Ok(unavailable(name, VM_UNAVAILABLE));
     };
@@ -445,19 +564,42 @@ async fn run_review_linter(
     if !valid_guest_program(&program) {
         return Ok(unavailable(name, LINTER_UNAVAILABLE));
     }
+    let mut args =
+        vec![GUEST_SCRIPT_OPTION.to_owned(), script.to_owned(), GUEST_SHELL_NAME.to_owned()];
+    if matches!(dependencies, ReviewDependencies::Cargo { .. }) {
+        args.push(format!(
+            "{GUEST_WORKTREE_DIRECTORY}/{DEPENDENCY_COPY_DIRECTORY}/{CARGO_HOME_DIRECTORY}"
+        ));
+    }
+    args.push(GUEST_DEPENDENCY_UNAVAILABLE_EXIT_CODE.to_string());
+    args.push(directory.to_owned());
     let definition = LocalCheckDefinition {
         name: name.to_owned(),
         program: GUEST_SHELL_NAME.to_owned(),
-        args: vec![
-            GUEST_SCRIPT_OPTION.to_owned(),
-            script.to_owned(),
-            GUEST_SHELL_NAME.to_owned(),
-            directory.to_owned(),
-        ],
+        args,
         timeout_secs: REVIEW_CHECK_TIMEOUT_SECS,
     };
     store::validate_local_check_definition(&definition)?;
-    let mut result = run_one(repo_path, head_oid, definition, program, guest).await?;
+    let mut result = run_one(
+        repo_path,
+        head_oid,
+        definition,
+        program,
+        guest,
+        Some(sources),
+        Some((directory, dependencies)),
+    )
+    .await?;
+    if result.status
+        == (LocalCheckStatus::Failed { exit_code: GUEST_DEPENDENCY_UNAVAILABLE_EXIT_CODE })
+    {
+        let reason = match dependencies {
+            ReviewDependencies::Cargo { .. } => CARGO_CACHE_UNAVAILABLE,
+            ReviewDependencies::Npm => NODE_MODULES_UNAVAILABLE,
+            ReviewDependencies::None | ReviewDependencies::Unknown => DEPENDENCY_UNAVAILABLE,
+        };
+        result.status = LocalCheckStatus::Unavailable { reason: reason.to_owned() };
+    }
     if result.status == (LocalCheckStatus::Failed { exit_code: GUEST_COMMAND_NOT_FOUND_EXIT_CODE })
     {
         result.status = LocalCheckStatus::Unavailable { reason: LINTER_UNAVAILABLE.to_owned() };
@@ -512,8 +654,16 @@ async fn run_one(
     definition: LocalCheckDefinition,
     program: PathBuf,
     guest: &dyn LocalCheckGuest,
+    sources: Option<&ReviewDependencySources>,
+    dependencies: Option<(&str, ReviewDependencies)>,
 ) -> Result<LocalCheckResult, Error> {
     let worktree = git_engine::create_local_check_worktree(repo_path, head_oid)?;
+    if let (Some(sources), Some((directory, dependencies))) = (sources, dependencies)
+        && let Err(reason) =
+            prepare_review_dependencies(worktree.path(), sources, directory, dependencies)
+    {
+        return finish_check(Ok(unavailable(&definition.name, reason)), worktree.remove());
+    }
     let identity = match WorktreeDirectoryIdentity::capture(worktree.path()) {
         Ok(identity) => identity,
         Err(error) => {
@@ -536,6 +686,132 @@ async fn run_one(
     let executed = result?;
     let cleanup = worktree.remove();
     finish_check(Ok(executed), cleanup)
+}
+
+fn prepare_review_dependencies(
+    worktree: &Path,
+    sources: &ReviewDependencySources,
+    directory: &str,
+    dependencies: ReviewDependencies,
+) -> Result<(), &'static str> {
+    let mut budget = CopyBudget { bytes: 0, entries: 0 };
+    match dependencies {
+        ReviewDependencies::Cargo { registry, git } => {
+            let destination = worktree.join(DEPENDENCY_COPY_DIRECTORY);
+            fs::create_dir(&destination).map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
+            let cargo = destination.join(CARGO_HOME_DIRECTORY);
+            fs::create_dir(&cargo).map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
+            if registry || git {
+                let home = sources.cargo_home.as_ref().ok_or(CARGO_CACHE_UNAVAILABLE)?;
+                if registry {
+                    copy_dependency_directory(
+                        &home.join(CARGO_REGISTRY_DIRECTORY),
+                        &cargo.join(CARGO_REGISTRY_DIRECTORY),
+                        &mut budget,
+                    )
+                    .map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
+                }
+                if git {
+                    copy_dependency_directory(
+                        &home.join(CARGO_GIT_DIRECTORY),
+                        &cargo.join(CARGO_GIT_DIRECTORY),
+                        &mut budget,
+                    )
+                    .map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
+                }
+            }
+        }
+        ReviewDependencies::Npm => {
+            let source = sources.checkout.join(directory).join(NODE_MODULES_DIRECTORY);
+            let destination = worktree.join(directory).join(NODE_MODULES_DIRECTORY);
+            if destination.exists() {
+                return Err(NODE_MODULES_UNAVAILABLE);
+            }
+            let checkout = sources.checkout.canonicalize().map_err(|_| NODE_MODULES_UNAVAILABLE)?;
+            let resolved = source.canonicalize().map_err(|_| NODE_MODULES_UNAVAILABLE)?;
+            if !resolved.starts_with(checkout) {
+                return Err(NODE_MODULES_UNAVAILABLE);
+            }
+            copy_dependency_directory(&source, &destination, &mut budget)
+                .map_err(|_| NODE_MODULES_UNAVAILABLE)?;
+        }
+        ReviewDependencies::None => {}
+        ReviewDependencies::Unknown => return Err(DEPENDENCY_UNAVAILABLE),
+    }
+    Ok(())
+}
+
+fn copy_dependency_directory(
+    source: &Path,
+    destination: &Path,
+    budget: &mut CopyBudget,
+) -> Result<(), ()> {
+    let metadata = fs::symlink_metadata(source).map_err(|_| ())?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() || !source.is_absolute() {
+        return Err(());
+    }
+    let root = source.canonicalize().map_err(|_| ())?;
+    let mut ancestors = BTreeSet::new();
+    copy_dependency_entry(&root, Path::new(""), destination, budget, &mut ancestors, 0)
+}
+
+fn copy_dependency_entry(
+    root: &Path,
+    relative: &Path,
+    destination: &Path,
+    budget: &mut CopyBudget,
+    ancestors: &mut BTreeSet<PathBuf>,
+    depth: usize,
+) -> Result<(), ()> {
+    budget.entries = budget.entries.checked_add(1).ok_or(())?;
+    if budget.entries > MAX_DEPENDENCY_COPY_ENTRIES || depth > MAX_DEPENDENCY_COPY_DEPTH {
+        return Err(());
+    }
+    let source = root.join(relative).canonicalize().map_err(|_| ())?;
+    if !source.starts_with(root) {
+        return Err(());
+    }
+    let metadata = fs::metadata(&source).map_err(|_| ())?;
+    if metadata.is_dir() {
+        if !ancestors.insert(source.clone()) {
+            return Err(());
+        }
+        fs::create_dir(destination).map_err(|_| ())?;
+        for entry in fs::read_dir(&source).map_err(|_| ())? {
+            let entry = entry.map_err(|_| ())?;
+            copy_dependency_entry(
+                root,
+                &relative.join(entry.file_name()),
+                &destination.join(entry.file_name()),
+                budget,
+                ancestors,
+                depth + 1,
+            )?;
+        }
+        ancestors.remove(&source);
+    } else if metadata.is_file() {
+        let remaining = MAX_DEPENDENCY_COPY_BYTES.checked_sub(budget.bytes).ok_or(())?;
+        if metadata.len() > remaining {
+            return Err(());
+        }
+        let mut input = File::open(source).map_err(|_| ())?;
+        let mut output = File::create(destination).map_err(|_| ())?;
+        let copied = std::io::copy(&mut input.take(remaining + 1), &mut output).map_err(|_| ())?;
+        output.flush().map_err(|_| ())?;
+        if copied != metadata.len() {
+            return Err(());
+        }
+        let mode = if metadata.mode() & EXECUTABLE_BITS == 0 {
+            COPIED_FILE_MODE
+        } else {
+            COPIED_EXECUTABLE_MODE
+        };
+        output.set_permissions(fs::Permissions::from_mode(mode)).map_err(|_| ())?;
+        budget.bytes = budget.bytes.checked_add(copied).ok_or(())?;
+    } else {
+        return Err(());
+    }
+    Ok(())
 }
 
 pub fn finish_check(

@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 import signal
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -24,7 +26,241 @@ auto_fast_full = importlib.util.module_from_spec(FULL_SPEC)
 FULL_SPEC.loader.exec_module(auto_fast_full)
 
 
+SIGNAL_TEST_TIMEOUT_SECONDS = 5
+SIGNAL_TEST_POLL_SECONDS = 0.02
+FAKE_EXECUTABLE = '''import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+BLOCK_SECONDS = 30
+SSH_PORT = 49152
+state = Path(os.environ['FAKE_E2E_STATE'])
+tool = Path(sys.argv[0]).name
+args = sys.argv[1:]
+
+def record(**details):
+    with (state / 'calls.jsonl').open('a') as output:
+        output.write(json.dumps({'tool': tool, 'args': args, **details}) + '\\n')
+
+if tool == 'ssh-keygen':
+    record()
+    key = Path(args[args.index('-f') + 1])
+    key.write_text('private key')
+    key.with_suffix('.pub').write_text('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE=')
+elif tool == 'docker':
+    action = args[0]
+    record(containerPresent=(state / 'container').exists())
+    if action == 'image':
+        print('image-id')
+    elif action == 'run':
+        (state / 'container').write_text(args[args.index('--name') + 1])
+        if os.environ.get('FAKE_E2E_BLOCK') == 'docker':
+            (state / 'blocked').write_text('docker')
+            time.sleep(BLOCK_SECONDS)
+        print('container-id')
+    elif action == 'port':
+        print(f'127.0.0.1:{SSH_PORT}')
+    elif action == 'exec':
+        guest = args[2:]
+        if guest[:2] == ['cat', '/etc/ssh/ssh_host_ed25519_key.pub']:
+            print('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE=')
+        elif guest[:1] == ['cat']:
+            print((state / (Path(guest[1]).parts[-3] + '.json')).read_text())
+    elif action == 'container':
+        if os.environ.get('FAKE_E2E_INSPECT_FAILURE'):
+            print('transient inspect failure', file=sys.stderr)
+            sys.exit(1)
+        print('container-id')
+    elif action == 'rm':
+        container = state / 'container'
+        if container.exists():
+            container.unlink()
+            print(args[-1])
+        else:
+            print(f'Error response from daemon: No such container: {args[-1]}', file=sys.stderr)
+            sys.exit(1)
+    elif action == 'ps':
+        container = state / 'container'
+        if container.exists():
+            print(container.read_text())
+elif tool == 'ssh':
+    record()
+    if 'IdentitiesOnly=yes' not in args:
+        print('injected key was not pinned', file=sys.stderr)
+        sys.exit(1)
+    if args[-2:] == ['git', '--version']:
+        print('git version 2.47.0')
+    elif args[-3] == '/usr/local/bin/e2e_fixtures':
+        binary = shutil.which('e2e_fixtures')
+        os.execv(binary, [binary, *args[-2:]])
+    else:
+        sys.exit(1)
+elif tool == 'e2e_fixtures':
+    record()
+    scale = args[0]
+    fields = {'small': {'commits': 8, 'files': 600},
+              'medium': {'commits': 10000, 'branches': 50, 'conflictPairs': 49}}[scale]
+    manifest = {'scale': scale, 'head': {'small': 'a', 'medium': 'b'}[scale] * 40, **fields}
+    payload = json.dumps(manifest)
+    (state / (scale + '.json')).write_text(payload)
+    if os.environ.get('FAKE_E2E_BLOCK') == scale:
+        (state / 'blocked').write_text(scale)
+        time.sleep(BLOCK_SECONDS)
+    print(payload)
+else:
+    sys.exit(1)
+'''
+
+
 class AutoFastTests(unittest.TestCase):
+    def fake_runner(self, directory, blocked=None):
+        root = Path(directory)
+        executables = root / 'bin'
+        executables.mkdir()
+        state = root / 'state'
+        state.mkdir()
+        for name in ('docker', 'ssh', 'ssh-keygen', 'e2e_fixtures'):
+            executable = executables / name
+            executable.write_text(f'#!{sys.executable}\n{FAKE_EXECUTABLE}')
+            executable.chmod(0o700)
+        app = root / 'app'
+        app.write_text(f'#!{sys.executable}\nimport signal\nsignal.pause()\n')
+        app.chmod(0o700)
+        environment = dict(os.environ, PATH=f'{executables}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
+                           FAKE_E2E_STATE=str(state))
+        environment.pop('FAKE_E2E_BLOCK', None)
+        environment.pop('FAKE_E2E_INSPECT_FAILURE', None)
+        if blocked is not None:
+            environment['FAKE_E2E_BLOCK'] = blocked
+        return environment, executables / 'e2e_fixtures', app, state
+
+    def fake_bridge(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+        connection = Mock()
+        driver = Mock()
+        driver.request.side_effect = [
+            {'ready': True}, {'kind': 'pending'},
+            {'kind': 'complete', 'selected': list(auto_fast.EXPECTED_FIXTURES),
+             'listing': {'path': auto_fast_full.GUEST_FIXTURE_ROOT,
+                         'entries': [{'name': name, 'isGitRepository': True}
+                                     for name in auto_fast.EXPECTED_FIXTURES]}},
+        ]
+        bridge = SimpleNamespace(HOST='127.0.0.1', PORT=port, connect=Mock(return_value=connection),
+                                 Driver=Mock(return_value=driver))
+        return bridge, connection, driver
+
+    def run_fake_main(self, environment, fixture, app):
+        bridge, connection, driver = self.fake_bridge()
+        output = io.StringIO()
+        with patch.dict(os.environ, environment, clear=True):
+            with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                    with redirect_stdout(output):
+                        auto_fast_full.main(['--fixture-bin', str(fixture), '--app-binary', str(app)])
+        driver.verify_repository.assert_called_once_with(auto_fast_full.REPOSITORY)
+        self.assertEqual(driver.request.call_count, 3)
+        connection.close.assert_called_once()
+        return json.loads(output.getvalue())
+
+    def fake_calls(self, state):
+        return [json.loads(line) for line in (state / 'calls.jsonl').read_text().splitlines()]
+
+    def test_auto_fast_completes_both_scales_under_60_seconds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, fixture, app, state = self.fake_runner(directory)
+            started = time.monotonic()
+            result = self.run_fake_main(environment, fixture, app)
+            wall_time = time.monotonic() - started
+            calls = self.fake_calls(state)
+            generated = [call for call in calls if call['tool'] == 'e2e_fixtures']
+            self.assertEqual([call['args'][0] for call in generated], ['small', 'medium'])
+            self.assertEqual(set(result['manifests']), set(auto_fast.EXPECTED_FIXTURES))
+            for scale in auto_fast.EXPECTED_FIXTURES:
+                self.assertEqual(result['manifests'][scale], json.loads((state / f'{scale}.json').read_text()))
+                self.assertEqual(result['manifests'][scale]['scale'], scale)
+                self.assertGreater(result['manifests'][scale]['commits'], 0)
+            self.assertGreater(result['elapsedSeconds'], 0)
+            self.assertLess(result['elapsedSeconds'], auto_fast_full.RUNTIME_BUDGET_SECONDS)
+            self.assertLess(wall_time, auto_fast_full.RUNTIME_BUDGET_SECONDS)
+            self.assertEqual(result['ui']['selected'], list(auto_fast.EXPECTED_FIXTURES))
+            self.assertEqual(result['orphans'], [])
+            removal = [call for call in calls if call['tool'] == 'docker' and call['args'][0] == 'rm']
+            audits = [call for call in calls if call['tool'] == 'docker' and call['args'][0] == 'ps']
+            self.assertEqual(len(removal), 1)
+            self.assertEqual(len(audits), 1)
+            self.assertLess(calls.index(removal[0]), calls.index(audits[0]))
+            self.assertFalse(audits[0]['containerPresent'])
+            self.assertFalse((state / 'container').exists())
+
+    def test_cleanup_removes_container_after_inspect_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, fixture, app, state = self.fake_runner(directory)
+            environment['FAKE_E2E_INSPECT_FAILURE'] = '1'
+            result = self.run_fake_main(environment, fixture, app)
+            calls = self.fake_calls(state)
+            self.assertEqual(result['orphans'], [])
+            self.assertEqual(len([call for call in calls if call['tool'] == 'docker'
+                                  and call['args'][0] == 'rm']), 1)
+            self.assertFalse((state / 'container').exists())
+
+    def test_cleanup_classifies_missing_container_and_removal_failure(self):
+        name = 'gitvane-e2e-012345abcdef'
+        missing = SimpleNamespace(returncode=1, stderr=f'Error response from daemon: No such container: {name}')
+        failed = SimpleNamespace(returncode=1, stderr='Docker daemon unavailable')
+        with patch.object(auto_fast_full, 'command', return_value=missing) as command:
+            auto_fast_full.remove_container(name, 100)
+        command.assert_called_once_with(['docker', 'rm', '--force', name], 100, check=False)
+        with patch.object(auto_fast_full, 'command', return_value=failed):
+            with self.assertRaisesRegex(RuntimeError, 'Docker daemon unavailable'):
+                auto_fast_full.remove_container(name, 100)
+
+    def test_fixture_ssh_pins_the_injected_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, fixture, app, state = self.fake_runner(directory)
+            self.run_fake_main(environment, fixture, app)
+            fixture_calls = [call for call in self.fake_calls(state)
+                             if call['tool'] == 'ssh' and '/usr/local/bin/e2e_fixtures' in call['args']]
+            self.assertEqual(len(fixture_calls), len(auto_fast.EXPECTED_FIXTURES))
+            for call in fixture_calls:
+                self.assertIn('IdentitiesOnly=yes', call['args'])
+
+    def test_sigterm_interrupts_blocking_commands_and_audits_cleanup(self):
+        for blocked in ('docker', 'small'):
+            with self.subTest(blocked=blocked):
+                with tempfile.TemporaryDirectory() as directory:
+                    environment, fixture, app, state = self.fake_runner(directory, blocked)
+                    process = subprocess.Popen(
+                        [sys.executable, str(FULL_SOURCE), '--fixture-bin', str(fixture),
+                         '--app-binary', str(app)], env=environment, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True, start_new_session=True,
+                    )
+                    try:
+                        deadline = time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS
+                        while not (state / 'blocked').exists() and process.poll() is None and time.monotonic() < deadline:
+                            time.sleep(SIGNAL_TEST_POLL_SECONDS)
+                        self.assertTrue((state / 'blocked').exists())
+                        started = time.monotonic()
+                        process.send_signal(signal.SIGTERM)
+                        process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+                        self.assertLess(time.monotonic() - started, SIGNAL_TEST_TIMEOUT_SECONDS)
+                        self.assertEqual(process.returncode, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
+                        calls = self.fake_calls(state)
+                        self.assertEqual(len([call for call in calls if call['tool'] == 'docker'
+                                              and call['args'][0] == 'rm']), 1)
+                        audits = [call for call in calls if call['tool'] == 'docker' and call['args'][0] == 'ps']
+                        self.assertEqual(len(audits), 1)
+                        self.assertFalse(audits[0]['containerPresent'])
+                        self.assertFalse((state / 'container').exists())
+                    finally:
+                        if process.poll() is None:
+                            os.killpg(process.pid, signal.SIGKILL)
+                            process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+
     def test_fast_probe_uses_shared_pinned_ssh_bootstrap(self):
         self.assertIs(auto_fast.ssh_smoke.ssh_arguments, sys.modules['ssh_smoke'].ssh_arguments)
         command = auto_fast.ssh_smoke.ssh_arguments(Path('/key'), Path('/hosts'))
@@ -150,7 +386,6 @@ class AutoFastTests(unittest.TestCase):
             def terminate(*args):
                 signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
                 calls.append('create resumed')
-                raise RuntimeError('setup stopped after SIGTERM')
 
             with patch.object(auto_fast_full, 'command', side_effect=command):
                 with patch.object(auto_fast_full, 'configure_ssh', return_value=fixture):
@@ -160,8 +395,8 @@ class AutoFastTests(unittest.TestCase):
                         with self.assertRaises(SystemExit) as exited:
                             auto_fast_full.run_fast(fixture, app)
             self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
-            self.assertIn('create resumed', calls)
-            driver.delete.assert_called_once()
+            self.assertNotIn('create resumed', calls)
+            self.assertTrue(any(argv[:3] == ['docker', 'rm', '--force'] for argv in calls))
             self.assertTrue(any(argv[:2] == ['docker', 'ps'] for argv in calls))
 
     def test_sigterm_during_app_wait_finishes_shutdown_and_container_audit(self):
@@ -171,7 +406,7 @@ class AutoFastTests(unittest.TestCase):
         calls = []
 
         def wait(timeout):
-            calls.append('wait resumed')
+            calls.append('wait entered')
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
 
         def killpg(pid, signum):
@@ -191,7 +426,7 @@ class AutoFastTests(unittest.TestCase):
                             auto_fast_full.audit_container(name, 100)
                             calls.append('audit finished')
         self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
-        self.assertEqual(calls, [signal.SIGTERM, 'wait resumed', 0, 'audit finished'])
+        self.assertEqual(calls, [signal.SIGTERM, 'wait entered', 'audit finished'])
         container.delete.assert_called_once_with(name)
         self.assertEqual(command.call_args.args[0][:2], ['docker', 'ps'])
 

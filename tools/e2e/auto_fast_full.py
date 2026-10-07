@@ -99,19 +99,16 @@ def bridge_ownership(bridge):
 @contextmanager
 def termination_cleanup():
     previous = signal.getsignal(signal.SIGTERM)
-    terminated = None
 
     def terminate(signum, frame):
-        nonlocal terminated
-        terminated = signum
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise SystemExit(SIGNAL_EXIT_BASE + signum)
 
     signal.signal(signal.SIGTERM, terminate)
     try:
         yield
     finally:
         signal.signal(signal.SIGTERM, previous)
-        if terminated is not None:
-            raise SystemExit(SIGNAL_EXIT_BASE + terminated)
 
 
 def assert_listing(listing, path, names):
@@ -230,6 +227,12 @@ def audit_container(name, deadline):
     return offenders
 
 
+def remove_container(name, deadline):
+    result = command(['docker', 'rm', '--force', name], deadline, check=False)
+    if result.returncode and result.stderr.strip() != f'Error response from daemon: No such container: {name}':
+        raise RuntimeError(f'docker could not remove E2E container {name}: {result.stderr.strip()}')
+
+
 def assert_acceptance(manifests, elapsed, orphans):
     if set(manifests) != set(auto_fast.EXPECTED_FIXTURES):
         raise RuntimeError('fast E2E did not populate both repositories')
@@ -273,6 +276,7 @@ def run_fast_owned(fixture_binary, app_binary, image):
             driver.exec(name, ['mkdir', '-p', GUEST_FIXTURE_ROOT])
             ssh = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
                    '-o', f'UserKnownHostsFile={home / ".ssh" / "known_hosts"}',
+                   '-o', 'IdentitiesOnly=yes',
                    '-i', str(key), '-p', str(port), f'{SSH_USER}@{SSH_HOST}']
             for scale in auto_fast.EXPECTED_FIXTURES:
                 path = f'{GUEST_FIXTURE_ROOT}/{scale}'
@@ -284,14 +288,12 @@ def run_fast_owned(fixture_binary, app_binary, image):
                 manifests[scale] = manifest
             ui = run_ui(app_binary, home, port, deadline)
         finally:
-            deadline = max(deadline, time.monotonic() + CLEANUP_BUDGET_SECONDS)
+            cleanup_deadline = time.monotonic() + CLEANUP_BUDGET_SECONDS
             try:
                 if launched:
-                    existing = command(['docker', 'container', 'inspect', name], deadline, check=False)
-                    if existing.returncode == 0:
-                        driver.delete(name)
+                    remove_container(name, cleanup_deadline)
             finally:
-                orphans = audit_container(name, deadline)
+                orphans = audit_container(name, cleanup_deadline)
     elapsed = time.monotonic() - started
     assert_acceptance(manifests, elapsed, orphans)
     return {'containerName': name, 'manifests': manifests, 'ui': ui,
@@ -307,10 +309,14 @@ def configure_runtime_ssh(home, port, host_key):
     hosts.chmod(0o600)
 
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--fixture-bin', type=Path, required=True)
     parser.add_argument('--app-binary', type=Path, required=True)
     parser.add_argument('--image', default=IMAGE)
-    options = parser.parse_args()
+    options = parser.parse_args(argv)
     print(json.dumps(run_fast(options.fixture_bin.resolve(), options.app_binary.resolve(), options.image), sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

@@ -17,6 +17,7 @@ import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { AGENT_TOOLING_COPY } from '@/constants/agentTooling'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useAgentBusStore } from '@/stores/agentBus'
@@ -46,8 +47,9 @@ const returnAvailable = computed(() => {
   const tab = originTabId === null ? null : workspace.tabFor(originTabId)
   if (tab === null || tab.kind !== 'repository' || !tab.available || originSurface === null) return false
   const state = repository.resolveTab(tab.id)?.state
-  return state !== undefined && state.repoPath === tab.repoPath
-    && state.loadState !== 'error' && state.refreshState !== 'error'
+  if (state === undefined || state.repoPath !== tab.repoPath || state.loadState === 'error') return false
+  return state.refreshState !== 'error' || state.refreshError === null
+    || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.refreshError.code)
 })
 const returnUnavailable = computed(() => hadRepository && !returnAvailable.value)
 const viewElement = ref<HTMLElement | null>(null)

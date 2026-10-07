@@ -79,6 +79,7 @@ struct VersionedScopeEntry {
     entry: ScopeEntry,
     generation: u64,
     granted_common: Option<PathBuf>,
+    granted_metadata: Option<git_engine::RepositoryMetadata>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
     #[cfg(unix)]
@@ -89,6 +90,7 @@ struct PreparedScopeEntry {
     identity: RepositoryIdentity,
     entry: ScopeEntry,
     granted_common: Option<PathBuf>,
+    granted_metadata: Option<git_engine::RepositoryMetadata>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
     #[cfg(unix)]
@@ -219,22 +221,37 @@ impl RepositoryScope {
             std::sync::Arc::new(file)
         };
         #[cfg(unix)]
-        let common_pin = granted_common
-            .as_deref()
-            .map(|common| {
+        let (granted_metadata, common_pin) = match granted_common.as_deref() {
+            Some(common) => {
                 let source =
                     entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
                 let (resolved, file) = git_engine::repository_metadata_with_common_pin(source)
                     .map_err(|_| refuse_repository(&entry.canonical))?;
                 let file = pin_resolved_common_directory(common, &resolved, file)
                     .map_err(|_| refuse_repository(&entry.canonical))?;
-                Ok(std::sync::Arc::new(file))
+                (Some(resolved), Some(std::sync::Arc::new(file)))
+            }
+            None => (None, None),
+        };
+        #[cfg(not(unix))]
+        let granted_metadata = granted_common
+            .as_deref()
+            .map(|common| {
+                let source =
+                    entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
+                let resolved = git_engine::repository_metadata(source)
+                    .map_err(|_| refuse_repository(&entry.canonical))?;
+                if resolved.common() != common {
+                    return Err(refuse_repository(&entry.canonical));
+                }
+                Ok(resolved)
             })
             .transpose()?;
         Ok(PreparedScopeEntry {
             identity,
             entry,
             granted_common,
+            granted_metadata,
             #[cfg(unix)]
             pin,
             #[cfg(unix)]
@@ -258,6 +275,7 @@ impl RepositoryScope {
                     entry: prepared.entry,
                     generation,
                     granted_common: prepared.granted_common,
+                    granted_metadata: prepared.granted_metadata,
                     #[cfg(unix)]
                     pin: prepared.pin,
                     #[cfg(unix)]
@@ -301,14 +319,14 @@ impl RepositoryScope {
             .collect())
     }
 
-    fn list_with_granted_common(
+    fn list_with_granted_metadata(
         &self,
-    ) -> shared_errors::Result<Vec<(ScopeEntry, Option<PathBuf>)>> {
+    ) -> shared_errors::Result<Vec<(ScopeEntry, Option<git_engine::RepositoryMetadata>)>> {
         let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
         Ok(entries
             .entries
             .values()
-            .map(|value| (value.entry.clone(), value.granted_common.clone()))
+            .map(|value| (value.entry.clone(), value.granted_metadata.clone()))
             .collect())
     }
 
@@ -613,15 +631,15 @@ impl RepositoryScope {
         {
             return Err(refuse_repository(path));
         }
-        for (entry, granted_common) in self.list_with_granted_common()? {
-            if !granted_common
-                .as_deref()
-                .is_some_and(|common| git_engine::is_retained_rebase_sequencer_path(common, path))
-            {
+        for (entry, granted_metadata) in self.list_with_granted_metadata()? {
+            let Some(metadata) = granted_metadata else { continue };
+            if !git_engine::is_retained_rebase_sequencer_path(metadata.common(), path) {
                 continue;
             }
             let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
-            match git_engine::repository_metadata(source) {
+            match git_engine::with_repository_binding(&entry.canonical, &metadata, || {
+                git_engine::repository_metadata(source)
+            }) {
                 Ok(_) => {}
                 Err(
                     shared_errors::Error::Repo { .. } | shared_errors::Error::Validation { .. },
@@ -630,7 +648,10 @@ impl RepositoryScope {
                 }
                 Err(error) => return Err(error),
             }
-            let recoveries = git_engine::list_rebase_recoveries(source)?;
+            let recoveries =
+                git_engine::with_repository_binding(&entry.canonical, &metadata, || {
+                    git_engine::list_rebase_recoveries(source)
+                })?;
             let recorded = recoveries.entries.iter().any(|recovery| {
                 matches!(recovery, RebaseRecoveryEntry::Available(state)
                     if state.execution.pause.as_ref().is_some_and(|pause|
@@ -909,8 +930,8 @@ impl RepositoryScope {
         if current_grant != admission.grant {
             return Err(refuse_repository(&admission.local));
         }
-        let text = admission.local.to_str().ok_or_else(|| shared_errors::Error::Validation {
-            reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+        let text = admission.canonical.to_str().ok_or_else(|| {
+            shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
         })?;
         let current =
             admission.local.canonicalize().map_err(|error| shared_errors::Error::Repo {

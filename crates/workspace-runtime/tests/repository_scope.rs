@@ -156,6 +156,42 @@ fn admitted_repository_conflict_sequencer_is_admitted() {
     ));
 }
 
+#[test]
+fn retained_sequencer_admission_remains_valid_under_its_git_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+
+    let admission = scope.admit(&sequencer).unwrap();
+    admission.with_binding(|| scope.validate_repository_admission(&admission)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn stable_repository_alias_validates_under_canonical_binding_and_retarget_refuses() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    git2::Repository::init(&first).unwrap();
+    git2::Repository::init(&second).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &first);
+    enroll(&scope, &second);
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&first, &alias).unwrap();
+
+    let admission = scope.admit(&alias).unwrap();
+    admission.with_binding(|| scope.validate_repository_admission(&admission)).unwrap();
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(&second, &alias).unwrap();
+    assert!(matches!(
+        admission.with_binding(|| scope.validate_repository_admission(&admission)),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn retained_sequencer_restart_worker() {

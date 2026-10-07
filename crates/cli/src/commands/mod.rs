@@ -8,6 +8,7 @@ pub mod checkout;
 pub mod clone;
 pub mod commit;
 pub mod conflicts;
+pub mod dependency;
 pub mod diff;
 pub mod feedback;
 pub mod git;
@@ -26,6 +27,7 @@ pub mod remote_host;
 pub mod repo;
 pub mod reset;
 pub mod review;
+pub mod review_local;
 pub mod revision;
 pub mod schema;
 pub mod show;
@@ -113,6 +115,7 @@ const MCP_CONFLICT_AUTHORIZATION_HELP: &str =
     "Advertise conflict dispatch and accept tools to this MCP session";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
+const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -120,6 +123,11 @@ pub enum Command {
     Account {
         #[command(subcommand)]
         command: account::AccountCommand,
+    },
+    #[command(about = DEPENDENCY_ABOUT)]
+    Dependency {
+        #[command(subcommand)]
+        command: dependency::DependencyCommand,
     },
     #[command(about = AGENT_ABOUT)]
     Agent {
@@ -140,6 +148,8 @@ pub enum Command {
     Mcp {
         #[arg(long, help = MCP_CONFLICT_AUTHORIZATION_HELP)]
         authorize_conflict_operations: bool,
+        #[arg(long)]
+        allow_network: bool,
     },
     #[command(about = JOB_ABOUT)]
     Job {
@@ -440,8 +450,15 @@ pub async fn stream_log_json(
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
-    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None, false)
-        .await
+    run_with_placement(
+        command,
+        global,
+        git_engine::WorktreePlacement::UserChosenPath,
+        None,
+        false,
+        false,
+    )
+    .await
 }
 
 pub(crate) async fn run_with_placement(
@@ -450,6 +467,7 @@ pub(crate) async fn run_with_placement(
     placement: git_engine::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
     mcp: bool,
+    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     if matches!(&command, Command::Mcp { .. }) {
         return Err(
@@ -474,6 +492,12 @@ pub(crate) async fn run_with_placement(
         }
         other => other,
     };
+    if let Command::Dependency { command: dependency::DependencyCommand::Corpus { command } } =
+        &command
+        && !matches!(command, dependency::CorpusCommand::Scan { .. })
+    {
+        return dependency::run_global(command.clone(), host_network_allowed).await;
+    }
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
     }
@@ -503,7 +527,7 @@ pub(crate) async fn run_with_placement(
         }
         Err(error) => return Err(error),
     };
-    let output = dispatch(command, &target, global, placement, mcp).await;
+    let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
     let closed = target.close().await;
     Failure::settle(output, closed)
 }
@@ -514,8 +538,12 @@ async fn dispatch(
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
     mcp: bool,
+    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Dependency { command } => {
+            dependency::run(command, target, host_network_allowed).await
+        }
         Command::Account { command } => account::run(command).await,
         Command::Issue { command } => issue::run(command, global).await,
         Command::Feedback { command } => feedback::run(command).await,

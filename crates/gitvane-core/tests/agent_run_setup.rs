@@ -133,7 +133,7 @@ async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_subm
         GitScheduler::default(),
         leases,
         Arc::new(TestMcpHost),
-        bus,
+        Some(bus),
     )
     .expect("run services");
     assert!(runner.is_none());

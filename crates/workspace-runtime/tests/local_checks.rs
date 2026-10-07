@@ -14,8 +14,9 @@ use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport}
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{
     BUILTIN_LOCAL_CHECK_RESULTS, LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal,
-    LocalCheckStatus, LocalCheckVerdict, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
-    MAX_LOCAL_CHECK_RUN_RESULTS, RunLocalChecksOutcome,
+    LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalPullRequestId,
+    LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    MAX_LOCAL_CHECK_RUN_RESULTS, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -37,6 +38,7 @@ use workspace_runtime::local_checks::{
     run_review_check_suite_with_sources, run_review_check_suite_with_sources_and_checkpoint,
     unavailable_review_check_suite,
 };
+use workspace_runtime::local_review_quality::run_checks_with_gate;
 
 const PR_ID: &str = "fixture-pr";
 const AUTHOR: &str = "GitVane";
@@ -362,6 +364,63 @@ impl Fixture {
         let repository = Repository::open(self.path()).expect("open fixture");
         assert_eq!(fs::read(repository.path().join("index")).expect("index"), self.index_before);
     }
+}
+
+#[tokio::test]
+async fn gated_review_quality_checks_publish_builtin_results_under_common_identity() {
+    let mut fixture = Fixture::new();
+    let base = fixture.head_oid.clone();
+    fixture.commit_all();
+    let repository_path = fixture.path().to_str().expect("repository path");
+    let created = git_engine::create_local_pull_request(
+        repository_path,
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse(PR_ID).expect("pull request id"),
+            title: "Quality".to_owned(),
+            base,
+            head: fixture.head_oid.clone(),
+        },
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .expect("create review");
+    assert!(matches!(created, git_engine::CreateLocalPullRequestOutcome::Created(_)));
+    let data = tempfile::tempdir().expect("store directory");
+    let store = store::open_app_sql_store(data.path()).expect("store");
+    let common = data.path().join("canonical-common");
+    let request = RunLocalChecksRequest {
+        repository_path: repository_path.to_owned(),
+        id: LocalPullRequestId::new(PR_ID),
+        expected_head_oid: LocalCommitOid::new(fixture.head_oid.clone()),
+    };
+    let checkpoints = AtomicUsize::new(0);
+    let outcome = run_checks_with_gate(
+        fixture.path(),
+        &common,
+        &store,
+        request.clone(),
+        None,
+        &|| {
+            checkpoints.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+        None,
+    )
+    .await
+    .expect("review checks");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review check run")
+    };
+    assert_eq!(run.checks.len(), BUILTIN_LOCAL_CHECK_RESULTS);
+    assert!(checkpoints.load(Ordering::SeqCst) > 0);
+    let latest = store
+        .latest_local_check_run(
+            LocalRepositoryIdentity::new(common.to_str().expect("common path")),
+            request.id,
+            request.expected_head_oid,
+        )
+        .await
+        .expect("latest check run");
+    assert_eq!(latest, Some(run));
 }
 
 #[tokio::test]

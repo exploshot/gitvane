@@ -1,7 +1,6 @@
-use ngg::error::IpcError;
-use ngg::local_merge_commands::completed_merge;
 use shared_errors::Error;
 use shared_types::{LocalCommitOid, LocalMergeProjection, MergeLocalPullRequestOutcome};
+use workspace_runtime::local_review_quality::completed_merge;
 
 const MERGE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TARGET_BRANCH: &str = "refs/heads/main";
@@ -21,7 +20,7 @@ fn committed_merge_survives_projection_failure() {
         table: "local_pull_request_projection".to_owned(),
         detail: "forced after authoritative git update".to_owned(),
     };
-    assert_eq!(completed_merge(merged(), Err(IpcError::from(failure))), merged());
+    assert_eq!(completed_merge(merged(), Err(failure)), merged());
 }
 
 #[test]

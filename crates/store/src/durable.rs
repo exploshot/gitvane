@@ -22,6 +22,20 @@ const OVERSIZED_OPERATION: &str = "durable_oversized";
 const UNKNOWN_ENCODING_OPERATION: &str = "durable_unknown_encoding";
 const EMPTY_VALUE_DETAIL: &str = "durable record value is empty";
 const IDENTITY_OPERATION: &str = "durable_store_identity";
+const SCHEDULED_ADVISORY_CORPUS_KEY: &str = "scheduled_advisory_corpus";
+
+pub fn get_scheduled_advisory_corpus_snapshot(
+    store: &SqlStore,
+) -> Result<Option<serde_json::Value>, Error> {
+    read_record(store, DURABLE_APP_SETTINGS_TABLE, SCHEDULED_ADVISORY_CORPUS_KEY)
+}
+
+pub fn put_scheduled_advisory_corpus_snapshot(
+    store: &SqlStore,
+    snapshot: &serde_json::Value,
+) -> Result<(), Error> {
+    write_record(store, DURABLE_APP_SETTINGS_TABLE, SCHEDULED_ADVISORY_CORPUS_KEY, snapshot)
+}
 
 pub fn get_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {
     read_record(store, DURABLE_APP_SETTINGS_TABLE, APP_SETTINGS_CURRENT_KEY)
@@ -73,7 +87,7 @@ pub fn store_identity(database: &Database, store: &SqlStore) -> Result<StoreIden
             store,
             crate::sql::tables::DURABLE_WORKTREE_VIEW_STATE_TABLE,
         )?,
-        app_settings_rows: count_records(store, DURABLE_APP_SETTINGS_TABLE)?,
+        app_settings_rows: u64::from(get_app_settings(store)?.is_some()),
         workspace_session_rows: count_records(store, DURABLE_WORKSPACE_SESSION_TABLE)?,
     })
 }

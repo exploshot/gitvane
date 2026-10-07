@@ -65,6 +65,10 @@ const STDIN_PATH: &str = "-";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
 const PROVIDER_TOKEN_ENV_REFUSED: &str = "MCP provider tools use only the saved credential";
 const PROVIDER_TOKEN_ENV: &str = "token_env";
+const RESOURCE_DIR_OVERRIDE: &str = "MCP tools cannot override the host resource directory";
+const RESOURCE_DIR_ARG: &str = "resource_dir";
+const RESOURCE_DIR_TOOLS: [&str; 3] =
+    ["review.local.check.run", "review.local.agent.capability", "review.local.agent.start"];
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
 const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [
@@ -388,7 +392,11 @@ fn empty_arguments() -> Value {
     json!({})
 }
 
-pub async fn serve(global: &GlobalArgs, authorize_conflict_operations: bool) -> Result<(), Error> {
+pub async fn serve(
+    global: &GlobalArgs,
+    authorize_conflict_operations: bool,
+    host_network_allowed: bool,
+) -> Result<(), Error> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut input = stdin.lock();
@@ -398,7 +406,10 @@ pub async fn serve(global: &GlobalArgs, authorize_conflict_operations: bool) -> 
     let conflict_host = OnceCell::new();
     while let Some(frame) = read_frame(&mut input)? {
         let response = match frame {
-            Ok(bytes) => process(&bytes, global, &tools, &mut receipts, &conflict_host).await?,
+            Ok(bytes) => {
+                process(&bytes, global, &tools, &mut receipts, &conflict_host, host_network_allowed)
+                    .await?
+            }
             Err(Some(id)) => Some(rpc_error(id, INVALID_REQUEST, OVERSIZED_FRAME)),
             Err(None) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
         };
@@ -472,7 +483,9 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
     let mut required = Vec::new();
     for arg in command.get_arguments() {
         let name = arg.get_id().as_str();
-        if GRANTED_PROVIDER_TOOLS.contains(&tool) && name == PROVIDER_TOKEN_ENV {
+        if (GRANTED_PROVIDER_TOOLS.contains(&tool) && name == PROVIDER_TOKEN_ENV)
+            || (RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG)
+        {
             continue;
         }
         if required_in_tool(tool, arg) {
@@ -732,6 +745,7 @@ async fn process(
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
     conflict_host: &OnceCell<Arc<RunServices>>,
+    host_network_allowed: bool,
 ) -> Result<Option<Value>, Error> {
     let value: Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
@@ -761,9 +775,17 @@ async fn process(
         }),
         "tools/list" => json!({"tools": tools}),
         "tools/call" => {
-            return call(id, request.params, global, tools, receipts, conflict_host)
-                .await
-                .map(Some);
+            return call(
+                id,
+                request.params,
+                global,
+                tools,
+                receipts,
+                conflict_host,
+                host_network_allowed,
+            )
+            .await
+            .map(Some);
         }
         _ => return Ok(Some(rpc_error(id, METHOD_NOT_FOUND, UNKNOWN_METHOD))),
     };
@@ -781,6 +803,7 @@ async fn call(
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
     conflict_host: &OnceCell<Arc<RunServices>>,
+    host_network_allowed: bool,
 ) -> Result<Value, Error> {
     let mut call: ToolCall = match params {
         Some(value) => match serde_json::from_value(value) {
@@ -807,7 +830,9 @@ async fn call(
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
     let (mut reply, is_error) =
-        match run_tool(&call.name, arguments, global, tools, conflict_host).await {
+        match run_tool(&call.name, arguments, global, tools, conflict_host, host_network_allowed)
+            .await
+        {
             Ok(output) if call.name == TRACKER_ASSET_TOOL => {
                 return asset_tool_response(id, output);
             }
@@ -1359,6 +1384,9 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
         if GRANTED_PROVIDER_TOOLS.contains(&tool.name.as_str()) && name == PROVIDER_TOKEN_ENV {
             return Err(argument_error(PROVIDER_TOKEN_ENV_REFUSED));
         }
+        if RESOURCE_DIR_TOOLS.contains(&tool.name.as_str()) && name == RESOURCE_DIR_ARG {
+            return Err(argument_error(RESOURCE_DIR_OVERRIDE));
+        }
         let arg = tool
             .command
             .get_arguments()
@@ -1468,6 +1496,7 @@ async fn run_tool(
     global: &GlobalArgs,
     tools: &[Tool],
     conflict_host: &OnceCell<Arc<RunServices>>,
+    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     let cli = parse_tool(name, arguments, global)?;
     match cli.command {
@@ -1497,7 +1526,8 @@ async fn run_tool(
             }
             let target = Target::open(&cli.global).await?;
             let output = lease::take_in_process(&target, &owner, &task, |handoff| async move {
-                run_contained(nested.command, &nested.global, Some(handoff)).await
+                run_contained(nested.command, &nested.global, Some(handoff), host_network_allowed)
+                    .await
             })
             .await;
             let closed = target.close().await;
@@ -1519,10 +1549,11 @@ async fn run_tool(
                 },
                 &cli.global,
                 None,
+                host_network_allowed,
             )
             .await
         }
-        command => run_contained(command, &cli.global, None).await,
+        command => run_contained(command, &cli.global, None, host_network_allowed).await,
     }
 }
 
@@ -1553,6 +1584,7 @@ async fn run_contained(
     mut command: Command,
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
+    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     if let Command::Pr { command: pr_command } = &mut command
         && pr_command.needs_mcp_account_scope()
@@ -1587,6 +1619,7 @@ async fn run_contained(
         git_engine::WorktreePlacement::ContainedInRepository,
         lease,
         true,
+        host_network_allowed,
     )
     .await
 }
@@ -1689,6 +1722,32 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
             };
             if supplied {
                 return Err(validation(PROVIDER_TOKEN_ENV_REFUSED));
+            }
+            if RESOURCE_DIR_TOOLS.contains(&name) {
+                let overridden = match &cli.command {
+                    Command::Review { command: commands::ReviewCommand::Local { command } } => {
+                        matches!(
+                            command,
+                            commands::review_local::LocalCommand::Check {
+                                command: commands::review_local::CheckCommand::Run {
+                                    resource_dir: Some(_),
+                                    ..
+                                }
+                            } | commands::review_local::LocalCommand::Agent {
+                                command: commands::review_local::AgentReviewCommand::Capability {
+                                    resource_dir: Some(_)
+                                } | commands::review_local::AgentReviewCommand::Start {
+                                    resource_dir: Some(_),
+                                    ..
+                                }
+                            }
+                        )
+                    }
+                    _ => false,
+                };
+                if overridden {
+                    return Err(validation(RESOURCE_DIR_OVERRIDE));
+                }
             }
             cli.preserve_diff_path_separator(&argv);
             Ok(cli)

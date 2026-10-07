@@ -1,0 +1,814 @@
+use crate::common;
+
+use diesel::deserialize::QueryableByName;
+use diesel::prelude::*;
+use diesel::sql_types::BigInt;
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::future::Future;
+use std::io::Write;
+use std::path::Path;
+use std::pin::Pin;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use workspace_runtime::local_agent_review::LocalReviewer;
+
+const REVIEW_ID: &str = "quality";
+const THREAD_ID: &str = "quality-thread";
+const COMMENT_ID: &str = "quality-comment";
+const CHECK_NAME: &str = "fixture-check";
+const SECOND_CONTENT: &str = "two\n";
+const THIRD_CONTENT: &str = "three\n";
+const FAKE_REVIEW: &str = r#"{"dependencyAudit":"No manifest changed.","apiAudit":"Changed tracked line.","suggestions":[{"filePath":"tracked.txt","side":"new","line":1,"body":"Check this change.","replacement":null}]}"#;
+const FIXTURE_ADVISORY: &str = "GHSA-quality-fixture";
+const FIXTURE_DIGEST_BYTE: &str = "a";
+const FIXTURE_SUMMARY: &str = "fixture advisory";
+const GUEST_KERNEL: &[u8] = b"review-fixture-kernel";
+const GUEST_DISK: &[u8] = b"review-fixture-rootfs";
+const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
+const RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
+const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
+const RUNNER_PROFILE: &str = r#"{"local-task":{"program":"/bin/sh","arguments":[],"environment_allowlist":[],"guest_program":"codex","guest_arguments":[],"guest_environment_names":[]}}"#;
+const EXPECTED_REVIEW_RUNS: i64 = 1;
+const SETTLEMENT_LOCK_WAIT: Duration = Duration::from_secs(1);
+
+#[derive(QueryableByName)]
+struct RunCount {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+struct FakeReviewer;
+
+impl LocalReviewer for FakeReviewer {
+    fn review<'a>(
+        &'a self,
+        _request: shared_types::agent_runtime::AgentRunRequest,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async { Ok(Some(FAKE_REVIEW.to_owned())) })
+    }
+}
+
+fn command(repo: &Path, data: &Path, args: &[&str], json_output: bool) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command.arg("--repo").arg(repo).env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data);
+    if json_output {
+        command.arg("--json");
+    }
+    command.args(args).output().expect("gv invocation")
+}
+
+fn json_command(repo: &Path, data: &Path, args: &[&str]) -> (i32, Value) {
+    let output = command(repo, data, args, true);
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (
+        output.status.code().expect("exit status"),
+        serde_json::from_slice(&output.stdout).expect("JSON response"),
+    )
+}
+
+fn settle_child(repo: &Path, data: &Path, request: &str) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(repo)
+        .arg("--json")
+        .args(["review", "local", "agent", "settle", "--request", request])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("settlement process")
+}
+
+fn detached_commit(fixture: &common::Fixture, parent: git2::Oid, content: &str) -> git2::Oid {
+    std::fs::write(fixture.path.join(common::TRACKED), content).expect("fixture file");
+    let mut index = fixture.repo.index().expect("index");
+    index.add_path(Path::new(common::TRACKED)).expect("stage fixture");
+    index.write().expect("write index");
+    let tree = fixture.repo.find_tree(index.write_tree().expect("tree oid")).expect("tree");
+    let parent = fixture.repo.find_commit(parent).expect("parent");
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    fixture
+        .repo
+        .commit(None, &signature, &signature, "quality change", &tree, &[&parent])
+        .expect("detached commit")
+}
+
+fn request(value: Value) -> String {
+    serde_json::to_string(&value).expect("request JSON")
+}
+
+fn install_fixture_corpus(data: &Path) {
+    let now =
+        i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_millis())
+            .expect("timestamp");
+    let mut corpus = store::advisory::AdvisoryStore::open(data).expect("fixture corpus");
+    corpus
+        .replace_ecosystem(
+            shared_types::Ecosystem::CratesIo,
+            &FIXTURE_DIGEST_BYTE.repeat(shared_types::ADVISORY_BUNDLE_DIGEST_HEX_LENGTH),
+            now,
+            [Ok(store::advisory::AdvisoryPackage {
+                name: "unicode-width".to_owned(),
+                finding: shared_types::AdvisoryFinding {
+                    identifier: shared_types::AdvisoryIdentifier {
+                        primary: FIXTURE_ADVISORY.to_owned(),
+                        aliases: Vec::new(),
+                    },
+                    affected_versions: Vec::new(),
+                    affected_ranges: vec![shared_types::AdvisoryVersionRange {
+                        kind: shared_types::AdvisoryRangeKind::Semver,
+                        last_affected: None,
+                        limit: None,
+                        introduced: "0".to_owned(),
+                        fixed: Some("0.3".to_owned()),
+                    }],
+                    fixed_versions: vec!["0.3".to_owned()],
+                    severity: shared_types::AdvisorySeverity::Unavailable,
+                    summary: FIXTURE_SUMMARY.to_owned(),
+                    links: Vec::new(),
+                    source_licence: "CC0-1.0".to_owned(),
+                    withdrawn: false,
+                },
+            })],
+            &[],
+        )
+        .expect("install fixture advisory");
+    let mut state =
+        store::advisory::StateConnection::open(&data.join(store::SQL_DATABASE_FILE_NAME))
+            .expect("fixture state");
+    corpus.update_pointer(&mut state, now).expect("publish fixture corpus");
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn review_resources(root: &Path) -> std::path::PathBuf {
+    let resource = root.join("resources");
+    let guest = resource.join("guest-image");
+    std::fs::create_dir_all(&guest).expect("guest directory");
+    std::fs::write(guest.join("kernel"), GUEST_KERNEL).expect("kernel");
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(GUEST_DISK).expect("compress disk");
+    let compressed = encoder.finish().expect("compressed disk");
+    std::fs::write(guest.join("rootfs.img.gz"), &compressed).expect("disk");
+    let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
+    let manifest = json!({
+        "arch":arch,
+        "kernelSha256":digest(GUEST_KERNEL),
+        "rootfsSha256":digest(&compressed),
+        "rootfsUncompressedSha256":digest(GUEST_DISK),
+        "rootfsUncompressedBytes":GUEST_DISK.len(),
+    });
+    std::fs::write(guest.join("manifest.json"), request(manifest)).expect("manifest");
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let sidecars = resource.join("sidecars");
+        std::fs::create_dir_all(&sidecars).expect("sidecars");
+        for name in ["cloud-hypervisor", "virtiofsd"] {
+            let path = sidecars.join(name);
+            std::fs::write(&path, GUEST_KERNEL).expect("sidecar");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .expect("sidecar permissions");
+        }
+        let sidecar_manifest = json!({
+            "schemaVersion":1,
+            "arch":arch,
+            "binaries":[
+                {"name":"cloud-hypervisor","version":"1.0.0","byteLength":GUEST_KERNEL.len(),"sha256":digest(GUEST_KERNEL)},
+                {"name":"virtiofsd","version":"1.0.0","byteLength":GUEST_KERNEL.len(),"sha256":digest(GUEST_KERNEL)},
+            ],
+        });
+        std::fs::write(sidecars.join("manifest.json"), request(sidecar_manifest))
+            .expect("sidecar manifest");
+    }
+    resource
+}
+
+#[tokio::test]
+async fn local_review_agent_uses_owned_configured_host() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("review-data");
+    let resource = review_resources(fixture.temp.path());
+    let (code, snapshot) = json_command(&fixture.path, &data, &["agent", "model", "snapshot"]);
+    assert_eq!(code, 0, "{snapshot}");
+    let revision = snapshot["result"]["revision"].as_str().expect("registry revision");
+    let profile = request(json!({
+        "id":MODEL_ACCOUNT_ID,
+        "tool":"codex",
+        "label":"Review fixture",
+        "credential":{"lane":"subscription_profile"},
+        "enabled":true,
+        "concurrencyCap":1,
+        "createdAtUnixSeconds":1,
+        "updatedAtUnixSeconds":1,
+    }));
+    let (code, added) = json_command(
+        &fixture.path,
+        &data,
+        &["agent", "model", "add", "--profile", &profile, "--revision", revision],
+    );
+    assert_eq!(code, 0, "{added}");
+    let resource = resource.to_str().expect("resource path");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["review", "local", "agent", "capability", "--resource-dir", resource])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
+        .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
+        .env(RESOURCE_DIR_ENV, resource)
+        .output()
+        .expect("capability command");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let capability: Value = serde_json::from_slice(&output.stdout).expect("capability JSON");
+    assert_eq!(capability["result"]["data"], true);
+    let start = request(json!({
+        "repositoryPath":fixture.path.to_str().expect("repository path"),
+        "localPullRequestId":"missing-review",
+        "expectedRevisionOid":fixture.head.to_string(),
+    }));
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args([
+            "review",
+            "local",
+            "agent",
+            "start",
+            "--request",
+            &start,
+            "--resource-dir",
+            resource,
+        ])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
+        .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
+        .output()
+        .expect("start command");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let started: Value = serde_json::from_slice(&output.stdout).expect("start JSON");
+    assert_eq!(started["result"]["data"]["kind"], "unavailable");
+    assert_eq!(started["result"]["data"]["data"], "pullRequestUnavailable");
+
+    let changed = detached_commit(&fixture, fixture.head, SECOND_CONTENT);
+    let base = fixture.repo.find_object(fixture.head, None).expect("base object");
+    fixture.repo.reset(&base, git2::ResetType::Hard, None).expect("clean repository");
+    let (code, created) = json_command(
+        &fixture.path,
+        &data,
+        &[
+            "review",
+            "create",
+            REVIEW_ID,
+            "--title",
+            "Owned host review",
+            "--base",
+            &fixture.head.to_string(),
+            "--head",
+            &changed.to_string(),
+        ],
+    );
+    assert_eq!(code, 0, "{created}");
+    let start = request(json!({
+        "repositoryPath":fixture.path.to_str().expect("repository path"),
+        "localPullRequestId":REVIEW_ID,
+        "expectedRevisionOid":created["result"]["data"]["revisionOid"],
+    }));
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args([
+            "review",
+            "local",
+            "agent",
+            "start",
+            "--request",
+            &start,
+            "--resource-dir",
+            resource,
+        ])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
+        .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
+        .output()
+        .expect("review command");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let database = store::sql_database_path(&data);
+    let mut connection =
+        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
+            .expect("shared store");
+    let runs: RunCount = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
+        .get_result(&mut connection)
+        .expect("review runs");
+    assert_eq!(runs.count, EXPECTED_REVIEW_RUNS);
+}
+
+#[test]
+fn scheduled_corpus_reads_persisted_gui_snapshot() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("scheduled-data");
+    let store = store::open_peer_sql_store(&data).expect("shared store");
+    let snapshot = json!({"generation":7,"outcome":null,"error":{"code":"not_found","message":"scheduled sync failed","refusal":null}});
+    store::put_scheduled_advisory_corpus_snapshot(&store, &snapshot).expect("persist snapshot");
+    drop(store);
+    let (code, scheduled) =
+        json_command(&fixture.path, &data, &["dependency", "corpus", "scheduled"]);
+    assert_eq!(code, 0, "{scheduled}");
+    assert_eq!(scheduled["result"]["data"]["kind"], "available");
+    assert_eq!(scheduled["result"]["data"]["data"]["snapshot"], snapshot);
+}
+
+#[tokio::test]
+async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("data");
+    let first = detached_commit(&fixture, fixture.head, SECOND_CONTENT);
+    let second = detached_commit(&fixture, first, THIRD_CONTENT);
+    let base = fixture.repo.find_object(fixture.head, None).expect("base object");
+    fixture.repo.reset(&base, git2::ResetType::Hard, None).expect("clean target");
+    let path = fixture.path.to_str().expect("UTF-8 repository");
+    let first_text = first.to_string();
+    let second_text = second.to_string();
+    let base_text = fixture.head.to_string();
+    let (code, created) = json_command(
+        &fixture.path,
+        &data,
+        &[
+            "review",
+            "create",
+            REVIEW_ID,
+            "--title",
+            "Quality",
+            "--base",
+            &base_text,
+            "--head",
+            &first_text,
+        ],
+    );
+    assert_eq!(code, 0, "{created}");
+    let revision = created["result"]["data"]["revisionOid"].as_str().expect("revision");
+
+    let advance = request(json!({
+        "repository_path": path,
+        "id": REVIEW_ID,
+        "expected_revision_oid": revision,
+        "head": {"kind":"Commit", "data":{"oid":second_text}},
+    }));
+    let (code, advanced) =
+        json_command(&fixture.path, &data, &["review", "local", "advance", "--request", &advance]);
+    assert_eq!(code, 0, "{advanced}");
+    common::assert_success(&advanced, "review.local.advance", "advance");
+    assert_eq!(advanced["result"]["data"]["kind"], "Advanced");
+    let revision = advanced["result"]["data"]["data"]["record"]["revision_oid"]
+        .as_str()
+        .expect("advanced revision");
+
+    let diff =
+        request(json!({"repository_path":path,"id":REVIEW_ID,"expected_revision_oid":revision}));
+    let (code, diffed) =
+        json_command(&fixture.path, &data, &["review", "local", "diff", "--request", &diff]);
+    assert_eq!(code, 0, "{diffed}");
+    common::assert_success(&diffed, "review.local.diff", "diff");
+    assert_eq!(diffed["result"]["data"]["kind"], "Found");
+    assert_eq!(
+        diffed["result"]["data"]["data"]["diff"]["files"].as_array().expect("diff files").len(),
+        1
+    );
+    let alias = fixture.path.join(".");
+    let alias_diff = request(json!({
+        "repository_path":alias.to_str().expect("alias path"),
+        "id":REVIEW_ID,
+        "expected_revision_oid":revision,
+    }));
+    let (code, alias_result) =
+        json_command(&fixture.path, &data, &["review", "local", "diff", "--request", &alias_diff]);
+    assert_eq!(code, 0, "{alias_result}");
+    assert_eq!(alias_result["result"]["data"]["kind"], "Found");
+
+    let (code, commented) = json_command(
+        &fixture.path,
+        &data,
+        &[
+            "review",
+            "comment",
+            REVIEW_ID,
+            "--revision",
+            revision,
+            "--thread",
+            THREAD_ID,
+            "--comment-id",
+            COMMENT_ID,
+            "--file",
+            common::TRACKED,
+            "--line",
+            "1",
+            "--body",
+            "Please check",
+        ],
+    );
+    assert_eq!(code, 0, "{commented}");
+    let revision = commented["result"]["data"]["revisionOid"].as_str().expect("thread revision");
+    let resolve = request(
+        json!({"repositoryPath":path,"localPullRequestId":REVIEW_ID,"expectedRevisionOid":revision,"threadId":THREAD_ID,"resolved":true}),
+    );
+    let (code, resolved) = json_command(
+        &fixture.path,
+        &data,
+        &["review", "local", "thread-resolve", "--request", &resolve],
+    );
+    assert_eq!(code, 0, "{resolved}");
+    common::assert_success(&resolved, "review.local.thread-resolve", "threadResolve");
+    assert_eq!(resolved["result"]["data"]["kind"], "updated");
+
+    let checks =
+        request(json!({"repository_path":path,"id":REVIEW_ID,"expected_head_oid":second_text}));
+    let (code, run) = json_command(
+        &fixture.path,
+        &data,
+        &["review", "local", "check", "run", "--request", &checks],
+    );
+    assert_eq!(code, 0, "{run}");
+    common::assert_success(&run, "review.local.check.run", "checkRun");
+    assert_eq!(run["result"]["data"]["kind"], "Refused");
+    assert_eq!(run["result"]["data"]["data"]["reason"]["kind"], "VmUnavailable");
+    let missing_resources = command(
+        &fixture.path,
+        &data,
+        &[
+            "review",
+            "local",
+            "check",
+            "run",
+            "--request",
+            &checks,
+            "--resource-dir",
+            fixture.path.to_str().expect("resource path"),
+        ],
+        true,
+    );
+    assert!(missing_resources.status.success());
+    let unavailable: Value = serde_json::from_slice(&missing_resources.stdout).expect("VM refusal");
+    assert_eq!(unavailable["result"]["data"]["data"]["reason"]["kind"], "VmUnavailable");
+
+    let resources = review_resources(fixture.temp.path());
+    let discovered = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["review", "local", "check", "run", "--request", &checks])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
+        .env(RESOURCE_DIR_ENV, &resources)
+        .output()
+        .expect("discovered VM command");
+    assert!(discovered.status.success(), "{}", String::from_utf8_lossy(&discovered.stderr));
+    let discovered: Value = serde_json::from_slice(&discovered.stdout).expect("check run JSON");
+    assert_eq!(discovered["result"]["data"]["kind"], "Started");
+    assert_eq!(discovered["result"]["data"]["data"]["run"]["verdict"]["kind"], "NotRun");
+
+    let latest = request(json!({"repository_path":path,"id":REVIEW_ID,"head_oid":second_text}));
+    let (code, unconfigured) = json_command(
+        &fixture.path,
+        &data,
+        &["review", "local", "check", "latest", "--request", &latest],
+    );
+    assert_eq!(code, 0, "{unconfigured}");
+    assert_eq!(unconfigured["result"]["data"]["verdict"]["kind"], "NotRun");
+
+    let sql = store::open_peer_sql_store(&data).expect("shared SQL store");
+    let common = fixture.repo.path().canonicalize().expect("common repository");
+    let run = shared_types::LocalCheckRun {
+        head_oid: shared_types::LocalCommitOid::new(second_text.clone()),
+        started_at: 1,
+        finished_at: 2,
+        checks: vec![shared_types::LocalCheckResult {
+            name: CHECK_NAME.to_owned(),
+            status: shared_types::LocalCheckStatus::Passed,
+            output_excerpt: String::new(),
+        }],
+        verdict: shared_types::LocalCheckVerdict::Green,
+    };
+    sql.record_local_check_run(
+        shared_types::LocalRepositoryIdentity::new(common.to_str().expect("common UTF-8")),
+        shared_types::LocalPullRequestId::new(REVIEW_ID),
+        run,
+    )
+    .await
+    .expect("record green check");
+    let (code, latest_run) = json_command(
+        &fixture.path,
+        &data,
+        &["review", "local", "check", "latest", "--request", &latest],
+    );
+    assert_eq!(code, 0, "{latest_run}");
+    assert_eq!(latest_run["result"]["data"]["verdict"]["kind"], "Green");
+
+    let capability =
+        json_command(&fixture.path, &data, &["review", "local", "agent", "capability"]);
+    assert_eq!(capability.0, 0, "{}", capability.1);
+    common::assert_success(&capability.1, "review.local.agent.capability", "agentCapability");
+    let start = request(
+        json!({"repositoryPath":path,"localPullRequestId":REVIEW_ID,"expectedRevisionOid":resolved["result"]["data"]["result"]["revisionOid"]}),
+    );
+    let (code, started) = json_command(
+        &fixture.path,
+        &data,
+        &["review", "local", "agent", "start", "--request", &start],
+    );
+    assert_eq!(code, 0, "{started}");
+    assert_eq!(started["result"]["data"]["kind"], "unavailable");
+    let review = workspace_runtime::local_agent_review::start_local_agent_review(
+        &FakeReviewer,
+        &sql,
+        shared_types::local_agent_review::StartLocalAgentReviewRequest {
+            repository_path: path.to_owned(),
+            local_pull_request_id: shared_types::LocalPullRequestId::new(REVIEW_ID),
+            expected_revision_oid: shared_types::LocalPullRequestRevisionOid::new(
+                resolved["result"]["data"]["result"]["revisionOid"]
+                    .as_str()
+                    .expect("resolved revision"),
+            ),
+        },
+    )
+    .await
+    .expect("fake review");
+    let shared_types::local_agent_review::LocalAgentReviewOutcome::Available(report) = review
+    else {
+        panic!("fake reviewer must return a report")
+    };
+    assert_eq!(report.suggestions.len(), 1);
+    let list = request(json!({"repositoryPath":path,"localPullRequestId":REVIEW_ID}));
+    let (code, listed) = json_command(
+        &fixture.path,
+        &data,
+        &["review", "local", "agent", "list", "--request", &list],
+    );
+    assert_eq!(code, 0, "{listed}");
+    common::assert_success(&listed, "review.local.agent.list", "agentList");
+    assert_eq!(listed["result"]["data"]["data"]["reports"].as_array().expect("reports").len(), 1);
+    let settle = request(
+        json!({"repositoryPath":path,"localPullRequestId":REVIEW_ID,"expectedRevisionOid":report.source_revision_oid.as_str(),"suggestionId":report.suggestions[0].id,"accept":false}),
+    );
+    let (code, settled) = json_command(
+        &fixture.path,
+        &data,
+        &["review", "local", "agent", "settle", "--request", &settle],
+    );
+    assert_eq!(code, 0, "{settled}");
+    common::assert_success(&settled, "review.local.agent.settle", "agentSettle");
+    assert_eq!(settled["result"]["data"]["kind"], "rejected");
+
+    let merge = request(json!({
+        "repository_path":path,"id":REVIEW_ID,"strategy":"merge",
+        "expected_head_oid":second_text,"expected_base_oid":base_text,
+        "target_branch":fixture.repo.head().expect("HEAD").shorthand().expect("branch"),
+        "squash_message":null,
+    }));
+    let (code, merged) =
+        json_command(&fixture.path, &data, &["review", "local", "merge", "--request", &merge]);
+    assert_eq!(code, 0, "{merged}");
+    common::assert_success(&merged, "review.local.merge", "merge");
+    assert_eq!(merged["result"]["data"]["kind"], "Merged");
+    let human = command(
+        &fixture.path,
+        &data,
+        &["review", "local", "check", "latest", "--request", &latest],
+        false,
+    );
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    assert!(String::from_utf8_lossy(&human.stdout).contains(CHECK_NAME));
+}
+
+#[tokio::test]
+async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store_updates() {
+    let fixture = common::repository();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let data = data_directory.path().join("app-data");
+    let sql = store::open_app_sql_store(&data).expect("store");
+    let head = detached_commit(&fixture, fixture.head, SECOND_CONTENT);
+    let path = fixture.path.canonicalize().expect("repository path");
+    let repository_path = path.to_str().expect("repository UTF-8");
+    let created = git_engine::create_local_pull_request(
+        repository_path,
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+            title: "review".to_owned(),
+            base: fixture.head.to_string(),
+            head: head.to_string(),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("create local review");
+    let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
+        panic!("local review refused")
+    };
+    let review = workspace_runtime::local_agent_review::start_local_agent_review(
+        &FakeReviewer,
+        &sql,
+        shared_types::local_agent_review::StartLocalAgentReviewRequest {
+            repository_path: repository_path.to_owned(),
+            local_pull_request_id: shared_types::LocalPullRequestId::new(REVIEW_ID),
+            expected_revision_oid: shared_types::LocalPullRequestRevisionOid::new(
+                record.revision_oid.clone(),
+            ),
+        },
+    )
+    .await
+    .expect("review");
+    let shared_types::local_agent_review::LocalAgentReviewOutcome::Available(report) = review
+    else {
+        panic!("review unavailable")
+    };
+    assert_eq!(report.suggestions.len(), 1);
+    let suggestion_id = &report.suggestions[0].id;
+    let revision_oid = record.revision_oid.clone();
+    let lock_path =
+        data.join(workspace_runtime::local_agent_review::SUGGESTION_SETTLEMENT_LOCK_FILE);
+    let lock = open(
+        &lock_path,
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .expect("settlement lock file");
+    flock(&lock, FlockOperation::LockExclusive).expect("hold settlement lock");
+    let settle_request = |accept| {
+        request(json!({
+            "repositoryPath": repository_path,
+            "localPullRequestId": REVIEW_ID,
+            "expectedRevisionOid": revision_oid.clone(),
+            "suggestionId": suggestion_id,
+            "accept": accept,
+        }))
+    };
+    let mut accept = settle_child(&path, &data, &settle_request(true));
+    let mut reject = settle_child(&path, &data, &settle_request(false));
+    std::thread::sleep(SETTLEMENT_LOCK_WAIT);
+    assert!(accept.try_wait().expect("accept status").is_none());
+    assert!(reject.try_wait().expect("reject status").is_none());
+    let pending = store::get_local_agent_suggestion(
+        &sql,
+        repository_path.to_owned(),
+        REVIEW_ID.to_owned(),
+        suggestion_id.clone(),
+        i64::MIN,
+    )
+    .await
+    .expect("pending suggestion")
+    .expect("suggestion exists");
+    assert!(matches!(
+        pending.state,
+        shared_types::local_agent_review::LocalAgentSuggestionState::Pending
+    ));
+    drop(lock);
+    let responses = [accept, reject].map(|child| {
+        let output = child.wait_with_output().expect("settlement output");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice::<Value>(&output.stdout).expect("settlement response")
+    });
+    let kinds: Vec<_> = responses
+        .iter()
+        .map(|response| {
+            common::assert_success(response, "review.local.agent.settle", "agentSettle");
+            response["result"]["data"]["kind"].as_str().expect("settlement kind")
+        })
+        .collect();
+    assert_eq!(kinds.iter().filter(|kind| **kind == "unavailable").count(), 1);
+    let accepted = kinds.contains(&"accepted");
+    assert!(accepted || kinds.contains(&"rejected"), "{responses:?}");
+    let saved = store::get_local_agent_suggestion(
+        &sql,
+        repository_path.to_owned(),
+        REVIEW_ID.to_owned(),
+        suggestion_id.clone(),
+        i64::MIN,
+    )
+    .await
+    .expect("settled suggestion")
+    .expect("suggestion exists");
+    let reopened = git_engine::open_local_pull_request(
+        repository_path,
+        &git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+    )
+    .expect("reopen local review");
+    let git_engine::OpenLocalPullRequestOutcome::Found(reopened) = reopened else {
+        panic!("local review missing")
+    };
+    let threads = git_engine::list_local_review_threads(
+        repository_path,
+        &git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+        &reopened.revision_oid,
+    )
+    .expect("list threads");
+    let git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } = threads else {
+        panic!("thread listing unavailable")
+    };
+    if accepted {
+        assert!(matches!(
+            saved.state,
+            shared_types::local_agent_review::LocalAgentSuggestionState::Accepted
+        ));
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].id.as_str(), suggestion_id.as_str());
+    } else {
+        assert!(matches!(
+            saved.state,
+            shared_types::local_agent_review::LocalAgentSuggestionState::Rejected
+        ));
+        assert!(threads.is_empty());
+    }
+}
+
+#[test]
+fn dependency_analyze_compare_and_online_refusal_have_typed_json_and_human_reports() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("data");
+    std::fs::write(
+        fixture.path.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nunicode-width='0.2'\n",
+    )
+    .expect("base manifest");
+    let mut index = fixture.repo.index().expect("index");
+    index.add_path(Path::new("Cargo.toml")).expect("base staged");
+    index.write().expect("index written");
+    let tree =
+        fixture.repo.find_tree(index.write_tree().expect("base tree")).expect("base tree found");
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    let parent = fixture.repo.find_commit(fixture.head).expect("parent");
+    let base = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "base manifest", &tree, &[&parent])
+        .expect("base committed");
+    std::fs::write(
+        fixture.path.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nunicode-width='0.3'\n",
+    )
+    .expect("head manifest");
+    index.add_path(Path::new("Cargo.toml")).expect("head staged");
+    index.write().expect("head index written");
+    let head_tree =
+        fixture.repo.find_tree(index.write_tree().expect("head tree")).expect("head tree found");
+    let base_commit = fixture.repo.find_commit(base).expect("base commit");
+    let head = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "head manifest", &head_tree, &[&base_commit])
+        .expect("head committed");
+    install_fixture_corpus(&data);
+    let scope = request(
+        json!({"selectionId":"quality","generation":1,"headRevision":head.to_string(),"baseRevision":base.to_string(),"ecosystems":["cratesIo"]}),
+    );
+    let (code, analyzed) =
+        json_command(&fixture.path, &data, &["dependency", "analyze", "--scope", &scope]);
+    assert_eq!(code, 0, "{analyzed}");
+    common::assert_success(&analyzed, "dependency.analyze", "analyze");
+    assert_eq!(analyzed["result"]["data"]["insights"].as_array().expect("insights").len(), 1);
+    assert_eq!(
+        analyzed["result"]["data"]["provenance"][0]["provenance"]["bundleRevisionSha256"],
+        FIXTURE_DIGEST_BYTE.repeat(shared_types::ADVISORY_BUNDLE_DIGEST_HEX_LENGTH)
+    );
+    let selector = request(json!({
+        "identity": analyzed["result"]["data"]["insights"][0]["identity"],
+        "version": null,
+    }));
+    let (code, insight) = json_command(
+        &fixture.path,
+        &data,
+        &["dependency", "insight", "--scope", &scope, "--selector", &selector],
+    );
+    assert_eq!(code, 0, "{insight}");
+    common::assert_success(&insight, "dependency.insight", "insight");
+    assert_eq!(insight["result"]["data"]["identity"]["name"], "unicode-width");
+    let (code, compared) =
+        json_command(&fixture.path, &data, &["dependency", "compare", "--scope", &scope]);
+    assert_eq!(code, 0, "{compared}");
+    common::assert_success(&compared, "dependency.compare", "compare");
+    assert_eq!(compared["result"]["data"]["fixed"].as_array().expect("fixed advisories").len(), 1);
+    let (code, refused) = json_command(
+        &fixture.path,
+        &data,
+        &["dependency", "corpus", "scan", "--scope", &scope, "--visible", "[]"],
+    );
+    assert_ne!(code, 0, "{refused}");
+    assert!(refused.to_string().contains("online_scan_disabled"), "{refused}");
+    let (code, status) = json_command(&fixture.path, &data, &["dependency", "corpus", "status"]);
+    assert_eq!(code, 0, "{status}");
+    common::assert_success(&status, "dependency.corpus.status", "status");
+    let (code, scheduled) =
+        json_command(&fixture.path, &data, &["dependency", "corpus", "scheduled"]);
+    assert_eq!(code, 0, "{scheduled}");
+    assert_eq!(scheduled["result"]["data"]["kind"], "unavailable");
+    let sync = request(
+        json!({"ecosystems":["cratesIo"],"budget_bytes":shared_types::DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,"force":false}),
+    );
+    let (code, denied) =
+        json_command(&fixture.path, &data, &["dependency", "corpus", "sync", "--request", &sync]);
+    assert_ne!(code, 0, "{denied}");
+    assert!(denied.to_string().contains("network"), "{denied}");
+    let human = command(&fixture.path, &data, &["dependency", "analyze", "--scope", &scope], false);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    assert!(String::from_utf8_lossy(&human.stdout).contains("unicode-width"));
+}

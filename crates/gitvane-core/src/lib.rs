@@ -1,9 +1,13 @@
+pub mod agent_mcp_host;
 pub mod agent_run_egress;
 pub mod agent_run_setup;
 pub mod agent_tooling;
 pub mod branch_integration;
 pub mod cli_provider;
 pub mod conflict_agent;
+pub mod dependency_corpus;
+pub mod dependency_local;
+pub mod dependency_requests;
 pub mod feedback;
 pub mod inbox_filters;
 pub mod issue_trackers;

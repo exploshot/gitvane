@@ -130,6 +130,7 @@ const PRE_GRANT_INPUT_VALIDATORS: [(&str, &str, &str, &str); 2] = [
 const REVIEW_ANALYSIS_SOURCE: &str = "src/review_analysis_commands.rs";
 const DEPENDENCY_INSIGHTS_SOURCE: &str = "src/ipc/dependency_insights.rs";
 const DEPENDENCY_INSIGHTS_DISPATCH_SOURCE: &str = "src/ipc/dispatch/dependency_insights.rs";
+const DEPENDENCY_INSIGHTS_CORE_SOURCE: &str = "../crates/gitvane-core/src/dependency_local.rs";
 const DEPENDENCY_REVISION_READER: &str = "read_at";
 const MANAGED_REVIEW_DISPATCH_SOURCE: &str = "src/ipc/dispatch/managed_review.rs";
 const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 0] = [];
@@ -499,7 +500,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 115] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 121] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -524,6 +525,17 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 115] = [
     ("../crates/workspace-runtime/src/local_checks.rs", "review_documents"),
     ("../crates/workspace-runtime/src/local_checks.rs", "remove_local_check"),
     ("../crates/workspace-runtime/src/local_checks.rs", "stage_review_cargo_dependencies"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "record"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "advance"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "advance_with_publish"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "diff"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "thread"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "thread_refusal"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "resolve_thread"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "run_checks"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "run_checks_with_gate"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "local_check_refusal"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "merge"),
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "use"),
@@ -633,7 +645,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 115] = [
     ("../crates/workspace-runtime/src/structural_helper.rs", "configure_for_desktop"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "run_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "use"),
-    (DEPENDENCY_INSIGHTS_DISPATCH_SOURCE, DEPENDENCY_REVISION_READER),
     // see NGG-323
     ("src/repository_provider_link_commands.rs", "snapshot_remote_branch_review_at"),
     ("src/recent_repository_commands.rs", "classify_recent_repository_availability"),
@@ -645,7 +656,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 115] = [
     // see NGG-323
     ("src/local_pull_request_commands.rs", "list_local_pull_requests_impl"),
     // see NGG-323
-    ("src/local_pull_request_commands.rs", "read_local_pull_request_diff_impl"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "read_refusal"),
     // see NGG-323/NGG-304
@@ -660,9 +670,6 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 115] = [
     ("src/local_review_thread_commands.rs", "resolve_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "list_local_review_threads_impl"),
     ("src/local_check_commands.rs", "local_check_refusal"),
-    ("src/local_check_commands.rs", "run_local_checks_impl_with_checkpoint"),
-    ("src/local_merge_commands.rs", "unresolved_thread_count_for_merge"),
-    ("src/local_merge_commands.rs", "publish_merged_projection"),
     ("../crates/workspace-runtime/src/agent_tooling.rs", "WorkspaceToolingSource::context"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "seal_paused_conflicts"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "validate_conflict_agent_proposal"),
@@ -712,7 +719,7 @@ fn local_agent_review_commands_check_the_grant_before_admitted_runtime_work() {
     for (command, runtime_call) in [
         (LOCAL_AGENT_REVIEW_START, "prepare_local_agent_review"),
         ("list_local_agent_reviews", "list_admitted_local_agent_reviews"),
-        ("settle_local_agent_suggestion", "settle_admitted_local_agent_suggestion"),
+        ("settle_local_agent_suggestion", "settle_serialized_local_agent_suggestion"),
     ] {
         let block = local_agent_review_command_block(&universe, command);
         let calls: Vec<_> = block
@@ -2666,6 +2673,62 @@ fn verified_local_check_command(universe: &Universe) -> EngineScan {
     assert!(scan.calls.contains(LOCAL_CHECK_CHOKEPOINT));
     assert!(scan.dispatches, "local check delegate must retain repository grant admission");
     scan
+}
+
+#[test]
+fn local_check_runtime_uses_common_identity_and_mutation_gate_inside_admission() {
+    struct AdmissionClosures<'ast>(Vec<&'ast Expr>);
+
+    impl<'ast> Visit<'ast> for AdmissionClosures<'ast> {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == "with_binding"
+                && let Some(Expr::Closure(closure)) = call.args.first()
+            {
+                self.0.push(&closure.body);
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+
+    struct ReviewCalls<'ast>(Vec<&'ast syn::ExprCall>);
+
+    impl<'ast> Visit<'ast> for ReviewCalls<'ast> {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if called_name(&call.func).as_deref() == Some("run_checks_with_gate") {
+                self.0.push(call);
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+
+    let source = parse(LOCAL_CHECK_COMMANDS_SOURCE);
+    let functions = free_functions(&source);
+    let function = functions.get("run_admitted_local_checks").expect("admitted local check");
+    let mut closures = AdmissionClosures(Vec::new());
+    closures.visit_block(&function.block);
+    assert_eq!(closures.0.len(), 1);
+    let mut reviews = ReviewCalls(Vec::new());
+    reviews.visit_expr(closures.0[0]);
+    assert_eq!(reviews.0.len(), 1);
+    let call = reviews.0[0];
+    assert_eq!(call.args.len(), 7);
+    let Expr::MethodCall(common) = &call.args[1] else {
+        panic!("review checks must use the common repository directory");
+    };
+    assert_eq!(common.method, "common");
+    assert!(
+        matches!(common.receiver.as_ref(), Expr::Path(path) if path.path.is_ident("admission"))
+    );
+    assert!(
+        matches!(&call.args[5], Expr::Reference(reference) if matches!(reference.expr.as_ref(), Expr::Closure(_)))
+    );
+    let Expr::Call(gate) = &call.args[6] else {
+        panic!("review checks must receive the repository mutation gate");
+    };
+    assert_eq!(called_name(&gate.func).as_deref(), Some("Some"));
+    assert!(
+        matches!(gate.args.first(), Some(Expr::Reference(reference)) if matches!(reference.expr.as_ref(), Expr::Path(path) if path.path.is_ident("gate")))
+    );
 }
 
 #[test]
@@ -6029,7 +6092,13 @@ fn dependency_revision_reader_requires_an_admitted_repository_capability() {
     let reader = dispatch_functions
         .get(DEPENDENCY_REVISION_READER)
         .unwrap_or_else(|| panic!("{DEPENDENCY_REVISION_READER} must remain defined"));
-    assert!(EngineScan::of_body(&reader.sig, &reader.block).engine_sites > 0);
+    assert_eq!(EngineScan::of_body(&reader.sig, &reader.block).engine_sites, 0);
+    let core = parse(DEPENDENCY_INSIGHTS_CORE_SOURCE);
+    let core_functions = free_functions(&core);
+    let shared_reader = core_functions
+        .get(DEPENDENCY_REVISION_READER)
+        .expect("shared dependency reader must remain defined");
+    assert!(EngineScan::of_body(&shared_reader.sig, &shared_reader.block).engine_sites > 0);
     let local = dispatch_functions.get("read_local").expect("read_local must remain defined");
     let mut local_calls = NestedReaderCalls {
         function: "run_repository_operation",

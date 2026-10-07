@@ -1082,6 +1082,103 @@ async fn fixture_with_launch(launch: RunLaunchConfig) -> Fixture {
     Fixture { _scratch: scratch, path, scope, services, scheduler, store }
 }
 
+#[tokio::test]
+async fn owned_command_reconciliation_leaves_foreign_queued_runs_untouched() {
+    let fixture = fixture().await;
+    let queued = fixture
+        .services
+        .admit_queued_for_test(request(&fixture.path))
+        .await
+        .expect("foreign queued run");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("command leases"),
+    );
+    let command = RunServices::new(
+        Arc::new(RepositoryScope::default()),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        RunLaunchConfig::default(),
+    )
+    .expect("command host")
+    .with_owned_command_runs();
+    let report = command.reconcile().await.expect("command reconciliation");
+    assert_eq!(report.examined, 0);
+    assert_eq!(
+        fixture.store.get_agent_run(queued.run_id).await.expect("foreign run").run.state,
+        RunState::Queued
+    );
+}
+
+#[tokio::test]
+async fn failed_command_submission_does_not_adopt_foreign_run_with_same_id() {
+    let fixture = fixture().await;
+    let mut unavailable_launch = RunLaunchConfig::default();
+    unavailable_launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("command leases"),
+    );
+    let command = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        unavailable_launch,
+    )
+    .expect("command host")
+    .with_owned_command_runs();
+    command.reconcile().await.expect("command startup");
+    let attempted = request(&fixture.path);
+    assert!(matches!(
+        command.submit(attempted.clone()).await,
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+    let foreign =
+        fixture.services.admit_queued_for_test(attempted).await.expect("foreign queued run");
+    let report = command.reconcile().await.expect("command reconciliation");
+    assert_eq!(report.examined, 0);
+    assert_eq!(
+        fixture.store.get_agent_run(foreign.run_id).await.expect("foreign run").run,
+        foreign
+    );
+}
+
+#[tokio::test]
+async fn owned_command_dispatch_leaves_foreign_queued_runs_untouched() {
+    let fixture = fixture().await;
+    let foreign = fixture
+        .services
+        .admit_queued_for_test(request(&fixture.path))
+        .await
+        .expect("foreign queued run");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("command leases"),
+    );
+    let command = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("command host")
+    .with_owned_command_runs();
+    command.reconcile().await.expect("command startup");
+    let owned = command.submit(request(&fixture.path)).await.expect("owned dispatch");
+    assert_eq!(owned.state, RunState::Running);
+    assert_eq!(
+        fixture.store.get_agent_run(foreign.run_id).await.expect("foreign run").run,
+        foreign
+    );
+    command.cancel(owned.run_id, owned.revision).await.expect("cancel owned run");
+}
+
 fn add_repository(fixture: &Fixture, name: &str) -> PathBuf {
     let path = fixture._scratch.path().join(name);
     let repository = git2::Repository::init(&path).expect("repository");

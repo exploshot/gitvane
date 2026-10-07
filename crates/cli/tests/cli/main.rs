@@ -44,6 +44,8 @@ mod help;
 mod history;
 #[path = "../lease.rs"]
 mod lease;
+#[path = "../local_review_quality.rs"]
+mod local_review_quality;
 #[path = "../local_review_workflows.rs"]
 mod local_review_workflows;
 #[path = "../log.rs"]

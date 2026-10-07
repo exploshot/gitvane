@@ -22,7 +22,7 @@ pub fn initialize_run_services(
     scheduler: GitScheduler,
     leases: Arc<LeaseService>,
     mcp_host: Arc<dyn RunMcpHost>,
-    bus: BusService,
+    bus: Option<BusService>,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let (registry, pool, dispatcher) = initialize_model_pool(&store, app_data_dir)?;
     let launch = RunLaunchConfig::from_host_environment();
@@ -46,8 +46,10 @@ pub fn initialize_run_services(
         )?
     }
     .with_mcp_host(mcp_host)
-    .with_bus(bus)
     .with_history_root(app_data_dir.to_path_buf());
+    if let Some(bus) = bus {
+        services = services.with_bus(bus);
+    }
     if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
         services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
     }

@@ -41,6 +41,18 @@ fn production_agent_mcp_host_uses_shared_tooling_and_run_lifetime() {
     assert!(runs.contains("host.serve(channel, mcp_grant, effective)"));
     assert!(runs.contains("mcp_handle.terminal_waiter()"));
 }
+
+#[test]
+fn desktop_mcp_host_binds_the_run_bus_and_cli_host_keeps_optional_bus() {
+    let desktop = include_str!("../../crates/gitvane-core/src/agent_tooling.rs");
+    let cli = include_str!("../../crates/gitvane-core/src/agent_mcp_host.rs");
+    assert!(desktop.contains("self.bus.bind_run(grant.run_id(), grant.fence()).await?"));
+    assert!(desktop.contains("GrantedToolExecutor::with_bus("));
+    assert!(cli.contains("match &self.bus"));
+    assert!(cli.contains("GrantedToolExecutor::with_bus("));
+    assert!(cli.contains("None => GrantedToolExecutor::new(broker)"));
+}
+
 #[cfg(feature = "mcp-bridge")]
 const BRIDGE_DENIED_COMMAND_COUNT: usize = 7;
 

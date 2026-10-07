@@ -5,7 +5,7 @@ use shared_types::local_agent_review::{
     LocalAgentReviewOutcome, LocalAgentSuggestionOutcome, SettleLocalAgentSuggestionRequest,
     StartLocalAgentReviewRequest,
 };
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::local_agent_review::{self, LocalReviewer};
 
@@ -17,7 +17,6 @@ use crate::ipc::dispatch::{
 use gitvane_core::stack_journal::block_on;
 
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
-static SUGGESTION_SETTLEMENT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn classify_local_agent_review_admission(
     error: IpcError,
@@ -171,8 +170,16 @@ pub async fn list_local_agent_reviews(
 pub async fn settle_local_agent_suggestion(
     request: SettleLocalAgentSuggestionRequest,
     store: State<'_, Arc<store::SqlStore>>,
+    app: AppHandle,
 ) -> Result<LocalAgentSuggestionOutcome, IpcError> {
-    let _settlement = SUGGESTION_SETTLEMENT.lock().await;
+    let data_dir = match app.path().app_data_dir() {
+        Ok(data_dir) => data_dir,
+        Err(_) => {
+            return Ok(LocalAgentSuggestionOutcome::Unavailable(
+                LocalAgentReviewAvailability::StorageUnavailable,
+            ));
+        }
+    };
     if let Err(error) =
         run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
             .await
@@ -189,7 +196,8 @@ pub async fn settle_local_agent_suggestion(
     let store = Arc::clone(store.inner());
     match run_custom_repository_mutation(path, move |_, checkpoint| {
         checkpoint()?;
-        let outcome = block_on(local_agent_review::settle_admitted_local_agent_suggestion(
+        let outcome = block_on(local_agent_review::settle_serialized_local_agent_suggestion(
+            &data_dir,
             store.as_ref(),
             &repository_path,
             &request,

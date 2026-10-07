@@ -15,6 +15,7 @@ macos-cross = ["dep:git2"]
 [dependencies]
 agents = { workspace = true }
 base64 = { workspace = true }
+dependency-insights = { workspace = true }
 unicode-width = { workspace = true }
 getrandom = { workspace = true }
 git-engine = { workspace = true }
@@ -38,8 +39,11 @@ workspace-runtime = { workspace = true }
 [dev-dependencies]
 daemon-binding = { path = "../daemon-binding", features = ["test-support"] }
 diesel = { workspace = true }
+flate2 = { workspace = true }
 git2 = { workspace = true }
 reqwest = { workspace = true }
+rustix = { workspace = true, features = ["fs"] }
+sha2 = { workspace = true }
 tempfile = { workspace = true }
 workspace-runtime = { workspace = true, features = ["lease-test-support", "test-support"] }
 

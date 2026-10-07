@@ -1,11 +1,16 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
+use std::time::Duration;
 
 use providers::advisory::{
     AdvisoryDownload, AdvisoryTransport, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
 };
 use providers::transport::conditional::ValidatorCache;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, AdvisoryFreshness, CorpusSyncFailure, CorpusSyncFailureReason,
@@ -14,7 +19,192 @@ use shared_types::{
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use super::{GitOperationKind, IpcError, dispatch, invalid, now};
+use crate::dependency_local::now_millis as now;
+
+const OPERATION: &str = "dependency insights";
+const SECONDS_PER_HOUR: u64 = 3_600;
+const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
+    Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
+const SCHEDULER_GENERATION_STEP: u32 = 1;
+const SCHEDULER_STATUS_LOCK: &str = "advisory scheduler status lock is poisoned";
+const SCHEDULER_GENERATION_EXHAUSTED: &str = "advisory scheduler generation is exhausted";
+const SCHEDULER_SNAPSHOT_INVALID: &str = "scheduled advisory corpus snapshot is invalid";
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduledCorpusError<C> {
+    pub code: C,
+    pub message: String,
+    pub refusal: Option<shared_types::ipc_refusal::IpcRefusal>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduledCorpusSnapshot<E> {
+    pub generation: u32,
+    pub outcome: Option<AdvisoryCorpusSyncOutcome>,
+    pub error: Option<E>,
+}
+
+pub struct AdvisorySchedulerStatus<E> {
+    latest: StdMutex<Option<ScheduledCorpusSnapshot<E>>>,
+}
+
+pub enum SchedulerRestoreState {
+    Available,
+    Unavailable(SchedulerUnavailableReason),
+}
+
+pub enum SchedulerUnavailableReason {
+    MissingSnapshot,
+    RestoreFailed(String),
+}
+
+pub struct RestoredSchedulerStatus<E> {
+    pub status: AdvisorySchedulerStatus<E>,
+    pub state: SchedulerRestoreState,
+}
+
+impl<E> Default for AdvisorySchedulerStatus<E> {
+    fn default() -> Self {
+        Self { latest: StdMutex::new(None) }
+    }
+}
+
+impl<E: Clone> AdvisorySchedulerStatus<E> {
+    pub fn latest(&self) -> shared_errors::Result<Option<ScheduledCorpusSnapshot<E>>> {
+        let latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
+        Ok(latest.clone())
+    }
+
+    pub fn record(
+        &self,
+        result: &Result<AdvisoryCorpusSyncOutcome, E>,
+    ) -> shared_errors::Result<ScheduledCorpusSnapshot<E>> {
+        let mut latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
+        let previous = latest.as_ref().map_or(0, |snapshot| snapshot.generation);
+        let generation = previous
+            .checked_add(SCHEDULER_GENERATION_STEP)
+            .ok_or_else(|| invalid(SCHEDULER_GENERATION_EXHAUSTED))?;
+        let snapshot = match result {
+            Ok(outcome) => {
+                ScheduledCorpusSnapshot { generation, outcome: Some(outcome.clone()), error: None }
+            }
+            Err(error) => {
+                ScheduledCorpusSnapshot { generation, outcome: None, error: Some(error.clone()) }
+            }
+        };
+        *latest = Some(snapshot.clone());
+        Ok(snapshot)
+    }
+}
+
+impl<E: Clone + DeserializeOwned> AdvisorySchedulerStatus<E> {
+    pub fn from_store(store: &store::SqlStore) -> shared_errors::Result<Self> {
+        Ok(Self { latest: StdMutex::new(read_scheduled_snapshot(store)?) })
+    }
+
+    pub fn restore_or_unavailable(store: &store::SqlStore) -> RestoredSchedulerStatus<E> {
+        let restored =
+            Self::from_store(store).and_then(|status| Ok((status.latest()?.is_some(), status)));
+        match restored {
+            Ok((true, status)) => {
+                RestoredSchedulerStatus { status, state: SchedulerRestoreState::Available }
+            }
+            Ok((false, _)) => RestoredSchedulerStatus {
+                status: Self::default(),
+                state: SchedulerRestoreState::Unavailable(
+                    SchedulerUnavailableReason::MissingSnapshot,
+                ),
+            },
+            Err(error) => RestoredSchedulerStatus {
+                status: Self::default(),
+                state: SchedulerRestoreState::Unavailable(
+                    SchedulerUnavailableReason::RestoreFailed(error.to_string()),
+                ),
+            },
+        }
+    }
+}
+
+pub fn read_scheduled_snapshot<E: DeserializeOwned>(
+    store: &store::SqlStore,
+) -> shared_errors::Result<Option<ScheduledCorpusSnapshot<E>>> {
+    let Some(value) = store::get_scheduled_advisory_corpus_snapshot(store)? else {
+        return Ok(None);
+    };
+    let snapshot: ScheduledCorpusSnapshot<E> =
+        serde_json::from_value(value).map_err(|_| invalid(SCHEDULER_SNAPSHOT_INVALID))?;
+    if snapshot.generation == 0 || snapshot.outcome.is_some() == snapshot.error.is_some() {
+        return Err(invalid(SCHEDULER_SNAPSHOT_INVALID));
+    }
+    Ok(Some(snapshot))
+}
+
+fn invalid(detail: &str) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
+            identifier: OPERATION.to_owned(),
+            detail: detail.to_owned(),
+        },
+    }
+}
+
+async fn read<T: Send + 'static>(
+    operation: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
+) -> shared_errors::Result<T> {
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|error| invalid(&format!("{INSTALL_WORKER}: {error}")))?
+}
+
+pub fn advisory_corpus_sync_due(
+    provenance: &[shared_types::AdvisoryProvenance],
+    now_millis: i64,
+    cadence_hours: u32,
+) -> bool {
+    provenance.iter().any(|bundle| {
+        bundle.freshness != AdvisoryFreshness::Fresh
+            || bundle.freshness_at(now_millis, cadence_hours) != AdvisoryFreshness::Fresh
+    })
+}
+
+pub async fn run_scheduler_with<F, Fut, E, P>(
+    mut stop: tokio::sync::watch::Receiver<bool>,
+    mut sync: F,
+    mut publish: P,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Option<AdvisoryCorpusSyncOutcome>, E>>,
+    P: FnMut(Result<Option<AdvisoryCorpusSyncOutcome>, E>),
+{
+    loop {
+        if *stop.borrow() {
+            return;
+        }
+        let result = tokio::select! {
+            result = sync() => result,
+            changed = stop.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                return;
+            }
+        };
+        if *stop.borrow() {
+            return;
+        }
+        publish(result);
+        tokio::select! {
+            _ = tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL) => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
+            }
+        }
+    }
+}
 
 const INSTALL_WORKER: &str = "advisory installation worker failed";
 const SYNC_BUSY: &str = "an advisory corpus sync is already running";
@@ -60,7 +250,7 @@ impl AdvisoryCorpusSync {
         directory: PathBuf,
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
-    ) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
+    ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
         let session = Arc::clone(&self.state).try_lock_owned().map_err(|_| invalid(SYNC_BUSY))?;
         self.sync_locked(directory, request, transport, session).await
     }
@@ -71,12 +261,12 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         cadence_hours: u32,
         transport: &dyn AdvisoryTransport,
-    ) -> Result<Option<AdvisoryCorpusSyncOutcome>, IpcError> {
+    ) -> shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>> {
         let session = Arc::clone(&self.state).lock_owned().await;
         let ecosystems = request.ecosystems.clone();
         let budget = request.budget_bytes;
         let root = directory.clone();
-        let provenance = dispatch::run_git_operation(GitOperationKind::Read, move || {
+        let provenance = read(move || {
             let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&root, budget)?;
             let checked_at = now()?;
             ecosystems
@@ -85,7 +275,7 @@ impl AdvisoryCorpusSync {
                 .collect::<shared_errors::Result<Vec<_>>>()
         })
         .await?;
-        if !super::advisory_corpus_sync_due(&provenance, now()?, cadence_hours) {
+        if !advisory_corpus_sync_due(&provenance, now()?, cadence_hours) {
             return Ok(None);
         }
         self.sync_locked(directory, request, transport, session).await.map(Some)
@@ -97,9 +287,9 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
         mut session: OwnedMutexGuard<SyncState>,
-    ) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
+    ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
         if request.ecosystems.is_empty() || request.ecosystems.len() > DEPENDENCY_ECOSYSTEMS.len() {
-            return Err(invalid(EMPTY_SYNC).into());
+            return Err(invalid(EMPTY_SYNC));
         }
         DependencyInsightSettings {
             enabled_ecosystems: request.ecosystems.clone(),
@@ -114,7 +304,7 @@ impl AdvisoryCorpusSync {
         for ecosystem in ecosystems.iter().copied() {
             let root = directory.clone();
             let download = async {
-                let previous = dispatch::run_git_operation(GitOperationKind::Read, move || {
+                let previous = read(move || {
                     store::advisory::AdvisoryStore::open_with_budget(&root, budget)?
                         .provenance(ecosystem, now()?)
                 })
@@ -126,7 +316,7 @@ impl AdvisoryCorpusSync {
                 } else {
                     None
                 };
-                Ok::<_, IpcError>(
+                Ok::<_, Error>(
                     download_bundle(
                         transport,
                         &session.validators,
@@ -149,7 +339,7 @@ impl AdvisoryCorpusSync {
                     failures.push(CorpusSyncFailure {
                         ecosystem,
                         reason: CorpusSyncFailureReason::Download,
-                        message: bounded_failure_message(&error.message),
+                        message: bounded_failure_message(&error.to_string()),
                     });
                     continue;
                 }
@@ -244,10 +434,9 @@ impl AdvisoryCorpusSync {
                         .collect::<Vec<_>>()
                         .join("; "),
                 },
-            }
-            .into());
+            });
         }
-        dispatch::run_git_operation(GitOperationKind::Read, move || {
+        read(move || {
             let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?;
             let checked_at = now()?;
             let status = corpus.status_for_ecosystems(checked_at, &ecosystems)?;

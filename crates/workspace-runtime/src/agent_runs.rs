@@ -305,6 +305,7 @@ pub struct RunServices {
     queue_worker_started: Arc<AtomicBool>,
     queue_notify: Arc<Notify>,
     queue_lifetime: Arc<()>,
+    command_run_ids: Option<Arc<Mutex<HashSet<AgentRunId>>>>,
     launch: RunLaunchConfig,
     lifecycle: Arc<RunLifecycle>,
     runner: Arc<dyn AgentRunner>,
@@ -465,6 +466,7 @@ impl RunServices {
             queue_worker_started: Arc::new(AtomicBool::new(false)),
             queue_notify: Arc::new(Notify::new()),
             queue_lifetime: Arc::new(()),
+            command_run_ids: None,
             launch,
             lifecycle,
             runner,
@@ -705,6 +707,18 @@ impl RunServices {
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
         self.mcp_host = Some(host);
         self
+    }
+
+    pub fn with_owned_command_runs(mut self) -> Self {
+        self.command_run_ids = Some(Arc::new(Mutex::new(HashSet::new())));
+        self
+    }
+
+    fn permits_run(&self, run_id: AgentRunId) -> Result<bool> {
+        match &self.command_run_ids {
+            Some(ids) => Ok(ids.lock().map_err(|_| persistence())?.contains(&run_id)),
+            None => Ok(true),
+        }
     }
 
     pub fn with_bus(mut self, bus: BusService) -> Self {
@@ -1103,6 +1117,9 @@ impl RunServices {
         let _dispatch = self.dispatch_lock.lock().await;
         self.start_queue_worker();
         let run = self.admit_queued(request).await?;
+        if let Some(ids) = &self.command_run_ids {
+            ids.lock().map_err(|_| persistence())?.insert(run.run_id);
+        }
         self.queue_notify.notify_one();
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.submit_after_admission {
@@ -2950,6 +2967,9 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for mut record in page.rows {
+                if !self.permits_run(record.run.run_id)? {
+                    continue;
+                }
                 if !self.in_reconciliation_scope(&record) {
                     live_agents.insert(record.run.run_id);
                     continue;
@@ -3129,7 +3149,10 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
-                    if !self.granted_only && self.reconciliation_repository.is_none() {
+                    if self.command_run_ids.is_none()
+                        && !self.granted_only
+                        && self.reconciliation_repository.is_none()
+                    {
                         match self.current_account_pool() {
                             Ok(Some(pool)) => {
                                 if let Err(error) = pool.reconcile(&live_agents) {
@@ -3197,6 +3220,9 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for record in page.rows {
+                if !self.permits_run(record.run.run_id)? {
+                    continue;
+                }
                 if !self.in_reconciliation_scope(&record) {
                     continue;
                 }
@@ -3241,7 +3267,7 @@ impl RunServices {
         let queued = self.store.list_queued_agent_runs_in_admission_order().await?;
         let mut in_flight_admissions = HashSet::new();
         for record in queued {
-            if !self.in_reconciliation_scope(&record) {
+            if !self.permits_run(record.run.run_id)? || !self.in_reconciliation_scope(&record) {
                 continue;
             }
             if record.input.is_none() {

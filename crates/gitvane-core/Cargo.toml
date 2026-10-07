@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 agent-mcp = { workspace = true }
+dependency-insights = { workspace = true }
 agents = { workspace = true }
 git-engine = { workspace = true }
 getrandom = { workspace = true }

@@ -190,8 +190,14 @@ struct ReviewNpmManifest {
     scripts: Option<BTreeMap<String, String>>,
 }
 
-struct BackendGuest {
+pub struct BackendGuest {
     backend: Arc<dyn ContainedWorkerBackend>,
+}
+
+impl BackendGuest {
+    pub fn new(backend: Arc<dyn ContainedWorkerBackend>) -> Self {
+        Self { backend }
+    }
 }
 
 impl LocalCheckGuest for BackendGuest {

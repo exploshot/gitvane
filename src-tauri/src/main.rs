@@ -398,7 +398,9 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         }),
     )?;
     let advisory_status = Arc::new(
-        ngg::dependency_insights_commands::implementation::AdvisorySchedulerStatus::default(),
+        ngg::dependency_insights_commands::implementation::AdvisorySchedulerStatus::from_store(
+            &sql_store,
+        ),
     );
     manage_once(app, Arc::clone(&advisory_status), ADVISORY_SCHEDULER_STATUS_ALREADY_MANAGED)?;
     let (stop, stopped) = tokio::sync::watch::channel(false);

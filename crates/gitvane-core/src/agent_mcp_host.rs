@@ -1,0 +1,80 @@
+use agent_mcp::broker::MAX_TOOL_DEADLINE;
+use agent_mcp::{
+    GitVaneToolServer, GrantedToolExecutor, RunToolAuthorization, ToolBroker,
+    WorkspaceToolReadSource,
+};
+use agents::microvm::session::McpHostChannel;
+use shared_errors::Result;
+use shared_types::agent_tooling::{AgentRole, RunToolGrant};
+use shared_types::repository_configuration::EffectiveConfiguration;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_runs::RunMcpHost;
+use workspace_runtime::agent_tooling::{RunTooling, WorkspaceToolingSource};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_scope::RepositoryScope;
+
+pub struct WorkspaceMcpHost {
+    tooling: Arc<RunTooling<WorkspaceToolingSource>>,
+    scope: Arc<RepositoryScope>,
+    scheduler: Arc<GitScheduler>,
+    store: Arc<store::SqlStore>,
+    bus: Option<BusService>,
+}
+
+impl WorkspaceMcpHost {
+    pub fn new(
+        tooling: Arc<RunTooling<WorkspaceToolingSource>>,
+        scope: Arc<RepositoryScope>,
+        scheduler: GitScheduler,
+        store: Arc<store::SqlStore>,
+        bus: Option<BusService>,
+    ) -> Self {
+        Self { tooling, scope, scheduler: Arc::new(scheduler), store, bus }
+    }
+}
+
+impl RunMcpHost for WorkspaceMcpHost {
+    fn register<'a>(
+        &'a self,
+        grant: RunToolGrant,
+        role: AgentRole,
+        repository_identity: String,
+        effective: EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            self.tooling.register_launch_grant(grant, role, repository_identity, effective).await
+        })
+    }
+
+    fn serve<'a>(
+        &'a self,
+        channel: McpHostChannel,
+        grant: RunToolGrant,
+        effective: EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let source = WorkspaceToolReadSource::new(
+                Arc::clone(&self.tooling),
+                Arc::clone(&self.scope),
+                Arc::clone(&self.scheduler),
+            );
+            let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
+            let executor = match &self.bus {
+                Some(bus) => {
+                    let binding = bus.bind_run(grant.run_id(), grant.fence()).await?;
+                    GrantedToolExecutor::with_bus(broker, bus.clone(), binding)
+                }
+                None => GrantedToolExecutor::new(broker),
+            };
+            let server = GitVaneToolServer::new(
+                RunToolAuthorization::new(Arc::clone(&self.tooling), effective),
+                executor,
+                Arc::clone(&self.store),
+            );
+            server.serve(channel, grant).await
+        })
+    }
+}

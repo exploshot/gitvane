@@ -1,9 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use gitvane_core::dependency_local::visible_online_rows;
 use ngg::dependency_insights_commands::implementation::{
-    AdvisorySchedulerStatus, CorpusEventSink, MAX_ONLINE_SCAN_ROWS, emit_scheduled_sync_result,
-    visible_online_rows, with_configured_corpus_budget,
+    AdvisorySchedulerStatus, CorpusEventSink, MAX_ONLINE_SCAN_ROWS, SchedulerRestoreState,
+    SchedulerUnavailableReason, emit_scheduled_sync_result, with_configured_corpus_budget,
 };
 use shared_types::{
     DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, DependencyInsightSelector, DependencyInsightSettings,
@@ -29,6 +30,8 @@ fn advisory_sync_uses_the_saved_corpus_budget() {
 
 #[test]
 fn scheduled_sync_failure_emits_one_error_event() {
+    let directory = tempfile::tempdir().expect("scheduler directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("shared store"));
     let emissions = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&emissions);
     let events: CorpusEventSink = Arc::new(move |snapshot| {
@@ -42,10 +45,71 @@ fn scheduled_sync_failure_emits_one_error_event() {
         Err(ngg::error::IpcError::not_found("failed sync")),
         &status,
         &events,
+        &sql,
     );
 
     assert_eq!(emissions.load(Ordering::SeqCst), 1);
     assert_eq!(status.latest().expect("scheduler status").expect("snapshot").generation, 1);
+    let persisted = store::get_scheduled_advisory_corpus_snapshot(&sql)
+        .expect("read shared scheduler status")
+        .expect("persisted scheduler status");
+    assert_eq!(persisted["generation"], 1);
+    assert!(persisted["error"].is_object());
+}
+
+#[test]
+fn scheduled_snapshot_hydrates_gui_status_after_restart() {
+    let directory = tempfile::tempdir().expect("scheduler directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("shared store");
+    let first = AdvisorySchedulerStatus::default();
+    let events: CorpusEventSink = Arc::new(|_| {});
+    emit_scheduled_sync_result(
+        Err(ngg::error::IpcError::not_found("previous failure")),
+        &first,
+        &events,
+        &sql,
+    );
+    drop(first);
+    drop(sql);
+
+    let reopened = store::open_peer_sql_store(directory.path()).expect("reopen shared store");
+    let restored = AdvisorySchedulerStatus::from_store(&reopened);
+    assert!(matches!(restored.restore_state(), SchedulerRestoreState::Available));
+    let latest = restored.latest().expect("read GUI status").expect("persisted GUI status");
+    assert_eq!(latest.generation, 1);
+    assert_eq!(latest.error.expect("persisted failure").message, "previous failure");
+}
+
+#[test]
+fn malformed_or_missing_scheduler_snapshot_starts_with_typed_unavailable_status() {
+    let directory = tempfile::tempdir().expect("scheduler directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("shared store");
+
+    let missing = AdvisorySchedulerStatus::from_store(&sql);
+    assert!(matches!(
+        missing.restore_state(),
+        SchedulerRestoreState::Unavailable(SchedulerUnavailableReason::MissingSnapshot)
+    ));
+    assert!(missing.latest().expect("missing status").is_none());
+
+    let malformed = serde_json::json!({
+        "generation": 0,
+        "outcome": null,
+        "error": {"code":"not_found","message":"invalid","refusal":null}
+    });
+    store::put_scheduled_advisory_corpus_snapshot(&sql, &malformed)
+        .expect("persist malformed snapshot");
+    let invalid = AdvisorySchedulerStatus::from_store(&sql);
+    assert!(matches!(
+        invalid.restore_state(),
+        SchedulerRestoreState::Unavailable(SchedulerUnavailableReason::RestoreFailed(detail))
+            if detail.contains("snapshot")
+    ));
+    assert!(invalid.latest().expect("invalid status").is_none());
+    let recorded = invalid
+        .record(&Err(ngg::error::IpcError::not_found("new failure")))
+        .expect("scheduler remains writable");
+    assert_eq!(recorded.generation, 1);
 }
 
 #[test]

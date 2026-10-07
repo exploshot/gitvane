@@ -266,29 +266,20 @@ fn copy_checkout(
             let metadata = std::fs::symlink_metadata(&input)
                 .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
             if metadata.is_dir() {
-                entries.push(SnapshotEntry {
-                    relative: relative.to_path_buf(),
-                    kind: SnapshotKind::Directory,
-                });
+                entries.push(SnapshotEntry::new(relative.to_path_buf(), SnapshotKind::Directory));
                 std::fs::create_dir(&output).map_err(|error| Error::Git {
                     operation: OPERATION,
                     detail: error.to_string(),
                 })?;
                 directories.push((input, output));
             } else if metadata.is_file() {
-                entries.push(SnapshotEntry {
-                    relative: relative.to_path_buf(),
-                    kind: SnapshotKind::File,
-                });
+                entries.push(SnapshotEntry::new(relative.to_path_buf(), SnapshotKind::File));
                 std::fs::copy(&input, &output).map_err(|error| Error::Git {
                     operation: OPERATION,
                     detail: error.to_string(),
                 })?;
             } else if metadata.file_type().is_symlink() {
-                entries.push(SnapshotEntry {
-                    relative: relative.to_path_buf(),
-                    kind: SnapshotKind::Symlink,
-                });
+                entries.push(SnapshotEntry::new(relative.to_path_buf(), SnapshotKind::Symlink));
                 copy_checkout_symlink(&input, &output)?;
             } else {
                 return Err(Error::Git {
@@ -300,6 +291,11 @@ fn copy_checkout(
     }
     for (directory, permissions) in permissions.into_iter().rev() {
         std::fs::set_permissions(directory, permissions)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    }
+    for entry in &mut entries {
+        entry
+            .record(target)
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     }
     Ok(entries)
@@ -947,8 +943,13 @@ pub fn cleanup_branch(
             return Err(error);
         }
         let removal = (|| -> Result<(), Error> {
-            remove_snapshot_directory(&recovery, &entries)
-                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            remove_snapshot_directory(&recovery, &entries).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::InvalidData {
+                    refused(&candidate.branch_name, SNAPSHOT_CHANGED)
+                } else {
+                    Error::Git { operation: OPERATION, detail: error.to_string() }
+                }
+            })?;
             let directory = recovery.parent().ok_or_else(|| Error::Git {
                 operation: OPERATION,
                 detail: OPERATION_ACTIVE.to_owned(),

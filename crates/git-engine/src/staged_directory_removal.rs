@@ -7,7 +7,7 @@ use std::time::Duration;
 
 #[cfg(unix)]
 use rustix::fs::{
-    AtFlags, Dir, FileType, Mode, OFlags, fstat, open, openat, renameat, statat, unlinkat,
+    AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, open, openat, renameat, statat, unlinkat,
 };
 #[cfg(unix)]
 use rustix::io::Errno;
@@ -39,46 +39,212 @@ pub enum SnapshotKind {
 pub struct SnapshotEntry {
     pub relative: std::path::PathBuf,
     pub kind: SnapshotKind,
+    metadata: Option<SnapshotMetadata>,
+    #[cfg(unix)]
+    root_identity: Option<(u64, u64)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SnapshotMetadata {
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    size: i128,
+    modified_seconds: i128,
+    modified_nanoseconds: i128,
+}
+
+#[cfg(unix)]
+impl From<&Stat> for SnapshotMetadata {
+    fn from(metadata: &Stat) -> Self {
+        Self {
+            device: metadata.st_dev as u64,
+            inode: metadata.st_ino as u64,
+            size: metadata.st_size as i128,
+            modified_seconds: metadata.st_mtime as i128,
+            modified_nanoseconds: metadata.st_mtime_nsec as i128,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+impl SnapshotMetadata {
+    fn from_standard(metadata: &std::fs::Metadata) -> io::Result<Self> {
+        let modified = metadata.modified()?;
+        let duration = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        Ok(Self {
+            size: metadata.len() as i128,
+            modified_seconds: duration.as_secs() as i128,
+            modified_nanoseconds: duration.subsec_nanos() as i128,
+        })
+    }
+}
+
+impl SnapshotEntry {
+    pub fn new(relative: std::path::PathBuf, kind: SnapshotKind) -> Self {
+        Self {
+            relative,
+            kind,
+            metadata: None,
+            #[cfg(unix)]
+            root_identity: None,
+        }
+    }
+
+    pub fn record(&mut self, root: &Path) -> io::Result<()> {
+        validate_snapshot_relative(&self.relative)?;
+        #[cfg(unix)]
+        {
+            let root_directory = open(
+                root,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(io::Error::from)?;
+            let root_metadata = fstat(&root_directory).map_err(io::Error::from)?;
+            let (parent, name) = snapshot_parent(&root_directory, &self.relative)?;
+            let metadata = snapshot_stat(&parent, name)?;
+            validate_snapshot_kind(self.kind, FileType::from_raw_mode(metadata.st_mode))?;
+            self.metadata = Some(SnapshotMetadata::from(&metadata));
+            self.root_identity = Some((root_metadata.st_dev as u64, root_metadata.st_ino as u64));
+        }
+        #[cfg(not(unix))]
+        {
+            let metadata = std::fs::symlink_metadata(root.join(&self.relative))?;
+            let matches = match self.kind {
+                SnapshotKind::Directory => metadata.is_dir(),
+                SnapshotKind::File => metadata.is_file(),
+                SnapshotKind::Symlink => metadata.file_type().is_symlink(),
+            };
+            if !matches {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            self.metadata = Some(SnapshotMetadata::from_standard(&metadata)?);
+        }
+        Ok(())
+    }
+}
+
+fn validate_snapshot_relative(relative: &Path) -> io::Result<()> {
+    if relative.as_os_str().is_empty()
+        || !relative
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn snapshot_parent<'a>(root: &OwnedFd, relative: &'a Path) -> io::Result<(OwnedFd, &'a OsStr)> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut parent = openat(root, ".", flags, Mode::empty()).map_err(io::Error::from)?;
+    if let Some(components) = relative.parent() {
+        for component in components.components() {
+            parent =
+                openat(&parent, component.as_os_str(), flags, Mode::empty()).map_err(|error| {
+                    match error {
+                        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => {
+                            io::ErrorKind::InvalidData.into()
+                        }
+                        _ => io::Error::from(error),
+                    }
+                })?;
+        }
+    }
+    let name = relative.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    Ok((parent, name))
+}
+
+#[cfg(unix)]
+fn snapshot_stat(parent: &OwnedFd, name: &OsStr) -> io::Result<Stat> {
+    statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|error| match error {
+        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => io::ErrorKind::InvalidData.into(),
+        _ => io::Error::from(error),
+    })
+}
+
+#[cfg(unix)]
+fn validate_snapshot_kind(kind: SnapshotKind, file_type: FileType) -> io::Result<()> {
+    let matches = match kind {
+        SnapshotKind::Directory => file_type.is_dir(),
+        SnapshotKind::File => file_type.is_file(),
+        SnapshotKind::Symlink => file_type.is_symlink(),
+    };
+    if !matches {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(())
 }
 
 pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::Result<()> {
     #[cfg(unix)]
-    let root_directory = open(
-        root,
+    let parent = open(
+        root.parent().ok_or(io::ErrorKind::InvalidInput)?,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(io::Error::from)?;
-    for entry in entries.iter().rev() {
-        if entry.relative.as_os_str().is_empty()
-            || !entry
-                .relative
-                .components()
-                .all(|component| matches!(component, std::path::Component::Normal(_)))
-        {
-            return Err(io::ErrorKind::InvalidInput.into());
+    #[cfg(unix)]
+    let name = root.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    #[cfg(unix)]
+    let root_directory = openat(
+        &parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(io::Error::from)?;
+    #[cfg(unix)]
+    let root_identity = fstat(&root_directory).map_err(io::Error::from)?;
+    for entry in entries {
+        validate_snapshot_relative(&entry.relative)?;
+        #[cfg(unix)]
+        if entry.root_identity != Some((root_identity.st_dev as u64, root_identity.st_ino as u64)) {
+            return Err(io::ErrorKind::InvalidData.into());
         }
+    }
+    let mut recorded_metadata = entries
+        .iter()
+        .map(|entry| {
+            entry
+                .metadata
+                .map(|metadata| (entry.relative.clone(), metadata))
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+        })
+        .collect::<io::Result<std::collections::BTreeMap<_, _>>>()?;
+    if recorded_metadata.len() != entries.len() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    #[cfg(unix)]
+    for entry in entries {
+        let (entry_parent, entry_name) = snapshot_parent(&root_directory, &entry.relative)?;
+        let metadata = snapshot_stat(&entry_parent, entry_name)?;
+        validate_snapshot_kind(entry.kind, FileType::from_raw_mode(metadata.st_mode))?;
+        if recorded_metadata.get(&entry.relative) != Some(&SnapshotMetadata::from(&metadata)) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    for entry in entries.iter().rev() {
         #[cfg(unix)]
         {
-            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-            let mut parent =
-                openat(&root_directory, ".", flags, Mode::empty()).map_err(io::Error::from)?;
-            if let Some(components) = entry.relative.parent() {
-                for component in components.components() {
-                    parent = openat(&parent, component.as_os_str(), flags, Mode::empty())
-                        .map_err(io::Error::from)?;
-                }
-            }
-            let name = entry.relative.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-            let metadata =
+            let recorded =
+                recorded_metadata.get(&entry.relative).ok_or(io::ErrorKind::InvalidData)?;
+            let current_root =
                 statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
-            let file_type = FileType::from_raw_mode(metadata.st_mode);
-            let matches = match entry.kind {
-                SnapshotKind::Directory => file_type.is_dir(),
-                SnapshotKind::File => file_type.is_file(),
-                SnapshotKind::Symlink => file_type.is_symlink(),
-            };
-            if !matches {
+            if current_root.st_dev != root_identity.st_dev
+                || current_root.st_ino != root_identity.st_ino
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let (parent, name) = snapshot_parent(&root_directory, &entry.relative)?;
+            let metadata = snapshot_stat(&parent, name)?;
+            validate_snapshot_kind(entry.kind, FileType::from_raw_mode(metadata.st_mode))?;
+            if SnapshotMetadata::from(&metadata) != *recorded {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             let flags = match entry.kind {
@@ -86,9 +252,22 @@ pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::
                 SnapshotKind::File | SnapshotKind::Symlink => AtFlags::empty(),
             };
             unlinkat(&parent, name, flags).map_err(io::Error::from)?;
+            if let Some(parent_relative) = entry.relative.parent() {
+                if !parent_relative.as_os_str().is_empty() {
+                    let (grandparent, parent_name) =
+                        snapshot_parent(&root_directory, parent_relative)?;
+                    let parent_metadata = snapshot_stat(&grandparent, parent_name)?;
+                    recorded_metadata.insert(
+                        parent_relative.to_path_buf(),
+                        SnapshotMetadata::from(&parent_metadata),
+                    );
+                }
+            }
         }
         #[cfg(not(unix))]
         {
+            let recorded =
+                recorded_metadata.get(&entry.relative).ok_or(io::ErrorKind::InvalidData)?;
             let path = root.join(&entry.relative);
             let metadata = std::fs::symlink_metadata(&path)?;
             let matches = match entry.kind {
@@ -99,12 +278,36 @@ pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::
             if !matches {
                 return Err(io::ErrorKind::InvalidData.into());
             }
+            if SnapshotMetadata::from_standard(&metadata)? != *recorded {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
             match entry.kind {
                 SnapshotKind::Directory => std::fs::remove_dir(&path)?,
                 SnapshotKind::File | SnapshotKind::Symlink => std::fs::remove_file(&path)?,
             }
+            if let Some(parent_relative) = entry.relative.parent() {
+                if !parent_relative.as_os_str().is_empty() {
+                    let parent_metadata = std::fs::symlink_metadata(root.join(parent_relative))?;
+                    recorded_metadata.insert(
+                        parent_relative.to_path_buf(),
+                        SnapshotMetadata::from_standard(&parent_metadata)?,
+                    );
+                }
+            }
         }
     }
+    #[cfg(unix)]
+    {
+        let current_root =
+            statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
+        if current_root.st_dev != root_identity.st_dev
+            || current_root.st_ino != root_identity.st_ino
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        unlinkat(&parent, name, AtFlags::REMOVEDIR).map_err(io::Error::from)
+    }
+    #[cfg(not(unix))]
     std::fs::remove_dir(root)
 }
 

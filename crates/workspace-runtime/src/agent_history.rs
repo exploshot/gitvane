@@ -9,6 +9,8 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_runtime::AgentRunId;
 use store::{AGENT_RETENTION_BATCH_MAX, AGENT_RUN_PAGE_LIMIT, SqlStore};
+#[cfg(feature = "test-support")]
+use tokio::sync::Barrier;
 use tokio::sync::watch;
 
 pub const AGENT_HISTORY_RETENTION_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -20,6 +22,8 @@ const RUN_OUTPUT_READ_BYTES: u32 = 64 * 1024;
 pub struct AgentHistoryService {
     store: Arc<SqlStore>,
     app_data_dir: PathBuf,
+    #[cfg(feature = "test-support")]
+    retention_status_write_barrier: Option<Arc<Barrier>>,
 }
 
 pub async fn configure_pool_history_retention(
@@ -87,7 +91,18 @@ async fn finish_retention_continuations(
 
 impl AgentHistoryService {
     pub fn new(store: Arc<SqlStore>, app_data_dir: PathBuf) -> Self {
-        Self { store, app_data_dir }
+        Self {
+            store,
+            app_data_dir,
+            #[cfg(feature = "test-support")]
+            retention_status_write_barrier: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_retention_status_write_barrier(mut self, barrier: Arc<Barrier>) -> Self {
+        self.retention_status_write_barrier = Some(barrier);
+        self
     }
 
     pub async fn detail(
@@ -222,10 +237,19 @@ impl AgentHistoryService {
                         }
                     };
                     if !has_more && let Some(generation) = pending_generation {
+                        #[cfg(feature = "test-support")]
+                        if let Some(barrier) = &self.retention_status_write_barrier {
+                            barrier.wait().await;
+                            barrier.wait().await;
+                        }
                         self.store.finish_pending_pool_history_retention_sweep(
                             generation,
                             PoolHistoryRetentionSweepStatus::Completed,
                         )?;
+                        #[cfg(feature = "test-support")]
+                        if let Some(barrier) = &self.retention_status_write_barrier {
+                            barrier.wait().await;
+                        }
                     }
                     let delay = if has_more {
                         AGENT_HISTORY_RETENTION_CONTINUATION_DELAY

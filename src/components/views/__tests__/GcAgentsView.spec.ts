@@ -271,6 +271,33 @@ describe('GcAgentsView', () => {
     }
   })
 
+  it('clears a polling failure when unchanged mailboxes become available again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const runId = agentRun().runId
+    const mailbox = { principalId: runId, kind: 'agentRun', mode: 'accept', revision: 1 }
+    busMocks.getAgentBusMailboxes.mockResolvedValue([mailbox])
+    const { wrapper } = mountView()
+    try {
+      await flushPromises()
+      await wrapper.get(`[data-ui="agent-workspace.run.${runId}"]`).trigger('click')
+      await flushPromises()
+      busMocks.getAgentBusMailboxes.mockRejectedValueOnce(new AgentBusApiError({
+        code: 'store', message: 'temporary failure',
+      }))
+      await vi.advanceTimersByTimeAsync(AGENT_BUS_MAILBOX_POLL_MS)
+      await flushPromises()
+      expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeFailed)
+      await vi.advanceTimersByTimeAsync(AGENT_BUS_MAILBOX_POLL_MS)
+      await flushPromises()
+      expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(3)
+      expect(wrapper.find('[data-ui="agent-mailboxes.refusal"]').exists()).toBe(false)
+      expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('clears selected inboxes when a mode write finds the repository unavailable', async () => {
     const runId = agentRun().runId
     busMocks.getAgentBusMailboxes.mockResolvedValue([

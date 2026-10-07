@@ -22,6 +22,7 @@ let generation = 0
 let writeRunId: AgentRunId | null = null
 let refreshAfterWrite = false
 let checking = false
+let pollingFailure = false
 let mailboxPoll: ReturnType<typeof setInterval> | null = null
 
 async function refresh(runId: AgentRunId, snapshot?: BusMailbox[]): Promise<void> {
@@ -30,6 +31,7 @@ async function refresh(runId: AgentRunId, snapshot?: BusMailbox[]): Promise<void
   heldPages.value = {}
   loading.value = true
   failure.value = null
+  pollingFailure = false
   try {
     const loaded = snapshot ?? await getAgentBusMailboxes(runId)
     if (generation !== current) return
@@ -70,9 +72,14 @@ async function pollMailboxRevisions(): Promise<void> {
         || displayed.revision !== mailbox.revision
     })
     if (changed) await refresh(runId, loaded)
+    else if (pollingFailure) {
+      failure.value = null
+      pollingFailure = false
+    }
   } catch (reason) {
     if (generation === current && props.runId === runId) {
       failure.value = failureText(reason)
+      pollingFailure = true
       if (reason instanceof AgentBusApiError && isUnavailable(reason)) {
         mailboxes.value = []
         heldPages.value = {}
@@ -121,6 +128,7 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
   writeRunId = runId
   pending.value = mailbox.principalId
   failure.value = null
+  pollingFailure = false
   try {
     await setAgentBusMailboxMode(runId, mailbox.principalId, mode)
     if (generation === current) {
@@ -154,6 +162,7 @@ async function loadMoreHeld(mailbox: BusMailbox): Promise<void> {
   const runId = props.runId
   pending.value = mailbox.principalId
   failure.value = null
+  pollingFailure = false
   try {
     const next = await listAgentBusHeldDeliveries(runId, {
       recipient: mailbox.principalId, afterSeq: page.nextSeq, limit: AGENT_BUS_PAGE_LIMIT,
@@ -179,6 +188,7 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
   const runId = props.runId
   pending.value = mailbox.principalId
   failure.value = null
+  pollingFailure = false
   try {
     await releaseAgentBusHeldDelivery(runId, mailbox.principalId, deliveryId)
     if (props.runId === runId) await refresh(runId)

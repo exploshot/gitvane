@@ -8,7 +8,7 @@ use diesel::sql_types::{BigInt, Text};
 use shared_errors::{AgentHistoryRejection, Error};
 use shared_types::agent_history::{PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus};
 use store::{AGENT_RETENTION_BATCH_MAX, MAX_POOL_CAPACITY_SAMPLE_LIMIT};
-use tokio::sync::watch;
+use tokio::sync::{Barrier, watch};
 use workspace_runtime::agent_history::{
     AGENT_HISTORY_RETENTION_INTERVAL, AGENT_HISTORY_SWEEP_BATCHES_PER_TICK, AgentHistoryService,
     configure_pool_history_retention,
@@ -26,6 +26,7 @@ const CHANGED_MAX_TERMINAL_RUNS: u32 = 3;
 const CONTINUATION_SAMPLE_COUNT: u32 =
     AGENT_RETENTION_BATCH_MAX * AGENT_HISTORY_SWEEP_BATCHES_PER_TICK + 2;
 const RETAINED_SAMPLE_COUNT: i64 = 1;
+const STATUS_WRITE_BARRIER_PARTICIPANTS: usize = 2;
 
 #[tokio::test]
 async fn retention_setting_does_not_save_when_app_data_path_is_unavailable() {
@@ -320,6 +321,45 @@ async fn retention_scheduler_settles_peer_generation_started_after_startup() {
     assert_eq!(
         store.pending_pool_history_retention_generation().expect("settled peer generation"),
         None
+    );
+    stop.send(true).expect("stop signal");
+    task.await.expect("scheduler joined").expect("scheduler stopped");
+}
+
+#[tokio::test]
+async fn late_gui_tick_preserves_initiating_sweep_terminal_status() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    let peer = store::open_peer_sql_store(directory.path()).expect("peer store");
+    let settings = peer.load_pool_history_retention().expect("settings");
+    let (_, generation) = peer.begin_pool_history_retention_sweep(settings).expect("peer sweep");
+    let barrier = Arc::new(Barrier::new(STATUS_WRITE_BARRIER_PARTICIPANTS));
+    let service = AgentHistoryService::new(Arc::clone(&store), directory.path().to_path_buf())
+        .with_retention_status_write_barrier(Arc::clone(&barrier));
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        service.run_retention_sweeps(AGENT_HISTORY_RETENTION_INTERVAL, stopped).await
+    });
+    tokio::time::timeout(STARTUP_DEADLINE, barrier.wait())
+        .await
+        .expect("GUI tick reached pending status write");
+
+    let failure = PoolHistoryRetentionSweepStatus::Failed {
+        reason: Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable }
+            .code()
+            .to_owned(),
+    };
+    peer.finish_pool_history_retention_sweep(generation, failure.clone())
+        .expect("initiating terminal write");
+    tokio::time::timeout(STARTUP_DEADLINE, barrier.wait())
+        .await
+        .expect("GUI tick released after initiating write");
+    tokio::time::timeout(STARTUP_DEADLINE, barrier.wait())
+        .await
+        .expect("GUI tick finished recovery write");
+    assert_eq!(
+        store.load_pool_history_retention_outcome().expect("terminal outcome").sweep,
+        failure
     );
     stop.send(true).expect("stop signal");
     task.await.expect("scheduler joined").expect("scheduler stopped");

@@ -497,6 +497,53 @@ fn subtree_mutations_reject_unadmitted_network_url_with_configured_header() {
 }
 
 #[test]
+fn pull_subtree_refuses_valid_older_split_after_newer_malformed_trailer() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    let added = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    let head = main.commit_with_message(
+        "malformed newer subtree\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: invalid\n",
+    );
+    remote.add_root_file("lib.txt", "lib v2\n");
+    remote.commit_with_message("remote lib commit v2");
+
+    let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].last_sync_commit, added.last_sync_commit);
+    assert_eq!(listing.malformed_count, 1);
+    let error = git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::HistoryIncomplete, .. }
+    ));
+    assert_eq!(main.repository.head().unwrap().target(), Some(head));
+    assert_eq!(
+        std::fs::read_to_string(main.directory.path().join("vendor/lib/lib.txt")).unwrap(),
+        "lib v1\n"
+    );
+}
+
+#[test]
 fn pull_subtree_advances_last_sync_commit() {
     let remote = Fixture::new();
     remote.add_root_file("lib.txt", "lib v1\n");

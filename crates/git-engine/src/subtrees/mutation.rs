@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use git2::build::{CheckoutBuilder, TreeUpdateBuilder};
 use git2::{
     CertificateCheckStatus, Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, Oid,
-    Reference, RemoteCallbacks, RemoteRedirect, Repository, StatusOptions, Tree,
+    Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort, StatusOptions, Tree,
 };
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{
@@ -19,6 +19,7 @@ use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::remotes::classify_remote_url;
 use crate::repository::{git_err, open_repository};
 use crate::submodules::gitmodules::sanitized_url;
+use crate::subtrees::trailers::parse_subtree_trailers;
 
 const ADD_OPERATION: &str = "add_subtree";
 const PULL_OPERATION: &str = "pull_subtree";
@@ -165,7 +166,7 @@ pub fn pull_subtree_with_remote(
     let prefix_path = validated_prefix(PULL_OPERATION, prefix, &repo)?;
     require_prefix_present(PULL_OPERATION, prefix, &head_tree, &prefix_path)?;
     require_clean_at_prefix(PULL_OPERATION, prefix, &repo)?;
-    let previous = previous_subtree_entry(PULL_OPERATION, prefix, repo_path)?;
+    let previous = previous_subtree_entry(PULL_OPERATION, prefix, repo_path, &repo)?;
     let previous_split = previous
         .split_commit
         .ok_or_else(|| refused(PULL_OPERATION, prefix, SubtreeMutationRefusal::NoPriorSubtree))?;
@@ -861,10 +862,33 @@ fn previous_subtree_entry(
     operation: &'static str,
     prefix: &str,
     repo_path: &str,
+    repo: &Repository,
 ) -> Result<SubtreeEntry, Error> {
     let listing = crate::subtrees::list_subtrees(repo_path, || Ok(()))?;
     match listing.entries.into_iter().find(|entry| entry.prefix == prefix) {
-        Some(entry) => Ok(entry),
+        Some(entry) if listing.malformed_count == 0 => Ok(entry),
+        Some(entry) => {
+            let selected =
+                Oid::from_str(&entry.last_sync_commit).map_err(|err| git_err(operation, err))?;
+            let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
+            walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(operation, err))?;
+            walk.push_head().map_err(|err| git_err(operation, err))?;
+            for step in walk.take(super::MAX_SUBTREE_WALK_COMMITS) {
+                let oid = step.map_err(|err| git_err(operation, err))?;
+                if oid == selected {
+                    return Ok(entry);
+                }
+                let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
+                if parse_subtree_trailers(&oid.to_string(), commit.message_bytes()).is_err() {
+                    return Err(refused(
+                        operation,
+                        prefix,
+                        SubtreeMutationRefusal::HistoryIncomplete,
+                    ));
+                }
+            }
+            Err(refused(operation, prefix, SubtreeMutationRefusal::HistoryIncomplete))
+        }
         None if listing.complete => {
             Err(refused(operation, prefix, SubtreeMutationRefusal::NoPriorSubtree))
         }

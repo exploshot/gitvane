@@ -638,6 +638,53 @@ fn mcp_advertises_and_executes_all_subproject_commands() {
 }
 
 #[test]
+fn local_mcp_submodule_update_refuses_ungranted_clone_source() {
+    let source = remote_repository();
+    let destination = submodule_repository(&source);
+    std::fs::remove_dir_all(destination.path.join(SUBMODULE_PATH)).unwrap();
+    destination
+        .repo
+        .config()
+        .unwrap()
+        .set_str("submodule.vendor/lib.url", source.path.to_str().unwrap())
+        .unwrap();
+    let original_head = destination.repo.head().unwrap().target();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&destination.path)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let request = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {
+            "name": "submodule.update",
+            "arguments": {"path": SUBMODULE_PATH}
+        }
+    });
+    input.write_all(serde_json::to_string(&request).unwrap().as_bytes()).unwrap();
+    input.write_all(b"\n").unwrap();
+    input.flush().unwrap();
+    let mut line = String::new();
+    assert!(output.read_line(&mut line).unwrap() > 0);
+    let response: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert_failure(
+        &response["result"]["structuredContent"],
+        "repository_not_in_session",
+        "refused",
+    );
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(destination.repo.head().unwrap().target(), original_head);
+    assert!(!destination.path.join(SUBMODULE_PATH).exists());
+}
+
+#[test]
 fn local_mcp_subtree_mutations_refuse_ungranted_local_sources() {
     let destination = common::repository();
     let source = common::repository();

@@ -79,7 +79,7 @@ pub enum SubmoduleCommand {
     },
 }
 
-pub async fn run(command: SubmoduleCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Result<Output, Failure> {
     match command {
         SubmoduleCommand::List => {
             let result = target.read(ReadOperation::Submodules {}).await?;
@@ -97,25 +97,25 @@ pub async fn run(command: SubmoduleCommand, target: &Target) -> Result<Output, F
             Output::new(INSPECT_COMMAND, &result, views::submodule_inspect(inspection))
         }
         SubmoduleCommand::Init { path } => {
-            mutate(target, path, INIT_COMMAND, INIT_COMPLETE, |submodule_path| {
+            mutate(target, path, INIT_COMMAND, INIT_COMPLETE, mcp, |submodule_path| {
                 MutationOperation::InitSubmodule { submodule_path }
             })
             .await
         }
         SubmoduleCommand::SyncUrl { path } => {
-            mutate(target, path, SYNC_URL_COMMAND, SYNC_URL_COMPLETE, |submodule_path| {
+            mutate(target, path, SYNC_URL_COMMAND, SYNC_URL_COMPLETE, mcp, |submodule_path| {
                 MutationOperation::SyncSubmoduleUrl { submodule_path }
             })
             .await
         }
         SubmoduleCommand::Update { path } => {
-            mutate(target, path, UPDATE_COMMAND, UPDATE_COMPLETE, |submodule_path| {
+            mutate(target, path, UPDATE_COMMAND, UPDATE_COMPLETE, mcp, |submodule_path| {
                 MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path }
             })
             .await
         }
         SubmoduleCommand::Remove { path } => {
-            mutate(target, path, REMOVE_COMMAND, REMOVE_COMPLETE, |submodule_path| {
+            mutate(target, path, REMOVE_COMMAND, REMOVE_COMPLETE, mcp, |submodule_path| {
                 MutationOperation::RemoveSubmodule { submodule_path }
             })
             .await
@@ -128,10 +128,15 @@ async fn mutate(
     path: String,
     command: &'static str,
     complete: &'static str,
+    mcp: bool,
     operation: impl FnOnce(String) -> MutationOperation,
 ) -> Result<Output, Failure> {
     let submodule_path = target.subproject_path_argument(&path)?;
-    let result = target.mutate(operation(submodule_path.clone())).await?;
+    let result = if mcp && command == UPDATE_COMMAND {
+        target.update_mcp_submodule(submodule_path.clone()).await?
+    } else {
+        target.mutate(operation(submodule_path.clone())).await?
+    };
     let (operation, outcome) = match (&result, command) {
         (MutationResult::InitSubmodule(_), INIT_COMMAND) => {
             (SubmoduleMutationOperation::InitSubmodule, SubmoduleMutationOutcome::Initialized)

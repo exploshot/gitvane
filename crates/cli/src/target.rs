@@ -5,6 +5,7 @@ use agents::{LeaseService, SystemLeaseClock};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::Error;
+use shared_types::parse_repository_endpoint;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
 };
@@ -17,7 +18,10 @@ use workspace_runtime::{
     graph_cache::GraphCacheService,
     jobs::{GitScheduler, JobContext, MutationInterruption},
     lease_gate::LeaseMutationAdmission,
-    mutations::{MutationAdmission, MutationOperation, MutationResult, execute_guarded_mutation},
+    mutations::{
+        MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
+        execute_guarded_mutation,
+    },
     reads::{ReadOperation, ReadResult, ReadServices, execute_read},
     repository_leases::RepositoryLeaseHandoff,
     repository_operation::{RepositoryOperation, RepositoryResult},
@@ -218,6 +222,52 @@ impl Target {
                 }
             }
         }
+    }
+
+    pub async fn update_mcp_submodule(
+        &self,
+        submodule_path: String,
+    ) -> Result<MutationResult, Failure> {
+        let operation = MutationOperation::UpdateSubmoduleToRecordedCommit {
+            submodule_path: submodule_path.clone(),
+        };
+        let Self::Local(local) = self else {
+            return self.mutate(operation).await;
+        };
+        let repository = local
+            .path
+            .to_str()
+            .ok_or_else(|| Error::RepositoryPathUnavailable { path: local.path.clone() })?;
+        let source = git_engine::submodule_update_source(repository, &submodule_path)?
+            .ok_or(Error::RepositoryNotInSession { path: None })?;
+        let endpoint = parse_repository_endpoint(&source)
+            .map_err(|_| Error::RepositoryNotInSession { path: None })?;
+        let path = endpoint
+            .local_path()
+            .filter(|path| path.is_absolute())
+            .ok_or(Error::RepositoryNotInSession { path: None })?;
+        let canonical = path
+            .canonicalize()
+            .map_err(|_| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?;
+        let source_admission = Arc::new(local.scope.admit(&canonical)?);
+        local.scope.validate_repository_admission(&source_admission)?;
+        let bound_source = canonical
+            .to_str()
+            .ok_or_else(|| Error::RepositoryPathUnavailable { path: canonical.clone() })?
+            .to_owned();
+        let source_scope = local.scope();
+        Ok(execute_admitted_guarded_mutation(
+            local.scope(),
+            &local.scheduler,
+            local.admission()?,
+            operation,
+            None,
+            Arc::clone(&local.gate),
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+            Some(bound_source),
+            move || source_scope.validate_repository_admission(&source_admission),
+        )
+        .await?)
     }
 
     pub async fn transport(

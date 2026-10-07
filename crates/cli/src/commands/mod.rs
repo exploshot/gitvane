@@ -404,7 +404,7 @@ async fn dispatch(
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target, placement).await,
-        Command::Submodule { command } => submodule::run(command, target).await,
+        Command::Submodule { command } => submodule::run(command, target, mcp).await,
         Command::Subtree { command } => subtree::run(command, target, mcp).await,
         Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
             log::run(

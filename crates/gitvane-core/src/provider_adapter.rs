@@ -17,7 +17,9 @@ use providers::github::GithubAdapter;
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
-use providers::oauth::session::{OAuthMetadataSink, OAuthSession, OAuthSessionParts};
+use providers::oauth::session::{
+    OAuthMetadataSink, OAuthRefreshLock, OAuthSession, OAuthSessionParts,
+};
 use providers::review_capture::ReviewCaptureOutcome;
 use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
 use providers::transport::{
@@ -543,6 +545,7 @@ pub struct SessionDependencies {
     pub metadata: Arc<dyn OAuthMetadataSink>,
     pub clock: Arc<dyn Clock>,
     pub refresh_limiter: Arc<RefreshLimiter>,
+    pub refresh_lock: Arc<dyn OAuthRefreshLock>,
 }
 
 pub fn oauth_refresh_limiter(clock: Arc<dyn Clock>) -> Result<Arc<RefreshLimiter>, Error> {
@@ -563,24 +566,44 @@ pub struct RestoredAdapter {
     pub session: Option<Arc<OAuthSession>>,
 }
 
+pub trait ProviderTransportFactory: Send + Sync {
+    fn for_profile(&self, profile: &ProviderProfile) -> Result<Arc<dyn HttpTransport>, Error>;
+}
+
+pub struct SystemProviderTransportFactory;
+
+impl ProviderTransportFactory for SystemProviderTransportFactory {
+    fn for_profile(&self, profile: &ProviderProfile) -> Result<Arc<dyn HttpTransport>, Error> {
+        Ok(Arc::new(ReqwestTransport::new(TransportConfig {
+            proxy: profile.proxy.clone(),
+            trusted_root_pem: profile
+                .trusted_root_pem
+                .iter()
+                .map(|pem| pem.as_bytes().to_vec())
+                .collect(),
+            ..TransportConfig::default()
+        })?))
+    }
+}
+
 pub fn restore_adapter(
     profile: &ProviderProfile,
     credential: AdapterCredential<'_>,
+) -> Result<RestoredAdapter, Error> {
+    let transport = SystemProviderTransportFactory.for_profile(profile)?;
+    restore_adapter_with_transport(profile, credential, transport)
+}
+
+pub fn restore_adapter_with_transport(
+    profile: &ProviderProfile,
+    credential: AdapterCredential<'_>,
+    transport: Arc<dyn HttpTransport>,
 ) -> Result<RestoredAdapter, Error> {
     let scope = profile_scope(profile)?;
     let scheme = match (profile.account.kind, profile.token_kind) {
         (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => AuthScheme::GitLabPrivateToken,
         _ => AuthScheme::Bearer,
     };
-    let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(TransportConfig {
-        proxy: profile.proxy.clone(),
-        trusted_root_pem: profile
-            .trusted_root_pem
-            .iter()
-            .map(|pem| pem.as_bytes().to_vec())
-            .collect(),
-        ..TransportConfig::default()
-    })?);
     let bind = |token: ApiToken| {
         BoundCredential::new(scope.clone(), scope.instance().origin().clone(), scheme, token)
     };
@@ -600,6 +623,7 @@ pub fn restore_adapter(
                 transport: Arc::clone(&transport),
                 clock: Arc::clone(&sessions.clock),
                 refresh_limiter: Arc::clone(&sessions.refresh_limiter),
+                refresh_lock: Some(Arc::clone(&sessions.refresh_lock)),
             })?;
             let session = Arc::new(session);
             let client =
@@ -610,8 +634,7 @@ pub fn restore_adapter(
     Ok(RestoredAdapter { adapter: Adapter::for_kind(scope.instance().kind(), client)?, session })
 }
 
-// see NGG-505: an OAuth profile needs a supplied token so a headless caller
-// never rotates the refresh token the GUI session holds.
+// see NGG-505
 pub fn headless_token(
     profile: &ProviderProfile,
     supplied: Option<ApiToken>,

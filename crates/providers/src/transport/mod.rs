@@ -470,13 +470,21 @@ pub struct ReqwestTransport {
 
 impl ReqwestTransport {
     pub fn new(config: TransportConfig) -> Result<Self> {
+        Self::build(config, true)
+    }
+
+    pub fn oauth_loopback_fixture() -> Result<Self> {
+        Self::build(TransportConfig::default(), false)
+    }
+
+    fn build(config: TransportConfig, https_only: bool) -> Result<Self> {
         if config.timeout.is_zero() || config.timeout > MAX_TIMEOUT {
             return Err(invalid("provider timeout is outside the supported range"));
         }
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .https_only(true)
+            .https_only(https_only)
             .timeout(config.timeout)
             .connect_timeout(CONNECT_TIMEOUT)
             .no_proxy();

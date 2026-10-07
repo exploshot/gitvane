@@ -1,13 +1,16 @@
+pub mod account;
 pub mod agent;
 pub mod branch;
 pub mod checkout;
 pub mod commit;
 pub mod conflicts;
 pub mod diff;
+pub mod feedback;
 pub mod git;
 pub mod graph;
 pub mod history;
 pub mod integrate;
+pub mod issue;
 pub mod lease;
 pub mod log;
 pub mod merge;
@@ -89,15 +92,33 @@ const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository comman
 const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
+const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AGENT_ABOUT: &str = "Inspect and control agent runs and model accounts";
+const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
+const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
 const GIT_ABOUT: &str = "Edit files, patches, rebases and conflicts";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = ACCOUNT_ABOUT)]
+    Account {
+        #[command(subcommand)]
+        command: account::AccountCommand,
+    },
     #[command(about = AGENT_ABOUT)]
     Agent {
         #[command(subcommand)]
         command: agent::AgentCommand,
+    },
+    #[command(about = ISSUE_ABOUT)]
+    Issue {
+        #[command(subcommand)]
+        command: issue::IssueCommand,
+    },
+    #[command(about = FEEDBACK_ABOUT)]
+    Feedback {
+        #[command(subcommand)]
+        command: feedback::FeedbackCommand,
     },
     #[command(about = MCP_ABOUT)]
     Mcp,
@@ -397,6 +418,12 @@ pub(crate) async fn run_with_placement(
     if let Command::Schema = command {
         return schema::run();
     }
+    let command = match command {
+        Command::Account { command } => return account::run(command).await,
+        Command::Issue { command } => return issue::run(command, global).await,
+        Command::Feedback { command } => return feedback::run(command).await,
+        other => other,
+    };
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
     }
@@ -422,6 +449,9 @@ async fn dispatch(
 ) -> Result<Output, Failure> {
     match command {
         Command::Agent { command } => agent::run(command, target).await,
+        Command::Account { command } => account::run(command).await,
+        Command::Issue { command } => issue::run(command, global).await,
+        Command::Feedback { command } => feedback::run(command).await,
         Command::Mcp => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }

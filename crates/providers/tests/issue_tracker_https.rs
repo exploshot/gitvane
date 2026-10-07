@@ -730,6 +730,40 @@ fn raster_png() -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn asset_identity_survives_a_new_registry_preview() {
+    let server = Server::new(vec![
+        Reply::json(200, metadata_with_icon()),
+        Reply::json(200, metadata_with_icon()),
+        Reply {
+            status: 200,
+            body: raster_png(),
+            chunked: false,
+            redirect_host: None,
+            content_type: Some("image/png"),
+        },
+    ]);
+    let first = server.client(true).with_assets(Arc::new(TrackerAssets::default())).unwrap();
+    let second = server.client(true).with_assets(Arc::new(TrackerAssets::default())).unwrap();
+    let TrackerIssueOutcome::Found { issue: first_issue } =
+        first.issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("first issue missing")
+    };
+    let TrackerIssueOutcome::Found { issue: second_issue } =
+        second.issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("second issue missing")
+    };
+    let id = first_issue.project.icon.unwrap().asset_id;
+    assert_eq!(id, second_issue.project.icon.unwrap().asset_id);
+    assert_eq!(
+        image::guess_format(&second.asset("NGG-303", &id).await.unwrap()).unwrap(),
+        image::ImageFormat::Png
+    );
+    assert_eq!(server.captured().len(), 3);
+}
+
+#[tokio::test]
 async fn actual_asset_request_returns_only_normalized_png_and_cache_is_fenced_on_disconnect() {
     let server = Server::new(vec![
         Reply::json(200, metadata_with_icon()),

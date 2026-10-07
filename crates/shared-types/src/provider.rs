@@ -430,6 +430,7 @@ pub enum ProviderSignInErrorCode {
     Expired,
     Denied,
     AttemptLimit,
+    AccountInUse,
     Unknown,
 }
 

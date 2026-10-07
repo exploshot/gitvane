@@ -112,8 +112,26 @@ pub async fn import_provider_observations(
             issues_for_hints(&preview.binding_hints, StackImportVerificationReason::NoRemote);
         return Ok(result);
     };
-    let remote_identity = providers::parse_remote_repository_identity(&remote.sanitized_url)?;
-    let locator = RepositoryLocator::parse(&remote_identity.full_path())?;
+    let remote_identity = match providers::parse_remote_repository_identity(&remote.sanitized_url) {
+        Ok(identity) => identity,
+        Err(_) => {
+            result.issues = issues_for_hints(
+                &preview.binding_hints,
+                StackImportVerificationReason::UnsupportedRemote,
+            );
+            return Ok(result);
+        }
+    };
+    let locator = match RepositoryLocator::parse(&remote_identity.full_path()) {
+        Ok(locator) => locator,
+        Err(_) => {
+            result.issues = issues_for_hints(
+                &preview.binding_hints,
+                StackImportVerificationReason::UnsupportedRemote,
+            );
+            return Ok(result);
+        }
+    };
     let accounts = match source.accounts().await {
         Ok(accounts) => accounts,
         Err(error) => {

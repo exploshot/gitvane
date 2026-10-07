@@ -710,16 +710,20 @@ async fn ambiguous_remote_and_unmatched_host_report_local_reasons() {
 }
 
 #[tokio::test]
-async fn malformed_existing_remote_propagates_validation_error() {
+async fn unsupported_remote_reports_unverified_hints_without_provider_access() {
     let source = FakeSource::new(vec![account(GITHUB_HOST)]);
-    let remotes = vec![RemoteEntry {
-        name: "origin".to_owned(),
-        sanitized_url: format!("https://{GITHUB_HOST}/owner"),
-    }];
-    let result =
-        import_provider_observations(&source, &remotes, ForeignStackTool::GhStack, &preview())
-            .await;
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    let remotes = [format!("https://{GITHUB_HOST}/owner"), "/local/fixture.git".to_owned()];
+    assert_eq!(remotes.len(), 2);
+    for sanitized_url in remotes {
+        let remote = vec![RemoteEntry { name: "origin".to_owned(), sanitized_url }];
+        let result =
+            import_provider_observations(&source, &remote, ForeignStackTool::GhStack, &preview())
+                .await
+                .expect("unsupported remote remains importable");
+        assert!(result.observations.is_empty());
+        assert_eq!(result.issues.len(), 1);
+        assert_eq!(result.issues[0].reason, StackImportVerificationReason::UnsupportedRemote);
+    }
     assert!(source.repository_calls.lock().unwrap().is_empty());
 }
 

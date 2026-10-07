@@ -1,0 +1,968 @@
+use crate::common;
+
+#[cfg(unix)]
+use rustix::fs::{FlockOperation, flock};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(unix)]
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use clap::{CommandFactory, Parser};
+use gitvane_cli::{Cli, commands::Command};
+use gitvane_core::issue_trackers::TrackerPersistence;
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
+use shared_types::{
+    RepositoryTrackerBinding, TrackerAsset, TrackerAssignee, TrackerConnection,
+    TrackerIssueOutcome, TrackerIssuePreview, TrackerProject,
+};
+
+const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
+const EXPECTED_COMMAND_LEAVES: usize = 22;
+const OVERSIZED_INLINE_ASSET_BYTES: usize = 32 * 1024 + 1;
+#[cfg(unix)]
+const SOCKET_LOCK_PERMISSIONS: u32 = 0o600;
+#[cfg(unix)]
+const SOCKET_STARTUP_WAIT: Duration = Duration::from_millis(200);
+#[cfg(unix)]
+const SOCKET_READY_DEADLINE: Duration = Duration::from_secs(10);
+#[cfg(unix)]
+const SOCKET_READY_POLL: Duration = Duration::from_millis(20);
+
+#[test]
+fn borrowed_tracker_failure_keeps_typed_credential_exit() {
+    let error = shared_errors::Error::MissingCredential {
+        host: "tracker.example".to_owned(),
+        username: None,
+    };
+    let failure = gitvane_cli::Failure::from(&error);
+    assert_eq!(failure.code(), "missing_credential");
+    assert_eq!(failure.exit_code(), 7);
+}
+
+#[test]
+fn partial_tracker_connect_has_nonzero_typed_exit_and_repair_details() {
+    let connection = TrackerConnection {
+        connection_id: "tracker".to_owned(),
+        base_url: "https://tracker.example".to_owned(),
+        label: "Tracker".to_owned(),
+    };
+    let outcome = TrackerPersistence::Partial {
+        connection,
+        previously_configured: false,
+        metadata_error: Box::new(shared_errors::Error::Validation {
+            reason: "metadata write failed".to_owned(),
+        }),
+        cleanup_error: Some(Box::new(shared_errors::Error::Validation {
+            reason: "credential cleanup failed".to_owned(),
+        })),
+    };
+    let output = gitvane_cli::commands::issue::tracker_connect_output(outcome).unwrap();
+    assert_ne!(output.exit_code(), 0);
+    let reply = gitvane_cli::reply::Reply::from_output(&output);
+    let json: serde_json::Value = serde_json::from_str(&reply.to_json().unwrap()).unwrap();
+    assert_eq!(json["status"], "failure");
+    assert_eq!(json["code"], "tracker_connect_partial");
+    assert_eq!(json["class"], "conflict");
+    assert_eq!(json["result"]["kind"], "partial");
+    assert_eq!(json["result"]["credentials"], "cleanupUncertain");
+    assert!(json["result"]["metadataError"].as_str().unwrap().contains("metadata write failed"));
+    assert!(json["result"]["cleanupError"].as_str().unwrap().contains("credential cleanup failed"));
+}
+
+#[test]
+fn account_issue_feedback_command_tree_has_every_implemented_path() {
+    let expected = [
+        "account.provider.list",
+        "account.provider.connect",
+        "account.provider.disconnect",
+        "account.provider.map",
+        "account.provider.oauth.availability",
+        "account.provider.oauth.begin",
+        "account.provider.oauth.poll",
+        "account.provider.oauth.cancel",
+        "issue.provider.list",
+        "issue.provider.show",
+        "issue.tracker.connections",
+        "issue.tracker.connect",
+        "issue.tracker.disconnect",
+        "issue.tracker.bindings",
+        "issue.tracker.bind",
+        "issue.tracker.unbind",
+        "issue.tracker.preview",
+        "issue.tracker.asset",
+        "issue.tracker.assigned",
+        "issue.tracker.open",
+        "feedback.kinds",
+        "feedback.submit",
+    ];
+    assert_eq!(expected.len(), EXPECTED_COMMAND_LEAVES);
+    let tree = Cli::command();
+    let mut actual = Vec::new();
+    for group in ["account", "issue", "feedback"] {
+        let root = tree.find_subcommand(group).unwrap();
+        collect_leaves(root, group.to_owned(), &mut actual);
+    }
+    assert_eq!(actual.len(), EXPECTED_COMMAND_LEAVES);
+    for path in expected {
+        assert!(actual.iter().any(|actual| actual == path), "missing {path}");
+    }
+    assert!(matches!(
+        Cli::try_parse_from(["gv", "account", "provider", "list"]).unwrap().command,
+        Command::Account { .. }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["gv", "issue", "tracker", "connections"]).unwrap().command,
+        Command::Issue { .. }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "gv",
+            "issue",
+            "tracker",
+            "asset",
+            "--connection-id",
+            "tracker",
+            "--issue-id",
+            "NGG-1",
+            "--asset-id",
+            "project",
+        ])
+        .unwrap()
+        .command,
+        Command::Issue {
+            command: gitvane_cli::commands::issue::IssueCommand::Tracker {
+                command: gitvane_cli::commands::issue::TrackerCommand::Asset { .. }
+            }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["gv", "feedback", "kinds"]).unwrap().command,
+        Command::Feedback { .. }
+    ));
+}
+
+#[tokio::test]
+async fn tracker_preview_inlines_available_assets_and_types_missing_assets() {
+    let issue = TrackerIssuePreview {
+        connection_id: "tracker".to_owned(),
+        issue_id: "NGG-1".to_owned(),
+        summary: "Preview".to_owned(),
+        project: TrackerProject {
+            key: "NGG".to_owned(),
+            name: "GitVane".to_owned(),
+            icon: Some(TrackerAsset { asset_id: "project".to_owned() }),
+        },
+        issue_type: None,
+        state: None,
+        priority: None,
+        assignees: vec![TrackerAssignee {
+            login: "reviewer".to_owned(),
+            name: None,
+            avatar: Some(TrackerAsset { asset_id: "missing".to_owned() }),
+        }],
+        labels: Vec::new(),
+        due_date_millis: None,
+        resolved_at_millis: None,
+        description_excerpt: None,
+        reporter: None,
+        created_at_millis: None,
+        updated_at_millis: None,
+        linked_issues: Vec::new(),
+        subtask_progress: None,
+        estimate_minutes: None,
+    };
+    let preview = gitvane_cli::commands::issue::inline_preview_assets(
+        TrackerIssueOutcome::Found { issue: Box::new(issue) },
+        |id| async move {
+            if id == "project" {
+                Ok(vec![1, 2, 3])
+            } else {
+                Err(shared_errors::Error::Validation { reason: "asset unavailable".to_owned() })
+            }
+        },
+    )
+    .await;
+    let value = serde_json::to_value(preview).unwrap();
+    assert_eq!(value["assets"][0]["assetId"], "project");
+    assert_eq!(value["assets"][0]["base64"], "AQID");
+    assert_eq!(value["unavailableAssets"][0]["assetId"], "missing");
+    assert_eq!(value["kind"], "found");
+    assert_eq!(value["issue"]["project"]["icon"]["assetId"], "project");
+    assert!(value["issue"]["assignees"][0]["avatar"].is_null());
+}
+
+#[tokio::test]
+async fn tracker_asset_command_retrieves_an_asset_omitted_from_inline_preview() {
+    let issue: TrackerIssuePreview = serde_json::from_value(serde_json::json!({
+        "connectionId": "tracker",
+        "issueId": "NGG-1",
+        "summary": "Preview",
+        "project": {
+            "key": "NGG",
+            "name": "GitVane",
+            "icon": { "assetId": "project" }
+        },
+        "issueType": null,
+        "state": null,
+        "priority": null,
+        "assignees": [],
+        "labels": [],
+        "dueDateMillis": null,
+        "resolvedAtMillis": null,
+        "descriptionExcerpt": null,
+        "reporter": null,
+        "createdAtMillis": null,
+        "updatedAtMillis": null,
+        "linkedIssues": [],
+        "subtaskProgress": null,
+        "estimateMinutes": null,
+        "spentMinutes": null,
+        "commentCount": null,
+        "latestComment": null
+    }))
+    .unwrap();
+    let preview = TrackerIssueOutcome::Found { issue: Box::new(issue) };
+    let inline = gitvane_cli::commands::issue::inline_preview_assets(preview.clone(), |_| async {
+        Ok(vec![42; OVERSIZED_INLINE_ASSET_BYTES])
+    })
+    .await;
+    assert!(inline.assets.is_empty());
+    assert_eq!(inline.unavailable_assets.len(), 1);
+    let output =
+        gitvane_cli::commands::issue::asset_output(preview, "project".to_owned(), |_| async {
+            Ok(vec![42; OVERSIZED_INLINE_ASSET_BYTES])
+        })
+        .await
+        .unwrap();
+    assert_eq!(output.command, "issue.tracker.asset");
+    assert_eq!(output.result["assetId"], "project");
+    let encoded = output.result["base64"].as_str().unwrap();
+    let decoded =
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).unwrap();
+    assert_eq!(decoded.len(), OVERSIZED_INLINE_ASSET_BYTES);
+    assert!(decoded.iter().all(|byte| *byte == 42));
+    assert_eq!(output.text, format!("{encoded}\n"));
+}
+
+fn collect_leaves(command: &clap::Command, prefix: String, leaves: &mut Vec<String>) {
+    for child in command.get_subcommands() {
+        let path = format!("{prefix}.{}", child.get_name());
+        if child.get_subcommands().next().is_some() {
+            collect_leaves(child, path, leaves);
+        } else {
+            leaves.push(path);
+        }
+    }
+}
+
+#[test]
+fn saved_provider_accounts_list_without_a_repository_or_secret() {
+    let temp = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(temp.path()).unwrap();
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "tester".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    store::put_provider_profile(&sql, &profile).unwrap();
+    drop(sql);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "list", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["command"], "account.provider.list");
+    assert_eq!(reply["result"]["accounts"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["result"]["accounts"][0]["account"]["connectionId"], CONNECTION_ID);
+    assert!(reply["result"]["accounts"][0].get("token").is_none());
+    let human = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "list"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&human.stdout).contains("tester"));
+}
+
+#[test]
+fn oauth_availability_does_not_require_a_database_or_repository() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "availability", "--json"])
+        .env("GITVANE_DATA_DIR", "")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["command"], "account.provider.oauth.availability");
+    assert_eq!(reply["result"]["providers"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn oauth_poll_without_a_live_session_reports_transport_unavailable() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "poll", "--attempt-id", "missing", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(8));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_failure(&reply, "remote_transport", "transport");
+}
+
+#[cfg(unix)]
+#[test]
+fn oauth_service_startup_holds_the_lock_before_replacing_a_stale_socket() {
+    let temp = tempfile::tempdir().unwrap();
+    let socket = temp.path().join("oauth-session.sock");
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    let stale = std::fs::metadata(&socket).unwrap().ino();
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(SOCKET_LOCK_PERMISSIONS)
+        .open(temp.path().join("oauth-session.lock"))
+        .unwrap();
+    flock(&lock, FlockOperation::LockExclusive).unwrap();
+    let mut first = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--oauth-session-service")
+        .env("GITVANE_DATA_DIR", temp.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut second = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--oauth-session-service")
+        .env("GITVANE_DATA_DIR", temp.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(SOCKET_STARTUP_WAIT);
+    assert_eq!(std::fs::metadata(&socket).unwrap().ino(), stale);
+    assert!(first.try_wait().unwrap().is_none());
+    assert!(second.try_wait().unwrap().is_none());
+    drop(lock);
+    let deadline = Instant::now() + SOCKET_READY_DEADLINE;
+    loop {
+        let poll = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .args(["account", "provider", "oauth", "poll", "--attempt-id", "missing", "--json"])
+            .env("GITVANE_DATA_DIR", temp.path())
+            .output()
+            .unwrap();
+        if poll.status.code() == Some(2) {
+            let reply: serde_json::Value = serde_json::from_slice(&poll.stdout).unwrap();
+            common::assert_failure(&reply, "validation", "invalid_input");
+            break;
+        }
+        assert!(Instant::now() < deadline, "OAuth service never acquired the socket");
+        std::thread::sleep(SOCKET_READY_POLL);
+    }
+    for child in [&mut first, &mut second] {
+        if child.try_wait().unwrap().is_none() {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+    }
+}
+
+#[test]
+fn oauth_begin_refuses_a_provider_without_a_cli_device_flow() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "begin", "--kind", "gitlab", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() {
+    let temp = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/device", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut request = [0_u8; 1024];
+                    let count = stream.read(&mut request).unwrap();
+                    assert!(count > 0);
+                    assert!(request[..count].starts_with(b"POST /device HTTP/1.1"));
+                    let body = serde_json::json!({
+                        "device_code": "device-secret-never-print",
+                        "user_code": "ABCD-EFGH",
+                        "verification_uri": "https://github.com/login/device",
+                        "expires_in": 600,
+                        "interval": 300
+                    })
+                    .to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    stream.write_all(response.as_bytes()).unwrap();
+                    return;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "OAuth device endpoint was not called");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("fake OAuth endpoint failed: {error}"),
+            }
+        }
+    });
+    let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "begin", "--kind", "github", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .env("GITVANE_OAUTH_DEVICE_ENDPOINT", endpoint)
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(begin.status.code(), Some(0), "{}", String::from_utf8_lossy(&begin.stdout));
+    let reply: serde_json::Value = serde_json::from_slice(&begin.stdout).unwrap();
+    assert_eq!(reply["command"], "account.provider.oauth.begin");
+    assert_eq!(reply["result"]["state"], "waiting");
+    assert_eq!(reply["result"]["userCode"], "ABCD-EFGH");
+    assert_eq!(reply["result"]["verificationUrl"], "https://github.com/login/device");
+    let attempt = reply["result"]["attemptId"].as_str().unwrap();
+    assert!(!String::from_utf8_lossy(&begin.stdout).contains("device-secret-never-print"));
+    let poll = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "poll", "--attempt-id", attempt])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(poll.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&poll.stdout);
+    assert!(text.contains("https://github.com/login/device"));
+    assert!(text.contains("ABCD-EFGH"));
+    assert!(!text.contains("device-secret-never-print"));
+    let cancel = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "cancel", "--attempt-id", attempt, "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(0));
+    let cancelled: serde_json::Value = serde_json::from_slice(&cancel.stdout).unwrap();
+    assert_eq!(cancelled["result"]["state"], "cancelled");
+    assert!(!String::from_utf8_lossy(&cancel.stdout).contains("device-secret-never-print"));
+}
+
+#[test]
+fn oauth_begin_refuses_an_untrusted_verification_origin() {
+    let temp = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/device", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "OAuth device endpoint was not called");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("fake OAuth endpoint failed: {error}"),
+            }
+        };
+        let mut request = [0_u8; 1024];
+        assert!(stream.read(&mut request).unwrap() > 0);
+        let body = serde_json::json!({
+            "device_code": "untrusted-device-secret",
+            "user_code": "EVIL-CODE",
+            "verification_uri": "https://attacker.invalid/verify",
+            "expires_in": 600,
+            "interval": 300
+        })
+        .to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+    });
+    let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "begin", "--kind", "github", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .env("GITVANE_OAUTH_DEVICE_ENDPOINT", endpoint)
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(begin.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&begin.stdout).unwrap();
+    assert_eq!(reply["result"]["state"], "failed");
+    assert!(reply["result"]["verificationUrl"].is_null());
+    assert!(reply["result"]["userCode"].is_null());
+    assert!(!String::from_utf8_lossy(&begin.stdout).contains("untrusted-device-secret"));
+    assert!(!String::from_utf8_lossy(&begin.stdout).contains("attacker.invalid"));
+}
+
+#[test]
+fn tracker_connections_and_bindings_use_shared_store_and_repository() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let connection = TrackerConnection {
+        connection_id: "tracker".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Team tracker".to_owned(),
+    };
+    store::put_tracker_connection(&sql, &connection).unwrap();
+    let binding = RepositoryTrackerBinding {
+        repository_path: fixture.path.to_str().unwrap().to_owned(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    store::put_repository_tracker_binding(&sql, &binding).unwrap();
+    drop(sql);
+    let list = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["issue", "tracker", "connections", "--json"])
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .unwrap();
+    assert_eq!(list.status.code(), Some(0));
+    let listed: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(listed["result"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["result"][0]["connectionId"], "tracker");
+    let bindings = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["issue", "tracker", "bindings", "--repo"])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .unwrap();
+    assert_eq!(bindings.status.code(), Some(0));
+    let bound: serde_json::Value = serde_json::from_slice(&bindings.stdout).unwrap();
+    assert_eq!(bound["result"]["bindings"].as_array().unwrap().len(), 1);
+    assert_eq!(bound["result"]["bindings"][0]["prefixes"], serde_json::json!(["NGG"]));
+    let unbound = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["issue", "tracker", "unbind", "--connection-id", "tracker", "--repo"])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .unwrap();
+    assert_eq!(unbound.status.code(), Some(0));
+    let rebound = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "issue",
+            "tracker",
+            "bind",
+            "--connection-id",
+            "tracker",
+            "--prefix",
+            "NGG",
+            "--repo",
+        ])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .unwrap();
+    assert_eq!(rebound.status.code(), Some(0));
+    let saved: serde_json::Value = serde_json::from_slice(&rebound.stdout).unwrap();
+    assert_eq!(saved["result"]["prefixes"], serde_json::json!(["NGG"]));
+}
+
+#[test]
+fn missing_provider_and_tracker_tokens_use_credential_exits() {
+    let temp = tempfile::tempdir().unwrap();
+    let absent = "GV_NGG_1538_ABSENT_TOKEN";
+    let provider = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "account",
+            "provider",
+            "connect",
+            "--kind",
+            "github",
+            "--api-origin",
+            "https://api.github.com",
+            "--web-origin",
+            "https://github.com",
+            "--token-env",
+            absent,
+            "--json",
+        ])
+        .env_remove(absent)
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(provider.status.code(), Some(7));
+    let provider_reply: serde_json::Value = serde_json::from_slice(&provider.stdout).unwrap();
+    common::assert_failure(&provider_reply, "missing_credential", "credential");
+    let tracker = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "issue",
+            "tracker",
+            "connect",
+            "--connection-id",
+            "tracker",
+            "--base-url",
+            "https://tracker.example",
+            "--label",
+            "Tracker",
+            "--token-env",
+            absent,
+            "--json",
+        ])
+        .env_remove(absent)
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(tracker.status.code(), Some(7));
+    let tracker_reply: serde_json::Value = serde_json::from_slice(&tracker.stdout).unwrap();
+    common::assert_failure(&tracker_reply, "missing_credential", "credential");
+}
+
+#[test]
+fn provider_connect_reports_a_typed_transport_exit_without_echoing_the_token() {
+    let temp = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("https://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    drop(stream);
+                    return;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "provider endpoint was not called");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("fake provider endpoint failed: {error}"),
+            }
+        }
+    });
+    let secret = "transport-secret-never-print";
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "account",
+            "provider",
+            "connect",
+            "--kind",
+            "github",
+            "--deployment",
+            "self-hosted",
+            "--api-origin",
+            &origin,
+            "--web-origin",
+            &origin,
+            "--token-env",
+            "GV_NGG_1538_TRANSPORT_SECRET",
+            "--json",
+        ])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .env("GV_NGG_1538_TRANSPORT_SECRET", secret)
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(output.status.code(), Some(8));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["class"], "transport");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
+}
+
+#[test]
+fn provider_connect_failure_redacts_the_environment_token() {
+    let temp = tempfile::tempdir().unwrap();
+    let secret = "secret-do-not-print";
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "account",
+            "provider",
+            "connect",
+            "--kind",
+            "github",
+            "--api-origin",
+            "invalid",
+            "--web-origin",
+            "https://github.com",
+            "--token-env",
+            "GV_NGG_1538_SECRET",
+            "--json",
+        ])
+        .env("GV_NGG_1538_SECRET", secret)
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_ne!(output.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
+}
+
+#[test]
+fn oversized_provider_trusted_root_is_rejected_before_network_access() {
+    let temp = tempfile::tempdir().unwrap();
+    let certificate = temp.path().join("oversized.pem");
+    std::fs::write(&certificate, vec![b'a'; providers::transport::MAX_CERTIFICATE_BYTES + 1])
+        .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "account",
+            "provider",
+            "connect",
+            "--kind",
+            "github",
+            "--api-origin",
+            "https://api.github.com",
+            "--web-origin",
+            "https://github.com",
+            "--token-env",
+            "GV_NGG_1538_SECRET",
+            "--trusted-root-pem-file",
+        ])
+        .arg(&certificate)
+        .arg("--json")
+        .env("GV_NGG_1538_SECRET", "redacted-secret")
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("redacted-secret"));
+}
+
+#[test]
+fn feedback_rejects_invalid_draft_before_network_or_repository_access() {
+    let output = common::gv(["feedback", "submit", "--draft", "{}", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_failure(&reply, "validation", "invalid_input");
+    let draft = serde_json::json!({
+        "reporter": {"kind": "anonymous"},
+        "summary": "",
+        "description": "Problem details",
+        "kindId": "157-44"
+    })
+    .to_string();
+    let validated = common::gv(["feedback", "submit", "--draft", &draft, "--json"]);
+    assert_eq!(validated.status.code(), Some(2));
+    let validated_reply: serde_json::Value = serde_json::from_slice(&validated.stdout).unwrap();
+    common::assert_failure(&validated_reply, "validation", "invalid_input");
+}
+
+#[test]
+fn feedback_submit_reports_a_fake_tracker_write_failure() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let configuration = serde_json::json!({
+            "form": {
+                "uuid": providers::feedback::FEEDBACK_FORM_UUID,
+                "disabled": false,
+                "useCaptcha": false,
+                "allowedOrigins": null,
+                "blocks": [
+                    {"$type": "EmailFeedbackBlock"},
+                    {"$type": "SummaryFeedbackBlock"},
+                    {"$type": "DescriptionFeedbackBlock"},
+                    {"$type": "CustomFieldFeedbackBlock", "id": "block-1", "projectField": {
+                        "$type": "EnumProjectCustomField", "id": "field-1", "field": {
+                            "name": "Type", "fieldType": {"isMultiValue": false, "valueType": "enum"}
+                        }
+                    }}
+                ]
+            }
+        }).to_string();
+        let kinds = serde_json::json!([{"id": "157-44", "name": "Bug"}]).to_string();
+        let replies =
+            [("GET ", 200, configuration), ("GET ", 200, kinds), ("POST ", 500, "{}".to_owned())];
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
+        for (method, status, body) in replies {
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "feedback request was not sent");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("fake feedback endpoint failed: {error}"),
+                }
+            };
+            let mut request = [0_u8; 8192];
+            let count = stream.read(&mut request).unwrap();
+            assert!(count > 0);
+            assert!(request[..count].starts_with(method.as_bytes()));
+            observed.push(String::from_utf8_lossy(&request[..count]).to_string());
+            let response = format!(
+                "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+        observed
+    });
+    let draft = serde_json::json!({
+        "reporter": {"kind": "anonymous"},
+        "summary": "Fake tracker failure",
+        "description": "Feedback write attempt",
+        "kindId": "157-44"
+    })
+    .to_string();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["feedback", "submit", "--draft", &draft, "--json"])
+        .env("GITVANE_FEEDBACK_TEST_ORIGIN", origin)
+        .output()
+        .unwrap();
+    let observed = server.join().unwrap();
+    assert_eq!(observed.len(), 3);
+    assert!(observed[2].contains("/submit"));
+    assert_ne!(output.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "failure");
+    assert!(reply.get("result").is_none());
+}
+
+#[test]
+fn feedback_kinds_and_submission_succeed_against_a_local_tracker() {
+    const REQUEST_COUNT: usize = 5;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let configuration = serde_json::json!({
+            "form": {
+                "uuid": providers::feedback::FEEDBACK_FORM_UUID,
+                "disabled": false,
+                "useCaptcha": false,
+                "allowedOrigins": null,
+                "blocks": [
+                    {"$type": "EmailFeedbackBlock"},
+                    {"$type": "SummaryFeedbackBlock"},
+                    {"$type": "DescriptionFeedbackBlock"},
+                    {"$type": "CustomFieldFeedbackBlock", "id": "block-1", "projectField": {
+                        "$type": "EnumProjectCustomField", "id": "field-1", "field": {
+                            "name": "Type", "fieldType": {"isMultiValue": false, "valueType": "enum"}
+                        }
+                    }}
+                ]
+            }
+        })
+        .to_string();
+        let kinds = serde_json::json!([{"id": "157-44", "name": "Bug"}]).to_string();
+        let receipt = serde_json::json!({"idReadable": "GV-1538"}).to_string();
+        let replies = [configuration.clone(), kinds.clone(), configuration, kinds, receipt];
+        assert_eq!(replies.len(), REQUEST_COUNT);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
+        for body in replies {
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "feedback request was not sent");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("fake feedback endpoint failed: {error}"),
+                }
+            };
+            let mut request = [0_u8; 8192];
+            let count = stream.read(&mut request).unwrap();
+            assert!(count > 0);
+            observed.push(String::from_utf8_lossy(&request[..count]).to_string());
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+        observed
+    });
+    let kinds = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["feedback", "kinds", "--json"])
+        .env("GITVANE_FEEDBACK_TEST_ORIGIN", &origin)
+        .output()
+        .unwrap();
+    assert_eq!(kinds.status.code(), Some(0));
+    let kinds_reply: serde_json::Value = serde_json::from_slice(&kinds.stdout).unwrap();
+    assert_eq!(kinds_reply["result"][0]["name"], "Bug");
+    let draft = serde_json::json!({
+        "reporter": {"kind": "anonymous"},
+        "summary": "Feedback success",
+        "description": "Local fixture",
+        "kindId": "157-44"
+    })
+    .to_string();
+    let submitted = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["feedback", "submit", "--draft", &draft])
+        .env("GITVANE_FEEDBACK_TEST_ORIGIN", &origin)
+        .output()
+        .unwrap();
+    let observed = server.join().unwrap();
+    assert_eq!(observed.len(), REQUEST_COUNT);
+    assert!(observed[0].starts_with("GET "));
+    assert!(observed[1].starts_with("GET "));
+    assert!(observed[4].starts_with("POST "));
+    assert_eq!(submitted.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&submitted.stdout).contains("GV-1538"));
+}
+
+#[test]
+fn feedback_fixture_override_refuses_a_non_loopback_origin() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["feedback", "kinds", "--json"])
+        .env("GITVANE_FEEDBACK_TEST_ORIGIN", "http://attacker.invalid")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn provider_issue_lookup_reports_missing_account_without_network() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "issue",
+            "provider",
+            "show",
+            "--connection-id",
+            "unknown",
+            "--repository",
+            "team/repo",
+            "1",
+            "--json",
+        ])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_failure(&reply, "record_not_found", "not_found");
+}

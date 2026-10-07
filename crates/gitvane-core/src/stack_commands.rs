@@ -15,6 +15,17 @@ use shared_types::{
     StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
 };
 
+pub async fn mark_dropped_entity_change_reviewed_impl(
+    store: &store::SqlStore,
+    repository_identity: String,
+    stack_id: String,
+    id: i64,
+) -> shared_errors::Result<bool> {
+    store
+        .mark_dropped_entity_change_reviewed(repository_identity, stack_id, id, now_unix_ms()?)
+        .await
+}
+
 use crate::stack_import_binding::{ImportProviderObservations, bind_import_hints};
 use crate::stack_journal::{SqlStackOperationJournal, block_on};
 
@@ -1059,6 +1070,7 @@ pub fn restore_stack_backup_impl(
     job: JobId,
     canonical: PathBuf,
     job_context: &dyn StackJobContext,
+    expected_revision: Option<i64>,
 ) -> shared_errors::Result<StackBackupRestore> {
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
@@ -1076,6 +1088,14 @@ pub fn restore_stack_backup_impl(
         &operation,
         RESTORE_STACK_BACKUP_COMMAND,
     )?;
+    if let Some(expected_revision) = expected_revision {
+        require_recovery_revision(
+            &store,
+            &workspace.repository_identity,
+            stack.id.as_str(),
+            expected_revision,
+        )?;
+    }
     let validated = validated_stack(&workspace.repo_path, &stack)?;
     let in_flight = StoredOperationsInFlight {
         store: store.as_ref(),
@@ -1107,9 +1127,13 @@ pub fn restore_stack_backup_impl(
     let created_at =
         stored_created_at(&store, &workspace, &restored, RESTORE_STACK_BACKUP_COMMAND)?;
     let record = stack_to_stored(services, &restored, created_at, now_unix_ms()?)?;
-    match stack_import_record_for(services, &restored) {
-        Some(import) => block_on(store.import_stack(record, import))?,
-        None => block_on(store.write_stack(record))?,
+    let import = stack_import_record_for(services, &restored);
+    match expected_revision {
+        Some(revision) => block_on(store.write_stack_at_revision(record, import, revision))?,
+        None => match import {
+            Some(import) => block_on(store.import_stack(record, import))?,
+            None => block_on(store.write_stack(record))?,
+        },
     }
     Ok(restore)
 }
@@ -1507,6 +1531,98 @@ pub fn detect_stack_merge_impl(
     detector.detect(&parent_tip_oid, &fork_oid, &upstream_tip_oid, provider_hint)
 }
 
+fn require_recovery_revision(
+    store: &store::SqlStore,
+    repository_identity: &str,
+    stack_id: &str,
+    expected_revision: i64,
+) -> shared_errors::Result<()> {
+    if block_on(store.stack_revision(repository_identity.to_owned()))? != expected_revision {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::StackRecoveryPreviewStale {
+                stack_id: stack_id.to_owned(),
+            },
+        });
+    }
+    Ok(())
+}
+
+fn planned_reparent_stack(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repository_identity: &str,
+    repo_path: &str,
+    stack_id: &str,
+    edge: &StackEdge,
+    upstream_branch: &str,
+    recorded_parent_tip_oid: &str,
+    detection: &StackMergeDetection,
+) -> shared_errors::Result<(Stack, i64)> {
+    let existing = block_on(
+        store.load_stack_with_import(stack_id.to_owned(), repository_identity.to_owned()),
+    )?
+    .ok_or_else(|| Error::RecordNotFound {
+        table: store::STACK_TABLE,
+        detail: format!("{REPARENT_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+    })?;
+    let created_at = existing.stack.created_at_unix_ms;
+    let mut stack = stack_with_import_to_dto(services, existing)?;
+    let mut matches = stack.edges.iter_mut().filter(|candidate| **candidate == *edge);
+    let stored_edge = match (matches.next(), matches.next()) {
+        (Some(stored_edge), None) => stored_edge,
+        _ => {
+            return Err(Error::Stack {
+                reason: shared_errors::StackRejection::ReparentEdgeMismatch {
+                    stack_id: stack_id.to_owned(),
+                    child_branch: edge.child_branch.clone(),
+                },
+            });
+        }
+    };
+    let detector = git_engine::StackMergeDetector::open(
+        repo_path,
+        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+    )?;
+    detector.validate_reparent_target(&edge.child_branch, upstream_branch)?;
+    let observed = detector.verified_reparent_detection(
+        edge,
+        upstream_branch,
+        recorded_parent_tip_oid,
+        detection,
+    )?;
+    *stored_edge = git_engine::reparent_onto_merged_upstream(edge, upstream_branch, &observed)?;
+    validated_stack(repo_path, &stack)?;
+    let mut siblings = stacks_for_membership_check(services, store, repository_identity, stack_id)?;
+    siblings.push(stack.clone());
+    git_engine::validate_stack_membership(&siblings)?;
+    Ok((stack, created_at))
+}
+
+pub fn preview_reparent_stack_onto_merged_upstream_impl(
+    scope: StackExecutionScope<'_>,
+    repo_path: String,
+    stack_id: String,
+    edge: StackEdge,
+    upstream_branch: String,
+    recorded_parent_tip_oid: String,
+    detection: StackMergeDetection,
+) -> shared_errors::Result<()> {
+    let StackExecutionScope { services, store, canonical } = scope;
+    let repository_identity = restack_workspace(&canonical)?.repository_identity;
+    planned_reparent_stack(
+        services,
+        &store,
+        &repository_identity,
+        &repo_path,
+        &stack_id,
+        &edge,
+        &upstream_branch,
+        &recorded_parent_tip_oid,
+        &detection,
+    )?;
+    Ok(())
+}
+
 pub fn reparent_stack_onto_merged_upstream_impl(
     scope: StackExecutionScope<'_>,
     repo_path: String,
@@ -1515,51 +1631,29 @@ pub fn reparent_stack_onto_merged_upstream_impl(
     upstream_branch: String,
     recorded_parent_tip_oid: String,
     detection: StackMergeDetection,
+    expected_revision: Option<i64>,
 ) -> shared_errors::Result<Stack> {
     let StackExecutionScope { services, store, canonical } = scope;
-    let target = repo_path.clone();
     let repository_identity = restack_workspace(&canonical)?.repository_identity;
-    let existing =
-        block_on(store.load_stack_with_import(stack_id.clone(), repository_identity.clone()))?
-            .ok_or_else(|| Error::RecordNotFound {
-                table: store::STACK_TABLE,
-                detail: format!("{REPARENT_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
-            })?;
-    let created_at = existing.stack.created_at_unix_ms;
-    let mut stack = stack_with_import_to_dto(services, existing)?;
-    let mut matches = stack.edges.iter_mut().filter(|candidate| **candidate == edge);
-    let stored_edge = match (matches.next(), matches.next()) {
-        (Some(stored_edge), None) => stored_edge,
-        _ => {
-            return Err(Error::Stack {
-                reason: shared_errors::StackRejection::ReparentEdgeMismatch {
-                    stack_id,
-                    child_branch: edge.child_branch.clone(),
-                },
-            });
-        }
-    };
-    let detector = git_engine::StackMergeDetector::open(
-        &target,
-        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
-    )?;
-    detector.validate_reparent_target(&edge.child_branch, &upstream_branch)?;
-    let observed = detector.verified_reparent_detection(
+    let (stack, created_at) = planned_reparent_stack(
+        services,
+        &store,
+        &repository_identity,
+        &repo_path,
+        &stack_id,
         &edge,
         &upstream_branch,
         &recorded_parent_tip_oid,
         &detection,
     )?;
-    *stored_edge = git_engine::reparent_onto_merged_upstream(&edge, &upstream_branch, &observed)?;
-    validated_stack(&target, &stack)?;
-    let mut siblings =
-        stacks_for_membership_check(services, &store, &repository_identity, &stack_id)?;
-    siblings.push(stack.clone());
-    git_engine::validate_stack_membership(&siblings)?;
     let record = stack_to_stored(services, &stack, created_at, now_unix_ms()?)?;
-    match stack_import_record_for(services, &stack) {
-        Some(import) => block_on(store.import_stack(record, import))?,
-        None => block_on(store.write_stack(record))?,
+    let import = stack_import_record_for(services, &stack);
+    match expected_revision {
+        Some(revision) => block_on(store.write_stack_at_revision(record, import, revision))?,
+        None => match import {
+            Some(import) => block_on(store.import_stack(record, import))?,
+            None => block_on(store.write_stack(record))?,
+        },
     }
     Ok(stack)
 }

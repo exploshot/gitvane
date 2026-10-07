@@ -426,6 +426,14 @@ pub enum Error {
     #[error("repository is not open in this session; reopen it to grant access")]
     RepositoryNotInSession { path: Option<PathBuf> },
 
+    #[error("provider repository {repository} is not admitted by the selected grant")]
+    ProviderRepositoryNotAdmitted { repository: String },
+
+    #[error(
+        "provider account {connection_id} already has an OAuth credential; disconnect it before signing in again"
+    )]
+    ProviderAccountInUse { connection_id: String },
+
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
 

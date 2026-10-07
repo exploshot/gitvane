@@ -179,6 +179,7 @@ thread_local! {
 }
 
 pub struct SqlStore {
+    path: PathBuf,
     sender: Option<mpsc::Sender<Job>>,
     worker: Option<std::thread::JoinHandle<()>>,
     bus_enabled: bool,
@@ -347,12 +348,13 @@ fn start_store(
         WorkerState {
             connection: Some(connection),
             gui_owner_lock,
-            path,
+            path: path.clone(),
             closed: false,
             schema_policy,
         },
     )?;
     Ok(SqlStore {
+        path,
         sender: Some(sender),
         worker: Some(worker),
         bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
@@ -667,6 +669,10 @@ impl GuiBusStore {
 }
 
 impl SqlStore {
+    pub fn provider_refresh_lock(&self) -> crate::ProviderRefreshLock {
+        crate::ProviderRefreshLock::new(self.path.clone())
+    }
+
     pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
         self.bus_with_clock(Arc::new(SystemBusClock))
     }
@@ -2186,6 +2192,18 @@ impl SqlStore {
 
     pub async fn write_stack(&self, record: StackRecord) -> Result<()> {
         self.call(move |connection| stack::write_stack(connection, &record)).await
+    }
+
+    pub async fn write_stack_at_revision(
+        &self,
+        record: StackRecord,
+        import: Option<StackImportRecord>,
+        expected_revision: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack::write_stack_at_revision(connection, &record, import.as_ref(), expected_revision)
+        })
+        .await
     }
 
     pub async fn record_submission_binding(

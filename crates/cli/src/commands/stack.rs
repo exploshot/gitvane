@@ -4,7 +4,7 @@ use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use gitvane_core::cli_provider::HeadlessConnection;
 use gitvane_core::provider_commands::ProviderFuture;
 use gitvane_core::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
@@ -13,10 +13,10 @@ use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    JobId, ProviderRepositoryKey, Stack, StackBackupRestore, StackId, StackOperation,
-    StackOperationKind, StackOperationState, StackPauseReason, StackPreview, StackRestorePoint,
-    StackStepAction, StackStepState, StackSubmissionOutcome, StackSubmissionPreview,
-    StackSubmissionPreviewRequest, StackSubmissionReceipt,
+    JobId, ProviderRepositoryKey, Stack, StackId, StackOperation, StackOperationKind,
+    StackOperationState, StackPauseReason, StackPreview, StackRestorePoint, StackStepAction,
+    StackStepState, StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
+    StackSubmissionReceipt,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,6 +51,10 @@ const BIND_PROVIDER_ABOUT: &str = "Bind provider pull requests using a preview c
 const CONFIRM_HELP: &str = "Confirmation token from stack submit-preview";
 const LAND_CONFIRM_HELP: &str = "Confirmation token from stack land-preview";
 const BIND_PROVIDER_CONFIRM_HELP: &str = "Confirmation token from stack bind-provider-preview";
+const IMPORT_CONFIRM_HELP: &str = "Confirmation token from stack import-preview";
+const RECOVERY_CONFIRM_HELP: &str = "Confirmation token from the matching preview";
+const EDGE_JSON_HELP: &str = "Stack edge as a JSON-encoded shared_types::StackEdge";
+const CHOICES_JSON_HELP: &str = "Membership choices as a JSON-encoded array";
 
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
 const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
@@ -72,7 +76,6 @@ const CONTINUE_COMMAND: &str = "stack.continue";
 const SKIP_COMMAND: &str = "stack.skip";
 const ABORT_COMMAND: &str = "stack.abort";
 const RESTORE_POINTS_COMMAND: &str = "stack.restore-points";
-const RESTORE_COMMAND: &str = "stack.restore";
 const SUBMIT_PREVIEW_COMMAND: &str = "stack.submit-preview";
 const SUBMIT_COMMAND: &str = "stack.submit";
 const SUBMIT_RECOVER_COMMAND: &str = "stack.submit-recover";
@@ -81,6 +84,57 @@ const LAND_COMMAND: &str = "stack.land";
 const LAND_RECOVER_COMMAND: &str = "stack.land-recover";
 const BIND_PROVIDER_PREVIEW_COMMAND: &str = "stack.bind-provider-preview";
 const BIND_PROVIDER_COMMAND: &str = "stack.bind-provider";
+
+mod recovery;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ForeignToolArg {
+    GhStack,
+    Graphite,
+    GitButler,
+}
+
+impl From<ForeignToolArg> for shared_types::ForeignStackTool {
+    fn from(value: ForeignToolArg) -> Self {
+        match value {
+            ForeignToolArg::GhStack => Self::GhStack,
+            ForeignToolArg::Graphite => Self::Graphite,
+            ForeignToolArg::GitButler => Self::GitButler,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MergeHintArg {
+    Unknown,
+    MergeCommit,
+    Rebase,
+    Squash,
+}
+
+impl From<MergeHintArg> for shared_types::StackMergeProviderHint {
+    fn from(value: MergeHintArg) -> Self {
+        match value {
+            MergeHintArg::Unknown => Self::Unknown,
+            MergeHintArg::MergeCommit => Self::MergeCommit,
+            MergeHintArg::Rebase => Self::Rebase,
+            MergeHintArg::Squash => Self::Squash,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum DroppedCommand {
+    List {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    Reviewed {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+        id: i64,
+    },
+}
 
 const STACK_JOB_QUERY_KEY: &str = "gv-stack";
 const INVALID_STACK_JSON: &str = "invalid stack JSON payload";
@@ -220,10 +274,93 @@ pub enum StackCommand {
         #[arg(help = "Stack whose restore points to list", value_parser = crate::parse_text)]
         stack_id: String,
     },
-    #[command(about = RESTORE_ABOUT)]
-    Restore {
-        #[arg(help = "Restack operation to restore", value_parser = crate::parse_text)]
+    #[command(about = "Assess worktree overlaps")]
+    Overlaps,
+    #[command(about = "Read the stack store revision")]
+    Revision,
+    Dropped {
+        #[command(subcommand)]
+        command: DroppedCommand,
+    },
+    #[command(about = "Read branch summaries for a stack")]
+    Branches {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    #[command(about = "Read a stack operation")]
+    Operation {
+        #[arg(value_parser = crate::parse_text)]
         operation_id: String,
+    },
+    #[command(about = "List incomplete stack operations")]
+    Incomplete,
+    #[command(about = "List recoverable stack operations")]
+    Recoverable,
+    #[command(about = "Preview import from another stack tool")]
+    ImportPreview {
+        #[arg(value_enum)]
+        tool: ForeignToolArg,
+    },
+    #[command(about = "Confirm a previewed stack import")]
+    Import {
+        #[arg(long, help = IMPORT_CONFIRM_HELP, value_parser = crate::parse_text)]
+        confirm: String,
+        #[arg(long, help = CHOICES_JSON_HELP, value_parser = crate::parse_text)]
+        choices: Option<String>,
+    },
+    #[command(about = "Read a stack provider projection")]
+    Projection {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    #[command(about = "Read a stack navigation view")]
+    Navigation {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+        #[arg(value_parser = crate::parse_text)]
+        branch_name: String,
+    },
+    #[command(about = "Detect how a parent branch merged upstream")]
+    DetectMerge {
+        #[arg(value_parser = crate::parse_text)]
+        parent_tip_oid: String,
+        #[arg(value_parser = crate::parse_text)]
+        fork_oid: String,
+        #[arg(value_parser = crate::parse_text)]
+        upstream_tip_oid: String,
+        #[arg(long, value_enum, default_value = "unknown")]
+        provider_hint: MergeHintArg,
+    },
+    #[command(about = "Preview or confirm reparenting onto a merged upstream")]
+    Reparent {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+        #[arg(long, help = EDGE_JSON_HELP, value_parser = crate::parse_text)]
+        edge: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        upstream_branch: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        recorded_parent_tip_oid: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        fork_oid: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        upstream_tip_oid: String,
+        #[arg(long, value_enum, default_value = "unknown")]
+        provider_hint: MergeHintArg,
+        #[arg(long, help = RECOVERY_CONFIRM_HELP, value_parser = crate::parse_text)]
+        confirm: Option<String>,
+    },
+    #[command(about = "Refresh stale checkouts after a backup restore")]
+    RefreshRestore {
+        #[arg(value_parser = crate::parse_text)]
+        operation_id: String,
+    },
+    #[command(about = RESTORE_ABOUT)]
+    RestoreBackup {
+        #[arg(value_parser = crate::parse_text)]
+        operation_id: String,
+        #[arg(long, help = RECOVERY_CONFIRM_HELP, value_parser = crate::parse_text)]
+        confirm: Option<String>,
     },
     #[command(about = SUBMIT_PREVIEW_ABOUT)]
     SubmitPreview {
@@ -308,7 +445,6 @@ enum StackResult {
     Skip(StackOperation),
     Abort(StackOperation),
     RestorePoints(Vec<StackRestorePoint>),
-    Restore(StackBackupRestore),
     SubmitPreview { preview: StackSubmissionPreview, confirmation_token: String },
     Submit(StackSubmissionReceipt),
     SubmitRecover { operation: StackOperation, outcome: StackStepState },
@@ -377,7 +513,56 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         }
         StackCommand::Abort { operation_id } => abort(local, operation_id).await,
         StackCommand::RestorePoints { stack_id } => restore_points(local, stack_id).await,
-        StackCommand::Restore { operation_id } => restore(local, operation_id).await,
+        StackCommand::Overlaps => recovery::overlaps(local).await,
+        StackCommand::Revision => recovery::revision(local).await,
+        StackCommand::Dropped { command } => recovery::dropped(local, command).await,
+        StackCommand::Branches { stack_id } => recovery::branches(local, stack_id).await,
+        StackCommand::Operation { operation_id } => recovery::operation(local, operation_id).await,
+        StackCommand::Incomplete => recovery::incomplete(local).await,
+        StackCommand::Recoverable => recovery::recoverable(local).await,
+        StackCommand::ImportPreview { tool } => recovery::import_preview(local, tool).await,
+        StackCommand::Import { confirm, choices } => {
+            recovery::import(local, confirm, choices).await
+        }
+        StackCommand::Projection { stack_id } => recovery::projection(local, stack_id).await,
+        StackCommand::Navigation { stack_id, branch_name } => {
+            recovery::navigation(local, stack_id, branch_name).await
+        }
+        StackCommand::DetectMerge { parent_tip_oid, fork_oid, upstream_tip_oid, provider_hint } => {
+            recovery::detect_merge(local, parent_tip_oid, fork_oid, upstream_tip_oid, provider_hint)
+                .await
+        }
+        StackCommand::Reparent {
+            stack_id,
+            edge,
+            upstream_branch,
+            recorded_parent_tip_oid,
+            fork_oid,
+            upstream_tip_oid,
+            provider_hint,
+            confirm,
+        } => {
+            recovery::reparent(
+                local,
+                recovery::ReparentArgs {
+                    stack_id,
+                    edge,
+                    upstream_branch,
+                    recorded_parent_tip_oid,
+                    fork_oid,
+                    upstream_tip_oid,
+                    provider_hint,
+                    confirm,
+                },
+            )
+            .await
+        }
+        StackCommand::RefreshRestore { operation_id } => {
+            recovery::refresh_restore(local, operation_id).await
+        }
+        StackCommand::RestoreBackup { operation_id, confirm } => {
+            recovery::restore_backup(local, operation_id, confirm).await
+        }
         StackCommand::SubmitPreview { stack_id, token } => {
             submit_preview(local, stack_id, token).await
         }
@@ -743,28 +928,6 @@ async fn restore_points(local: &Local, stack_id: String) -> Result<Output, Failu
     let text = views::stack::restore_points(&points);
     let result = StackResult::RestorePoints(points);
     Output::new(RESTORE_POINTS_COMMAND, &result, text)
-}
-
-async fn restore(local: &Local, operation_id: String) -> Result<Output, Failure> {
-    let repo_path = repo_path_string(local)?;
-    let store = open_store().await?;
-    let job = stack_job_id();
-    let restored = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            stack_commands::restore_stack_backup_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                operation_id,
-                job,
-                canonical,
-                &job_context,
-            )
-        })
-        .await?;
-    let text = views::stack::restore(&restored);
-    let result = StackResult::Restore(restored);
-    Output::new(RESTORE_COMMAND, &result, text)
 }
 
 struct CliRepositoryCredentials(Arc<dyn git_engine::CredentialSource>);

@@ -14,6 +14,7 @@ use crate::sql::types::{
 };
 
 pub const WRITE_STACK_OPERATION: &str = "write_stack";
+pub const WRITE_STACK_AT_REVISION_OPERATION: &str = "write_stack_at_revision";
 pub const IMPORT_STACK_OPERATION: &str = "import_stack";
 pub const CREATE_STACK_OPERATION: &str = "create_stack";
 pub const DELETE_STACK_OPERATION: &str = "delete_stack";
@@ -83,6 +84,56 @@ pub fn write_stack(connection: &mut SqliteConnection, record: &StackRecord) -> R
             }
             StackRepository::upsert(conn, record)?;
             StackRepository::delete_import(conn, &record.id)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn write_stack_at_revision(
+    connection: &mut SqliteConnection,
+    record: &StackRecord,
+    import: Option<&StackImportRecord>,
+    expected_revision: i64,
+) -> Result<()> {
+    if matches!(record.provenance, StackProvenanceRecord::Imported) != import.is_some() {
+        return Err(Error::Validation {
+            reason: if import.is_some() {
+                IMPORTED_PROVENANCE_REQUIRED
+            } else {
+                NON_IMPORTED_PROVENANCE_REQUIRED
+            }
+            .to_string(),
+        });
+    }
+    unwrap_transaction(
+        WRITE_STACK_AT_REVISION_OPERATION,
+        STACK_TABLE,
+        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
+            if stack_revision(conn, &record.repository_identity)? != expected_revision {
+                return Err(Error::Stack {
+                    reason: StackRejection::StackRecoveryPreviewStale {
+                        stack_id: record.id.clone(),
+                    },
+                }
+                .into());
+            }
+            if StackOperationRepository::has_incomplete_for_stack(
+                conn,
+                &record.id,
+                &record.repository_identity,
+            )? {
+                return Err(Error::Stack {
+                    reason: StackRejection::IncompleteOperationsBlockWrite {
+                        stack_id: record.id.clone(),
+                    },
+                }
+                .into());
+            }
+            StackRepository::upsert(conn, record)?;
+            match import {
+                Some(import) => StackRepository::upsert_import(conn, &record.id, import)?,
+                None => StackRepository::delete_import(conn, &record.id)?,
+            }
             Ok(())
         }),
     )

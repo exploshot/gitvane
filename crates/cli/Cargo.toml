@@ -21,10 +21,10 @@ git-engine = { workspace = true }
 git2 = { workspace = true, optional = true, features = ["vendored-openssl"] }
 gitvane-core = { workspace = true }
 libc = { workspace = true }
+rustix = { workspace = true }
 clap = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }
-rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true }
@@ -32,7 +32,7 @@ sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
-tokio = { workspace = true, features = ["net", "io-std", "io-util"] }
+tokio = { workspace = true, features = ["net", "io-std", "io-util", "time"] }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]

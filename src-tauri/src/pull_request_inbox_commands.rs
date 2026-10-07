@@ -54,17 +54,7 @@ const POLL_SCHEDULE_UNREPRESENTABLE: &str = "provider poll schedule is unreprese
 
 type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InboxAccountId {
-    pub connection_id: String,
-    pub provider_account_id: store::RecordId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReconnectAccount {
-    pub connection_id: String,
-    pub provider_account_id: Option<store::RecordId>,
-}
+pub use gitvane_core::provider_service::{InboxAccountId, ReconnectAccount};
 
 pub struct InboxAccount<S> {
     pub id: InboxAccountId,

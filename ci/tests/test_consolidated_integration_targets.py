@@ -13,12 +13,12 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 3),
     'crates/git-engine': ('git-engine', 148),
-    'crates/store': ('store', 100),
+    'crates/store': ('store', 101),
     'src-tauri': ('ngg', 80),
     'crates/providers': ('providers', 49),
     'crates/shared-types': ('shared-types', 56),
     'crates/workspace-runtime': ('workspace-runtime', 54),
-    'crates/cli': ('cli', 43),
+    'crates/cli': ('cli', 45),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
@@ -36,6 +36,16 @@ REPIN_SPEC.loader.exec_module(repin)
 
 
 class ConsolidatedIntegrationTargets(unittest.TestCase):
+    def test_stack_recovery_uses_the_pinned_cli_target(self):
+        crate = ROOT / 'crates/cli'
+        manifest = (crate / 'Cargo.toml').read_text()
+        self.assertEqual(manifest.count('[[test]]'), 1)
+        self.assertIn('path = "tests/cli/main.rs"', manifest)
+        names = repin.source_tests(crate / 'tests/cli/main.rs')
+        recovery = [name for name in names if name.startswith('stack_recovery::')]
+        self.assertGreaterEqual(len(recovery), 6)
+        self.assertEqual(len(names), population.CONSOLIDATED_TESTS['gitvane-cli'][1])
+
     def test_new_rust_test_file_updates_ci_module_pin_without_manual_count_edit(self):
         self.assertIn(repin.CI_TARGETS_PATH, repin.updated_files(population))
         with tempfile.TemporaryDirectory() as directory:

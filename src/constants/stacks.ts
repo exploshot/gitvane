@@ -23,6 +23,7 @@ export const STACK_SUBMISSION_RECOVERY_TOAST_PREFIX = 'stack-submission-recovery
 export const STACK_IMPORT_VERIFICATION_REASON_LABELS = {
   noRemote: 'No usable Git remote was found.',
   noMatchingAccount: 'No connected provider account matches the Git remote.',
+  unsupportedRemote: 'The Git remote cannot be used to verify provider pull requests.',
   noMatchingRepository: 'The provider repository does not match the Git remote.',
   noMatchingRequest: 'No pull request matched the imported branch and commit.',
   baseMismatch: 'The pull request base differs from this branch’s primary parent. Re-parent the branch or change the pull request base, then retry.',
@@ -261,6 +262,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   stackSubmissionBaseUnavailable: 'An ancestor outside this subtree has no current published branch or open pull request to use as its base. Publish the ancestor before submitting this subtree.',
   stackSubmissionNothingToSubmit: 'This stack has no changes to submit.',
   stackSubmissionPreviewStale: 'This stack changed since the submission preview. Preview it again before submitting.',
+  stackRecoveryPreviewStale: 'This stack changed since the recovery preview. Preview it again before continuing.',
   stackSyncStale: 'This stack changed while it was being synced. Sync it again.',
   stackSubmissionInterrupted: 'A previous submission stopped while sending a change. Review its operation before retrying.',
   stackSubmissionProviderAccountUnavailable: 'The provider account for this stack is unavailable. Reconnect it before submitting.',

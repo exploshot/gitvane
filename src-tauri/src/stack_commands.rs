@@ -41,7 +41,7 @@ const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
 impl StackImportProviderSource for ProviderService {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
         Box::pin(async move {
-            let listing = ProviderService::accounts(self).await?;
+            let listing = std::ops::Deref::deref(self).accounts().await?;
             let mut accounts = Vec::new();
             for account in listing.accounts {
                 let origin = InstanceOrigin::parse(&account.web_origin)?;
@@ -178,15 +178,11 @@ pub async fn mark_dropped_entity_change_reviewed_impl(
     )
     .await?;
     let identity = path_to_utf8_owned(&identity_path)?;
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: REVIEW_CLOCK_FAILURE.to_string() })?;
-    let timestamp = i64::try_from(elapsed.as_millis())
-        .map_err(|_| Error::Validation { reason: REVIEW_CLOCK_FAILURE.to_string() })?;
-    store
-        .mark_dropped_entity_change_reviewed(identity, stack_id, id, timestamp)
-        .await
-        .map_err(IpcError::from)
+    gitvane_core::stack_commands::mark_dropped_entity_change_reviewed_impl(
+        store, identity, stack_id, id,
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 pub async fn get_stack_impl(
@@ -428,6 +424,7 @@ pub async fn restore_stack_backup_impl(
                 job_marker,
                 canonical,
                 &job_context,
+                None,
             )
         },
     )
@@ -704,6 +701,7 @@ pub async fn reparent_stack_onto_merged_upstream_impl(
                 upstream_branch,
                 recorded_parent_tip_oid,
                 detection,
+                None,
             )
         },
     )

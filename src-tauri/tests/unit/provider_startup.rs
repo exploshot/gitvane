@@ -1,3 +1,4 @@
+use providers::contract::auth::ApiToken;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use reqwest::StatusCode;
+use reqwest::{StatusCode, Url};
 use shared_errors::{Error, Result};
 
 use super::config::{
@@ -27,6 +27,34 @@ const BAD_REFRESH_TOKEN: &str = "bad_refresh_token";
 const INVALID_GRANT: &str = "invalid_grant";
 const REJECTED_REFRESH: &str = "GitHub refused the refresh request";
 const REJECTED_POLL: &str = "GitHub rejected the device authorization request";
+pub const DEVICE_ENDPOINT_ENV: &str = "GITVANE_OAUTH_DEVICE_ENDPOINT";
+const LOOPBACK_HOST: &str = "127.0.0.1";
+const LOOPBACK_SCHEME: &str = "http";
+const INVALID_DEVICE_ENDPOINT: &str = "provider OAuth device endpoint is invalid";
+
+fn device_endpoint() -> Result<Url> {
+    let raw = match std::env::var(DEVICE_ENDPOINT_ENV) {
+        Ok(raw) => raw,
+        Err(std::env::VarError::NotPresent) => {
+            return endpoint(GITHUB_DEVICE_CODE_URL, ProviderKind::GitHub);
+        }
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(Error::Validation { reason: INVALID_DEVICE_ENDPOINT.to_owned() });
+        }
+    };
+    let url = Url::parse(&raw)
+        .map_err(|_| Error::Validation { reason: INVALID_DEVICE_ENDPOINT.to_owned() })?;
+    if url.scheme() != LOOPBACK_SCHEME
+        || url.host_str() != Some(LOOPBACK_HOST)
+        || url.username() != ""
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.query().is_some()
+    {
+        return Err(Error::Validation { reason: INVALID_DEVICE_ENDPOINT.to_owned() });
+    }
+    Ok(url)
+}
 
 #[derive(Debug)]
 pub struct DeviceAuthorization {
@@ -55,7 +83,7 @@ pub async fn request_device_code(
     let scope = scopes.join(" ");
     let value = post_form(
         transport,
-        endpoint(GITHUB_DEVICE_CODE_URL, ProviderKind::GitHub)?,
+        device_endpoint()?,
         &[("client_id", client_id), ("scope", &scope)],
         ProviderKind::GitHub.label(),
     )

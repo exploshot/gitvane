@@ -967,6 +967,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackCheckoutRefreshUntrackedCollision { .. } => 81,
         StackRejection::StackSubmissionNothingToSubmit { .. } => 82,
         StackRejection::StackSubmissionPreviewStale { .. } => 83,
+        StackRejection::StackRecoveryPreviewStale { .. } => 102,
         StackRejection::StackSyncStale { .. } => 91,
         StackRejection::StackSubmissionInterrupted { .. } => 84,
         StackRejection::StackSubmissionProviderAccountUnavailable { .. } => 85,
@@ -1016,6 +1017,10 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         ),
         (
             StackRejection::StackProviderBindingPreviewStale { stack_id: STACK_ONE.to_string() },
+            STACK_ONE.to_string(),
+        ),
+        (
+            StackRejection::StackRecoveryPreviewStale { stack_id: STACK_ONE.to_string() },
             STACK_ONE.to_string(),
         ),
         (

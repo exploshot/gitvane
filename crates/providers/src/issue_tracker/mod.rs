@@ -57,6 +57,48 @@ pub struct TrackerTrustRoots {
     certificates: Vec<reqwest::Certificate>,
 }
 
+pub trait TrackerCredentialStore: Send + Sync {
+    fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>>;
+    fn save(&self, connection: &ValidatedTrackerConnection, token: &ApiToken) -> Result<()>;
+    fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()>;
+}
+
+pub struct OsTrackerCredentialStore;
+
+impl TrackerCredentialStore for OsTrackerCredentialStore {
+    fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {
+        credentials::load(connection)
+    }
+
+    fn save(&self, connection: &ValidatedTrackerConnection, token: &ApiToken) -> Result<()> {
+        credentials::save(connection, token)
+    }
+
+    fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()> {
+        credentials::disconnect(connection)
+    }
+}
+
+pub trait TrackerHttpClient: Send + Sync {
+    fn client(
+        &self,
+        connection: ValidatedTrackerConnection,
+        token: ApiToken,
+    ) -> Result<TrackerClient>;
+}
+
+pub struct SystemTrackerHttpClient;
+
+impl TrackerHttpClient for SystemTrackerHttpClient {
+    fn client(
+        &self,
+        connection: ValidatedTrackerConnection,
+        token: ApiToken,
+    ) -> Result<TrackerClient> {
+        TrackerClient::new(connection, token)
+    }
+}
+
 impl TrackerTrustRoots {
     pub fn from_pem(certificates: Vec<Vec<u8>>) -> Result<Self> {
         let total = certificates.iter().try_fold(0_usize, |total, pem| {
@@ -281,7 +323,10 @@ impl TrackerClient {
 
     pub fn from_keychain(connection: &TrackerConnection) -> Result<Option<Self>> {
         let connection = ValidatedTrackerConnection::new(connection)?;
-        credentials::load(&connection)?.map(|token| Self::new(connection, token)).transpose()
+        OsTrackerCredentialStore
+            .load(&connection)?
+            .map(|token| SystemTrackerHttpClient.client(connection, token))
+            .transpose()
     }
 
     pub async fn issue_preview(&self, issue_id: &str) -> Result<TrackerIssueOutcome> {
@@ -400,27 +445,6 @@ fn issue_unavailable_reason(error: &Error) -> TrackerUnavailableReason {
         }
         _ => TrackerUnavailableReason::InvalidResponse,
     }
-}
-
-pub struct VerifiedTrackerConnection(TrackerClient);
-
-impl VerifiedTrackerConnection {
-    pub fn save_credentials(self) -> Result<()> {
-        credentials::save(&self.0.connection, &self.0.token)
-    }
-}
-
-pub async fn verify(
-    connection: &TrackerConnection,
-    token: ApiToken,
-) -> Result<VerifiedTrackerConnection> {
-    let client = TrackerClient::new(ValidatedTrackerConnection::new(connection)?, token)?;
-    client.verify_account().await?;
-    Ok(VerifiedTrackerConnection(client))
-}
-
-pub fn disconnect(connection: &TrackerConnection) -> Result<()> {
-    credentials::disconnect(&ValidatedTrackerConnection::new(connection)?)
 }
 
 async fn read_body(mut response: Response) -> std::result::Result<Value, TrackerUnavailableReason> {

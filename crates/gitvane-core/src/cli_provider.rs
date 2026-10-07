@@ -176,14 +176,7 @@ impl LinkedAccount {
     }
 
     pub fn connect(&self, token: Option<ApiToken>) -> Result<HeadlessConnection> {
-        let token = provider_adapter::headless_token(&self.profile, token, &OsApiCredentialStore)?;
-        let restored =
-            provider_adapter::restore_adapter(&self.profile, AdapterCredential::Token(token))?;
-        let can_review = provider_adapter::review_permitted(
-            restored.adapter.scope().instance().kind(),
-            self.profile.oauth.as_ref().map(|grant| grant.scopes.as_slice()),
-        );
-        Ok(HeadlessConnection { adapter: restored.adapter, can_review })
+        HeadlessConnection::open(&self.profile, token)
     }
 
     pub async fn sync(
@@ -261,6 +254,18 @@ pub async fn save_draft_for_checkout_impl(
 pub struct HeadlessConnection {
     adapter: Adapter,
     can_review: bool,
+}
+
+impl HeadlessConnection {
+    pub fn open(profile: &ProviderProfile, token: Option<ApiToken>) -> Result<Self> {
+        let token = provider_adapter::headless_token(profile, token, &OsApiCredentialStore)?;
+        let restored = provider_adapter::restore_adapter(profile, AdapterCredential::Token(token))?;
+        let can_review = provider_adapter::review_permitted(
+            restored.adapter.scope().instance().kind(),
+            profile.oauth.as_ref().map(|grant| grant.scopes.as_slice()),
+        );
+        Ok(Self { adapter: restored.adapter, can_review })
+    }
 }
 
 impl crate::stack_submission::SubmissionConnection for HeadlessConnection {

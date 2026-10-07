@@ -1,7 +1,9 @@
+use crate::commands::account::{AccountCommand, ProviderAccountCommand};
 use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
 use crate::commands::git::{
     ConflictPlanCommand, FileCommand, GitCommand, PatchCommand, RebasePlanCommand,
 };
+use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -10,7 +12,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Arg, ArgAction, CommandFactory, Parser};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::BranchIntegrationPreview;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +20,7 @@ use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 const MCP_BYTE_ARRAY_JSON_MULTIPLIER: usize = 4;
@@ -56,6 +59,8 @@ const CONFLICT_RESOLVE_TOOL: &str = "git.conflicts.resolve-plan";
 const INPUT_FILE_ARG: &str = "input_file";
 const STDIN_PATH: &str = "-";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
+const PROVIDER_TOKEN_ENV_REFUSED: &str = "MCP provider tools use only the saved credential";
+const PROVIDER_TOKEN_ENV: &str = "token_env";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
 const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [
@@ -64,6 +69,28 @@ const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [
     "agent.model.reorder",
     "agent.model.enable",
     "agent.model.concurrency",
+];
+const OPERATOR_ONLY_TOOLS: &[&str] = &[
+    "account.provider.connect",
+    "account.provider.disconnect",
+    "account.provider.oauth.availability",
+    "account.provider.oauth.begin",
+    "account.provider.oauth.poll",
+    "account.provider.oauth.cancel",
+    "issue.tracker.connect",
+    "issue.tracker.disconnect",
+    "issue.tracker.bind",
+    "issue.tracker.unbind",
+    "feedback.submit",
+];
+const GRANTED_PROVIDER_TOOLS: &[&str] =
+    &["account.provider.map", "issue.provider.list", "issue.provider.show"];
+const LOCAL_TRACKER_TOOLS: &[&str] = &[
+    "issue.tracker.bindings",
+    "issue.tracker.preview",
+    "issue.tracker.asset",
+    "issue.tracker.assigned",
+    "issue.tracker.open",
 ];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
@@ -112,6 +139,8 @@ const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply
 const MCP_RESPONSE_TOO_LARGE: &str = "MCP tool response exceeds the reply limit";
 const MCP_REQUEST_ID_TOO_LARGE: &str = "MCP request id exceeds the byte limit";
 const REBASE_PARSE_TOOL: &str = "git.rebase.parse";
+const TRACKER_ASSET_TOOL: &str = "issue.tracker.asset";
+const TRACKER_ASSET_TOO_LARGE_CODE: &str = "mcp_asset_too_large";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -325,7 +354,7 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     let stdout = std::io::stdout();
     let mut input = stdin.lock();
     let mut output = stdout.lock();
-    let tools = tools();
+    let tools = tools(global);
     let mut receipts = PreviewReceipts::default();
     while let Some(frame) = read_frame(&mut input)? {
         let response = match frame {
@@ -340,13 +369,18 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     Ok(())
 }
 
-fn tools() -> Vec<Tool> {
+fn tools(global: &GlobalArgs) -> Vec<Tool> {
     let mut result = Vec::new();
-    collect_tools(&Cli::command(), &mut Vec::new(), &mut result);
+    collect_tools(&Cli::command(), &mut Vec::new(), &mut result, global);
     result
 }
 
-fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut Vec<Tool>) {
+fn collect_tools(
+    command: &clap::Command,
+    path: &mut Vec<String>,
+    result: &mut Vec<Tool>,
+    global: &GlobalArgs,
+) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
         let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
@@ -354,17 +388,19 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
             if child.get_subcommands().next().is_some() {
                 if child.get_arguments().next().is_some() {
                     let name = path.join(".");
-                    result.push(Tool {
-                        input_schema: tool_schema(&name, child),
-                        name,
-                        description: child.get_about().map(ToString::to_string),
-                        command: child.clone(),
-                    });
+                    if tool_available(&name, global) {
+                        result.push(Tool {
+                            input_schema: tool_schema(&name, child),
+                            name,
+                            description: child.get_about().map(ToString::to_string),
+                            command: child.clone(),
+                        });
+                    }
                 }
-                collect_tools(child, path, result);
+                collect_tools(child, path, result, global);
             } else {
                 let name = path.join(".");
-                if !EXCLUDED_AGENT_MODEL_TOOLS.contains(&name.as_str()) {
+                if tool_available(&name, global) {
                     result.push(Tool {
                         input_schema: tool_schema(&name, child),
                         name,
@@ -378,11 +414,22 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
     }
 }
 
+fn tool_available(name: &str, global: &GlobalArgs) -> bool {
+    !EXCLUDED_AGENT_MODEL_TOOLS.contains(&name)
+        && !OPERATOR_ONLY_TOOLS.contains(&name)
+        && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
+        && (!GRANTED_PROVIDER_TOOLS.contains(&name)
+            || (global.remote.is_some() && global.grant.is_some()))
+}
+
 fn tool_schema(tool: &str, command: &clap::Command) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for arg in command.get_arguments() {
         let name = arg.get_id().as_str();
+        if GRANTED_PROVIDER_TOOLS.contains(&tool) && name == PROVIDER_TOKEN_ENV {
+            continue;
+        }
         if required_in_tool(tool, arg) {
             required.push(name.to_owned());
         }
@@ -703,6 +750,9 @@ async fn call(
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
     let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
+        Ok(output) if call.name == TRACKER_ASSET_TOOL => {
+            return asset_tool_response(id, output);
+        }
         Ok(mut output) => {
             if !output.is_error()
                 && let Err(error) = receipts.attach(&call.name, &id, &mut output)
@@ -835,6 +885,20 @@ fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> 
         output.result = result;
     }
     Ok(())
+}
+
+pub fn asset_tool_response(id: Value, output: Output) -> Result<Value, Error> {
+    let reply = Reply::from_output(&output);
+    let response = tool_response_value(&id, &reply, output.is_error())?;
+    if serde_json::to_vec(&response).map_err(json_error)?.len() > MCP_OUTPUT_BUDGET_BYTES {
+        let failure = Failure::Remote {
+            code: TRACKER_ASSET_TOO_LARGE_CODE,
+            class: ErrorClass::Refused,
+            message: MCP_RESPONSE_TOO_LARGE.to_owned(),
+        };
+        return tool_response(id, Reply::failure(&failure), true);
+    }
+    Ok(response)
 }
 
 pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
@@ -1234,6 +1298,9 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     let mut options = Vec::new();
     let mut positionals = BTreeMap::new();
     for (name, value) in object {
+        if GRANTED_PROVIDER_TOOLS.contains(&tool.name.as_str()) && name == PROVIDER_TOKEN_ENV {
+            return Err(argument_error(PROVIDER_TOKEN_ENV_REFUSED));
+        }
         let arg = tool
             .command
             .get_arguments()
@@ -1408,6 +1475,26 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
+    if let Command::Account {
+        command:
+            AccountCommand::Provider {
+                command: ProviderAccountCommand::Map { connection_id, full_path, .. },
+            },
+    } = &command
+    {
+        admit_provider_issue(global, connection_id, full_path).await?;
+    }
+    if let Command::Issue {
+        command:
+            IssueCommand::Provider {
+                command:
+                    ProviderIssueCommand::List { connection_id, repository, .. }
+                    | ProviderIssueCommand::Show { connection_id, repository, .. },
+            },
+    } = &command
+    {
+        admit_provider_issue(global, connection_id, repository).await?;
+    }
     commands::run_with_placement(
         command,
         global,
@@ -1416,6 +1503,35 @@ async fn run_contained(
         true,
     )
     .await
+}
+
+async fn admit_provider_issue(
+    global: &GlobalArgs,
+    connection_id: &str,
+    repository: &str,
+) -> Result<(), Failure> {
+    if global.remote.is_none() || global.grant.is_none() {
+        return Err(
+            Error::ProviderRepositoryNotAdmitted { repository: repository.to_owned() }.into()
+        );
+    }
+    let target = Target::open(global).await?;
+    let remotes = match target.read(ReadOperation::Remotes {}).await {
+        Ok(ReadResult::Remotes(remotes)) => Ok(remotes),
+        Ok(_) => {
+            Err(Error::ProviderRepositoryNotAdmitted { repository: repository.to_owned() }.into())
+        }
+        Err(error) => Err(error),
+    };
+    let remotes = Failure::settle(remotes, target.close().await)?;
+    let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+    let profile = store::get_provider_profile(&store, connection_id)?.ok_or_else(|| {
+        Error::RecordNotFound { table: "provider profiles", detail: connection_id.to_owned() }
+    })?;
+    gitvane_core::provider_accounts::admit_provider_issue_repository(
+        &profile, repository, &remotes,
+    )?;
+    Ok(())
 }
 
 fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result<Cli, Failure> {
@@ -1437,6 +1553,26 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
     match Cli::try_parse_from(&argv) {
         Ok(cli) if overrides_global(&cli.global, global) => Err(validation(GLOBAL_OVERRIDE)),
         Ok(mut cli) => {
+            let supplied = match &cli.command {
+                Command::Account {
+                    command:
+                        AccountCommand::Provider {
+                            command: ProviderAccountCommand::Map { token_env, .. },
+                        },
+                } => token_env.is_some(),
+                Command::Issue {
+                    command:
+                        IssueCommand::Provider {
+                            command:
+                                ProviderIssueCommand::List { token_env, .. }
+                                | ProviderIssueCommand::Show { token_env, .. },
+                        },
+                } => token_env.is_some(),
+                _ => false,
+            };
+            if supplied {
+                return Err(validation(PROVIDER_TOKEN_ENV_REFUSED));
+            }
             cli.preserve_diff_path_separator(&argv);
             Ok(cli)
         }

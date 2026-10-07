@@ -34,6 +34,8 @@ mod migration_seam;
 mod pinned_range_allocation;
 #[path = "../provider_profiles.rs"]
 mod provider_profiles;
+#[path = "../provider_refresh_lock.rs"]
+mod provider_refresh_lock;
 #[path = "../recovery_retention.rs"]
 mod recovery_retention;
 #[path = "../redb_sqlite_durable_migration.rs"]

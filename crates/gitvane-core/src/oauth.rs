@@ -14,13 +14,21 @@ pub fn sign_in_registry(
 ) -> shared_errors::Result<Arc<SignInRegistry>> {
     let transport: Arc<dyn HttpTransport> =
         Arc::new(ReqwestTransport::new(TransportConfig::default())?);
-    Ok(Arc::new(SignInRegistry::new(
+    Ok(sign_in_registry_with_transport(transport, browser, sink))
+}
+
+pub fn sign_in_registry_with_transport(
+    transport: Arc<dyn HttpTransport>,
+    browser: Arc<dyn BrowserOpener>,
+    sink: Arc<dyn SignInSink>,
+) -> Arc<SignInRegistry> {
+    Arc::new(SignInRegistry::new(
         transport,
         browser,
         Arc::new(TokioSleeper),
         Arc::new(SystemClock),
         sink,
-    )))
+    ))
 }
 
 pub async fn deliver_oauth_callback(

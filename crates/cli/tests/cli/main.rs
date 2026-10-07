@@ -1,3 +1,5 @@
+#[path = "../accounts_issues.rs"]
+mod accounts_issues;
 #[path = "../agent_daemon.rs"]
 mod agent_daemon;
 #[path = "../agent_runs.rs"]
@@ -66,6 +68,8 @@ mod schema;
 mod show;
 #[path = "../stack.rs"]
 mod stack;
+#[path = "../stack_recovery.rs"]
+mod stack_recovery;
 #[path = "../stage.rs"]
 mod stage;
 #[path = "../stage_differential.rs"]

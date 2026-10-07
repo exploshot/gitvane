@@ -2,7 +2,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use providers::contract::time::{SleepFuture, Sleeper};
+use providers::contract::auth::ApiToken;
+use providers::contract::time::{SleepFuture, Sleeper, SystemClock};
 use providers::github::GithubAdapter;
 use providers::oauth::attempt::{
     BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,

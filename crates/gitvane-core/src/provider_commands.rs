@@ -129,7 +129,7 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
 }
 
-fn page_cursor(cursor: Option<String>) -> Result<PageCursor, Error> {
+pub(crate) fn page_cursor(cursor: Option<String>) -> Result<PageCursor, Error> {
     match cursor {
         None => Ok(PageCursor::First),
         Some(cursor) => PageCursor::from_next(&cursor),
@@ -157,6 +157,26 @@ pub fn repository_dto(connection_id: &str, value: domain::RepositorySummary) -> 
         full_path: value.full_path,
         web_url: value.web_url,
         can_write: value.permissions.write,
+    }
+}
+
+pub fn mapped_repository(
+    connection_id: &str,
+    locator: &identity::RepositoryLocator,
+    summary: domain::RepositorySummary,
+) -> Result<ProviderRepository, Error> {
+    if !summary.full_path.eq_ignore_ascii_case(&locator.full_path()) {
+        return Err(invalid(PROVIDER_REPOSITORY_PATH_CHANGED));
+    }
+    Ok(repository_dto(connection_id, summary))
+}
+
+pub fn provider_issue_page(page: Page<ProviderIssue>) -> ProviderIssuePage {
+    let records = page.items.iter().map(providers::issue_sources::provider).collect();
+    ProviderIssuePage {
+        items: page.items,
+        records,
+        next_cursor: page.next.map(|url| url.to_string()),
     }
 }
 
@@ -213,10 +233,7 @@ pub async fn map_provider_repository_impl(
     let connection = source.connection(&connection_id).await?;
     let locator = identity::RepositoryLocator::parse(&full_path)?;
     let summary = connection.repository(&locator).await?;
-    if !summary.full_path.eq_ignore_ascii_case(&locator.full_path()) {
-        return Err(invalid(PROVIDER_REPOSITORY_PATH_CHANGED));
-    }
-    Ok(repository_dto(&connection_id, summary))
+    mapped_repository(&connection_id, &locator, summary)
 }
 
 pub async fn list_provider_issues_impl(
@@ -228,12 +245,7 @@ pub async fn list_provider_issues_impl(
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
     let page = connection.issues(&identity, page_cursor(cursor)?, state).await?;
-    let records = page.items.iter().map(providers::issue_sources::provider).collect();
-    Ok(ProviderIssuePage {
-        items: page.items,
-        records,
-        next_cursor: page.next.map(|url| url.to_string()),
-    })
+    Ok(provider_issue_page(page))
 }
 
 pub async fn get_provider_issue_impl(

@@ -65,6 +65,12 @@ impl From<Error> for Failure {
     }
 }
 
+impl From<&Error> for Failure {
+    fn from(error: &Error) -> Self {
+        Self::Remote { code: error.code(), class: error.class(), message: error.to_string() }
+    }
+}
+
 impl Failure {
     pub fn from_clap(error: &clap::Error) -> Result<Self, Error> {
         let reason = if error.kind() == ErrorKind::ValueValidation {

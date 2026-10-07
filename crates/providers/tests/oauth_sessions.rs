@@ -14,7 +14,8 @@ use providers::oauth::config::{
 use providers::oauth::grant::GrantedToken;
 use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
 use providers::oauth::session::{
-    MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
+    MetadataFuture, OAuthMetadataSink, OAuthRefreshLock, OAuthSession, OAuthSessionParts,
+    RefreshLockFuture,
 };
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture,
@@ -32,6 +33,18 @@ const OLD_ACCESS: &str = "fixture-old-access";
 const OLD_REFRESH: &str = "fixture-old-refresh";
 const NEW_ACCESS: &str = "fixture-new-access";
 const NEW_REFRESH: &str = "fixture-new-refresh";
+const LATEST_ACCESS: &str = "fixture-latest-access";
+const LATEST_REFRESH: &str = "fixture-latest-refresh";
+
+#[derive(Default)]
+struct AccountLock(Arc<tokio::sync::Mutex<()>>);
+
+impl OAuthRefreshLock for AccountLock {
+    fn acquire(&self, _: &AccountScope) -> RefreshLockFuture<'_> {
+        let lock = Arc::clone(&self.0);
+        Box::pin(async move { Ok(Box::new(lock.lock_owned().await) as Box<dyn Send>) })
+    }
+}
 
 fn failure() -> Error {
     Error::Ipc { detail: "injected fixture failure".into() }
@@ -159,6 +172,7 @@ impl Fixture {
             transport: self.transport.clone(),
             clock: self.clock.clone(),
             refresh_limiter: self.refresh_limiter.clone(),
+            refresh_lock: None,
         }
     }
     fn session(&self) -> Arc<OAuthSession> {
@@ -445,6 +459,60 @@ async fn concurrent_refreshes_share_one_rotation_and_publish_one_new_pair() {
     assert_eq!(fixture.requests().len(), 1);
     assert_eq!(fixture.credentials.saves.load(Ordering::SeqCst), 2);
     assert_eq!(fixture.metadata.records.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn expired_replacement_from_another_session_refreshes_and_saves_its_rotated_pair() {
+    let fixture = Fixture::new(ProviderKind::GitLab);
+    let _initial = fixture.session();
+    let lock = Arc::new(AccountLock::default());
+    let mut first_parts = fixture.parts();
+    first_parts.refresh_lock = Some(lock.clone());
+    let mut second_parts = fixture.parts();
+    second_parts.refresh_lock = Some(lock);
+    let (first, _) = OAuthSession::restore(first_parts).unwrap();
+    let (second, _) = OAuthSession::restore(second_parts).unwrap();
+    assert_token(&first.access_token().await.unwrap(), &fixture.scope, OLD_ACCESS);
+    assert_token(&second.access_token().await.unwrap(), &fixture.scope, OLD_ACCESS);
+    *fixture.transport.responses.lock().unwrap() = vec![
+        json!({ "access_token": NEW_ACCESS, "refresh_token": NEW_REFRESH, "expires_in": 1, "scope": fixture_scope(fixture.kind) }),
+        json!({ "access_token": LATEST_ACCESS, "refresh_token": LATEST_REFRESH, "expires_in": 7200, "scope": fixture_scope(fixture.kind) }),
+    ]
+    .into();
+    assert_token(&first.refresh_now().await.unwrap(), &fixture.scope, NEW_ACCESS);
+    fixture.clock.0.fetch_add(MIN_REFRESH_INTERVAL_SECONDS as i64, Ordering::SeqCst);
+    assert_token(&second.refresh_now().await.unwrap(), &fixture.scope, LATEST_ACCESS);
+    let requests = fixture.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].1.contains(OLD_REFRESH));
+    assert!(requests[1].1.contains(NEW_REFRESH));
+    let saved = fixture.credentials.load(&fixture.scope).unwrap();
+    assert_eq!(saved.access().expose(), LATEST_ACCESS);
+    assert_eq!(saved.refresh().unwrap().expose(), LATEST_REFRESH);
+}
+
+#[tokio::test]
+async fn disconnect_waits_for_another_session_refresh_and_removes_the_rotated_pair() {
+    let fixture = Fixture::new(ProviderKind::GitLab);
+    let _initial = fixture.session();
+    let lock = Arc::new(AccountLock::default());
+    let mut refresh_parts = fixture.parts();
+    refresh_parts.refresh_lock = Some(lock.clone());
+    let mut disconnect_parts = fixture.parts();
+    disconnect_parts.refresh_lock = Some(lock);
+    let (refresh_session, _) = OAuthSession::restore(refresh_parts).unwrap();
+    let (disconnect_session, _) = OAuthSession::restore(disconnect_parts).unwrap();
+    assert_token(&refresh_session.access_token().await.unwrap(), &fixture.scope, OLD_ACCESS);
+    fixture.transport.gated.store(true, Ordering::SeqCst);
+    let refresh = tokio::spawn(async move { refresh_session.refresh_now().await });
+    fixture.transport.entered.notified().await;
+    let mut disconnect = tokio::spawn(async move { disconnect_session.disconnect().await });
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut disconnect).await.is_err());
+    fixture.transport.release.notify_one();
+    assert_token(&refresh.await.unwrap().unwrap(), &fixture.scope, NEW_ACCESS);
+    disconnect.await.unwrap().unwrap();
+    assert!(fixture.credentials.load(&fixture.scope).is_err());
+    assert_eq!(fixture.requests().len(), 1);
 }
 
 #[tokio::test]

@@ -27,6 +27,7 @@ mod error;
 mod error_tests;
 mod job_sequence_ledger;
 mod provider_profiles;
+mod provider_refresh_lock;
 mod recovery;
 mod redb_sqlite_migration;
 #[cfg(test)]
@@ -99,6 +100,7 @@ pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
     get_workspace_session, put_app_settings, put_workspace_session, store_identity,
 };
+pub use provider_refresh_lock::ProviderRefreshLock;
 pub use recovery::{
     CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,
 };
@@ -191,6 +193,7 @@ pub use sql::{
     load_stack_operation_restore_edges, load_stack_with_import, prune_stack_operation_retention,
     record_submission_binding, replace_stack_if_unchanged, set_stack_operation_step_state,
     stack_operation_in_flight, stack_revision, transition_stack_operation_state, write_stack,
+    write_stack_at_revision,
 };
 pub use sql::{
     APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,

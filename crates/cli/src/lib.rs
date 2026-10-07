@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod data_dir;
 pub mod mcp;
+pub mod oauth_session;
 pub mod output;
 pub mod reply;
 pub mod target;

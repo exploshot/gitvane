@@ -7,7 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
-    self, PreviewCache, TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerIssueQuery,
+    self, OsTrackerCredentialStore, PreviewCache, SystemTrackerHttpClient, TrackerAssets,
+    TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery,
     ValidatedTrackerConnection,
 };
 use shared_errors::Error;
@@ -388,6 +389,8 @@ impl Default for ProjectListCache {
 
 pub struct TrackerService {
     store: Arc<store::SqlStore>,
+    credentials: Arc<dyn TrackerCredentialStore>,
+    http: Arc<dyn TrackerHttpClient>,
     edits: Mutex<()>,
     cache: PreviewCache,
     issue_lists: IssueListCache,
@@ -397,8 +400,22 @@ pub struct TrackerService {
 
 impl TrackerService {
     pub fn new(store: Arc<store::SqlStore>) -> Self {
+        Self::with_dependencies(
+            store,
+            Arc::new(OsTrackerCredentialStore),
+            Arc::new(SystemTrackerHttpClient),
+        )
+    }
+
+    pub fn with_dependencies(
+        store: Arc<store::SqlStore>,
+        credentials: Arc<dyn TrackerCredentialStore>,
+        http: Arc<dyn TrackerHttpClient>,
+    ) -> Self {
         Self {
             store,
+            credentials,
+            http,
             edits: Mutex::new(()),
             cache: PreviewCache::default(),
             issue_lists: IssueListCache::default(),
@@ -420,8 +437,10 @@ impl TrackerService {
     }
 
     fn client(&self, connection: &TrackerConnection) -> Result<Option<TrackerClient>, Error> {
-        TrackerClient::from_keychain(connection)?
-            .map(|client| client.with_assets(Arc::clone(&self.assets)))
+        let validated = ValidatedTrackerConnection::new(connection)?;
+        self.credentials
+            .load(&validated)?
+            .map(|token| self.http.client(validated, token)?.with_assets(Arc::clone(&self.assets)))
             .transpose()
     }
 
@@ -601,12 +620,19 @@ pub async fn connect_impl(
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
     store::validate_tracker_connection(&canonical)?;
     previous_connection_at_origin(service, &canonical).await?;
-    let token = ApiToken::from_secret(access_token.into_bytes())?;
-    let verified = issue_tracker::verify(&canonical, token).await?;
+    let token = ApiToken::new(&access_token)?;
+    let client = service.http.client(
+        ValidatedTrackerConnection::new(&canonical)?,
+        ApiToken::from_secret(access_token.into_bytes())?,
+    )?;
+    client.verify_account().await?;
     let _edit = service.edits.lock().await;
+    let lock = service.store.provider_refresh_lock();
+    let connection_id = canonical.connection_id.clone();
+    let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
     let previous = previous_connection_at_origin(service, &canonical).await?;
     service.invalidate_connection(&canonical.connection_id).await?;
-    verified.save_credentials()?;
+    service.credentials.save(&ValidatedTrackerConnection::new(&canonical)?, &token)?;
     let store = Arc::clone(&service.store);
     let saved = canonical.clone();
     let persisted = blocking_store(move || store::put_tracker_connection(&store, &saved)).await;
@@ -614,7 +640,7 @@ pub async fn connect_impl(
         canonical.clone(),
         previous.is_some(),
         || persisted,
-        || issue_tracker::disconnect(&canonical),
+        || service.credentials.disconnect(&ValidatedTrackerConnection::new(&canonical)?),
     )
 }
 
@@ -624,6 +650,9 @@ pub async fn disconnect_impl(
 ) -> Result<(), Error> {
     let _edit = service.edits.lock().await;
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
+    let lock = service.store.provider_refresh_lock();
+    let connection_id = canonical.connection_id.clone();
+    let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
     let store = Arc::clone(&service.store);
     let connection_id = canonical.connection_id.clone();
     let previous =
@@ -632,7 +661,7 @@ pub async fn disconnect_impl(
         return Err(invalid(CONNECTION_ORIGIN_MISMATCH));
     }
     service.invalidate_connection(&canonical.connection_id).await?;
-    issue_tracker::disconnect(&canonical)?;
+    service.credentials.disconnect(&ValidatedTrackerConnection::new(&canonical)?)?;
     if previous.is_some() {
         let store = Arc::clone(&service.store);
         let connection_id = canonical.connection_id.clone();

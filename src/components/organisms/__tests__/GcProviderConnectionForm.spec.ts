@@ -210,4 +210,15 @@ describe('provider browser connection form', () => {
     await retry!.trigger('click')
     expect(start).toHaveBeenLastCalledWith('gitHub', 'full')
   })
+
+  it('shows the account in use refusal and asks for disconnection', async () => {
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus({
+      state: 'failed',
+      failure: { code: 'accountInUse', message: copy.signInAccountInUse },
+    })
+    await nextTick()
+    expect(wrapper.get('.provider-account-in-use').text()).toBe(copy.signInAccountInUse)
+  })
 })

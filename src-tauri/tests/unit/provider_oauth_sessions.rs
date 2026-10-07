@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use providers::contract::auth::ApiToken;
+use providers::contract::time::{Clock, SystemClock};
 use providers::oauth::secret::{OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthSecret};
 
 use super::*;

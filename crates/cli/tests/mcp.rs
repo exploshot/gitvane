@@ -6,7 +6,8 @@ use gitvane_cli::{
     Cli,
     mcp::{
         MAX_ARGUMENTS, MAX_LINE_BYTES, MAX_PENDING_PREVIEW_RECEIPTS, MAX_REQUEST_ID_BYTES,
-        MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES, bound_failure_reply, bound_output,
+        MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES, asset_tool_response, bound_failure_reply,
+        bound_output,
     },
     reply::{Output, Reply},
 };
@@ -33,7 +34,7 @@ const LATE_PREVIEW_TARGET: &str = "refs/heads/zz-late-target";
 const PREVIEW_TARGET_LIMIT: usize = 1024;
 
 #[test]
-fn mcp_advertises_integration_receipts_and_paged_git_tools_together() {
+fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1542, "method": "tools/list"}));
@@ -49,6 +50,10 @@ fn mcp_advertises_integration_receipts_and_paged_git_tools_together() {
     let rebase = tools.iter().find(|tool| tool["name"] == "git.rebase.parse").unwrap();
     assert_eq!(rebase["inputSchema"]["properties"]["offset"]["type"], "integer");
     assert_eq!(rebase["inputSchema"]["properties"]["contentDigest"]["type"], "string");
+    for name in ["account.provider.list", "issue.tracker.asset", "feedback.kinds"] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    assert!(!tools.iter().any(|tool| tool["name"] == "agent.model.add"));
 }
 
 #[test]
@@ -1265,6 +1270,24 @@ impl Server {
         Self { child, input, output }
     }
 
+    fn start_remote(runtime: &std::path::Path, grant: &str) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .arg("--grant")
+            .arg(grant)
+            .arg("mcp")
+            .env("GITVANE_DATA_DIR", runtime)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Self { child, input, output }
+    }
+
     fn send(&mut self, request: &Value) -> Value {
         self.send_bytes(serde_json::to_string(request).unwrap().as_bytes())
     }
@@ -1317,6 +1340,178 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
         }
         path.pop();
     }
+}
+
+#[test]
+fn ungranted_mcp_withholds_repository_provider_tools() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let initialized = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1537, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}
+    }));
+    assert_eq!(initialized["id"], 1537);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1538, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() >= 1);
+    for name in [
+        "account.provider.list",
+        "issue.tracker.connections",
+        "issue.tracker.bindings",
+        "issue.tracker.preview",
+        "issue.tracker.asset",
+        "issue.tracker.assigned",
+        "issue.tracker.open",
+        "feedback.kinds",
+        "stack.overlaps",
+        "stack.revision",
+        "stack.dropped.list",
+        "stack.dropped.reviewed",
+        "stack.branches",
+        "stack.operation",
+        "stack.incomplete",
+        "stack.recoverable",
+        "stack.import-preview",
+        "stack.import",
+        "stack.projection",
+        "stack.navigation",
+        "stack.detect-merge",
+        "stack.reparent",
+        "stack.refresh-restore",
+        "stack.restore-backup",
+    ] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    for name in [
+        "account.provider.map",
+        "issue.provider.list",
+        "issue.provider.show",
+        "account.provider.connect",
+        "account.provider.disconnect",
+        "account.provider.oauth.availability",
+        "account.provider.oauth.begin",
+        "account.provider.oauth.poll",
+        "account.provider.oauth.cancel",
+        "issue.tracker.connect",
+        "issue.tracker.disconnect",
+        "issue.tracker.bind",
+        "issue.tracker.unbind",
+        "feedback.submit",
+    ] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
+    }
+    let refused = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1539, "method": "tools/call",
+        "params": {"name": "issue.provider.list", "arguments": {
+            "connection_id": "account", "repository": "team/other"
+        }}
+    }));
+    assert_eq!(refused["error"]["code"], -32602);
+    let refused_map = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1541, "method": "tools/call",
+        "params": {"name": "account.provider.map", "arguments": {
+            "connection_id": "account", "full_path": "team/other"
+        }}
+    }));
+    assert_eq!(refused_map["error"]["code"], -32602);
+}
+
+#[test]
+fn granted_mcp_advertises_provider_issue_reads_with_repository_admission() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut server = Server::start_remote(temp.path(), "admitted-repository");
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1540, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() >= 2);
+    assert!(tools.iter().any(|tool| tool["name"] == "account.provider.map"));
+    for name in ["issue.provider.list", "issue.provider.show"] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    for name in [
+        "issue.tracker.bindings",
+        "issue.tracker.preview",
+        "issue.tracker.asset",
+        "issue.tracker.assigned",
+        "issue.tracker.open",
+    ] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
+    }
+    for name in ["issue.provider.list", "issue.provider.show"] {
+        let refused = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
+            "params": {"name": name, "arguments": {
+                "connection_id": "account", "repository": "team/other"
+            }}
+        }));
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert_failure(&refused["result"]["structuredContent"], "remote_transport", "transport");
+    }
+    let map = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
+        "params": {"name": "account.provider.map", "arguments": {
+            "connection_id": "missing", "full_path": "team/other"
+        }}
+    }));
+    assert_eq!(map["result"]["isError"], true);
+    assert_failure(&map["result"]["structuredContent"], "remote_transport", "transport");
+}
+
+#[test]
+fn mcp_provider_reads_refuse_token_env_and_expose_only_saved_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut server = Server::start_remote(temp.path(), "admitted-repository");
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1544, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() >= 3);
+    for (name, mut arguments) in [
+        ("account.provider.map", json!({"connection_id": "account", "full_path": "team/repo"})),
+        ("issue.provider.list", json!({"connection_id": "account", "repository": "team/repo"})),
+        (
+            "issue.provider.show",
+            json!({"connection_id": "account", "repository": "team/repo", "number": 7}),
+        ),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert!(tool["inputSchema"]["properties"]["token_env"].is_null(), "{name}");
+        let saved_only = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1545, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        assert_eq!(saved_only["result"]["isError"], true, "{saved_only}");
+        assert_failure(&saved_only["result"]["structuredContent"], "remote_transport", "transport");
+        arguments["token_env"] = json!("HOME");
+        let refused = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1546, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+        assert!(refused["error"]["message"].as_str().unwrap().contains("saved credential"));
+    }
+}
+
+#[test]
+fn mcp_asset_reply_refuses_oversize_without_truncating_base64() {
+    let small_base64 = "AQID";
+    let small = Output::new(
+        "issue.tracker.asset",
+        &json!({"assetId": "icon", "base64": small_base64}),
+        format!("{small_base64}\n"),
+    )
+    .unwrap();
+    let delivered = asset_tool_response(json!(1537), small).unwrap();
+    assert_eq!(delivered["result"]["isError"], false);
+    assert_eq!(delivered["result"]["structuredContent"]["result"]["base64"], small_base64);
+    let base64 = "A".repeat(MCP_OUTPUT_BUDGET_BYTES);
+    let output = Output::new(
+        "issue.tracker.asset",
+        &json!({"assetId": "icon", "base64": base64.clone()}),
+        format!("{base64}\n"),
+    )
+    .unwrap();
+    let reply = asset_tool_response(json!(1538), output).unwrap();
+    assert_eq!(reply["result"]["isError"], true);
+    assert_failure(&reply["result"]["structuredContent"], "mcp_asset_too_large", "refused");
+    assert!(serde_json::to_vec(&reply).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
 }
 
 #[cfg(unix)]
@@ -1985,6 +2180,20 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.model.reorder",
         "agent.model.enable",
         "agent.model.concurrency",
+        "account.provider.connect",
+        "account.provider.disconnect",
+        "account.provider.oauth.availability",
+        "account.provider.oauth.begin",
+        "account.provider.oauth.poll",
+        "account.provider.oauth.cancel",
+        "account.provider.map",
+        "issue.provider.list",
+        "issue.provider.show",
+        "issue.tracker.connect",
+        "issue.tracker.disconnect",
+        "issue.tracker.bind",
+        "issue.tracker.unbind",
+        "feedback.submit",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {

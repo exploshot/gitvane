@@ -9,24 +9,18 @@ use shared_types::{
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{self, GitOperationKind, RepositoryCredentials};
-use crate::provider_commands::{Connection, ProviderService};
+use crate::provider_commands::ProviderService;
 use crate::remote_connections::routing::RemoteRoute;
-
-impl SubmissionConnection for Connection {
-    fn adapter(&self) -> &gitvane_core::provider_adapter::Adapter {
-        &self.adapter
-    }
-}
 
 impl SubmissionProvider for ProviderService {
     fn accounts(&self) -> ProviderFuture<'_, shared_types::provider::ProviderAccountListing> {
-        Box::pin(ProviderService::accounts(self))
+        Box::pin(std::ops::Deref::deref(self).accounts())
     }
 
     fn connection<'a>(&'a self, id: &'a str) -> ProviderFuture<'a, Arc<dyn SubmissionConnection>> {
         Box::pin(async move {
             let connection: Arc<dyn SubmissionConnection> =
-                ProviderService::connection(self, id).await?;
+                std::ops::Deref::deref(self).connection(id).await?;
             Ok(connection)
         })
     }

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -1103,6 +1104,7 @@ struct CoreImports {
     functions: BTreeMap<String, (String, String)>,
     modules: BTreeMap<String, String>,
     roots: BTreeSet<String>,
+    audited_globs: BTreeSet<String>,
 }
 
 impl CoreImports {
@@ -1110,7 +1112,17 @@ impl CoreImports {
         let mut leaves = Vec::new();
         use_leaves(tree, &mut Vec::new(), &mut leaves);
         for leaf in leaves {
-            let Some(alias) = leaf.name else { continue };
+            let Some(alias) = leaf.name else {
+                if leaf.root() == Some(CORE_CRATE)
+                    && (leaf.path.len() == 1
+                        || leaf.imported_module().is_some_and(|module| {
+                            CORE_ENGINE.with(|core| core.modules.contains(module))
+                        }))
+                {
+                    self.audited_globs.insert(leaf.path.join(QUALIFIER_SEPARATOR));
+                }
+                continue;
+            };
             match (leaf.path.as_slice(), leaf.source_name.as_deref()) {
                 ([], Some(CORE_CRATE)) => {
                     self.roots.insert(alias);
@@ -1145,7 +1157,9 @@ fn core_imports(file: &File) -> CoreImports {
     let mut imports = CoreImports::default();
     for item in &file.items {
         if let syn::Item::Use(item) = item {
-            imports.add(&item.tree);
+            if !is_test_only(&item.attrs) {
+                imports.add(&item.tree);
+            }
         }
     }
     imports
@@ -1251,6 +1265,7 @@ fn use_leaves(tree: &syn::UseTree, prefix: &mut Vec<String>, leaves: &mut Vec<Us
     }
 }
 
+#[derive(Clone)]
 struct UseLeaf {
     path: Vec<String>,
     name: Option<String>,
@@ -1434,6 +1449,13 @@ struct EngineScan {
     call_paths: BTreeSet<Vec<String>>,
     dispatches: bool,
     engine_bindings: BTreeSet<String>,
+    bindings: Vec<BTreeMap<String, AuditBinding>>,
+}
+
+#[derive(Clone, Default)]
+struct AuditBinding {
+    helper_path: Option<Vec<String>>,
+    receiver_type: Option<Vec<String>>,
 }
 
 impl EngineScan {
@@ -1455,9 +1477,25 @@ impl EngineScan {
     ) -> Self {
         let mut scan = Self {
             engine_bindings: engine_typed_parameters(signature),
+            engine_sites: core_imports.audited_globs.len(),
             core_imports,
             ..Self::default()
         };
+        let mut parameters = BTreeMap::new();
+        for input in &signature.inputs {
+            if let FnArg::Typed(typed) = input {
+                if let Pat::Ident(pattern) = typed.pat.as_ref() {
+                    parameters.insert(
+                        pattern.ident.to_string(),
+                        AuditBinding {
+                            receiver_type: audited_type_path(&typed.ty),
+                            ..AuditBinding::default()
+                        },
+                    );
+                }
+            }
+        }
+        scan.bindings.push(parameters);
         scan.scan_generic_bounds(signature);
         scan.visit_block(block);
         scan
@@ -1490,6 +1528,7 @@ impl EngineScan {
         let mut nested = EngineScan {
             expanding_helpers: self.expanding_helpers.clone(),
             core_imports: self.core_imports.clone(),
+            bindings: self.bindings.clone(),
             ..EngineScan::default()
         };
         nested.visit_block(body);
@@ -1500,6 +1539,49 @@ impl EngineScan {
         self.call_paths.extend(nested.call_paths);
         self.expanding_helpers.remove(name);
     }
+
+    fn binding(&self, name: &str) -> Option<&AuditBinding> {
+        self.bindings.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn receiver_type(&self, expr: &Expr) -> Option<Vec<String>> {
+        match expr {
+            Expr::Path(_) => {
+                let name = receiver_binding(expr)?;
+                self.binding(&name).and_then(|binding| binding.receiver_type.clone())
+            }
+            Expr::MethodCall(call) => self.receiver_type(&call.receiver),
+            Expr::Call(call) => call.args.iter().find_map(|argument| self.receiver_type(argument)),
+            Expr::Reference(reference) => self.receiver_type(&reference.expr),
+            Expr::Paren(paren) => self.receiver_type(&paren.expr),
+            _ => None,
+        }
+    }
+}
+
+fn audited_type_path(ty: &Type) -> Option<Vec<String>> {
+    struct AuditedType(Option<Vec<String>>);
+
+    impl<'ast> Visit<'ast> for AuditedType {
+        fn visit_type_path(&mut self, path: &'ast syn::TypePath) {
+            let segments: Vec<String> =
+                path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+            if segments.last().is_some_and(|name| {
+                ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT.iter().any(|(_, function)| {
+                    function
+                        .split_once(QUALIFIER_SEPARATOR)
+                        .is_some_and(|(owner, _)| owner == name.as_str())
+                })
+            }) {
+                self.0 = Some(segments);
+            }
+            syn::visit::visit_type_path(self, path);
+        }
+    }
+
+    let mut found = AuditedType(None);
+    found.visit_type(ty);
+    found.0
 }
 
 struct ArgumentPositionImplTrait<'a> {
@@ -1539,8 +1621,78 @@ fn is_direct_engine_type(ty: &Type) -> bool {
 }
 
 impl<'ast> Visit<'ast> for EngineScan {
+    fn visit_block(&mut self, block: &'ast Block) {
+        self.bindings.push(BTreeMap::new());
+        syn::visit::visit_block(self, block);
+        self.bindings.pop();
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        self.visit_pat(&local.pat);
+        if let Some(init) = &local.init {
+            self.visit_expr(&init.expr);
+            if let Some((_, diverge)) = &init.diverge {
+                self.visit_expr(diverge);
+            }
+        }
+        let (pattern, annotated) = match &local.pat {
+            Pat::Type(typed) => (typed.pat.as_ref(), audited_type_path(&typed.ty)),
+            pattern => (pattern, None),
+        };
+        if let Pat::Ident(ident) = pattern {
+            let helper_path = match local.init.as_ref().map(|init| init.expr.as_ref()) {
+                Some(Expr::Path(path)) => {
+                    let segments: Vec<_> = path
+                        .path
+                        .segments
+                        .iter()
+                        .map(|segment| segment.ident.to_string())
+                        .collect();
+                    match segments.as_slice() {
+                        [name] => self
+                            .binding(name)
+                            .map(|binding| binding.helper_path.clone())
+                            .unwrap_or(Some(segments)),
+                        _ => Some(segments),
+                    }
+                }
+                _ => None,
+            };
+            let receiver_type = annotated
+                .or_else(|| local.init.as_ref().and_then(|init| self.receiver_type(&init.expr)));
+            if let Some(scope) = self.bindings.last_mut() {
+                scope.insert(ident.ident.to_string(), AuditBinding { helper_path, receiver_type });
+            }
+        }
+    }
+
+    fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+        let mut parameters = BTreeMap::new();
+        for pattern in &closure.inputs {
+            self.visit_pat(pattern);
+            let name = match pattern {
+                Pat::Ident(ident) => Some(ident.ident.to_string()),
+                Pat::Type(typed) => match typed.pat.as_ref() {
+                    Pat::Ident(ident) => Some(ident.ident.to_string()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(name) = name {
+                parameters.insert(name, AuditBinding::default());
+            }
+        }
+        self.visit_return_type(&closure.output);
+        self.bindings.push(parameters);
+        self.visit_expr(&closure.body);
+        self.bindings.pop();
+    }
+
     fn visit_path(&mut self, path: &'ast syn::Path) {
         let segments: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        if matches!(segments.as_slice(), [name] if self.binding(name).is_some()) {
+            return;
+        }
         if matches!(segments.as_slice(), [root, name]
             if root == GIT_ENGINE && PURE_ENGINE_TRANSFORMATIONS.contains(&name.as_str()))
         {
@@ -1584,9 +1736,15 @@ impl<'ast> Visit<'ast> for EngineScan {
             self.calls.insert(name.clone());
         }
         if let Expr::Path(path) = call.func.as_ref() {
-            self.call_paths.insert(
-                path.path.segments.iter().map(|segment| segment.ident.to_string()).collect(),
-            );
+            let segments: Vec<_> =
+                path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+            let resolved = match segments.as_slice() {
+                [name] => self.binding(name).map(|binding| binding.helper_path.clone()),
+                _ => None,
+            };
+            if let Some(path) = resolved.unwrap_or(Some(segments)) {
+                self.call_paths.insert(path);
+            }
         }
         let chokepoint = callee.as_deref().is_some_and(|name| CHOKEPOINTS.contains(&name))
             || admitted_status_call(call);
@@ -1599,6 +1757,7 @@ impl<'ast> Visit<'ast> for EngineScan {
                 let mut nested = EngineScan {
                     expanding_helpers: self.expanding_helpers.clone(),
                     core_imports: self.core_imports.clone(),
+                    bindings: self.bindings.clone(),
                     ..EngineScan::default()
                 };
                 nested.visit_expr(argument);
@@ -1619,6 +1778,10 @@ impl<'ast> Visit<'ast> for EngineScan {
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         self.calls.insert(call.method.to_string());
+        if let Some(mut owner) = self.receiver_type(&call.receiver) {
+            owner.push(call.method.to_string());
+            self.call_paths.insert(owner);
+        }
         if let Some(name) = receiver_binding(&call.receiver)
             && self.engine_bindings.contains(&name)
         {
@@ -2121,97 +2284,142 @@ fn engine_helper_sites() -> BTreeSet<(String, String)> {
         .collect()
 }
 
-fn imported_engine_helpers(
-    source: &File,
-    sites: &BTreeSet<(String, String)>,
-) -> BTreeMap<String, (String, String)> {
+fn imported_engine_helpers(source: &File) -> BTreeMap<String, Vec<String>> {
     let mut imports = BTreeMap::new();
     for item in &source.items {
         let syn::Item::Use(item) = item else { continue };
+        if is_test_only(&item.attrs) {
+            continue;
+        }
         let mut leaves = Vec::new();
         use_leaves(&item.tree, &mut Vec::new(), &mut leaves);
         for leaf in leaves {
             let (Some(alias), Some(source_name)) = (leaf.name, leaf.source_name) else {
                 continue;
             };
-            let file = match leaf.path.first().map(String::as_str) {
-                Some("crate") if leaf.path.len() > 1 => {
-                    format!("{SOURCE_ROOT}/{}{MODULE_FILE_SUFFIX}", leaf.path[1..].join("/"))
+            if matches!(leaf.path.first().map(String::as_str), Some("crate" | RUNTIME_CRATE)) {
+                let mut path = leaf.path;
+                if source_name != CORE_SELF {
+                    path.push(source_name);
                 }
-                Some(RUNTIME_CRATE) if leaf.path.len() > 1 => format!(
-                    "{RUNTIME_SOURCE_ROOT}/{}{MODULE_FILE_SUFFIX}",
-                    leaf.path[1..].join("/")
-                ),
-                _ => continue,
-            };
-            let direct = (file.clone(), source_name.clone());
-            let method_owner = format!("{source_name}{QUALIFIER_SEPARATOR}");
-            if sites.contains(&direct)
-                || sites.iter().any(|(site_file, function)| {
-                    site_file == &file && function.starts_with(&method_owner)
-                })
-            {
-                imports.insert(alias, direct);
+                imports.insert(alias, path);
             }
         }
     }
     imports
 }
 
-fn qualified_engine_helper(
+thread_local! {
+    static PUBLIC_REEXPORTS: RefCell<BTreeMap<String, Vec<UseLeaf>>> = RefCell::new(BTreeMap::new());
+}
+
+fn public_reexports(file: &str) -> Vec<UseLeaf> {
+    PUBLIC_REEXPORTS.with(|cache| {
+        if let Some(leaves) = cache.borrow().get(file) {
+            return leaves.clone();
+        }
+        let source = parse(file);
+        let mut leaves = Vec::new();
+        for item in &source.items {
+            let syn::Item::Use(import) = item else { continue };
+            if matches!(import.vis, syn::Visibility::Public(_)) && !is_test_only(&import.attrs) {
+                use_leaves(&import.tree, &mut Vec::new(), &mut leaves);
+            }
+        }
+        cache.borrow_mut().insert(file.to_owned(), leaves.clone());
+        leaves
+    })
+}
+
+fn qualified_engine_helper_site(
     root: &str,
     path: &[String],
     sites: &BTreeSet<(String, String)>,
-) -> Option<String> {
+    visited: &mut BTreeSet<(String, Vec<String>)>,
+) -> Option<(String, String)> {
+    if !visited.insert((root.to_owned(), path.to_vec())) {
+        return None;
+    }
     let root_site = (format!("{root}/{CRATE_ROOT_FILE}"), path.join(QUALIFIER_SEPARATOR));
     if sites.contains(&root_site) {
-        return Some(root_site.1);
+        return Some(root_site);
     }
-    (1..path.len()).find_map(|module_count| {
+    for module_count in 0..path.len() {
         let module = path[..module_count].join("/");
         let function = path[module_count..].join(QUALIFIER_SEPARATOR);
-        [
-            format!("{root}/{module}{MODULE_FILE_SUFFIX}"),
-            format!("{root}/{module}/{MODULE_DIRECTORY_FILE}"),
-        ]
-        .into_iter()
-        .find(|file| sites.contains(&(file.clone(), function.clone())))
-        .map(|_| function)
-    })
+        let files = if module_count == 0 {
+            vec![format!("{root}/{CRATE_ROOT_FILE}")]
+        } else {
+            vec![
+                format!("{root}/{module}{MODULE_FILE_SUFFIX}"),
+                format!("{root}/{module}/{MODULE_DIRECTORY_FILE}"),
+            ]
+        };
+        for file in files {
+            if sites.contains(&(file.clone(), function.clone())) {
+                return Some((file, function));
+            }
+            if !crate_file(&file).is_file() {
+                continue;
+            }
+            for leaf in public_reexports(&file) {
+                let suffix = &path[module_count..];
+                let rest = match leaf.name.as_deref() {
+                    Some(alias) if suffix.first().is_some_and(|part| part.as_str() == alias) => {
+                        &suffix[1..]
+                    }
+                    None => suffix,
+                    _ => continue,
+                };
+                let mut target = leaf.path;
+                if let Some(source_name) = leaf.source_name
+                    && source_name != CORE_SELF
+                {
+                    target.push(source_name);
+                }
+                target.extend_from_slice(rest);
+                let (target_root, target_path) = match target.split_first() {
+                    Some((name, path)) if name == "crate" => (SOURCE_ROOT, path),
+                    Some((name, path)) if name == RUNTIME_CRATE => (RUNTIME_SOURCE_ROOT, path),
+                    _ => continue,
+                };
+                if let Some(site) =
+                    qualified_engine_helper_site(target_root, target_path, sites, visited)
+                {
+                    return Some(site);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn called_engine_helper(
     command_file: &str,
     call: &[String],
-    imports: &BTreeMap<String, (String, String)>,
+    imports: &BTreeMap<String, Vec<String>>,
     sites: &BTreeSet<(String, String)>,
 ) -> Option<String> {
-    let name = call.last()?;
-    let location = match call {
-        [_] => {
-            imports.get(name).cloned().unwrap_or_else(|| (command_file.to_owned(), name.clone()))
+    let (first, rest) = call.split_first()?;
+    let expanded = imports.get(first).map(|prefix| {
+        let mut expanded = prefix.clone();
+        expanded.extend_from_slice(rest);
+        expanded
+    });
+    let path = expanded.as_deref().unwrap_or(call);
+    let (first, rest) = path.split_first()?;
+    let mut visited = BTreeSet::new();
+    match first.as_str() {
+        "crate" => qualified_engine_helper_site(SOURCE_ROOT, rest, sites, &mut visited),
+        RUNTIME_CRATE => {
+            qualified_engine_helper_site(RUNTIME_SOURCE_ROOT, rest, sites, &mut visited)
         }
-        [root, path @ ..] if root == "crate" => {
-            return qualified_engine_helper(SOURCE_ROOT, path, sites);
-        }
-        [root, path @ ..] if root == RUNTIME_CRATE => {
-            return qualified_engine_helper(RUNTIME_SOURCE_ROOT, path, sites);
-        }
-        [module, _] => {
-            if let Some((file, owner)) = imports.get(module) {
-                (file.clone(), format!("{owner}{QUALIFIER_SEPARATOR}{name}"))
-            } else {
-                let direct = format!("{SOURCE_ROOT}/{module}{MODULE_FILE_SUFFIX}");
-                if crate_file(&direct).is_file() {
-                    (direct, name.clone())
-                } else {
-                    (command_file.to_owned(), format!("{module}{QUALIFIER_SEPARATOR}{name}"))
-                }
-            }
-        }
-        _ => return None,
-    };
-    sites.contains(&location).then_some(location.1)
+        _ => qualified_engine_helper_site(SOURCE_ROOT, path, sites, &mut visited).or_else(|| {
+            let location = (command_file.to_owned(), path.join(QUALIFIER_SEPARATOR));
+            sites.contains(&location).then_some(location)
+        }),
+    }
+    .map(|site| site.1)
 }
 
 fn engine_callable_site_count() -> usize {
@@ -2988,6 +3196,120 @@ fn imported_core_helper_bypass_in_command_body_is_detected() {
     assert!(!scan.dispatches);
 }
 
+fn fixture_helper_bypasses(source: &File, command_file: &str) -> Vec<String> {
+    let function = free_functions(source).remove("command").expect("fixture command");
+    let scan = EngineScan::of_body(&function.sig, &function.block);
+    assert!(!scan.dispatches);
+    let imports = imported_engine_helpers(source);
+    let sites = engine_helper_sites();
+    scan.call_paths
+        .iter()
+        .filter_map(|call| called_engine_helper(command_file, call, &imports, &sites))
+        .collect()
+}
+
+#[test]
+fn reexported_runtime_helper_bypass_fails_audit() {
+    let source: File = syn::parse_quote! {
+        fn command() {
+            crate::repository_watch::RepositoryWatchService::subscribe();
+        }
+    };
+    assert_eq!(
+        fixture_helper_bypasses(&source, IPC_COMMAND_MODULE),
+        vec!["RepositoryWatchService::subscribe"]
+    );
+}
+
+#[test]
+fn aliased_reexported_runtime_helper_bypass_fails_audit() {
+    let source: File = syn::parse_quote! {
+        use crate::repository_watch::RepositoryWatchService as Watcher;
+        fn command() {
+            Watcher::subscribe();
+        }
+    };
+    assert_eq!(
+        fixture_helper_bypasses(&source, IPC_COMMAND_MODULE),
+        vec!["RepositoryWatchService::subscribe"]
+    );
+}
+
+#[test]
+fn runtime_method_receiver_bypass_fails_audit() {
+    let source: File = syn::parse_quote! {
+        use crate::repository_watch::RepositoryWatchService;
+        fn command(watcher: &RepositoryWatchService) {
+            watcher.subscribe();
+        }
+    };
+    assert_eq!(
+        fixture_helper_bypasses(&source, IPC_COMMAND_MODULE),
+        vec!["RepositoryWatchService::subscribe"]
+    );
+}
+
+#[test]
+fn cloned_runtime_method_receiver_bypass_fails_audit() {
+    let source: File = syn::parse_quote! {
+        use crate::repository_watch::RepositoryWatchService;
+        fn command(service: State<'_, Arc<RepositoryWatchService>>) {
+            let service = Arc::clone(service.inner());
+            service.subscribe();
+        }
+    };
+    assert_eq!(
+        fixture_helper_bypasses(&source, IPC_COMMAND_MODULE),
+        vec!["RepositoryWatchService::subscribe"]
+    );
+}
+
+#[test]
+fn bound_runtime_helper_bypass_fails_audit() {
+    let source: File = syn::parse_quote! {
+        use crate::repository_watch::RepositoryWatchService;
+        fn command() {
+            let subscribe = RepositoryWatchService::subscribe;
+            subscribe();
+        }
+    };
+    assert_eq!(
+        fixture_helper_bypasses(&source, IPC_COMMAND_MODULE),
+        vec!["RepositoryWatchService::subscribe"]
+    );
+}
+
+#[test]
+fn command_core_glob_import_fails_audit() {
+    let source: File = syn::parse_quote! {
+        use gitvane_core::stack_submission::*;
+        fn command() {
+            submission_push_remote();
+        }
+    };
+    let function = free_functions(&source).remove("command").expect("fixture command");
+    let scan =
+        EngineScan::of_body_with_imports(&function.sig, &function.block, core_imports(&source));
+    assert!(scan.engine_sites > 0);
+    assert!(!scan.dispatches);
+}
+
+#[test]
+fn local_closure_shadowing_core_import_passes_audit() {
+    let source: File = syn::parse_quote! {
+        use gitvane_core::stack_commands::restack_workspace as run;
+        fn command() {
+            let run = || {};
+            run();
+        }
+    };
+    let function = free_functions(&source).remove("command").expect("fixture command");
+    let scan =
+        EngineScan::of_body_with_imports(&function.sig, &function.block, core_imports(&source));
+    assert_eq!(scan.engine_sites, 0);
+    assert!(!scan.dispatches);
+}
+
 #[test]
 fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let imported_helper = "resolve_review_pull_request_id_impl";
@@ -2996,7 +3318,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let imported_source: File = syn::parse_quote! {
         use crate::review_analysis_commands::resolve_review_pull_request_id_impl as resolve;
     };
-    let imported = imported_engine_helpers(&imported_source, &synthetic_sites);
+    let imported = imported_engine_helpers(&imported_source);
     assert_eq!(
         called_engine_helper(
             "src/agent_run_commands.rs",
@@ -3021,7 +3343,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let helper_imports: BTreeMap<_, _> = universe
         .files
         .iter()
-        .map(|file| (file.clone(), imported_engine_helpers(&parse(file), &helpers)))
+        .map(|file| (file.clone(), imported_engine_helpers(&parse(file))))
         .collect();
     let command_core_imports: BTreeMap<_, _> =
         universe.files.iter().map(|file| (file.clone(), core_imports(&parse(file)))).collect();

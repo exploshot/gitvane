@@ -661,11 +661,34 @@ impl GuiBusStore {
             .await
     }
 
+    pub async fn held_run_bus_page(
+        &self,
+        human_id: String,
+        run_id: String,
+        recipient_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::held_run_bus_page(
+                    state.connection()?,
+                    &human_id,
+                    &run_id,
+                    &recipient_id,
+                    after_seq,
+                    limit,
+                )
+            })
+            .await
+    }
+
     pub async fn release_held_bus_delivery(
         &self,
         human_id: String,
         delivery_id: String,
         recipient_id: Option<String>,
+        run_id: Option<String>,
     ) -> Result<Option<String>> {
         self.store
             .with_state(move |state| {
@@ -674,6 +697,7 @@ impl GuiBusStore {
                     &human_id,
                     &delivery_id,
                     recipient_id.as_deref(),
+                    run_id.as_deref(),
                 )
             })
             .await

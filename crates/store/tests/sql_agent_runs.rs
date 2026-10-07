@@ -71,6 +71,7 @@ const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const SESSION_WAKE_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_WAKE_DELIVERY_ID: &str = "session-wake-delivery";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
+const RETIRED_DELIVERY_COUNT: i64 = 3;
 
 #[test]
 fn waiting_migration_83_is_additive_and_reversible() {
@@ -94,7 +95,7 @@ fn waiting_migration_83_is_additive_and_reversible() {
 }
 
 #[test]
-fn session_principal_follows_run_transition_and_survives_reopen() {
+fn session_retirement_resolves_queued_deliveries_and_preserves_history() {
     let directory = scratch();
     let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
     let run_id = run.run.run_id;
@@ -158,6 +159,40 @@ fn session_principal_follows_run_transition_and_survives_reopen() {
         .expect("session principal population")
         .count;
     assert_eq!(session_principals, 1);
+    let session = diesel::sql_query("SELECT id FROM bus_principals WHERE run_id = ? AND kind = 'agent_session' AND retired_at_ms IS NULL")
+        .bind::<Text, _>(run_id.to_hex())
+        .get_result::<PrincipalIdRow>(&mut reopened)
+        .expect("active session inbox");
+    reopened.batch_execute("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('retirement-thread', 'note', 1)")
+        .expect("retirement thread");
+    for state in ["pending", "held", "leased"] {
+        let id = format!("retirement-{state}");
+        diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES (?, 'retirement-thread', ?, 'agent', 'note', 'body', 'digest', ?, 0, 1)")
+            .bind::<Text, _>(&id)
+            .bind::<Text, _>(&session.id)
+            .bind::<Text, _>(&id)
+            .execute(&mut reopened)
+            .expect("retirement message");
+        let lease_time = (state == "leased").then_some(WAITING_RESET_AT_MS);
+        let lease_owner = (state == "leased").then_some("owner");
+        diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, lease_owner, lease_fence, claimed_at_ms, leased_until_ms) SELECT ?, id, seq, ?, ?, ?, ?, ?, ? FROM bus_messages WHERE id = ?")
+            .bind::<Text, _>(format!("delivery-{state}"))
+            .bind::<Text, _>(&session.id)
+            .bind::<Text, _>(state)
+            .bind::<Nullable<Text>, _>(lease_owner)
+            .bind::<Nullable<BigInt>, _>(lease_time.map(|_| 1_i64))
+            .bind::<Nullable<BigInt>, _>(lease_time)
+            .bind::<Nullable<BigInt>, _>(lease_time)
+            .bind::<Text, _>(&id)
+            .execute(&mut reopened)
+            .expect("queued session delivery");
+    }
+    let queued: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE recipient_id = ? AND state IN ('pending', 'held', 'leased')")
+        .bind::<Text, _>(&session.id)
+        .get_result::<RowCount>(&mut reopened)
+        .expect("queued delivery population")
+        .count;
+    assert_eq!(queued, RETIRED_DELIVERY_COUNT);
     let (mut failed, step) =
         advance(&stored, RunState::Failed, RunStepKind::Reconcile, WAITING_STEP_SEQUENCE + 1);
     failed.resume_session_id = None;
@@ -171,6 +206,19 @@ fn session_principal_follows_run_transition_and_survives_reopen() {
         .expect("retired session population")
         .count;
     assert_eq!(retired, 1);
+    let resolved: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE recipient_id = ? AND state = 'refused' AND refusal_reason = 'recipient_retired' AND lease_owner IS NULL AND lease_fence IS NULL AND claimed_at_ms IS NULL AND leased_until_ms IS NULL")
+        .bind::<Text, _>(&session.id)
+        .get_result::<RowCount>(&mut reopened)
+        .expect("retained terminal receipts")
+        .count;
+    assert_eq!(resolved, RETIRED_DELIVERY_COUNT);
+    let history: i64 = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM bus_messages WHERE id LIKE 'retirement-%'",
+    )
+    .get_result::<RowCount>(&mut reopened)
+    .expect("message history")
+    .count;
+    assert_eq!(history, RETIRED_DELIVERY_COUNT);
 }
 
 #[test]
@@ -266,6 +314,12 @@ struct DetachedPrincipal {
 struct RowCount {
     #[diesel(sql_type = BigInt)]
     count: i64,
+}
+
+#[derive(QueryableByName)]
+struct PrincipalIdRow {
+    #[diesel(sql_type = Text)]
+    id: String,
 }
 
 fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {

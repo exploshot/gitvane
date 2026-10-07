@@ -40,6 +40,91 @@ const EXPIRED_BACKLOG_COUNT: i64 = 513;
 const BACKLOG_LEASE_MILLIS: i64 = 1;
 const NO_LEASED_DELIVERIES: i64 = 0;
 const MCP_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+const HELD_SESSION_ID: &str = "held-session";
+const HELD_SESSION_CLI_ID: &str = "session-current";
+
+#[test]
+fn held_run_page_and_release_require_current_session_in_store_operation() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session-current'); INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES ('held-session', 'agent_session', '0123456789abcdef0123456789abcdef', 'session-current', 1); INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES ('held-session', 'hold', 50, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('held-session-thread', 'note', 1); INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('held-session-message', 'held-session-thread', 'held-session', 'agent', 'note', 'body', 'digest', 'held-session-key', 0, 1); INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'held-session-delivery', id, seq, 'held-session', 'held' FROM bus_messages WHERE id = 'held-session-message'")
+        .expect("held session population");
+    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let runtime = runtime();
+    let human = runtime.block_on(bus.register_gui_human()).expect("GUI human");
+    let page = runtime
+        .block_on(bus.held_run_bus_page(
+            human.clone(),
+            MCP_RUN_ID.to_owned(),
+            HELD_SESSION_ID.to_owned(),
+            0,
+            SWEEP_LIMIT,
+        ))
+        .expect("current session held page");
+    assert_eq!(page.len(), EXPECTED_ONE as usize);
+
+    diesel::sql_query("UPDATE agent_runs SET resume_session_id = 'session-next' WHERE run_id = ?")
+        .bind::<Text, _>(MCP_RUN_ID)
+        .execute(&mut connection)
+        .expect("change current session");
+    for result in [
+        runtime
+            .block_on(bus.held_run_bus_page(
+                human.clone(),
+                MCP_RUN_ID.to_owned(),
+                HELD_SESSION_ID.to_owned(),
+                0,
+                SWEEP_LIMIT,
+            ))
+            .map(|_| ()),
+        runtime
+            .block_on(bus.release_held_bus_delivery(
+                human.clone(),
+                "held-session-delivery".to_owned(),
+                Some(HELD_SESSION_ID.to_owned()),
+                Some(MCP_RUN_ID.to_owned()),
+            ))
+            .map(|_| ()),
+    ] {
+        assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    }
+
+    diesel::sql_query("UPDATE agent_runs SET resume_session_id = ? WHERE run_id = ?")
+        .bind::<Text, _>(HELD_SESSION_CLI_ID)
+        .bind::<Text, _>(MCP_RUN_ID)
+        .execute(&mut connection)
+        .expect("restore session binding");
+    diesel::sql_query("UPDATE bus_principals SET retired_at_ms = 2 WHERE id = ?")
+        .bind::<Text, _>(HELD_SESSION_ID)
+        .execute(&mut connection)
+        .expect("retire session");
+    for result in [
+        runtime
+            .block_on(bus.held_run_bus_page(
+                human.clone(),
+                MCP_RUN_ID.to_owned(),
+                HELD_SESSION_ID.to_owned(),
+                0,
+                SWEEP_LIMIT,
+            ))
+            .map(|_| ()),
+        runtime
+            .block_on(bus.release_held_bus_delivery(
+                human,
+                "held-session-delivery".to_owned(),
+                Some(HELD_SESSION_ID.to_owned()),
+                Some(MCP_RUN_ID.to_owned()),
+            ))
+            .map(|_| ()),
+    ] {
+        assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    }
+    let held: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE id = 'held-session-delivery' AND state = 'held'")
+        .get_result::<CountRow>(&mut connection)
+        .expect("unchanged held delivery")
+        .count;
+    assert_eq!(held, EXPECTED_ONE);
+}
 
 #[test]
 fn binding_run_principal_requires_live_fence_and_owner() {

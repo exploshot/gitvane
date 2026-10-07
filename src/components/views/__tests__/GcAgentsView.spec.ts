@@ -130,6 +130,31 @@ describe('GcAgentsView', () => {
     expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
   })
 
+  it('keeps the run inbox mode available when a stale session held page fails', async () => {
+    const runId = agentRun().runId
+    const sessionId = 'stale-session'
+    busMocks.getAgentBusMailboxes.mockResolvedValue([
+      { principalId: runId, kind: 'agentRun', mode: 'accept' },
+      { principalId: sessionId, kind: 'agentSession', mode: 'hold' },
+    ])
+    busMocks.listAgentBusHeldDeliveries.mockImplementation(async (_runId, page) => {
+      if (page.recipient === sessionId) {
+        throw new AgentBusApiError({ code: 'agent_bus_grant_denied', message: 'stale session' })
+      }
+      return { rows: [], nextSeq: 0, hasMore: false }
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(busMocks.listAgentBusHeldDeliveries).toHaveBeenCalledTimes(2)
+    expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
+    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.heldUnavailable)
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('refuse')
+    await flushPromises()
+    expect(busMocks.setAgentBusMailboxMode).toHaveBeenCalledWith(runId, runId, 'refuse')
+  })
+
   it('reloads the persisted mailbox mode after a revision arrives during a write', async () => {
     const runId = agentRun().runId
     let finishWrite: (() => void) | undefined

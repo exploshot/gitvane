@@ -4636,6 +4636,44 @@ async fn mailbox_mode_write_refuses_grant_revoked_after_admission() {
 }
 
 #[tokio::test]
+async fn mailbox_read_refuses_grant_revoked_after_admission() {
+    let fixture = fixture().await;
+    let request = request(&fixture.path);
+    let run_id = request.run_id;
+    fixture.services.admit_queued_for_test(request).await.expect("queued run");
+    let principal = BusPrincipalId(run_id.to_hex());
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1)")
+        .bind::<Text, _>(&principal.0)
+        .bind::<Text, _>(run_id.to_hex())
+        .execute(&mut connection)
+        .expect("run principal");
+    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'hold', 50, 1)")
+        .bind::<Text, _>(&principal.0)
+        .execute(&mut connection)
+        .expect("run mailbox");
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    bus.register_gui_human().await.expect("GUI human");
+    let before = fixture
+        .services
+        .get_run_bus_mailboxes(bus.clone(), run_id)
+        .await
+        .expect("admitted mailboxes");
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].principal_id, principal);
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    let scope = Arc::clone(&fixture.scope);
+    let result = fixture
+        .services
+        .get_run_bus_mailboxes_after_for_test(bus, run_id, async move {
+            assert!(scope.remove(&identity).expect("revoke grant").is_some());
+        })
+        .await;
+    assert!(matches!(result, Err(Error::RepositoryNotInSession { .. })));
+}
+
+#[tokio::test]
 async fn queued_idempotent_retry_checks_revoked_grant_before_returning() {
     let fixture = fixture().await;
     let request = request(&fixture.path);

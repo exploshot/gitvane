@@ -39,6 +39,7 @@ export const AGENT_BUS_COPY = {
   releaseHeld: 'Release held message',
   heldMessages: 'Held messages',
   moreHeld: 'Load more held messages',
+  heldUnavailable: 'Held messages could not be loaded for every inbox.',
   receipt: 'Delivery receipts',
   deliveryState: {
     pending: 'Pending',

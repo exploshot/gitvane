@@ -386,7 +386,8 @@ impl BusService {
         human: BusPrincipalId,
         delivery_id: BusDeliveryId,
     ) -> Result<bool> {
-        let released = self.store.release_held_bus_delivery(human.0, delivery_id.0, None).await?;
+        let released =
+            self.store.release_held_bus_delivery(human.0, delivery_id.0, None, None).await?;
         if let Some(recipient) = &released {
             self.notify_with_run(recipient).await?;
         }
@@ -497,8 +498,18 @@ impl BusService {
         run_id: AgentRunId,
         request: BusPageRequest,
     ) -> Result<BusPage> {
-        self.require_run_mailbox(run_id, &request.recipient).await?;
-        self.held_page_by_human(self.gui_human()?, request).await
+        validate_page(&request)?;
+        let rows = self
+            .store
+            .held_run_bus_page(
+                self.gui_human()?.0,
+                run_id.to_hex(),
+                request.recipient.0,
+                request.after_seq,
+                request.limit + BUS_PAGE_PROBE,
+            )
+            .await?;
+        page_from_rows(rows, request.after_seq, request.limit)
     }
 
     pub async fn release_held_run_delivery(
@@ -507,32 +518,19 @@ impl BusService {
         principal: BusPrincipalId,
         delivery_id: BusDeliveryId,
     ) -> Result<bool> {
-        self.require_run_mailbox(run_id, &principal).await?;
         let released = self
             .store
-            .release_held_bus_delivery(self.gui_human()?.0, delivery_id.0, Some(principal.0))
+            .release_held_bus_delivery(
+                self.gui_human()?.0,
+                delivery_id.0,
+                Some(principal.0),
+                Some(run_id.to_hex()),
+            )
             .await?;
         if let Some(recipient) = &released {
             self.notify_with_run(recipient).await?;
         }
         Ok(released.is_some())
-    }
-
-    async fn require_run_mailbox(
-        &self,
-        run_id: AgentRunId,
-        principal: &BusPrincipalId,
-    ) -> Result<()> {
-        if self
-            .run_mailboxes(run_id)
-            .await?
-            .iter()
-            .any(|mailbox| &mailbox.principal_id == principal)
-        {
-            Ok(())
-        } else {
-            Err(reject(AgentBusRejection::GrantDenied))
-        }
     }
 
     pub async fn sweep_retention(&self) -> Result<u32> {

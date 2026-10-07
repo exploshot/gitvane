@@ -30,7 +30,7 @@ use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_bus::{
-    BusDeliveryId, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
+    BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunPage,
@@ -2379,6 +2379,40 @@ impl RunServices {
         Ok(admission)
     }
 
+    pub async fn get_run_bus_mailboxes(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+    ) -> Result<Vec<BusMailbox>> {
+        self.get_run_bus_mailboxes_after(bus, run_id, std::future::ready(())).await
+    }
+
+    async fn get_run_bus_mailboxes_after(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+        after_admission: impl Future<Output = ()>,
+    ) -> Result<Vec<BusMailbox>> {
+        let admission = self.bus_admission(run_id).await?;
+        after_admission.await;
+        let scope = Arc::clone(&self.scope);
+        tokio::task::spawn_blocking(move || {
+            scope.with_valid_admission(&admission, || block_on(bus.run_mailboxes(run_id)))
+        })
+        .await
+        .map_err(|_| persistence())?
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn get_run_bus_mailboxes_after_for_test(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+        after_admission: impl Future<Output = ()>,
+    ) -> Result<Vec<BusMailbox>> {
+        self.get_run_bus_mailboxes_after(bus, run_id, after_admission).await
+    }
+
     pub async fn set_run_bus_mailbox_mode(
         &self,
         bus: BusService,
@@ -2428,8 +2462,14 @@ impl RunServices {
         run_id: AgentRunId,
         request: BusPageRequest,
     ) -> Result<BusPage> {
-        self.bus_admission(run_id).await?;
-        bus.held_run_page(run_id, request).await
+        let admission = self.bus_admission(run_id).await?;
+        let scope = Arc::clone(&self.scope);
+        let bus = bus.clone();
+        tokio::task::spawn_blocking(move || {
+            scope.with_valid_admission(&admission, || block_on(bus.held_run_page(run_id, request)))
+        })
+        .await
+        .map_err(|_| persistence())?
     }
 
     pub async fn release_held_run_bus_delivery(

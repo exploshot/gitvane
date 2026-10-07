@@ -30,12 +30,15 @@ async function refresh(runId: AgentRunId): Promise<void> {
   failure.value = null
   try {
     const loaded = await getAgentBusMailboxes(runId)
-    const pages = await Promise.all(loaded.map(async mailbox => [mailbox.principalId, await listAgentBusHeldDeliveries(runId, {
+    if (generation !== current) return
+    mailboxes.value = loaded
+    loading.value = false
+    const pages = await Promise.allSettled(loaded.map(async mailbox => [mailbox.principalId, await listAgentBusHeldDeliveries(runId, {
       recipient: mailbox.principalId, afterSeq: AGENT_BUS_INITIAL_SEQUENCE, limit: AGENT_BUS_PAGE_LIMIT,
     })] as const))
     if (generation === current) {
-      mailboxes.value = loaded
-      heldPages.value = Object.fromEntries(pages)
+      heldPages.value = Object.fromEntries(pages.flatMap(page => page.status === 'fulfilled' ? [page.value] : []))
+      if (pages.some(page => page.status === 'rejected')) failure.value = AGENT_BUS_COPY.heldUnavailable
     }
   } catch (reason) {
     if (generation === current) failure.value = failureText(reason)

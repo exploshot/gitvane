@@ -78,8 +78,7 @@ pub async fn get_agent_bus_mailboxes(
     state: State<'_, BusService>,
     runs: State<'_, Arc<RunServices>>,
 ) -> Result<Vec<BusMailbox>, IpcError> {
-    runs.get(run_id).await?;
-    Ok(state.run_mailboxes(run_id).await?)
+    Ok(runs.get_run_bus_mailboxes(state.inner().clone(), run_id).await?)
 }
 
 #[tauri::command]

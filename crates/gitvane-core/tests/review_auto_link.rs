@@ -295,7 +295,7 @@ async fn resolve_review_tab_repository_impl<F>(
     admitted_worktree: F,
 ) -> Result<(RecordId, String, Vec<shared_errors::Error>), shared_errors::Error>
 where
-    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error>,
+    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error> + Sync,
 {
     resolve_review_tab_repository_core(
         store,

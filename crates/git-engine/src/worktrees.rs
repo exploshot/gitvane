@@ -209,6 +209,10 @@ struct RemovalProvenance {
     token: String,
 }
 
+struct ValidatedRemovalProvenance {
+    staged_checkout_present: bool,
+}
+
 struct AddRollback<'a> {
     name: &'a str,
     branch_name: &'a str,
@@ -1830,17 +1834,33 @@ fn recover_staged_removals(
                 checkout_parents.insert(parent.to_path_buf());
                 recover_staged_admin(&record, &marker)?
             }
-            RemovalRecordRead::Provenance(provenance)
-                if validated_removal_provenance(repo, &marker, &provenance)? =>
-            {
-                let parent = provenance.original_checkout.parent().ok_or_else(|| {
-                    invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
-                })?;
-                checkout_parents.insert(parent.to_path_buf());
-                remove_staged_directory(&provenance.staging_directory)
-                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                remove_removal_record(&marker, PRUNE_OPERATION)?;
-                Some(path_as_string(&provenance.staging_directory, PRUNE_OPERATION)?)
+            RemovalRecordRead::Provenance(provenance) => {
+                if let Some(validated) = validated_removal_provenance(repo, &marker, &provenance)? {
+                    let parent = provenance.original_checkout.parent().ok_or_else(|| {
+                        invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
+                    })?;
+                    checkout_parents.insert(parent.to_path_buf());
+                    let removed = if validated.staged_checkout_present {
+                        remove_staged_directory(&provenance.staging_directory)
+                            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                        true
+                    } else {
+                        crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                            &provenance.staging_directory,
+                            Some(REMOVAL_PROVENANCE_FILE),
+                            MACOS_FINDER_FILE,
+                        )
+                        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+                    };
+                    if removed {
+                        remove_removal_record(&marker, PRUNE_OPERATION)?;
+                        Some(path_as_string(&provenance.staging_directory, PRUNE_OPERATION)?)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
             }
             _ => None,
         };
@@ -2060,64 +2080,22 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
 }
 
 fn remove_recorded_staging_directory(path: &Path) -> Result<bool, Error> {
-    let mut finder_file = None;
-    let entries = match std::fs::read_dir(path) {
-        Ok(entries) => entries,
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return Ok(false);
-        }
-        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-    };
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-        };
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-        };
-        if entry.file_name() != std::ffi::OsStr::new(MACOS_FINDER_FILE) || !file_type.is_file() {
-            return Ok(false);
-        }
-        finder_file = Some(entry.path());
-    }
-    if let Some(finder_file) = finder_file {
-        match std::fs::remove_file(finder_file) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-        }
-    }
-    match std::fs::remove_dir(path) {
-        Ok(()) => Ok(true),
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound
-            ) =>
-        {
-            Ok(false)
-        }
-        Err(error) => Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-    }
+    crate::staged_directory_removal::remove_staged_directory_without_checkout(
+        path,
+        None,
+        MACOS_FINDER_FILE,
+    )
+    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))
 }
 
 fn validated_removal_provenance(
     repo: &Repository,
     marker: &Path,
     provenance: &RemovalProvenance,
-) -> Result<bool, Error> {
+) -> Result<Option<ValidatedRemovalProvenance>, Error> {
     let marker_name = marker.file_name().and_then(|name| name.to_str());
     let Some(name) = marker_name.filter(|name| name.starts_with(REMOVAL_STAGING_PREFIX)) else {
-        return Ok(false);
+        return Ok(None);
     };
     let identity = repo
         .commondir()
@@ -2137,7 +2115,7 @@ fn validated_removal_provenance(
         || !absolute_normal_path(&provenance.admin)
         || !absolute_normal_path(&provenance.staging_directory)
     {
-        return Ok(false);
+        return Ok(None);
     }
     let staging_root = provenance
         .staging_directory
@@ -2151,7 +2129,7 @@ fn validated_removal_provenance(
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
             ) =>
         {
-            return Ok(false);
+            return Ok(None);
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
@@ -2163,12 +2141,12 @@ fn validated_removal_provenance(
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
             ) =>
         {
-            return Ok(false);
+            return Ok(None);
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
     if !root_metadata.is_dir() || !staging_metadata.is_dir() {
-        return Ok(false);
+        return Ok(None);
     }
     let checkout_parent = provenance
         .original_checkout
@@ -2181,7 +2159,7 @@ fn validated_removal_provenance(
         .canonicalize()
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     if canonical_staging_root != canonical_parent.join(REMOVAL_STAGING_DIRECTORY) {
-        return Ok(false);
+        return Ok(None);
     }
     let token_path = provenance.staging_directory.join(REMOVAL_PROVENANCE_FILE);
     let token_metadata = match std::fs::symlink_metadata(&token_path) {
@@ -2192,7 +2170,7 @@ fn validated_removal_provenance(
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
             ) =>
         {
-            return Ok(false);
+            return Ok(None);
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
@@ -2202,19 +2180,20 @@ fn validated_removal_provenance(
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
             != provenance.token
     {
-        return Ok(false);
+        return Ok(None);
     }
     let staged_checkout = provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY);
-    match std::fs::symlink_metadata(&staged_checkout) {
+    let staged_checkout_present = match std::fs::symlink_metadata(&staged_checkout) {
         Ok(metadata) if metadata.is_dir() => {
             if !staged_checkout_gitlink_matches(
                 &staged_checkout.join(GITLINK_FILE),
                 &provenance.admin,
             )? {
-                return Ok(false);
+                return Ok(None);
             }
+            true
         }
-        Ok(_) => return Ok(false),
+        Ok(_) => return Ok(None),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             for entry in std::fs::read_dir(&provenance.staging_directory)
                 .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
@@ -2225,13 +2204,14 @@ fn validated_removal_provenance(
                 if name.as_os_str() != std::ffi::OsStr::new(REMOVAL_PROVENANCE_FILE)
                     && name.as_os_str() != std::ffi::OsStr::new(MACOS_FINDER_FILE)
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
+            false
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-    }
-    Ok(true)
+    };
+    Ok(Some(ValidatedRemovalProvenance { staged_checkout_present }))
 }
 
 fn staged_checkout_gitlink_matches(gitlink_path: &Path, admin: &Path) -> Result<bool, Error> {

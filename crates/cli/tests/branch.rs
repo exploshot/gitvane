@@ -547,6 +547,28 @@ fn branch_hygiene_cleanup_reports_unavailable_bytes_for_missing_worktree() {
 }
 
 #[test]
+fn branch_hygiene_cleanup_plain_text_reports_unavailable_bytes_for_missing_worktree() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-missing", &head_commit, false).unwrap();
+    let worktree = fixture.temp.path().join("landed-missing-worktree");
+    let worktree_text = worktree.to_str().unwrap();
+    let (add_exit, add_reply) =
+        json_in(&fixture.path, ["worktree", "add", worktree_text, "--branch", "landed-missing"]);
+    assert_eq!(add_exit, 0, "{add_reply}");
+    std::fs::remove_dir_all(&worktree).unwrap();
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    let human = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        human.contains(&format!("Removed worktree {worktree_text} (logical bytes unavailable)"))
+    );
+}
+
+#[test]
 fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();

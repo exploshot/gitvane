@@ -634,6 +634,127 @@ fn remove_staged_directory_retries_after_injected_directory_not_empty_with_concu
 
 #[cfg(unix)]
 #[test]
+fn prune_staging_without_checkout_preserves_directory_added_after_validation() {
+    let fixture = build_fixture("prune-staging-concurrent-checkout");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}concurrent"));
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(staged.join(REMOVAL_PROVENANCE_FILE), b"validated").unwrap();
+    std::fs::write(staged.join(MACOS_FINDER_FILE), b"finder").unwrap();
+    let added_checkout = staged.join(STAGED_CHECKOUT_DIRECTORY);
+    let recovered =
+        git_engine::staged_directory_removal::remove_staged_directory_without_checkout_with(
+            &staged,
+            Some(REMOVAL_PROVENANCE_FILE),
+            MACOS_FINDER_FILE,
+            |directory, name| {
+                rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())?;
+                if name == std::ffi::OsStr::new(MACOS_FINDER_FILE) {
+                    std::fs::create_dir(&added_checkout)?;
+                    std::fs::write(added_checkout.join("keep"), b"unrelated")?;
+                }
+                Ok(())
+            },
+            |parent, name| {
+                rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
+                    .map_err(std::io::Error::from)
+            },
+        )
+        .unwrap();
+
+    assert!(!recovered);
+    assert!(added_checkout.join("keep").is_file());
+    assert!(staged.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_staging_without_checkout_does_not_delete_symlink_replacement_target() {
+    let fixture = build_fixture("prune-staging-symlink-swap");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}swapped"));
+    let moved = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}moved"));
+    let victim = fixture.path.join("victim");
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::create_dir(&victim).unwrap();
+    for directory in [&staged, &victim] {
+        std::fs::write(directory.join(REMOVAL_PROVENANCE_FILE), b"provenance").unwrap();
+        std::fs::write(directory.join(MACOS_FINDER_FILE), b"finder").unwrap();
+    }
+
+    let mut swapped = false;
+    let recovered =
+        git_engine::staged_directory_removal::remove_staged_directory_without_checkout_with(
+            &staged,
+            Some(REMOVAL_PROVENANCE_FILE),
+            MACOS_FINDER_FILE,
+            |directory, name| {
+                if !swapped {
+                    std::fs::rename(&staged, &moved)?;
+                    std::os::unix::fs::symlink(&victim, &staged)?;
+                    swapped = true;
+                }
+                rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())
+                    .map_err(std::io::Error::from)
+            },
+            |parent, name| {
+                rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
+                    .map_err(std::io::Error::from)
+            },
+        )
+        .unwrap();
+
+    assert!(swapped);
+    assert!(!recovered);
+    assert!(std::fs::symlink_metadata(&staged).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(victim.join(REMOVAL_PROVENANCE_FILE)).unwrap(), b"provenance");
+    assert_eq!(std::fs::read(victim.join(MACOS_FINDER_FILE)).unwrap(), b"finder");
+    assert!(!moved.join(REMOVAL_PROVENANCE_FILE).exists());
+    assert!(!moved.join(MACOS_FINDER_FILE).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_recorded_staging_does_not_delete_symlink_replacement_target() {
+    let fixture = build_fixture("prune-recorded-staging-symlink-swap");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}recorded"));
+    let moved = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}moved"));
+    let victim = fixture.path.join("victim");
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::create_dir(&victim).unwrap();
+    for directory in [&staged, &victim] {
+        std::fs::write(directory.join(MACOS_FINDER_FILE), b"finder").unwrap();
+    }
+
+    let mut swapped = false;
+    let recovered =
+        git_engine::staged_directory_removal::remove_staged_directory_without_checkout_with(
+            &staged,
+            None,
+            MACOS_FINDER_FILE,
+            |directory, name| {
+                if !swapped {
+                    std::fs::rename(&staged, &moved)?;
+                    std::os::unix::fs::symlink(&victim, &staged)?;
+                    swapped = true;
+                }
+                rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())
+                    .map_err(std::io::Error::from)
+            },
+            |parent, name| {
+                rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
+                    .map_err(std::io::Error::from)
+            },
+        )
+        .unwrap();
+
+    assert!(swapped);
+    assert!(!recovered);
+    assert!(std::fs::symlink_metadata(&staged).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(victim.join(MACOS_FINDER_FILE)).unwrap(), b"finder");
+    assert!(!moved.join(MACOS_FINDER_FILE).exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn remove_worktree_waits_for_repository_lease() {
     let fixture = build_fixture("remove-waits-for-lease");
     let added = git_engine::add_worktree(
@@ -1342,6 +1463,55 @@ fn prune_removes_validated_staging_parent_and_marker_after_checkout_disappears()
     assert!(!recovery.exists());
 }
 
+#[test]
+fn prune_refuses_directory_disguised_as_allowed_staging_sidecar() {
+    let fixture = build_fixture("prune-directory-sidecar");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let checkout = PathBuf::from(added.worktree.path);
+    let staging_root = checkout.parent().unwrap().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir_all(&staging_root).unwrap();
+    let stage = staging_root.join(RECOVERABLE_STAGE_NAME);
+    std::fs::create_dir(&stage).unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), RECOVERABLE_STAGE_NAME).unwrap();
+    let unexpected = stage.join(MACOS_FINDER_FILE);
+    std::fs::create_dir(&unexpected).unwrap();
+    std::fs::write(unexpected.join("keep"), b"unrelated").unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(RECOVERABLE_STAGE_NAME);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": fixture.repo.commondir().canonicalize().unwrap(),
+            "original_checkout": checkout,
+            "admin": admin,
+            "staging_directory": stage,
+            "token": RECOVERABLE_STAGE_NAME,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&checkout).unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert_eq!(result.pruned_registrations.len(), EXPECTED_PRUNED_WORKTREE_COUNT);
+    let mut expected =
+        vec![stage.to_string_lossy().into_owned(), marker.to_string_lossy().into_owned()];
+    expected.sort();
+    assert_eq!(result.unrecovered_staged_paths, expected);
+    assert!(unexpected.join("keep").is_file());
+    assert!(marker.is_file());
+}
+
 fn assert_prune_continues_after_unrecoverable_staged_gitlink(
     fixture_name: &str,
     gitlink_contents: Option<&[u8]>,
@@ -1421,7 +1591,7 @@ fn prune_reports_staged_checkout_with_invalid_gitlink_and_recovers_other_marker(
 }
 
 #[test]
-fn prune_retains_staging_marker_with_foreign_repository_identity() {
+fn prune_reports_invalid_marker_outside_known_worktree_parents() {
     let fixture = build_fixture("prune-foreign-removal-marker");
     let outside = tempfile::tempdir().unwrap();
     let staging_root = outside.path().join(REMOVAL_STAGING_DIRECTORY);
@@ -1451,8 +1621,9 @@ fn prune_retains_staging_marker_with_foreign_repository_identity() {
     assert!(stage.is_dir());
     assert!(marker.is_file());
 
-    git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 
+    assert_eq!(pruned.unrecovered_staged_paths, vec![marker.to_string_lossy().into_owned()]);
     assert!(stage.is_dir());
     assert!(marker.is_file());
 }

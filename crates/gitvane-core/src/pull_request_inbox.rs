@@ -517,9 +517,18 @@ async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: Pr
         let lock = gate.account_lock(&account.id.connection_id).await;
         let _held = lock.lock().await;
         let now = clock.unix_seconds()?;
-        if !gate.account_poll_due(&account.id.connection_id, now).await {
+        let claim = store
+            .claim_pull_request_inbox_poll(
+                account.id.provider_account_id.clone(),
+                now,
+                MIN_PR_INBOX_POLL_SECONDS,
+            )
+            .await?;
+        if !claim.claimed {
+            gate.schedule_account_poll(&account.id.connection_id, claim.next_poll_at).await;
             continue;
         }
+        gate.schedule_account_poll(&account.id.connection_id, claim.next_poll_at).await;
         let poll_interval = match &account.source {
             Ok(source) => {
                 let polled = poll_account(store, &account.id, source, clock).await?;
@@ -537,6 +546,9 @@ async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: Pr
         let next_poll = scheduled_at.checked_add(i64::from(poll_interval)).ok_or_else(|| {
             Error::Validation { reason: POLL_SCHEDULE_UNREPRESENTABLE.to_owned() }
         })?;
+        let next_poll = store
+            .extend_pull_request_inbox_poll(account.id.provider_account_id.clone(), next_poll)
+            .await?;
         gate.schedule_account_poll(&account.id.connection_id, next_poll).await;
     }
     let now = clock.unix_seconds()?;

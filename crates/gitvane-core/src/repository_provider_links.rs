@@ -40,7 +40,7 @@ const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
 const DEFAULT_SSH_PORT: u16 = 22;
 const DEFAULT_HTTPS_PORT: u16 = 443;
 const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
-const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
+const LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE: &str = "local repository has no available worktree";
 const REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED: &str =
     "remote branch review repository identity changed during inspection";
 
@@ -605,22 +605,40 @@ pub async fn resolve_reverse_link_for_remote_url(
         .await
 }
 
-pub async fn resolve_local_repository_id_with_admission<A: ReviewTabRepositoryAdmission>(
+pub async fn resolve_local_repository_id(
     store: &store::SqlStore,
     local_repository_id: &str,
-    admission: &A,
 ) -> Result<LocalRepositoryIdResolution, Error> {
     let id = store::RecordId::parse(local_repository_id)?;
     let Some(repository) = store.find_repository(id).await? else {
         return Ok(LocalRepositoryIdResolution::Unavailable { reason: LOCAL_REPOSITORY_NOT_FOUND });
     };
-    let Some(repo_path) = admission.worktree(Path::new(repository.canonical_git_dir.as_str()))?
-    else {
-        return Ok(LocalRepositoryIdResolution::Unavailable {
-            reason: LOCAL_REPOSITORY_NOT_ADMITTED,
-        });
+    let common = Path::new(repository.canonical_git_dir.as_str());
+    Ok(match validated_local_worktree(common) {
+        Ok(repo_path) => LocalRepositoryIdResolution::Resolved { repo_path },
+        Err(unavailable) => unavailable,
+    })
+}
+
+fn validated_local_worktree(common: &Path) -> Result<String, LocalRepositoryIdResolution> {
+    let unavailable = || LocalRepositoryIdResolution::Unavailable {
+        reason: LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE,
     };
-    Ok(LocalRepositoryIdResolution::Resolved { repo_path })
+    let common = common.canonicalize().map_err(|_| unavailable())?;
+    let common_path = common.to_str().ok_or_else(unavailable)?;
+    let worktrees = git_engine::list_worktrees(common_path).map_err(|_| unavailable())?;
+    for worktree in worktrees {
+        if worktree.unavailable_reason.is_some() {
+            continue;
+        }
+        let path = Path::new(&worktree.path).canonicalize().map_err(|_| unavailable())?;
+        let repo_path = path.to_str().ok_or_else(unavailable)?;
+        let metadata = git_engine::repository_metadata(repo_path).map_err(|_| unavailable())?;
+        if metadata.common() == common.as_path() {
+            return Ok(repo_path.to_owned());
+        }
+    }
+    Err(unavailable())
 }
 
 fn now_unix_seconds() -> shared_errors::Result<i64> {

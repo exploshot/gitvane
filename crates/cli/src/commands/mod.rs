@@ -392,6 +392,9 @@ pub(crate) async fn run_with_placement(
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
         Command::Pr { command } if command.detached() => return pr::run_global(command).await,
+        Command::Pr { command: pr::PrCommand::Link { command: pr::LinkCommand::Resolve } } => {
+            return pr::run_resolve(global).await;
+        }
         other => other,
     };
     let target = Target::open_leased(global, lease).await?;

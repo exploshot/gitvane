@@ -12,7 +12,7 @@ use gitvane_core::saved_pr_views::{
 };
 use providers::contract::time::SystemClock;
 use serde::de::DeserializeOwned;
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{
     PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest, SavedPrInboxFilterInput,
@@ -20,6 +20,7 @@ use shared_types::pull_request_inbox::{
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use workspace_runtime::jobs::MutationInterruption;
 
+use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -200,7 +201,8 @@ impl PrCommand {
             Self::Inbox { .. }
                 | Self::View { .. }
                 | Self::Link {
-                    command: LinkCommand::Local { remote_url: Some(_), local_repository_id: None },
+                    command: LinkCommand::Local { remote_url: Some(_), local_repository_id: None }
+                        | LinkCommand::Local { remote_url: None, local_repository_id: Some(_) },
                 }
         )
     }
@@ -283,7 +285,54 @@ pub async fn run_global(command: PrCommand) -> Result<Output, Failure> {
         PrCommand::Link {
             command: LinkCommand::Local { remote_url: Some(remote_url), local_repository_id: None },
         } => run_reverse_link(&sql, &remote_url).await,
+        PrCommand::Link {
+            command: LinkCommand::Local { remote_url: None, local_repository_id: Some(id) },
+        } => run_local_repository_id(&sql, &id).await,
         _ => Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into()),
+    }
+}
+
+async fn run_local_repository_id(sql: &store::SqlStore, id: &str) -> Result<Output, Failure> {
+    let result =
+        gitvane_core::repository_provider_links::resolve_local_repository_id(sql, id).await?;
+    Output::new("pr.link.local", &result, crate::views::pr_local_repository(&result))
+}
+
+fn unavailable_link() -> Result<Output, Failure> {
+    let result = shared_types::ForwardRepositoryLinkOutcome {
+        resolution: shared_types::ForwardRepositoryLinkResolution::Unavailable,
+        unrecognized_remotes: Vec::new(),
+        unconnected_hosts: Vec::new(),
+    };
+    Output::new("pr.link.resolve", &result, crate::views::pr_link(&result))
+}
+
+fn unavailable_target_failure(error: &Failure) -> bool {
+    matches!(error.class(), ErrorClass::NotFound | ErrorClass::Transport)
+        || matches!(error, Failure::Remote { .. })
+        || matches!(
+            error,
+            Failure::Local(
+                Error::Repo { .. }
+                    | Error::Git { .. }
+                    | Error::Worktree { .. }
+                    | Error::RemoteTransport { .. }
+                    | Error::Validation { .. }
+            )
+        )
+}
+
+pub async fn run_resolve(global: &GlobalArgs) -> Result<Output, Failure> {
+    let target = match Target::open(global).await {
+        Ok(target) => target,
+        Err(error) if unavailable_target_failure(&error) => return unavailable_link(),
+        Err(error) => return Err(error),
+    };
+    let result = run(PrCommand::Link { command: LinkCommand::Resolve }, &target).await;
+    match Failure::settle(result, target.close().await) {
+        Ok(output) => Ok(output),
+        Err(error) if unavailable_target_failure(&error) => unavailable_link(),
+        Err(error) => Err(error),
     }
 }
 
@@ -506,36 +555,6 @@ fn branch_request(
     })
 }
 
-struct CliRepositoryAdmission {
-    common: std::path::PathBuf,
-    path: String,
-}
-
-impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission
-    for CliRepositoryAdmission
-{
-    fn worktree(&self, git_dir: &std::path::Path) -> Result<Option<String>, Error> {
-        Ok((git_dir == self.common).then(|| self.path.clone()))
-    }
-
-    fn discover(
-        &self,
-        repo_path: String,
-        git_dir: String,
-    ) -> gitvane_core::repository_provider_links::ReviewFuture<
-        '_,
-        gitvane_core::repository_provider_links::RepositoryLinkDiscovery,
-        Error,
-    > {
-        Box::pin(async move {
-            gitvane_core::repository_provider_links::repository_link_discovery(
-                std::path::Path::new(&repo_path),
-                std::path::Path::new(&git_dir),
-            )
-        })
-    }
-}
-
 async fn run_link(
     command: LinkCommand,
     local: &Local,
@@ -556,22 +575,7 @@ async fn run_link(
             run_reverse_link(sql, &remote_url).await
         }
         LinkCommand::Local { remote_url: None, local_repository_id: Some(id) } => {
-            let admission = CliRepositoryAdmission {
-                common: local.admission()?.common().to_path_buf(),
-                path: local
-                    .path()
-                    .to_str()
-                    .ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_INVALID.to_owned(),
-                    })?
-                    .to_owned(),
-            };
-            let result =
-                gitvane_core::repository_provider_links::resolve_local_repository_id_with_admission(
-                    sql, &id, &admission,
-                )
-                .await?;
-            Output::new("pr.link.local", &result, crate::views::pr_local_repository(&result))
+            run_local_repository_id(sql, &id).await
         }
         LinkCommand::Local { .. } => {
             Err(Error::Validation { reason: LINK_LOCAL_INPUT_REQUIRED.to_owned() }.into())

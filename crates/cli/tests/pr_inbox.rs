@@ -26,6 +26,7 @@ const PROVIDER_HOST: &str = "github.com";
 const PROVIDER_ORIGIN: &str = "https://github.com:443";
 const FILTER_NAME: &str = "Needles";
 const VIEW_NAME: &str = "Shared name";
+const PROVIDER_POLL_INTERVAL_SECONDS: u64 = 3_600;
 
 fn json_command(data_dir: &Path, arguments: &[&str]) -> (i32, Value) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -450,6 +451,98 @@ fn local_link_lookup_reports_typed_unavailable_state() {
     assert_eq!(remote["result"]["kind"], "unconnectedHost");
 }
 
+#[test]
+fn local_link_lookup_uses_stored_repository_outside_selected_checkout() {
+    let linked = crate::common::repository();
+    let selected = crate::common::repository();
+    let data_dir = linked.temp.path().join("app");
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let registered = runtime
+        .block_on(
+            sql.register_pull_request_cache(store::PullRequestCacheRegistration {
+                provider_kind: StoredProviderKind::GitHub,
+                deployment: StoredDeployment::Cloud,
+                host: ProviderHost::parse(PROVIDER_HOST).expect("provider host"),
+                origin: PROVIDER_ORIGIN.to_owned(),
+                remote_account_id: ACCOUNT_ONE.to_owned(),
+                credential_reference: CredentialReference::parse("keychain:github.com/one")
+                    .expect("credential reference"),
+                login: Some(ACCOUNT_ONE.to_owned()),
+                remote_repository_id: "linked-repository".to_owned(),
+                display_name: "linked".to_owned(),
+                full_path: "owner/linked".to_owned(),
+            }),
+        )
+        .expect("registered provider repository");
+    let git_dir = linked.repo.path().to_str().expect("git directory");
+    let provider_account_id = registered.account.id.as_str().to_owned();
+    runtime
+        .block_on(gitvane_core::repository_provider_links::persist_forward_link(
+            &sql,
+            git_dir.to_owned(),
+            registered.repository,
+            shared_types::LinkedProviderRepository {
+                provider_account_id,
+                host: PROVIDER_HOST.to_owned(),
+                full_path: "owner/linked".to_owned(),
+            },
+        ))
+        .expect("linked repository");
+    let repository = runtime
+        .block_on(sql.find_repository_by_canonical_git_dir(
+            store::LocalDirectoryPath::parse(git_dir).expect("stored git directory"),
+        ))
+        .expect("repository lookup")
+        .expect("stored repository");
+    drop(sql);
+
+    let (exit, result) = json_command(
+        &data_dir,
+        &[
+            "pr",
+            "link",
+            "local",
+            "--local-repository-id",
+            repository.id.as_str(),
+            "--repo",
+            selected.path.to_str().expect("selected repository path"),
+        ],
+    );
+    assert_eq!(exit, 0, "{result}");
+    assert_eq!(result["result"]["kind"], "resolved");
+    assert_eq!(result["result"]["repoPath"], linked.path.to_str().expect("linked path"));
+}
+
+#[test]
+fn link_resolve_reports_unavailable_for_missing_repository_and_remote_session() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("app");
+    let missing_repository = directory.path().join("missing-repository");
+    let (local_exit, local) = json_command(
+        &data_dir,
+        &["pr", "link", "resolve", "--repo", missing_repository.to_str().expect("path")],
+    );
+    assert_eq!(local_exit, 0, "{local}");
+    assert_eq!(local["result"]["resolution"]["kind"], "unavailable");
+
+    let missing_session = directory.path().join("missing-session");
+    let (remote_exit, remote) = json_command(
+        &data_dir,
+        &[
+            "pr",
+            "link",
+            "resolve",
+            "--remote",
+            missing_session.to_str().expect("session path"),
+            "--grant",
+            "repository",
+        ],
+    );
+    assert_eq!(remote_exit, 0, "{remote}");
+    assert_eq!(remote["result"]["resolution"]["kind"], "unavailable");
+}
+
 type FakeFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, shared_errors::Error>> + Send + 'a>>;
 
 struct ScriptedInboxSource {
@@ -457,6 +550,7 @@ struct ScriptedInboxSource {
     pages:
         Mutex<HashMap<PrInboxBucket, VecDeque<providers::contract::inbox::PullRequestInboxPage>>>,
     signal: providers::transport::conditional::InboxSignalPoll,
+    polls: AtomicUsize,
     committed: AtomicUsize,
     cursors: Mutex<Vec<Option<String>>>,
 }
@@ -492,6 +586,7 @@ impl ScriptedInboxSource {
                     Box::new(validator),
                 )],
             },
+            polls: AtomicUsize::new(0),
             committed: AtomicUsize::new(0),
             cursors: Mutex::new(Vec::new()),
         }
@@ -583,6 +678,7 @@ impl gitvane_core::pull_request_inbox::PullRequestInboxSource for ScriptedInboxS
     }
 
     fn poll_signal(&self) -> FakeFuture<'_, providers::transport::conditional::InboxSignalPoll> {
+        self.polls.fetch_add(1, Ordering::SeqCst);
         let signal = self.signal.clone();
         Box::pin(async move { Ok(signal) })
     }
@@ -605,6 +701,69 @@ impl gitvane_core::pull_request_inbox::PrInboxChangeSink for NoopInboxSink {
     ) -> Result<(), shared_errors::Error> {
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn poll_schedule_survives_a_new_store_and_gate() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("app");
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    let id = account_async(&sql, ACCOUNT_ONE).await;
+    let source = ScriptedInboxSource::new(
+        ACCOUNT_ONE,
+        providers::contract::inbox::InboxSignal::Unchanged {
+            poll_interval: Some(std::time::Duration::from_secs(PROVIDER_POLL_INTERVAL_SECONDS)),
+        },
+    );
+    for bucket in [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested] {
+        source.script(
+            bucket,
+            providers::contract::inbox::PullRequestInboxPage::new(
+                Vec::new(),
+                None,
+                providers::transport::pagination::RateLimit::default(),
+            )
+            .expect("empty page"),
+        );
+    }
+    let accounts = [gitvane_core::pull_request_inbox::InboxAccount {
+        id: gitvane_core::provider_service::InboxAccountId {
+            connection_id: ACCOUNT_ONE.to_owned(),
+            provider_account_id: RecordId::parse(&id).expect("account id"),
+        },
+        source: Ok(source),
+    }];
+    let first = gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
+        &sql,
+        &Default::default(),
+        &accounts,
+        &NoopInboxSink,
+        &providers::contract::time::SystemClock,
+    )
+    .await
+    .expect("first poll");
+    assert!(
+        first.next_poll_after_seconds > gitvane_core::pull_request_inbox::MIN_PR_INBOX_POLL_SECONDS
+    );
+    assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
+    drop(sql);
+
+    let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");
+    let repeated = gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
+        &reopened,
+        &Default::default(),
+        &accounts,
+        &NoopInboxSink,
+        &providers::contract::time::SystemClock,
+    )
+    .await
+    .expect("repeated poll");
+    assert!(!repeated.changed);
+    assert!(
+        repeated.next_poll_after_seconds
+            > gitvane_core::pull_request_inbox::MIN_PR_INBOX_POLL_SECONDS
+    );
+    assert_eq!(accounts[0].source.as_ref().expect("source").polls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

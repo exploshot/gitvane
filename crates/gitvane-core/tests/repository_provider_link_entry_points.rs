@@ -1,13 +1,11 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_provider_links::{
-    LocalRepositoryIdResolution, RemoteBranchReviewProviderTarget, RepositoryLinkDiscovery,
-    ReviewFuture, ReviewTabRepositoryAdmission, check_start_pull_request_for_local,
-    resolve_local_repository_id_with_admission, resolve_remote_branch_review_for_local,
-    resolve_reverse_link_for_remote_url, snapshot_remote_branch_review_at,
-    start_pull_request_url_for_target,
+    LocalRepositoryIdResolution, RemoteBranchReviewProviderTarget,
+    check_start_pull_request_for_local, resolve_local_repository_id,
+    resolve_remote_branch_review_for_local, resolve_reverse_link_for_remote_url,
+    snapshot_remote_branch_review_at, start_pull_request_url_for_target,
 };
 use shared_errors::{Error, PullRequestStartRejection};
 use shared_types::provider::ProviderRepository;
@@ -18,20 +16,8 @@ use shared_types::{
 use store::{LocalDirectoryPath, RecordId, RepositoryRecord, open_app_sql_store};
 
 const REMOTE_URL: &str = "https://github.com/team/project.git";
-const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
+const LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE: &str = "local repository has no available worktree";
 const INVALID_REMOTE_REF: &str = "refs/heads/topic";
-
-struct FixedAdmission(Option<String>);
-
-impl ReviewTabRepositoryAdmission for FixedAdmission {
-    fn worktree(&self, _: &Path) -> Result<Option<String>, Error> {
-        Ok(self.0.clone())
-    }
-
-    fn discover(&self, _: String, _: String) -> ReviewFuture<'_, RepositoryLinkDiscovery, Error> {
-        Box::pin(async { Err(Error::Validation { reason: "discovery is unused".to_string() }) })
-    }
-}
 
 #[tokio::test]
 async fn reverse_remote_url_reports_an_unconnected_host() {
@@ -49,7 +35,7 @@ async fn reverse_remote_url_reports_an_unconnected_host() {
 }
 
 #[tokio::test]
-async fn local_id_resolution_requires_an_admitted_worktree() {
+async fn local_id_resolution_validates_the_stored_repository_worktree() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = open_app_sql_store(directory.path()).expect("store");
     let repository =
@@ -68,25 +54,19 @@ async fn local_id_resolution_requires_an_admitted_worktree() {
         .await
         .expect("repository stored");
 
+    let resolved = resolve_local_repository_id(&store, id.as_str()).await.expect("resolved path");
+    drop(repository);
+    std::fs::remove_dir_all(directory.path().join("project")).expect("remove worktree");
     let unavailable =
-        resolve_local_repository_id_with_admission(&store, id.as_str(), &FixedAdmission(None))
-            .await
-            .expect("unavailable resolution");
-    let resolved = resolve_local_repository_id_with_admission(
-        &store,
-        id.as_str(),
-        &FixedAdmission(Some(directory.path().join("project").to_str().expect("path").to_string())),
-    )
-    .await
-    .expect("resolved path");
+        resolve_local_repository_id(&store, id.as_str()).await.expect("unavailable resolution");
 
     assert_eq!(
         unavailable,
-        LocalRepositoryIdResolution::Unavailable { reason: LOCAL_REPOSITORY_NOT_ADMITTED }
+        LocalRepositoryIdResolution::Unavailable { reason: LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE }
     );
     assert_eq!(
         serde_json::to_value(&unavailable).expect("serialized resolution"),
-        serde_json::json!({"kind": "unavailable", "reason": LOCAL_REPOSITORY_NOT_ADMITTED})
+        serde_json::json!({"kind": "unavailable", "reason": LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE})
     );
     assert_eq!(
         resolved,

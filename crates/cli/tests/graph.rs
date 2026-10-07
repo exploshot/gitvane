@@ -2,11 +2,18 @@ use crate::common;
 
 use clap::Parser;
 use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
-use gitvane_cli::{Cli, Command};
+use gitvane_cli::reply::EXIT_UNAVAILABLE;
+use gitvane_cli::{Cli, Command, GlobalArgs, Target};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, Signature};
+use std::time::Duration;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const PAGED_GRAPH_LIMIT: usize = 2;
 const SILENT_GRAPH_BOUNDARY: usize = 256;
+const INDEX_PROGRESS_POLLS: usize = 500;
+const INDEX_PROGRESS_POLL_DELAY: Duration = Duration::from_millis(10);
+const REPEATED_PROGRESS_REQUESTS: usize = 2;
+const FIXTURE_COMMIT_COUNT: u64 = 1;
 
 #[test]
 fn graph_closing_rows_keep_every_open_lane_to_the_left() {
@@ -164,7 +171,7 @@ fn graph_refuses_an_unreadable_repository_with_a_typed_error() {
 }
 
 #[test]
-fn graph_index_progress_reports_local_snapshot_and_refuses_a_mismatched_filter() {
+fn graph_index_progress_refuses_unowned_local_snapshot_and_mismatched_filter() {
     let fixture = common::repository();
     let oid = fixture.head.to_string();
     let (status_exit, status) =
@@ -172,26 +179,75 @@ fn graph_index_progress_reports_local_snapshot_and_refuses_a_mismatched_filter()
     assert_eq!(status_exit, 0, "{status}");
     let snapshot = status["result"]["snapshot"].as_str().unwrap();
 
-    let (progress_exit, progress) =
-        json_in(&fixture.path, ["graph", "index-progress", snapshot, "--solo-ref", &oid]);
-    assert_eq!(progress_exit, 0, "{progress}");
-    assert_eq!(progress["status"], "success", "{progress}");
-    assert_eq!(progress["schemaVersion"], 1);
-    assert_eq!(progress["command"], "graph.index-progress");
-    assert_eq!(progress["result"]["snapshot"], snapshot);
-    assert!(progress["result"]["indexedCount"].as_u64().unwrap() <= 1);
-    assert!(progress["result"]["isComplete"].as_bool().is_some());
+    for _ in 0..REPEATED_PROGRESS_REQUESTS {
+        let (progress_exit, progress) =
+            json_in(&fixture.path, ["graph", "index-progress", snapshot, "--solo-ref", &oid]);
+        assert_eq!(progress_exit, i32::from(EXIT_UNAVAILABLE), "{progress}");
+        assert_failure(&progress, "process_state_unavailable", "unavailable");
+        assert!(progress["message"].as_str().unwrap().contains("commit index progress"));
+    }
 
     let human = gv_in(&fixture.path, ["graph", "index-progress", snapshot, "--solo-ref", &oid]);
-    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
-    let text = String::from_utf8(human.stdout).unwrap();
-    assert!(text.contains(" commits indexed; complete "), "{text}");
-    assert!(text.ends_with('\n'), "{text}");
+    assert_eq!(human.status.code(), Some(i32::from(EXIT_UNAVAILABLE)));
+    assert!(human.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&human.stderr).contains("commit index progress is unavailable")
+    );
 
     let (refused_exit, refused) = json_in(&fixture.path, ["graph", "index-progress", snapshot]);
     assert_eq!(refused_exit, 2, "{refused}");
     assert_failure(&refused, "validation", "invalid_input");
     assert!(refused["message"].as_str().unwrap().contains("snapshot no longer matches"));
+}
+
+#[tokio::test]
+async fn graph_index_progress_repeated_polls_share_one_live_target() {
+    let fixture = common::repository();
+    let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
+    let target = Target::open(&global).await.unwrap();
+    let started = target
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .unwrap();
+    let ReadResult::CommitIndexStatus(started) = started else {
+        panic!("expected commit index status");
+    };
+    for _ in 0..REPEATED_PROGRESS_REQUESTS {
+        let (exit, reply) = json_in(&fixture.path, ["graph", "index-progress", &started.snapshot]);
+        assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+        assert_failure(&reply, "process_state_unavailable", "unavailable");
+    }
+    let mut previous_count = started.indexed_count;
+    let mut completed = false;
+    for _ in 0..INDEX_PROGRESS_POLLS {
+        let result = target
+            .read(ReadOperation::CommitIndexProgress { snapshot: started.snapshot.clone() })
+            .await
+            .unwrap();
+        let ReadResult::CommitIndexProgress(progress) = result else {
+            panic!("expected commit index progress");
+        };
+        assert_eq!(progress.snapshot, started.snapshot);
+        assert!(progress.indexed_count >= previous_count);
+        previous_count = progress.indexed_count;
+        if progress.is_complete {
+            completed = true;
+            break;
+        }
+        tokio::time::sleep(INDEX_PROGRESS_POLL_DELAY).await;
+    }
+    assert!(completed);
+    assert_eq!(previous_count, FIXTURE_COMMIT_COUNT);
+    let repeated = target
+        .read(ReadOperation::CommitIndexProgress { snapshot: started.snapshot })
+        .await
+        .unwrap();
+    let ReadResult::CommitIndexProgress(repeated) = repeated else {
+        panic!("expected repeated commit index progress");
+    };
+    assert_eq!(repeated.indexed_count, previous_count);
+    assert!(repeated.is_complete);
+    target.close().await.unwrap();
 }
 
 #[test]

@@ -2933,11 +2933,9 @@ fn graph_parent_remains_an_mcp_tool_alongside_index_subcommands() {
         "jsonrpc": "2.0", "id": 202, "method": "tools/call",
         "params": {"name": "graph.index-progress", "arguments": {"snapshot": snapshot}}
     }));
-    assert_eq!(indexed["result"]["isError"], false, "{indexed}");
+    assert_eq!(indexed["result"]["isError"], true, "{indexed}");
     let reply = &indexed["result"]["structuredContent"];
-    assert_eq!(reply["status"], "success", "{reply}");
-    assert_eq!(reply["command"], "graph.index-progress");
-    assert_eq!(reply["result"]["snapshot"], snapshot);
+    assert_failure(reply, "process_state_unavailable", "unavailable");
 }
 
 #[test]

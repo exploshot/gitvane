@@ -484,18 +484,20 @@ fn trim_ownership_reply(reply: &mut Reply) -> Result<bool, Error> {
         return Ok(false);
     }
     let page: OwnershipPage = serde_json::from_value(result.clone()).map_err(json_error)?;
-    let OwnershipPage::AvailablePage { mut rows, .. } = page else {
+    let OwnershipPage::AvailablePage { mut rows, next_cursor: original_cursor } = page else {
         return Ok(false);
     };
-    if rows.len() <= 1 {
-        return Err(Error::Repo {
-            operation: JSON_OPERATION,
-            path: None,
-            detail: MCP_RESPONSE_TOO_LARGE.to_owned(),
-        });
-    }
-    rows.pop();
-    let next_cursor = rows.last().map(|row| row.path_cursor.clone());
+    let next_cursor = if rows.len() > 1 {
+        rows.pop();
+        rows.last().map(|row| row.path_cursor.clone())
+    } else if let Some(row) = rows.first_mut() {
+        if !row.shrink_for_mcp() {
+            return Ok(false);
+        }
+        original_cursor
+    } else {
+        return Ok(false);
+    };
     *result = serde_json::to_value(OwnershipPage::AvailablePage { rows, next_cursor })
         .map_err(json_error)?;
     Ok(true)

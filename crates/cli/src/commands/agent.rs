@@ -3,11 +3,11 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Subcommand, ValueEnum};
 use gitvane_core::model_providers::{self, ModelProviderSnapshot};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use shared_errors::{AgentHistoryRejection, AgentRunError, Error};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::AgentRunDetail;
@@ -43,7 +43,10 @@ const MORE_CURSOR_PREFIX: &str = "more: --cursor ";
 const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 const OWNERS_CURSOR_INVALID: &str = "agent worktree ownership cursor is invalid";
 const OWNERS_FIELD_OFFSET_INVALID: &str = "agent worktree ownership field offset is invalid";
-const OWNERS_CURSOR_PREFIX: &str = "v1:";
+const OWNERS_CURSOR_PREFIX: &str = "v2:";
+const OWNERS_FIELD_REVISION_PREFIX: &str = "v1:";
+const SHA256_HEX_BYTES: usize = 64;
+const MCP_FIELD_SHRINK_DIVISOR: usize = 2;
 const RUN_CURSOR_SEPARATOR: char = ':';
 const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
 const JSON_VALUE: &str = "JSON";
@@ -176,6 +179,8 @@ pub enum RunCommand {
         field: OwnershipField,
         #[arg(long, default_value_t = 0)]
         offset: usize,
+        #[arg(long, value_parser = crate::parse_text)]
+        revision: Option<String>,
     },
     #[command(about = CANCEL_ABOUT)]
     Cancel {
@@ -465,9 +470,9 @@ pub async fn run_with_services(
             let owners = services.list_worktree_ownership(repository).await?;
             owners_output(owners, cursor)
         }
-        RunCommand::OwnerField { cursor, field, offset } => {
+        RunCommand::OwnerField { cursor, field, offset, revision } => {
             let owners = services.list_worktree_ownership(repository).await?;
-            owner_field_output(owners, cursor, field, offset)
+            owner_field_output(owners, cursor, field, offset, revision)
         }
         RunCommand::Cancel { run_id, revision } => {
             let run_id = run_id_value(run_id)?;
@@ -713,6 +718,21 @@ impl OwnershipField {
             }
         }
     }
+
+    fn value_mut(self, ownership: &mut AgentWorktreeOwnership) -> Option<&mut String> {
+        match self {
+            Self::Path => Some(&mut ownership.worktree.path),
+            Self::BranchName => ownership.worktree.branch_name.as_mut(),
+            Self::HeadOid => ownership.worktree.head_oid.as_mut(),
+            Self::LockReason => ownership.worktree.lock_reason.as_mut(),
+            Self::OwnerRepositoryId => {
+                ownership.owner.as_mut().map(|owner| &mut owner.repository_id)
+            }
+            Self::OwnerWorktreePath => {
+                ownership.owner.as_mut().map(|owner| &mut owner.worktree_path)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -722,6 +742,41 @@ pub struct OwnershipRow {
     pub ownership: AgentWorktreeOwnership,
     pub truncated_fields: Vec<OwnershipField>,
     pub path_cursor: String,
+}
+
+impl OwnershipRow {
+    pub(crate) fn shrink_for_mcp(&mut self) -> bool {
+        let mut candidates = vec![(OwnershipField::Path, self.ownership.worktree.path.len())];
+        for field in [
+            OwnershipField::BranchName,
+            OwnershipField::HeadOid,
+            OwnershipField::LockReason,
+            OwnershipField::OwnerRepositoryId,
+            OwnershipField::OwnerWorktreePath,
+        ] {
+            if let Some(value) = field.value(&self.ownership) {
+                candidates.push((field, value.len()));
+            }
+        }
+        let Some((field, size)) = candidates.into_iter().max_by_key(|(_, size)| *size) else {
+            return false;
+        };
+        if size == 0 {
+            return false;
+        }
+        let Some(value) = field.value_mut(&mut self.ownership) else {
+            return false;
+        };
+        let mut end = size / MCP_FIELD_SHRINK_DIVISOR;
+        while !value.is_char_boundary(end) {
+            end -= 1;
+        }
+        value.truncate(end);
+        if !self.truncated_fields.contains(&field) {
+            self.truncated_fields.push(field);
+        }
+        true
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -736,6 +791,7 @@ pub enum OwnershipPage {
         #[serde(rename = "repositoryPath")]
         repository_path: String,
     },
+    CursorChanged,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -743,6 +799,7 @@ pub enum OwnershipPage {
 pub enum OwnershipFieldResult {
     Available {
         chunk: String,
+        revision: String,
         #[serde(rename = "nextOffset")]
         next_offset: Option<usize>,
     },
@@ -752,6 +809,9 @@ pub enum OwnershipFieldResult {
     },
     WorktreeUnavailable,
     FieldUnavailable {
+        field: OwnershipField,
+    },
+    Changed {
         field: OwnershipField,
     },
 }
@@ -771,12 +831,25 @@ pub fn owners_output(
             );
         }
     };
-    let path = cursor.as_deref().map(decode_ownership_cursor).transpose()?;
+    let path = cursor.as_deref().map(validate_ownership_cursor).transpose()?;
     rows.sort_by(|left, right| left.worktree.path.cmp(&right.worktree.path));
     let total = rows.len();
-    let start = path
-        .as_deref()
-        .map_or(0, |value| rows.partition_point(|row| row.worktree.path.as_str() <= value));
+    let start = match path {
+        Some(value) => {
+            match rows.iter().rposition(|row| encode_ownership_cursor(&row.worktree.path) == value)
+            {
+                Some(index) => index + 1,
+                None => {
+                    return bounded_output(
+                        OWNERS_COMMAND,
+                        &OwnershipPage::CursorChanged,
+                        OWNER_FIELD_UNAVAILABLE.to_owned(),
+                    );
+                }
+            }
+        }
+        None => 0,
+    };
     let mut rows = rows
         .into_iter()
         .skip(start)
@@ -865,21 +938,18 @@ fn truncate_ownership_field(
 }
 
 fn encode_ownership_cursor(path: &str) -> String {
-    format!("{OWNERS_CURSOR_PREFIX}{}", URL_SAFE_NO_PAD.encode(path.as_bytes()))
+    format!("{OWNERS_CURSOR_PREFIX}{:x}", Sha256::digest(path.as_bytes()))
 }
 
-fn decode_ownership_cursor(cursor: &str) -> Result<String, Failure> {
+fn validate_ownership_cursor(cursor: &str) -> Result<&str, Failure> {
     let invalid = || Error::Validation { reason: OWNERS_CURSOR_INVALID.to_owned() };
     let encoded = cursor.strip_prefix(OWNERS_CURSOR_PREFIX).ok_or_else(invalid)?;
-    if cursor.len() > MAX_JSON_RESULT_BYTES || encoded.is_empty() {
+    if encoded.len() != SHA256_HEX_BYTES
+        || !encoded.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
         return Err(invalid().into());
     }
-    let bytes = URL_SAFE_NO_PAD.decode(encoded).map_err(|_| invalid())?;
-    let path = String::from_utf8(bytes).map_err(|_| invalid())?;
-    if !Path::new(&path).is_absolute() || path.contains('\0') {
-        return Err(invalid().into());
-    }
-    Ok(path)
+    Ok(cursor)
 }
 
 pub fn owner_field_output(
@@ -887,6 +957,7 @@ pub fn owner_field_output(
     cursor: String,
     selected_field: OwnershipField,
     offset: usize,
+    revision: Option<String>,
 ) -> Result<Output, Failure> {
     let rows = match snapshot {
         AgentWorktreeOwnershipSnapshot::Available { rows } => rows,
@@ -899,24 +970,43 @@ pub fn owner_field_output(
             );
         }
     };
-    let path = decode_ownership_cursor(&cursor)?;
-    let row = match rows.into_iter().find(|row| row.worktree.path == path) {
-        Some(row) => row,
-        _ => {
+    validate_ownership_cursor(&cursor)?;
+    let row =
+        match rows.into_iter().find(|row| encode_ownership_cursor(&row.worktree.path) == cursor) {
+            Some(row) => row,
+            _ => {
+                return bounded_output(
+                    OWNER_FIELD_COMMAND,
+                    &OwnershipFieldResult::WorktreeUnavailable,
+                    OWNER_FIELD_UNAVAILABLE.to_owned(),
+                );
+            }
+        };
+    let Some(value) = selected_field.value(&row) else {
+        if offset > 0 || revision.is_some() {
             return bounded_output(
                 OWNER_FIELD_COMMAND,
-                &OwnershipFieldResult::WorktreeUnavailable,
+                &OwnershipFieldResult::Changed { field: selected_field },
                 OWNER_FIELD_UNAVAILABLE.to_owned(),
             );
         }
-    };
-    let Some(value) = selected_field.value(&row) else {
         return bounded_output(
             OWNER_FIELD_COMMAND,
             &OwnershipFieldResult::FieldUnavailable { field: selected_field },
             OWNER_FIELD_ABSENT.to_owned(),
         );
     };
+    let current_revision =
+        format!("{OWNERS_FIELD_REVISION_PREFIX}{:x}", Sha256::digest(value.as_bytes()));
+    if (offset > 0 && revision.as_deref() != Some(current_revision.as_str()))
+        || revision.as_ref().is_some_and(|expected| expected != &current_revision)
+    {
+        return bounded_output(
+            OWNER_FIELD_COMMAND,
+            &OwnershipFieldResult::Changed { field: selected_field },
+            OWNER_FIELD_UNAVAILABLE.to_owned(),
+        );
+    }
     if offset > value.len() || !value.is_char_boundary(offset) {
         return Err(Error::Validation { reason: OWNERS_FIELD_OFFSET_INVALID.to_owned() }.into());
     }
@@ -929,6 +1019,7 @@ pub fn owner_field_output(
         .ok_or_else(|| Error::Validation { reason: OWNERS_FIELD_OFFSET_INVALID.to_owned() })?;
     let result = OwnershipFieldResult::Available {
         chunk: chunk.to_owned(),
+        revision: current_revision,
         next_offset: (end < value.len()).then_some(end),
     };
     bounded_output(OWNER_FIELD_COMMAND, &result, field(chunk))

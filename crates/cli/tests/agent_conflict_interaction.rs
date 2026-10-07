@@ -4,7 +4,7 @@ use gitvane_cli::commands::agent_conflict::{
     wait_for_run_settlement,
 };
 use gitvane_cli::target::Local;
-use gitvane_core::conflict_host::{HostClient, start as start_conflict_host};
+use gitvane_core::conflict_host::{HostClient, HostServices, start as start_conflict_host};
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::agent_runtime::{
@@ -639,14 +639,18 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
         )
         .unwrap(),
     );
+    let history = Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
+        Arc::new(store::open_in_memory().unwrap()),
+        Arc::clone(&scope),
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    ));
     let host = start_conflict_host(
         &tokio::runtime::Handle::current(),
         &root,
         Some(resources.clone()),
-        store,
-        services,
-        scope,
-        leases,
+        HostServices { store, services, scope, leases, history },
     )
     .unwrap();
     let client = HostClient::discover(root.clone()).await.unwrap().unwrap();

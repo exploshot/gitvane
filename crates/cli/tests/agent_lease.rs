@@ -2,7 +2,7 @@ use crate::common;
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_cli::reply::{EXIT_NOT_FOUND, EXIT_UNAVAILABLE};
 use gitvane_cli::target::Local;
-use gitvane_core::conflict_host::start as start_gui_host;
+use gitvane_core::conflict_host::{HostServices, start as start_gui_host};
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -75,14 +75,18 @@ async fn local_agent_lease_list_and_break_use_gui_registry_with_scoped_refusal()
         )
         .unwrap(),
     );
+    let history = Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
+        Arc::new(store::open_in_memory().unwrap()),
+        Arc::clone(&scope),
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    ));
     let host = start_gui_host(
         &tokio::runtime::Handle::current(),
         &data_dir,
         None,
-        store,
-        services,
-        scope,
-        leases,
+        HostServices { store, services, scope, leases, history },
     )
     .unwrap();
 

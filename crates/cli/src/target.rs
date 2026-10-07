@@ -91,9 +91,7 @@ const HISTORY_FILTER_UNSUPPORTED: &str =
 const HISTORY_SERVICE_MISSING: &str = "local history index service is unavailable";
 const HISTORY_SHUTDOWN_OPERATION: &str = "cli_history_shutdown";
 const HISTORY_PROGRESS_POLL: Duration = Duration::from_millis(25);
-const HISTORY_PROGRESS_STATE: &str = "history index progress";
-const HISTORY_PROGRESS_OWNER: &str =
-    "the process that started the history index (GUI or another gv process)";
+const HISTORY_INDEX_STATE: &str = "commit index progress";
 const GUI_PROCESS: &str = "the GitVane GUI process";
 const JOB_OWNER: &str = "the process that started the job (GUI or another gv process)";
 const REMOTE_JOB_OWNER: &str = "the gitvane-daemon process";
@@ -724,12 +722,36 @@ impl Local {
         seed_filter: Option<shared_types::GraphSeedFilter>,
     ) -> Result<ReadResult, Failure> {
         operation.validate_indexed_history()?;
-        if matches!(&operation, ReadOperation::CommitIndexProgress { .. }) {
-            return Err(Error::ProcessStateUnavailable {
-                state: HISTORY_PROGRESS_STATE,
-                owner: HISTORY_PROGRESS_OWNER,
+        if let ReadOperation::CommitIndexProgress { snapshot } = &operation {
+            let repository = self
+                .path
+                .to_str()
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: self.path.clone() })?;
+            let admission = self.admission()?;
+            let captured = git_engine::capture_commit_history_snapshot(
+                repository,
+                seed_filter.as_ref(),
+                || self.scope.validate_repository_admission(&admission),
+            )?;
+            if captured.identity() != snapshot {
+                return Err(
+                    Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into()
+                );
             }
-            .into());
+            let data_dir = data_dir::app_data_dir().map_err(|_| history_progress_unavailable())?;
+            let host = HostClient::discover(data_dir)
+                .await
+                .map_err(|_| history_progress_unavailable())?
+                .ok_or_else(history_progress_unavailable)?;
+            let status = host
+                .commit_index_progress(self.path.clone(), snapshot.clone())
+                .await
+                .map_err(|_| history_progress_unavailable())?;
+            let result = ReadResult::CommitIndexProgress(status);
+            result
+                .validate_indexed_history(&operation)
+                .map_err(|_| history_progress_unavailable())?;
+            return Ok(result);
         }
         if matches!(&operation, ReadOperation::CommitIndexStatus { .. }) {
             let ReadResult::CommitIndexStatus(started) = self.read(operation).await? else {
@@ -882,6 +904,10 @@ impl Local {
             None => Ok(None),
         }
     }
+}
+
+fn history_progress_unavailable() -> Failure {
+    Error::ProcessStateUnavailable { state: HISTORY_INDEX_STATE, owner: JOB_OWNER }.into()
 }
 
 fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {

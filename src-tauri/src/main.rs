@@ -463,14 +463,21 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         mcp_host,
         bus_service.clone(),
     )?;
+    let history_index = Arc::new(ngg::history_index::HistoryIndexService::new(
+        Arc::clone(&store_handle),
+        app.handle().clone(),
+    ));
     match gitvane_core::conflict_host::start(
         tauri::async_runtime::handle().inner(),
         &app_data_dir,
         agent_resource_dir,
-        Arc::clone(&sql_store),
-        Arc::clone(&run_services),
-        ngg::ipc::dispatch::repository_scope_handle(),
-        desktop_workers.leases(),
+        gitvane_core::conflict_host::HostServices {
+            store: Arc::clone(&sql_store),
+            services: Arc::clone(&run_services),
+            scope: ngg::ipc::dispatch::repository_scope_handle(),
+            leases: desktop_workers.leases(),
+            history: history_index.runtime_service(),
+        },
     ) {
         Ok(host) => {
             app.manage(host);
@@ -540,10 +547,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(tooling_service);
     let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
     app.manage(Arc::new(graph_cache));
-    app.manage(Arc::new(ngg::history_index::HistoryIndexService::new(
-        Arc::clone(&store_handle),
-        app.handle().clone(),
-    )));
+    app.manage(history_index);
     register_remote_transport(app, Arc::clone(&sql_store))?;
     manage_once(app, store_handle, COMMIT_GRAPH_STORE_ALREADY_MANAGED)?;
     manage_once(app, sql_store, SQL_STORE_ALREADY_MANAGED)?;

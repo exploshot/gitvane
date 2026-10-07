@@ -254,7 +254,7 @@ fn inaccessible_unregistered_worktree_path_does_not_disclose_permission_state() 
 }
 
 #[test]
-fn local_index_snapshot_reads_rebuild_but_progress_reports_unavailable_owner() {
+fn local_index_snapshot_range_and_position_reads_rebuild() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let path = fixture.path.to_str().expect("path");
@@ -263,14 +263,6 @@ fn local_index_snapshot_reads_rebuild_but_progress_reports_unavailable_owner() {
     assert_eq!(indexed["result"]["isComplete"], true);
     assert_eq!(indexed["result"]["indexedCount"], 1);
     let snapshot = indexed["result"]["snapshot"].as_str().expect("snapshot");
-
-    let progress =
-        json(data.path(), &["--repo", path, "--json", "graph", "index-progress", snapshot]);
-    assert_eq!(progress["status"], "failure", "{progress}");
-    assert_eq!(progress["code"], "process_state_unavailable");
-    assert_eq!(progress["class"], "unavailable");
-    assert!(progress["message"].as_str().expect("message").contains("history index progress"));
-    assert!(progress["message"].as_str().expect("message").contains("GUI or another gv process"));
 
     let range =
         json(data.path(), &["--repo", path, "--json", "graph", "range", snapshot, "0", "1"]);

@@ -3,6 +3,7 @@ use agents::LeaseService;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass, Result};
 use shared_types::AgentWorktreeLease;
+use shared_types::HistoryIndexStatus;
 use shared_types::agent_runtime::AgentRun;
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -13,6 +14,8 @@ use store::SqlStore;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_scope::RepositoryScope;
 
 const SOCKET_NAME: &str = "conflict-agent-host.sock";
@@ -41,6 +44,10 @@ enum HostRequest {
         repository: PathBuf,
         lease_id: String,
     },
+    CommitIndexProgress {
+        repository: PathBuf,
+        snapshot: String,
+    },
     Ping,
 }
 
@@ -51,6 +58,7 @@ enum HostResponse {
     ResourceDirectory(Option<PathBuf>),
     AgentLeases(Vec<AgentWorktreeLease>),
     AgentLeaseBroken,
+    CommitIndexProgress(HistoryIndexStatus),
     Alive,
     Failed(HostFailure),
 }
@@ -134,15 +142,21 @@ impl Drop for HostHandle {
     }
 }
 
+pub struct HostServices {
+    pub store: Arc<SqlStore>,
+    pub services: Arc<RunServices>,
+    pub scope: Arc<RepositoryScope>,
+    pub leases: Arc<LeaseService>,
+    pub history: Arc<HistoryIndexService>,
+}
+
 pub fn start(
     runtime: &tokio::runtime::Handle,
     data_dir: &Path,
     resource_dir: Option<PathBuf>,
-    store: Arc<SqlStore>,
-    services: Arc<RunServices>,
-    scope: Arc<RepositoryScope>,
-    leases: Arc<LeaseService>,
+    host: HostServices,
 ) -> Result<HostHandle> {
+    let host = Arc::new(host);
     private_directory(data_dir)?;
     let path = data_dir.join(SOCKET_NAME);
     match std::fs::symlink_metadata(&path) {
@@ -182,15 +196,10 @@ pub fn start(
                     return;
                 }
             };
-            let store = Arc::clone(&store);
-            let services = Arc::clone(&services);
-            let scope = Arc::clone(&scope);
-            let leases = Arc::clone(&leases);
+            let host = Arc::clone(&host);
             let resource_dir = resource_dir.clone();
             tokio::spawn(async move {
-                if let Err(error) =
-                    serve(stream, resource_dir, store, services, scope, leases).await
-                {
+                if let Err(error) = serve(stream, resource_dir, host).await {
                     eprintln!("conflict agent host request unavailable: {error}");
                 }
             });
@@ -215,11 +224,13 @@ fn private_directory(path: &Path) -> Result<()> {
 async fn serve(
     mut stream: UnixStream,
     resource_dir: Option<PathBuf>,
-    store: Arc<SqlStore>,
-    services: Arc<RunServices>,
-    scope: Arc<RepositoryScope>,
-    leases: Arc<LeaseService>,
+    host: Arc<HostServices>,
 ) -> Result<()> {
+    let store = Arc::clone(&host.store);
+    let services = Arc::clone(&host.services);
+    let scope = Arc::clone(&host.scope);
+    let leases = Arc::clone(&host.leases);
+    let history = Arc::clone(&host.history);
     let request: HostRequest = read_message(&mut stream).await?;
     let response = match request {
         HostRequest::Dispatch { repository, operation_id, branch_name, account_id, model_id } => {
@@ -279,6 +290,26 @@ async fn serve(
             })();
             match broken {
                 Ok(()) => HostResponse::AgentLeaseBroken,
+                Err(error) => HostResponse::Failed(error.into()),
+            }
+        }
+        HostRequest::CommitIndexProgress { repository, snapshot } => {
+            let progress = (|| {
+                let request = ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() };
+                request.validate_indexed_history()?;
+                let admission = Arc::new(scope.admit(&repository)?);
+                let history_admission = HistoryAdmission::new(
+                    Arc::clone(&scope),
+                    Arc::clone(&admission),
+                    HistoryOwner::in_process(),
+                )?;
+                let status = history.progress(&history_admission, &snapshot)?;
+                ReadResult::CommitIndexProgress(status.clone())
+                    .validate_indexed_history(&request)?;
+                Ok::<_, Error>(status)
+            })();
+            match progress {
+                Ok(status) => HostResponse::CommitIndexProgress(status),
                 Err(error) => HostResponse::Failed(error.into()),
             }
         }
@@ -348,6 +379,19 @@ impl HostClient {
             Ok(HostResponse::Failed(failure)) => Err(HostDispatchError::Failure(failure)),
             Ok(_) => Err(HostDispatchError::Unavailable(unavailable())),
             Err(error) => Err(HostDispatchError::Unavailable(error)),
+        }
+    }
+
+    pub async fn commit_index_progress(
+        &self,
+        repository: PathBuf,
+        snapshot: String,
+    ) -> std::result::Result<HistoryIndexStatus, HostDispatchError> {
+        let request = HostRequest::CommitIndexProgress { repository, snapshot };
+        match self.exchange(&request).await.map_err(HostDispatchError::Unavailable)? {
+            HostResponse::CommitIndexProgress(status) => Ok(status),
+            HostResponse::Failed(failure) => Err(HostDispatchError::Failure(failure)),
+            _ => Err(HostDispatchError::Unavailable(unavailable())),
         }
     }
 

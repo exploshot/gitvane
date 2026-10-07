@@ -223,7 +223,8 @@ describe('pull request inbox store', () => {
 
     expect(store.loading).toBe(false)
     expect(store.rows).toEqual(rows)
-    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
+    expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
+    expect(store.error).toBeNull()
     expect(toastStore.items.find(toast => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.id).toBe(toastId)
     expect(toastStore.sequence).toBe(toastId)
   })

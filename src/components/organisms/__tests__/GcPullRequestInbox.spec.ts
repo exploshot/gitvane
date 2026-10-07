@@ -498,6 +498,28 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(rows.length)
   })
 
+  it('keeps a persistence error visible after a successful account-status refresh', async () => {
+    const wrapper = await mountInbox()
+    const store = usePullRequestInboxStore()
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce({
+      status: 'error', error: { code: 'provider', message: 'Status unavailable' },
+    })
+
+    await store.refreshAccountStatuses()
+    await flushPromises()
+    expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
+    expect(wrapper.get('[data-ui="pr-inbox.error"]').text()).toBe(PR_INBOX_COPY.operationFailed)
+
+    mockCommands.setPrInboxLastUsedFilter.mockRejectedValueOnce(new Error('Persistence unavailable'))
+    await store.rememberFilter()
+    await store.refreshAccountStatuses()
+    await flushPromises()
+
+    expect(store.statusRefreshError).toBeNull()
+    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
+    expect(wrapper.get('[data-ui="pr-inbox.error"]').text()).toBe(PR_INBOX_COPY.operationFailed)
+  })
+
   it('labels only provider update times, never the local fetch time', async () => {
     const wrapper = await mountInbox()
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)

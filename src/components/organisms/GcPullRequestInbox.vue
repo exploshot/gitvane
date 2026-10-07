@@ -27,7 +27,7 @@ import type { PrInboxAccountStatus } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
 const {
-  bucket, rows, counts, loading, syncing, error, syncError, accountStatuses, reconnectAccounts, neverSyncedAccounts, failedAccounts,
+  bucket, rows, counts, loading, syncing, error, statusRefreshError, syncError, accountStatuses, reconnectAccounts, neverSyncedAccounts, failedAccounts,
   accountTruncated, page, filter, filterFields, savedFilterId, savedFilters, rejectedFilterCount, pendingSaveCount,
   rankingError, hiddenCount,
 } = storeToRefs(store)
@@ -66,6 +66,7 @@ const activeFilterChips = computed(() => {
 const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
+const displayedError = computed(() => error.value ?? statusRefreshError.value)
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
   (bucket.value === null || status.bucket === bucket.value) && status.teamMembership !== null && status.teamMembership !== undefined))
 const pageTruncated = computed(() => bucket.value === null
@@ -208,7 +209,7 @@ async function saveFilter(): Promise<void> {
 
     <p v-if="!editable" role="status" class="pr-inbox-note">{{ copy.unsupportedFilter }}</p>
     <p v-if="rejectedFilterCount > 0" role="status" class="pr-inbox-note">{{ copy.rejectedFilters(rejectedFilterCount) }}</p>
-    <p v-if="error !== null && rows.length > 0" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ error }}</p>
+    <p v-if="displayedError !== null && rows.length > 0" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ displayedError }}</p>
     <p v-if="syncError !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.sync-error">{{ copy.syncFailed(syncError) }}</p>
     <p v-if="rankingError !== null" role="status" class="pr-inbox-note" data-ui="pr-inbox.ranking-error">{{ REVIEW_ANALYSIS_COPY.rankingUnavailable }}</p>
     <ul v-if="reconnectAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.reconnect">
@@ -239,8 +240,8 @@ async function saveFilter(): Promise<void> {
     </div>
 
     <GcEmptyState v-if="rows.length === 0 && loading" icon="spinner" :line="copy.loading" />
-    <div v-else-if="rows.length === 0 && error !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
-      <GcEmptyState icon="failed" :line="error" :detail="copy.unavailableDetail" />
+    <div v-else-if="rows.length === 0 && displayedError !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
+      <GcEmptyState icon="failed" :line="displayedError" :detail="copy.unavailableDetail" />
       <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.load()">{{ copy.refresh }}</GcButton>
     </div>
     <GcEmptyState v-else-if="rows.length === 0 && hasUnavailableResults" icon="failed" :line="copy.unavailable" :detail="copy.unavailableDetail" data-ui="pr-inbox.unavailable" />

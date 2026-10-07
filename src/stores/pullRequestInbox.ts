@@ -61,6 +61,7 @@ interface PullRequestInboxState {
   nextPollAt: number
   pollIntervalMs: number
   error: string | null
+  statusRefreshError: string | null
   syncError: string | null
   unfilteredCounts: Record<PrInboxBucket, number> | null
   unfilteredAllCount: number | null
@@ -118,6 +119,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     nextPollAt: PR_INBOX_POLL.immediateAt,
     pollIntervalMs: PR_INBOX_POLL.floorMs,
     error: null,
+    statusRefreshError: null,
     syncError: null,
     unfilteredCounts: null,
     unfilteredAllCount: null,
@@ -334,10 +336,10 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           nextPages[page.bucket] = { ...current, accounts: page.accounts }
         }
         this.pages = nextPages
-        this.error = null
+        this.statusRefreshError = null
       } catch (reason: unknown) {
         if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
-        this.error = reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
+        this.statusRefreshError = reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
           ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
       }
     },

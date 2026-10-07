@@ -224,11 +224,19 @@ fn provider_issue_admission_requires_the_granted_repository_to_resolve_unambiguo
         sanitized_url: "https://github.com/team/other.git".to_owned(),
     };
     assert!(
-        admit_provider_issue_repository(&profile(false), "team/allowed", &[allowed.clone()])
-            .is_ok()
+        admit_provider_issue_repository(
+            &profile(false),
+            "team/allowed",
+            std::slice::from_ref(&allowed)
+        )
+        .is_ok()
     );
     assert!(matches!(
-        admit_provider_issue_repository(&profile(false), "team/other", &[allowed.clone()]),
+        admit_provider_issue_repository(
+            &profile(false),
+            "team/other",
+            std::slice::from_ref(&allowed)
+        ),
         Err(Error::ProviderRepositoryNotAdmitted { .. })
     ));
     assert!(matches!(

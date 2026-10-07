@@ -9,9 +9,19 @@ use crate::transport::{TransportOperation, TransportResult};
 use serde::{Deserialize, Serialize};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
-use shared_types::remote_protocol::{RpcMethod, RpcOperation};
+use shared_types::remote_protocol::{RemoteSessionId, RpcMethod, RpcOperation};
 use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
 use shared_types::{JobCancelRequest, JobId, JobProgress};
+
+pub const REMOTE_JOB_KEY_PREFIX: &str = "remote:";
+const REMOTE_JOB_SEQUENCE: u32 = 1;
+
+pub fn remote_job_id(session: &RemoteSessionId, request: &str) -> JobId {
+    JobId {
+        query_key: format!("{REMOTE_JOB_KEY_PREFIX}{}:{request}", session.as_str()),
+        sequence: REMOTE_JOB_SEQUENCE,
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]

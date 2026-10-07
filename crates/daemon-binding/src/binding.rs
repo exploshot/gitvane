@@ -29,6 +29,7 @@ use workspace_runtime::repository_lease_admin::{
     RepositoryLeaseHold, RepositoryLeaseState, break_repository_lease, hold_repository_lease,
     inspect_repository_lease, retire_broken_repository_lease,
 };
+use workspace_runtime::repository_operation::remote_job_id;
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{
     TransportAuthority, TransportOperation, execute_admitted_guarded_transport,
@@ -41,7 +42,7 @@ use watch_binding::DaemonWatchHub;
 use workspace_runtime::remote_watch::RemoteWatchOwner;
 use workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -175,6 +176,7 @@ impl Grant {
     }
 }
 struct Session {
+    id: RemoteSessionId,
     incarnation: RemoteIncarnationId,
     host_grant: RemoteGrantId,
     namespace: String,
@@ -462,6 +464,7 @@ pub struct DaemonReadBinding {
     scope: Arc<RepositoryScope>,
     live_jobs: Arc<LiveJobController>,
     scheduler: GitScheduler,
+    job_owners: Arc<Mutex<HashMap<JobId, JobOwner>>>,
     services: ReadServices,
     leases: Arc<LeaseService>,
     worker_repository_leases: Arc<Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>>,
@@ -473,6 +476,30 @@ pub struct DaemonReadBinding {
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     agent_runs: Option<Arc<RunServices>>,
     conflict_host: Option<(Arc<RunServices>, Arc<SqlStore>)>,
+}
+
+struct JobOwner {
+    worktree: PathBuf,
+    active: bool,
+}
+
+struct JobOwnerLease {
+    owners: Arc<Mutex<HashMap<JobId, JobOwner>>>,
+    lifecycle: Arc<Lifecycle>,
+    job: JobId,
+}
+
+impl Drop for JobOwnerLease {
+    fn drop(&mut self) {
+        match self.owners.lock() {
+            Ok(mut owners) => {
+                if let Some(owner) = owners.get_mut(&self.job) {
+                    owner.active = false;
+                }
+            }
+            Err(_) => self.lifecycle.cleanup_failed.store(true, Ordering::Release),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -580,6 +607,31 @@ struct Admitted {
 }
 
 impl DaemonReadBinding {
+    fn track_job(&self, job: &JobId, admission: &RepositoryAdmission) -> Result<JobOwnerLease> {
+        let mut owners = lock(&self.job_owners)?;
+        owners.retain(|id, owner| {
+            owner.active || !matches!(self.scheduler.poll(id), Err(Error::JobNotFound { .. }))
+        });
+        owners.insert(
+            job.clone(),
+            JobOwner { worktree: admission.canonical().to_path_buf(), active: true },
+        );
+        Ok(JobOwnerLease {
+            owners: Arc::clone(&self.job_owners),
+            lifecycle: Arc::clone(&self.lifecycle),
+            job: job.clone(),
+        })
+    }
+
+    fn job_worktree(&self, job: &JobId, admission: &RepositoryAdmission) -> Result<()> {
+        let owners = lock(&self.job_owners)?;
+        if owners.get(job).is_some_and(|owner| owner.worktree == admission.canonical()) {
+            Ok(())
+        } else {
+            Err(Error::JobNotFound { query_key: job.query_key.clone(), sequence: job.sequence })
+        }
+    }
+
     pub fn new(
         scope: Arc<RepositoryScope>,
         scheduler: GitScheduler,
@@ -590,6 +642,7 @@ impl DaemonReadBinding {
             live_jobs: Arc::new(LiveJobController::new(Arc::clone(&scope))),
             scope,
             scheduler,
+            job_owners: Arc::new(Mutex::new(HashMap::new())),
             services,
             leases,
             worker_repository_leases: Arc::new(Mutex::new(BTreeMap::new())),
@@ -1922,6 +1975,7 @@ impl ReadHandler for DaemonReadBinding {
         let (clone_progress, clone_progress_receiver) =
             clone_progress_channel(welcome.session_id.clone(), welcome.incarnation.clone());
         let session = Arc::new(Session {
+            id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
             host_grant,
             namespace: random_id()?,
@@ -2104,6 +2158,7 @@ impl ReadHandler for DaemonReadBinding {
         let request = match request.params {
             RepositoryOperation::JobProgress(job) => {
                 stop.checkpoint()?;
+                self.job_worktree(&job, &grant.admission)?;
                 return self
                     .scheduler
                     .poll_for_repository(&job, grant.admission.common())
@@ -2111,6 +2166,7 @@ impl ReadHandler for DaemonReadBinding {
             }
             RepositoryOperation::JobCancel(request) => {
                 stop.checkpoint()?;
+                self.job_worktree(&request.job, &grant.admission)?;
                 return self
                     .scheduler
                     .cancel_for_repository(&request, grant.admission.common())
@@ -2192,6 +2248,7 @@ impl ReadHandler for DaemonReadBinding {
             cancellation.clone(),
         )?;
         let job = job_id(&session, &key);
+        let _owner = self.track_job(&job, &grant.admission)?;
         let scope = Arc::clone(&self.scope);
         let admission = Arc::clone(&grant.admission);
         let owner = history_owner(&request.session_id, &request.incarnation, &request.grant_id)?;
@@ -2288,7 +2345,7 @@ impl ReadHandler for DaemonReadBinding {
 }
 
 fn job_id(session: &Session, key: &str) -> JobId {
-    JobId { query_key: format!("remote:{}:{key}", session.namespace), sequence: 1 }
+    remote_job_id(&session.id, key)
 }
 fn job_lease(
     lifecycle: Arc<Lifecycle>,

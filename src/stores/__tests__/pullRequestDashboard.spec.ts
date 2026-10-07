@@ -41,6 +41,7 @@ const otherRepository: ProviderRepository = {
 
 const ACCOUNT_ID = 'account-1'
 const OTHER_ACCOUNT_ID = 'account-2'
+const LONG_PROVIDER_INTERVAL_MS = PR_AUTO_SYNC.failureBackoffMs * 2
 
 function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullRequest {
   return {
@@ -465,6 +466,22 @@ describe('pull request dashboard store', () => {
     await vi.waitFor(() => expect(useBackgroundTasksStore().tasks).toHaveLength(0))
   })
 
+  it('replays a matching fetch trigger after the repository list finishes loading', async () => {
+    let finishList!: (value: PrPageResponse) => void
+    api.listCachedPullRequests
+      .mockImplementationOnce(() => new Promise<PrPageResponse>(resolve => { finishList = resolve }))
+      .mockResolvedValue(page())
+    api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository, '/repo')
+    expect(store.loadState).toBe('loading')
+
+    store.onRemoteTransport('/repo', 'git@github.com:group/project.git')
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
+    finishList(page())
+    await vi.waitFor(() => expect(api.syncPullRequests).toHaveBeenCalledTimes(1))
+  })
+
   it('runs one follow-up for multiple matching transport events during a sync', async () => {
     api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'offline' } }))
     let finish!: (value: unknown) => void
@@ -592,6 +609,90 @@ describe('pull request dashboard store', () => {
       await store.autoRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('backs off a failed sync for the longer provider interval', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
+      api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'offline' } }))
+      api.syncPullRequests.mockResolvedValueOnce({ kind: 'synced', pagesWalked: 1, status: 'failed',
+        providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
+      api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
+      const store = usePullRequestDashboardStore()
+      store.setProviderPollIntervalMs(repository.connectionId, LONG_PROVIDER_INTERVAL_MS)
+      store.setRepository(repository)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      await store.autoRefresh()
+      expect(store.nextAutomaticSyncAt()).toBe(Date.now() + LONG_PROVIDER_INTERVAL_MS)
+      vi.setSystemTime(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
+      await store.autoRefresh()
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+      vi.setSystemTime(Date.now() + LONG_PROVIDER_INTERVAL_MS - PR_AUTO_SYNC.failureBackoffMs)
+      await store.autoRefresh()
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('backs off a rate-limited cache for the longer provider interval', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
+      api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'stale', fetchedAt: null, reason: 'rateLimited' } }))
+      const store = usePullRequestDashboardStore()
+      store.setProviderPollIntervalMs(repository.connectionId, LONG_PROVIDER_INTERVAL_MS)
+      store.setRepository(repository)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(store.nextAutomaticSyncAt()).toBe(Date.now() + LONG_PROVIDER_INTERVAL_MS)
+      vi.setSystemTime(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
+      await store.autoRefresh()
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('backs off a rate limit discovered by a reload for the longer provider interval', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
+      api.listCachedPullRequests
+        .mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) } }))
+        .mockResolvedValue(page({ freshness: { kind: 'stale', fetchedAt: null, reason: 'rateLimited' } }))
+      const store = usePullRequestDashboardStore()
+      store.setProviderPollIntervalMs(repository.connectionId, LONG_PROVIDER_INTERVAL_MS)
+      store.setRepository(repository)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      await store.reload()
+      expect(store.nextAutomaticSyncAt()).toBe(Date.now() + LONG_PROVIDER_INTERVAL_MS)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('backs off a sync that returns a rate-limited cache for the longer provider interval', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
+      api.listCachedPullRequests
+        .mockResolvedValueOnce(page({ freshness: { kind: 'offline' } }))
+        .mockResolvedValue(page({ freshness: { kind: 'stale', fetchedAt: null, reason: 'rateLimited' } }))
+      api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete',
+        providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
+      const store = usePullRequestDashboardStore()
+      store.setProviderPollIntervalMs(repository.connectionId, LONG_PROVIDER_INTERVAL_MS)
+      store.setRepository(repository)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      await store.autoRefresh()
+      expect(store.nextAutomaticSyncAt()).toBe(Date.now() + LONG_PROVIDER_INTERVAL_MS)
+      vi.setSystemTime(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
+      await store.autoRefresh()
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
     } finally { vi.useRealTimers() }
   })
 

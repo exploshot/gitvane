@@ -287,19 +287,20 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         if (page === 0 && schedule === undefined) {
           const fetchedAt = fetchedAtMs(response.freshness)
           const rateLimited = response.freshness.kind === 'stale' && response.freshness.reason === 'rateLimited'
+          const failureBackoffMs = Math.max(PR_AUTO_SYNC.failureBackoffMs, this.pollIntervalMs(repository.connectionId))
           this.syncSchedules[repositoryKey(repository)] = {
             connectionId: repository.connectionId,
             lastSyncedAt: fetchedAt,
-            nextDueAt: rateLimited ? Date.now() + PR_AUTO_SYNC.failureBackoffMs
+            nextDueAt: rateLimited ? Date.now() + failureBackoffMs
               : response.freshness.kind === 'stale' ? Date.now()
                 : fetchedAt === null ? Date.now() : fetchedAt + this.pollIntervalMs(repository.connectionId),
-            backoffUntil: rateLimited ? Date.now() + PR_AUTO_SYNC.failureBackoffMs : 0,
+            backoffUntil: rateLimited ? Date.now() + failureBackoffMs : 0,
             inFlight: null,
             pendingFollowUp: false,
           }
         } else if (page === 0 && schedule !== undefined && !wasRateLimited && response.freshness.kind === 'stale'
           && response.freshness.reason === 'rateLimited') {
-          schedule.backoffUntil = Date.now() + PR_AUTO_SYNC.failureBackoffMs
+          schedule.backoffUntil = Date.now() + Math.max(PR_AUTO_SYNC.failureBackoffMs, this.pollIntervalMs(repository.connectionId))
           schedule.nextDueAt = schedule.backoffUntil
         }
         this.truncated = response.truncated
@@ -312,6 +313,11 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         this.loadState = 'error'
         this.listError = mappedListFailure(reason)
         useToastStore().show({ key: PR_LIST_ERROR_TOAST_KEY, kind: 'error', message: this.listError })
+      } finally {
+        if (generation === this.generation && this.loadState === 'ready' && this.repository !== null) {
+          const schedule = this.syncSchedules[repositoryKey(this.repository)]
+          if (schedule?.pendingFollowUp && schedule.inFlight === null) void this.schedule(true, true)
+        }
       }
     },
     async loadMore(): Promise<void> {
@@ -384,7 +390,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       const repository = this.repository
       if (repository === null) return Promise.resolve()
       const key = repositoryKey(repository)
-      if (automatic && this.loadState !== 'ready' && !this.syncSchedules[key]?.inFlight) return Promise.resolve()
+      if (automatic && !event && this.loadState !== 'ready' && !this.syncSchedules[key]?.inFlight) return Promise.resolve()
       if (this.syncSchedules[key] === undefined) {
         this.syncSchedules[key] = {
           connectionId: repository.connectionId, lastSyncedAt: null,
@@ -425,7 +431,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           const failed = summary.kind === 'synced' && summary.status === 'failed'
           const rateLimited = current && this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited'
           if (failed || rateLimited) {
-            schedule.backoffUntil = Date.now() + PR_AUTO_SYNC.failureBackoffMs
+            schedule.backoffUntil = Date.now() + Math.max(PR_AUTO_SYNC.failureBackoffMs, this.pollIntervalMs(repository.connectionId))
             schedule.nextDueAt = schedule.backoffUntil
           }
           else {

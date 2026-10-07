@@ -285,6 +285,49 @@ describe('pull request inbox auto refresh', () => {
     expect(load).toHaveBeenCalledTimes(2)
   })
 
+  it('reloads and syncs once when a poll emits its changed event before returning', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { pinia, load } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    dashboard.setRepository({ connectionId: CONNECTION_ID, remoteId: REMOTE_ID, fullPath: 'group/project',
+      webUrl: 'https://github.com/group/project', canWrite: true })
+    await flushPromises()
+    load.mockClear()
+    mockCommands.pollPullRequestInbox.mockImplementationOnce(async () => {
+      emitChanged({ connectionIds: [CONNECTION_ID], repositories: [CHANGED_REPOSITORY] })
+      return ok({ ...pollOutcome(true, SECONDS_ABOVE_FLOOR).data, changedRepositories: [CHANGED_REPOSITORY] })
+    })
+
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a delayed event for a changed poll outcome already reloaded', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { pinia, load } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    dashboard.setRepository({ connectionId: CONNECTION_ID, remoteId: REMOTE_ID, fullPath: 'group/project',
+      webUrl: 'https://github.com/group/project', canWrite: true })
+    await flushPromises()
+    load.mockClear()
+    mockCommands.pollPullRequestInbox.mockResolvedValueOnce(ok({
+      ...pollOutcome(true, SECONDS_ABOVE_FLOOR).data, changedRepositories: [CHANGED_REPOSITORY],
+    }))
+
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    await flushPromises()
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [{ connectionId: CONNECTION_ID, remoteId: 'other' }] })
+    await flushPromises()
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [CHANGED_REPOSITORY] })
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
+  })
+
   it('reloads the selected view and its match count when an inbox change arrives', async () => {
     tauri.isTauri.mockReturnValue(true)
     const { pinia, load } = await setup()

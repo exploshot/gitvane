@@ -23,9 +23,14 @@ export function usePullRequestInboxAutoRefresh(): void {
   let reloadPromise: Promise<void> | undefined
   let reloadAgain = false
   const pendingRepositories = new Set<string>()
+  const pollEventKeys = new Set<string>()
+  let pendingOutcomeKey: string | undefined
 
   function visible(): boolean { return document.visibilityState !== 'hidden' }
   function clearTimer(): void { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
+  function changeKey(repositories: PrInboxChangedRepository[]): string {
+    return JSON.stringify(repositories.map(repository => JSON.stringify([repository.connectionId, repository.remoteId])).sort())
+  }
   function reloadChangedCache(changedRepositories: PrInboxChangedRepository[]): Promise<void> {
     for (const repository of changedRepositories) {
       pendingRepositories.add(JSON.stringify([repository.connectionId, repository.remoteId]))
@@ -74,6 +79,8 @@ export function usePullRequestInboxAutoRefresh(): void {
     timer = undefined
     if (!alive || !visible() || store.polling) return
     store.polling = true
+    pollEventKeys.clear()
+    pendingOutcomeKey = undefined
     const startedAt = Date.now()
     let delayMs: number = PR_INBOX_POLL.backoffMs
     try {
@@ -84,7 +91,12 @@ export function usePullRequestInboxAutoRefresh(): void {
         dashboard.setProviderPollIntervalMs(interval.connectionId, pollDelayMs(interval.seconds))
       }
       if (alive && outcome.changed) {
-        await reloadChangedCache(outcome.changedRepositories)
+        const key = changeKey(outcome.changedRepositories)
+        if (!pollEventKeys.has(key)) {
+          pollEventKeys.add(key)
+          pendingOutcomeKey = key
+          await reloadChangedCache(outcome.changedRepositories)
+        }
       }
       else if (alive && !outcome.changed) await store.load()
     } catch {
@@ -108,6 +120,17 @@ export function usePullRequestInboxAutoRefresh(): void {
       void listen<unknown>(PR_INBOX_CHANGED_EVENT, (event) => {
         if (!alive) return
         if (!isPrInboxChangedEvent(event.payload)) { store.error = PR_INBOX_COPY.invalidPayload; return }
+        const key = changeKey(event.payload.repositories)
+        if (store.polling) {
+          if (pollEventKeys.has(key)) {
+            if (pendingOutcomeKey === key) pendingOutcomeKey = undefined
+            return
+          }
+          pollEventKeys.add(key)
+        } else if (pendingOutcomeKey === key) {
+          pendingOutcomeKey = undefined
+          return
+        }
         void reloadChangedCache(event.payload.repositories).catch(() => {
           if (alive) store.error = PR_INBOX_COPY.pollFailed
         })

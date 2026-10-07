@@ -360,6 +360,7 @@ fn rejects_empty_value(arg: &Arg) -> bool {
 fn numeric_arg(arg: &clap::Arg) -> bool {
     let parser = arg.get_value_parser().type_id();
     parser == clap::builder::ValueParser::from(clap::value_parser!(u32)).type_id()
+        || parser == clap::builder::ValueParser::from(clap::value_parser!(u64)).type_id()
         || parser == clap::builder::ValueParser::from(clap::value_parser!(usize)).type_id()
 }
 

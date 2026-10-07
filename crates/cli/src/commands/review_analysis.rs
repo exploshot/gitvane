@@ -157,8 +157,16 @@ pub async fn run_with_context(
         }
         AnalysisCommand::FileDiff { scope, file_id } => {
             let scope: ReviewAnalysisScope = parse_payload(&scope, INVALID_SCOPE)?;
-            let diff =
-                get_review_file_diff_for_review(scope, file_id, app_data_dir, sql, service).await?;
+            let diff = get_review_file_diff_for_review(
+                scope,
+                file_id,
+                app_data_dir,
+                sql,
+                service,
+                Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
+                Arc::new(|| Ok(())),
+            )
+            .await?;
             let text = match &diff {
                 Some(file) => views::diff_patch(std::slice::from_ref(file)),
                 None => DIFF_UNAVAILABLE.to_owned(),

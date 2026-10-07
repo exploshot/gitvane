@@ -20,6 +20,9 @@ use shared_types::{
     ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
     WorkspaceReview, provider::ProviderKind,
 };
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
 
 const STORE_DIRECTORY: &str = "app";
@@ -130,7 +133,7 @@ fn unavailable_review_file_projection_does_not_open_missing_checkout() {
 }
 
 #[tokio::test]
-async fn linked_review_without_a_worktree_uses_managed_repository() {
+async fn unadmitted_and_stale_linked_worktrees_use_managed_repository() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let app_dir = directory.path().join(STORE_DIRECTORY);
     let store = Arc::new(store::open_app_sql_store(&app_dir).expect("sql store"));
@@ -193,7 +196,7 @@ async fn linked_review_without_a_worktree_uses_managed_repository() {
         .await
         .expect("local repository stored");
     store
-        .persist_repository_provider_link(local_id, repository_id.clone(), 1)
+        .persist_repository_provider_link(local_id.clone(), repository_id.clone(), 1)
         .await
         .expect("repository linked");
     let kind = providers::contract::identity::ProviderKind::GitHub;
@@ -245,8 +248,84 @@ async fn linked_review_without_a_worktree_uses_managed_repository() {
         &app_dir,
         &store,
         &provider,
+        Arc::new(RepositoryScope::default()),
     )
     .await
     .expect("repository resolved");
     assert!(matches!(selected, Some(ReviewFileRepository::Managed { .. })));
+
+    let stale = directory.path().join("stale-worktree");
+    std::fs::write(&stale, "unreadable repository path").expect("stale path");
+    let worktree_id = store::RecordId::generate().expect("worktree id");
+    store
+        .upsert_worktree(store::WorktreeRecord {
+            id: worktree_id.clone(),
+            repository_id: local_id.clone(),
+            last_known_path: store::LocalDirectoryPath::parse(
+                stale.to_str().expect("stale path text"),
+            )
+            .expect("stored stale path"),
+            last_seen_at: 1,
+            presence: store::WorktreePresence::Present,
+        })
+        .await
+        .expect("stale worktree stored");
+    let selected = resolve_review_file_repository(
+        &scope,
+        &repository,
+        &pull_request,
+        &app_dir,
+        &store,
+        &provider,
+        Arc::new(RepositoryScope::default()),
+    )
+    .await
+    .expect("stale path falls back");
+    assert!(matches!(selected, Some(ReviewFileRepository::Managed { .. })));
+
+    let other = directory.path().join("other-repository");
+    git2::Repository::init(&other).expect("other repository");
+    store
+        .upsert_worktree(store::WorktreeRecord {
+            id: worktree_id,
+            repository_id: local_id,
+            last_known_path: store::LocalDirectoryPath::parse(
+                other.to_str().expect("other path text"),
+            )
+            .expect("stored other path"),
+            last_seen_at: 2,
+            presence: store::WorktreePresence::Present,
+        })
+        .await
+        .expect("other worktree stored");
+    let selected = resolve_review_file_repository(
+        &scope,
+        &repository,
+        &pull_request,
+        &app_dir,
+        &store,
+        &provider,
+        Arc::new(RepositoryScope::default()),
+    )
+    .await
+    .expect("mismatched path falls back");
+    assert!(matches!(selected, Some(ReviewFileRepository::Managed { .. })));
+
+    let admission_scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&checkout).expect("checkout identity");
+    admission_scope
+        .grant_repository_identity(identity, &checkout, GrantSource::UserDialog)
+        .expect("selected checkout granted");
+    let selected = resolve_review_file_repository(
+        &scope,
+        &repository,
+        &pull_request,
+        &app_dir,
+        &store,
+        &provider,
+        admission_scope,
+    )
+    .await
+    .expect("admitted checkout resolved");
+    assert!(matches!(selected, Some(ReviewFileRepository::Linked { .. })));
 }

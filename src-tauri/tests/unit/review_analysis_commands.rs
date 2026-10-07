@@ -1886,6 +1886,13 @@ async fn gv_start_analyzes_cached_review_without_a_manifest() {
     assert_eq!(output.command, "review.analysis.start");
     assert_eq!(output.result["scope"]["headOid"], fixture.head);
     assert_eq!(output.result["complete"], true);
+    assert!(output.text.contains("files"));
+    let json: Value = serde_json::from_str(
+        &gitvane_cli::Reply::from_output(&output).to_json().expect("CLI start JSON"),
+    )
+    .expect("CLI start reply");
+    assert_eq!(json["status"], "success");
+    assert_eq!(json["result"], output.result);
     assert!(
         fixture
             .store
@@ -1894,6 +1901,91 @@ async fn gv_start_analyzes_cached_review_without_a_manifest() {
             .expect("current analysis scope")
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn gv_cached_review_manifest_page_diff_and_marks_have_human_and_json_results() {
+    use gitvane_cli::commands::review_analysis::{AnalysisCommand, run_with_context};
+    use gitvane_cli::commands::review_mark::{ReviewMarkCommand, run_with_context as run_mark};
+
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.expect("review analyzed");
+    assert!(!analysis.files.is_empty());
+    let app_dir = fixture.directory.path().join("app");
+    let review = serde_json::to_string(&workspace_review()).expect("review payload");
+    let manifest = run_with_context(
+        AnalysisCommand::Manifest { review: review.clone() },
+        app_dir.clone(),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect("CLI manifest");
+    assert_eq!(manifest.command, "review.analysis.manifest");
+    assert_eq!(manifest.result["scope"]["headOid"], analysis.scope.head_oid);
+    assert!(manifest.text.contains("files"));
+
+    let page = run_with_context(
+        AnalysisCommand::Page { review: review.clone(), ordinal: 0 },
+        app_dir.clone(),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect("CLI page");
+    assert_eq!(page.command, "review.analysis.page");
+    assert!(!page.result["files"].as_array().expect("page files").is_empty());
+    assert!(page.text.contains(&analysis.files[0].path));
+
+    let scope = serde_json::to_string(&analysis.scope).expect("scope payload");
+    let diff = run_with_context(
+        AnalysisCommand::FileDiff { scope: scope.clone(), file_id: analysis.files[0].id.clone() },
+        app_dir,
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect("CLI diff");
+    assert_eq!(diff.command, "review.analysis.file-diff");
+    assert!(!diff.result.is_null());
+    assert!(diff.text.contains(&analysis.files[0].path));
+
+    let mark = shared_types::review_marks::ReviewMarkRequest {
+        review: workspace_review(),
+        scope: analysis.scope.clone(),
+        node_id: ReviewNodeId::File { file_id: analysis.files[0].id.clone() },
+    };
+    let payload = serde_json::to_string(&mark).expect("mark payload");
+    let set = run_mark(
+        ReviewMarkCommand::Set { payload: payload.clone() },
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect("CLI mark set");
+    assert_eq!(set.command, "review.mark.set");
+    assert_eq!(set.result["current"].as_array().expect("current marks").len(), 1);
+    assert_eq!(set.text, "1 review marks\n");
+    let listed =
+        run_mark(ReviewMarkCommand::List { review, scope }, &fixture.store, &fixture.provider)
+            .await
+            .expect("CLI mark list");
+    assert_eq!(listed.result, set.result);
+    assert!(!listed.text.is_empty());
+    let cleared = run_mark(ReviewMarkCommand::Clear { payload }, &fixture.store, &fixture.provider)
+        .await
+        .expect("CLI mark clear");
+    assert!(cleared.result["current"].as_array().expect("cleared marks").is_empty());
+    assert_eq!(cleared.text, "0 review marks\n");
+    for output in [&manifest, &page, &diff, &set, &listed, &cleared] {
+        let json: Value = serde_json::from_str(
+            &gitvane_cli::Reply::from_output(output).to_json().expect("CLI JSON"),
+        )
+        .expect("CLI reply");
+        assert_eq!(json["status"], "success");
+        assert_eq!(json["command"], output.command);
+        assert_eq!(json["result"], output.result);
+    }
 }
 
 #[tokio::test]
@@ -1929,10 +2021,25 @@ async fn managed_file_diff_survives_a_link_without_a_recorded_worktree() {
         fixture.directory.path().join("app"),
         &fixture.store,
         &fixture.provider,
+        Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
+        Arc::new(|| Ok(())),
     )
     .await
     .expect("managed review file diff");
     assert!(diff.is_some());
+    let cli = gitvane_cli::commands::review_analysis::run_with_context(
+        gitvane_cli::commands::review_analysis::AnalysisCommand::FileDiff {
+            scope: serde_json::to_string(&analysis.scope).expect("scope payload"),
+            file_id: file_id.clone(),
+        },
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect("CLI review file diff");
+    assert_eq!(cli.command, "review.analysis.file-diff");
+    assert_eq!(cli.result, serde_json::to_value(&diff).expect("managed diff JSON"));
     let gui_diff = get_review_file_diff_impl(
         analysis.scope,
         file_id,
@@ -1944,6 +2051,10 @@ async fn managed_file_diff_survives_a_link_without_a_recorded_worktree() {
     .await
     .expect("GUI review file diff");
     assert!(gui_diff.is_some());
+    assert_eq!(
+        serde_json::to_value(&gui_diff).expect("GUI diff JSON"),
+        serde_json::to_value(&diff).expect("CLI diff JSON")
+    );
 }
 
 #[tokio::test]
@@ -1959,6 +2070,8 @@ async fn missing_managed_repository_returns_unavailable_file_diff() {
         fixture.directory.path().join("app"),
         &fixture.store,
         &fixture.provider,
+        Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
+        Arc::new(|| Ok(())),
     )
     .await
     .expect("missing repository is unavailable");

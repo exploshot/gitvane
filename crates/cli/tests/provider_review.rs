@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use clap::{CommandFactory, Parser};
 use gitvane_cli::Cli;
+use gitvane_cli::commands::review_provider::submit_confirmed;
 use gitvane_core::provider_commands::{
-    ProviderCommandConnection, ProviderCommandSource, ProviderFuture, submit_provider_review_impl,
+    ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
 };
 use providers::contract::dto::ReviewVerdict;
 use serde_json::{Value, json};
@@ -439,7 +440,7 @@ impl ProviderCommandSource for FakeSubmissionSource {
 }
 
 #[tokio::test]
-async fn provider_submit_calls_the_adapter_exactly_once() {
+async fn gv_provider_submit_calls_the_adapter_exactly_once_with_human_and_json_output() {
     let source = FakeSubmissionSource { submissions: AtomicUsize::new(0) };
     let request = ProviderReviewSubmit {
         repository: ProviderRepository {
@@ -454,8 +455,184 @@ async fn provider_submit_calls_the_adapter_exactly_once() {
         action: ProviderReviewAction::Comment,
         body: "review body".to_owned(),
     };
-    let receipt = submit_provider_review_impl(&source, request).await.unwrap();
-    assert!(receipt.confirmed);
-    assert_eq!(receipt.receipt_id.as_deref(), Some("fake-review"));
+    let output = submit_confirmed(&source, request).await.unwrap();
+    assert_eq!(output.command, "review.provider.submit");
+    assert_eq!(output.result["confirmed"], true);
+    assert_eq!(output.result["receiptId"], "fake-review");
+    assert_eq!(output.text, "review submitted\n");
+    let reply: Value =
+        serde_json::from_str(&gitvane_cli::Reply::from_output(&output).to_json().unwrap()).unwrap();
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"], output.result);
     assert_eq!(source.submissions.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let local_id = store::RecordId::generate().unwrap();
+    let account_id = store::RecordId::generate().unwrap();
+    let repository_id = store::RecordId::generate().unwrap();
+    let pull_request_id = store::RecordId::generate().unwrap();
+    let draft_id = store::RecordId::generate().unwrap();
+    let oid = store::CommitOid::parse(&fixture.head.to_string()).unwrap();
+    let common = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    runtime.block_on(async {
+        sql.upsert_repository(store::RepositoryRecord {
+            id: local_id.clone(),
+            canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().unwrap()).unwrap(),
+            display_name: "fixture".to_owned(),
+            last_opened_at: 1,
+            pinned_rank: None,
+        })
+        .await
+        .unwrap();
+        sql.upsert_provider_account(store::ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").unwrap(),
+            origin: "https://github.com:443".to_owned(),
+            remote_account_id: "fixture".to_owned(),
+            credential_reference: store::CredentialReference::parse("keychain:fixture").unwrap(),
+            login: Some("fixture".to_owned()),
+        })
+        .await
+        .unwrap();
+        sql.upsert_provider_repository(store::ProviderRepositoryRecord {
+            id: repository_id.clone(),
+            provider_account_id: account_id,
+            remote_repository_id: "42".to_owned(),
+            display_name: "fixture".to_owned(),
+            full_path: "fixture/repository".to_owned(),
+        })
+        .await
+        .unwrap();
+        sql.upsert_pull_request(store::PullRequestRecord {
+            id: pull_request_id.clone(),
+            provider_repository_id: repository_id,
+            remote_pull_request_id: "7".to_owned(),
+            number: 7,
+            title: "fixture review".to_owned(),
+            state: store::PullRequestState::Open,
+            head_oid: oid.clone(),
+            fetched_at: 1,
+            base_oid: Some(oid.clone()),
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            facts: Default::default(),
+        })
+        .await
+        .unwrap();
+        sql.save_review_draft(
+            store::ReviewDraftRecord {
+                id: draft_id.clone(),
+                pull_request_id,
+                local_repository_id: local_id,
+                worktree_id: None,
+                base_oid: oid.clone(),
+                head_oid: oid,
+                state: store::ReviewDraftState::Drafting,
+                verdict: store::ReviewDraftVerdict::Commented,
+                body: "review body".to_owned(),
+                updated_at: 1,
+            },
+            vec![],
+        )
+        .await
+        .unwrap();
+    });
+    drop(runtime);
+    drop(sql);
+
+    let id = draft_id.as_str();
+    let reconcile = ["review", "draft", "reconcile", "--review-draft-id", id];
+    let json_output = invoke(&fixture, &reconcile, true);
+    assert!(json_output.stderr.is_empty());
+    assert_eq!(json_output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(reply["command"], "review.draft.reconcile");
+    assert_eq!(reply["result"]["outcomes"], json!([]));
+    let human = invoke(&fixture, &reconcile, false);
+    assert_eq!(human.status.code(), Some(0));
+    assert!(human.stderr.is_empty());
+
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(sql.transition_review_draft_state(
+            draft_id.clone(),
+            store::ReviewDraftState::Drafting,
+            store::ReviewDraftState::Unconfirmed,
+            2,
+        ))
+        .unwrap();
+    drop(runtime);
+    drop(sql);
+
+    let reopen = ["review", "draft", "reopen", "--review-draft-id", id];
+    let human = invoke(&fixture, &reopen, false);
+    assert_eq!(human.status.code(), Some(0));
+    assert_eq!(human.stdout, b"review draft reopened\n".to_vec());
+
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(sql.transition_review_draft_state(
+            draft_id.clone(),
+            store::ReviewDraftState::Drafting,
+            store::ReviewDraftState::Unconfirmed,
+            3,
+        ))
+        .unwrap();
+    drop(runtime);
+    drop(sql);
+    let json_output = invoke(&fixture, &reopen, true);
+    assert_eq!(json_output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(reply["command"], "review.draft.reopen");
+    assert_eq!(reply["result"], true);
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(sql.transition_review_draft_state(
+            draft_id.clone(),
+            store::ReviewDraftState::Drafting,
+            store::ReviewDraftState::Unconfirmed,
+            4,
+        ))
+        .unwrap();
+    drop(runtime);
+    drop(sql);
+    let confirm = ["review", "draft", "confirm", "--review-draft-id", id];
+    let human = invoke(&fixture, &confirm, false);
+    assert_eq!(human.status.code(), Some(0));
+    assert_eq!(human.stdout, b"review draft submission confirmed\n".to_vec());
+
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(sql.transition_review_draft_state(
+            draft_id.clone(),
+            store::ReviewDraftState::Submitted,
+            store::ReviewDraftState::Unconfirmed,
+            5,
+        ))
+        .unwrap();
+    drop(runtime);
+    drop(sql);
+    let json_output = invoke(&fixture, &confirm, true);
+    assert_eq!(json_output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(reply["command"], "review.draft.confirm");
+    assert_eq!(reply["result"], true);
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let saved = runtime.block_on(sql.find_review_draft(draft_id)).unwrap().unwrap();
+    assert_eq!(saved.state, store::ReviewDraftState::Submitted);
 }

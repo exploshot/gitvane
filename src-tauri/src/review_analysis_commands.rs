@@ -53,9 +53,6 @@ use workspace_runtime::review_precompute::{
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
-const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
-    "Review analysis scope does not match the stored pull request";
-const REVIEW_ANALYSIS_RECORD_TABLE: &str = "review_analysis";
 const REVIEW_REMOTE_UNRESOLVED: &str =
     "No git remote in this repository matches the review provider repository";
 const REVIEW_COMMITS_UNAVAILABLE: &str =
@@ -106,14 +103,6 @@ struct ResolvedReviewTarget {
     repository: store::ProviderRepositoryRecord,
     pull_request: store::PullRequestRecord,
     repository_access: Option<Arc<ResolvedReviewRepository>>,
-}
-
-struct ResolvedReviewFile {
-    scope: ReviewAnalysisScope,
-    publication: store::ReviewPublicationBaseline,
-    file: ReviewFile,
-    repository: Arc<ResolvedReviewRepository>,
-    repository_record: store::ProviderRepositoryRecord,
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -1470,144 +1459,6 @@ async fn require_scope_account(
     provider.require_registered_provider_account(&scope.provider_account_id).await.map(|_| ())
 }
 
-fn project_review_file(
-    repo_path: &str,
-    scope: &ReviewAnalysisScope,
-    file: &ReviewFile,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Option<shared_types::DiffFile>, Error> {
-    gitvane_core::review_analysis::project_review_file(repo_path, scope, file, checkpoint)
-}
-
-async fn open_managed_review_file(
-    service: &ReviewRepositoryService,
-    request: git_engine::ManagedReviewRequest,
-    scope: ReviewAnalysisScope,
-    context: crate::ipc::dispatch::JobContext,
-) -> Result<Option<ResolvedReviewRepository>, Error> {
-    match service.open(request, scope, context).await {
-        Ok(repository) => Ok(Some(repository)),
-        Err(Error::ReviewRepository { reason: ReviewRepositoryRejection::MissingCommit }) => {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-async fn resolve_review_file(
-    scope: ReviewAnalysisScope,
-    file_id: &str,
-    store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-    service: &ReviewRepositoryService,
-    context: &crate::ipc::dispatch::JobContext,
-) -> Result<Option<ResolvedReviewFile>, Error> {
-    context.checkpoint()?;
-    require_scope_account(provider, &scope).await?;
-    let current_scope = store
-        .current_review_analysis_scope(crate::review_repository::card_selector(&scope))
-        .await?;
-    if current_scope.as_ref() != Some(&scope) {
-        return Ok(None);
-    }
-    let publication =
-        store.snapshot_review_publication(crate::review_repository::card_selector(&scope)).await?;
-    let provider_account_id = store::RecordId::parse(&scope.provider_account_id)?;
-    let provider_repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
-    let pull_request_id = store::RecordId::parse(&scope.pull_request_id)?;
-    let repository = store
-        .find_provider_repository(provider_repository_id.clone())
-        .await?
-        .ok_or_else(|| invalid(REVIEW_FILE_REPOSITORY_MISMATCH))?;
-    let pull_request = store
-        .find_pull_request(pull_request_id)
-        .await?
-        .ok_or_else(|| invalid(REVIEW_FILE_REPOSITORY_MISMATCH))?;
-    if repository.provider_account_id != provider_account_id
-        || pull_request.provider_repository_id != provider_repository_id
-        || pull_request.state != store::PullRequestState::Open
-        || pull_request.head_oid.as_str() != scope.head_oid
-    {
-        return Ok(None);
-    }
-    let rules = match store::get_app_settings(store.as_ref())? {
-        Some(settings) => settings.review_order,
-        None => ReviewOrderRules::default(),
-    };
-    let (table, _) = rules.resolve(&repository.remote_repository_id);
-    let stored_digest = store.get_review_analysis_order_rule_digest(scope.clone()).await?;
-    if stored_digest.as_deref() != Some(table.digest().as_str()) {
-        return Err(Error::RecordNotFound {
-            table: REVIEW_ANALYSIS_RECORD_TABLE,
-            detail: REVIEW_TARGET_NOT_CACHED.to_owned(),
-        });
-    }
-    let Some(file) = store.get_review_analysis_file(scope.clone(), file_id.to_owned()).await?
-    else {
-        return Ok(None);
-    };
-    let source = gitvane_core::review_analysis::resolve_review_file_repository(
-        &scope,
-        &repository,
-        &pull_request,
-        service.app_data_dir(),
-        store,
-        provider,
-    )
-    .await?;
-    let access = match source {
-        Some(gitvane_core::review_analysis::ReviewFileRepository::Linked { .. }) => {
-            match linked_repository(store, &provider_repository_id).await? {
-                Some(linked) => linked,
-                None => {
-                    let accounts = provider.registered_inbox_accounts().await?;
-                    let registered = accounts
-                        .iter()
-                        .find(|account| account.provider_account_id == provider_account_id)
-                        .ok_or_else(|| {
-                            repository_refused(ReviewRepositoryRejection::IdentityMismatch)
-                        })?;
-                    let connection =
-                        provider.review_capture_connection(&registered.connection_id).await?;
-                    let account = store
-                        .find_provider_account(provider_account_id.clone())
-                        .await?
-                        .ok_or_else(|| {
-                        repository_refused(ReviewRepositoryRejection::IdentityMismatch)
-                    })?;
-                    let identity = managed_identity(&connection, &account, &repository)?;
-                    let number = u64::try_from(pull_request.number)
-                        .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
-                    let request = managed_request(&identity, &scope, number)?;
-                    let Some(access) =
-                        open_managed_review_file(service, request, scope.clone(), context.clone())
-                            .await?
-                    else {
-                        return Ok(None);
-                    };
-                    access
-                }
-            }
-        }
-        Some(gitvane_core::review_analysis::ReviewFileRepository::Managed { request, .. }) => {
-            let Some(access) =
-                open_managed_review_file(service, request, scope.clone(), context.clone()).await?
-            else {
-                return Ok(None);
-            };
-            access
-        }
-        None => return Ok(None),
-    };
-    Ok(Some(ResolvedReviewFile {
-        scope,
-        publication,
-        file,
-        repository: Arc::new(access),
-        repository_record: repository,
-    }))
-}
-
 pub(crate) async fn get_review_file_diff_impl(
     scope: ReviewAnalysisScope,
     file_id: String,
@@ -1632,68 +1483,20 @@ async fn get_review_file_diff_within(
     service: &ReviewRepositoryService,
     context: crate::ipc::dispatch::JobContext,
 ) -> Result<Option<DiffFile>, Error> {
-    let Some(resolved) =
-        resolve_review_file(scope.clone(), &file_id, store, provider, service, &context).await?
-    else {
-        return Ok(None);
-    };
     context.checkpoint()?;
-    let projection_scope = resolved.scope.clone();
-    let projection_file = resolved.file.clone();
-    let diff = resolved
-        .repository
-        .run_in_context(context.clone(), move |path, context| {
-            let repository_path = path
-                .to_str()
-                .ok_or_else(|| repository_refused(ReviewRepositoryRejection::UnsafeDirectory))?;
-            project_review_file(repository_path, &projection_scope, &projection_file, &|| {
-                context.checkpoint()
-            })
-        })
-        .await?;
+    let projection_context = context.clone();
+    let diff = gitvane_core::review_analysis::get_review_file_diff_for_review(
+        scope,
+        file_id,
+        service.app_data_dir().to_path_buf(),
+        store,
+        provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(move || projection_context.checkpoint()),
+    )
+    .await?;
     context.checkpoint()?;
-    require_scope_account(provider, &scope).await?;
-    let current = store
-        .current_review_analysis_scope(store::ReviewPublicationSelector {
-            provider_account_id: scope.provider_account_id.clone(),
-            provider_repository_id: scope.provider_repository_id.clone(),
-            pull_request_id: scope.pull_request_id.clone(),
-        })
-        .await?;
-    if current.as_ref() != Some(&scope) {
-        return Ok(None);
-    }
-    let pull_request_id = store::RecordId::parse(&scope.pull_request_id)?;
-    let Some(pull_request) = store.find_pull_request(pull_request_id).await? else {
-        return Ok(None);
-    };
-    if pull_request.state != store::PullRequestState::Open
-        || pull_request.head_oid.as_str() != scope.head_oid
-    {
-        return Ok(None);
-    }
-    if store.snapshot_review_publication(crate::review_repository::card_selector(&scope)).await?
-        != resolved.publication
-    {
-        return Ok(None);
-    }
-    let repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
-    let current_repository = store.find_provider_repository(repository_id.clone()).await?;
-    if current_repository.as_ref() != Some(&resolved.repository_record)
-        || pull_request.provider_repository_id != repository_id
-    {
-        return Ok(None);
-    }
-    let linked = linked_repository(store, &repository_id).await?;
-    match (resolved.repository.as_ref(), linked) {
-        (ResolvedReviewRepository::Linked { .. }, Some(current))
-            if resolved.repository.same_identity(&current) =>
-        {
-            Ok(diff)
-        }
-        (ResolvedReviewRepository::Managed { .. }, None) => Ok(diff),
-        _ => Ok(None),
-    }
+    Ok(diff)
 }
 
 #[tauri::command]

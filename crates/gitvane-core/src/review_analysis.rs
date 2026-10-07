@@ -17,6 +17,7 @@ use shared_types::{
     ReviewOrderRules, ReviewRepositoryProgress, WorkspaceReview,
 };
 use workspace_runtime::pull_request_inbox_sweep::PR_INBOX_BUCKETS;
+use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
 
 use crate::provider_service::Connection;
@@ -38,7 +39,6 @@ const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the curr
 const REVIEW_ANALYSIS_RECORD_TABLE: &str = "review_analysis";
 const REVIEW_DIFF_TASK_ENDED: &str = "review file diff task ended";
 const REVIEW_REPOSITORY_UNAVAILABLE: &str = "Review repository is unavailable";
-const REVIEW_WORKTREE_PROBE_OPERATION: &str = "review_worktree_probe";
 
 pub fn managed_review_identity(
     connection: &Connection,
@@ -99,8 +99,36 @@ pub fn managed_review_request(
 }
 
 pub enum ReviewFileRepository {
-    Linked { path: PathBuf, common: PathBuf },
+    Linked { admission: RepositoryAdmission, scope: Arc<RepositoryScope> },
     Managed { root: git_engine::ManagedReviewRoot, request: git_engine::ManagedReviewRequest },
+}
+
+fn unavailable_linked_repository(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::RepositoryNotInSession { .. }
+            | Error::RepositoryPathUnavailable { .. }
+            | Error::Repo { .. }
+            | Error::ReviewRepository { .. }
+            | Error::Validation { .. }
+    )
+}
+
+fn admitted_linked_repository(
+    scope: &RepositoryScope,
+    common: &Path,
+) -> Result<Option<RepositoryAdmission>, Error> {
+    let path = match scope.admitted_worktree_for_common_directory(common) {
+        Ok(path) => path,
+        Err(error) if unavailable_linked_repository(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    match scope.admit(&path) {
+        Ok(admission) if admission.common() == common => Ok(Some(admission)),
+        Ok(_) => Ok(None),
+        Err(error) if unavailable_linked_repository(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub async fn resolve_review_file_repository(
@@ -110,34 +138,19 @@ pub async fn resolve_review_file_repository(
     app_data_dir: &Path,
     store: &store::SqlStore,
     provider: &ProviderService,
+    repository_scope: Arc<RepositoryScope>,
 ) -> Result<Option<ReviewFileRepository>, Error> {
     let repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
     if let Some(link) =
         store.find_repository_provider_link_by_provider_repository(repository_id).await?
     {
-        let local = store.find_repository(link.local_repository_id.clone()).await?;
-        if let Some(local) = local {
+        if let Some(local) = store.find_repository(link.local_repository_id.clone()).await? {
             let common = PathBuf::from(local.canonical_git_dir.as_str());
-            for worktree in store.list_worktrees(local.id).await? {
-                let path = PathBuf::from(worktree.last_known_path.as_str());
-                match std::fs::metadata(&path) {
-                    Ok(_) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                    Err(error) => {
-                        return Err(Error::Repo {
-                            operation: REVIEW_WORKTREE_PROBE_OPERATION,
-                            path: Some(path),
-                            detail: error.to_string(),
-                        });
-                    }
-                }
-                let path_text =
-                    path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
-                let metadata = git_engine::repository_metadata(path_text)?;
-                if metadata.common() != common {
-                    return Err(invalid(REVIEW_REPOSITORY_UNAVAILABLE));
-                }
-                return Ok(Some(ReviewFileRepository::Linked { path, common }));
+            if let Some(admission) = admitted_linked_repository(&repository_scope, &common)? {
+                return Ok(Some(ReviewFileRepository::Linked {
+                    admission,
+                    scope: repository_scope,
+                }));
             }
         }
     }
@@ -164,7 +177,10 @@ pub async fn get_review_file_diff_for_review(
     app_data_dir: PathBuf,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
+    repository_scope: Arc<RepositoryScope>,
+    checkpoint: Arc<dyn Fn() -> Result<(), Error> + Send + Sync>,
 ) -> Result<Option<DiffFile>, Error> {
+    checkpoint()?;
     provider.require_registered_provider_account(&scope.provider_account_id).await?;
     let selector = store::ReviewPublicationSelector {
         provider_account_id: scope.provider_account_id.clone(),
@@ -205,6 +221,7 @@ pub async fn get_review_file_diff_for_review(
         &app_data_dir,
         store,
         provider,
+        repository_scope,
     )
     .await?
     else {
@@ -212,15 +229,19 @@ pub async fn get_review_file_diff_for_review(
     };
     let projection_scope = scope.clone();
     let projected = tokio::task::spawn_blocking(move || match access {
-        ReviewFileRepository::Linked { path, common } => {
-            let path_text = path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
-            let metadata = git_engine::repository_metadata(path_text)?;
-            if metadata.common() != common {
-                return Err(invalid(REVIEW_REPOSITORY_UNAVAILABLE));
-            }
-            git_engine::with_repository_binding(&path, &metadata, || {
-                let path = path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
-                project_review_file(path, &projection_scope, &file, &|| Ok(()))
+        ReviewFileRepository::Linked { admission, scope } => {
+            checkpoint()?;
+            scope.validate_repository_admission(&admission)?;
+            admission.with_binding(|| {
+                let path = admission
+                    .canonical()
+                    .to_str()
+                    .ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+                let diff =
+                    project_review_file(path, &projection_scope, &file, checkpoint.as_ref())?;
+                scope.validate_repository_admission(&admission)?;
+                checkpoint()?;
+                Ok(diff)
             })
         }
         ReviewFileRepository::Managed { root, request } => {
@@ -231,7 +252,7 @@ pub async fn get_review_file_diff_for_review(
                 |path| {
                     let path =
                         path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
-                    project_review_file(path, &projection_scope, &file, &|| Ok(()))
+                    project_review_file(path, &projection_scope, &file, checkpoint.as_ref())
                 },
             )
         }

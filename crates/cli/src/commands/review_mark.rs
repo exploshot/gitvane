@@ -40,10 +40,18 @@ pub async fn run(command: ReviewMarkCommand) -> Result<Output, Failure> {
     let service =
         gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?;
     service.restore().await?;
+    run_with_context(command, &sql, &service).await
+}
+
+pub async fn run_with_context(
+    command: ReviewMarkCommand,
+    sql: &Arc<store::SqlStore>,
+    service: &gitvane_core::provider_service::ProviderService,
+) -> Result<Output, Failure> {
     match command {
         ReviewMarkCommand::Set { payload } => {
             let request: ReviewMarkRequest = parse_payload(&payload, INVALID_MARK)?;
-            let marks = set_review_mark_impl(&sql, &service, request).await?;
+            let marks = set_review_mark_impl(sql, service, request).await?;
             Output::new(
                 "review.mark.set",
                 &marks,
@@ -52,7 +60,7 @@ pub async fn run(command: ReviewMarkCommand) -> Result<Output, Failure> {
         }
         ReviewMarkCommand::Clear { payload } => {
             let request: ReviewMarkRequest = parse_payload(&payload, INVALID_MARK)?;
-            let marks = clear_review_mark_impl(&sql, &service, request).await?;
+            let marks = clear_review_mark_impl(sql, service, request).await?;
             Output::new(
                 "review.mark.clear",
                 &marks,
@@ -62,7 +70,7 @@ pub async fn run(command: ReviewMarkCommand) -> Result<Output, Failure> {
         ReviewMarkCommand::List { review, scope } => {
             let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
             let scope: ReviewAnalysisScope = parse_payload(&scope, INVALID_SCOPE)?;
-            let marks = list_review_marks_impl(&sql, &service, &review, scope).await?;
+            let marks = list_review_marks_impl(sql, service, &review, scope).await?;
             let text = marks
                 .current
                 .iter()

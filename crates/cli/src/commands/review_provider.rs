@@ -3,8 +3,8 @@ use std::sync::Arc;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
 use gitvane_core::provider_commands::{
-    get_provider_job_log_impl, get_provider_review_impl, load_provider_review_page_impl,
-    submit_provider_review_impl,
+    ProviderCommandSource, get_provider_job_log_impl, get_provider_review_impl,
+    load_provider_review_page_impl, submit_provider_review_impl,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -163,6 +163,18 @@ async fn require_current_submission(
     Ok(detail)
 }
 
+pub async fn submit_confirmed(
+    source: &impl ProviderCommandSource,
+    request: ProviderReviewSubmit,
+) -> Result<Output, Failure> {
+    let receipt = submit_provider_review_impl(source, request).await?;
+    Output::new(
+        "review.provider.submit",
+        &receipt,
+        format!("{}\n", views::sanitize(&receipt.detail)),
+    )
+}
+
 pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Output, Failure> {
     if let ProviderReviewCommand::Submit { payload, confirm: Some(token) } = &command {
         let request: ProviderReviewSubmit = parse_payload(payload, INVALID_SUBMISSION)?;
@@ -284,12 +296,7 @@ async fn run_with_service(
                 }
                 Some(_) => {
                     require_current_submission(service, &request).await?;
-                    let receipt = submit_provider_review_impl(service, request).await?;
-                    Output::new(
-                        "review.provider.submit",
-                        &receipt,
-                        format!("{}\n", views::sanitize(&receipt.detail)),
-                    )
+                    submit_confirmed(service, request).await
                 }
             }
         }

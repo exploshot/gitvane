@@ -346,10 +346,10 @@ fn remove_snapshot_directory_bound_with(
     .map_err(io::Error::from)?;
     let root_identity = fstat(&root_directory).map_err(io::Error::from)?;
     let root_identity_value = stat_identity(&root_identity)?;
-    if let Some(expected) = expected_root {
-        if root_identity_value != expected {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
+    if let Some(expected) = expected_root
+        && root_identity_value != expected
+    {
+        return Err(io::ErrorKind::InvalidData.into());
     }
     for entry in entries {
         validate_snapshot_relative(&entry.relative)?;
@@ -369,12 +369,12 @@ fn remove_snapshot_directory_bound_with(
     if recorded_metadata.len() != entries.len() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if let Some(protected) = protected_entry {
-        if !entries.iter().any(|entry| {
+    if let Some(protected) = protected_entry
+        && !entries.iter().any(|entry| {
             entry.relative == Path::new(protected) && matches!(entry.kind, SnapshotKind::File)
-        }) {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
+        })
+    {
+        return Err(io::ErrorKind::InvalidData.into());
     }
     for entry in entries {
         let (entry_parent, entry_name) = snapshot_parent(&root_directory, &entry.relative)?;
@@ -471,16 +471,16 @@ fn remove_snapshot_directory_bound_with(
                     )?;
                     return Err(error.into());
                 }
-                if let Some(parent_relative) = entry.relative.parent() {
-                    if !parent_relative.as_os_str().is_empty() {
-                        let (grandparent, parent_name) =
-                            snapshot_parent(&root_directory, parent_relative)?;
-                        let parent_metadata = snapshot_stat(&grandparent, parent_name)?;
-                        recorded_metadata.insert(
-                            parent_relative.to_path_buf(),
-                            SnapshotMetadata::try_from(&parent_metadata)?,
-                        );
-                    }
+                if let Some(parent_relative) = entry.relative.parent()
+                    && !parent_relative.as_os_str().is_empty()
+                {
+                    let (grandparent, parent_name) =
+                        snapshot_parent(&root_directory, parent_relative)?;
+                    let parent_metadata = snapshot_stat(&grandparent, parent_name)?;
+                    recorded_metadata.insert(
+                        parent_relative.to_path_buf(),
+                        SnapshotMetadata::try_from(&parent_metadata)?,
+                    );
                 }
             }
         }
@@ -1376,8 +1376,10 @@ pub fn reconcile_staged_directory_quarantine_with(
                                 return reconcile_quarantine_in_holder(
                                     &parent,
                                     parent_path,
-                                    staged_name,
-                                    quarantine_name,
+                                    QuarantineEntryNames {
+                                        staged: staged_name,
+                                        quarantine: quarantine_name,
+                                    },
                                     provenance_name,
                                     &directory,
                                     holder_name,
@@ -1401,8 +1403,10 @@ pub fn reconcile_staged_directory_quarantine_with(
                         return reconcile_quarantine_in_holder(
                             &parent,
                             parent_path,
-                            staged_name,
-                            quarantine_name,
+                            QuarantineEntryNames {
+                                staged: staged_name,
+                                quarantine: quarantine_name,
+                            },
                             provenance_name,
                             &directory,
                             holder_name,
@@ -1572,8 +1576,7 @@ pub fn reconcile_staged_directory_quarantine_with(
         &parent,
         &quarantine_dir,
         parent_path,
-        quarantine_name,
-        staged_name,
+        QuarantineEntryNames { staged: staged_name, quarantine: quarantine_name },
         Some(stage_token_identity),
         record_holder,
         before_remove,
@@ -1654,16 +1657,22 @@ fn directory_identity_matches(
 }
 
 #[cfg(unix)]
+struct QuarantineEntryNames<'a> {
+    staged: &'a OsStr,
+    quarantine: &'a OsStr,
+}
+
+#[cfg(unix)]
 fn reconcile_quarantine_in_holder(
     parent: &OwnedFd,
     parent_path: &Path,
-    staged_name: &OsStr,
-    quarantine_name: &OsStr,
+    names: QuarantineEntryNames<'_>,
     provenance_name: &str,
     holder: &OwnedFd,
     holder_name: &OsStr,
     expected: &StagedQuarantineIdentity,
 ) -> io::Result<QuarantineReconciliation> {
+    let QuarantineEntryNames { staged: staged_name, quarantine: quarantine_name } = names;
     let Some(token_identity) = expected.stage_token else {
         return Ok(QuarantineReconciliation::Unrecovered);
     };
@@ -1766,15 +1775,15 @@ fn reconcile_quarantine_in_holder(
             return Ok(QuarantineReconciliation::Unrecovered);
         }
     }
-    if token_in_holder || token_in_quarantine {
-        if !provenance_matches_with_identity(
+    if (token_in_holder || token_in_quarantine)
+        && !provenance_matches_with_identity(
             holder,
             QUARANTINE_STAGE_TOKEN_FILE,
             staged_name,
             Some(token_identity),
-        )? {
-            return Ok(QuarantineReconciliation::Unrecovered);
-        }
+        )?
+    {
+        return Ok(QuarantineReconciliation::Unrecovered);
     }
     if quarantine.is_some() {
         if !directory_identity_matches(holder, quarantine_name, expected.quarantine)? {
@@ -1836,8 +1845,7 @@ fn remove_empty_quarantine(
         parent,
         quarantine,
         parent_path,
-        quarantine_name,
-        staged_name,
+        QuarantineEntryNames { staged: staged_name, quarantine: quarantine_name },
         None,
         |holder| {
             let mut recorded = identity.clone();
@@ -1853,12 +1861,12 @@ fn remove_empty_quarantine_with(
     parent: &OwnedFd,
     quarantine: &OwnedFd,
     parent_path: &Path,
-    quarantine_name: &OsStr,
-    staged_name: &OsStr,
+    names: QuarantineEntryNames<'_>,
     expected_token: Option<(u64, u64)>,
     record_holder: impl FnOnce(StagedQuarantineHolder) -> io::Result<()>,
     before_remove: impl FnOnce(&OwnedFd, &OsStr) -> io::Result<()>,
 ) -> io::Result<()> {
+    let QuarantineEntryNames { staged: staged_name, quarantine: quarantine_name } = names;
     if !provenance_matches_with_identity(
         quarantine,
         QUARANTINE_STAGE_TOKEN_FILE,
@@ -1934,7 +1942,7 @@ fn remove_empty_quarantine_with(
     })();
     if let Err(error) = removal {
         let current = statat(&holder, quarantine_name, AtFlags::SYMLINK_NOFOLLOW);
-        if !matches!(current, Ok(ref metadata) if stat_identity(&metadata)? == stat_identity(&quarantine_metadata)?)
+        if !matches!(current, Ok(ref metadata) if stat_identity(metadata)? == stat_identity(&quarantine_metadata)?)
         {
             return Err(io::ErrorKind::InvalidData.into());
         }

@@ -1494,13 +1494,13 @@ fn remove_worktree_internal(
             deletion_failures.push((path.to_path_buf(), error));
         }
     }
-    if !deletion_failures.iter().any(|(path, _)| path == &staged) {
-        if !remove_recorded_staging_directory(&record, &record_path)? {
-            return Err(Error::WorktreeStagedDeletionFailed {
-                staging_path: staging_dir,
-                detail: INVALID_REMOVAL_STAGING_DIRECTORY.to_owned(),
-            });
-        }
+    if !deletion_failures.iter().any(|(path, _)| path == &staged)
+        && !remove_recorded_staging_directory(&record, &record_path)?
+    {
+        return Err(Error::WorktreeStagedDeletionFailed {
+            staging_path: staging_dir,
+            detail: INVALID_REMOVAL_STAGING_DIRECTORY.to_owned(),
+        });
     }
     if let Some((staging_path, _)) = deletion_failures.first() {
         return Err(Error::WorktreeStagedDeletionFailed {
@@ -2127,10 +2127,10 @@ fn recover_staged_removals(
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
                 let result = recover_staged_removal(&record, &marker)?;
                 #[cfg(unix)]
-                if result.is_none() {
-                    if let Some(quarantine) = &record.quarantine {
-                        append_existing_quarantine_paths(quarantine, &mut quarantine_paths)?;
-                    }
+                if result.is_none()
+                    && let Some(quarantine) = &record.quarantine
+                {
+                    append_existing_quarantine_paths(quarantine, &mut quarantine_paths)?;
                 }
                 result
             }
@@ -2152,10 +2152,10 @@ fn recover_staged_removals(
                     before_recovery,
                 )?;
                 #[cfg(unix)]
-                if result.is_none() {
-                    if let Some(quarantine) = &provenance.quarantine {
-                        append_existing_quarantine_paths(quarantine, &mut quarantine_paths)?;
-                    }
+                if result.is_none()
+                    && let Some(quarantine) = &provenance.quarantine
+                {
+                    append_existing_quarantine_paths(quarantine, &mut quarantine_paths)?;
                 }
                 result
             }
@@ -2310,13 +2310,13 @@ fn recover_staged_admin(
 
 fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Option<String>, Error> {
     #[cfg(unix)]
-    if let Some(quarantine) = &record.quarantine {
-        if matches!(
+    if let Some(quarantine) = &record.quarantine
+        && matches!(
             reconcile_recorded_checkout_quarantine(marker, record, quarantine)?,
             crate::staged_directory_removal::QuarantineReconciliation::Unrecovered
-        ) {
-            return Ok(None);
-        }
+        )
+    {
+        return Ok(None);
     }
     let staged = record.staging.join(STAGED_CHECKOUT_DIRECTORY);
     let checkout = match_removal_directory(&record.checkout, &record.checkout_identity)?;
@@ -2561,14 +2561,14 @@ fn recover_provenance_removal(
     }
     #[cfg(unix)]
     if let RemovalRecordRead::Provenance(recorded) = read_removal_record(marker) {
-        if let Some(quarantine) = &recorded.quarantine {
-            if !matches!(
+        if let Some(quarantine) = &recorded.quarantine
+            && !matches!(
                 reconcile_recorded_removal_quarantine(marker, &recorded, quarantine)
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?,
                 crate::staged_directory_removal::QuarantineReconciliation::Removed
-            ) {
-                return Ok(None);
-            }
+            )
+        {
+            return Ok(None);
         }
     } else {
         return Ok(None);

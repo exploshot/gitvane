@@ -240,6 +240,157 @@ fn mcp_undo_requires_a_matching_seen_preview_receipt() {
 }
 
 #[test]
+fn mcp_interleaved_previews_preserve_independent_integration_and_undo_receipts() {
+    let (fixture, source) = integration_repository();
+    let mut server = Server::start(&fixture.path);
+    let first = call_tool(
+        &mut server,
+        1570,
+        "branch.integrate.preview",
+        json!({"source_ref": "refs/heads/feature"}),
+    );
+    let run_receipt = first["result"]["structuredContent"]["result"]["previewReceipts"]
+        .as_array()
+        .expect("integration receipts")
+        .iter()
+        .find(|entry| {
+            entry["targetRef"] == "refs/heads/main" && entry["operation"] == "fast-forward"
+        })
+        .expect("main receipt")["previewReceipt"]
+        .as_str()
+        .expect("integration token")
+        .to_owned();
+    let second = call_tool(
+        &mut server,
+        1571,
+        "branch.integrate.preview",
+        json!({"source_ref": "refs/heads/feature"}),
+    );
+    assert!(second["error"].is_null(), "{second}");
+    let applied = call_tool(
+        &mut server,
+        1572,
+        "branch.integrate.run",
+        json!({
+            "source_ref": "refs/heads/feature",
+            "target_ref": "refs/heads/main",
+            "operation": "fast-forward",
+            "expected_source_oid": source.to_string(),
+            "expected_target_oid": fixture.head.to_string(),
+            "confirm": true,
+            "preview_receipt": run_receipt,
+        }),
+    );
+    assert!(applied["error"].is_null(), "{applied}");
+    let undo_preview = call_tool(
+        &mut server,
+        1573,
+        "branch.integrate.undo-preview",
+        json!({
+            "branch_ref": "refs/heads/main",
+            "expected_current_oid": source.to_string(),
+            "previous_oid": fixture.head.to_string(),
+        }),
+    );
+    let undo_receipt = undo_preview["result"]["structuredContent"]["result"]["previewReceipt"]
+        .as_str()
+        .expect("undo token")
+        .to_owned();
+    let third = call_tool(
+        &mut server,
+        1574,
+        "branch.integrate.preview",
+        json!({"source_ref": "refs/heads/feature"}),
+    );
+    assert!(third["error"].is_null(), "{third}");
+    let undone = call_tool(
+        &mut server,
+        1575,
+        "branch.integrate.undo",
+        json!({
+            "branch_ref": "refs/heads/main",
+            "expected_current_oid": source.to_string(),
+            "previous_oid": fixture.head.to_string(),
+            "confirm": true,
+            "preview_receipt": undo_receipt,
+        }),
+    );
+    assert!(undone["error"].is_null(), "{undone}");
+    assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), fixture.head);
+}
+
+#[test]
+fn mcp_large_integration_preview_keeps_receipts_for_every_advertised_candidate() {
+    const BRANCH_COUNT: usize = 180;
+    const BRANCH_NAME_PADDING: usize = 80;
+    const RECEIPTS_PER_CANDIDATE: usize = 3;
+
+    let (fixture, source) = integration_repository();
+    for index in 0..BRANCH_COUNT {
+        let reference =
+            format!("refs/heads/candidate-{index:03}-{}", "x".repeat(BRANCH_NAME_PADDING));
+        fixture.repo.reference(&reference, fixture.head, true, "fixture").unwrap();
+    }
+    let (_, full) =
+        json_in(&fixture.path, ["branch", "integrate", "preview", "refs/heads/feature"]);
+    let full_candidates = full["result"]["candidates"].as_array().expect("full candidates");
+    assert!(full_candidates.len() >= BRANCH_COUNT);
+
+    let mut server = Server::start(&fixture.path);
+    let response = call_tool(
+        &mut server,
+        1576,
+        "branch.integrate.preview",
+        json!({"source_ref": "refs/heads/feature"}),
+    );
+    assert!(response["error"].is_null(), "{response}");
+    assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+    let result = &response["result"]["structuredContent"]["result"];
+    let candidates = result["candidates"].as_array().expect("bounded candidates");
+    let receipts = result["previewReceipts"].as_array().expect("bounded receipts");
+    assert!(!candidates.is_empty());
+    assert!(candidates.len() < full_candidates.len());
+    assert_eq!(receipts.len(), candidates.len() * RECEIPTS_PER_CANDIDATE);
+    assert_eq!(
+        response["result"]["structuredContent"]["warning"],
+        "MCP tool output was truncated to the reply limit"
+    );
+    let advertised: BTreeSet<_> = candidates
+        .iter()
+        .map(|candidate| candidate["targetRef"].as_str().expect("target ref"))
+        .collect();
+    for receipt in receipts {
+        let target = receipt["targetRef"].as_str().expect("receipt target");
+        assert!(advertised.contains(target));
+        assert!(!receipt["previewReceipt"].as_str().expect("receipt token").is_empty());
+    }
+    let candidate = candidates.last().expect("last advertised candidate");
+    let target = candidate["targetRef"].as_str().expect("target ref");
+    let receipt = receipts
+        .iter()
+        .find(|entry| entry["targetRef"] == target && entry["operation"] == "fast-forward")
+        .expect("last target receipt")["previewReceipt"]
+        .as_str()
+        .expect("receipt token");
+    let applied = call_tool(
+        &mut server,
+        1577,
+        "branch.integrate.run",
+        json!({
+            "source_ref": "refs/heads/feature",
+            "target_ref": target,
+            "operation": "fast-forward",
+            "expected_source_oid": source.to_string(),
+            "expected_target_oid": fixture.head.to_string(),
+            "confirm": true,
+            "preview_receipt": receipt,
+        }),
+    );
+    assert!(applied["error"].is_null(), "{applied}");
+    assert_eq!(fixture.repo.refname_to_id(target).unwrap(), source);
+}
+
+#[test]
 fn mcp_lease_take_cannot_bypass_integration_preview_receipts() {
     let (fixture, source) = integration_repository();
     let mut server = Server::start(&fixture.path);

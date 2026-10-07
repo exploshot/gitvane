@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 pub const MAX_LINE_BYTES: usize = 65_536;
@@ -55,6 +56,7 @@ const PREVIEW_RECEIPT_REQUIRED: &str = "confirmation requires a matching MCP pre
 const NESTED_PREVIEW_REQUIRED: &str = "integration confirmation must be a direct MCP tool call";
 const RECEIPT_OPERATION: &str = "cli_mcp_preview_receipt";
 const RECEIPT_BYTES: usize = 24;
+const RECEIPT_LIFETIME: Duration = Duration::from_secs(600);
 const INTEGRATION_OPERATIONS: [&str; 3] = ["fast-forward", "merge", "rebase"];
 const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
@@ -106,10 +108,20 @@ struct Tool {
     command: clap::Command,
 }
 
+struct PreviewReceipt {
+    payload: Value,
+    expires_at: Instant,
+}
+
 #[derive(Default)]
-struct PreviewReceipts(BTreeMap<String, Value>);
+struct PreviewReceipts(BTreeMap<String, PreviewReceipt>);
 
 impl PreviewReceipts {
+    fn expire(&mut self) {
+        let now = Instant::now();
+        self.0.retain(|_, receipt| receipt.expires_at > now);
+    }
+
     fn issue(&mut self, payload: Value) -> Result<String, Error> {
         let mut bytes = [0; RECEIPT_BYTES];
         getrandom::fill(&mut bytes).map_err(|error| Error::Repo {
@@ -118,7 +130,10 @@ impl PreviewReceipts {
             detail: error.to_string(),
         })?;
         let token = URL_SAFE_NO_PAD.encode(bytes);
-        self.0.insert(token.clone(), payload);
+        self.0.insert(
+            token.clone(),
+            PreviewReceipt { payload, expires_at: Instant::now() + RECEIPT_LIFETIME },
+        );
         Ok(token)
     }
 
@@ -136,20 +151,31 @@ impl PreviewReceipts {
             .and_then(|value| value.as_str().map(str::to_owned))
             .ok_or_else(|| argument_error(PREVIEW_RECEIPT_REQUIRED))?;
         let expected = receipt_payload(tool, object)?;
-        if self.0.get(&token) != Some(&expected) {
+        self.expire();
+        if self.0.get(&token).map(|receipt| &receipt.payload) != Some(&expected) {
             return Err(argument_error(PREVIEW_RECEIPT_REQUIRED));
         }
         self.0.remove(&token);
         Ok(())
     }
 
-    fn attach(&mut self, tool: &str, output: &mut Output) -> Result<(), Error> {
+    fn attach(&mut self, tool: &str, id: &Value, output: &mut Output) -> Result<(), Error> {
+        self.expire();
         if tool == INTEGRATE_PREVIEW_TOOL {
             let preview: BranchIntegrationPreview =
                 serde_json::from_value(output.result.clone()).map_err(json_error)?;
-            self.0.clear();
-            let mut receipts = Vec::new();
+            output.result["candidates"] = json!([]);
+            output.result["previewReceipts"] = json!([]);
+            let original_warning = output.warning.clone();
+            output.warning = Some(MCP_TRUNCATION_WARNING.to_owned());
+            let mut truncated = false;
             for candidate in &preview.candidates {
+                let candidate_value = serde_json::to_value(candidate).map_err(json_error)?;
+                let candidates = output.result["candidates"]
+                    .as_array_mut()
+                    .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                candidates.push(candidate_value);
+                let mut issued = Vec::with_capacity(INTEGRATION_OPERATIONS.len());
                 for operation in INTEGRATION_OPERATIONS {
                     let payload = json!({
                         "source_ref": preview.source_ref,
@@ -159,16 +185,40 @@ impl PreviewReceipts {
                         "expected_target_oid": candidate.target_oid,
                     });
                     let receipt = self.issue(payload)?;
+                    let receipts = output.result["previewReceipts"]
+                        .as_array_mut()
+                        .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
                     receipts.push(json!({
                         "targetRef": candidate.target_ref,
                         "operation": operation,
-                        "previewReceipt": receipt,
+                        "previewReceipt": &receipt,
                     }));
+                    issued.push(receipt);
+                }
+                let reply = Reply::from_output(output);
+                let response = tool_response_value(id, &reply, false)?;
+                if serde_json::to_vec(&response).map_err(json_error)?.len()
+                    > MCP_OUTPUT_BUDGET_BYTES
+                {
+                    output.result["candidates"]
+                        .as_array_mut()
+                        .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                        .pop();
+                    let receipts = output.result["previewReceipts"]
+                        .as_array_mut()
+                        .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                    for token in issued {
+                        receipts.pop();
+                        self.0.remove(&token);
+                    }
+                    truncated = true;
+                    break;
                 }
             }
-            output.result["previewReceipts"] = json!(receipts);
+            if !truncated && output.text.len() <= MCP_OUTPUT_BUDGET_BYTES {
+                output.warning = original_warning;
+            }
         } else if tool == INTEGRATE_UNDO_PREVIEW_TOOL {
-            self.0.clear();
             let payload = json!({
                 "branch_ref": output.result["branchRef"],
                 "expected_current_oid": output.result["expectedCurrentOid"],
@@ -534,7 +584,7 @@ async fn call(
     let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
         Ok(mut output) => {
             if !output.is_error()
-                && let Err(error) = receipts.attach(&call.name, &mut output)
+                && let Err(error) = receipts.attach(&call.name, &id, &mut output)
             {
                 let failure = Failure::from(error);
                 let mut reply = Reply::failure(&failure);
@@ -559,17 +609,7 @@ pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
 fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, Error> {
     let mut budget = MCP_OUTPUT_BUDGET_BYTES;
     loop {
-        let text = reply.to_json()?;
-        let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
-        let response = json!({
-            "jsonrpc": "2.0",
-            "id": id.clone(),
-            "result": {
-                "content": [{"type": "text", "text": text}],
-                "structuredContent": structured,
-                "isError": is_error
-            }
-        });
+        let response = tool_response_value(&id, &reply, is_error)?;
         let response_bytes = serde_json::to_vec(&response).map_err(json_error)?.len();
         if response_bytes <= MCP_OUTPUT_BUDGET_BYTES {
             return Ok(response);
@@ -586,6 +626,20 @@ fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, E
         }
         bound_tool_reply_to_budget(&mut reply, budget)?;
     }
+}
+
+fn tool_response_value(id: &Value, reply: &Reply, is_error: bool) -> Result<Value, Error> {
+    let text = reply.to_json()?;
+    let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
+    Ok(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": structured,
+            "isError": is_error
+        }
+    }))
 }
 
 fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {

@@ -9,6 +9,7 @@ use shared_types::{
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, ConflictResolution, MergeConflict,
 };
+use std::future::Future;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -35,6 +36,7 @@ const EMPTY_SESSIONS: &str = "No branch integration sessions\n";
 const EMPTY_CONFLICTS: &str = "No branch integration conflicts\n";
 const SESSION_CONFLICTED: &str = " (conflicted)";
 const SESSION_READY: &str = " (ready to continue)";
+const SESSION_UNAVAILABLE: &str = " (unavailable)";
 const NO_RESOLVED_PATHS: &str = "none";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -147,6 +149,22 @@ pub enum IntegrateCommand {
 struct SessionReceipt {
     session: BranchIntegrationSession,
     state: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum SessionConflictState {
+    Ready,
+    Conflicted { remaining_conflicts: usize },
+    Unavailable,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedSession {
+    #[serde(flatten)]
+    session: BranchIntegrationSession,
+    conflict_state: SessionConflictState,
 }
 
 #[derive(Serialize)]
@@ -295,25 +313,57 @@ async fn sessions(target: &Target) -> Result<Output, Failure> {
     let ReadResult::BranchIntegrationSessions(sessions) = result else {
         return Err(result_mismatch(SESSIONS_COMMAND));
     };
-    let mut text = String::new();
-    for session in &sessions {
-        let remaining = remaining_conflicts(target, session).await?;
-        text.push_str(&session_text(session, remaining.len()));
-    }
-    if sessions.is_empty() {
-        text.push_str(EMPTY_SESSIONS);
-    }
-    Output::new(SESSIONS_COMMAND, &sessions, text)
+    session_listing_with(
+        sessions,
+        |session| async move { remaining_conflicts(target, &session).await },
+    )
+    .await
 }
 
-fn session_text(session: &BranchIntegrationSession, remaining_conflicts: usize) -> String {
+pub async fn session_listing_with<F, Fut>(
+    sessions: Vec<BranchIntegrationSession>,
+    mut conflict_read: F,
+) -> Result<Output, Failure>
+where
+    F: FnMut(BranchIntegrationSession) -> Fut,
+    Fut: Future<Output = Result<Vec<MergeConflict>, Failure>>,
+{
+    let mut text = String::new();
+    let mut listed = Vec::with_capacity(sessions.len());
+    for session in sessions {
+        let conflicts = conflict_read(session.clone()).await;
+        let conflict_state = match conflicts {
+            Ok(conflicts) if conflicts.is_empty() => SessionConflictState::Ready,
+            Ok(conflicts) => {
+                SessionConflictState::Conflicted { remaining_conflicts: conflicts.len() }
+            }
+            Err(_) => SessionConflictState::Unavailable,
+        };
+        text.push_str(&session_text(&session, &conflict_state));
+        listed.push(ListedSession { session, conflict_state });
+    }
+    if listed.is_empty() {
+        text.push_str(EMPTY_SESSIONS);
+    }
+    Output::new(SESSIONS_COMMAND, &listed, text)
+}
+
+fn session_text(
+    session: &BranchIntegrationSession,
+    conflict_state: &SessionConflictState,
+) -> String {
+    let suffix = match conflict_state {
+        SessionConflictState::Ready => SESSION_READY,
+        SessionConflictState::Conflicted { .. } => SESSION_CONFLICTED,
+        SessionConflictState::Unavailable => SESSION_UNAVAILABLE,
+    };
     format!(
         "{:?} {} into {} at {}{}\n",
         session.request.operation,
         views::sanitize(&session.request.source_ref),
         views::sanitize(&session.request.target_ref),
         views::sanitize(&session.worktree_path),
-        if remaining_conflicts == 0 { SESSION_READY } else { SESSION_CONFLICTED }
+        suffix
     )
 }
 

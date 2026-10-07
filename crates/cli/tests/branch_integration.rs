@@ -1,6 +1,9 @@
 use crate::common::{gv_in, json_in};
 use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
+use gitvane_cli::commands::integrate::session_listing_with;
 use serde_json::{Value, json};
+use shared_errors::Error;
+use shared_types::BranchIntegrationSession;
 use std::path::PathBuf;
 
 const MAIN: &str = "refs/heads/main";
@@ -282,6 +285,39 @@ fn branch_integration_merge_conflict_can_be_resolved_and_continued() {
     let (stale_exit, stale) = session_command(&fixture, "continue-merge", &session);
     assert_eq!(stale_exit, 4, "{stale}");
     assert_eq!(stale["code"], "branch_integration");
+}
+
+#[tokio::test]
+async fn session_listing_marks_a_disappeared_session_unavailable_and_keeps_the_next() {
+    let fixture = Fixture::new();
+    let target = fixture.conflict();
+    let (exit, paused) = fixture.run("merge", target);
+    assert_eq!(exit, 5, "{paused}");
+    let first = fixture.sessions();
+    assert_eq!(first["conflictState"]["kind"], "conflicted");
+    assert_eq!(first["conflictState"]["remainingConflicts"], 1);
+    let missing: BranchIntegrationSession = serde_json::from_value(first).expect("listed session");
+    let mut remaining = missing.clone();
+    remaining.worktree_path.push_str("-remaining");
+    let missing_path = missing.worktree_path.clone();
+    let output = session_listing_with(vec![missing, remaining], |session| {
+        let missing_path = missing_path.clone();
+        async move {
+            if session.worktree_path == missing_path {
+                Err(Error::RepositoryPathUnavailable { path: PathBuf::from(missing_path) }.into())
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    })
+    .await
+    .expect("session listing");
+    let entries = output.result.as_array().expect("session entries");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["conflictState"]["kind"], "unavailable");
+    assert_eq!(entries[1]["conflictState"]["kind"], "ready");
+    assert!(output.text.contains("(unavailable)"));
+    assert!(output.text.contains("(ready to continue)"));
 }
 
 #[test]

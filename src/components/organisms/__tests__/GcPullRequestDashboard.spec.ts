@@ -240,7 +240,7 @@ describe('GcPullRequestDashboard', () => {
     api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
     const pinia = createPinia()
     setActivePinia(pinia)
-    usePullRequestDashboardStore(pinia).providerPollIntervalMs = interval
+    usePullRequestDashboardStore(pinia).setProviderPollIntervalMs(repository.connectionId, interval)
     const wrapper = mount(GcPullRequestDashboard, { props: { repository }, global: { plugins: [pinia] } })
     await flushPromises()
     await vi.advanceTimersByTimeAsync(PR_AUTO_SYNC.initialDelayMs)

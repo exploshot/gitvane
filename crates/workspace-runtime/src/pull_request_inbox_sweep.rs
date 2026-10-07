@@ -67,7 +67,7 @@ pub struct InboxSweepResult {
 #[derive(Default)]
 pub struct PullRequestInboxGate {
     accounts: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    next_polls: Mutex<HashMap<String, i64>>,
+    next_polls: Mutex<HashMap<String, (i64, u32)>>,
 }
 
 impl PullRequestInboxGate {
@@ -111,13 +111,25 @@ impl PullRequestInboxGate {
     pub async fn account_poll_due(&self, connection_id: &str, now: i64) -> bool {
         let next_polls = self.next_polls.lock().await;
         match next_polls.get(connection_id) {
-            Some(next_poll) => now >= *next_poll,
+            Some((next_poll, _)) => now >= *next_poll,
             None => true,
         }
     }
 
-    pub async fn schedule_account_poll(&self, connection_id: &str, next_poll: i64) {
-        self.next_polls.lock().await.insert(connection_id.to_owned(), next_poll);
+    pub async fn schedule_account_poll(&self, connection_id: &str, next_poll: i64, interval: u32) {
+        self.next_polls.lock().await.insert(connection_id.to_owned(), (next_poll, interval));
+    }
+
+    pub async fn account_poll_intervals(&self, connection_ids: &[String]) -> Vec<(String, u32)> {
+        let next_polls = self.next_polls.lock().await;
+        connection_ids
+            .iter()
+            .filter_map(|connection_id| {
+                next_polls
+                    .get(connection_id)
+                    .map(|(_, interval)| (connection_id.clone(), *interval))
+            })
+            .collect()
     }
 
     pub async fn retain_account_polls(&self, connection_ids: &[String]) {
@@ -135,7 +147,7 @@ impl PullRequestInboxGate {
         let next_polls = self.next_polls.lock().await;
         let mut earliest = None;
         for connection_id in connection_ids {
-            let next_poll = next_polls
+            let (next_poll, _) = next_polls
                 .get(connection_id)
                 .ok_or_else(|| Error::Validation { reason: MISSING_POLL_SCHEDULE.to_owned() })?;
             let remaining = next_poll.saturating_sub(now).max(0);
@@ -154,6 +166,7 @@ impl PullRequestInboxGate {
 pub struct BucketSweep {
     pub state: PullRequestInboxState,
     pub changed: bool,
+    pub changed_remote_ids: Vec<String>,
 }
 
 const CAPABILITY_UNAVAILABLE_CODE: &str = "capability_unavailable";
@@ -169,6 +182,7 @@ async fn walk_bucket<S: InboxPageSource>(
     bucket: PrInboxBucket,
     now: &(dyn Fn() -> Result<i64, Error> + Send + Sync),
     applied: &mut usize,
+    changed_remote_ids: &mut Vec<String>,
 ) -> Result<PullRequestInboxSweepOutcome, Error> {
     let mut cursor = source.first_cursor(bucket);
     for _ in 0..MAX_PR_INBOX_PAGES_PER_BUCKET {
@@ -193,6 +207,7 @@ async fn walk_bucket<S: InboxPageSource>(
         let outcome =
             store.apply_pull_request_inbox_page(sweep.clone(), page.observations, now()?).await?;
         *applied += outcome.applied;
+        changed_remote_ids.extend(outcome.changed_remote_ids);
         let Some(next) = page.next else {
             return Ok(PullRequestInboxSweepOutcome::Complete);
         };
@@ -216,13 +231,19 @@ async fn sweep_bucket<S: InboxPageSource>(
     let previous_status = sweep.previous_status;
     let previous_failure = sweep.previous_failure.clone();
     let mut applied = 0;
-    let outcome = walk_bucket(store, &sweep, source, bucket, now, &mut applied).await?;
+    let mut changed_remote_ids = Vec::new();
+    let outcome =
+        walk_bucket(store, &sweep, source, bucket, now, &mut applied, &mut changed_remote_ids)
+            .await?;
     let finish = store.finish_pull_request_inbox_sweep(sweep, outcome, now()?).await?;
+    changed_remote_ids.extend(finish.changed_remote_ids);
+    changed_remote_ids.sort();
+    changed_remote_ids.dedup();
     let changed = applied > 0
         || finish.evicted > 0
         || previous_status != Some(finish.state.status)
         || previous_failure != finish.state.failure;
-    Ok(BucketSweep { state: finish.state, changed })
+    Ok(BucketSweep { state: finish.state, changed, changed_remote_ids })
 }
 
 pub async fn sweep_account<S: InboxPageSource>(

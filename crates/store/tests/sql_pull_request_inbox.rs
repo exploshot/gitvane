@@ -1162,6 +1162,7 @@ fn a_full_path_still_owned_by_another_remote_skips_only_that_item() {
     assert_eq!(outcome.applied, 1);
     assert_eq!(outcome.skipped_path_conflict, 1);
     assert_eq!(outcome.skipped_stale, 0);
+    assert_eq!(outcome.changed_remote_ids, vec![SECOND_REPOSITORY_REMOTE_ID]);
     let finished = store::finish_pull_request_inbox_sweep(
         &mut connection,
         &begun,
@@ -1170,6 +1171,7 @@ fn a_full_path_still_owned_by_another_remote_skips_only_that_item() {
     )
     .expect("second sweep finished");
     assert_eq!(finished.evicted, 1);
+    assert_eq!(finished.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
 
     let listed = list(
         &mut connection,

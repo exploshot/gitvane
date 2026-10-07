@@ -41,7 +41,8 @@ use shared_types::pull_request_inbox::{
     PrInboxLastUsedFilter, PrInboxListRequest, SavedPrInboxFilterInput,
 };
 use shared_types::pull_request_inbox::{
-    PrInboxChangedEvent, PrInboxProviderFailure, PrInboxStaleReason,
+    PrInboxAccountPollInterval, PrInboxChangedEvent, PrInboxChangedRepository,
+    PrInboxProviderFailure, PrInboxStaleReason,
 };
 use shared_types::saved_pr_view_ipc::SavedPrViewOrigin;
 use shared_types::{
@@ -816,8 +817,15 @@ async fn successful_sweep_commits_and_persists_validators_and_emits_once() {
 
     assert!(outcome.changed);
     assert_eq!(outcome.next_poll_after_seconds, 120);
-    let expected_events = vec![PrInboxChangedEvent { connection_ids: vec!["healthy".into()] }];
+    let expected_events = vec![PrInboxChangedEvent {
+        connection_ids: vec!["healthy".into()],
+        repositories: vec![PrInboxChangedRepository {
+            connection_id: "healthy".into(),
+            remote_id: "41".into(),
+        }],
+    }];
     assert_eq!(sink.events(), expected_events);
+    assert_eq!(outcome.changed_repositories, expected_events[0].repositories);
     let fake = accounts[0].source.as_ref().unwrap();
     let commits = fake.commits.lock().unwrap().clone();
     let expected_commits = 1;
@@ -909,6 +917,19 @@ async fn inbox_poll_delay_uses_the_earliest_account_interval() {
         poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
 
     assert_eq!(outcome.next_poll_after_seconds, MIN_PR_INBOX_POLL_SECONDS);
+    assert_eq!(
+        outcome.account_poll_intervals,
+        vec![
+            PrInboxAccountPollInterval {
+                connection_id: "short-interval".into(),
+                seconds: MIN_PR_INBOX_POLL_SECONDS
+            },
+            PrInboxAccountPollInterval {
+                connection_id: "long-interval".into(),
+                seconds: SLOW_PROVIDER_POLL_SECONDS as u32
+            },
+        ]
+    );
     let first_source = accounts[0].source.as_ref().unwrap();
     let second_source = accounts[1].source.as_ref().unwrap();
     let first_fetches = first_source.fetches.load(Ordering::SeqCst);
@@ -916,6 +937,8 @@ async fn inbox_poll_delay_uses_the_earliest_account_interval() {
     clock.advance_by(i64::from(MIN_PR_INBOX_POLL_SECONDS));
 
     let next = poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
+    assert_eq!(next.account_poll_intervals.len(), accounts.len());
+    assert_eq!(next.account_poll_intervals[1].seconds, SLOW_PROVIDER_POLL_SECONDS as u32);
 
     assert_eq!(first_source.fetches.load(Ordering::SeqCst), first_fetches + BUCKET_COUNT);
     assert_eq!(second_source.fetches.load(Ordering::SeqCst), second_fetches);

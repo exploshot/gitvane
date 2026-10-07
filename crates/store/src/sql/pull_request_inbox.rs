@@ -96,11 +96,12 @@ pub struct PullRequestInboxObservation {
     pub pull_request: PullRequestObservation,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestInboxPageOutcome {
     pub applied: usize,
     pub skipped_stale: usize,
     pub skipped_path_conflict: usize,
+    pub changed_remote_ids: Vec<String>,
 }
 
 enum ItemDisposition {
@@ -131,6 +132,7 @@ pub struct PullRequestInboxState {
 pub struct PullRequestInboxSweepFinish {
     pub state: PullRequestInboxState,
     pub evicted: usize,
+    pub changed_remote_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,13 +237,16 @@ pub fn apply_pull_request_inbox_page(
                     applied: 0,
                     skipped_stale: 0,
                     skipped_path_conflict: 0,
+                    changed_remote_ids: Vec::new(),
                 };
                 let mut changed_repositories = BTreeSet::new();
+                let mut changed_remote_ids = BTreeSet::new();
                 for item in items {
                     match apply_item(conn, sweep, item, observed_at)? {
                         ItemDisposition::Applied(repository_id) => {
                             outcome.applied += 1;
                             changed_repositories.insert(repository_id);
+                            changed_remote_ids.insert(item.repository_remote_id.clone());
                         }
                         ItemDisposition::SkippedStale => outcome.skipped_stale += 1,
                         ItemDisposition::SkippedPathConflict => outcome.skipped_path_conflict += 1,
@@ -250,6 +255,7 @@ pub fn apply_pull_request_inbox_page(
                 for repository_id in changed_repositories {
                     PullRequestRepository::recompute_stack_membership(conn, &repository_id)?;
                 }
+                outcome.changed_remote_ids = changed_remote_ids.into_iter().collect();
                 Ok(outcome)
             },
         ),
@@ -670,6 +676,31 @@ fn finish_sweep(
         }
     };
 
+    let stale_entries = entry_dsl::pull_request_inbox_entry
+        .filter(entry_dsl::provider_account_id.eq(&sweep.provider_account_id))
+        .filter(entry_dsl::bucket.eq(sweep.bucket))
+        .filter(entry_dsl::sweep_generation.lt(sweep.generation));
+    let changed_remote_ids = if matches!(&outcome, PullRequestInboxSweepOutcome::Complete) {
+        let pull_request_ids: Vec<RecordId> =
+            stale_entries.select(entry_dsl::pull_request_id).load(conn).map_err(|error| {
+                map_backend_error(
+                    FINISH_INBOX_SWEEP_OPERATION,
+                    PULL_REQUEST_INBOX_ENTRY_TABLE,
+                    error,
+                )
+            })?;
+        pull_request_dsl::pull_request
+            .inner_join(repository_dsl::provider_repository)
+            .filter(pull_request_dsl::id.eq_any(pull_request_ids))
+            .select(repository_dsl::remote_repository_id)
+            .distinct()
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(FINISH_INBOX_SWEEP_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
+            })?
+    } else {
+        Vec::new()
+    };
     let evicted = match outcome {
         PullRequestInboxSweepOutcome::Complete => diesel::delete(
             entry_dsl::pull_request_inbox_entry
@@ -694,7 +725,7 @@ fn finish_sweep(
         last_complete_at,
     };
     write_state(conn, FINISH_INBOX_SWEEP_OPERATION, &state)?;
-    Ok(PullRequestInboxSweepFinish { state, evicted })
+    Ok(PullRequestInboxSweepFinish { state, evicted, changed_remote_ids })
 }
 
 fn inbox_predicate(

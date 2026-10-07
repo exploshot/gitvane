@@ -35,10 +35,12 @@ const PR_LIST_ERROR_TOAST_KEY = 'pull-request-list-error'
 const PR_SYNC_ERROR_TOAST_KEY = 'pull-request-sync-error'
 
 interface RepositorySyncSchedule {
+  connectionId: string
   lastSyncedAt: number | null
   nextDueAt: number
+  backoffUntil: number
   inFlight: Promise<void> | null
-  dirty: boolean
+  pendingFollowUp: boolean
 }
 
 function repositoryKey(repository: ProviderRepository): string {
@@ -80,7 +82,7 @@ export interface PullRequestDashboardState {
   lastSyncSummary: PrSyncSummary | null
   selectedIndex: number
   generation: number
-  providerPollIntervalMs: number
+  providerPollIntervalsMs: Record<string, number>
   syncSchedules: Record<string, RepositorySyncSchedule>
 }
 
@@ -133,7 +135,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     lastSyncSummary: null,
     selectedIndex: 0,
     generation: 0,
-    providerPollIntervalMs: PR_AUTO_SYNC.minimumIntervalMs,
+    providerPollIntervalsMs: {},
     syncSchedules: {},
   }),
   getters: {
@@ -278,19 +280,27 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         if (repository === null) return
         const response = await listCachedPullRequests(repository, FILTER_TO_STATE[this.filter], page, PR_PAGE_SIZE)
         if (generation !== this.generation) return
+        const wasRateLimited = this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited'
         this.items = page === 0 ? response.items : [...this.items, ...response.items]
         this.freshness = response.freshness
-        if (page === 0 && this.syncSchedules[repositoryKey(repository)] === undefined) {
+        const schedule = this.syncSchedules[repositoryKey(repository)]
+        if (page === 0 && schedule === undefined) {
           const fetchedAt = fetchedAtMs(response.freshness)
           const rateLimited = response.freshness.kind === 'stale' && response.freshness.reason === 'rateLimited'
           this.syncSchedules[repositoryKey(repository)] = {
+            connectionId: repository.connectionId,
             lastSyncedAt: fetchedAt,
             nextDueAt: rateLimited ? Date.now() + PR_AUTO_SYNC.failureBackoffMs
               : response.freshness.kind === 'stale' ? Date.now()
-                : fetchedAt === null ? Date.now() : fetchedAt + this.pollIntervalMs(),
+                : fetchedAt === null ? Date.now() : fetchedAt + this.pollIntervalMs(repository.connectionId),
+            backoffUntil: rateLimited ? Date.now() + PR_AUTO_SYNC.failureBackoffMs : 0,
             inFlight: null,
-            dirty: true,
+            pendingFollowUp: false,
           }
+        } else if (page === 0 && schedule !== undefined && !wasRateLimited && response.freshness.kind === 'stale'
+          && response.freshness.reason === 'rateLimited') {
+          schedule.backoffUntil = Date.now() + PR_AUTO_SYNC.failureBackoffMs
+          schedule.nextDueAt = schedule.backoffUntil
         }
         this.truncated = response.truncated
         this.hasMore = response.returned === response.limit && (page + 1) * response.limit <= PR_LIST_WINDOW_LIMIT
@@ -324,35 +334,36 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       if (generation !== this.generation) return
       if (this.searchQuery.length > 0 || this.sort !== DEFAULT_PR_SORT) await this.loadSearchResults()
     },
-    pollIntervalMs(): number {
-      return Number.isSafeInteger(this.providerPollIntervalMs)
-        ? Math.max(this.providerPollIntervalMs, PR_AUTO_SYNC.minimumIntervalMs)
+    pollIntervalMs(connectionId = this.repository?.connectionId): number {
+      const intervalMs = connectionId === undefined ? undefined : this.providerPollIntervalsMs[connectionId]
+      return intervalMs !== undefined && Number.isSafeInteger(intervalMs)
+        ? Math.max(intervalMs, PR_AUTO_SYNC.minimumIntervalMs)
         : PR_AUTO_SYNC.minimumIntervalMs
     },
-    setProviderPollIntervalMs(intervalMs: number): void {
-      const previous = this.pollIntervalMs()
-      this.providerPollIntervalMs = intervalMs
-      const next = this.pollIntervalMs()
+    setProviderPollIntervalMs(connectionId: string, intervalMs: number): void {
+      const previous = this.pollIntervalMs(connectionId)
+      this.providerPollIntervalsMs[connectionId] = intervalMs
+      const next = this.pollIntervalMs(connectionId)
       for (const schedule of Object.values(this.syncSchedules)) {
-        if (schedule.lastSyncedAt !== null && schedule.inFlight === null
+        if (schedule.connectionId === connectionId && schedule.lastSyncedAt !== null && schedule.inFlight === null
           && schedule.nextDueAt === schedule.lastSyncedAt + previous) {
           schedule.nextDueAt = schedule.lastSyncedAt + next
         }
       }
     },
-    repositoryCacheSignal(): string | null {
-      if (this.repository === null || this.loadState !== 'ready') return null
-      return JSON.stringify([repositoryKey(this.repository), this.freshness?.kind, fetchedAtMs(this.freshness)])
-    },
     nextAutomaticSyncAt(): number | null {
       const repository = this.repository
-      if (repository === null || this.loadState !== 'ready'
-        || this.lastSyncSummary?.kind === 'unsupported') return null
+      if (repository === null || this.loadState !== 'ready') return null
       const schedule = this.syncSchedules[repositoryKey(repository)]
-      return schedule === undefined || schedule.inFlight !== null ? null : schedule.nextDueAt
+      return schedule === undefined || schedule.inFlight !== null
+        || (this.lastSyncSummary?.kind === 'unsupported' && !schedule.pendingFollowUp) ? null
+        : schedule.pendingFollowUp ? Math.max(Date.now(), schedule.backoffUntil) : schedule.nextDueAt
     },
     autoRefresh(): Promise<void> {
       return this.schedule(true)
+    },
+    triggerRefresh(): Promise<void> {
+      return this.schedule(true, true)
     },
     onRemoteTransport(repoPath: string, remoteUrl: string): void {
       const repository = this.repository
@@ -361,7 +372,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       try {
         const provider = new URL(repository.webUrl)
         const providerPath = repositoryPathFromSanitizedRemoteUrl(repository.webUrl)
-        if (path !== null && path === providerPath && remoteMatchesWebOrigin(remoteUrl, provider.origin)) void this.autoRefresh()
+        if (path !== null && path === providerPath && remoteMatchesWebOrigin(remoteUrl, provider.origin)) void this.triggerRefresh()
       } catch {
         return
       }
@@ -369,29 +380,33 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     refresh(): Promise<void> {
       return this.schedule(false)
     },
-    schedule(automatic: boolean): Promise<void> {
+    schedule(automatic: boolean, event = false): Promise<void> {
       const repository = this.repository
       if (repository === null) return Promise.resolve()
       const key = repositoryKey(repository)
       if (automatic && this.loadState !== 'ready' && !this.syncSchedules[key]?.inFlight) return Promise.resolve()
       if (this.syncSchedules[key] === undefined) {
         this.syncSchedules[key] = {
-          lastSyncedAt: null, nextDueAt: Date.now(), inFlight: null, dirty: false,
+          connectionId: repository.connectionId, lastSyncedAt: null,
+          nextDueAt: Date.now(), backoffUntil: 0, inFlight: null, pendingFollowUp: false,
         }
       }
       const schedule = this.syncSchedules[key]
-      schedule.dirty = true
+      if (event) schedule.pendingFollowUp = true
       if (!automatic) schedule.nextDueAt = Date.now()
       if (schedule.inFlight !== null) {
+        if (!automatic) schedule.pendingFollowUp = true
         this.syncState = 'syncing'
         return schedule.inFlight
       }
-      if (automatic && (this.loadState !== 'ready' || this.lastSyncSummary?.kind === 'unsupported'
-        || Date.now() < schedule.nextDueAt)) return Promise.resolve()
+      if (automatic && (this.loadState !== 'ready'
+        || (this.lastSyncSummary?.kind === 'unsupported' && !schedule.pendingFollowUp)
+        || Date.now() < schedule.backoffUntil
+        || (!schedule.pendingFollowUp && Date.now() < schedule.nextDueAt))) return Promise.resolve()
       const repoPath = this.repoPath
       const startedAt = Date.now()
-      schedule.nextDueAt = startedAt + this.pollIntervalMs()
-      schedule.dirty = false
+      schedule.nextDueAt = startedAt + this.pollIntervalMs(repository.connectionId)
+      schedule.pendingFollowUp = false
       this.syncState = 'syncing'
       this.syncError = null
       const run = (async (): Promise<void> => {
@@ -409,15 +424,18 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           }
           const failed = summary.kind === 'synced' && summary.status === 'failed'
           const rateLimited = current && this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited'
-          if (failed || rateLimited) schedule.nextDueAt = Date.now() + PR_AUTO_SYNC.failureBackoffMs
+          if (failed || rateLimited) {
+            schedule.backoffUntil = Date.now() + PR_AUTO_SYNC.failureBackoffMs
+            schedule.nextDueAt = schedule.backoffUntil
+          }
           else {
+            schedule.backoffUntil = 0
             schedule.lastSyncedAt = Date.now()
-            if (!schedule.dirty || schedule.nextDueAt >= startedAt + this.pollIntervalMs()) {
-              schedule.nextDueAt = schedule.lastSyncedAt + this.pollIntervalMs()
-            }
+            schedule.nextDueAt = schedule.lastSyncedAt + this.pollIntervalMs(repository.connectionId)
           }
         } catch (reason: unknown) {
-          schedule.nextDueAt = Date.now() + Math.max(this.pollIntervalMs(), PR_AUTO_SYNC.failureBackoffMs)
+          schedule.backoffUntil = Date.now() + Math.max(this.pollIntervalMs(repository.connectionId), PR_AUTO_SYNC.failureBackoffMs)
+          schedule.nextDueAt = schedule.backoffUntil
           if (this.repository === null || repositoryKey(this.repository) !== key) return
           if (!automatic) {
             this.syncError = mappedSyncFailure(reason)
@@ -434,7 +452,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       return run.finally(() => {
         if (schedule.inFlight === run) schedule.inFlight = null
         if (this.repository !== null && repositoryKey(this.repository) === key) {
-          if (schedule.dirty) void this.schedule(true)
+          if (schedule.pendingFollowUp) void this.schedule(true, true)
         }
       })
     },

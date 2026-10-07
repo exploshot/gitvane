@@ -33,6 +33,14 @@ vi.mock('@/api/pullRequests', () => ({ PullRequestApiError: class PullRequestApi
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const SECONDS_ABOVE_FLOOR = 120
 const SECONDS_BELOW_FLOOR = 5
+const CONNECTION_ID = 'github|account-1'
+const REMOTE_ID = '42'
+const CHANGED_REPOSITORY = { connectionId: CONNECTION_ID, remoteId: REMOTE_ID }
+function pollOutcome(changed: boolean, nextPollAfterSeconds: number) {
+  return ok({ changed, nextPollAfterSeconds,
+    accountPollIntervals: [{ connectionId: CONNECTION_ID, seconds: nextPollAfterSeconds }],
+    changedRepositories: [] })
+}
 let wrapper: VueWrapper | undefined
 let visibility: 'visible' | 'hidden'
 let changedHandler: ChangedHandler | undefined
@@ -48,7 +56,7 @@ beforeEach(() => {
     changedHandler = handler
     return tauri.unlisten
   })
-  mockCommands.pollPullRequestInbox.mockReset().mockResolvedValue(ok({ changed: false, nextPollAfterSeconds: PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond }))
+  mockCommands.pollPullRequestInbox.mockReset().mockResolvedValue(pollOutcome(false, PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond))
   dashboardApi.listCachedPullRequests.mockReset().mockResolvedValue({
     items: [], page: 0, limit: 50, returned: 0, truncated: false,
     freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_INBOX_POLL.millisecondsPerSecond) },
@@ -99,20 +107,43 @@ describe('pull request inbox auto refresh', () => {
   })
 
   it('waits the provider interval when it exceeds the floor', async () => {
-    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: false, nextPollAfterSeconds: SECONDS_ABOVE_FLOOR }))
+    mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(false, SECONDS_ABOVE_FLOOR))
     const { store, pinia } = await setup()
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(store.pollIntervalMs).toBe(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
-    expect(usePullRequestDashboardStore(pinia).providerPollIntervalMs).toBe(store.pollIntervalMs)
+    expect(usePullRequestDashboardStore(pinia).pollIntervalMs(CONNECTION_ID)).toBe(store.pollIntervalMs)
     await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond - 1)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
   })
 
+  it('uses the selected repository account interval instead of the earliest account poll', async () => {
+    const otherConnectionId = 'github|account-2'
+    const otherIntervalSeconds = 3_600
+    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({
+      changed: false, nextPollAfterSeconds: PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond,
+      accountPollIntervals: [
+        { connectionId: CONNECTION_ID, seconds: PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond },
+        { connectionId: otherConnectionId, seconds: otherIntervalSeconds },
+      ], changedRepositories: [],
+    }))
+    const { pinia } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    dashboard.setRepository({ connectionId: otherConnectionId, remoteId: REMOTE_ID, fullPath: 'group/project',
+      webUrl: 'https://github.com/group/project', canWrite: true })
+    await flushPromises()
+
+    expect(dashboard.pollIntervalMs(otherConnectionId)).toBe(otherIntervalSeconds * PR_INBOX_POLL.millisecondsPerSecond)
+    const fetchedAt = dashboard.freshness?.kind === 'fresh' ? dashboard.freshness.fetchedAt : null
+    expect(fetchedAt).not.toBeNull()
+    expect(dashboard.nextAutomaticSyncAt()).toBe(fetchedAt! * PR_INBOX_POLL.millisecondsPerSecond
+      + otherIntervalSeconds * PR_INBOX_POLL.millisecondsPerSecond)
+  })
+
   it('clamps a provider interval below the floor to sixty seconds', async () => {
-    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: false, nextPollAfterSeconds: SECONDS_BELOW_FLOOR }))
+    mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(false, SECONDS_BELOW_FLOOR))
     await setup()
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
@@ -175,7 +206,7 @@ describe('pull request inbox auto refresh', () => {
     }
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(release).toHaveLength(1)
-    release[0]?.(ok({ changed: false, nextPollAfterSeconds: SECONDS_BELOW_FLOOR }))
+    release[0]?.(pollOutcome(false, SECONDS_BELOW_FLOOR))
     await flushPromises()
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
@@ -189,17 +220,17 @@ describe('pull request inbox auto refresh', () => {
 
   it('reloads on changed polls and on the changed event while listening', async () => {
     tauri.isTauri.mockReturnValue(true)
-    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: true, nextPollAfterSeconds: SECONDS_ABOVE_FLOOR }))
+    mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(true, SECONDS_ABOVE_FLOOR))
     const { load, store } = await setup()
     expect(tauri.listen).toHaveBeenCalledWith(PR_INBOX_CHANGED_EVENT, expect.any(Function))
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(1)
-    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
     expect(load).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
     expect(load).toHaveBeenCalledTimes(3)
-    emitChanged({ connectionIds: [7] })
+    emitChanged({ connectionIds: [7], repositories: [] })
     expect(load).toHaveBeenCalledTimes(3)
     expect(store.error).toBe(PR_INBOX_COPY.invalidPayload)
   })
@@ -211,10 +242,10 @@ describe('pull request inbox auto refresh', () => {
     load.mockClear()
     load.mockImplementation(() => new Promise<void>((resolve) => { releases.push(resolve) }))
 
-    emitChanged({ connectionIds: ['github|account-1'] })
-    emitChanged({ connectionIds: ['github|account-1'] })
-    emitChanged({ connectionIds: ['github|account-1'] })
-    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
 
     expect(load).toHaveBeenCalledTimes(1)
     releases[0]?.()
@@ -233,8 +264,8 @@ describe('pull request inbox auto refresh', () => {
     load.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectFirst = reject }))
     load.mockResolvedValue(undefined)
 
-    emitChanged({ connectionIds: ['github|account-1'] })
-    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
     expect(load).toHaveBeenCalledTimes(1)
     rejectFirst(new Error('temporary reload failure'))
     await flushPromises()
@@ -248,7 +279,7 @@ describe('pull request inbox auto refresh', () => {
     expect(tauri.listen).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(1)
 
-    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: true, nextPollAfterSeconds: SECONDS_ABOVE_FLOOR }))
+    mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(true, SECONDS_ABOVE_FLOOR))
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
 
     expect(load).toHaveBeenCalledTimes(2)
@@ -264,60 +295,56 @@ describe('pull request inbox auto refresh', () => {
     const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
     const refreshMatchCounts = vi.spyOn(views, 'refreshMatchCounts').mockResolvedValue(undefined)
 
-    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
 
     expect(load).toHaveBeenCalledTimes(2)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores same-account inbox changes until the open repository cache changes', async () => {
+  it('syncs a matching inbox repository change despite unchanged PR sync freshness', async () => {
     tauri.isTauri.mockReturnValue(true)
     const { pinia } = await setup()
     const dashboard = usePullRequestDashboardStore(pinia)
-    dashboard.setRepository({ connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true })
+    dashboard.setRepository({ connectionId: CONNECTION_ID, remoteId: REMOTE_ID, fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true })
     await flushPromises()
     expect(dashboard.loadState).toBe('ready')
 
-    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [{ connectionId: CONNECTION_ID, remoteId: 'other' }] })
     await flushPromises()
     expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(0)
-    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
-    expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(0)
 
-    dashboardApi.listCachedPullRequests.mockResolvedValue({
-      items: [{ id: 'repo-pr', providerRepositoryId: 'repo-42', remotePullRequestId: '1', number: 1,
-        title: 'Updated PR', state: 'open', headOid: 'a'.repeat(40), fetchedAt: 1_700_000_000,
-        baseOid: null, author: 'octocat', labels: [], reviewDecision: null, providerUpdatedAt: 1_700_000_000 }],
-      page: 0, limit: 50, returned: 1, truncated: false,
-      freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_INBOX_POLL.millisecondsPerSecond) },
-      providerAccountId: 'account-1', needsFactRefresh: false,
-    })
-    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [CHANGED_REPOSITORY] })
     await flushPromises()
     expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
   })
 
-  it('syncs when a repository cache timestamp changes outside the displayed page', async () => {
+  it('preserves a matching inbox change while the repository list is loading', async () => {
     tauri.isTauri.mockReturnValue(true)
     const { pinia } = await setup()
     const dashboard = usePullRequestDashboardStore(pinia)
-    const fetchedAt = Math.floor(Date.now() / PR_INBOX_POLL.millisecondsPerSecond)
-    const cachePage = {
-      items: [], page: 0, limit: 50, returned: 0, truncated: false,
-      freshness: { kind: 'fresh', fetchedAt: fetchedAt - PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond },
-      providerAccountId: 'account-1', needsFactRefresh: false,
-    }
-    dashboardApi.listCachedPullRequests.mockResolvedValue(cachePage)
-    dashboard.setRepository({ connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true })
+    dashboard.setRepository({ connectionId: CONNECTION_ID, remoteId: REMOTE_ID, fullPath: 'group/project',
+      webUrl: 'https://github.com/group/project', canWrite: true })
     await flushPromises()
-    expect(dashboard.loadState).toBe('ready')
-    dashboardApi.listCachedPullRequests.mockResolvedValue({ ...cachePage, freshness: { kind: 'fresh', fetchedAt } })
+    dashboard.loadState = 'loading'
 
-    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: [CONNECTION_ID], repositories: [CHANGED_REPOSITORY] })
     await flushPromises()
 
-    expect(dashboard.items).toEqual([])
+    expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
+  })
+
+  it('syncs the matching repository from a changed poll without an event listener', async () => {
+    const { pinia } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    dashboard.setRepository({ connectionId: CONNECTION_ID, remoteId: REMOTE_ID, fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true })
+    await flushPromises()
+    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({
+      ...pollOutcome(true, SECONDS_ABOVE_FLOOR).data,
+      changedRepositories: [CHANGED_REPOSITORY],
+    }))
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+
     expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
   })
 
@@ -329,7 +356,7 @@ describe('pull request inbox auto refresh', () => {
     dashboard.activeView = { accountId: 'account-1', filter: { state: 'open' } }
     const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
     const refreshMatchCounts = vi.spyOn(views, 'refreshMatchCounts').mockResolvedValue(undefined)
-    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: true, nextPollAfterSeconds: SECONDS_BELOW_FLOOR }))
+    mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(true, SECONDS_BELOW_FLOOR))
 
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
 

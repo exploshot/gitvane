@@ -121,14 +121,31 @@ pub struct PrInboxSyncSummary {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxChangedEvent {
     pub connection_ids: Vec<String>,
+    pub repositories: Vec<PrInboxChangedRepository>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrInboxChangedRepository {
+    pub connection_id: String,
+    pub remote_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrInboxAccountPollInterval {
+    pub connection_id: String,
+    pub seconds: u32,
 }
 
 // see NGG-336
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxPollOutcome {
     pub changed: bool,
     pub next_poll_after_seconds: u32,
+    pub account_poll_intervals: Vec<PrInboxAccountPollInterval>,
+    pub changed_repositories: Vec<PrInboxChangedRepository>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

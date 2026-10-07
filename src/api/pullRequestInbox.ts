@@ -6,6 +6,7 @@ import type {
   PrInboxAccountStatus,
   PrInboxBucket,
   PrInboxChangedEvent,
+  PrInboxChangedRepository,
   PrInboxLastUsedFilter,
   PrInboxListRequest,
   PrInboxPage,
@@ -157,10 +158,18 @@ export function isPrInboxPage(value: unknown): value is PrInboxPage {
 
 export function isPrInboxChangedEvent(value: unknown): value is PrInboxChangedEvent {
   return fields(value) && Array.isArray(value.connectionIds) && value.connectionIds.every(text)
+    && Array.isArray(value.repositories) && value.repositories.every(isChangedRepository)
+}
+
+function isChangedRepository(value: unknown): value is PrInboxChangedRepository {
+  return fields(value) && text(value.connectionId) && text(value.remoteId)
 }
 
 function isPollOutcome(value: unknown): value is PrInboxPollOutcome {
   return fields(value) && typeof value.changed === 'boolean' && count(value.nextPollAfterSeconds)
+    && Array.isArray(value.accountPollIntervals)
+    && value.accountPollIntervals.every((interval) => fields(interval) && text(interval.connectionId) && count(interval.seconds))
+    && Array.isArray(value.changedRepositories) && value.changedRepositories.every(isChangedRepository)
 }
 
 function isSyncSummary(value: unknown): value is PrInboxSyncSummary {

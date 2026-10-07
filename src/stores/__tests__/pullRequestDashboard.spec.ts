@@ -465,7 +465,29 @@ describe('pull request dashboard store', () => {
     await vi.waitFor(() => expect(useBackgroundTasksStore().tasks).toHaveLength(0))
   })
 
-  it('waits for the provider interval after success and coalesces automatic changes', async () => {
+  it('runs one follow-up for multiple matching transport events during a sync', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'offline' } }))
+    let finish!: (value: unknown) => void
+    api.syncPullRequests.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository, '/repo')
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    const first = store.autoRefresh()
+    store.onRemoteTransport('/repo', 'git@github.com:group/project.git')
+    store.onRemoteTransport('/repo', 'git@github.com:group/project.git')
+    store.onRemoteTransport('/repo', 'git@github.com:group/project.git')
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+
+    finish({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
+    await first
+    await vi.waitFor(() => expect(api.syncPullRequests).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(store.syncState).toBe('idle'))
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
+  })
+
+  it('bypasses the provider interval after a matching transport event', async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
@@ -480,12 +502,13 @@ describe('pull request dashboard store', () => {
       expect(store.nextAutomaticSyncAt()).toBe(Date.now() + PR_AUTO_SYNC.minimumIntervalMs)
 
       store.onRemoteTransport('/repo', 'git@github.com:group/project.git')
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
       await store.autoRefresh()
-      await store.autoRefresh()
-      expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
-      vi.setSystemTime(Date.now() + PR_AUTO_SYNC.minimumIntervalMs)
       await store.autoRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
+      vi.setSystemTime(Date.now() + PR_AUTO_SYNC.minimumIntervalMs)
+      await store.autoRefresh()
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(3)
     } finally { vi.useRealTimers() }
   })
 
@@ -500,7 +523,7 @@ describe('pull request dashboard store', () => {
       await Promise.resolve()
       await Promise.resolve()
       await store.autoRefresh()
-      store.setProviderPollIntervalMs(PR_AUTO_SYNC.minimumIntervalMs * 2)
+      store.setProviderPollIntervalMs(repository.connectionId, PR_AUTO_SYNC.minimumIntervalMs * 2)
       expect(store.nextAutomaticSyncAt()).toBe(Date.now() + PR_AUTO_SYNC.minimumIntervalMs * 2)
       vi.setSystemTime(Date.now() + PR_AUTO_SYNC.minimumIntervalMs)
       await store.autoRefresh()
@@ -584,7 +607,30 @@ describe('pull request dashboard store', () => {
       expect(store.loadState).toBe('ready')
       expect(store.nextAutomaticSyncAt()).toBe(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
       await store.autoRefresh()
+      await store.triggerRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
+      vi.setSystemTime(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
+      api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
+      await store.autoRefresh()
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('keeps rate-limit backoff when an inbox reload discovers it before an event', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
+      api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) } }))
+      api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'stale', fetchedAt: null, reason: 'rateLimited' } }))
+      const store = usePullRequestDashboardStore()
+      store.setRepository(repository)
+      await Promise.resolve()
+      await Promise.resolve()
+      await store.reload()
+
+      await store.triggerRefresh()
+      expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
+      expect(store.nextAutomaticSyncAt()).toBe(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
     } finally { vi.useRealTimers() }
   })
 

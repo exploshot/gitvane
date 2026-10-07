@@ -15,6 +15,7 @@ use workspace_runtime::pull_request_inbox_sweep::{
 };
 
 const RETIRED_ACCOUNTS: usize = 64;
+const TEST_POLL_INTERVAL_SECONDS: u32 = 60;
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const ACCOUNT_HOST: &str = "github.com";
 const ACCOUNT_ORIGIN: &str = "https://github.com:443";
@@ -185,7 +186,7 @@ async fn retiring_account_clears_its_poll_schedule() {
     let gate = PullRequestInboxGate::default();
     let connection_id = "reconnected-account";
     let lock = gate.account_lock(connection_id).await;
-    gate.schedule_account_poll(connection_id, i64::MAX).await;
+    gate.schedule_account_poll(connection_id, i64::MAX, TEST_POLL_INTERVAL_SECONDS).await;
     assert!(!gate.account_poll_due(connection_id, 0).await);
     drop(lock);
 

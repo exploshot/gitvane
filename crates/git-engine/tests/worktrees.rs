@@ -620,6 +620,7 @@ fn remove_staged_directory_retries_after_injected_directory_not_empty_with_concu
     assert!(!staged.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn prune_staging_without_checkout_preserves_directory_added_after_validation() {
     let fixture = build_fixture("prune-staging-concurrent-checkout");
@@ -633,21 +634,69 @@ fn prune_staging_without_checkout_preserves_directory_added_after_validation() {
             &staged,
             REMOVAL_PROVENANCE_FILE,
             MACOS_FINDER_FILE,
-            |path| {
-                std::fs::remove_file(path)?;
-                if path.file_name() == Some(std::ffi::OsStr::new(MACOS_FINDER_FILE)) {
+            |directory, name| {
+                rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())?;
+                if name == std::ffi::OsStr::new(MACOS_FINDER_FILE) {
                     std::fs::create_dir(&added_checkout)?;
                     std::fs::write(added_checkout.join("keep"), b"unrelated")?;
                 }
                 Ok(())
             },
-            std::fs::remove_dir,
+            |parent, name| {
+                rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
+                    .map_err(std::io::Error::from)
+            },
         )
         .unwrap();
 
     assert!(!recovered);
     assert!(added_checkout.join("keep").is_file());
     assert!(staged.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_staging_without_checkout_does_not_delete_symlink_replacement_target() {
+    let fixture = build_fixture("prune-staging-symlink-swap");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}swapped"));
+    let moved = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}moved"));
+    let victim = fixture.path.join("victim");
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::create_dir(&victim).unwrap();
+    for directory in [&staged, &victim] {
+        std::fs::write(directory.join(REMOVAL_PROVENANCE_FILE), b"provenance").unwrap();
+        std::fs::write(directory.join(MACOS_FINDER_FILE), b"finder").unwrap();
+    }
+
+    let mut swapped = false;
+    let recovered =
+        git_engine::staged_directory_removal::remove_staged_directory_without_checkout_with(
+            &staged,
+            REMOVAL_PROVENANCE_FILE,
+            MACOS_FINDER_FILE,
+            |directory, name| {
+                if !swapped {
+                    std::fs::rename(&staged, &moved)?;
+                    std::os::unix::fs::symlink(&victim, &staged)?;
+                    swapped = true;
+                }
+                rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())
+                    .map_err(std::io::Error::from)
+            },
+            |parent, name| {
+                rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
+                    .map_err(std::io::Error::from)
+            },
+        )
+        .unwrap();
+
+    assert!(swapped);
+    assert!(!recovered);
+    assert!(std::fs::symlink_metadata(&staged).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(victim.join(REMOVAL_PROVENANCE_FILE)).unwrap(), b"provenance");
+    assert_eq!(std::fs::read(victim.join(MACOS_FINDER_FILE)).unwrap(), b"finder");
+    assert!(!moved.join(REMOVAL_PROVENANCE_FILE).exists());
+    assert!(!moved.join(MACOS_FINDER_FILE).exists());
 }
 
 #[cfg(unix)]

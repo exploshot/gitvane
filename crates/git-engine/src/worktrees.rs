@@ -1651,12 +1651,10 @@ fn recover_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
                 true
             }
             Some(validated) => {
-                crate::staged_directory_removal::remove_staged_directory_without_checkout_with(
+                crate::staged_directory_removal::remove_staged_directory_without_checkout(
                     &validated.provenance.staging_directory,
                     REMOVAL_PROVENANCE_FILE,
                     MACOS_FINDER_FILE,
-                    std::fs::remove_file,
-                    std::fs::remove_dir,
                 )
                 .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
             }

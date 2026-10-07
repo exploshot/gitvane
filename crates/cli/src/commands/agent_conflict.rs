@@ -10,7 +10,7 @@ use gitvane_core::model_providers::{self, MODEL_PROVIDER_PROFILE_DIRECTORY};
 use serde::Serialize;
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass};
 use shared_types::ConflictAgentLane;
-use shared_types::agent_runtime::{AgentRunId, RunState};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, RunState};
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
@@ -59,6 +59,12 @@ const RUN_SETTLEMENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 enum ConflictAvailability {
     Available(ConflictAgentLane),
     Unavailable,
+}
+
+#[derive(Clone, Copy)]
+pub enum DispatchResponse {
+    Submitted,
+    Settled,
 }
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
@@ -128,15 +134,22 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
     }
     if matches!(&command, ConflictCommand::Available) {
         let services = initialize_host_for_local(local).await?;
-        return run_with_services(command, local, Some(services.as_ref())).await;
+        return run_with_services(
+            command,
+            local,
+            Some(services.as_ref()),
+            DispatchResponse::Settled,
+        )
+        .await;
     }
-    run_with_services(command, local, None).await
+    run_with_services(command, local, None, DispatchResponse::Settled).await
 }
 
 pub async fn run_with_services(
     command: ConflictCommand,
     local: &Local,
     services: Option<&RunServices>,
+    response: DispatchResponse,
 ) -> Result<Output, Failure> {
     let repository = admit(local)?;
     if matches!(&command, ConflictCommand::Available) {
@@ -174,7 +187,7 @@ pub async fn run_with_services(
                 model_id,
             )
             .await?;
-            wait_for_run_settlement(services, run.run_id).await
+            respond_to_dispatch(services, run, response).await
         }
         ConflictCommand::Bundle { operation_id, branch_name } => {
             let bundle =
@@ -268,6 +281,19 @@ pub async fn run_with_services(
                 .await?;
             Output::new(ACCEPT_COMMAND, &(), format!("{}\t{ACCEPTED_TEXT}", run_id))
         }
+    }
+}
+
+pub async fn respond_to_dispatch(
+    services: &RunServices,
+    run: AgentRun,
+    response: DispatchResponse,
+) -> Result<Output, Failure> {
+    match response {
+        DispatchResponse::Submitted => {
+            Output::new(DISPATCH_COMMAND, &run, format!("{}\t{:?}", run.run_id, run.state))
+        }
+        DispatchResponse::Settled => wait_for_run_settlement(services, run.run_id).await,
     }
 }
 

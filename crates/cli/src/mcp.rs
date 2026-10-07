@@ -859,7 +859,13 @@ async fn run_tool(
                 .await?;
             let target = Target::open(&cli.global).await?;
             let local = target.local()?;
-            agent_conflict::run_with_services(command, local, Some(services.as_ref())).await
+            agent_conflict::run_with_services(
+                command,
+                local,
+                Some(services.as_ref()),
+                agent_conflict::DispatchResponse::Submitted,
+            )
+            .await
         }
         Command::Lease { command: LeaseCommand::Take { owner, task, command } } => {
             let mut nested = parse_nested(command, global, tools)?;

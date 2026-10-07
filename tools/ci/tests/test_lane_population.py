@@ -446,7 +446,10 @@ pub(crate) fn conditional() {}
             'stack::bind_provider_confirmation_uses_repository_identity_for_a_non_bare_checkout',
             names,
         )
-        self.assertIn('agent_interaction::conflict::conflict_available_returns_typed_unavailable_lane', names)
+        self.assertIn(
+            'agent_interaction::conflict::conflict_available_uses_bus_enabled_store_and_returns_typed_unavailable_lane',
+            names,
+        )
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['gitvane-cli'][1])
         self.assertEqual(
             repin.digest(names, 'gitvane-cli'),

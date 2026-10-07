@@ -1,11 +1,14 @@
 use crate::common;
-use gitvane_cli::commands::agent_conflict::wait_for_run_settlement;
+use gitvane_cli::commands::agent_conflict::{
+    DispatchResponse, respond_to_dispatch, wait_for_run_settlement,
+};
 use gitvane_cli::target::Local;
 use serde_json::Value;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
     RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
+use shared_types::agent_tooling::CliSessionId;
 use shared_types::{
     ConflictAgentBundle, ConflictAgentProposal, ConflictResolution, ConflictResolutionChoice,
 };
@@ -29,6 +32,7 @@ const NODE_CONTENT: &str = "node edit\n";
 const RESOLVED_CONTENT: &str = "resolved\n";
 const UNTRUSTED_PATH: &str = "../tracked.txt";
 const RUN_GROUP: &str = "conflict-fixture";
+const SETTLEMENT_SESSION_ID: &str = "settlement-session";
 const RUN_TASK: &str = "conflict-fixture";
 const RUN_INSTRUCTIONS: &str = "fixture";
 const RUN_CREATED_AT: i64 = 1;
@@ -59,6 +63,19 @@ fn command(fixture: &common::Fixture, arguments: &[&str], json: bool) -> Output 
 
 fn reply(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn run_status(fixture: &common::Fixture, run_id: AgentRunId) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["agent", "run", "show", &run_id.to_hex()])
+        .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    reply(&output)
 }
 
 fn stack_command(fixture: &common::Fixture, arguments: &[&str]) -> Output {
@@ -343,17 +360,45 @@ async fn conflict_host_ignores_unfinished_run_from_another_repository() {
 async fn persistent_dispatch_waits_for_final_failure_and_keeps_host_alive() {
     let source = include_str!("../src/commands/agent_conflict.rs");
     let mcp_source = include_str!("../src/mcp.rs");
-    assert!(mcp_source.contains(
-        "agent_conflict::run_with_services(command, local, Some(services.as_ref())).await"
-    ));
-    assert!(source.contains("wait_for_run_settlement(services, run.run_id).await"));
+    assert!(mcp_source.contains("agent_conflict::DispatchResponse::Submitted"));
+    assert!(source.contains("DispatchResponse::Settled"));
     let fixture = common::repository();
     let path = fixture.path.clone();
     let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
     let store = Arc::new(store::open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap());
-    let record = queued_record(&fixture, SETTLEMENT_RUN_SEED);
+    let mut record = queued_record(&fixture, SETTLEMENT_RUN_SEED);
     let run_id = record.run.run_id;
     store.insert_agent_run(record.clone()).await.unwrap();
+    for (state, kind) in [
+        (RunState::Preparing, RunStepKind::Admission),
+        (RunState::Running, RunStepKind::RunnerStart),
+        (RunState::WaitingForAccount, RunStepKind::Reconcile),
+    ] {
+        let mut next = record.clone();
+        next.run.state = state;
+        next.run.revision += 1;
+        next.run.updated_at_ms += 1;
+        if state == RunState::WaitingForAccount {
+            next.run.waiting_reset_at_ms = Some(next.run.updated_at_ms);
+            next.resume_session_id =
+                Some(CliSessionId::new(SETTLEMENT_SESSION_ID.to_owned()).unwrap());
+        }
+        let step = shared_types::agent_runtime::AgentRunStep {
+            run_id,
+            sequence: RUN_FIRST_STEP + next.run.revision,
+            event_sequence: 0,
+            attempt: next.run.attempt,
+            revision: next.run.revision,
+            run_state: state,
+            kind,
+            state: RunStepState::Succeeded,
+            started_at_ms: next.run.updated_at_ms,
+            finished_at_ms: Some(next.run.updated_at_ms),
+            failure: None,
+        };
+        store.transition_agent_run(run_id, record.run.revision, next.clone(), step).await.unwrap();
+        record = next;
+    }
     let leases = Arc::new(
         agents::LeaseService::new(
             DEFAULT_RUN_CAPACITY,
@@ -373,6 +418,17 @@ async fn persistent_dispatch_waits_for_final_failure_and_keeps_host_alive() {
         .unwrap(),
     );
     let weak = Arc::downgrade(&services);
+    let waiting = services.get(run_id).await.unwrap();
+    let submitted = tokio::time::timeout(
+        SETTLEMENT_CHECK_INTERVAL,
+        respond_to_dispatch(services.as_ref(), waiting, DispatchResponse::Submitted),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(submitted.result["state"], "waitingForAccount");
+    assert_eq!(submitted.exit_code(), 0);
+    assert_eq!(run_status(&fixture, run_id)["result"]["state"], "waitingForAccount");
     let mut waiter =
         tokio::spawn(
             async move { wait_for_run_settlement(services.as_ref(), run_id).await.unwrap() },
@@ -380,9 +436,10 @@ async fn persistent_dispatch_waits_for_final_failure_and_keeps_host_alive() {
     assert!(tokio::time::timeout(SETTLEMENT_CHECK_INTERVAL, &mut waiter).await.is_err());
     assert!(weak.upgrade().is_some());
 
-    let mut failed = record;
+    let mut failed = record.clone();
     failed.run.state = RunState::Failed;
     failed.run.failure = Some(RunFailure::RunnerFailed);
+    failed.run.waiting_reset_at_ms = None;
     failed.run.revision += 1;
     failed.run.updated_at_ms += 1;
     failed.ended_at_ms = Some(failed.run.updated_at_ms);
@@ -399,12 +456,13 @@ async fn persistent_dispatch_waits_for_final_failure_and_keeps_host_alive() {
         finished_at_ms: Some(failed.run.updated_at_ms),
         failure: Some(RunFailure::RunnerFailed),
     };
-    store.transition_agent_run(run_id, 0, failed, step).await.unwrap();
+    store.transition_agent_run(run_id, record.run.revision, failed, step).await.unwrap();
     let output = tokio::time::timeout(SETTLEMENT_DEADLINE, waiter).await.unwrap().unwrap();
     assert_eq!(output.result["state"], "failed");
     assert!(output.text.contains("Failed"));
     assert_ne!(output.exit_code(), 0);
     assert!(weak.upgrade().is_none());
+    assert_eq!(run_status(&fixture, run_id)["result"]["state"], "failed");
 }
 
 async fn assert_suspended_settlement(state: RunState, seed: u8, failure: Option<RunFailure>) {

@@ -502,6 +502,7 @@ pub async fn execute_read(
     execute_read_in_lane(scope, scheduler, services, path, operation, job, environment, lane).await
 }
 
+#[expect(clippy::too_many_arguments, reason = "the caller states the admission lane")]
 pub async fn execute_read_in_lane(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,

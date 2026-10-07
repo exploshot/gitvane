@@ -340,7 +340,7 @@ describe('GcAgentsView', () => {
         worktreePath: '/work/agent', runId: owned.runId, state: 'running' },
       availability: 'available',
     }] } })
-    mocks.getAgentRunDetail.mockResolvedValueOnce({
+    mocks.getAgentRunDetail.mockResolvedValue({
       run: owned, worktreeAvailability: 'available',
       steps: [
         { runId: owned.runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,

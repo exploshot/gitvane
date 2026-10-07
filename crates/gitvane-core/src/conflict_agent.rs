@@ -158,6 +158,25 @@ pub fn finish_bundle_read(
     Ok(bundle)
 }
 
+pub async fn submit_checked<T, S, C, F>(
+    checkpoint: impl Fn() -> Result<()>,
+    submit: S,
+    cancel: C,
+) -> Result<T>
+where
+    S: Future<Output = Result<T>>,
+    C: FnOnce(&T) -> F,
+    F: Future<Output = Result<()>>,
+{
+    checkpoint()?;
+    let submitted = submit.await?;
+    if let Err(error) = checkpoint() {
+        cancel(&submitted).await?;
+        return Err(error);
+    }
+    Ok(submitted)
+}
+
 pub struct PausedNodeTarget<'a> {
     pub repository: &'a ConflictAgentAdmission,
     pub operation_id: String,
@@ -170,8 +189,10 @@ pub async fn dispatch(
     target: PausedNodeTarget<'_>,
     account_id: String,
     model_id: String,
+    checkpoint: impl Fn() -> Result<()>,
 ) -> Result<AgentRun> {
     let PausedNodeTarget { repository, operation_id, branch_name } = target;
+    checkpoint()?;
     if !services.conflict_available() {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
@@ -203,13 +224,30 @@ pub async fn dispatch(
         input,
     )?;
     repository.validate()?;
-    let run = services.submit(request).await?;
+    let run_id = request.run_id;
+    let submitted = submit_checked(&checkpoint, services.submit(request), |run: &AgentRun| {
+        cancel_dispatched_run(store, services, run.run_id)
+    })
+    .await;
+    let run = match submitted {
+        Ok(run) => run,
+        Err(error) => {
+            if checkpoint().is_err() {
+                match store.get_agent_run(run_id).await {
+                    Ok(_) => cancel_dispatched_run(store, services, run_id).await?,
+                    Err(Error::RecordNotFound { .. }) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            return Err(error);
+        }
+    };
     let recorded = store::record_conflict_agent_run(store, repository_id, run.run_id, bundle).await;
     if let Err(error) = recorded {
         cancel_dispatched_run(store, services, run.run_id).await?;
         return Err(error);
     }
-    if let Err(error) = repository.validate() {
+    if let Err(error) = checkpoint().and_then(|()| repository.validate()) {
         reconcile_dispatched_draft(store, run.run_id, |run_id| {
             cancel_dispatched_run(store, services, run_id)
         })

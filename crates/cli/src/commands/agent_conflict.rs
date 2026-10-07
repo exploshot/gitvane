@@ -131,22 +131,25 @@ pub enum ConflictCommand {
 pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Failure> {
     let command = match command {
         ConflictCommand::Dispatch { operation_id, branch_name, account_id, model_id } => {
-            let run = match target {
+            match target {
                 Target::Remote(_) => {
-                    target
+                    let run = target
                         .conflict_dispatch(operation_id, branch_name, account_id, model_id)
-                        .await?
+                        .await?;
+                    return dispatch_output(&run);
                 }
                 Target::Local(local) => {
                     let remote = Remote::discover_for_repository(local.path())
                         .await?
                         .ok_or_else(|| Error::RemoteTransport { reason: DAEMON_HOST_MISSING })?;
-                    Target::Remote(Box::new(remote))
+                    let run = Target::Remote(Box::new(remote))
                         .conflict_dispatch(operation_id, branch_name, account_id, model_id)
-                        .await?
+                        .await?;
+                    let root = data_dir::app_data_dir()?;
+                    let store = store::open_peer_sql_store(&root).map_err(|_| unavailable())?;
+                    return wait_for_persisted_run_settlement(&store, local, run.run_id).await;
                 }
-            };
-            return Output::new(DISPATCH_COMMAND, &run, format!("{}\t{:?}", run.run_id, run.state));
+            }
         }
         command => command,
     };
@@ -204,6 +207,7 @@ pub async fn run_with_services(
                 },
                 account_id,
                 model_id,
+                || Ok(()),
             )
             .await?;
             respond_to_dispatch(services, run, response).await
@@ -309,11 +313,52 @@ pub async fn respond_to_dispatch(
     response: DispatchResponse,
 ) -> Result<Output, Failure> {
     match response {
-        DispatchResponse::Submitted => {
-            Output::new(DISPATCH_COMMAND, &run, format!("{}\t{:?}", run.run_id, run.state))
-        }
+        DispatchResponse::Submitted => dispatch_output(&run),
         DispatchResponse::Settled => wait_for_run_settlement(services, run.run_id).await,
     }
+}
+
+fn dispatch_output(run: &AgentRun) -> Result<Output, Failure> {
+    Output::new(DISPATCH_COMMAND, run, format!("{}\t{:?}", run.run_id, run.state))
+}
+
+fn settled_dispatch_output(run: &AgentRun) -> Result<Output, Failure> {
+    let output = dispatch_output(run)?;
+    Ok(if run.state == RunState::Completed {
+        output
+    } else {
+        output.with_exit_class(ErrorClass::Refused)
+    })
+}
+
+pub async fn wait_for_persisted_run_settlement(
+    store: &SqlStore,
+    local: &Local,
+    run_id: AgentRunId,
+) -> Result<Output, Failure> {
+    let repository_id = local.common_directory().to_str().ok_or_else(unavailable)?;
+    loop {
+        local.scope().admit(local.path()).map_err(|_| unavailable())?;
+        let run = store.get_agent_run(run_id).await.map_err(|_| unavailable())?.run;
+        if run.repository_id != repository_id {
+            return Err(unavailable());
+        }
+        if settled(&run) {
+            return settled_dispatch_output(&run);
+        }
+        tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
+    }
+}
+
+fn settled(run: &AgentRun) -> bool {
+    matches!(
+        run.state,
+        RunState::Completed
+            | RunState::Failed
+            | RunState::Cancelled
+            | RunState::Paused
+            | RunState::RecoveryBlocked
+    )
 }
 
 pub async fn wait_for_run_settlement(
@@ -322,21 +367,8 @@ pub async fn wait_for_run_settlement(
 ) -> Result<Output, Failure> {
     loop {
         let run = services.get(run_id).await?;
-        if matches!(
-            run.state,
-            RunState::Completed
-                | RunState::Failed
-                | RunState::Cancelled
-                | RunState::Paused
-                | RunState::RecoveryBlocked
-        ) {
-            let output =
-                Output::new(DISPATCH_COMMAND, &run, format!("{}\t{:?}", run.run_id, run.state))?;
-            return Ok(if run.state == RunState::Completed {
-                output
-            } else {
-                output.with_exit_class(ErrorClass::Refused)
-            });
+        if settled(&run) {
+            return settled_dispatch_output(&run);
         }
         tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
     }

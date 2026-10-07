@@ -299,6 +299,16 @@ impl RequestStop {
     }
 }
 
+fn conflict_dispatch_checkpoint(
+    session: &Session,
+    operation: &GrantOperation,
+    stop: &RequestStop,
+) -> Result<()> {
+    ensure_active(session)?;
+    operation.checkpoint()?;
+    stop.checkpoint()
+}
+
 struct Forwarder {
     bound: BoundRepository,
     grant_id: RemoteGrantId,
@@ -1959,6 +1969,7 @@ impl ReadHandler for DaemonReadBinding {
                     })?;
                 let admission = self.scope.admit(grant.admission.local())?;
                 let repository = ConflictAgentAdmission::new(Arc::clone(&self.scope), admission)?;
+                let checkpoint = || conflict_dispatch_checkpoint(&session, &operation_guard, &stop);
                 let run = conflict_agent::dispatch(
                     store.as_ref(),
                     services,
@@ -1969,6 +1980,7 @@ impl ReadHandler for DaemonReadBinding {
                     },
                     account_id,
                     model_id,
+                    checkpoint,
                 )
                 .await?;
                 return Ok(RepositoryResult::ConflictDispatch(run));

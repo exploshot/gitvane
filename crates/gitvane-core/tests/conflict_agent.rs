@@ -1,5 +1,6 @@
 use gitvane_core::conflict_agent::{
-    eligible_conflict_lane, reconcile_dispatched_draft, validate_dispatch_bundle_size,
+    eligible_conflict_lane, reconcile_dispatched_draft, submit_checked,
+    validate_dispatch_bundle_size,
 };
 use gitvane_core::model_providers::{
     ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
@@ -19,6 +20,59 @@ const OTHER_FAMILY: &str = "codex";
 const REPOSITORY_ID: &str = "repository-a";
 const CONFLICT_PATH: &str = "src/lib.rs";
 const TEST_RUN_ID: [u8; 16] = [9; 16];
+
+#[tokio::test]
+async fn revoked_authority_during_submission_cancels_the_submitted_run() {
+    let active = std::sync::atomic::AtomicBool::new(true);
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let result = submit_checked(
+        || {
+            if active.load(std::sync::atomic::Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+            }
+        },
+        async {
+            active.store(false, std::sync::atomic::Ordering::SeqCst);
+            Ok(TEST_RUN_ID)
+        },
+        |submitted| {
+            let submitted = *submitted;
+            let cancelled = &cancelled;
+            async move {
+                assert_eq!(submitted, TEST_RUN_ID);
+                cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
+    assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn revoked_authority_before_submission_never_submits() {
+    let submitted = std::sync::atomic::AtomicBool::new(false);
+    let result = submit_checked(
+        || Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable }),
+        async {
+            submitted.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(TEST_RUN_ID)
+        },
+        |_| async { Ok(()) },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
+    assert!(!submitted.load(std::sync::atomic::Ordering::SeqCst));
+}
 
 fn account(id: &str, family: &str) -> ModelProviderAccount {
     ModelProviderAccount {

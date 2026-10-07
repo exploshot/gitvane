@@ -48,6 +48,11 @@ const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+#[cfg(target_os = "macos")]
+const HOME_ENV: &str = "HOME";
+#[cfg(target_os = "linux")]
+const APPDIR_ENV: &str = "APPDIR";
+const RESOURCE_DISCOVERY_FAILED: &str = "locate daemon executable for packaged resources";
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
 const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
@@ -63,11 +68,10 @@ fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBac
 fn worker_bundle(
     config_directory: &Path,
 ) -> shared_errors::Result<workspace_runtime::agent_run_microvm::MicroVmBundle> {
-    let resources =
-        std::env::var_os(RESOURCE_DIRECTORY_ENV).ok_or(shared_errors::Error::MicroVmRefused {
-            stage: shared_errors::MicroVmStage::Artifact,
-            reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
-        })?;
+    let resources = packaged_resource_directory()?.ok_or(shared_errors::Error::MicroVmRefused {
+        stage: shared_errors::MicroVmStage::Artifact,
+        reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
+    })?;
     let parent = config_directory.parent().ok_or(shared_errors::Error::MicroVmRefused {
         stage: shared_errors::MicroVmStage::Artifact,
         reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
@@ -95,7 +99,32 @@ fn worker_bundle(
             reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
         });
     }
-    workspace_runtime::agent_run_microvm::MicroVmBundle::locate(Path::new(&resources), &data)
+    workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&resources, &data)
+}
+
+fn packaged_resource_directory() -> Result<Option<PathBuf>> {
+    let override_dir = std::env::var_os(RESOURCE_DIRECTORY_ENV).map(PathBuf::from);
+    let executable = if override_dir.is_some() {
+        PathBuf::new()
+    } else {
+        std::env::current_exe().map_err(|error| Error::Ipc {
+            detail: format!("{RESOURCE_DISCOVERY_FAILED}: {error}"),
+        })?
+    };
+    #[cfg(target_os = "linux")]
+    let appdir = std::env::var_os(APPDIR_ENV).map(PathBuf::from);
+    #[cfg(not(target_os = "linux"))]
+    let appdir: Option<PathBuf> = None;
+    #[cfg(target_os = "macos")]
+    let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
+    #[cfg(not(target_os = "macos"))]
+    let home: Option<PathBuf> = None;
+    Ok(gitvane_core::agent_run_setup::packaged_cli_resource_directory(
+        &executable,
+        override_dir.as_deref(),
+        appdir.as_deref(),
+        home.as_deref(),
+    ))
 }
 
 fn main() {
@@ -342,7 +371,7 @@ async fn initialize_conflict_host(
         Arc::clone(&store),
         bus.clone(),
     ));
-    let resource_dir = std::env::var_os(RESOURCE_DIRECTORY_ENV).map(PathBuf::from);
+    let resource_dir = packaged_resource_directory()?;
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         Arc::clone(&store),
         &root,

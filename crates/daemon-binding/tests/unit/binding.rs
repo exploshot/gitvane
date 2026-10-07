@@ -338,6 +338,44 @@ async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
 }
 
 #[tokio::test]
+async fn conflict_dispatch_checkpoint_fences_revocation_and_request_cancellation() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-conflict-fence-0001");
+    binding.session_opened(&welcome).unwrap();
+    let grant_id = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let bound =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant_id).unwrap();
+    let operation = GrantOperation::begin(Arc::clone(&bound.grant)).unwrap();
+    let cancellation = Cancellation::default();
+    let stop = RequestStop {
+        job: job_id(&bound.session, "conflict-fence"),
+        cancellation: cancellation.clone(),
+    };
+    assert!(conflict_dispatch_checkpoint(&bound.session, &operation, &stop).is_ok());
+    cancellation.request();
+    assert!(matches!(
+        conflict_dispatch_checkpoint(&bound.session, &operation, &stop),
+        Err(Error::JobCancelled { .. })
+    ));
+    let revoker = binding.clone();
+    let session_id = welcome.session_id.clone();
+    let revoking = tokio::spawn(async move { revoker.revoke_grant(&session_id, &grant_id).await });
+    tokio::time::timeout(DEADLINE, async {
+        while bound.grant.active.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        conflict_dispatch_checkpoint(&bound.session, &operation, &stop),
+        Err(Error::Validation { reason }) if reason == GRANT_REFUSED
+    ));
+    drop(operation);
+    assert!(revoking.await.unwrap().unwrap());
+}
+
+#[tokio::test]
 async fn explicit_grants_are_session_and_incarnation_bound_and_reads_use_real_runtime() {
     let (root, _, _, binding) = fixture();
     let first = welcome("session-first-12345678");

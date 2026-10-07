@@ -601,7 +601,8 @@ pub async fn settle_transport_result(
 
 impl Remote {
     pub async fn discover_for_repository(repository: &Path) -> Result<Option<Self>, Failure> {
-        let candidates = match std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV) {
+        let explicit = std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV);
+        let candidates = match explicit.as_ref() {
             Some(runtime) => vec![PathBuf::from(runtime)],
             None => {
                 let base = match std::env::var_os(DAEMON_RUNTIME_BASE_ENV) {
@@ -644,21 +645,36 @@ impl Remote {
         };
         let mut selected = None;
         for runtime in candidates {
-            if !private_runtime_directory(&runtime)? {
+            let private = match private_runtime_directory(&runtime) {
+                Ok(private) => private,
+                Err(error) if explicit.is_some() => return Err(error),
+                Err(_) => continue,
+            };
+            if !private {
                 continue;
             }
             let stream = match UnixStream::connect(runtime.join(SOCKET_NAME)).await {
                 Ok(stream) => stream,
                 Err(_) => continue,
             };
-            let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
-            let client = Client::connect_private_stream(
+            let token = match read_token(&runtime.join(TOKEN_NAME)) {
+                Ok(token) => token,
+                Err(error) if explicit.is_some() => return Err(error),
+                Err(_) => continue,
+            };
+            let secret = AuthSecret::from_bytes(token);
+            let client = match Client::connect_private_stream(
                 stream,
                 &secret,
                 hello()?,
                 TransportLimits::default(),
             )
-            .await?;
+            .await
+            {
+                Ok(client) => client,
+                Err(error) if explicit.is_some() => return Err(error.into()),
+                Err(_) => continue,
+            };
             let mut matches = client
                 .repository_grants()
                 .repositories

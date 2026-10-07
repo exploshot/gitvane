@@ -58,11 +58,7 @@ impl LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
     ) -> Result<WorktreeHandle, Error> {
         self.scope.validate_repository_admission(&admission)?;
-        let repository_path = admission
-            .canonical()
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: "worktree path is not UTF-8".to_owned() })?;
-        let advisory_directory = git_engine::worktree_metadata_directory(repository_path)?;
+        let advisory_directory = admission.pinned_gitdir()?;
         let registered = Arc::clone(&admission);
         self.leases
             .register_worktree(Arc::new(PinnedAuthority {
@@ -107,7 +103,7 @@ impl LeaseMutationAdmission {
 struct PinnedAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
-    advisory_directory: PathBuf,
+    advisory_directory: File,
 }
 impl WorktreeAuthority for PinnedAuthority {
     fn canonical_path(&self) -> &Path {
@@ -116,7 +112,7 @@ impl WorktreeAuthority for PinnedAuthority {
     fn common_repository_path(&self) -> &Path {
         self.admission.common()
     }
-    fn advisory_directory(&self) -> Option<&Path> {
+    fn advisory_directory(&self) -> Option<&File> {
         Some(&self.advisory_directory)
     }
     fn validate(&self) -> Result<(), LeaseError> {

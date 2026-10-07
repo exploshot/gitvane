@@ -1,6 +1,6 @@
 use crate::{LeaseId, LeaseService, LeaseSnapshot, LeaseStatus};
 use rustix::fs::{
-    AtFlags, FlockOperation, Mode, OFlags, flock, linkat, open, openat, renameat, unlinkat,
+    AtFlags, FlockOperation, Mode, OFlags, flock, linkat, openat, renameat, unlinkat,
 };
 use rustix::io::Errno;
 use shared_errors::AgentLeaseAdvisoryError;
@@ -11,7 +11,6 @@ use shared_types::agent_lease::{
 };
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -36,17 +35,11 @@ impl AdvisoryPublication {
         self.active = false;
     }
     pub(crate) fn new(
-        path: &Path,
+        directory: &File,
         service: &LeaseService,
         lease_id: LeaseId,
     ) -> WorkerResult<Self> {
-        let descriptor = open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(fault)?;
-        let directory = File::from(descriptor);
+        let directory = directory.try_clone().map_err(fault)?;
         let publication_lock = lock_directory(&directory)?;
         let owner_descriptor = openat(
             &directory,
@@ -60,13 +53,21 @@ impl AdvisoryPublication {
         owner_lock.set_len(0).map_err(fault)?;
         owner_lock.write_all(lease_id.to_hex().as_bytes()).map_err(fault)?;
         owner_lock.sync_all().map_err(fault)?;
-        drop(publication_lock);
         let mut publication = Self { directory, _owner_lock: owner_lock, lease_id, active: false };
-        publication.refresh(service)?;
+        publication.refresh_locked(service, &publication_lock)?;
         Ok(publication)
     }
 
     pub(crate) fn refresh(&mut self, service: &LeaseService) -> WorkerResult<()> {
+        let publication_lock = self.lock()?;
+        self.refresh_locked(service, &publication_lock)
+    }
+
+    fn refresh_locked(
+        &mut self,
+        service: &LeaseService,
+        publication_lock: &File,
+    ) -> WorkerResult<()> {
         let snapshot = service
             .snapshot()?
             .into_iter()
@@ -76,11 +77,10 @@ impl AdvisoryPublication {
         let observed_ms = u64::try_from(observed_at.as_millis()).map_err(fault)?;
         let advisory = snapshot.to_advisory(observed_ms).map_err(fault)?;
         let bytes = encode_agent_lease_advisory(&advisory).map_err(fault)?;
-        self.write(&bytes)
+        self.write(&bytes, publication_lock)
     }
 
-    fn write(&mut self, bytes: &[u8]) -> WorkerResult<()> {
-        let _lock = self.lock()?;
+    fn write(&mut self, bytes: &[u8], _publication_lock: &File) -> WorkerResult<()> {
         let existing = self.read_existing()?;
         if self.active {
             let advisory = decode_agent_lease_advisory(

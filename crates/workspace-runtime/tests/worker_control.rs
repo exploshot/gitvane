@@ -2,6 +2,8 @@ use shared_errors::Error;
 use shared_types::agent_lease::{
     AgentLeaseAdvisory, AgentLeaseAdvisoryStatus, encode_agent_lease_advisory,
 };
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -20,9 +22,138 @@ const OWNER_LOCK_FILE: &str = "gitvane-lease.owner.lock";
 const WORKER_OWNER: &str = "AgentQ: worker";
 const WORKER_TASK: &str = "task";
 const WORKER_CONTROL_UNAVAILABLE: &str = "remote worker control is unavailable";
+const PUBLICATION_WAIT_CHECK: Duration = Duration::from_millis(250);
+const LIST_RESULT_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[test]
-fn listed_worker_without_owner_ignores_publication_lock() {
+fn worker_control_reports_unavailable_after_repository_path_swap() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repository");
+    let replacement_path = root.path().join("replacement");
+    let parked_path = root.path().join("parked");
+    git2::Repository::init(&repository_path).unwrap();
+    git2::Repository::init(&replacement_path).unwrap();
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&repository_path).unwrap();
+    scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
+    let admission = scope.admit(&repository_path).unwrap();
+    let original_gitdir = repository_path.join(".git");
+    let owner_path = original_gitdir.join(OWNER_LOCK_FILE);
+    std::fs::write(&owner_path, VALID_LEASE_ID.as_bytes()).unwrap();
+    let owner = std::fs::File::options().read(true).write(true).open(owner_path).unwrap();
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let advisory = AgentLeaseAdvisory::new(
+        admission.canonical().to_str().unwrap().to_owned(),
+        WORKER_OWNER.to_owned(),
+        WORKER_TASK.to_owned(),
+        VALID_LEASE_ID.to_owned(),
+        u64::MAX,
+        AgentLeaseAdvisoryStatus::Active,
+    )
+    .unwrap();
+    std::fs::write(
+        original_gitdir.join(ADVISORY_FILE),
+        encode_agent_lease_advisory(&advisory).unwrap(),
+    )
+    .unwrap();
+
+    std::fs::rename(&repository_path, &parked_path).unwrap();
+    std::fs::rename(&replacement_path, &repository_path).unwrap();
+
+    assert!(matches!(
+        listed_worker(&admission),
+        Err(Error::Validation { reason }) if reason == WORKER_CONTROL_UNAVAILABLE
+    ));
+    assert!(matches!(
+        request_worker_stop(&admission, VALID_LEASE_ID),
+        Err(Error::Validation { reason }) if reason == WORKER_CONTROL_UNAVAILABLE
+    ));
+    assert!(matches!(
+        worker_stop_requested(&admission, VALID_LEASE_ID),
+        Err(Error::Validation { reason }) if reason == WORKER_CONTROL_UNAVAILABLE
+    ));
+    assert!(!parked_path.join(".git").join(STOP_REQUEST_FILE).exists());
+    assert!(!parked_path.join(".git").join(ADVISORY_LOCK_FILE).exists());
+    assert!(!repository_path.join(".git").join(STOP_REQUEST_FILE).exists());
+    assert!(!repository_path.join(".git").join(ADVISORY_LOCK_FILE).exists());
+}
+
+#[test]
+fn listed_worker_without_owner_returns_none() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repository");
+    git2::Repository::init(&repository_path).unwrap();
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&repository_path).unwrap();
+    scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
+    let admission = scope.admit(&repository_path).unwrap();
+    let metadata_path =
+        git_engine::worktree_metadata_directory(repository_path.to_str().unwrap()).unwrap();
+    assert!(listed_worker(&admission).unwrap().is_none());
+    let lock_path = metadata_path.join(ADVISORY_LOCK_FILE);
+    std::fs::write(&lock_path, b"").unwrap();
+    assert!(listed_worker(&admission).unwrap().is_none());
+    std::fs::write(metadata_path.join(OWNER_LOCK_FILE), VALID_LEASE_ID.as_bytes()).unwrap();
+    assert!(listed_worker(&admission).unwrap().is_none());
+}
+
+#[test]
+fn listed_worker_creates_lock_before_first_launch_and_waits_for_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repository");
+    git2::Repository::init(&repository_path).unwrap();
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&repository_path).unwrap();
+    scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
+    let admission = scope.admit(&repository_path).unwrap();
+    let metadata_path =
+        git_engine::worktree_metadata_directory(repository_path.to_str().unwrap()).unwrap();
+    let lock_path = metadata_path.join(ADVISORY_LOCK_FILE);
+    assert!(!lock_path.exists());
+
+    assert!(listed_worker(&admission).unwrap().is_none());
+    assert!(lock_path.is_file());
+
+    let publication = std::fs::File::options().read(true).write(true).open(lock_path).unwrap();
+    rustix::fs::flock(&publication, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let (started_sender, started_receiver) = mpsc::channel();
+    let (result_sender, result_receiver) = mpsc::channel();
+    let listing_admission = admission.clone();
+    let listing = std::thread::spawn(move || {
+        started_sender.send(()).unwrap();
+        result_sender.send(listed_worker(&listing_admission)).unwrap();
+    });
+    started_receiver.recv().unwrap();
+    let early_result = result_receiver.recv_timeout(PUBLICATION_WAIT_CHECK);
+
+    let owner_path = metadata_path.join(OWNER_LOCK_FILE);
+    std::fs::write(&owner_path, VALID_LEASE_ID.as_bytes()).unwrap();
+    let owner = std::fs::File::options().read(true).write(true).open(owner_path).unwrap();
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let advisory = AgentLeaseAdvisory::new(
+        admission.canonical().to_str().unwrap().to_owned(),
+        WORKER_OWNER.to_owned(),
+        WORKER_TASK.to_owned(),
+        VALID_LEASE_ID.to_owned(),
+        u64::MAX,
+        AgentLeaseAdvisoryStatus::Active,
+    )
+    .unwrap();
+    std::fs::write(
+        metadata_path.join(ADVISORY_FILE),
+        encode_agent_lease_advisory(&advisory).unwrap(),
+    )
+    .unwrap();
+    drop(publication);
+
+    assert!(matches!(early_result, Err(RecvTimeoutError::Timeout)));
+    let listed = result_receiver.recv_timeout(LIST_RESULT_TIMEOUT).unwrap().unwrap().unwrap();
+    assert_eq!(listed.lease_id, VALID_LEASE_ID);
+    listing.join().unwrap();
+}
+
+#[test]
+fn listed_worker_waits_for_publication_before_probing_owner() {
     let root = tempfile::tempdir().unwrap();
     let repository_path = root.path().join("repository");
     git2::Repository::init(&repository_path).unwrap();
@@ -37,9 +168,40 @@ fn listed_worker_without_owner_ignores_publication_lock() {
     let publication = std::fs::File::options().read(true).write(true).open(lock_path).unwrap();
     rustix::fs::flock(&publication, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
 
-    assert!(listed_worker(&admission).unwrap().is_none());
-    std::fs::write(metadata_path.join(OWNER_LOCK_FILE), VALID_LEASE_ID.as_bytes()).unwrap();
-    assert!(listed_worker(&admission).unwrap().is_none());
+    let (started_sender, started_receiver) = mpsc::channel();
+    let (result_sender, result_receiver) = mpsc::channel();
+    let listing_admission = admission.clone();
+    let listing = std::thread::spawn(move || {
+        started_sender.send(()).unwrap();
+        result_sender.send(listed_worker(&listing_admission)).unwrap();
+    });
+    started_receiver.recv().unwrap();
+    let early_result = result_receiver.recv_timeout(PUBLICATION_WAIT_CHECK);
+
+    let owner_path = metadata_path.join(OWNER_LOCK_FILE);
+    std::fs::write(&owner_path, VALID_LEASE_ID.as_bytes()).unwrap();
+    let owner = std::fs::File::options().read(true).write(true).open(owner_path).unwrap();
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let advisory = AgentLeaseAdvisory::new(
+        admission.canonical().to_str().unwrap().to_owned(),
+        WORKER_OWNER.to_owned(),
+        WORKER_TASK.to_owned(),
+        VALID_LEASE_ID.to_owned(),
+        u64::MAX,
+        AgentLeaseAdvisoryStatus::Active,
+    )
+    .unwrap();
+    std::fs::write(
+        metadata_path.join(ADVISORY_FILE),
+        encode_agent_lease_advisory(&advisory).unwrap(),
+    )
+    .unwrap();
+    drop(publication);
+
+    assert!(matches!(early_result, Err(RecvTimeoutError::Timeout)));
+    let listed = result_receiver.recv_timeout(LIST_RESULT_TIMEOUT).unwrap().unwrap().unwrap();
+    assert_eq!(listed.lease_id, VALID_LEASE_ID);
+    listing.join().unwrap();
 }
 
 #[test]
@@ -69,7 +231,7 @@ fn listed_worker_reports_unavailable_while_owned_publication_lock_is_held() {
 }
 
 #[test]
-fn listed_worker_reports_unavailable_when_owned_publication_lock_is_missing() {
+fn listed_worker_reads_owned_advisory_after_creating_missing_publication_lock() {
     let root = tempfile::tempdir().unwrap();
     let repository_path = root.path().join("repository");
     git2::Repository::init(&repository_path).unwrap();
@@ -83,11 +245,23 @@ fn listed_worker_reports_unavailable_when_owned_publication_lock_is_missing() {
     std::fs::write(&owner_path, VALID_LEASE_ID.as_bytes()).unwrap();
     let owner = std::fs::File::options().read(true).write(true).open(owner_path).unwrap();
     rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let advisory = AgentLeaseAdvisory::new(
+        admission.canonical().to_str().unwrap().to_owned(),
+        WORKER_OWNER.to_owned(),
+        WORKER_TASK.to_owned(),
+        VALID_LEASE_ID.to_owned(),
+        u64::MAX,
+        AgentLeaseAdvisoryStatus::Active,
+    )
+    .unwrap();
+    std::fs::write(
+        metadata_path.join(ADVISORY_FILE),
+        encode_agent_lease_advisory(&advisory).unwrap(),
+    )
+    .unwrap();
 
-    assert!(matches!(
-        listed_worker(&admission),
-        Err(Error::Validation { reason }) if reason == WORKER_CONTROL_UNAVAILABLE
-    ));
+    assert_eq!(listed_worker(&admission).unwrap().unwrap().lease_id, VALID_LEASE_ID);
+    assert!(metadata_path.join(ADVISORY_LOCK_FILE).is_file());
 }
 
 #[test]

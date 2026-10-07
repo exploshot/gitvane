@@ -34,8 +34,13 @@ const FAILED_DISCOVERY_DETAIL: &str = "candidate remotes unavailable";
 const LINK_RACE_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_HTTPS_PORT: u16 = 443;
 const RELINK_TIMESTAMP: i64 = 2;
+const REVIEW_FIXTURE_NUMBER: i32 = 14;
+const REVIEW_FIXTURE_TIMESTAMP: i64 = 1;
 
-struct TestReviewTabAdmission<F>(F);
+struct TestReviewTabAdmission<F> {
+    worktree: F,
+    candidate_git_dirs: Option<Vec<String>>,
+}
 
 struct ObservedReviewTabAdmission {
     observed: Arc<tokio::sync::Notify>,
@@ -246,8 +251,12 @@ impl<F> ReviewTabRepositoryAdmission for TestReviewTabAdmission<F>
 where
     F: Fn(&Path) -> Result<Option<String>, shared_errors::Error> + Sync,
 {
+    fn candidate_git_dirs(&self) -> Result<Option<Vec<String>>, shared_errors::Error> {
+        Ok(self.candidate_git_dirs.clone())
+    }
+
     fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
-        self.0(git_dir)
+        (self.worktree)(git_dir)
     }
 
     fn discover(
@@ -302,7 +311,7 @@ where
         identity,
         connection_id,
         remote_id,
-        TestReviewTabAdmission(admitted_worktree),
+        TestReviewTabAdmission { worktree: admitted_worktree, candidate_git_dirs: None },
     )
     .await
 }
@@ -1647,4 +1656,88 @@ async fn stale_link_without_replacement_returns_precondition_and_allows_manual_l
         .expect("manual link lookup")
         .expect("manual link");
     assert_eq!(link.local_repository_id, replacement_id);
+}
+
+#[tokio::test]
+async fn selected_resolution_preserves_missing_link_owned_outside_scope_and_its_draft() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let owner_id = known_clone(&store, &root, "owner", FULL_PATH, true).await;
+    known_clone(&store, &root, "selected", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "owner").await;
+    let original_link = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    let pull_request_id = RecordId::generate().expect("pull request id");
+    let head_oid = CommitOid::parse(HEAD_OID).expect("head oid");
+    store
+        .upsert_pull_request(PullRequestRecord {
+            id: pull_request_id.clone(),
+            provider_repository_id: provider_id.clone(),
+            remote_pull_request_id: REMOTE_ID.to_string(),
+            number: REVIEW_FIXTURE_NUMBER,
+            title: "selected resolution scope".to_string(),
+            state: PullRequestState::Open,
+            head_oid: head_oid.clone(),
+            fetched_at: REVIEW_FIXTURE_TIMESTAMP,
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            facts: Default::default(),
+        })
+        .await
+        .expect("pull request stored");
+    let draft_id = RecordId::generate().expect("draft id");
+    store
+        .save_review_draft(
+            ReviewDraftRecord {
+                id: draft_id.clone(),
+                pull_request_id,
+                local_repository_id: owner_id.clone(),
+                worktree_id: None,
+                base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
+                head_oid,
+                state: ReviewDraftState::Drafting,
+                verdict: ReviewDraftVerdict::Pending,
+                body: "saved comment".to_string(),
+                updated_at: REVIEW_FIXTURE_TIMESTAMP,
+            },
+            Vec::new(),
+        )
+        .await
+        .expect("draft stored");
+    std::fs::remove_dir_all(root.path().join("owner")).expect("owner clone removed");
+    let selected_git_dir = git_engine::repository_identity(
+        root.path().join("selected").to_str().expect("selected clone path"),
+    )
+    .expect("selected repository identity");
+
+    let error = resolve_review_tab_repository_core(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        TestReviewTabAdmission {
+            worktree: granted_worktree,
+            candidate_git_dirs: Some(vec![
+                selected_git_dir.to_str().expect("selected git directory").to_string(),
+            ]),
+        },
+    )
+    .await
+    .expect_err("selected repository cannot take a missing unadmitted link");
+
+    assert!(matches!(error, shared_errors::Error::RepositoryNotInSession { .. }));
+    let current_link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("current link lookup")
+        .expect("original link retained");
+    assert_eq!(current_link, original_link);
+    let draft = store.find_review_draft(draft_id).await.expect("draft lookup").expect("draft");
+    assert_eq!(draft.local_repository_id, owner_id);
+    assert_eq!(draft.body, "saved comment");
 }

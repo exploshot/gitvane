@@ -7,6 +7,7 @@ use gitvane_core::repository_provider_links::{
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 use store::{
@@ -61,20 +62,78 @@ impl ReviewTabRepositoryAdmission for ObservedReviewTabAdmission {
         repository: RepositoryRecord,
         provider_repository: ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
+        host: String,
+        port: u16,
         updated_at: i64,
     ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
-        Box::pin(persist_review_tab_link(
-            store,
-            repository,
-            provider_repository,
-            expected_link,
-            updated_at,
-        ))
+        Box::pin(async move {
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &host,
+                port,
+                updated_at,
+            )
+            .await
+        })
     }
 }
 
 struct FailingDiscoveryAdmission {
     failed_git_dir: String,
+}
+
+struct RestoringGrantAdmission {
+    old_git_dir: PathBuf,
+    restored: Arc<AtomicBool>,
+}
+
+impl ReviewTabRepositoryAdmission for RestoringGrantAdmission {
+    fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
+        if git_dir == self.old_git_dir.as_path() && !self.restored.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        granted_worktree(git_dir)
+    }
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        Box::pin(
+            async move { repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir)) },
+        )
+    }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        host: String,
+        port: u16,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(async move {
+            self.restored.store(true, Ordering::SeqCst);
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &host,
+                port,
+                updated_at,
+            )
+            .await
+        })
+    }
 }
 
 impl ReviewTabRepositoryAdmission for FailingDiscoveryAdmission {
@@ -106,15 +165,23 @@ impl ReviewTabRepositoryAdmission for FailingDiscoveryAdmission {
         repository: RepositoryRecord,
         provider_repository: ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
+        host: String,
+        port: u16,
         updated_at: i64,
     ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
-        Box::pin(persist_review_tab_link(
-            store,
-            repository,
-            provider_repository,
-            expected_link,
-            updated_at,
-        ))
+        Box::pin(async move {
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &host,
+                port,
+                updated_at,
+            )
+            .await
+        })
     }
 }
 
@@ -143,15 +210,23 @@ where
         repository: RepositoryRecord,
         provider_repository: ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
+        host: String,
+        port: u16,
         updated_at: i64,
     ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
-        Box::pin(persist_review_tab_link(
-            store,
-            repository,
-            provider_repository,
-            expected_link,
-            updated_at,
-        ))
+        Box::pin(async move {
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &host,
+                port,
+                updated_at,
+            )
+            .await
+        })
     }
 }
 
@@ -1084,6 +1159,38 @@ async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft()
     let draft = store.find_review_draft(draft_id).await.expect("draft lookup").expect("draft");
     assert_eq!(draft.local_repository_id, replacement_id);
     assert_eq!(draft.body, "saved comment");
+}
+
+#[tokio::test]
+async fn restored_grant_keeps_original_link_after_replacement_scan() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let original_id = known_clone(&store, &root, "old", FULL_PATH, true).await;
+    known_clone(&store, &root, "replacement", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "old").await;
+    let original = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    let old_git_dir =
+        git_engine::repository_identity(root.path().join("old").to_str().expect("old clone path"))
+            .expect("old clone identity");
+    let restored = Arc::new(AtomicBool::new(false));
+    let admission = RestoringGrantAdmission { old_git_dir, restored: Arc::clone(&restored) };
+
+    let (resolved, _, _) =
+        resolve_review_tab_repository_core(&store, &identity, "connection", REMOTE_ID, admission)
+            .await
+            .expect("restored grant resolves original link");
+
+    assert!(restored.load(Ordering::SeqCst));
+    assert_eq!(resolved, original_id);
+    let retained = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("retained link lookup")
+        .expect("retained link");
+    assert_eq!(retained, original);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -36,6 +36,9 @@ pub const REVIEW_TAB_DANGLING_LINK: &str =
 pub const REVIEW_TAB_SELECTED_REMOTE_MISMATCH: &str =
     "selected local repository does not match the pull request repository";
 const REVIEW_TAB_STALE_LINK_CHANGED: &str = "stale repository provider link changed during removal";
+const REVIEW_TAB_RELINK_CHANGED: &str = "repository provider link changed during automatic relink";
+const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
+    "review tab repository identity changed during inspection";
 const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
 const DEFAULT_SSH_PORT: u16 = 22;
 const DEFAULT_HTTPS_PORT: u16 = 443;
@@ -129,26 +132,66 @@ pub trait ReviewTabRepositoryAdmission {
         git_dir: String,
     ) -> ReviewFuture<'_, RepositoryLinkDiscovery, Error>;
 
+    fn discover_for_relink(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, Error> {
+        self.discover(repo_path, git_dir)
+    }
+
     fn persist<'a>(
         &'a self,
         store: &'a store::SqlStore,
         repository: store::RepositoryRecord,
         provider_repository: store::ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
+        host: String,
+        port: u16,
         updated_at: i64,
     ) -> ReviewFuture<'a, store::RepositoryProviderLinkOutcome, Error>;
 }
 
 pub async fn persist_review_tab_link(
     store: &store::SqlStore,
+    admission: &impl ReviewTabRepositoryAdmission,
     repository: store::RepositoryRecord,
     provider_repository: store::ProviderRepositoryRecord,
     expected_link: Option<store::RepositoryProviderLinkRecord>,
+    host: &str,
+    port: u16,
     updated_at: i64,
 ) -> Result<store::RepositoryProviderLinkOutcome, Error> {
     let _guard = store.lock_provider_repository(provider_repository.id.clone()).await?;
     match expected_link {
         Some(link) => {
+            let current = store
+                .find_repository_provider_link_by_provider_repository(
+                    provider_repository.id.clone(),
+                )
+                .await?;
+            if current.as_ref() != Some(&link) {
+                return Err(Error::Store {
+                    operation: REVIEW_TAB_RESOLUTION_OPERATION,
+                    table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
+                    detail: REVIEW_TAB_RELINK_CHANGED.to_string(),
+                });
+            }
+            let (valid, _) = review_tab_link_validity(
+                store,
+                admission,
+                &link,
+                host,
+                port,
+                &provider_repository.full_path,
+                LinkInspection::Mutation,
+            )
+            .await?;
+            if valid {
+                return Ok(store::RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(
+                    link,
+                ));
+            }
             store
                 .relink_repository_provider_link_if_current(
                     repository,
@@ -623,6 +666,19 @@ pub fn repository_link_discovery(
     Ok(RepositoryLinkDiscovery { canonical_git_dir, identities, failures })
 }
 
+pub fn checked_repository_link_discovery(
+    repo_path: &Path,
+    canonical_git_dir: &Path,
+    expected_git_dir: &Path,
+) -> shared_errors::Result<RepositoryLinkDiscovery> {
+    if canonical_git_dir != expected_git_dir {
+        return Err(Error::Validation {
+            reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_string(),
+        });
+    }
+    repository_link_discovery(repo_path, canonical_git_dir)
+}
+
 pub async fn resolve_forward_link_for_local(
     store: &store::SqlStore,
     repo_path: &Path,
@@ -949,6 +1005,11 @@ pub async fn resolve_reverse_link(
     }
 }
 
+enum LinkInspection {
+    Admission,
+    Mutation,
+}
+
 async fn review_tab_link_validity(
     store: &store::SqlStore,
     admission: &impl ReviewTabRepositoryAdmission,
@@ -956,6 +1017,7 @@ async fn review_tab_link_validity(
     host: &str,
     port: u16,
     full_path: &str,
+    inspection: LinkInspection,
 ) -> Result<(bool, bool), Error> {
     let local = store.find_repository(link.local_repository_id.clone()).await?;
     let Some(local) = local else {
@@ -970,8 +1032,12 @@ async fn review_tab_link_validity(
             if !repository_path_exists(Path::new(&repo_path))? {
                 return Ok((false, false));
             }
-            match admission.discover(repo_path, local.canonical_git_dir.as_str().to_string()).await
-            {
+            let git_dir = local.canonical_git_dir.as_str().to_string();
+            let discovery = match inspection {
+                LinkInspection::Admission => admission.discover(repo_path, git_dir).await,
+                LinkInspection::Mutation => admission.discover_for_relink(repo_path, git_dir).await,
+            };
+            match discovery {
                 Ok(discovery) => Ok((
                     discovery
                         .identities
@@ -1034,6 +1100,7 @@ pub async fn resolve_review_tab_repository_impl(
             account.host.as_str(),
             origin_port,
             &provider_repository.full_path,
+            LinkInspection::Admission,
         )
         .await?;
         if valid {
@@ -1062,6 +1129,7 @@ pub async fn resolve_review_tab_repository_impl(
                 account.host.as_str(),
                 origin_port,
                 &provider_repository.full_path,
+                LinkInspection::Admission,
             )
             .await?;
             if valid {
@@ -1174,34 +1242,39 @@ pub async fn resolve_review_tab_repository_impl(
                 }
             };
             let repository = local_repository_record(store, &git_dir, &provider_repository).await?;
+            let expected_link = ungranted_link.clone();
             let outcome = admission
                 .persist(
                     store,
                     repository.clone(),
                     provider_repository,
                     ungranted_link,
+                    account.host.as_str().to_string(),
+                    origin_port,
                     now_unix_seconds()?,
                 )
                 .await?;
             let link = match outcome {
                 store::RepositoryProviderLinkOutcome::Linked(link) => link,
                 store::RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(link) => {
-                    let linked = store
-                        .find_repository(link.local_repository_id.clone())
-                        .await?
-                        .ok_or_else(|| Error::Store {
-                            operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                            table: store::REPOSITORY_TABLE.to_string(),
-                            detail: REVIEW_TAB_DANGLING_LINK.to_string(),
-                        })?;
-                    if !linked.canonical_git_dir.as_str().eq_ignore_ascii_case(&git_dir) {
-                        return Err(Error::RecordNotFound {
-                            table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-                            detail: format!(
-                                "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
-                                 remote_id {remote_id}"
-                            ),
-                        });
+                    if expected_link.as_ref() != Some(&link) {
+                        let linked = store
+                            .find_repository(link.local_repository_id.clone())
+                            .await?
+                            .ok_or_else(|| Error::Store {
+                                operation: REVIEW_TAB_RESOLUTION_OPERATION,
+                                table: store::REPOSITORY_TABLE.to_string(),
+                                detail: REVIEW_TAB_DANGLING_LINK.to_string(),
+                            })?;
+                        if !linked.canonical_git_dir.as_str().eq_ignore_ascii_case(&git_dir) {
+                            return Err(Error::RecordNotFound {
+                                table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+                                detail: format!(
+                                    "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
+                                     remote_id {remote_id}"
+                                ),
+                            });
+                        }
                     }
                     link
                 }

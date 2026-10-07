@@ -30,9 +30,6 @@ type RemoteBranchReviewSnapshot =
 type RemoteBranchReviewSnapshotOutcome =
     gitvane_core::repository_provider_links::RemoteBranchReviewSnapshotOutcome;
 
-const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
-    "review tab repository identity changed during inspection";
-
 struct ReviewTabAdmission {
     store: Arc<store::SqlStore>,
 }
@@ -67,19 +64,34 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                 repo_path,
                 GitOperationKind::Read,
                 move |canonical_git_dir| {
-                    if canonical_git_dir != Path::new(&git_dir) {
-                        return Err(Error::Validation {
-                            reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_string(),
-                        });
-                    }
-                    gitvane_core::repository_provider_links::repository_link_discovery(
+                    gitvane_core::repository_provider_links::checked_repository_link_discovery(
                         Path::new(&target),
                         &canonical_git_dir,
+                        Path::new(&git_dir),
                     )
                 },
             )
             .await
             .map_err(IpcError::into_shared_error)
+        })
+    }
+
+    fn discover_for_relink(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> gitvane_core::repository_provider_links::ReviewFuture<
+        '_,
+        gitvane_core::repository_provider_links::RepositoryLinkDiscovery,
+        Error,
+    > {
+        Box::pin(async move {
+            let canonical = git_engine::repository_identity(&repo_path)?;
+            gitvane_core::repository_provider_links::checked_repository_link_discovery(
+                Path::new(&repo_path),
+                &canonical,
+                Path::new(&git_dir),
+            )
         })
     }
 
@@ -89,6 +101,8 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
         repository: store::RepositoryRecord,
         provider_repository: store::ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
+        host: String,
+        port: u16,
         updated_at: i64,
     ) -> gitvane_core::repository_provider_links::ReviewFuture<
         'a,
@@ -112,9 +126,12 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                 let outcome = gitvane_core::stack_journal::block_on(
                     gitvane_core::repository_provider_links::persist_review_tab_link(
                         &store,
+                        &ReviewTabAdmission { store: Arc::clone(&store) },
                         repository,
                         provider_repository,
                         expected_link,
+                        &host,
+                        port,
                         updated_at,
                     ),
                 )?;

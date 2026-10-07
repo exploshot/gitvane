@@ -106,7 +106,8 @@ pub async fn get_branch_integration_conflicts(
     repo_path: String,
     source_worktree_path: Option<String>,
     worktree_path: String,
-    request: Option<BranchIntegrationRequest>,
+    request: BranchIntegrationRequest,
+    pause: Option<RebasePause>,
 ) -> Result<Vec<MergeConflict>, IpcError> {
     let target = repo_path.clone();
     dispatch::run_repository_identity_operation(
@@ -118,7 +119,8 @@ pub async fn get_branch_integration_conflicts(
                 canonical_repository_path(&canonical)?,
                 source_worktree_path.as_deref(),
                 &worktree_path,
-                request.as_ref(),
+                &request,
+                pause.as_ref(),
             )
         },
     )
@@ -131,7 +133,8 @@ pub async fn resolve_branch_integration_conflicts(
     repo_path: String,
     source_worktree_path: Option<String>,
     worktree_path: String,
-    request: Option<BranchIntegrationRequest>,
+    request: BranchIntegrationRequest,
+    pause: Option<RebasePause>,
     resolutions: Vec<ConflictResolution>,
 ) -> Result<(), IpcError> {
     dispatch::run_repository_stack_mutation(None, repo_path, None, move |canonical, _context| {
@@ -139,7 +142,8 @@ pub async fn resolve_branch_integration_conflicts(
             canonical_repository_path(&canonical)?,
             source_worktree_path.as_deref(),
             &worktree_path,
-            request.as_ref(),
+            &request,
+            pause.as_ref(),
             &resolutions,
         )
     })

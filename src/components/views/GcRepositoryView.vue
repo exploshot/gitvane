@@ -166,9 +166,11 @@ async function continueIntegrationRebase(): Promise<void> {
   if (outcome.kind === 'conflicted') {
     integrationConflictPath.value = outcome.worktreePath
     integrationConflictSourcePath.value = outcome.sourceWorktreePath
-    if (outcome.sourceWorktreePath !== null) {
+    if (outcome.sourceWorktreePath !== null
+      && branchIntegration.rebaseRequest !== null && branchIntegration.rebasePause !== null) {
       await integrationConflicts.loadConflicts(outcome.worktreePath, null,
-        { repoPath: parent, sourceWorktreePath: outcome.sourceWorktreePath, request: null })
+        { repoPath: parent, sourceWorktreePath: outcome.sourceWorktreePath,
+          request: branchIntegration.rebaseRequest, pause: branchIntegration.rebasePause })
     }
     branchIntegration.dismiss()
     return
@@ -1180,7 +1182,7 @@ watch(tab, async value => {
         <GcConflictResolutionPanel :repo-path="integrationConflictPath ?? repoPath"
           :scope-repo-path="integrationConflictSourcePath !== null || branchIntegration.mergeRequest !== null ? repoPath : null"
           :source-worktree-path="integrationConflictSourcePath" :merge-request="branchIntegration.mergeRequest"
-          :rebase-request="branchIntegration.rebaseRequest"
+          :rebase-request="branchIntegration.rebaseRequest" :rebase-pause="branchIntegration.rebasePause"
           :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
       </div>
     </div>

@@ -11,12 +11,19 @@ const SOURCE_OID: &str = "1111111111111111111111111111111111111111";
 const TARGET_OID: &str = "2222222222222222222222222222222222222222";
 const WORKTREE: &str = "/repo";
 const SEQUENCER: &str = "/repo/.git/rebase";
-const EXPECTED_READ_OPERATIONS: usize = 4;
-const EXPECTED_MUTATION_OPERATIONS: usize = 7;
+const EXPECTED_READ_OPERATIONS: usize = 6;
+const EXPECTED_MUTATION_OPERATIONS: usize = 8;
 
 #[test]
 fn branch_integration_reads_round_trip_for_remote_targets() {
     let request = request();
+    let mut rebase_request = request.clone();
+    rebase_request.operation = BranchIntegrationOperation::Rebase;
+    let pause = RebasePause {
+        sequencer_path: SEQUENCER.to_owned(),
+        edit_commit_oid: SOURCE_OID.to_owned(),
+        next_step_index: 1,
+    };
     let reads = [
         (
             ReadOperation::PreviewBranchIntegration { source_ref: SOURCE_REF.to_owned() },
@@ -25,6 +32,14 @@ fn branch_integration_reads_round_trip_for_remote_targets() {
                 source_oid: SOURCE_OID.to_owned(),
                 candidates: Vec::new(),
             }),
+        ),
+        (
+            ReadOperation::PreviewBranchIntegrationUndo {
+                branch_ref: TARGET_REF.to_owned(),
+                expected_current_oid: SOURCE_OID.to_owned(),
+                previous_oid: TARGET_OID.to_owned(),
+            },
+            ReadResult::PreviewBranchIntegrationUndo(()),
         ),
         (
             ReadOperation::BranchIntegrationSessions {},
@@ -43,7 +58,17 @@ fn branch_integration_reads_round_trip_for_remote_targets() {
             ReadOperation::BranchIntegrationConflicts {
                 source_worktree_path: None,
                 worktree_path: WORKTREE.to_owned(),
-                request: Some(request),
+                request,
+                pause: None,
+            },
+            ReadResult::BranchIntegrationConflicts(Vec::new()),
+        ),
+        (
+            ReadOperation::BranchIntegrationConflicts {
+                source_worktree_path: Some(WORKTREE.to_owned()),
+                worktree_path: SEQUENCER.to_owned(),
+                request: rebase_request,
+                pause: Some(pause),
             },
             ReadResult::BranchIntegrationConflicts(Vec::new()),
         ),
@@ -53,6 +78,10 @@ fn branch_integration_reads_round_trip_for_remote_targets() {
         let operation_json = serde_json::to_string(&operation).expect("encode read");
         let decoded_operation: ReadOperation =
             serde_json::from_str(&operation_json).expect("decode read");
+        assert_eq!(
+            serde_json::to_string(&decoded_operation).expect("reencode read"),
+            operation_json
+        );
         assert_eq!(decoded_operation.command_name(), operation.command_name());
         assert!(result.matches(&decoded_operation));
         let result_json = serde_json::to_string(&result).expect("encode result");
@@ -65,6 +94,8 @@ fn branch_integration_reads_round_trip_for_remote_targets() {
 #[test]
 fn branch_integration_mutations_round_trip_for_remote_targets() {
     let request = request();
+    let mut rebase_request = request.clone();
+    rebase_request.operation = BranchIntegrationOperation::Rebase;
     let pause = RebasePause {
         sequencer_path: SEQUENCER.to_owned(),
         edit_commit_oid: SOURCE_OID.to_owned(),
@@ -88,7 +119,18 @@ fn branch_integration_mutations_round_trip_for_remote_targets() {
             MutationOperation::ResolveBranchIntegrationConflicts {
                 source_worktree_path: None,
                 worktree_path: WORKTREE.to_owned(),
-                request: Some(request.clone()),
+                request: request.clone(),
+                pause: None,
+                resolutions: Vec::new(),
+            },
+            MutationResult::ResolveBranchIntegrationConflicts(()),
+        ),
+        (
+            MutationOperation::ResolveBranchIntegrationConflicts {
+                source_worktree_path: Some(WORKTREE.to_owned()),
+                worktree_path: SEQUENCER.to_owned(),
+                request: rebase_request,
+                pause: Some(pause.clone()),
                 resolutions: Vec::new(),
             },
             MutationResult::ResolveBranchIntegrationConflicts(()),
@@ -141,6 +183,10 @@ fn branch_integration_mutations_round_trip_for_remote_targets() {
         let operation_json = serde_json::to_string(&operation).expect("encode mutation");
         let decoded_operation: MutationOperation =
             serde_json::from_str(&operation_json).expect("decode mutation");
+        assert_eq!(
+            serde_json::to_string(&decoded_operation).expect("reencode mutation"),
+            operation_json
+        );
         assert_eq!(decoded_operation.command_name(), operation.command_name());
         assert!(result.matches(&decoded_operation));
         let result_json = serde_json::to_string(&result).expect("encode result");

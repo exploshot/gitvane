@@ -301,6 +301,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::RebaseRecoveries(_)
             | ReadResult::NativeRebaseInProgress(_)
             | ReadResult::PreviewBranchIntegration(_)
+            | ReadResult::PreviewBranchIntegrationUndo(_)
             | ReadResult::BranchIntegrationSessions(_)
             | ReadResult::BranchIntegrationMovedCommits(_)
             | ReadResult::BranchIntegrationConflicts(_)

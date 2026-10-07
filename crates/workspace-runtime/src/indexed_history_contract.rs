@@ -68,6 +68,7 @@ impl ReadOperation {
             | Self::RebaseRecoveries { .. }
             | Self::NativeRebaseInProgress { .. }
             | Self::PreviewBranchIntegration { .. }
+            | Self::PreviewBranchIntegrationUndo { .. }
             | Self::BranchIntegrationSessions {}
             | Self::BranchIntegrationMovedCommits { .. }
             | Self::BranchIntegrationConflicts { .. }
@@ -173,6 +174,7 @@ impl ReadResult {
                 | Self::RebaseRecoveries(_)
                 | Self::NativeRebaseInProgress(_)
                 | Self::PreviewBranchIntegration(_)
+                | Self::PreviewBranchIntegrationUndo(_)
                 | Self::BranchIntegrationSessions(_)
                 | Self::BranchIntegrationMovedCommits(_)
                 | Self::BranchIntegrationConflicts(_)

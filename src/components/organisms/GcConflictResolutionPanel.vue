@@ -18,7 +18,7 @@ import {
 import type { ConflictChoiceKind } from '@/constants/conflict'
 import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
-import type { BranchIntegrationRequest } from '@/types/generated/bindings'
+import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   repoPath: string | null
@@ -26,9 +26,10 @@ const props = withDefaults(defineProps<{
   sourceWorktreePath?: string | null
   mergeRequest?: BranchIntegrationRequest | null
   rebaseRequest?: BranchIntegrationRequest | null
+  rebasePause?: RebasePause | null
   ourLabel?: string | null
   theirLabel?: string | null
-}>(), { scopeRepoPath: null, sourceWorktreePath: null, mergeRequest: null, rebaseRequest: null, ourLabel: null, theirLabel: null })
+}>(), { scopeRepoPath: null, sourceWorktreePath: null, mergeRequest: null, rebaseRequest: null, rebasePause: null, ourLabel: null, theirLabel: null })
 
 const store = useConflictStore()
 const {
@@ -70,14 +71,15 @@ function mergedFor(path: string): string {
   return text === undefined ? '' : text
 }
 
-watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, props.mergeRequest] as const,
-  ([repoPath, scopeRepoPath, sourceWorktreePath, mergeRequest]) => {
+watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, props.mergeRequest, props.rebaseRequest, props.rebasePause] as const,
+  ([repoPath, scopeRepoPath, sourceWorktreePath, mergeRequest, rebaseRequest, rebasePause]) => {
     if (repoPath === null) {
       store.reset()
       return
     }
-    const admission = scopeRepoPath === null || (sourceWorktreePath === null && mergeRequest === null)
-      ? null : { repoPath: scopeRepoPath, sourceWorktreePath, request: mergeRequest }
+    const request = rebaseRequest ?? mergeRequest
+    const admission = scopeRepoPath === null || request === null
+      ? null : { repoPath: scopeRepoPath, sourceWorktreePath, request, pause: rebasePause }
     void store.loadConflicts(repoPath, null, admission)
   }, { immediate: true })
 </script>

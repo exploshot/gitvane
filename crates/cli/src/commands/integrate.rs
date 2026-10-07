@@ -28,7 +28,6 @@ const UNDO_PREVIEW_COMMAND: &str = "branch.integrate.undo-preview";
 const INVALID_SESSION: &str = "invalid branch integration session JSON";
 const INVALID_RESOLUTIONS: &str = "invalid conflict resolutions JSON";
 const REBASE_SESSION_REQUIRED: &str = "a paused rebase session is required";
-const TARGET_NOT_IN_PREVIEW: &str = "target branch is not in the integration preview";
 const CONFIRM_REQUIRED: &str = "pass --confirm after inspecting the integration preview";
 const DEFAULT_MOVED_OFFSET: u32 = 0;
 const DEFAULT_MOVED_LIMIT: u32 = 100;
@@ -284,23 +283,6 @@ fn preview_text(preview: &BranchIntegrationPreview) -> String {
 }
 
 async fn integrate(target: &Target, request: BranchIntegrationRequest) -> Result<Output, Failure> {
-    let preview = target
-        .read(ReadOperation::PreviewBranchIntegration { source_ref: request.source_ref.clone() })
-        .await?;
-    let ReadResult::PreviewBranchIntegration(preview) = preview else {
-        return Err(result_mismatch(RUN_COMMAND));
-    };
-    if preview.source_oid != request.expected_source_oid {
-        return Err(stale(&request.source_ref));
-    }
-    let candidate = preview
-        .candidates
-        .iter()
-        .find(|candidate| candidate.target_ref == request.target_ref)
-        .ok_or_else(|| Error::Validation { reason: TARGET_NOT_IN_PREVIEW.to_owned() })?;
-    if candidate.target_oid != request.expected_target_oid {
-        return Err(stale(&request.target_ref));
-    }
     let result = target.mutate(MutationOperation::IntegrateBranches { request }).await?;
     let MutationResult::IntegrateBranches(outcome) = result else {
         return Err(result_mismatch(RUN_COMMAND));
@@ -416,13 +398,12 @@ async fn remaining_conflicts(
     target: &Target,
     session: &BranchIntegrationSession,
 ) -> Result<Vec<MergeConflict>, Failure> {
-    let request =
-        if session.source_worktree_path.is_some() { None } else { Some(session.request.clone()) };
     let result = target
         .read(ReadOperation::BranchIntegrationConflicts {
             source_worktree_path: session.source_worktree_path.clone(),
             worktree_path: session.worktree_path.clone(),
-            request,
+            request: session.request.clone(),
+            pause: session.pause.clone(),
         })
         .await?;
     let ReadResult::BranchIntegrationConflicts(conflicts) = result else {
@@ -452,13 +433,12 @@ async fn resolve(
     let resolutions: Vec<ConflictResolution> = serde_json::from_str(json)
         .map_err(|_| Error::Validation { reason: INVALID_RESOLUTIONS.to_owned() })?;
     let resolved_paths = resolutions.iter().map(|item| item.path.clone()).collect();
-    let request =
-        if session.source_worktree_path.is_some() { None } else { Some(session.request.clone()) };
     let result = target
         .mutate(MutationOperation::ResolveBranchIntegrationConflicts {
             source_worktree_path: session.source_worktree_path.clone(),
             worktree_path: session.worktree_path.clone(),
-            request,
+            request: session.request.clone(),
+            pause: session.pause.clone(),
             resolutions,
         })
         .await?;
@@ -484,14 +464,15 @@ async fn undo_preview(
     previous_oid: String,
 ) -> Result<Output, Failure> {
     let result = target
-        .read(ReadOperation::PreviewBranchIntegration { source_ref: branch_ref.clone() })
+        .read(ReadOperation::PreviewBranchIntegrationUndo {
+            branch_ref: branch_ref.clone(),
+            expected_current_oid: expected_current_oid.clone(),
+            previous_oid: previous_oid.clone(),
+        })
         .await?;
-    let ReadResult::PreviewBranchIntegration(preview) = result else {
+    let ReadResult::PreviewBranchIntegrationUndo(()) = result else {
         return Err(result_mismatch(UNDO_PREVIEW_COMMAND));
     };
-    if preview.source_oid != expected_current_oid {
-        return Err(stale(&branch_ref));
-    }
     let text = format!(
         "Undo integration on {}: {} -> {}\n",
         views::sanitize(&branch_ref),

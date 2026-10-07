@@ -4,7 +4,7 @@ use shared_types::history_purge::PurgeManifest;
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
-use shared_types::{MergeConflict, RebasePlan, RebaseRecoveryListing};
+use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
 };
@@ -84,6 +84,11 @@ pub enum ReadOperation {
     PreviewBranchIntegration {
         source_ref: String,
     },
+    PreviewBranchIntegrationUndo {
+        branch_ref: String,
+        expected_current_oid: String,
+        previous_oid: String,
+    },
     BranchIntegrationSessions {},
     BranchIntegrationMovedCommits {
         source_oid: String,
@@ -94,7 +99,8 @@ pub enum ReadOperation {
     BranchIntegrationConflicts {
         source_worktree_path: Option<String>,
         worktree_path: String,
-        request: Option<BranchIntegrationRequest>,
+        request: BranchIntegrationRequest,
+        pause: Option<RebasePause>,
     },
 
     Worktrees {},
@@ -203,6 +209,7 @@ pub enum ReadResult {
     RebaseRecoveries(RebaseRecoveryListing),
     NativeRebaseInProgress(bool),
     PreviewBranchIntegration(BranchIntegrationPreview),
+    PreviewBranchIntegrationUndo(()),
     BranchIntegrationSessions(Vec<BranchIntegrationSession>),
     BranchIntegrationMovedCommits(Vec<String>),
     BranchIntegrationConflicts(Vec<MergeConflict>),
@@ -267,6 +274,7 @@ impl ReadOperation {
             Self::RebaseRecoveries { .. } => "list_rebase_recoveries",
             Self::NativeRebaseInProgress { .. } => "native_rebase_in_progress",
             Self::PreviewBranchIntegration { .. } => "preview_branch_integration",
+            Self::PreviewBranchIntegrationUndo { .. } => "preview_branch_integration_undo",
             Self::BranchIntegrationSessions { .. } => "list_branch_integration_sessions",
             Self::BranchIntegrationMovedCommits { .. } => "list_branch_integration_moved_commits",
             Self::BranchIntegrationConflicts { .. } => "get_branch_integration_conflicts",
@@ -323,6 +331,7 @@ impl ReadOperation {
             Self::RebaseRecoveries { .. } => GitOperationKind::Read,
             Self::NativeRebaseInProgress { .. } => GitOperationKind::Read,
             Self::PreviewBranchIntegration { .. }
+            | Self::PreviewBranchIntegrationUndo { .. }
             | Self::BranchIntegrationSessions { .. }
             | Self::BranchIntegrationMovedCommits { .. }
             | Self::BranchIntegrationConflicts { .. } => GitOperationKind::Read,
@@ -377,6 +386,7 @@ impl ReadResult {
         into_list_rebase_recoveries => RebaseRecoveries: RebaseRecoveryListing,
         into_native_rebase_in_progress => NativeRebaseInProgress: bool,
         into_preview_branch_integration => PreviewBranchIntegration: BranchIntegrationPreview,
+        into_preview_branch_integration_undo => PreviewBranchIntegrationUndo: (),
         into_branch_integration_sessions => BranchIntegrationSessions: Vec<BranchIntegrationSession>,
         into_branch_integration_moved_commits => BranchIntegrationMovedCommits: Vec<String>,
         into_branch_integration_conflicts => BranchIntegrationConflicts: Vec<MergeConflict>,
@@ -434,6 +444,10 @@ impl ReadResult {
                 | (
                     Self::PreviewBranchIntegration(_),
                     ReadOperation::PreviewBranchIntegration { .. }
+                )
+                | (
+                    Self::PreviewBranchIntegrationUndo(_),
+                    ReadOperation::PreviewBranchIntegrationUndo { .. }
                 )
                 | (Self::BranchIntegrationSessions(_), ReadOperation::BranchIntegrationSessions {})
                 | (
@@ -710,6 +724,17 @@ fn dispatch_read(
             crate::branch_integration::preview_branch_integration_impl(path, &source_ref)
                 .map(ReadResult::PreviewBranchIntegration)
         }
+        ReadOperation::PreviewBranchIntegrationUndo {
+            branch_ref,
+            expected_current_oid,
+            previous_oid,
+        } => crate::branch_integration::preview_branch_integration_undo_impl(
+            path,
+            &branch_ref,
+            &expected_current_oid,
+            &previous_oid,
+        )
+        .map(ReadResult::PreviewBranchIntegrationUndo),
         ReadOperation::BranchIntegrationSessions {} => {
             crate::branch_integration::list_branch_integration_sessions_impl(path)
                 .map(ReadResult::BranchIntegrationSessions)
@@ -728,11 +753,13 @@ fn dispatch_read(
             source_worktree_path,
             worktree_path,
             request,
+            pause,
         } => crate::branch_integration::get_branch_integration_conflicts_impl(
             path,
             source_worktree_path.as_deref(),
             &worktree_path,
-            request.as_ref(),
+            &request,
+            pause.as_ref(),
         )
         .map(ReadResult::BranchIntegrationConflicts),
 

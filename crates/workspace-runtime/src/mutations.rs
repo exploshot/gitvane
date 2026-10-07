@@ -100,7 +100,8 @@ pub enum MutationOperation {
     ResolveBranchIntegrationConflicts {
         source_worktree_path: Option<String>,
         worktree_path: String,
-        request: Option<BranchIntegrationRequest>,
+        request: BranchIntegrationRequest,
+        pause: Option<RebasePause>,
         resolutions: Vec<ConflictResolution>,
     },
     ContinueBranchIntegrationMerge {
@@ -909,12 +910,14 @@ fn dispatch_mutation(
             source_worktree_path,
             worktree_path,
             request,
+            pause,
             resolutions,
         } => crate::branch_integration::resolve_branch_integration_conflicts_impl(
             path,
             source_worktree_path.as_deref(),
             &worktree_path,
-            request.as_ref(),
+            &request,
+            pause.as_ref(),
             &resolutions,
         )
         .map(MutationResult::ResolveBranchIntegrationConflicts),

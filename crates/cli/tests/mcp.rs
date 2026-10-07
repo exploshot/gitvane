@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 const OVERSIZED_FRAME_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const OVERSIZED_FRAME_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const OVERSIZED_PREVIEW_BRANCH_COUNT: usize = 180;
+const OVERSIZED_PREVIEW_BRANCH_PADDING: usize = 900;
+const INTEGRATION_RECEIPTS_PER_CANDIDATE: usize = 3;
 
 #[test]
 fn branch_integration_tools_are_advertised_with_confirmation() {
@@ -388,6 +391,82 @@ fn mcp_large_integration_preview_keeps_receipts_for_every_advertised_candidate()
     );
     assert!(applied["error"].is_null(), "{applied}");
     assert_eq!(fixture.repo.refname_to_id(target).unwrap(), source);
+}
+
+#[test]
+fn mcp_preview_text_over_budget_still_advertises_usable_receipts() {
+    let (fixture, source) = integration_repository();
+    for index in 0..OVERSIZED_PREVIEW_BRANCH_COUNT {
+        let reference = format!(
+            "refs/heads/oversized-{index:03}-{}",
+            "x".repeat(OVERSIZED_PREVIEW_BRANCH_PADDING)
+        );
+        fixture.repo.reference(&reference, fixture.head, true, "fixture").expect("branch");
+    }
+    let human =
+        common::gv_in(&fixture.path, ["branch", "integrate", "preview", "refs/heads/feature"]);
+    assert_eq!(human.status.code(), Some(0));
+    assert!(human.stdout.len() > MCP_OUTPUT_BUDGET_BYTES);
+    let mut server = Server::start(&fixture.path);
+    let response = call_tool(
+        &mut server,
+        1578,
+        "branch.integrate.preview",
+        json!({"source_ref": "refs/heads/feature"}),
+    );
+    assert!(response["error"].is_null(), "{response}");
+    assert!(
+        serde_json::to_vec(&response).expect("response bytes").len() <= MCP_OUTPUT_BUDGET_BYTES
+    );
+    let result = &response["result"]["structuredContent"]["result"];
+    let candidates = result["candidates"].as_array().expect("candidates");
+    let receipts = result["previewReceipts"].as_array().expect("receipts");
+    assert!(!candidates.is_empty());
+    assert_eq!(receipts.len(), candidates.len() * INTEGRATION_RECEIPTS_PER_CANDIDATE);
+    let target = candidates
+        .iter()
+        .filter_map(|candidate| candidate["targetRef"].as_str())
+        .find(|target| *target != "refs/heads/feature")
+        .expect("eligible target");
+    let receipt = receipts
+        .iter()
+        .find(|item| item["targetRef"] == target && item["operation"] == "fast-forward")
+        .expect("matching receipt")["previewReceipt"]
+        .as_str()
+        .expect("token");
+    let applied = call_tool(
+        &mut server,
+        1579,
+        "branch.integrate.run",
+        json!({
+            "source_ref": "refs/heads/feature",
+            "target_ref": target,
+            "operation": "fast-forward",
+            "expected_source_oid": source.to_string(),
+            "expected_target_oid": fixture.head.to_string(),
+            "confirm": true,
+            "preview_receipt": receipt,
+        }),
+    );
+    assert!(applied["error"].is_null(), "{applied}");
+}
+
+#[test]
+fn mcp_undo_preview_refuses_invalid_previous_without_receipt() {
+    let (fixture, source) = integration_repository();
+    let mut server = Server::start(&fixture.path);
+    let preview = call_tool(
+        &mut server,
+        1580,
+        "branch.integrate.undo-preview",
+        json!({
+            "branch_ref": "refs/heads/main",
+            "expected_current_oid": fixture.head.to_string(),
+            "previous_oid": source.to_string(),
+        }),
+    );
+    assert_eq!(preview["result"]["isError"], true, "{preview}");
+    assert!(preview["result"]["structuredContent"]["result"]["previewReceipt"].is_null());
 }
 
 #[test]

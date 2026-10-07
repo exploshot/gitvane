@@ -66,6 +66,7 @@ const MCP_JSON_SEPARATOR_BYTES: usize = 1;
 const MCP_JSON_ESCAPE_MULTIPLIER: usize = 6;
 const MCP_PARTIAL_FAILURE_BUDGET_DIVISOR: usize = 2;
 const MCP_EMBEDDED_REPLY_COPIES: usize = 2;
+const MCP_INTEGRATION_PREVIEW_TEXT_BYTES: usize = 2048;
 const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply limit";
 const MCP_RESPONSE_TOO_LARGE: &str = "MCP tool response exceeds the reply limit";
 
@@ -166,9 +167,10 @@ impl PreviewReceipts {
                 serde_json::from_value(output.result.clone()).map_err(json_error)?;
             output.result["candidates"] = json!([]);
             output.result["previewReceipts"] = json!([]);
+            let mut truncated =
+                truncate_string(&mut output.text, MCP_INTEGRATION_PREVIEW_TEXT_BYTES);
             let original_warning = output.warning.clone();
             output.warning = Some(MCP_TRUNCATION_WARNING.to_owned());
-            let mut truncated = false;
             for candidate in &preview.candidates {
                 let candidate_value = serde_json::to_value(candidate).map_err(json_error)?;
                 let candidates = output.result["candidates"]

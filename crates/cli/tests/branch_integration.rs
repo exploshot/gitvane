@@ -13,6 +13,7 @@ const OTHER: &str = "other.txt";
 const BASE: &str = "base\n";
 const SOURCE: &str = "source\n";
 const TARGET: &str = "target\n";
+const PREVIEW_TARGET_LIMIT: usize = 1024;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -234,6 +235,47 @@ fn branch_integration_run_requires_confirmation_and_refuses_stale_preview() {
     assert_eq!(stale_exit, 4, "{stale}");
     assert_eq!(stale["code"], "branch_integration");
     assert_eq!(fixture.repository.refname_to_id(MAIN).expect("target tip"), new_target);
+}
+
+#[test]
+fn branch_integration_run_accepts_selected_pair_beyond_preview_target_limit() {
+    let fixture = Fixture::new();
+    for index in 0..=PREVIEW_TARGET_LIMIT {
+        let reference = format!("refs/heads/extra-{index:04}");
+        fixture.repository.reference(&reference, fixture.base, true, "fixture").expect("branch");
+    }
+    let (preview_exit, preview) =
+        json_in(&fixture.path, ["branch", "integrate", "preview", FEATURE]);
+    assert_ne!(preview_exit, 0, "{preview}");
+    let (run_exit, run) = fixture.run("fast-forward", fixture.base);
+    assert_eq!(run_exit, 0, "{run}");
+    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("main tip"), fixture.source);
+}
+
+#[test]
+fn branch_integration_undo_preview_rejects_invalid_previous_commit() {
+    let fixture = Fixture::new();
+    let (run_exit, run) = fixture.run("fast-forward", fixture.base);
+    assert_eq!(run_exit, 0, "{run}");
+    let missing = "0000000000000000000000000000000000000000";
+    let (preview_exit, preview) = json_in(
+        &fixture.path,
+        ["branch", "integrate", "undo-preview", MAIN, &fixture.source.to_string(), missing],
+    );
+    assert_ne!(preview_exit, 0, "{preview}");
+    assert_ne!(preview["code"], "success");
+    let (unrelated_exit, unrelated) = json_in(
+        &fixture.path,
+        [
+            "branch",
+            "integrate",
+            "undo-preview",
+            MAIN,
+            &fixture.source.to_string(),
+            &fixture.source.to_string(),
+        ],
+    );
+    assert_ne!(unrelated_exit, 0, "{unrelated}");
 }
 
 #[test]

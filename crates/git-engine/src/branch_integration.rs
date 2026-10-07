@@ -87,7 +87,6 @@ const MERGE_SOURCE_CHANGED: &str = "merge source changed";
 const UNRESOLVED_MERGE_CONFLICTS: &str = "merge conflicts remain unresolved";
 const INTEGRATION_REFLOG_MISSING: &str = "integration reflog entry is unavailable";
 const INTEGRATION_REFLOG_MISMATCH: &str = "latest reflog entry is not this integration";
-const REBASE_SOURCE_WORKTREE_NOT_REGISTERED: &str = "rebase source is not a registered worktree";
 const INVALID_CONFLICT_SESSION: &str = "invalid integration conflict session";
 
 fn refusal(reason: BranchIntegrationRejection) -> Error {
@@ -730,12 +729,14 @@ fn require_registered_integration_rebase(
         return Err(Error::Validation { reason: INVALID_SESSION.to_owned() });
     }
     let recoveries = list_rebase_recoveries(source_worktree_path)?;
-    if !recoveries.entries.iter().any(|entry| matches!(entry,
-        RebaseRecoveryEntry::Available(recovery)
-            if recovery.plan.head_oid == request.expected_source_oid
-                && recovery.plan.upstream_oid == request.expected_target_oid
-                && recovery.execution.pause.as_ref().is_some_and(|active| active.sequencer_path == pause.sequencer_path)
-    )) {
+    if !recoveries.entries.iter().any(|entry| {
+        matches!(entry,
+            RebaseRecoveryEntry::Available(recovery)
+                if recovery.plan.head_oid == request.expected_source_oid
+                    && recovery.plan.upstream_oid == request.expected_target_oid
+                    && recovery.execution.pause.as_ref() == Some(pause)
+        )
+    }) {
         return Err(Error::Validation { reason: REBASE_SESSION_NOT_REGISTERED.to_owned() });
     }
     Ok(name)
@@ -1227,14 +1228,13 @@ pub fn abort_branch_integration_merge(
     Ok(())
 }
 
-pub fn undo_branch_integration(
-    repo_path: &str,
+fn require_undo_branch_integration(
+    repo: &Repository,
     branch_ref: &str,
     expected_result_oid: &str,
     previous_oid: &str,
-) -> Result<BranchIntegrationOutcome, Error> {
+) -> Result<(Oid, Oid), Error> {
     branch_name(branch_ref)?;
-    let repo = open_repository(repo_path)?;
     let current = validated_oid(expected_result_oid)?;
     let previous = validated_oid(previous_oid)?;
     if tip(&repo, branch_ref)? != current {
@@ -1252,6 +1252,29 @@ pub fn undo_branch_integration(
     if !authorized || entry.id_new() != current || entry.id_old() != previous {
         return Err(Error::Validation { reason: INTEGRATION_REFLOG_MISMATCH.to_owned() });
     }
+    Ok((current, previous))
+}
+
+pub fn preview_undo_branch_integration(
+    repo_path: &str,
+    branch_ref: &str,
+    expected_result_oid: &str,
+    previous_oid: &str,
+) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    require_undo_branch_integration(&repo, branch_ref, expected_result_oid, previous_oid)?;
+    Ok(())
+}
+
+pub fn undo_branch_integration(
+    repo_path: &str,
+    branch_ref: &str,
+    expected_result_oid: &str,
+    previous_oid: &str,
+) -> Result<BranchIntegrationOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let (current, previous) =
+        require_undo_branch_integration(&repo, branch_ref, expected_result_oid, previous_oid)?;
     let root = canonical_path(current_path(&repo)?)?;
     if let Some(path) = checked_out_path(&list_worktrees(repo_path)?, branch_ref)? {
         if !same_path(Path::new(path), &root)? {
@@ -1272,38 +1295,27 @@ pub fn undo_branch_integration(
     })
 }
 
-fn require_registered_conflict(
+fn require_active_rebase_conflict(
     repo_path: &str,
     source_worktree_path: &str,
     sequencer_path: &str,
+    request: &BranchIntegrationRequest,
+    pause: &RebasePause,
 ) -> Result<(), Error> {
-    let worktrees = list_worktrees(repo_path)?;
-    if worktrees.len() > MAX_WORKTREES {
-        return Err(Error::Validation { reason: WORKTREE_COUNT_EXCEEDS_BOUND.to_owned() });
+    if request.operation != BranchIntegrationOperation::Rebase
+        || !same_path(Path::new(&pause.sequencer_path), Path::new(sequencer_path))?
+    {
+        return Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() });
     }
-    let mut registered = false;
-    for tree in &worktrees {
-        if !tree.prunable && same_path(Path::new(&tree.path), Path::new(source_worktree_path))? {
-            registered = true;
-            break;
-        }
-    }
-    if !registered {
-        return Err(Error::Validation { reason: REBASE_SOURCE_WORKTREE_NOT_REGISTERED.to_owned() });
-    }
+    require_registered_integration_rebase(repo_path, source_worktree_path, request, pause)?;
     let recoveries = list_rebase_recoveries(source_worktree_path)?;
-    let mut matching = false;
-    for entry in &recoveries.entries {
-        if let RebaseRecoveryEntry::Available(recovery) = entry
-            && recovery.phase == RebaseRecoveryPhase::Conflict
-            && let Some(pause) = &recovery.execution.pause
-            && same_path(Path::new(&pause.sequencer_path), Path::new(sequencer_path))?
-        {
-            matching = true;
-            break;
-        }
-    }
-    if !matching {
+    if !recoveries.entries.iter().any(|entry| {
+        matches!(entry,
+            RebaseRecoveryEntry::Available(recovery)
+                if recovery.phase == RebaseRecoveryPhase::Conflict
+                    && recovery.execution.pause.as_ref() == Some(pause)
+        )
+    }) {
         return Err(Error::Validation { reason: REBASE_CONFLICT_NOT_REGISTERED.to_owned() });
     }
     Ok(())
@@ -1313,11 +1325,14 @@ pub fn get_branch_integration_conflicts(
     repo_path: &str,
     source_worktree_path: Option<&str>,
     sequencer_path: &str,
-    request: Option<&BranchIntegrationRequest>,
+    request: &BranchIntegrationRequest,
+    pause: Option<&RebasePause>,
 ) -> Result<Vec<MergeConflict>, Error> {
-    match (source_worktree_path, request) {
-        (Some(source), None) => require_registered_conflict(repo_path, source, sequencer_path)?,
-        (None, Some(request)) => {
+    match (source_worktree_path, pause) {
+        (Some(source), Some(pause)) => {
+            require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
+        }
+        (None, None) => {
             require_merge_session(repo_path, sequencer_path, request)?;
         }
         _ => return Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
@@ -1329,12 +1344,15 @@ pub fn resolve_branch_integration_conflicts(
     repo_path: &str,
     source_worktree_path: Option<&str>,
     sequencer_path: &str,
-    request: Option<&BranchIntegrationRequest>,
+    request: &BranchIntegrationRequest,
+    pause: Option<&RebasePause>,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
-    match (source_worktree_path, request) {
-        (Some(source), None) => require_registered_conflict(repo_path, source, sequencer_path)?,
-        (None, Some(request)) => {
+    match (source_worktree_path, pause) {
+        (Some(source), Some(pause)) => {
+            require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
+        }
+        (None, None) => {
             require_merge_session(repo_path, sequencer_path, request)?;
         }
         _ => return Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),

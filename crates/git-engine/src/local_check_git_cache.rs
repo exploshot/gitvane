@@ -32,53 +32,60 @@ pub fn stage_local_check_git_revision(
             continue;
         }
         let source = open_local_check_cache_repository(&path)?;
-        let remote = source.find_remote(ORIGIN);
+        source.attach_pinned_object_database()?;
+        let remote = source.repository.find_remote(ORIGIN);
         if !remote.is_ok_and(|remote| remote.url().is_ok_and(|url| url == source_url)) {
             continue;
         }
-        if source.find_commit(oid).is_err() {
+        if source.repository.find_commit(oid).is_err() {
             continue;
         }
         let name = path.file_name().ok_or_else(|| cache_error(&path, CACHE_MISSING))?;
         let target = destination.join(name);
         fs::create_dir_all(destination)
             .map_err(|error| cache_error(destination, error.to_string()))?;
-        let staged = if target.exists() {
-            open_local_check_cache_repository(&target)
-        } else {
-            Repository::init_bare(&target).map_err(|error| cache_error(&target, error.to_string()))
-        }?;
-        match staged.find_remote(ORIGIN) {
+        if !target.exists() {
+            Repository::init_bare(&target)
+                .map_err(|error| cache_error(&target, error.to_string()))?;
+        }
+        let staged = open_local_check_cache_repository(&target)?;
+        staged.attach_pinned_object_database()?;
+        staged.verify()?;
+        match staged.repository.find_remote(ORIGIN) {
             Ok(remote) if remote.url().is_ok_and(|url| url == source_url) => {}
             Ok(_) => return Err(cache_error(&target, CACHE_MISSING)),
-            Err(_) => {
-                staged
-                    .remote(ORIGIN, source_url)
-                    .map_err(|error| cache_error(&target, error.to_string()))?;
-            }
+            Err(_) => staged.add_remote(source_url)?,
         }
         let mut seen = BTreeSet::new();
         let mut bytes = 0;
-        copy_object(&source, &staged, oid, &mut seen, &mut bytes, max_objects, max_bytes)?;
+        copy_object(
+            &source.repository,
+            &staged.repository,
+            oid,
+            &mut seen,
+            &mut bytes,
+            max_objects,
+            max_bytes,
+        )?;
         let mut matching_ref = false;
-        let references =
-            source.references().map_err(|error| cache_error(&path, error.to_string()))?;
+        source.verify()?;
+        let references = source
+            .repository
+            .references()
+            .map_err(|error| cache_error(&path, error.to_string()))?;
         for reference in references {
             let reference = reference.map_err(|error| cache_error(&path, error.to_string()))?;
             if reference.target() != Some(oid) {
                 continue;
             }
             let name = reference.name().map_err(|error| cache_error(&path, error.to_string()))?;
-            staged
-                .reference(name, oid, true, OPERATION)
-                .map_err(|error| cache_error(&target, error.to_string()))?;
+            staged.update_reference(name, oid)?;
             matching_ref = true;
         }
         if !matching_ref {
-            staged
-                .reference(FALLBACK_REF, oid, true, OPERATION)
-                .map_err(|error| cache_error(&target, error.to_string()))?;
+            staged.update_reference(FALLBACK_REF, oid)?;
         }
+        staged.verify()?;
         return Ok((seen.len(), bytes));
     }
     Err(cache_error(cache, CACHE_MISSING))

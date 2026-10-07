@@ -107,3 +107,41 @@ fn existing_staged_cache_rejects_symlinked_repository() {
     );
     assert!(result.is_err(), "staged cache symlink must be refused");
 }
+
+#[cfg(unix)]
+#[test]
+fn staged_cache_refuses_symlinked_reference_directory() {
+    let root = tempfile::tempdir().expect("cache root");
+    let cache = root.path().join("cache");
+    let destination = root.path().join("staged");
+    fs::create_dir(&cache).expect("cache directory");
+    let source_path = cache.join("fixture-abcdef");
+    let source = Repository::init_bare(&source_path).expect("source repository");
+    source.remote("origin", SOURCE_URL).expect("source remote");
+    let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
+    let tree = source.treebuilder(None).expect("tree builder");
+    let tree = source.find_tree(tree.write().expect("tree id")).expect("tree");
+    let revision = source
+        .commit(Some("refs/remotes/origin/HEAD"), &signature, &signature, "source", &tree, &[])
+        .expect("source commit");
+    let target = destination.join("fixture-abcdef");
+    Repository::init_bare(&target).expect("staged repository");
+    let outside = root.path().join("outside");
+    let outside_repository = Repository::init_bare(&outside).expect("outside repository");
+    let outside_refs = outside.join("refs/remotes");
+    fs::create_dir(&outside_refs).expect("outside references");
+    std::os::unix::fs::symlink(&outside_refs, target.join("refs/remotes"))
+        .expect("reference redirect");
+
+    let result = stage_local_check_git_revision(
+        &cache,
+        &destination,
+        SOURCE_URL,
+        &revision.to_string(),
+        MAX_OBJECTS,
+        MAX_BYTES,
+    );
+
+    assert!(result.is_err(), "redirected reference directory must be refused");
+    assert!(outside_repository.find_reference("refs/remotes/origin/HEAD").is_err());
+}

@@ -17,6 +17,7 @@ import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
+import { watch } from 'vue'
 
 export type OpenRepositoryPathResult =
   | { status: 'opened' }
@@ -24,7 +25,14 @@ export type OpenRepositoryPathResult =
   | { status: 'unavailable'; error: IpcError | null }
 
 type SavedSelection = Pick<RepositoryTabState, 'selectedSha' | 'selectedPath' | 'workingDiffPath' | 'historySelection'>
-type RetainedSelection = { repoPath: string; selection: SavedSelection; restoring: boolean }
+type RetainedSelection = {
+  repoPath: string
+  selection: SavedSelection
+  restoring: boolean
+  loading: boolean
+  applying: boolean
+  stop: (() => void) | null
+}
 
 const COMMIT_LOOKUP_RANGE_SIZE = 1
 const savedSelections = new WeakMap<object, Map<TabId, RetainedSelection>>()
@@ -35,6 +43,12 @@ function selectionsFor(store: object): Map<TabId, RetainedSelection> {
   const created = new Map<TabId, RetainedSelection>()
   savedSelections.set(store, created)
   return created
+}
+
+function forgetSelection(store: object, tabId: TabId): void {
+  const saved = selectionsFor(store)
+  saved.get(tabId)?.stop?.()
+  saved.delete(tabId)
 }
 
 export function useRepositoryNavigation() {
@@ -95,7 +109,7 @@ export function useRepositoryNavigation() {
     const renewing = options.reloadGranted === true && target.state.repoPath === repoPath && target.state.loadState === 'error'
     const saved = selectionsFor(repository)
     const retained = saved.get(tabId)
-    if (retained !== undefined && retained.repoPath !== repoPath) saved.delete(tabId)
+    if (retained !== undefined && retained.repoPath !== repoPath) forgetSelection(repository, tabId)
     const selection = retained?.repoPath === repoPath ? retained.selection : opened || renewing ? {
       selectedSha: target.state.selectedSha,
       selectedPath: target.state.selectedPath,
@@ -111,13 +125,43 @@ export function useRepositoryNavigation() {
       return opened ? { status: 'opened' } : { status: 'pending' }
     }
     if (opened && !options.reloadGranted) {
-      saved.delete(tabId)
+      forgetSelection(repository, tabId)
       return { status: 'opened' }
     }
     if (busy) return { status: 'pending' }
     if (!resuming) shell.managingWorktrees = false
-    const saving = selection === null ? null : { repoPath, selection, restoring: true }
-    if (saving !== null) saved.set(tabId, saving)
+    const saving: RetainedSelection | null = selection === null ? null : {
+      repoPath, selection, restoring: true, loading: true, applying: false, stop: null,
+    }
+    if (saving !== null) {
+      forgetSelection(repository, tabId)
+      saved.set(tabId, saving)
+      saving.stop = watch(() => {
+        const live = repository.resolveTab(tabId)
+        return [live?.state.selectedSha, live?.state.selectedPath,
+          live?.state.workingDiffPath, live?.state.historySelection]
+      }, (current, previous) => {
+        if (saving.loading || saving.applying || saved.get(tabId) !== saving) return
+        const live = repository.resolveTab(tabId)
+        const firstCommitPath = live?.state.commitDiffFileSummaries[0]
+        const firstWorkingPath = live?.state.diffFileSummaries[0]
+        const automaticCommitPath = live?.state.commitDiffLoadState === 'loading'
+          && current[0] === saving.selection.selectedSha
+          && firstCommitPath !== undefined && current[1] === diffFilePath(firstCommitPath)
+        const automaticWorkingPath = live?.state.diffLoadState === 'loading'
+          && (current[2] === saving.selection.workingDiffPath
+            || firstWorkingPath !== undefined && current[2] === diffFilePath(firstWorkingPath))
+        if (current[0] !== previous[0] || current[3] !== previous[3]
+          || (current[1] !== previous[1] && !automaticCommitPath)
+          || (current[2] !== previous[2] && !automaticWorkingPath)) forgetSelection(repository, tabId)
+      }, { flush: 'sync' })
+    }
+    const applySelection = <T>(change: () => T): T => {
+      if (saving === null) return change()
+      saving.applying = true
+      try { return change() }
+      finally { saving.applying = false }
+    }
     const loadGeneration = target.handles.loadGeneration
     let retainSelection = false
     let workingPending = false
@@ -126,10 +170,11 @@ export function useRepositoryNavigation() {
     const settleSelection = () => {
       if (saving === null || saved.get(tabId) !== saving || workingPending || selectedPending || historyPending) return
       if (retainSelection) saving.restoring = false
-      else saved.delete(tabId)
+      else forgetSelection(repository, tabId)
     }
     try {
       const loaded = await repository.loadRepository(repoPath, tabId)
+      if (saving !== null) saving.loading = false
       if (loaded.status === 'unavailable') {
         retainSelection = true
         return loaded
@@ -145,7 +190,8 @@ export function useRepositoryNavigation() {
           const history = selection.historySelection
           const stillCurrent = () => {
             const live = repository.resolveTab(tabId)
-            return live !== null && live.state.repoPath === repoPath && live.state.loadState === 'ready'
+            return (saving === null || saved.get(tabId) === saving)
+              && live !== null && live.state.repoPath === repoPath && live.state.loadState === 'ready'
               && live.handles.loadGeneration === restoredGeneration ? live : null
           }
           const restorableSelection = () => {
@@ -216,7 +262,9 @@ export function useRepositoryNavigation() {
           }
           if (selection.workingDiffPath !== null && stillCurrent() !== null) {
             workingPending = true
-            void repository.loadDiff(false, tabId, selection.workingDiffPath).catch(reason => {
+            const workingPath = selection.workingDiffPath
+            const workingLoad = applySelection(() => repository.loadDiff(false, tabId, workingPath))
+            void workingLoad.catch(reason => {
               const live = stillCurrent()
               if (live !== null) {
                 live.state.diffLoadState = 'error'
@@ -236,7 +284,8 @@ export function useRepositoryNavigation() {
                 repository.rememberIndexedCommit(selectedNode, tabId)
               }
               const fileSelectionGeneration = selectedTab.handles.pathSelectionGeneration
-              await repository.selectCommit(selectedNode.sha, tabId)
+              const commitLoad = applySelection(() => repository.selectCommit(selectedNode.sha, tabId))
+              await commitLoad
               const selected = repository.resolveTab(tabId)
               if (selected === null || selected.state.selectedSha !== selectedNode.sha
                 || selected.handles.pathSelectionGeneration !== fileSelectionGeneration) restoreHistoryAllowed = false
@@ -247,7 +296,9 @@ export function useRepositoryNavigation() {
                 if (selected.state.commitDiffLoadState === 'error' && selected.state.commitDiffFileSummaries.length === 0) {
                   repository.retainCommitPathForRetry(selection.selectedPath, tabId)
                 } else if (selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {
-                  await repository.selectPath(selection.selectedPath, tabId)
+                  const selectedPath = selection.selectedPath
+                  const pathLoad = applySelection(() => repository.selectPath(selectedPath, tabId))
+                  await pathLoad
                   if (repository.resolveTab(tabId)?.state.selectedPath !== selection.selectedPath) restoreHistoryAllowed = false
                 }
               }
@@ -268,7 +319,7 @@ export function useRepositoryNavigation() {
                 const node = await renewedNode(history.sha, historyCurrent)
                 const live = historyCurrent()
                 if (node !== null && live !== null) {
-                  live.state.historySelection = { ...history, loadGeneration: restoredGeneration, node }
+                  applySelection(() => { live.state.historySelection = { ...history, loadGeneration: restoredGeneration, node } })
                 }
               }
               if (historyTab.state.commitGraph.some(node => node.sha === history.sha)) await restoreHistory()
@@ -320,7 +371,7 @@ export function useRepositoryNavigation() {
   }
 
   function closeTab(tabId: TabId): TabId | null {
-    selectionsFor(repository).delete(tabId)
+    forgetSelection(repository, tabId)
     const closingActiveTab = workspace.activeTabId === tabId
     const closingPath = workspace.tabFor(tabId)?.repoPath
     const successor = workspace.closeTab(tabId)

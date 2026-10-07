@@ -105,6 +105,15 @@ interface RepositoryRefreshEntry {
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
 const repositoryDiffReads = new WeakMap<object, ReturnType<typeof createLatestReadQueue<symbol>>>()
 const repositoryLoads = new WeakMap<object, Map<TabId, Promise<RepositoryLoadResult>>>()
+const worktreeLoads = new WeakMap<object, Map<string, Promise<void>>>()
+
+function worktreeLoadEntries(store: object): Map<string, Promise<void>> {
+  const existing = worktreeLoads.get(store)
+  if (existing !== undefined) return existing
+  const created = new Map<string, Promise<void>>()
+  worktreeLoads.set(store, created)
+  return created
+}
 
 function loadEntries(store: object): Map<TabId, Promise<RepositoryLoadResult>> {
   const existing = repositoryLoads.get(store)
@@ -426,7 +435,15 @@ function selectedCommitOf(state: RepositoryTabState): CommitNode | undefined {
 }
 
 function isCommitNode(value: unknown): value is CommitNode {
-  return isRecord(value) && typeof value.sha === 'string' && Array.isArray(value.parents)
+  return isRecord(value) && typeof value.sha === 'string'
+    && Array.isArray(value.parents) && value.parents.every(parent => typeof parent === 'string')
+    && isRecord(value.author) && typeof value.author.name === 'string' && typeof value.author.email === 'string'
+    && typeof value.author.timestamp === 'number' && Number.isFinite(value.author.timestamp)
+    && typeof value.author.offsetMinutes === 'number' && Number.isFinite(value.author.offsetMinutes)
+    && isRecord(value.committer) && typeof value.committer.name === 'string' && typeof value.committer.email === 'string'
+    && typeof value.committer.timestamp === 'number' && Number.isFinite(value.committer.timestamp)
+    && typeof value.committer.offsetMinutes === 'number' && Number.isFinite(value.committer.offsetMinutes)
+    && typeof value.summary === 'string' && (value.body === null || typeof value.body === 'string')
 }
 
 function isBranchRef(value: unknown): value is BranchRef {
@@ -463,14 +480,8 @@ function isRefreshStatus(value: unknown): value is RepositoryStatus {
 }
 
 function isRefreshGraph(value: unknown): value is CommitGraph {
-  const signature = (item: unknown) => isRecord(item) && typeof item.name === 'string' && typeof item.email === 'string'
-    && typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)
-    && typeof item.offsetMinutes === 'number' && Number.isFinite(item.offsetMinutes)
   return isRecord(value) && isCommitNodeArray(value.nodes) && isGraphLayout(value.layout, value.nodes)
     && value.layout.every((row, index) => row.row === index)
-    && value.nodes.every(commit => commit.parents.every(parent => typeof parent === 'string')
-    && signature(commit.author) && signature(commit.committer) && typeof commit.summary === 'string'
-    && (commit.body === null || typeof commit.body === 'string'))
 }
 
 export function isGraphLayout(value: unknown, nodes: readonly CommitNode[], rowOffset = 0): value is GraphLayoutRow[] {
@@ -679,16 +690,20 @@ export const useRepositoryStore = defineStore('repository', {
         const reloaded = this.resolveTab(scope)
         if (reloaded === null || repoPath !== reloaded.state.repoPath
           || reloaded.handles.loadGeneration !== reloadGeneration) return false
-        if (reloaded.state.loadState !== 'ready' || reloaded.state.graphLoadError !== null
-          || reloaded.state.branchLoadError !== null) {
+        if (reloaded.state.loadState !== 'ready') {
           reloaded.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.refreshFailed }
           return false
         }
+        const refreshFailed = reloaded.state.graphLoadError !== null || reloaded.state.branchLoadError !== null
         reloaded.handles.checkoutWorktreeListGeneration = reloadGeneration
         await this.loadWorktrees(scope)
         const settled = this.resolveTab(scope)
         if (settled === null || repoPath !== settled.state.repoPath
           || settled.handles.loadGeneration !== reloadGeneration) return false
+        if (refreshFailed) {
+          settled.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.refreshFailed }
+          return false
+        }
         if (settled.state.worktreeLoadState !== 'ready') {
           settled.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.worktreeRefreshFailed }
           return false
@@ -1081,6 +1096,7 @@ export const useRepositoryStore = defineStore('repository', {
     resetWorktrees(tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
       if (tab === null) return
+      if (tab.state.repoPath !== null) worktreeLoadEntries(toRaw(this)).delete(tab.state.repoPath)
       ++tab.handles.worktreeGeneration
       ++tab.handles.worktreeMutationGeneration
       ++tab.handles.agentWorktreeLeaseGeneration
@@ -1102,11 +1118,26 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null) return
       tab.state.worktreeDraft = { ...tab.state.worktreeDraft, branch }
     },
-    async loadWorktrees(tabId: TabId | null = null, lazy = false): Promise<void> {
+    loadWorktrees(tabId: TabId | null = null, lazy = false): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
+      if (tab === null || tab.state.worktreeMutationPending || tab.state.repoPath === null) return Promise.resolve()
+      const repoPath = tab.state.repoPath
+      const entries = worktreeLoadEntries(toRaw(this))
+      const pending = entries.get(repoPath)
+      if (pending !== undefined) return pending
+      const result = this.performWorktreeLoad(scope, lazy)
+      entries.set(repoPath, result)
+      void result.then(() => {
+        if (entries.get(repoPath) === result) entries.delete(repoPath)
+      }, () => {
+        if (entries.get(repoPath) === result) entries.delete(repoPath)
+      })
+      return result
+    },
+    async performWorktreeLoad(scope: TabId | null, lazy: boolean): Promise<void> {
+      const tab = this.resolveTab(scope)
       if (tab === null) return
-      if (tab.state.worktreeMutationPending) return
       const repoPath = tab.state.repoPath
       const generation = ++tab.handles.worktreeGeneration
       const confirmation = tab.state.worktreeConfirmation?.kind === 'remove'

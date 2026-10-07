@@ -1230,6 +1230,7 @@ pub enum IpcSubtreeMutationRefusal {
     OperationInProgress,
     DirtyWorktree,
     NoPriorSubtree,
+    HistoryIncomplete,
     MissingIdentity,
     SplitCommitMissing,
     GitmodulesUnreadable,
@@ -1262,6 +1263,7 @@ impl From<&shared_errors::SubtreeMutationRefusal> for IpcSubtreeMutationRefusal 
             shared_errors::SubtreeMutationRefusal::OperationInProgress => Self::OperationInProgress,
             shared_errors::SubtreeMutationRefusal::DirtyWorktree => Self::DirtyWorktree,
             shared_errors::SubtreeMutationRefusal::NoPriorSubtree => Self::NoPriorSubtree,
+            shared_errors::SubtreeMutationRefusal::HistoryIncomplete => Self::HistoryIncomplete,
             shared_errors::SubtreeMutationRefusal::MissingIdentity => Self::MissingIdentity,
             shared_errors::SubtreeMutationRefusal::SplitCommitMissing => Self::SplitCommitMissing,
             shared_errors::SubtreeMutationRefusal::GitmodulesUnreadable => {

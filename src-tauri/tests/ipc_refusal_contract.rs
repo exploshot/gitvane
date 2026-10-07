@@ -277,6 +277,7 @@ fn subtree_mutation_refusals_preserve_codes_and_serialize_only_discriminants() {
         (Reason::OperationInProgress, "operationInProgress"),
         (Reason::DirtyWorktree, "dirtyWorktree"),
         (Reason::NoPriorSubtree, "noPriorSubtree"),
+        (Reason::HistoryIncomplete, "historyIncomplete"),
         (Reason::MissingIdentity, "missingIdentity"),
         (Reason::SplitCommitMissing, "splitCommitMissing"),
         (Reason::GitmodulesUnreadable, "gitmodulesUnreadable"),

@@ -84,6 +84,14 @@ const STAGED_CHECKOUT_DIRECTORY: &str = "checkout";
 const REMOVAL_PROVENANCE_FILE: &str = "provenance";
 #[cfg(unix)]
 const STAGED_DELETE_QUARANTINE_PREFIX: &str = "gitvane-staged-prune-";
+#[cfg(target_os = "linux")]
+const MAX_REMOVAL_PROVENANCE_BYTES: usize = 32 * 1024;
+#[cfg(target_os = "linux")]
+const QUOTED_PATH_COMPONENTS: usize = 15;
+#[cfg(target_os = "linux")]
+const QUOTED_PATH_COMPONENT_LENGTH: usize = 225;
+#[cfg(target_os = "linux")]
+const REMOVAL_PROVENANCE_TOO_LARGE: &str = "worktree removal provenance exceeds maximum length";
 const MACOS_FINDER_FILE: &str = ".DS_Store";
 const UNRECOVERABLE_STAGE_NAME: &str = "gitvane-worktree-removal-unrecoverable";
 const RECOVERABLE_STAGE_NAME: &str = "gitvane-worktree-removal-recoverable";
@@ -151,7 +159,10 @@ fn test_signature() -> Signature<'static> {
 }
 
 fn build_fixture(name: &str) -> Fixture {
-    let path = scratch_repo_path(name);
+    build_fixture_at(scratch_repo_path(name))
+}
+
+fn build_fixture_at(path: PathBuf) -> Fixture {
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
     let repo = Repository::init(&path).expect("repository must be initializable");
@@ -1215,6 +1226,73 @@ fn prune_restores_staging_from_recorded_quarantine_before_removal() {
     assert!(!stage.exists());
     assert!(!quarantine.exists());
     assert!(!marker.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn prune_refuses_oversize_quarantine_marker_before_moving_staging() {
+    let root = tempfile::tempdir().expect("scratch root must be creatable");
+    let mut path = root.path().to_path_buf();
+    for _ in 0..QUOTED_PATH_COMPONENTS {
+        path.push("\"".repeat(QUOTED_PATH_COMPONENT_LENGTH));
+    }
+    let fixture = build_fixture_at(path.join("repository"));
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = PathBuf::from(added.worktree.path);
+    let staging_root =
+        checkout.parent().expect("checkout must have a parent").join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir_all(&staging_root).expect("staging root must be creatable");
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .expect("staging directory must be creatable")
+        .keep();
+    let token =
+        stage.file_name().and_then(|name| name.to_str()).expect("stage token must be UTF-8");
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token)
+        .expect("staging provenance must be writable");
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).expect("recovery directory must be creatable");
+    let marker = recovery.join(token);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let provenance = serde_json::json!({
+        "repository_identity": fixture.repo.commondir().canonicalize().expect("repository identity must resolve"),
+        "original_checkout": checkout,
+        "admin": admin,
+        "staging_directory": stage,
+        "token": token,
+    });
+    let initial = serde_json::to_vec(&provenance).expect("initial marker must serialize");
+    let mut updated = provenance;
+    updated["quarantine"] = serde_json::json!({
+        "path": staging_root.join(STAGED_DELETE_QUARANTINE_PREFIX),
+        "staging_device": 1,
+        "staging_inode": 1,
+        "quarantine_device": 1,
+        "quarantine_inode": 1,
+    });
+    let updated = serde_json::to_vec(&updated).expect("updated marker must serialize");
+    assert!(initial.len() <= MAX_REMOVAL_PROVENANCE_BYTES);
+    assert!(updated.len() > MAX_REMOVAL_PROVENANCE_BYTES);
+    std::fs::write(&marker, &initial).expect("initial marker must be writable");
+    std::fs::remove_dir_all(&checkout).expect("checkout must be removable");
+
+    let error = git_engine::prune_worktrees(repo_path(&fixture))
+        .expect_err("oversize quarantine marker must be refused");
+
+    assert!(
+        matches!(&error, Error::Worktree { operation: "prune", detail } if detail == REMOVAL_PROVENANCE_TOO_LARGE),
+        "unexpected error: {error}"
+    );
+    assert!(stage.is_dir(), "staging must remain at its recorded path");
+    assert_eq!(std::fs::read(&marker).expect("marker must remain readable"), initial);
 }
 
 #[cfg(unix)]

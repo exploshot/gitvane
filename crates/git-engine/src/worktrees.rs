@@ -97,6 +97,7 @@ const INVALID_WORKTREE_GITLINK: &str = "worktree .git file does not point to its
 const INVALID_WORKTREE_METADATA_FILE: &str = "worktree metadata file is not a regular file";
 const INVALID_REMOVAL_STAGING_DIRECTORY: &str = "worktree removal staging directory is invalid";
 const INVALID_REMOVAL_PROVENANCE: &str = "worktree removal provenance is invalid";
+const REMOVAL_PROVENANCE_TOO_LARGE: &str = "worktree removal provenance exceeds maximum length";
 const WORKTREE_PATH_HAS_NO_PARENT: &str = "worktree path has no parent";
 const WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR: &str = "worktree path has no existing ancestor";
 const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a directory";
@@ -1473,6 +1474,12 @@ fn record_removal_quarantine(
         quarantine_inode: quarantine.1,
     });
     let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
+    if bytes.len() as u64 > MAX_REMOVAL_PROVENANCE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            REMOVAL_PROVENANCE_TOO_LARGE,
+        ));
+    }
     let mut replacement = tempfile::NamedTempFile::new_in(recovery)?;
     replacement.write_all(&bytes)?;
     replacement.as_file().sync_all()?;

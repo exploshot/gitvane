@@ -966,6 +966,17 @@ impl AgentRunRepository {
     }
 }
 
+fn retires_bus_recipients(current: &AgentRunRecord, next: &AgentRunRecord) -> bool {
+    current.resume_session_id != next.resume_session_id
+        || (!matches!(
+            current.run.state,
+            RunState::Completed | RunState::Failed | RunState::Cancelled
+        ) && matches!(
+            next.run.state,
+            RunState::Completed | RunState::Failed | RunState::Cancelled
+        ))
+}
+
 impl SqlStore {
     pub async fn pending_agent_run_inbox_wake(
         &self,
@@ -1086,11 +1097,20 @@ impl SqlStore {
         next: AgentRunRecord,
         step: AgentRunStep,
     ) -> Result<AgentRun> {
-        self.call(move |connection| {
-            AgentRunRepository::transition(connection, run_id, revision, &next, &step)
-        })
-        .await
-        .map_err(typed_store_error)
+        let (run, retired) = self
+            .call(move |connection| {
+                let current = AgentRunRepository::get(connection, run_id)?;
+                let retired = retires_bus_recipients(&current, &next);
+                let run =
+                    AgentRunRepository::transition(connection, run_id, revision, &next, &step)?;
+                Ok((run, retired))
+            })
+            .await
+            .map_err(typed_store_error)?;
+        if retired {
+            self.notify_bus_receipt_changes()?;
+        }
+        Ok(run)
     }
 
     pub async fn transition_agent_run_reserving_output(
@@ -1102,19 +1122,27 @@ impl SqlStore {
         capacity: usize,
         retain_unread: bool,
     ) -> Result<AgentRun> {
-        self.call(move |connection| {
-            AgentRunRepository::transition_reserving_output(
-                connection,
-                run_id,
-                revision,
-                &next,
-                &step,
-                capacity,
-                retain_unread,
-            )
-        })
-        .await
-        .map_err(typed_store_error)
+        let (run, retired) = self
+            .call(move |connection| {
+                let current = AgentRunRepository::get(connection, run_id)?;
+                let retired = retires_bus_recipients(&current, &next);
+                let run = AgentRunRepository::transition_reserving_output(
+                    connection,
+                    run_id,
+                    revision,
+                    &next,
+                    &step,
+                    capacity,
+                    retain_unread,
+                )?;
+                Ok((run, retired))
+            })
+            .await
+            .map_err(typed_store_error)?;
+        if retired {
+            self.notify_bus_receipt_changes()?;
+        }
+        Ok(run)
     }
 
     pub async fn list_agent_runs(

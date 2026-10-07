@@ -71,6 +71,7 @@ pub struct BusService {
     signals: Arc<Mutex<BusSignals>>,
     overlap_changes: Arc<watch::Sender<Option<OverlapGenerationChanged>>>,
     gui_human: Arc<Mutex<Option<BusPrincipalId>>>,
+    gui_receipt_changes: watch::Sender<u64>,
 }
 
 impl BusService {
@@ -89,12 +90,14 @@ impl BusService {
 
     fn clocked(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
         let (overlap_changes, _) = watch::channel(None);
+        let gui_receipt_changes = store.receipt_changes();
         Self {
             store: Arc::new(store),
             clock,
             signals: Arc::new(Mutex::new(BusSignals::new())),
             overlap_changes: Arc::new(overlap_changes),
             gui_human: Arc::new(Mutex::new(None)),
+            gui_receipt_changes,
         }
     }
 
@@ -574,6 +577,8 @@ impl BusService {
         if recipient.0.is_empty() || recipient.0.len() > BUS_MAX_ID_BYTES || after_seq < 0 {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
+        let is_gui =
+            self.gui_human.lock().map_err(|_| storage_error())?.as_ref() == Some(&recipient);
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
         if signals.subscriptions.len() >= BUS_MAX_LIVE_SUBSCRIPTIONS {
             return Err(reject(AgentBusRejection::SubscriptionCapacity));
@@ -587,7 +592,12 @@ impl BusService {
             signals.next_subscription_id.checked_add(1).ok_or_else(storage_error)?;
         let subscription_id = signals.next_subscription_id;
         let entry = signals.recipients.entry(recipient.0.clone()).or_insert_with(|| {
-            RecipientSignal { revision: watch::channel(INITIAL_REVISION).0, subscribers: 0 }
+            let revision = if is_gui {
+                self.gui_receipt_changes.clone()
+            } else {
+                watch::channel(INITIAL_REVISION).0
+            };
+            RecipientSignal { revision, subscribers: 0 }
         });
         entry.subscribers = entry.subscribers.checked_add(1).ok_or_else(storage_error)?;
         let changes = entry.revision.subscribe();
@@ -633,8 +643,16 @@ impl BusService {
     fn notify(&self, recipient: &str) -> Result<()> {
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
         if let Some(signal) = signals.recipients.get_mut(recipient) {
-            let next = signal.revision.borrow().checked_add(1).ok_or_else(storage_error)?;
-            signal.revision.send_replace(next);
+            if !signal.revision.send_if_modified(|revision| {
+                if let Some(next) = revision.checked_add(1) {
+                    *revision = next;
+                    true
+                } else {
+                    false
+                }
+            }) {
+                return Err(storage_error());
+            }
         }
         Ok(())
     }

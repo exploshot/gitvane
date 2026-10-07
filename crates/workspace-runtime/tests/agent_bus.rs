@@ -1,3 +1,4 @@
+use agents::{RunTransition, apply_run_transition};
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
@@ -7,11 +8,15 @@ use shared_types::agent_bus::{
     BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, DeliveryState,
     MailboxMode, SendBusMessageRequest,
 };
+use shared_types::agent_runtime::{
+    AgentRun, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState, WorktreeDisposition,
+};
+use shared_types::agent_tooling::CliSessionId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
-    BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE, BusClock, StoredBusRefusalKind,
-    open_app_sql_store, open_migrated, sql_database_path,
+    AgentRunRecord, AgentRunRepository, BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE,
+    BusClock, SqlStore, StoredBusRefusalKind, open_app_sql_store, open_migrated, sql_database_path,
 };
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
@@ -36,6 +41,9 @@ const SCHEDULER_TEST_INTERVAL: std::time::Duration = std::time::Duration::from_s
 const RUN_INBOX_PAGE_LIMIT: u32 = 1;
 const DUAL_INBOX_DELIVERIES: usize = 2;
 const PAGED_INBOX_DELIVERIES: i64 = 3;
+const RETIREMENT_RUN_SEED: u8 = 9;
+const RETIREMENT_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+const RETIREMENT_PRINCIPAL: &str = "retiring-session";
 
 #[tokio::test]
 async fn run_inbox_paging_keeps_both_deliveries_of_one_message_together() {
@@ -122,6 +130,7 @@ impl BusClock for TestClock {
 struct Fixture {
     _directory: TempDir,
     connection: diesel::SqliteConnection,
+    store: Arc<SqlStore>,
     service: BusService,
     clock: Arc<TestClock>,
 }
@@ -136,7 +145,7 @@ fn fixture() -> Fixture {
     let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
     let bus = store.bus_with_test_clock(clock.clone()).expect("bus handle");
     let service = BusService::with_clock(bus, clock.clone());
-    Fixture { _directory: directory, connection, service, clock }
+    Fixture { _directory: directory, connection, store, service, clock }
 }
 
 fn request(recipient: &str, key: &str) -> SendBusMessageRequest {
@@ -473,6 +482,95 @@ async fn gui_receipts_follow_claim_and_ack_signals() {
         })
         .await;
     assert!(matches!(denied, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
+}
+
+#[tokio::test]
+async fn retiring_a_session_notifies_gui_receipt_subscribers_after_commit() {
+    let mut fixture = fixture();
+    let run_id = AgentRunId::from_bytes([RETIREMENT_RUN_SEED; 16]);
+    let record = AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new("group-one".to_owned()).expect("run group"),
+            repository_id: "repo".to_owned(),
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::DirectProcess,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: BASE_TIME,
+            updated_at_ms: BASE_TIME,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: "retirement".to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    };
+    AgentRunRepository::insert(&mut fixture.connection, &record).expect("run population");
+    diesel::sql_query("UPDATE agent_runs SET resume_session_id = ? WHERE run_id = ?")
+        .bind::<Text, _>(RETIREMENT_SESSION_ID)
+        .bind::<Text, _>(run_id.to_hex())
+        .execute(&mut fixture.connection)
+        .expect("active session");
+    let current = AgentRunRepository::get(&mut fixture.connection, run_id).expect("session run");
+    assert_eq!(
+        current.resume_session_id.as_ref().map(CliSessionId::as_str),
+        Some(RETIREMENT_SESSION_ID)
+    );
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES (?, 'agent_session', ?, ?, ?)")
+        .bind::<Text, _>(RETIREMENT_PRINCIPAL)
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(RETIREMENT_SESSION_ID)
+        .bind::<BigInt, _>(BASE_TIME)
+        .execute(&mut fixture.connection)
+        .expect("session inbox");
+    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', 50, ?)")
+        .bind::<Text, _>(RETIREMENT_PRINCIPAL)
+        .bind::<BigInt, _>(BASE_TIME)
+        .execute(&mut fixture.connection)
+        .expect("session mailbox");
+    let human = fixture.service.register_gui_human().await.expect("GUI human");
+    fixture
+        .service
+        .send_gui(request(RETIREMENT_PRINCIPAL, "retirement-receipt"))
+        .await
+        .expect("pending GUI send");
+    let page_request = BusPageRequest { recipient: human.clone(), after_seq: 0, limit: 1 };
+    let pending =
+        fixture.service.gui_conversation_page(page_request.clone()).await.expect("pending receipt");
+    assert_eq!(pending.rows.len(), EXPECTED_ONE as usize);
+    assert_eq!(pending.rows[0].receipts[0].state, DeliveryState::Pending);
+    let (subscription, changes, _) =
+        fixture.service.subscribe_recipient(human.clone(), 0).expect("GUI subscription");
+    let (cancelling, step) =
+        apply_run_transition(&current, &RunTransition::CancelRequested, BASE_TIME + 1)
+            .expect("cancelling transition");
+    fixture
+        .store
+        .transition_agent_run(run_id, current.run.revision, cancelling, step)
+        .await
+        .expect("retire session inbox");
+    assert!(changes.has_changed().expect("retirement signal state"));
+    let refused = fixture
+        .service
+        .gui_conversation_page(page_request)
+        .await
+        .expect("refused receipt after signal");
+    assert_eq!(refused.rows.len(), EXPECTED_ONE as usize);
+    assert_eq!(refused.rows[0].receipts[0].state, DeliveryState::Refused);
+    assert_eq!(refused.rows[0].receipts[0].refusal_reason.as_deref(), Some("recipient_retired"));
     fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
 }
 

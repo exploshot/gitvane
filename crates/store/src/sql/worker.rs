@@ -18,7 +18,7 @@ use shared_types::{
     SetReviewNodesExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_file,
@@ -182,6 +182,7 @@ pub struct SqlStore {
     bus_enabled: bool,
     queued: Arc<AtomicU32>,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
+    bus_receipt_changes: watch::Sender<u64>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
@@ -340,6 +341,7 @@ fn start_store(
     gui_owner_lock: Option<GuiOwnerLock>,
 ) -> Result<SqlStore> {
     let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
+    let (bus_receipt_changes, _) = watch::channel(0);
     let worker = spawn_worker(
         receiver,
         WorkerState {
@@ -356,6 +358,7 @@ fn start_store(
         bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
         queued: Arc::new(AtomicU32::new(0)),
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
+        bus_receipt_changes,
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
@@ -390,6 +393,10 @@ impl Drop for SqlStore {
 }
 
 impl GuiBusStore {
+    pub fn receipt_changes(&self) -> watch::Sender<u64> {
+        self.store.bus_receipt_changes.clone()
+    }
+
     pub async fn register_gui_human(&self) -> Result<String> {
         let now_ms = self.clock.now_ms()?;
         self.store
@@ -777,6 +784,25 @@ impl GuiBusStore {
 }
 
 impl SqlStore {
+    pub(crate) fn notify_bus_receipt_changes(&self) -> Result<()> {
+        if self.bus_receipt_changes.send_if_modified(|revision| {
+            if let Some(next) = revision.checked_add(1) {
+                *revision = next;
+                true
+            } else {
+                false
+            }
+        }) {
+            Ok(())
+        } else {
+            Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                "bus receipt revision exhausted",
+            ))
+        }
+    }
+
     pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
         self.bus_with_clock(Arc::new(SystemBusClock))
     }

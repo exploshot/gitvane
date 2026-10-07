@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck,
-    StoredBusClaim, StoredBusRecipient, StoredBusSend, open_app_sql_store, open_migrated,
-    open_peer_sql_store, sql_database_path,
+    StoredBusClaim, StoredBusRecipient, StoredBusRefusalKind, StoredBusSend, open_app_sql_store,
+    open_migrated, open_peer_sql_store, sql_database_path,
 };
 use tempfile::TempDir;
 
@@ -426,6 +426,32 @@ fn outbox_is_atomic_and_idempotent() {
     let mut connection = open(&directory);
     assert_eq!(table_count(&mut connection, "bus_messages"), EXPECTED_ONE);
     assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
+}
+
+#[test]
+fn idempotent_resend_preserves_recipient_retired_refusal() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let worker = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let runtime = runtime();
+    let first = runtime
+        .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
+        .expect("pending send");
+    assert!(first.refusals.is_empty());
+    let mut connection = open(&directory);
+    let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'refused', refusal_reason = 'recipient_retired' WHERE message_id = ?")
+        .bind::<Text, _>(&first.message_id.0)
+        .execute(&mut connection)
+        .expect("retire delivery");
+    assert_eq!(changed, EXPECTED_ONE as usize);
+    let repeated = runtime
+        .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], "different-id")))
+        .expect("idempotent resend");
+    assert!(repeated.duplicate);
+    assert_eq!(repeated.message_id, first.message_id);
+    assert_eq!(repeated.refusals.len(), EXPECTED_ONE as usize);
+    assert_eq!(repeated.refusals[0].recipient, RECIPIENT_ID);
+    assert_eq!(repeated.refusals[0].kind, StoredBusRefusalKind::RecipientRetired);
 }
 
 #[test]

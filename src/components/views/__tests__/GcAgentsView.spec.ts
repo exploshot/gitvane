@@ -155,6 +155,37 @@ describe('GcAgentsView', () => {
     expect(busMocks.setAgentBusMailboxMode).toHaveBeenCalledWith(runId, runId, 'refuse')
   })
 
+  it('clears selected inbox controls when a held page reports repository unavailability', async () => {
+    const runId = agentRun().runId
+    const sessionId = 'session-principal'
+    let failHeld: (() => void) | undefined
+    busMocks.getAgentBusMailboxes.mockResolvedValue([
+      { principalId: runId, kind: 'agentRun', mode: 'accept' },
+      { principalId: sessionId, kind: 'agentSession', mode: 'hold' },
+    ])
+    busMocks.listAgentBusHeldDeliveries.mockImplementation(async (_runId, page) => {
+      if (page.recipient === sessionId) {
+        return await new Promise((_resolve, reject) => {
+          failHeld = () => reject(new AgentBusApiError({ code: 'repository_not_in_session', message: 'repository unavailable' }))
+        })
+      }
+      return { rows: [], nextSeq: 0, hasMore: false }
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(busMocks.listAgentBusHeldDeliveries).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').attributes('disabled')).toBeDefined()
+    expect(failHeld).toBeDefined()
+    failHeld?.()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentSession"]').exists()).toBe(false)
+    expect(busMocks.setAgentBusMailboxMode).not.toHaveBeenCalled()
+  })
+
   it('reloads the persisted mailbox mode after a revision arrives during a write', async () => {
     const runId = agentRun().runId
     let finishWrite: (() => void) | undefined

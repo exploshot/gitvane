@@ -32,11 +32,18 @@ async function refresh(runId: AgentRunId): Promise<void> {
     const loaded = await getAgentBusMailboxes(runId)
     if (generation !== current) return
     mailboxes.value = loaded
-    loading.value = false
     const pages = await Promise.allSettled(loaded.map(async mailbox => [mailbox.principalId, await listAgentBusHeldDeliveries(runId, {
       recipient: mailbox.principalId, afterSeq: AGENT_BUS_INITIAL_SEQUENCE, limit: AGENT_BUS_PAGE_LIMIT,
     })] as const))
     if (generation === current) {
+      const unavailable = pages.some(page => page.status === 'rejected'
+        && page.reason instanceof AgentBusApiError && isUnavailable(page.reason))
+      if (unavailable) {
+        mailboxes.value = []
+        heldPages.value = {}
+        failure.value = AGENT_BUS_COPY.modeChangeUnavailable
+        return
+      }
       heldPages.value = Object.fromEntries(pages.flatMap(page => page.status === 'fulfilled' ? [page.value] : []))
       if (pages.some(page => page.status === 'rejected')) failure.value = AGENT_BUS_COPY.heldUnavailable
     }

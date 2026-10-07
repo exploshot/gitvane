@@ -38,6 +38,7 @@ const REVIEW_PRINCIPAL_PREFIX: &str = "review-principal-";
 const REVIEW_THREAD_PREFIX: &str = "review-thread-";
 const SESSION_PRINCIPAL_PREFIX: &str = "agent-session-";
 const RETIRED_RECIPIENT_REASON: &str = "recipient_retired";
+const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const BOUND_RUN_ROWS: usize = 1;
 const INVALID_TIMESTAMP: &str = "bus timestamp or lease is invalid";
 const ONE: i64 = 1;
@@ -106,6 +107,7 @@ pub struct StoredBusSendOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoredBusRefusalKind {
     MailboxRefused,
+    RecipientRetired,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -860,23 +862,28 @@ pub(crate) fn current_session_run_id(
 struct RefusalRow {
     #[diesel(sql_type = Text)]
     recipient_id: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    refusal_reason: Option<String>,
 }
 
 fn refusal_receipts(
     connection: &mut SqliteConnection,
     message_id: &str,
 ) -> Result<Vec<StoredBusRefusalReceipt>> {
-    let rows = diesel::sql_query("SELECT recipient_id FROM bus_deliveries WHERE message_id = ? AND state = 'refused' ORDER BY recipient_id")
+    let rows = diesel::sql_query("SELECT recipient_id, refusal_reason FROM bus_deliveries WHERE message_id = ? AND state = 'refused' ORDER BY recipient_id")
         .bind::<Text, _>(message_id)
         .load::<RefusalRow>(connection)
         .map_err(sql_err(SEND_OPERATION, SQL_DATABASE_SUBJECT))?;
-    Ok(rows
-        .into_iter()
-        .map(|row| StoredBusRefusalReceipt {
-            recipient: row.recipient_id,
-            kind: StoredBusRefusalKind::MailboxRefused,
+    rows.into_iter()
+        .map(|row| {
+            let kind = match row.refusal_reason.as_deref() {
+                Some(MAILBOX_REFUSAL_REASON) => StoredBusRefusalKind::MailboxRefused,
+                Some(RETIRED_RECIPIENT_REASON) => StoredBusRefusalKind::RecipientRetired,
+                _ => return Err(bus_storage_error("unrecognized bus refusal reason")),
+            };
+            Ok(StoredBusRefusalReceipt { recipient: row.recipient_id, kind })
         })
-        .collect())
+        .collect()
 }
 
 #[derive(QueryableByName)]

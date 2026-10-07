@@ -37,6 +37,7 @@ const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
+const EXECUTABLE_PARENT_TOOL: &str = "graph";
 const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
     "repo.open",
     "repo.store",
@@ -139,15 +140,17 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
         let name = path.join(".");
         let excluded = name == EXCLUDED_TOOL || EXCLUDED_REPOSITORY_TOOLS.contains(&name.as_str());
         if !excluded {
-            if child.get_subcommands().next().is_some() {
-                collect_tools(child, path, result);
-            } else {
+            let has_subcommands = child.get_subcommands().next().is_some();
+            if !has_subcommands || name == EXECUTABLE_PARENT_TOOL {
                 result.push(Tool {
                     input_schema: tool_schema(&name, child),
                     name,
                     description: child.get_about().map(ToString::to_string),
                     command: child.clone(),
                 });
+            }
+            if has_subcommands {
+                collect_tools(child, path, result);
             }
         }
         path.pop();

@@ -1,6 +1,6 @@
 use crate::common;
 use serde_json::Value;
-use shared_types::{AppSettings, BranchIntegrationDefault};
+use shared_types::{AppSettings, BranchIntegrationDefault, RepositoryUnavailableReason};
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -134,7 +134,7 @@ fn identity_worktree_state_and_human_output_are_available() {
 }
 
 #[test]
-fn local_index_commands_rebuild_a_complete_snapshot_across_processes() {
+fn local_index_snapshot_reads_rebuild_but_progress_reports_unavailable_owner() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let path = fixture.path.to_str().expect("path");
@@ -146,8 +146,11 @@ fn local_index_commands_rebuild_a_complete_snapshot_across_processes() {
 
     let progress =
         json(data.path(), &["--repo", path, "--json", "graph", "index-progress", snapshot]);
-    assert_eq!(progress["status"], "success", "{progress}");
-    assert_eq!(progress["result"], indexed["result"]);
+    assert_eq!(progress["status"], "failure", "{progress}");
+    assert_eq!(progress["code"], "process_state_unavailable");
+    assert_eq!(progress["class"], "unavailable");
+    assert!(progress["message"].as_str().expect("message").contains("history index progress"));
+    assert!(progress["message"].as_str().expect("message").contains("GUI or another gv process"));
 
     let range =
         json(data.path(), &["--repo", path, "--json", "graph", "range", snapshot, "0", "1"]);
@@ -181,14 +184,14 @@ fn local_index_reads_bind_snapshot_to_the_requested_filter_and_current_refs() {
     assert_eq!(range["result"]["nodes"].as_array().expect("nodes").len(), 1);
 
     let wrong_filter =
-        json(data.path(), &["--repo", path, "--json", "graph", "index-progress", snapshot]);
+        json(data.path(), &["--repo", path, "--json", "graph", "range", snapshot, "0", "1"]);
     assert_eq!(wrong_filter["status"], "failure", "{wrong_filter}");
     assert_eq!(wrong_filter["code"], "validation");
 
     fixture.repo.reference("refs/heads/new-tip", fixture.head, false, "fixture").expect("ref");
     let changed_refs = json(
         data.path(),
-        &["--repo", path, "--json", "graph", "index-progress", snapshot, "--solo-ref", &oid],
+        &["--repo", path, "--json", "graph", "range", snapshot, "0", "1", "--solo-ref", &oid],
     );
     assert_eq!(changed_refs["status"], "failure", "{changed_refs}");
     assert_eq!(changed_refs["code"], "validation");
@@ -213,6 +216,40 @@ fn watch_reports_a_repository_change() {
     assert_eq!(watched["status"], "success", "{watched}");
     assert!(watched["result"]["event"]["sequence"].as_u64().is_some());
     assert!(watched["result"]["changeToken"].as_str().is_some());
+}
+
+#[test]
+fn watch_human_text_reports_repository_unavailable_reason() {
+    let event = workspace_runtime::repository_watch::RepositoryWatchEvent {
+        subscription: 1,
+        repo_path: "missing".to_owned(),
+        generation: 1,
+        sequence: 7,
+        error: Some("repository disappeared".to_owned()),
+        unavailable_reason: Some(RepositoryUnavailableReason::Missing),
+        ref_changes: None,
+    };
+    assert_eq!(
+        gitvane_cli::commands::repo::watch_event_text(&event),
+        "unavailable (missing repository) 7: repository disappeared\n"
+    );
+}
+
+#[test]
+fn watch_human_text_reports_watcher_error_without_claiming_change() {
+    let event = workspace_runtime::repository_watch::RepositoryWatchEvent {
+        subscription: 1,
+        repo_path: "repository".to_owned(),
+        generation: 1,
+        sequence: 8,
+        error: Some("watcher failed\nretry".to_owned()),
+        unavailable_reason: None,
+        ref_changes: None,
+    };
+    assert_eq!(
+        gitvane_cli::commands::repo::watch_event_text(&event),
+        "error 8: watcher failed\\nretry\n"
+    );
 }
 
 #[test]

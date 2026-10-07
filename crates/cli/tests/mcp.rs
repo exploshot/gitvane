@@ -708,6 +708,7 @@ fn initialize_and_list_match_the_clap_tree() {
     let actual = listed["result"]["tools"].as_array().unwrap();
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
+    tree.push("graph".to_owned());
     let exclusions = [
         "mcp",
         "repo.open",
@@ -736,6 +737,7 @@ fn initialize_and_list_match_the_clap_tree() {
     for advertised in [
         "repo.identity",
         "repo.state",
+        "graph",
         "graph.index-status",
         "graph.range",
         "job.progress",
@@ -766,6 +768,28 @@ fn initialize_and_list_match_the_clap_tree() {
     let log = actual.iter().find(|tool| tool["name"] == "log").unwrap();
     assert_eq!(log["inputSchema"]["properties"]["limit"]["type"], "integer");
     assert_eq!(log["inputSchema"]["properties"]["refs"]["type"], "array");
+}
+
+#[test]
+fn graph_parent_remains_an_mcp_tool_alongside_index_subcommands() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 200, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    for name in ["graph", "graph.index-status", "graph.index-progress", "graph.range"] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    let graph = tools.iter().find(|tool| tool["name"] == "graph").unwrap();
+    assert_eq!(graph["inputSchema"]["properties"]["limit"]["type"], "integer");
+    let (exit, expected) = json_in(&fixture.path, ["graph", "--limit", "1"]);
+    assert_eq!(exit, 0, "{expected}");
+    let actual = server.send(&json!({
+        "jsonrpc": "2.0", "id": 201, "method": "tools/call",
+        "params": {"name": "graph", "arguments": {"limit": 1}}
+    }));
+    assert_eq!(actual["result"]["isError"], false, "{actual}");
+    assert_eq!(actual["result"]["structuredContent"], expected);
 }
 
 #[test]

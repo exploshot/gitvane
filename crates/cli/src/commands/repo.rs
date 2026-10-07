@@ -2,10 +2,11 @@ use crate::GlobalArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
+use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::{AppSettings, CommitIdentity, RepositoryEndpoint};
+use shared_types::{AppSettings, CommitIdentity, RepositoryEndpoint, RepositoryUnavailableReason};
 use std::path::PathBuf;
 use std::time::Duration;
 use workspace_runtime::operational_repository;
@@ -41,6 +42,11 @@ const WATCH_OWNER: &str = "gv";
 const WATCH_GENERATION: u32 = 0;
 const WATCH_TIMEOUT: &str = "repository watch timed out";
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
+const WATCH_CHANGE: &str = "change";
+const WATCH_ERROR: &str = "error";
+const WATCH_MISSING: &str = "unavailable (missing repository)";
+const WATCH_INVALID: &str = "unavailable (invalid repository)";
+const WATCH_PERMISSION: &str = "unavailable (permission denied)";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for remote targets";
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
@@ -340,5 +346,19 @@ async fn watch(target: &Target, timeout_seconds: u64) -> Result<Output, Failure>
         Some(token)
     };
     let result = WatchResult { subscription, event, change_token };
-    Output::new(WATCH_COMMAND, &result, format!("change {}\n", result.event.sequence))
+    Output::new(WATCH_COMMAND, &result, watch_event_text(&result.event))
+}
+
+pub fn watch_event_text(event: &RepositoryWatchEvent) -> String {
+    let state = match event.unavailable_reason {
+        Some(RepositoryUnavailableReason::Missing) => WATCH_MISSING,
+        Some(RepositoryUnavailableReason::InvalidRepository) => WATCH_INVALID,
+        Some(RepositoryUnavailableReason::PermissionDenied) => WATCH_PERMISSION,
+        None if event.error.is_some() => WATCH_ERROR,
+        None => WATCH_CHANGE,
+    };
+    match event.error.as_deref() {
+        Some(error) => format!("{state} {}: {}\n", event.sequence, views::sanitize(error)),
+        None => format!("{state} {}\n", event.sequence),
+    }
 }

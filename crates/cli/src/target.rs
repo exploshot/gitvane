@@ -65,6 +65,9 @@ const HISTORY_FILTER_UNSUPPORTED: &str =
 const HISTORY_SERVICE_MISSING: &str = "local history index service is unavailable";
 const HISTORY_SHUTDOWN_OPERATION: &str = "cli_history_shutdown";
 const HISTORY_PROGRESS_POLL: Duration = Duration::from_millis(25);
+const HISTORY_PROGRESS_STATE: &str = "history index progress";
+const HISTORY_PROGRESS_OWNER: &str =
+    "the process that started the history index (GUI or another gv process)";
 const GUI_PROCESS: &str = "the GitVane GUI process";
 const JOB_OWNER: &str = "the process that started the job (GUI or another gv process)";
 const REMOTE_JOB_OWNER: &str = "the gitvane-daemon process";
@@ -563,6 +566,13 @@ impl Local {
         seed_filter: Option<shared_types::GraphSeedFilter>,
     ) -> Result<ReadResult, Failure> {
         operation.validate_indexed_history()?;
+        if matches!(&operation, ReadOperation::CommitIndexProgress { .. }) {
+            return Err(Error::ProcessStateUnavailable {
+                state: HISTORY_PROGRESS_STATE,
+                owner: HISTORY_PROGRESS_OWNER,
+            }
+            .into());
+        }
         if matches!(&operation, ReadOperation::CommitIndexStatus { .. }) {
             let ReadResult::CommitIndexStatus(started) = self.read(operation).await? else {
                 return Err(result_mismatch(READ_COMMAND));
@@ -571,8 +581,7 @@ impl Local {
             return Ok(ReadResult::CommitIndexStatus(completed));
         }
         let snapshot = match &operation {
-            ReadOperation::CommitIndexProgress { snapshot }
-            | ReadOperation::CommitRange { snapshot, .. }
+            ReadOperation::CommitRange { snapshot, .. }
             | ReadOperation::CommitPosition { snapshot, .. } => snapshot,
             _ => return Err(result_mismatch(READ_COMMAND)),
         };
@@ -585,10 +594,7 @@ impl Local {
         if started.snapshot != *snapshot {
             return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
         }
-        let completed = self.wait_history(snapshot).await?;
-        if matches!(&operation, ReadOperation::CommitIndexProgress { .. }) {
-            return Ok(ReadResult::CommitIndexProgress(completed));
-        }
+        self.wait_history(snapshot).await?;
         self.read(operation).await
     }
 

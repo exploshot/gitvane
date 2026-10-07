@@ -31,7 +31,7 @@ use std::thread;
 use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 262_144;
-const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,value(isResolved,name,login,fullName,avatarUrl,color(background),minutes)),links(direction,linkType(sourceToTarget,targetToSource,directed),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(created,author(login,fullName))";
+const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,projectCustomField(defaultValues(id)),value(id,isResolved,name,login,fullName,avatarUrl,color(background),minutes)),links(direction,linkType(sourceToTarget,targetToSource,directed),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(created,author(login,fullName))";
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -623,6 +623,10 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
     );
     assert_eq!(parameters.get("$top").map(|value| value.as_ref()), Some("21"));
     assert_eq!(parameters.get("$skip").map(|value| value.as_ref()), Some("20"));
+    assert!(parameters.get("fields").is_some_and(|fields| {
+        fields.contains("projectCustomField(defaultValues(id))")
+            && fields.contains("value(id,isResolved")
+    }));
     assert!(server.client(true).assigned_open_issues("NGG OR project: OTHER", 0).await.is_err());
     assert!(server.client(true).assigned_open_issues("NGG", 1).await.is_err());
     assert_eq!(server.captured().len(), 1);

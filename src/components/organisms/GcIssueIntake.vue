@@ -395,7 +395,7 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
         }
       }
     }
-    if (!failed || found.size > 0) trackerIssues.value = [...found.values()]
+    trackerIssues.value = [...found.values()]
     trackerOffsets.value = offsets
     trackerPages.value = pages
     if (!failed) {

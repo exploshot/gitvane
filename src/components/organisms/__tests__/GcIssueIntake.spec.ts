@@ -930,6 +930,38 @@ it('retains only the failed project rows when sibling projects refresh on one tr
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 
+it('clears a successful empty project when a failed sibling has no retained rows', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const trackerIssue = { connectionId: 'work', issueId: 'OPS-1', summary: 'OPS-1',
+    project: { key: 'OPS', name: 'OPS', icon: null }, issueType: null, state: null, stateCategory: 'open',
+    priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+    descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null,
+    linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null,
+    commentCount: null, latestComment: null }
+  let automatic = false
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{
+    repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG', 'OPS'],
+  }], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockImplementation(async (_path: string, _id: string, prefix: string) => automatic && prefix === 'NGG'
+    ? { status: 'error', error: { code: 'provider', message: 'NGG unavailable' } }
+    : { status: 'ok', data: { kind: 'fresh', issues: prefix === 'OPS' && !automatic ? [trackerIssue] : [],
+      records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1 } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
+    automatic = true
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await flushPromises()
+
+    expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(4)
+    expect(wrapper.find('[data-issue-key="work:OPS-1"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(0)
+    expect(wrapper.get('[data-ui="issues.synced"]').text()).toContain('Partially synced')
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
 it('never places raw source errors in issue toasts or inline content', async () => {
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } })

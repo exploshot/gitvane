@@ -107,6 +107,26 @@ fn multiple_unresolved_open_states_do_not_depend_on_the_project_default() {
 }
 
 #[test]
+fn project_default_is_open_and_other_custom_unresolved_state_is_in_progress() {
+    let mut value = issue();
+    value["customFields"][0]["projectCustomField"] =
+        json!({"defaultValues": [{"id": "state-backlog"}]});
+    value["customFields"][0]["value"]["isResolved"] = json!(false);
+    value["customFields"][0]["value"]["id"] = json!("state-backlog");
+    value["customFields"][0]["value"]["name"] = json!("Backlog");
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
+        shared_types::TrackerStateCategory::Open
+    );
+    value["customFields"][0]["value"]["id"] = json!("state-testing");
+    value["customFields"][0]["value"]["name"] = json!("In Testing");
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
+        shared_types::TrackerStateCategory::InProgress
+    );
+}
+
+#[test]
 fn hovercard_links_subtasks_periods_and_comments_are_parsed() {
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &issue()).unwrap();
     assert_eq!(preview.linked_issues.len(), 1);

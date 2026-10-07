@@ -20,7 +20,7 @@ const MAX_DESCRIPTION_BYTES: usize = 65_536;
 const MAX_DESCRIPTION_EXCERPT_BYTES: usize = 4_096;
 const DESCRIPTION_EXCERPT_LINES: usize = 3;
 const STATE: &str = "State";
-const IN_PROGRESS_STATE_NAMES: &[&str] = &["In Progress", "Implementation", "In Review"];
+const OPEN_STATE_NAMES: &[&str] = &["Open", "Submitted", "New", "To do", "Reopened"];
 const PRIORITY: &str = "Priority";
 const ISSUE_TYPE: &str = "Type";
 const ASSIGNEE: &str = "Assignee";
@@ -102,7 +102,7 @@ pub fn parse_issue_preview(
             STATE => {
                 result.state = bundle_field(value, &value_path)?;
                 result.state_category =
-                    state_category(value, &value_path, result.resolved_at_millis)?;
+                    state_category(field, value, &value_path, result.resolved_at_millis)?;
             }
             PRIORITY => result.priority = bundle_field(value, &value_path)?,
             ISSUE_TYPE => result.issue_type = bundle_field(value, &value_path)?,
@@ -120,6 +120,7 @@ pub fn parse_issue_preview(
 }
 
 fn state_category(
+    field: &Value,
     value: &Value,
     path: &str,
     resolved_at_millis: Option<i64>,
@@ -134,10 +135,31 @@ fn state_category(
         return Ok(TrackerStateCategory::Open);
     }
     let name = at(wire::text(value, "name"), &format!("{path}.name"))?;
-    Ok(if IN_PROGRESS_STATE_NAMES.iter().any(|active| name.eq_ignore_ascii_case(active)) {
-        TrackerStateCategory::InProgress
-    } else {
+    let state_id = at(wire::optional_text(value, "id"), &format!("{path}.id"))?;
+    let project_field = at(
+        wire::optional_object(field, "projectCustomField"),
+        &format!("{path}.projectCustomField"),
+    )?;
+    let mut is_default = false;
+    if let Some(project_field) = project_field {
+        for (index, default) in at(
+            optional_list(project_field, "defaultValues"),
+            &format!("{path}.projectCustomField.defaultValues"),
+        )?
+        .iter()
+        .enumerate()
+        {
+            let default_id = at(
+                wire::text(default, "id"),
+                &format!("{path}.projectCustomField.defaultValues[{index}].id"),
+            )?;
+            is_default |= state_id.as_deref() == Some(default_id.as_str());
+        }
+    }
+    Ok(if is_default || OPEN_STATE_NAMES.iter().any(|open| name.eq_ignore_ascii_case(open)) {
         TrackerStateCategory::Open
+    } else {
+        TrackerStateCategory::InProgress
     })
 }
 

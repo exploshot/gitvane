@@ -1,4 +1,4 @@
-{ pkgs, pkgsUnstable, system, nixpkgsRevision }:
+{ pkgs, pkgsUnstable, rustToolchain, system, nixpkgsRevision }:
 
 let
   lib = pkgs.lib;
@@ -86,6 +86,7 @@ let
     { name = "git"; package = git; }
     { name = "nodejs"; package = nodejs; }
     { name = "python3"; package = python3; }
+    { name = "rust-toolchain"; package = rustToolchain; }
     { name = "claude-code"; package = claudeCode; }
     { name = "codex"; package = codex; }
     { name = "gitvane-mcp-relay"; package = mcpRelay; }
@@ -128,7 +129,7 @@ pkgs.stdenvNoCC.mkDerivation {
     pname = "gitvane-agent-guest-image";
     version = "1";
     dontUnpack = true;
-    nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.python3 ];
+    nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.proot pkgs.python3 ];
     buildPhase = ''
       export LC_ALL=C
       for option in DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
@@ -162,6 +163,11 @@ PY
       ) guestCommands}
       ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
       ln -s ${taskService}/bin/gitvane-task-service root/bin/gitvane-task-service
+      ln -s ${nodejs}/bin/npm root/bin/npm
+      ln -s ${rustToolchain}/bin/cargo root/bin/cargo
+      ln -s ${rustToolchain}/bin/cargo-clippy root/bin/cargo-clippy
+      ln -s ${rustToolchain}/bin/clippy-driver root/bin/clippy-driver
+      ln -s ${rustToolchain}/bin/rustc root/bin/rustc
       find root -exec touch -h -d @${sourceDateEpoch} {} +
       bytes=$(du -sb root | cut -f1)
       blocks=$(( (bytes + ${toString filesystemHeadroomBytes} + ${toString (filesystemBlockBytes - 1)}) / ${toString filesystemBlockBytes} ))
@@ -181,6 +187,7 @@ PY
       dumpe2fs -h rootfs.img 2>/dev/null | grep -E '^Filesystem features:' | grep -qw read-only
       debugfs -R 'cat /etc/gitvane/guest-manifest.json' rootfs.img > extracted-manifest.json
       cmp guest-manifest.json extracted-manifest.json
+      ${busybox}/bin/sh ${./guest-lint-smoke.sh} rootfs.img
       gzip -n -9 -c rootfs.img > rootfs.img.gz
       python3 - "$(stat -c %s rootfs.img)" "$(stat -c %s rootfs.img.gz)" <<'PY' > size-report.json
 import json

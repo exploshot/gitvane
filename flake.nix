@@ -108,7 +108,7 @@
         {
           packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
             agent-guest-image = import ./nix/agent-guest-image.nix {
-              inherit pkgs pkgsUnstable system;
+              inherit pkgs pkgsUnstable rustToolchain system;
               nixpkgsRevision = nixpkgs.rev;
             };
             guest-image-report-python = pkgs.python3;

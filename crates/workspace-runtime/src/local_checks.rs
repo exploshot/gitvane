@@ -272,32 +272,44 @@ pub async fn run_review_check_suite_contained(
     let source_available = match review_documents(repo_path, head_oid) {
         Ok(documents) => {
             for ecosystem in DEPENDENCY_ECOSYSTEMS {
-                let manifest = documents
+                let manifests = documents
                     .keys()
-                    .find(|path| path.rsplit('/').next() == Some(ecosystem.manifest_file_name()));
+                    .filter(|path| path.rsplit('/').next() == Some(ecosystem.manifest_file_name()))
+                    .collect::<Vec<_>>();
                 let (dependency_name, lint_name, script) = review_check_names(ecosystem);
-                match manifest {
-                    Some(manifest) => {
-                        let insights = revision::analyze(&documents, &[ecosystem]);
-                        let (status, output_excerpt) = dependency_status(insights);
-                        results.push(LocalCheckResult {
-                            name: dependency_name.to_owned(),
-                            status,
-                            output_excerpt,
-                        });
-                        let directory = manifest.rsplit_once('/').map_or(".", |(parent, _)| parent);
-                        results.push(
-                            run_review_linter(
-                                repo_path, head_oid, lint_name, script, directory, guest,
-                            )
-                            .await?,
-                        );
-                    }
-                    None => {
-                        results.push(unavailable(dependency_name, ECOSYSTEM_UNDETECTED));
-                        results.push(unavailable(lint_name, ECOSYSTEM_UNDETECTED));
+                if manifests.is_empty() {
+                    results.push(unavailable(dependency_name, ECOSYSTEM_UNDETECTED));
+                    results.push(unavailable(lint_name, ECOSYSTEM_UNDETECTED));
+                    continue;
+                }
+                let insights = revision::analyze(&documents, &[ecosystem]);
+                let (status, output_excerpt) = dependency_status(insights);
+                results.push(LocalCheckResult {
+                    name: dependency_name.to_owned(),
+                    status,
+                    output_excerpt,
+                });
+                let mut lint = LocalCheckResult {
+                    name: lint_name.to_owned(),
+                    status: LocalCheckStatus::Passed,
+                    output_excerpt: String::new(),
+                };
+                for manifest in manifests {
+                    let directory = manifest.rsplit_once('/').map_or(".", |(parent, _)| parent);
+                    let result =
+                        run_review_linter(repo_path, head_oid, lint_name, script, directory, guest)
+                            .await?;
+                    append_excerpt(
+                        &mut lint.output_excerpt,
+                        &format!("{directory}: {:?}\n{}\n", result.status, result.output_excerpt),
+                    );
+                    if matches!(&lint.status, LocalCheckStatus::Passed)
+                        && !matches!(&result.status, LocalCheckStatus::Passed)
+                    {
+                        lint.status = result.status;
                     }
                 }
+                results.push(lint);
             }
             true
         }

@@ -13,6 +13,7 @@ use shared_types::{
     LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict,
     MAX_LOCAL_CHECK_OUTPUT_BYTES, RunLocalChecksOutcome,
 };
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Cursor;
@@ -53,6 +54,7 @@ const FAKE_EVENT_WAIT: Duration = Duration::from_secs(5);
 const SCRIPT_OPTION: &str = "-c";
 const ADVISORY_OPERATION: &str = shared_errors::AGENT_LEASE_ADVISORY_OPERATION;
 const NONZERO_EXIT: u8 = 7;
+const SECOND_MANIFEST_DIRECTORY: &str = "two";
 
 fn guest_frame(payload: &[u8]) -> Vec<u8> {
     let mut frame = u32::try_from(payload.len()).expect("frame length").to_be_bytes().to_vec();
@@ -239,7 +241,11 @@ impl Fixture {
         let repository = Repository::init(directory.path()).expect("fixture repository");
         fs::write(directory.path().join(FILE_NAME), FILE_CONTENT).expect("fixture file");
         for (name, content) in files {
-            fs::write(directory.path().join(name), content).expect("fixture source");
+            let path = directory.path().join(name);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("fixture source directory");
+            }
+            fs::write(path, content).expect("fixture source");
         }
         let mut index = repository.index().expect("fixture index");
         index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture");
@@ -302,7 +308,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
+async fn review_start_schedules_dependency_and_linter_checks_with_status_reports() {
     let fixture = Fixture::with_files(&[
         ("Cargo.toml", "[package]\nname = 'fixture'\nversion = '1.0.0'\n"),
         (
@@ -342,6 +348,62 @@ async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
     );
     assert_eq!(fixture.worktree_count(), 0);
     fixture.assert_active_checkout_untouched();
+}
+
+#[tokio::test]
+async fn review_start_schedules_every_manifest_and_propagates_failure() {
+    let fixture = Fixture::with_files(&[
+        ("one/Cargo.toml", "[package]\nname = 'one'\nversion = '1.0.0'\n"),
+        ("two/Cargo.toml", "[package]\nname = 'two'\nversion = '1.0.0'\n"),
+        ("one/package.json", "{\"name\":\"one\",\"version\":\"1.0.0\"}"),
+        ("two/package.json", "{\"name\":\"two\",\"version\":\"1.0.0\"}"),
+    ]);
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::FailSecondPackage);
+    let outcome = run_review_check_suite_contained(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+    )
+    .await
+    .expect("review checks");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    assert_eq!(run.checks.len(), 4);
+    let launches = guest.launches.lock().expect("launches");
+    assert_eq!(launches.len(), 4);
+    for script in ["cargo clippy", "npm run lint"] {
+        let matching = launches
+            .iter()
+            .filter(|args| args.iter().any(|arg| arg.to_string_lossy().contains(script)))
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 2);
+        let directories = matching
+            .iter()
+            .map(|args| args.last().expect("manifest directory").to_string_lossy().into_owned())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(directories, BTreeSet::from(["one".to_owned(), "two".to_owned()]));
+    }
+    assert!(run.checks.iter().any(|check| {
+        check.name == "cargo-lint"
+            && check.output_excerpt.contains("one: Passed")
+            && check.output_excerpt.contains("two: Failed")
+    }));
+    assert!(run.checks.iter().any(|check| {
+        check.name == "npm-lint"
+            && check.output_excerpt.contains("one: Passed")
+            && check.output_excerpt.contains("two: Failed")
+    }));
+    for name in ["cargo-lint", "npm-lint"] {
+        assert!(run.checks.iter().any(|check| {
+            check.name == name
+                && check.status == LocalCheckStatus::Failed { exit_code: i32::from(NONZERO_EXIT) }
+        }));
+    }
+    assert!(matches!(run.verdict, LocalCheckVerdict::Red { .. }));
+    assert_eq!(fixture.worktree_count(), 0);
 }
 
 #[tokio::test]
@@ -446,6 +508,7 @@ async fn missing_repository_reports_unavailable_checks() {
 #[derive(Clone, Copy)]
 enum Mode {
     Exit,
+    FailSecondPackage,
     FailedOutput,
     BootFailure,
     HandshakeFailure,
@@ -535,6 +598,7 @@ impl ContainedWorkerBackend for FakeBackend {
             request: Vec::new(),
             attempted: Arc::clone(&self.attempted),
             sequence: 0,
+            fail: false,
         };
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
     }
@@ -555,6 +619,7 @@ struct FakeSession {
     request: Vec<u8>,
     attempted: Arc<AtomicBool>,
     sequence: usize,
+    fail: bool,
 }
 
 impl ContainedWorkerSession for FakeSession {
@@ -564,6 +629,12 @@ impl ContainedWorkerSession for FakeSession {
 
     fn acknowledge(&mut self, task: &GuestTask) -> ContainedFuture<'_, ()> {
         let written = write_request(&mut self.request, task);
+        if matches!(self.mode, Mode::FailSecondPackage) {
+            self.fail =
+                task.profile().arguments().last().is_some_and(|directory| {
+                    directory.to_string_lossy() == SECOND_MANIFEST_DIRECTORY
+                });
+        }
         if matches!(self.mode, Mode::HandshakeFailure) {
             return Box::pin(async move {
                 written?;
@@ -615,6 +686,15 @@ impl ContainedWorkerSession for FakeSession {
                     outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE },
                 }))
             }),
+            Mode::FailSecondPackage => {
+                let code = if self.fail { i32::from(NONZERO_EXIT) } else { SUCCESS_EXIT_CODE };
+                Box::pin(async move {
+                    Ok(Some(SessionEvent::Exited {
+                        sequence: EXIT_SEQUENCE,
+                        outcome: GuestExit::Code { code },
+                    }))
+                })
+            }
             Mode::Hang => Box::pin(async { std::future::pending().await }),
             Mode::FailedOutput
             | Mode::BootFailure

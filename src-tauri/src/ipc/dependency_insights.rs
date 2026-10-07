@@ -2,7 +2,7 @@ pub use gitvane_core::dependency_corpus::AdvisoryCorpusSync;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::IpcError;
@@ -21,11 +21,7 @@ pub use gitvane_core::dependency_local::MAX_ONLINE_SCAN_ROWS;
 pub const ADVISORY_CORPUS_STATUS_EVENT: &str = "advisory-corpus-status-updated";
 pub const ADVISORY_CORPUS_ERROR_EVENT: &str = "advisory-corpus-sync-failed";
 pub use gitvane_core::dependency_requests::MAX_REQUEST_SELECTIONS;
-const SCHEDULER_GENERATION_STEP: u32 = 1;
-const SCHEDULER_STATUS_LOCK: &str = "advisory scheduler status lock is poisoned";
-const SCHEDULER_GENERATION_EXHAUSTED: &str = "advisory scheduler generation is exhausted";
-
-#[derive(Clone, serde::Serialize, specta::Type)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledCorpusError {
     pub code: crate::error::IpcErrorCode,
@@ -41,42 +37,42 @@ pub struct ScheduledCorpusSnapshot {
     pub error: Option<ScheduledCorpusError>,
 }
 
+impl From<gitvane_core::dependency_corpus::ScheduledCorpusSnapshot<ScheduledCorpusError>>
+    for ScheduledCorpusSnapshot
+{
+    fn from(
+        snapshot: gitvane_core::dependency_corpus::ScheduledCorpusSnapshot<ScheduledCorpusError>,
+    ) -> Self {
+        Self { generation: snapshot.generation, outcome: snapshot.outcome, error: snapshot.error }
+    }
+}
+
 #[derive(Default)]
 pub struct AdvisorySchedulerStatus {
-    latest: Mutex<Option<ScheduledCorpusSnapshot>>,
+    inner: gitvane_core::dependency_corpus::AdvisorySchedulerStatus<ScheduledCorpusError>,
 }
 
 impl AdvisorySchedulerStatus {
+    pub fn from_store(store: &store::SqlStore) -> shared_errors::Result<Self> {
+        Ok(Self {
+            inner: gitvane_core::dependency_corpus::AdvisorySchedulerStatus::from_store(store)?,
+        })
+    }
+
     pub fn latest(&self) -> shared_errors::Result<Option<ScheduledCorpusSnapshot>> {
-        let latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
-        Ok(latest.clone())
+        Ok(self.inner.latest()?.map(Into::into))
     }
 
     pub fn record(
         &self,
         result: &Result<AdvisoryCorpusSyncOutcome, IpcError>,
     ) -> shared_errors::Result<ScheduledCorpusSnapshot> {
-        let mut latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
-        let previous = latest.as_ref().map_or(0, |snapshot| snapshot.generation);
-        let generation = previous
-            .checked_add(SCHEDULER_GENERATION_STEP)
-            .ok_or_else(|| invalid(SCHEDULER_GENERATION_EXHAUSTED))?;
-        let snapshot = match result {
-            Ok(outcome) => {
-                ScheduledCorpusSnapshot { generation, outcome: Some(outcome.clone()), error: None }
-            }
-            Err(error) => ScheduledCorpusSnapshot {
-                generation,
-                outcome: None,
-                error: Some(ScheduledCorpusError {
-                    code: error.code,
-                    message: error.message.clone(),
-                    refusal: error.refusal.clone(),
-                }),
-            },
-        };
-        *latest = Some(snapshot.clone());
-        Ok(snapshot)
+        let converted = result.as_ref().map_err(|error| ScheduledCorpusError {
+            code: error.code,
+            message: error.message.clone(),
+            refusal: error.refusal.clone(),
+        });
+        Ok(self.inner.record(&converted.map(Clone::clone))?.into())
     }
 }
 

@@ -104,7 +104,7 @@ fn empty_arguments() -> Value {
     json!({})
 }
 
-pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
+pub async fn serve(global: &GlobalArgs, host_network_allowed: bool) -> Result<(), Error> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut input = stdin.lock();
@@ -113,7 +113,7 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     while let Some(frame) = read_frame(&mut input)? {
         let oversized = frame.is_err();
         let response = match frame {
-            Ok(bytes) => process(&bytes, global, &tools).await?,
+            Ok(bytes) => process(&bytes, global, &tools, host_network_allowed).await?,
             Err(()) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
         };
         if let Some(response) = response {
@@ -368,6 +368,7 @@ async fn process(
     bytes: &[u8],
     global: &GlobalArgs,
     tools: &[Tool],
+    host_network_allowed: bool,
 ) -> Result<Option<Value>, Error> {
     let value: Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
@@ -393,7 +394,9 @@ async fn process(
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}
         }),
         "tools/list" => json!({"tools": tools}),
-        "tools/call" => return call(id, request.params, global, tools).await.map(Some),
+        "tools/call" => {
+            return call(id, request.params, global, tools, host_network_allowed).await.map(Some);
+        }
         _ => return Ok(Some(rpc_error(id, METHOD_NOT_FOUND, UNKNOWN_METHOD))),
     };
     Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
@@ -408,6 +411,7 @@ async fn call(
     params: Option<Value>,
     global: &GlobalArgs,
     tools: &[Tool],
+    host_network_allowed: bool,
 ) -> Result<Value, Error> {
     let call: ToolCall = match params {
         Some(value) => match serde_json::from_value(value) {
@@ -423,15 +427,16 @@ async fn call(
         Ok(arguments) => arguments,
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
-    let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
-        Ok(mut output) => {
-            if bound_output(&mut output)? {
-                output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
+    let (mut reply, is_error) =
+        match run_tool(&call.name, arguments, global, tools, host_network_allowed).await {
+            Ok(mut output) => {
+                if bound_output(&mut output)? {
+                    output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
+                }
+                (Reply::from_output(&output), output.is_error())
             }
-            (Reply::from_output(&output), output.is_error())
-        }
-        Err(failure) => (Reply::failure(&failure), true),
-    };
+            Err(failure) => (Reply::failure(&failure), true),
+        };
     bound_failure_reply(&mut reply)?;
     tool_response(id, reply, is_error)
 }
@@ -802,6 +807,7 @@ async fn run_tool(
     arguments: Vec<String>,
     global: &GlobalArgs,
     tools: &[Tool],
+    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     let cli = parse_tool(name, arguments, global)?;
     match cli.command {
@@ -813,7 +819,8 @@ async fn run_tool(
             }
             let target = Target::open(&cli.global).await?;
             let output = lease::take_in_process(&target, &owner, &task, |handoff| async move {
-                run_contained(nested.command, &nested.global, Some(handoff)).await
+                run_contained(nested.command, &nested.global, Some(handoff), host_network_allowed)
+                    .await
             })
             .await;
             let closed = target.close().await;
@@ -835,10 +842,11 @@ async fn run_tool(
                 },
                 &cli.global,
                 None,
+                host_network_allowed,
             )
             .await
         }
-        command => run_contained(command, &cli.global, None).await,
+        command => run_contained(command, &cli.global, None, host_network_allowed).await,
     }
 }
 
@@ -846,12 +854,14 @@ async fn run_contained(
     command: Command,
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
+    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     commands::run_with_placement(
         command,
         global,
         git_engine::WorktreePlacement::ContainedInRepository,
         lease,
+        host_network_allowed,
     )
     .await
 }

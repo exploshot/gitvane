@@ -177,8 +177,15 @@ pub fn corpus_status(
 }
 
 pub fn require_online(settings: &DependencyInsightSettings) -> Result<()> {
+    require_online_with_host(settings, false)
+}
+
+pub fn require_online_with_host(
+    settings: &DependencyInsightSettings,
+    host_network_allowed: bool,
+) -> Result<()> {
     settings.validated()?;
-    if !settings.online_scan_enabled || settings.offline_only {
+    if !settings.online_scan_enabled || (settings.offline_only && !host_network_allowed) {
         return Err(Error::DependencyInsights {
             reason: DependencyInsightsRejection::OnlineScanDisabled,
         });
@@ -233,8 +240,9 @@ pub async fn scan(
     directory: &Path,
     settings: &DependencyInsightSettings,
     state: &store::SqlStore,
+    host_network_allowed: bool,
 ) -> Result<DependencyInsightReport> {
-    require_online(settings)?;
+    require_online_with_host(settings, host_network_allowed)?;
     let (_, mut head) = analyze_pair(repo_path, &scope, directory, settings)?;
     let selected = visible_online_rows(&head, visible)?;
     let transport = providers::release::RegistryReleaseTransport::new(
@@ -245,8 +253,11 @@ pub async fn scan(
         if !selected.contains(&index) || row.identity.source != PackageSource::Registry {
             continue;
         }
-        let current = configured_settings(state)?;
-        require_online(&current)?;
+        let mut current = configured_settings(state)?;
+        require_online_with_host(&current, host_network_allowed)?;
+        if host_network_allowed {
+            current.offline_only = false;
+        }
         current.ecosystem_enabled(row.identity.ecosystem)?;
         let key = release_cache_key(row);
         let release = match releases.get(&key) {
@@ -266,6 +277,6 @@ pub async fn scan(
         };
         row.releases = release;
     }
-    require_online(&configured_settings(state)?)?;
+    require_online_with_host(&configured_settings(state)?, host_network_allowed)?;
     report(scope, head)
 }

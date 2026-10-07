@@ -37,8 +37,19 @@ impl Server {
     }
 
     fn start_in(repository: &std::path::Path, data_dir: Option<&std::path::Path>) -> Self {
+        Self::start_in_with_network(repository, data_dir, false)
+    }
+
+    fn start_in_with_network(
+        repository: &std::path::Path,
+        data_dir: Option<&std::path::Path>,
+        allow_network: bool,
+    ) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
         command.arg("--repo").arg(repository).arg("mcp");
+        if allow_network {
+            command.arg("--allow-network");
+        }
         if let Some(data_dir) = data_dir {
             command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir);
         }
@@ -66,6 +77,76 @@ impl Server {
         assert!(bytes > 0, "gv mcp closed before a JSON-RPC response");
         serde_json::from_str(&line).unwrap()
     }
+}
+
+#[test]
+fn mcp_dependency_network_permission_is_host_owned() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("mcp-dependency-data");
+    let mut server = Server::start_in(&fixture.path, Some(&data));
+    let listed = server.send(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("MCP tools");
+    assert!(tools.len() >= 2);
+    for name in ["dependency.corpus.sync", "dependency.corpus.scan"] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).expect("dependency tool");
+        assert!(tool["inputSchema"]["properties"]["allow_network"].is_null());
+        let refused = server.send(&json!({
+            "jsonrpc":"2.0", "id":2, "method":"tools/call",
+            "params":{"name":name,"arguments":{"allow_network":true}}
+        }));
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    }
+    let denied = server.send(&json!({
+        "jsonrpc":"2.0", "id":3, "method":"tools/call",
+        "params":{"name":"dependency.corpus.sync","arguments":{"request":"{}"}}
+    }));
+    assert!(
+        denied["result"]["structuredContent"]["message"]
+            .as_str()
+            .expect("network refusal")
+            .contains("network")
+    );
+    drop(server);
+
+    let sql = store::open_peer_sql_store(&data).expect("dependency settings store");
+    let mut settings = shared_types::AppSettings::default();
+    settings.dependency_insights.online_scan_enabled = true;
+    store::put_app_settings(&sql, &settings).expect("enable online scan feature");
+    drop(sql);
+
+    let mut allowed = Server::start_in_with_network(&fixture.path, Some(&data), true);
+    let invalid_request = allowed.send(&json!({
+        "jsonrpc":"2.0", "id":4, "method":"tools/call",
+        "params":{"name":"dependency.corpus.sync","arguments":{"request":"{}"}}
+    }));
+    let message = invalid_request["result"]["structuredContent"]["message"]
+        .as_str()
+        .expect("request validation");
+    assert!(message.contains("invalid") || message.contains("missing"), "{message}");
+    assert!(!message.contains("network"), "{message}");
+
+    let scan = allowed.send(&json!({
+        "jsonrpc":"2.0", "id":5, "method":"tools/call",
+        "params":{"name":"dependency.corpus.scan","arguments":{"scope":"{}","visible":"[]"}}
+    }));
+    let scan_message =
+        scan["result"]["structuredContent"]["message"].as_str().expect("scan validation");
+    assert!(!scan_message.contains("online_scan_disabled"), "{scan_message}");
+    assert!(!scan_message.contains("network permission"), "{scan_message}");
+    drop(allowed);
+
+    let sql = store::open_peer_sql_store(&data).expect("dependency settings store");
+    settings.dependency_insights.offline_only = false;
+    store::put_app_settings(&sql, &settings).expect("persist network setting");
+    drop(sql);
+    let mut configured = Server::start_in(&fixture.path, Some(&data));
+    let from_settings = configured.send(&json!({
+        "jsonrpc":"2.0", "id":6, "method":"tools/call",
+        "params":{"name":"dependency.corpus.sync","arguments":{"request":"{}"}}
+    }));
+    let configured_message =
+        from_settings["result"]["structuredContent"]["message"].as_str().expect("sync validation");
+    assert!(!configured_message.contains("network permission"), "{configured_message}");
 }
 
 impl Drop for Server {

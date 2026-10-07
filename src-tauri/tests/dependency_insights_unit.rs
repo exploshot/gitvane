@@ -57,6 +57,28 @@ fn scheduled_sync_failure_emits_one_error_event() {
 }
 
 #[test]
+fn scheduled_snapshot_hydrates_gui_status_after_restart() {
+    let directory = tempfile::tempdir().expect("scheduler directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("shared store");
+    let first = AdvisorySchedulerStatus::default();
+    let events: CorpusEventSink = Arc::new(|_| {});
+    emit_scheduled_sync_result(
+        Err(ngg::error::IpcError::not_found("previous failure")),
+        &first,
+        &events,
+        &sql,
+    );
+    drop(first);
+    drop(sql);
+
+    let reopened = store::open_peer_sql_store(directory.path()).expect("reopen shared store");
+    let restored = AdvisorySchedulerStatus::from_store(&reopened).expect("hydrate GUI status");
+    let latest = restored.latest().expect("read GUI status").expect("persisted GUI status");
+    assert_eq!(latest.generation, 1);
+    assert_eq!(latest.error.expect("persisted failure").message, "previous failure");
+}
+
+#[test]
 fn online_scan_selects_only_visible_dependencies_and_refuses_ambiguous_input() {
     let rows = dependency_insights::cargo::analyze_cargo(
         dependency_insights::cargo::CargoAnalysisInput {

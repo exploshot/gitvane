@@ -26,7 +26,6 @@ const INVALID_SYNC: &str = "advisory corpus sync request is invalid";
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const NETWORK_PERMISSION_REQUIRED: &str = "explicit network permission is required";
 const SCHEDULED_UNAVAILABLE: &str = "scheduled advisory corpus snapshot is unavailable";
-const FIRST_SCHEDULER_GENERATION: u64 = 1;
 const REPORT_ROW_LIMIT: usize = 256;
 const REPORT_FINDINGS_PER_ROW: usize = 16;
 const REPORT_FIELD_LIMIT: usize = 160;
@@ -86,8 +85,6 @@ pub enum CorpusCommand {
     Sync {
         #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
         request: String,
-        #[arg(long)]
-        allow_network: bool,
     },
     #[command(about = "Scan selected dependencies for online release updates")]
     Scan {
@@ -95,41 +92,30 @@ pub enum CorpusCommand {
         scope: String,
         #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
         visible: String,
-        #[arg(long)]
-        allow_network: bool,
     },
 }
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
 enum ScheduledStatus {
-    Available { snapshot: serde_json::Value },
-    Unavailable { reason: &'static str },
+    Available {
+        snapshot: gitvane_core::dependency_corpus::ScheduledCorpusSnapshot<
+            gitvane_core::dependency_corpus::ScheduledCorpusError<String>,
+        >,
+    },
+    Unavailable {
+        reason: &'static str,
+    },
 }
 
 fn scheduled_status() -> ScheduledStatus {
     let result = data_dir::app_data_dir()
         .and_then(|directory| store::open_peer_sql_store(&directory))
-        .and_then(|store| store::get_scheduled_advisory_corpus_snapshot(&store));
+        .and_then(|store| gitvane_core::dependency_corpus::read_scheduled_snapshot(&store));
     match result {
-        Ok(Some(snapshot)) if valid_scheduler_snapshot(&snapshot) => {
-            ScheduledStatus::Available { snapshot }
-        }
-        Ok(Some(_)) => ScheduledStatus::Unavailable { reason: SCHEDULED_UNAVAILABLE },
+        Ok(Some(snapshot)) => ScheduledStatus::Available { snapshot },
         Ok(None) | Err(_) => ScheduledStatus::Unavailable { reason: SCHEDULED_UNAVAILABLE },
     }
-}
-
-fn valid_scheduler_snapshot(snapshot: &serde_json::Value) -> bool {
-    let Some(generation) = snapshot.get("generation").and_then(serde_json::Value::as_u64) else {
-        return false;
-    };
-    if generation < FIRST_SCHEDULER_GENERATION || generation > u32::MAX.into() {
-        return false;
-    }
-    let outcome = snapshot.get("outcome").is_some_and(|value| !value.is_null());
-    let error = snapshot.get("error").is_some_and(|value| !value.is_null());
-    outcome != error
 }
 
 fn parse<T: DeserializeOwned>(value: &str, label: &str) -> Result<T, Error> {
@@ -148,14 +134,17 @@ fn configured() -> Result<(std::path::PathBuf, DependencyInsightSettings), Error
     Ok((directory, gitvane_core::dependency_local::configured_settings(&sql)?))
 }
 
-fn network_permission(allowed: bool) -> Result<(), Error> {
-    if !allowed {
+fn network_permission(allowed: bool, configured: &DependencyInsightSettings) -> Result<(), Error> {
+    if !allowed && configured.offline_only {
         return Err(Error::Validation { reason: NETWORK_PERMISSION_REQUIRED.to_owned() });
     }
     Ok(())
 }
 
-pub async fn run_global(command: CorpusCommand) -> Result<Output, Failure> {
+pub async fn run_global(
+    command: CorpusCommand,
+    host_network_allowed: bool,
+) -> Result<Output, Failure> {
     match command {
         CorpusCommand::Status => {
             let (directory, configured) = configured()?;
@@ -163,9 +152,9 @@ pub async fn run_global(command: CorpusCommand) -> Result<Output, Failure> {
             output(STATUS_COMMAND, "status", &result)
         }
         CorpusCommand::Scheduled => output(SCHEDULED_COMMAND, "scheduled", &scheduled_status()),
-        CorpusCommand::Sync { request, allow_network } => {
-            network_permission(allow_network)?;
+        CorpusCommand::Sync { request } => {
             let (directory, configured) = configured()?;
+            network_permission(host_network_allowed, &configured)?;
             let mut request: SyncAdvisoryCorpusRequest = parse(&request, INVALID_SYNC)?;
             for ecosystem in &request.ecosystems {
                 configured.ecosystem_enabled(*ecosystem)?;
@@ -215,7 +204,11 @@ fn text<T: Serialize>(value: &T) -> Result<String, Error> {
     Ok(views::sanitize(&rendered).chars().take(REPORT_FIELD_LIMIT * REPORT_ROW_LIMIT).collect())
 }
 
-pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(
+    command: DependencyCommand,
+    target: &Target,
+    host_network_allowed: bool,
+) -> Result<Output, Failure> {
     let local = target.local()?;
     let root = local.path();
     let _path = root
@@ -266,11 +259,11 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             }
             output(COMPARE_COMMAND, "compare", &result)
         }
-        DependencyCommand::Corpus {
-            command: CorpusCommand::Scan { scope, visible, allow_network },
-        } => {
-            gitvane_core::dependency_local::require_online(&configured)?;
-            network_permission(allow_network)?;
+        DependencyCommand::Corpus { command: CorpusCommand::Scan { scope, visible } } => {
+            gitvane_core::dependency_local::require_online_with_host(
+                &configured,
+                host_network_allowed,
+            )?;
             let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
             let generation = gitvane_core::dependency_requests::begin_online_scan(&scope)?;
             let visible: Vec<DependencyInsightSelector> = parse(&visible, INVALID_VISIBLE)?;
@@ -287,12 +280,13 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 &directory,
                 &configured,
                 &state,
+                host_network_allowed,
             )
             .await?;
             gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
             let result = bounded_report(result);
             output(SCAN_COMMAND, "scan", &result)
         }
-        DependencyCommand::Corpus { command } => run_global(command).await,
+        DependencyCommand::Corpus { command } => run_global(command, host_network_allowed).await,
     }
 }

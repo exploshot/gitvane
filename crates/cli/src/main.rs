@@ -26,8 +26,8 @@ async fn run() -> Result<ExitCode, Error> {
         Err(error) => return usage(&arguments, &error),
     };
     cli.preserve_diff_path_separator(&arguments);
-    if matches!(&cli.command, commands::Command::Mcp) {
-        gitvane_cli::mcp::serve(&cli.global).await?;
+    if let commands::Command::Mcp { allow_network } = &cli.command {
+        gitvane_cli::mcp::serve(&cli.global, *allow_network).await?;
         return Ok(ExitCode::SUCCESS);
     }
     cli.global.interactive_credentials =

@@ -299,7 +299,7 @@ fn scheduled_corpus_reads_persisted_gui_snapshot() {
     let fixture = common::repository();
     let data = fixture.temp.path().join("scheduled-data");
     let store = store::open_peer_sql_store(&data).expect("shared store");
-    let snapshot = json!({"generation":7,"outcome":{"status":"fresh"},"error":null});
+    let snapshot = json!({"generation":7,"outcome":null,"error":{"code":"not_found","message":"scheduled sync failed","refusal":null}});
     store::put_scheduled_advisory_corpus_snapshot(&store, &snapshot).expect("persist snapshot");
     drop(store);
     let (code, scheduled) =
@@ -441,14 +441,29 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
     let unavailable: Value = serde_json::from_slice(&missing_resources.stdout).expect("VM refusal");
     assert_eq!(unavailable["result"]["data"]["data"]["reason"]["kind"], "VmUnavailable");
 
+    let resources = review_resources(fixture.temp.path());
+    let discovered = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["review", "local", "check", "run", "--request", &checks])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
+        .env(RESOURCE_DIR_ENV, &resources)
+        .output()
+        .expect("discovered VM command");
+    assert!(discovered.status.success(), "{}", String::from_utf8_lossy(&discovered.stderr));
+    let discovered: Value = serde_json::from_slice(&discovered.stdout).expect("check run JSON");
+    assert_eq!(discovered["result"]["data"]["kind"], "Started");
+    assert_eq!(discovered["result"]["data"]["data"]["run"]["verdict"]["kind"], "NotRun");
+
     let latest = request(json!({"repository_path":path,"id":REVIEW_ID,"head_oid":second_text}));
-    let (code, absent) = json_command(
+    let (code, unconfigured) = json_command(
         &fixture.path,
         &data,
         &["review", "local", "check", "latest", "--request", &latest],
     );
-    assert_eq!(code, 0, "{absent}");
-    assert!(absent["result"]["data"].is_null());
+    assert_eq!(code, 0, "{unconfigured}");
+    assert_eq!(unconfigured["result"]["data"]["verdict"]["kind"], "NotRun");
 
     let sql = store::open_peer_sql_store(&data).expect("shared SQL store");
     let common = fixture.repo.path().canonicalize().expect("common repository");

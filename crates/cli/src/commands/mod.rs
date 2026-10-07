@@ -101,7 +101,10 @@ pub enum Command {
         command: agent::AgentCommand,
     },
     #[command(about = MCP_ABOUT)]
-    Mcp,
+    Mcp {
+        #[arg(long)]
+        allow_network: bool,
+    },
     #[command(about = PR_ABOUT)]
     Pr {
         #[command(subcommand)]
@@ -364,7 +367,8 @@ pub async fn stream_log_json(
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
-    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None).await
+    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None, false)
+        .await
 }
 
 pub(crate) async fn run_with_placement(
@@ -372,8 +376,9 @@ pub(crate) async fn run_with_placement(
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
+    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
-    if matches!(&command, Command::Mcp) {
+    if matches!(&command, Command::Mcp { .. }) {
         return Err(
             shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into()
         );
@@ -385,13 +390,13 @@ pub(crate) async fn run_with_placement(
         &command
         && !matches!(command, dependency::CorpusCommand::Scan { .. })
     {
-        return dependency::run_global(command.clone()).await;
+        return dependency::run_global(command.clone(), host_network_allowed).await;
     }
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
     }
     let target = Target::open_leased(global, lease).await?;
-    let output = dispatch(command, &target, global, placement).await;
+    let output = dispatch(command, &target, global, placement, host_network_allowed).await;
     let closed = target.close().await;
     Failure::settle(output, closed)
 }
@@ -401,11 +406,14 @@ async fn dispatch(
     target: &Target,
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
+    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     match command {
-        Command::Dependency { command } => dependency::run(command, target).await,
+        Command::Dependency { command } => {
+            dependency::run(command, target, host_network_allowed).await
+        }
         Command::Agent { command } => agent::run(command, target).await,
-        Command::Mcp => {
+        Command::Mcp { .. } => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }
         Command::Pr { command } => pr::run(command, target).await,

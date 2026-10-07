@@ -295,7 +295,7 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
             let sql = sql()?;
             let common = local.common_directory().to_path_buf();
             let data_dir = data_dir::app_data_dir()?;
-            let guest = match resource_dir {
+            let guest = match resource_directory(resource_dir) {
                 Some(resources) => match MicroVmBundle::locate(&resources, &data_dir)
                     .and_then(|bundle| bundle.worker_backend())
                 {

@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 
 use providers::advisory::{
     AdvisoryDownload, AdvisoryTransport, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
 };
 use providers::transport::conditional::ValidatorCache;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, AdvisoryFreshness, CorpusSyncFailure, CorpusSyncFailureReason,
@@ -22,6 +25,84 @@ const OPERATION: &str = "dependency insights";
 const SECONDS_PER_HOUR: u64 = 3_600;
 const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
     Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
+const SCHEDULER_GENERATION_STEP: u32 = 1;
+const SCHEDULER_STATUS_LOCK: &str = "advisory scheduler status lock is poisoned";
+const SCHEDULER_GENERATION_EXHAUSTED: &str = "advisory scheduler generation is exhausted";
+const SCHEDULER_SNAPSHOT_INVALID: &str = "scheduled advisory corpus snapshot is invalid";
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduledCorpusError<C> {
+    pub code: C,
+    pub message: String,
+    pub refusal: Option<shared_types::ipc_refusal::IpcRefusal>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduledCorpusSnapshot<E> {
+    pub generation: u32,
+    pub outcome: Option<AdvisoryCorpusSyncOutcome>,
+    pub error: Option<E>,
+}
+
+pub struct AdvisorySchedulerStatus<E> {
+    latest: StdMutex<Option<ScheduledCorpusSnapshot<E>>>,
+}
+
+impl<E> Default for AdvisorySchedulerStatus<E> {
+    fn default() -> Self {
+        Self { latest: StdMutex::new(None) }
+    }
+}
+
+impl<E: Clone> AdvisorySchedulerStatus<E> {
+    pub fn latest(&self) -> shared_errors::Result<Option<ScheduledCorpusSnapshot<E>>> {
+        let latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
+        Ok(latest.clone())
+    }
+
+    pub fn record(
+        &self,
+        result: &Result<AdvisoryCorpusSyncOutcome, E>,
+    ) -> shared_errors::Result<ScheduledCorpusSnapshot<E>> {
+        let mut latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
+        let previous = latest.as_ref().map_or(0, |snapshot| snapshot.generation);
+        let generation = previous
+            .checked_add(SCHEDULER_GENERATION_STEP)
+            .ok_or_else(|| invalid(SCHEDULER_GENERATION_EXHAUSTED))?;
+        let snapshot = match result {
+            Ok(outcome) => {
+                ScheduledCorpusSnapshot { generation, outcome: Some(outcome.clone()), error: None }
+            }
+            Err(error) => {
+                ScheduledCorpusSnapshot { generation, outcome: None, error: Some(error.clone()) }
+            }
+        };
+        *latest = Some(snapshot.clone());
+        Ok(snapshot)
+    }
+}
+
+impl<E: Clone + DeserializeOwned> AdvisorySchedulerStatus<E> {
+    pub fn from_store(store: &store::SqlStore) -> shared_errors::Result<Self> {
+        Ok(Self { latest: StdMutex::new(read_scheduled_snapshot(store)?) })
+    }
+}
+
+pub fn read_scheduled_snapshot<E: DeserializeOwned>(
+    store: &store::SqlStore,
+) -> shared_errors::Result<Option<ScheduledCorpusSnapshot<E>>> {
+    let Some(value) = store::get_scheduled_advisory_corpus_snapshot(store)? else {
+        return Ok(None);
+    };
+    let snapshot: ScheduledCorpusSnapshot<E> =
+        serde_json::from_value(value).map_err(|_| invalid(SCHEDULER_SNAPSHOT_INVALID))?;
+    if snapshot.generation == 0 || snapshot.outcome.is_some() == snapshot.error.is_some() {
+        return Err(invalid(SCHEDULER_SNAPSHOT_INVALID));
+    }
+    Ok(Some(snapshot))
+}
 
 fn invalid(detail: &str) -> Error {
     Error::DependencyInsights {

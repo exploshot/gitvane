@@ -9,7 +9,7 @@ const WORKTREE_REMOVE_DIRTY_MESSAGE: &str =
     "the worktree has uncommitted changes and was not removed";
 const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not removed";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
     AgentBusUnknownPrincipal,

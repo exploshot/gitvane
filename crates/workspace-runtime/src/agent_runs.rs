@@ -296,6 +296,7 @@ pub struct RunServices {
     pool_wait_for_cooling: bool,
     admission: Arc<Mutex<()>>,
     reconciled: Arc<AtomicBool>,
+    reconcile_lock: Arc<AsyncMutex<()>>,
     dispatch_lock: Arc<AsyncMutex<()>>,
     queue_worker_started: Arc<AtomicBool>,
     queue_notify: Arc<Notify>,
@@ -338,6 +339,12 @@ pub struct RunServices {
     fallback_after_account_acquire: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReconcileScope {
+    All,
+    Blocked,
 }
 
 impl RunServices {
@@ -445,6 +452,7 @@ impl RunServices {
             pool_wait_for_cooling: true,
             admission: Arc::new(Mutex::new(())),
             reconciled: Arc::new(AtomicBool::new(false)),
+            reconcile_lock: Arc::new(AsyncMutex::new(())),
             dispatch_lock: Arc::new(AsyncMutex::new(())),
             queue_worker_started: Arc::new(AtomicBool::new(false)),
             queue_notify: Arc::new(Notify::new()),
@@ -2970,9 +2978,20 @@ impl RunServices {
     }
 
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
-        let recovery_pending = self.retry_unsettled_microvm_recoveries().await?;
-        let direct_recovery_pending = self.retry_terminal_direct_recoveries().await?;
-        if self.reconciled.load(Ordering::Acquire) {
+        self.reconcile_inner(ReconcileScope::All).await
+    }
+
+    async fn reconcile_inner(&self, scope: ReconcileScope) -> Result<agents::ReconcileReport> {
+        let _reconcile = self.reconcile_lock.lock().await;
+        let (recovery_pending, direct_recovery_pending) = if scope == ReconcileScope::All {
+            (
+                self.retry_unsettled_microvm_recoveries().await?,
+                self.retry_terminal_direct_recoveries().await?,
+            )
+        } else {
+            (false, false)
+        };
+        if scope == ReconcileScope::All && self.reconciled.load(Ordering::Acquire) {
             self.reconcile_terminal_recovery().await;
             self.retry_pending_recovery_proofs().await;
         }
@@ -2985,6 +3004,10 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for mut record in page.rows {
+                if scope == ReconcileScope::Blocked && record.run.state != RunState::RecoveryBlocked
+                {
+                    continue;
+                }
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
                 let mut unavailable =
                     self.admit_record(&record).is_err() || self.worktree_changed(&record);
@@ -3205,28 +3228,31 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
-                    match self.current_account_pool() {
-                        Ok(Some(pool)) => {
-                            if let Err(error) = pool.reconcile(&live_agents) {
-                                eprintln!("agent run account reconciliation failed: {error}");
+                    if scope == ReconcileScope::All {
+                        match self.current_account_pool() {
+                            Ok(Some(pool)) => {
+                                if let Err(error) = pool.reconcile(&live_agents) {
+                                    eprintln!("agent run account reconciliation failed: {error}");
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                eprintln!("agent run account pool unavailable: {error}");
                             }
                         }
-                        Ok(None) => {}
-                        Err(error) => {
-                            eprintln!("agent run account pool unavailable: {error}");
+                        self.reconciled.store(true, Ordering::Release);
+                        #[cfg(feature = "test-support")]
+                        self.state_notify.notify_waiters();
+                        if queued
+                            || waiting
+                            || report.blocked > 0
+                            || recovery_pending
+                            || direct_recovery_pending
+                            || !self.pending_recovery_proofs.lock().await.is_empty()
+                        {
+                            self.start_queue_worker();
+                            self.queue_notify.notify_one();
                         }
-                    }
-                    self.reconciled.store(true, Ordering::Release);
-                    #[cfg(feature = "test-support")]
-                    self.state_notify.notify_waiters();
-                    if queued
-                        || waiting
-                        || recovery_pending
-                        || direct_recovery_pending
-                        || !self.pending_recovery_proofs.lock().await.is_empty()
-                    {
-                        self.start_queue_worker();
-                        self.queue_notify.notify_one();
                     }
                     return Ok(report);
                 }
@@ -3253,8 +3279,21 @@ impl RunServices {
                     eprintln!("agent run direct retirement retry failed: {error}");
                 }
                 let interval = match services.drain_queue().await {
-                    Ok(true) => QUEUE_RETRY_INTERVAL,
-                    Ok(false) => QUEUE_IDLE_INTERVAL,
+                    Ok((queued, blocked)) => {
+                        let recovery = if blocked {
+                            services.reconcile_inner(ReconcileScope::Blocked).await.map(|_| ())
+                        } else {
+                            Ok(())
+                        };
+                        match recovery {
+                            Ok(()) if queued => QUEUE_RETRY_INTERVAL,
+                            Ok(()) => QUEUE_IDLE_INTERVAL,
+                            Err(error) => {
+                                eprintln!("agent run blocked recovery retry failed: {error}");
+                                QUEUE_RETRY_INTERVAL
+                            }
+                        }
+                    }
                     Err(error) => {
                         eprintln!("agent run queue dispatch failed: {error}");
                         QUEUE_RETRY_INTERVAL
@@ -3268,16 +3307,19 @@ impl RunServices {
         });
     }
 
-    async fn drain_queue(&self) -> Result<bool> {
+    async fn drain_queue(&self) -> Result<(bool, bool)> {
         let mut cursor = None;
         let mut queued = Vec::new();
         let mut pending = false;
+        let mut blocked = false;
         loop {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for record in page.rows {
                 if record.run.state == RunState::Queued {
                     queued.push(record);
+                } else if record.run.state == RunState::RecoveryBlocked {
+                    blocked = true;
                 } else if record.run.state == RunState::WaitingForAccount {
                     let now = now_ms()?;
                     if self.admit_record(&record).is_err() || self.worktree_changed(&record) {
@@ -3357,7 +3399,7 @@ impl RunServices {
                 }
             }
         }
-        Ok(pending)
+        Ok((pending, blocked))
     }
 
     async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {

@@ -602,6 +602,7 @@ pub async fn confirm_stack_import_impl(
                 preview,
                 choices,
                 observations,
+                None,
             )
         },
     )

@@ -1248,10 +1248,14 @@ pub fn confirm_stack_import_impl(
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
     provider_observations: ImportProviderObservations,
-    expected_revision: i64,
+    previewed_revision: Option<i64>,
 ) -> shared_errors::Result<StackImportOutcome> {
     let StackExecutionScope { services, store, canonical } = scope;
     let workspace = restack_workspace(&canonical)?;
+    let expected_revision = match previewed_revision {
+        Some(revision) => revision,
+        None => block_on(store.stack_revision(workspace.repository_identity.clone()))?,
+    };
     let existing_stacks = stacks_for_repository(services, &store, &workspace.repository_identity)?;
     let request = git_engine::ForeignStackImportRequest {
         repo_path: &workspace.repo_path,

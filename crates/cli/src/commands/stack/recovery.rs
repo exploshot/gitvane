@@ -530,7 +530,7 @@ pub async fn import(
                 preview,
                 choices,
                 observations,
-                confirmation.store_revision,
+                Some(confirmation.store_revision),
             )
         })
         .await?;

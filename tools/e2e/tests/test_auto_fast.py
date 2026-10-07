@@ -487,24 +487,137 @@ else:
                     with patch.object(auto_fast_full.os, 'getuid', return_value=os.getuid() + 1):
                         self.assertEqual(app_runner.scan_runner_processes(token), [])
 
-    def test_host_audit_reports_detached_child_without_signalling_scanned_pid(self):
+    def test_linux_process_scan_discards_pid_reused_while_reading_token(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            owned = root / '99999991'
+            owned.mkdir()
+            (owned / 'environ').write_bytes(f'{app_runner.RUN_TOKEN_ENV}={token}\0'.encode())
+            stat = owned / 'stat'
+            stat.write_text('99999991 (owned) ' + ' '.join(['S', *(['0'] * 18), '123']))
+            original_read = Path.read_bytes
+            start_times = iter((b'123', b'456'))
+
+            def read_bytes(path):
+                if path == stat:
+                    started = next(start_times)
+                    return b'99999991 (owned) ' + b' '.join([b'S', *([b'0'] * 18), started])
+                return original_read(path)
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        self.assertEqual(app_runner.scan_runner_processes(token), [])
+
+    def test_host_audit_terminates_detached_child_and_still_fails(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         orphan = app_runner.ProcessIdentity(42, 'started', 'helper')
-        with patch.object(app_runner, 'scan_runner_processes', return_value=[orphan]) as scan:
-            with patch.object(app_runner.os, 'kill') as kill:
-                with self.assertRaises(app_runner.HostProcessOrphans) as caught:
-                    app_runner.audit_host_processes(token)
-        scan.assert_called_once_with(token)
-        kill.assert_not_called()
+        table = {42: (orphan.started, token)}
+
+        def scan(value):
+            return [orphan] if table.get(orphan.pid) == (orphan.started, value) else []
+
+        def kill(pid, signum):
+            if signum == signal.SIGKILL:
+                table.pop(pid)
+
+        with patch.object(app_runner, 'SHUTDOWN_SECONDS', 0):
+            with patch.object(app_runner, 'scan_runner_processes', side_effect=scan) as scanned:
+                with patch.object(app_runner.os, 'kill', side_effect=kill) as signalled:
+                    with patch.object(app_runner, 'reap_owned_child'):
+                        with patch.object(app_runner.time, 'sleep') as slept:
+                            with self.assertRaises(app_runner.HostProcessOrphans) as caught:
+                                app_runner.audit_host_processes(token)
+        self.assertGreaterEqual(scanned.call_count, 4)
+        self.assertEqual([call.args for call in signalled.call_args_list],
+                         [(42, signal.SIGTERM), (42, signal.SIGKILL)])
+        slept.assert_not_called()
+        self.assertEqual(table, {})
         self.assertEqual(caught.exception.processes, (orphan,))
+
+    def test_host_audit_terminates_every_scanned_process(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        orphans = [app_runner.ProcessIdentity(42, 'first'), app_runner.ProcessIdentity(43, 'second')]
+        table = {process.pid: (process.started, token) for process in orphans}
+
+        def scan(value):
+            return [process for process in orphans
+                    if table.get(process.pid) == (process.started, value)]
+
+        def kill(pid, signum):
+            table.pop(pid)
+
+        with patch.object(app_runner, 'scan_runner_processes', side_effect=scan):
+            with patch.object(app_runner.os, 'kill', side_effect=kill) as signalled:
+                with patch.object(app_runner, 'reap_owned_child'):
+                    with self.assertRaises(app_runner.HostProcessOrphans) as caught:
+                        app_runner.audit_host_processes(token)
+        self.assertEqual([call.args for call in signalled.call_args_list],
+                         [(42, signal.SIGTERM), (43, signal.SIGTERM)])
+        self.assertEqual(table, {})
+        self.assertEqual(caught.exception.processes, tuple(orphans))
+
+    def test_host_audit_rechecks_start_time_and_token_before_each_signal(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        orphan = app_runner.ProcessIdentity(42, 'started', 'helper')
+        replacement = app_runner.ProcessIdentity(42, 'replacement', 'unrelated')
+        cases = ((2, (replacement.started, token), []),
+                 (4, (orphan.started, 'other-token'), [signal.SIGTERM]))
+        for change_at, replacement_identity, expected in cases:
+            with self.subTest(change_at=change_at):
+                table = {42: (orphan.started, token)}
+                scans = 0
+
+                def scan(value):
+                    nonlocal scans
+                    scans += 1
+                    if scans == change_at:
+                        table[42] = replacement_identity
+                    return [orphan] if table.get(orphan.pid) == (orphan.started, value) else []
+
+                with patch.object(app_runner, 'SHUTDOWN_SECONDS', 0):
+                    with patch.object(app_runner, 'scan_runner_processes', side_effect=scan):
+                        with patch.object(app_runner.os, 'kill') as kill:
+                            with patch.object(app_runner, 'reap_owned_child'):
+                                with patch.object(app_runner.time, 'sleep') as slept:
+                                    with self.assertRaises(app_runner.HostProcessOrphans):
+                                        app_runner.audit_host_processes(token)
+                self.assertEqual([call.args[1] for call in kill.call_args_list], expected)
+                slept.assert_not_called()
+
+    def test_linux_reaps_only_matching_adopted_zombie(self):
+        identity = app_runner.ProcessIdentity(42, '123')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / '42'
+            child.mkdir()
+            stat = child / 'stat'
+
+            def write_stat(started, parent):
+                stat.write_bytes(b'42 (child) ' + b' '.join([
+                    b'Z', str(parent).encode(), *([b'0'] * 17), started.encode(),
+                ]))
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(app_runner.os, 'waitpid') as waitpid:
+                        write_stat('123', os.getpid())
+                        app_runner.reap_owned_child(identity)
+                        write_stat('456', os.getpid())
+                        app_runner.reap_owned_child(identity)
+                        write_stat('123', os.getpid() + 1)
+                        app_runner.reap_owned_child(identity)
+        waitpid.assert_called_once_with(42, os.WNOHANG)
 
     def test_host_audit_includes_surviving_group_and_detached_child(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         orphan = app_runner.ProcessIdentity(42, 'Wed Oct 7 12:00:00 2026', 'ssh -N example.test')
-        with patch.object(app_runner, 'scan_runner_processes', return_value=[orphan]):
+        with patch.object(app_runner, 'scan_runner_processes', side_effect=[[orphan], []]):
             with patch.object(app_runner.os, 'kill') as kill:
-                with self.assertRaises(app_runner.HostProcessOrphans) as caught:
-                    app_runner.audit_host_processes(token, 99)
+                with patch.object(app_runner, 'reap_owned_child'):
+                    with self.assertRaises(app_runner.HostProcessOrphans) as caught:
+                        app_runner.audit_host_processes(token, 99)
         kill.assert_not_called()
         self.assertEqual(caught.exception.group, 99)
         self.assertEqual(caught.exception.processes, (orphan,))
@@ -512,16 +625,19 @@ else:
         self.assertIn('PID 42: ssh -N example.test', str(caught.exception))
 
     @unittest.skipUnless(sys.platform == 'darwin', 'macOS has no child subreaper')
-    def test_mac_runner_rejects_detached_child_outside_owned_group(self):
+    def test_mac_runner_terminates_detached_child_outside_owned_group(self):
         with tempfile.TemporaryDirectory() as directory:
             environment, fixture, app, state = self.fake_runner(directory)
             child_code = '\n'.join([
-                'import os, time',
+                'import os, signal, time',
                 'from pathlib import Path',
                 'state=Path(os.environ["FAKE_E2E_STATE"])',
                 'state.joinpath("child-token").write_text(os.environ["GITVANE_E2E_RUN_TOKEN"])',
-                'while not state.joinpath("release-detached").exists(): time.sleep(0.02)',
-                'state.joinpath("detached-exited").write_text("yes")',
+                'def stop(*_):',
+                '    state.joinpath("detached-exited").write_text("yes")',
+                '    raise SystemExit',
+                'signal.signal(signal.SIGTERM, stop)',
+                'while True: time.sleep(0.02)',
             ])
             app.write_text(
                 f'#!{sys.executable}\nimport os, signal, subprocess, sys\nfrom pathlib import Path\n'
@@ -540,21 +656,15 @@ else:
                 self.assertTrue((state / 'child-token').exists())
                 return connection, driver
 
-            try:
-                with patch.dict(os.environ, environment, clear=True):
-                    with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
-                        with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
-                            with patch.object(auto_fast_full, 'wait_for_bridge', side_effect=wait_for_child):
-                                with self.assertRaises(app_runner.HostProcessOrphans) as caught:
-                                    auto_fast_full.run_fast(fixture, app)
-                self.assertIn(int((state / 'detached').read_text()),
-                              [process.pid for process in caught.exception.processes])
-            finally:
-                (state / 'release-detached').touch()
+            with patch.dict(os.environ, environment, clear=True):
+                with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                    with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                        with patch.object(auto_fast_full, 'wait_for_bridge', side_effect=wait_for_child):
+                            with self.assertRaises(app_runner.HostProcessOrphans) as caught:
+                                auto_fast_full.run_fast(fixture, app)
+            self.assertIn(int((state / 'detached').read_text()),
+                          [process.pid for process in caught.exception.processes])
             self.assertEqual((state / 'child-token').read_text(), (state / 'detached-token').read_text())
-            deadline = time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS
-            while not (state / 'detached-exited').exists() and time.monotonic() < deadline:
-                time.sleep(SIGNAL_TEST_POLL_SECONDS)
             self.assertTrue((state / 'detached-exited').exists())
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'requires Linux child subreaper')
@@ -604,7 +714,7 @@ else:
         status.assert_called_once_with(process)
         process.poll.assert_not_called()
 
-    def test_stop_app_reaps_leader_only_after_group_and_child_cleanup(self):
+    def test_stop_app_reaps_leader_only_after_group_and_token_audit(self):
         process = Mock(pid=42)
         events = []
         process.wait.side_effect = lambda **_: events.append('reap')
@@ -613,13 +723,11 @@ else:
                 with patch.object(app_runner.os, 'killpg', side_effect=lambda _, signum: events.append(signum)):
                     with patch.object(app_runner, 'group_has_live_members',
                                       side_effect=lambda _: events.append('group') or False):
-                        with patch.object(app_runner, 'stop_direct_children',
-                                          side_effect=lambda _: events.append('children') or []):
-                            with patch.object(app_runner, 'audit_host_processes',
-                                              side_effect=lambda *_: events.append('audit')):
-                                with patch.object(app_runner.sys, 'platform', 'linux'):
-                                    app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
-        self.assertEqual(events, ['owned', signal.SIGTERM, 'group', 'children', 'audit', 'reap'])
+                        with patch.object(app_runner, 'audit_host_processes',
+                                          side_effect=lambda *_: events.append('audit')):
+                            with patch.object(app_runner.sys, 'platform', 'linux'):
+                                app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+        self.assertEqual(events, ['owned', signal.SIGTERM, 'group', 'audit', 'reap'])
 
     def test_linux_group_scan_ignores_unreaped_leader_but_sees_live_member(self):
         leader = [b'Z', b'1', b'42']
@@ -630,15 +738,21 @@ else:
             with patch.object(app_runner, 'linux_processes', return_value=iter([(42, leader)])):
                 self.assertFalse(app_runner.group_has_live_members(42))
 
-    def test_detached_direct_child_is_signalled_and_reaped(self):
-        with patch.object(app_runner, 'linux_direct_children',
-                          side_effect=[[(43, 'S')], [(43, 'Z')], []]):
-            with patch.object(app_runner.os, 'kill') as kill:
-                with patch.object(app_runner.os, 'waitpid') as waitpid:
-                    with patch.object(app_runner.time, 'sleep'):
-                        self.assertEqual(app_runner.stop_direct_children(42), [])
-        kill.assert_called_once_with(43, signal.SIGTERM)
-        waitpid.assert_called_once_with(43, os.WNOHANG)
+    def test_stop_app_leaves_unrelated_direct_child_alone(self):
+        process = Mock(pid=42)
+        unrelated = [b'S', str(os.getpid()).encode(), b'43']
+        with patch.object(app_runner, 'SHUTDOWN_SECONDS', 0):
+            with patch.object(app_runner, 'app_exit_status', return_value=None):
+                with patch.object(app_runner.os, 'killpg'):
+                    with patch.object(app_runner, 'group_has_live_members', return_value=False):
+                        with patch.object(app_runner, 'linux_processes',
+                                          side_effect=lambda: iter([(43, unrelated)])):
+                            with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
+                                with patch.object(app_runner.os, 'kill') as kill:
+                                    with patch.object(app_runner.time, 'sleep') as slept:
+                                        app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+        kill.assert_not_called()
+        slept.assert_not_called()
 
     def test_make_fast_target_quotes_app_binary_from_environment(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1007,7 +1121,6 @@ else:
                                 with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process):
                                     with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
                                         with (patch.object(app_runner, 'group_has_live_members', return_value=False),
-                                              patch.object(app_runner, 'stop_direct_children', return_value=[]),
                                               patch.object(app_runner, 'scan_runner_processes', return_value=[]),
                                               patch.object(app_runner, 'app_exit_status', return_value=None)):
                                             with self.assertRaises(SystemExit) as exited:
@@ -1052,10 +1165,9 @@ else:
         with patch.object(auto_fast_full.sys, 'platform', 'linux'):
             with patch.object(auto_fast_full.os, 'killpg') as killpg:
                 with patch.object(app_runner, 'group_has_live_members', return_value=False):
-                    with patch.object(app_runner, 'stop_direct_children', return_value=[]):
-                        with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
-                            with patch.object(app_runner, 'app_exit_status', return_value=None):
-                                app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+                    with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
+                        with patch.object(app_runner, 'app_exit_status', return_value=None):
+                            app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
         process.wait.assert_called_once_with(timeout=app_runner.SHUTDOWN_SECONDS)
         self.assertEqual([call.args[1] for call in killpg.call_args_list],
                          [signal.SIGTERM])
@@ -1082,11 +1194,10 @@ else:
         with patch.object(app_runner, 'SHUTDOWN_SECONDS', 0):
             with patch.object(app_runner.os, 'killpg') as killpg:
                 with patch.object(app_runner, 'group_has_live_members', return_value=True):
-                    with patch.object(app_runner, 'stop_direct_children', return_value=[]):
-                        with patch.object(app_runner, 'scan_runner_processes', return_value=[]) as scan:
-                            with self.assertRaises(app_runner.HostProcessOrphans) as caught:
-                                with patch.object(app_runner, 'app_exit_status', return_value=None):
-                                    app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+                    with patch.object(app_runner, 'scan_runner_processes', return_value=[]) as scan:
+                        with self.assertRaises(app_runner.HostProcessOrphans) as caught:
+                            with patch.object(app_runner, 'app_exit_status', return_value=None):
+                                app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
         self.assertEqual([call.args for call in killpg.call_args_list],
                          [(42, signal.SIGTERM), (42, signal.SIGKILL)])
         scan.assert_called_once_with(TEST_RUN_TOKEN)
@@ -1106,11 +1217,10 @@ else:
         process.wait.side_effect = subprocess.TimeoutExpired('app', app_runner.SHUTDOWN_SECONDS)
         with patch.object(app_runner.os, 'killpg'):
             with patch.object(app_runner, 'group_has_live_members', return_value=False):
-                with patch.object(app_runner, 'stop_direct_children', return_value=[]):
-                    with patch.object(app_runner, 'audit_host_processes') as audit:
-                        with self.assertRaises(subprocess.TimeoutExpired):
-                            with patch.object(app_runner, 'app_exit_status', return_value=None):
-                                app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+                with patch.object(app_runner, 'audit_host_processes') as audit:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        with patch.object(app_runner, 'app_exit_status', return_value=None):
+                            app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
         audit.assert_called_once_with(TEST_RUN_TOKEN, None)
 
     def test_stop_app_terminates_owned_child_after_parent_exits(self):

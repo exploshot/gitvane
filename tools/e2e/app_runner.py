@@ -170,38 +170,6 @@ def group_has_live_members(pgid):
                if len(parts := line.split()) == 2)
 
 
-def linux_direct_children(leader_pid):
-    own_pid = os.getpid()
-    return [(pid, fields[LINUX_PROC_STATE_FIELD].decode())
-            for pid, fields in linux_processes()
-            if pid != leader_pid and int(fields[LINUX_PROC_PARENT_FIELD]) == own_pid]
-
-
-def stop_direct_children(leader_pid):
-    for signum in (signal.SIGTERM, signal.SIGKILL):
-        deadline = time.monotonic() + SHUTDOWN_SECONDS
-        while True:
-            children = linux_direct_children(leader_pid)
-            if not children:
-                return []
-            for pid, state in children:
-                if state in DEAD_PROCESS_STATES:
-                    try:
-                        os.waitpid(pid, os.WNOHANG)
-                    except ChildProcessError:
-                        pass
-                else:
-                    try:
-                        os.kill(pid, signum)
-                    except ProcessLookupError:
-                        pass
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            time.sleep(min(POLL_SECONDS, remaining))
-    return [ProcessIdentity(pid, '') for pid, _ in linux_direct_children(leader_pid)]
-
-
 def scan_runner_processes(token):
     own_pid = os.getpid()
     if sys.platform.startswith('linux'):
@@ -216,9 +184,11 @@ def scan_runner_processes(token):
             try:
                 if entry.stat().st_uid != os.getuid():
                     continue
+                before = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
                 if assignment in (entry / 'environ').read_bytes().split(b'\0'):
-                    fields = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                    offenders.append(ProcessIdentity(pid, fields[LINUX_PROC_START_FIELD].decode()))
+                    after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                    if before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]:
+                        offenders.append(ProcessIdentity(pid, after[LINUX_PROC_START_FIELD].decode()))
             except (FileNotFoundError, ProcessLookupError):
                 continue
         return sorted(offenders)
@@ -251,8 +221,55 @@ def wait_for_process_group(pgid, deadline):
         time.sleep(min(POLL_SECONDS, remaining))
 
 
+def process_is_owned(identity, token):
+    return any(process.pid == identity.pid and process.started == identity.started
+               for process in scan_runner_processes(token))
+
+
+def reap_owned_child(identity):
+    if not sys.platform.startswith('linux'):
+        return
+    try:
+        fields = (Path('/proc') / str(identity.pid) / 'stat').read_bytes().rpartition(b') ')[2].split()
+    except (FileNotFoundError, ProcessLookupError):
+        return
+    if (fields[LINUX_PROC_START_FIELD].decode() == identity.started
+            and int(fields[LINUX_PROC_PARENT_FIELD]) == os.getpid()
+            and fields[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES):
+        try:
+            os.waitpid(identity.pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
+
+
+def wait_for_owned_process(identity, token, deadline):
+    while True:
+        if not process_is_owned(identity, token):
+            reap_owned_child(identity)
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        time.sleep(min(POLL_SECONDS, remaining))
+
+
+def stop_owned_process(identity, token):
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        if not process_is_owned(identity, token):
+            reap_owned_child(identity)
+            return
+        try:
+            os.kill(identity.pid, signum)
+        except ProcessLookupError:
+            pass
+        if not wait_for_owned_process(identity, token, time.monotonic() + SHUTDOWN_SECONDS):
+            return
+
+
 def audit_host_processes(token, remaining_group=None):
     orphans = scan_runner_processes(token)
+    for orphan in orphans:
+        stop_owned_process(orphan, token)
     if orphans or remaining_group is not None:
         raise HostProcessOrphans(orphans, remaining_group)
     return []
@@ -263,7 +280,6 @@ def stop_app(process, pgid, token):
         raise ValueError('E2E app process group is not owned by its leader')
     app_exit_status(process)
     group_remains = True
-    children = []
     try:
         try:
             os.killpg(pgid, signal.SIGTERM)
@@ -276,13 +292,9 @@ def stop_app(process, pgid, token):
             except ProcessLookupError:
                 pass
             group_remains = wait_for_process_group(pgid, time.monotonic() + SHUTDOWN_SECONDS)
-        if sys.platform.startswith('linux'):
-            children = stop_direct_children(process.pid)
     finally:
         try:
             audit_host_processes(token, pgid if group_remains else None)
-            if children:
-                raise HostProcessOrphans(children)
         finally:
             if not group_remains:
                 process.wait(timeout=SHUTDOWN_SECONDS)

@@ -1025,7 +1025,7 @@ else:
         self.assertLess(remove.call_args_list[0].args[1], deadline)
         self.assertTrue(all(budget <= deadline for budget in audit_deadlines))
 
-    def test_container_cleanup_reserves_confirmation_after_slow_final_removal(self):
+    def test_container_cleanup_reserves_removal_and_confirmation_after_slow_final_audit(self):
         name = 'gitvane-e2e-012345abcdef'
         clock = [0.0]
         deadline = auto_fast_full.CLEANUP_BUDGET_SECONDS
@@ -1037,6 +1037,8 @@ else:
             removal_deadlines.append(budget)
             if len(removal_deadlines) == 1:
                 return False
+            if clock[0] >= budget:
+                raise RuntimeError('removal exceeded its budget')
             clock[0] = budget
             present[0] = False
             return True
@@ -1047,6 +1049,7 @@ else:
                 raise RuntimeError('confirmation exceeded its budget')
             if budget == removal_deadlines[0]:
                 return []
+            clock[0] = budget
             return [name] if present[0] else []
 
         def advance(seconds):
@@ -1061,7 +1064,10 @@ else:
         self.assertEqual(len(removal_deadlines), 2)
         self.assertLess(removal_deadlines[0], removal_deadlines[1])
         self.assertLess(removal_deadlines[1], deadline)
-        self.assertEqual(audit_deadlines[-2:], [removal_deadlines[1], deadline])
+        self.assertLess(removal_deadlines[0], audit_deadlines[-2])
+        self.assertLess(audit_deadlines[-2], removal_deadlines[1])
+        self.assertEqual(audit_deadlines[-1], deadline)
+        self.assertEqual(clock[0], deadline)
 
     def test_cleanup_reports_container_and_host_audit_failures(self):
         with tempfile.TemporaryDirectory() as directory:

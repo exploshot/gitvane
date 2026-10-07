@@ -81,6 +81,47 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
     }
 }
 
+#[test]
+fn provider_tracker_and_feedback_mcp_tools_advertise_reads_only() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let initialized = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1537, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}
+    }));
+    assert_eq!(initialized["id"], 1537);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1538, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() >= 1);
+    for name in [
+        "account.provider.list",
+        "account.provider.map",
+        "issue.provider.list",
+        "issue.provider.show",
+        "issue.tracker.connections",
+        "issue.tracker.bindings",
+        "issue.tracker.preview",
+        "issue.tracker.assigned",
+        "issue.tracker.open",
+        "issue.tracker.asset",
+        "feedback.kinds",
+    ] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    for name in [
+        "account.provider.connect",
+        "account.provider.disconnect",
+        "account.provider.oauth.availability",
+        "issue.tracker.connect",
+        "issue.tracker.disconnect",
+        "issue.tracker.bind",
+        "issue.tracker.unbind",
+        "feedback.submit",
+    ] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn mcp_broken_stdout_pipe_exits_quietly() {
@@ -708,7 +749,17 @@ fn initialize_and_list_match_the_clap_tree() {
     let actual = listed["result"]["tools"].as_array().unwrap();
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
-    let exclusions = ["mcp"];
+    let exclusions = [
+        "mcp",
+        "account.provider.connect",
+        "account.provider.disconnect",
+        "account.provider.oauth.availability",
+        "issue.tracker.connect",
+        "issue.tracker.disconnect",
+        "issue.tracker.bind",
+        "issue.tracker.unbind",
+        "feedback.submit",
+    ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
         assert!(tree.iter().any(|name| name == excluded), "missing exclusion {excluded}");

@@ -1,10 +1,13 @@
+pub mod account;
 pub mod branch;
 pub mod checkout;
 pub mod commit;
 pub mod conflicts;
 pub mod diff;
+pub mod feedback;
 pub mod graph;
 pub mod history;
+pub mod issue;
 pub mod lease;
 pub mod log;
 pub mod merge;
@@ -82,9 +85,27 @@ const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository comman
 const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
+const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
+const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
+const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = ACCOUNT_ABOUT)]
+    Account {
+        #[command(subcommand)]
+        command: account::AccountCommand,
+    },
+    #[command(about = ISSUE_ABOUT)]
+    Issue {
+        #[command(subcommand)]
+        command: issue::IssueCommand,
+    },
+    #[command(about = FEEDBACK_ABOUT)]
+    Feedback {
+        #[command(subcommand)]
+        command: feedback::FeedbackCommand,
+    },
     #[command(about = MCP_ABOUT)]
     Mcp,
     #[command(about = PR_ABOUT)]
@@ -366,6 +387,12 @@ pub(crate) async fn run_with_placement(
     if let Command::Schema = command {
         return schema::run();
     }
+    let command = match command {
+        Command::Account { command } => return account::run(command).await,
+        Command::Issue { command } => return issue::run(command, global).await,
+        Command::Feedback { command } => return feedback::run(command).await,
+        other => other,
+    };
     let target = Target::open_leased(global, lease).await?;
     let output = dispatch(command, &target, global, placement).await;
     let closed = target.close().await;
@@ -379,6 +406,9 @@ async fn dispatch(
     placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Account { command } => account::run(command).await,
+        Command::Issue { command } => issue::run(command, global).await,
+        Command::Feedback { command } => feedback::run(command).await,
         Command::Mcp => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }

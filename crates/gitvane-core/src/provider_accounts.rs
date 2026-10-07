@@ -1,0 +1,316 @@
+use std::sync::Arc;
+
+use providers::contract::time::{Clock, SystemClock};
+use providers::contract::{
+    auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
+    identity,
+};
+use providers::oauth::secret::OAuthCredentialStore;
+use providers::oauth::session::{MetadataFuture, OAuthMetadataSink};
+use providers::transport::pagination::PageCursor;
+use providers::transport::{
+    ApiClient, HttpTransport, ReqwestTransport, TransportConfig, origin::InstanceOrigin,
+};
+use shared_errors::{Error, Result};
+use shared_types::provider::{
+    ProviderAccount, ProviderAccountView, ProviderConnectRequest, ProviderIssue, ProviderIssuePage,
+    ProviderProfile, ProviderRepository, ProviderTokenKind,
+};
+
+use crate::provider_adapter::{
+    Adapter, AdapterCredential, SessionDependencies, account_registration, headless_token,
+    oauth_refresh_limiter, restore_adapter,
+};
+use crate::provider_commands::{profile_scope, repository_dto, repository_identity};
+
+const ACCOUNT_TABLE: &str = "provider profiles";
+const ACCOUNT_MISSING: &str = "provider account is not configured";
+const PROFILE_MISSING: &str = "Provider profile does not exist";
+const REPOSITORY_PATH_CHANGED: &str = "provider returned a different repository";
+const PENDING_ACCOUNT: &str = "pending";
+const PROFILE_TABLE: &str = "provider_profiles_v1";
+
+struct ProfileMetadataSink {
+    database: Arc<store::SqlStore>,
+}
+
+impl OAuthMetadataSink for ProfileMetadataSink {
+    fn record(
+        &self,
+        scope: identity::AccountScope,
+        record: shared_types::provider::ProviderOAuthGrantRecord,
+    ) -> MetadataFuture<'_> {
+        let database = Arc::clone(&self.database);
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let connection_id = scope.id();
+                let mut profile = store::get_provider_profile(&database, &connection_id)?
+                    .ok_or_else(|| Error::Validation { reason: PROFILE_MISSING.to_owned() })?;
+                profile.oauth = Some(record);
+                store::validate_provider_profile(&profile)?;
+                store::put_provider_profile(&database, &profile)
+            })
+            .await
+            .map_err(|_| Error::Validation {
+                reason: "Provider OAuth metadata task failed".to_owned(),
+            })?
+        })
+    }
+}
+
+pub fn session_dependencies(
+    database: Arc<store::SqlStore>,
+    oauth_credentials: Arc<dyn OAuthCredentialStore>,
+) -> Result<Arc<SessionDependencies>> {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    Ok(Arc::new(SessionDependencies {
+        oauth_credentials,
+        metadata: Arc::new(ProfileMetadataSink { database }),
+        refresh_limiter: oauth_refresh_limiter(Arc::clone(&clock))?,
+        clock,
+    }))
+}
+
+pub struct PreparedConnection {
+    pub account: ProviderAccount,
+    pub profile: ProviderProfile,
+    pub adapter: Adapter,
+}
+
+pub fn connect_transport(request: &ProviderConnectRequest) -> Result<Arc<dyn HttpTransport>> {
+    let config = TransportConfig {
+        proxy: request.proxy.clone(),
+        trusted_root_pem: request
+            .trusted_root_pem
+            .iter()
+            .map(|pem| pem.as_bytes().to_vec())
+            .collect(),
+        ..TransportConfig::default()
+    };
+    Ok(Arc::new(ReqwestTransport::new(config)?))
+}
+
+pub async fn prepare_connection(
+    request: ProviderConnectRequest,
+    transport: Arc<dyn HttpTransport>,
+) -> Result<PreparedConnection> {
+    let api = InstanceOrigin::parse(&request.api_origin)?;
+    let web = InstanceOrigin::parse(&request.web_origin)?;
+    let instance =
+        identity::ProviderInstance::new(request.kind, request.deployment, api.clone(), web);
+    let scope = identity::AccountScope::new(instance, identity::AccountId::new(PENDING_ACCOUNT)?);
+    let scheme = match (request.kind, request.token_kind) {
+        (identity::ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => {
+            AuthScheme::GitLabPrivateToken
+        }
+        _ => AuthScheme::Bearer,
+    };
+    let token = ApiToken::from_secret(request.token.into_bytes())?;
+    let credential = BoundCredential::new(scope, api, scheme, token)?;
+    let (client, login) = ApiClient::new(credential, transport)?.authenticate().await?;
+    let adapter = Adapter::for_kind(request.kind, client)?;
+    let version = adapter.verify_connection().await?;
+    let scope = adapter.scope();
+    let account = ProviderAccount {
+        connection_id: scope.id(),
+        kind: request.kind,
+        deployment: request.deployment,
+        account_id: scope.account().as_str().to_owned(),
+        login,
+        api_origin: scope.instance().origin().canonical(),
+        web_origin: scope.instance().web_origin().canonical(),
+        server_version: version.release().map(str::to_owned),
+    };
+    let profile = ProviderProfile {
+        account: account.clone(),
+        token_kind: request.token_kind,
+        proxy: request.proxy,
+        trusted_root_pem: request.trusted_root_pem,
+        oauth: None,
+    };
+    store::validate_provider_profile(&profile)?;
+    Ok(PreparedConnection { account, profile, adapter })
+}
+
+pub fn persist_pat_profile_with_credential(
+    database: &store::SqlStore,
+    profile: &ProviderProfile,
+    oauth_credentials: &dyn OAuthCredentialStore,
+    save_credential: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let previous = store::get_provider_profile(database, &profile.account.connection_id)?;
+    let previous_scope = match previous.filter(|value| value.oauth.is_some()) {
+        Some(value) => Some(profile_scope(&value)?),
+        None => None,
+    };
+    persist_profile_with_credential(database, profile, || {
+        save_credential()?;
+        if let Some(scope) = previous_scope {
+            oauth_credentials.disconnect(&scope).map_err(|_| Error::Store {
+                operation: "replace_oauth_credential",
+                table: PROFILE_TABLE.into(),
+                detail: "New credential saved, but previous OAuth credential removal failed; reconnect or disconnect to retry".into(),
+            })?;
+        }
+        Ok(())
+    })
+}
+
+pub fn persist_profile_with_credential(
+    database: &store::SqlStore,
+    profile: &ProviderProfile,
+    save_credential: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    store::preflight_provider_profile(database, profile)?;
+    save_credential()?;
+    store::put_provider_profile(database, profile).map_err(|error| Error::Store {
+        operation: "save_provider_profile_after_credential",
+        table: PROFILE_TABLE.into(),
+        detail: format!(
+            "Credential saved, but profile persistence failed; reconnect to retry: {error}"
+        ),
+    })
+}
+
+pub fn disconnect_profile(
+    database: &store::SqlStore,
+    id: &str,
+    credentials: &dyn ApiCredentialStore,
+    oauth_credentials: &dyn OAuthCredentialStore,
+) -> Result<()> {
+    let profile = store::get_provider_profile(database, id)?
+        .ok_or_else(|| Error::Validation { reason: PROFILE_MISSING.to_owned() })?;
+    let scope = profile_scope(&profile)?;
+    credentials.disconnect(&scope)?;
+    if profile.oauth.is_some() {
+        oauth_credentials.disconnect(&scope)?;
+    }
+    store::remove_provider_profile(database, id).map_err(|error| Error::Store {
+        operation: "remove_provider_profile_after_credential",
+        table: PROFILE_TABLE.into(),
+        detail: format!(
+            "Credential removed, but profile removal failed; retry disconnect: {error}"
+        ),
+    })
+}
+
+pub async fn connect(
+    database: &store::SqlStore,
+    request: ProviderConnectRequest,
+) -> Result<ProviderAccountView> {
+    let transport = connect_transport(&request)?;
+    let prepared = prepare_connection(request, transport).await?;
+    persist_pat_profile_with_credential(
+        database,
+        &prepared.profile,
+        &providers::oauth::secret::OsOAuthCredentialStore,
+        || prepared.adapter.save(&OsApiCredentialStore),
+    )?;
+    let record = database
+        .register_provider_account(account_registration(
+            prepared.adapter.scope(),
+            &prepared.account,
+        )?)
+        .await?;
+    Ok(ProviderAccountView::new(prepared.account, record.id.as_str().to_owned()))
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAccount {
+    pub account: ProviderAccount,
+    pub token_kind: ProviderTokenKind,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAccounts {
+    pub accounts: Vec<SavedAccount>,
+    pub unavailable: Vec<SavedAccountUnavailable>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAccountUnavailable {
+    pub connection_id: String,
+    pub detail: String,
+}
+
+pub fn list(store: &store::SqlStore) -> Result<SavedAccounts> {
+    let loaded = store::list_provider_profiles(store)?;
+    Ok(SavedAccounts {
+        accounts: loaded
+            .profiles
+            .into_iter()
+            .map(|profile| SavedAccount {
+                account: profile.account,
+                token_kind: profile.token_kind,
+            })
+            .collect(),
+        unavailable: loaded
+            .unavailable
+            .into_iter()
+            .map(|failure| SavedAccountUnavailable {
+                connection_id: failure.connection_id,
+                detail: failure.error.to_string(),
+            })
+            .collect(),
+    })
+}
+
+pub struct Session {
+    adapter: Adapter,
+}
+
+impl Session {
+    pub async fn open(
+        store: &store::SqlStore,
+        connection_id: &str,
+        supplied: Option<ApiToken>,
+    ) -> Result<Self> {
+        let profile = store::get_provider_profile(store, connection_id)?.ok_or_else(|| {
+            Error::RecordNotFound { table: ACCOUNT_TABLE, detail: ACCOUNT_MISSING.to_owned() }
+        })?;
+        let token = headless_token(&profile, supplied, &OsApiCredentialStore)?;
+        let restored = restore_adapter(&profile, AdapterCredential::Token(token))?;
+        restored.adapter.verify_connection().await?;
+        Ok(Self { adapter: restored.adapter })
+    }
+
+    pub async fn map(&self, full_path: &str) -> Result<ProviderRepository> {
+        let locator = identity::RepositoryLocator::parse(full_path)?;
+        let summary = self.adapter.repository(&locator).await?;
+        if !summary.full_path.eq_ignore_ascii_case(&locator.full_path()) {
+            return Err(Error::Validation { reason: REPOSITORY_PATH_CHANGED.to_owned() });
+        }
+        Ok(repository_dto(&self.adapter.scope().id(), summary))
+    }
+
+    pub async fn issues(
+        &self,
+        repository: ProviderRepository,
+        cursor: Option<String>,
+    ) -> Result<ProviderIssuePage> {
+        let identity = repository_identity(self.adapter.scope(), &repository)?;
+        let cursor = match cursor {
+            Some(cursor) => PageCursor::from_next(&cursor)?,
+            None => PageCursor::First,
+        };
+        let page = self.adapter.list_issues(&identity, cursor).await?;
+        let records = page.items.iter().map(providers::issue_sources::provider).collect();
+        Ok(ProviderIssuePage {
+            items: page.items,
+            records,
+            next_cursor: page.next.map(|url| url.to_string()),
+        })
+    }
+
+    pub async fn issue(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> Result<ProviderIssue> {
+        let identity = repository_identity(self.adapter.scope(), &repository)?;
+        self.adapter.issue(&identity, number).await
+    }
+}

@@ -2,6 +2,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use gitvane_core::provider_adapter::CONFLICT_DETAIL_RETRY_SECONDS;
+use providers::contract::auth::ApiToken;
+use providers::contract::time::Clock;
 use providers::transport::{HttpResponse, ResponseFuture};
 use reqwest::{StatusCode, header::HeaderMap};
 use serde_json::json;

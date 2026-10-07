@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use providers::contract::auth::ApiToken;
+use providers::contract::time::Clock;
 use reqwest::header::HeaderMap;
 use reqwest::{Method, Request, StatusCode};
 use serde_json::{Value, json};

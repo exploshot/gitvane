@@ -1,0 +1,449 @@
+use std::sync::Arc;
+
+use clap::Subcommand;
+use gitvane_core::issue_trackers::{self, TrackerPersistence, TrackerService};
+use serde::Serialize;
+use shared_errors::Error;
+use shared_types::{
+    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerIssueOutcome,
+    TrackerIssuePreview,
+};
+
+use crate::GlobalArgs;
+use crate::commands::account::token;
+use crate::data_dir;
+use crate::reply::{Failure, Output};
+use crate::target::Target;
+
+const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
+const TRACKER_TOKEN_ENV_MISSING: &str = "issue tracker token environment variable is unavailable";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum IssueCommand {
+    #[command(about = "Inspect issues from a connected provider")]
+    Provider {
+        #[command(subcommand)]
+        command: ProviderIssueCommand,
+    },
+    #[command(about = "Manage issue tracker connections and repository bindings")]
+    Tracker {
+        #[command(subcommand)]
+        command: TrackerCommand,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum ProviderIssueCommand {
+    #[command(about = "List issues in a provider repository")]
+    List {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        repository: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        cursor: Option<String>,
+        #[arg(long, value_parser = crate::parse_text)]
+        token_env: Option<String>,
+    },
+    #[command(about = "Show one provider issue")]
+    Show {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        repository: String,
+        number: u64,
+        #[arg(long, value_parser = crate::parse_text)]
+        token_env: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum TrackerCommand {
+    #[command(about = "List configured issue tracker connections")]
+    Connections,
+    #[command(about = "Connect an issue tracker using a token environment variable")]
+    Connect {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        base_url: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        label: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        token_env: String,
+    },
+    #[command(about = "Disconnect an issue tracker")]
+    Disconnect {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+    },
+    #[command(about = "List repository issue tracker bindings")]
+    Bindings {
+        #[arg(long)]
+        refresh: bool,
+    },
+    #[command(about = "Bind issue prefixes to a tracker in this repository")]
+    Bind {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text, required = true)]
+        prefix: Vec<String>,
+    },
+    #[command(about = "Remove a repository issue tracker binding")]
+    Unbind {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+    },
+    #[command(about = "Preview an issue from a repository binding")]
+    Preview {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        issue_id: String,
+    },
+    #[command(about = "List assigned open issues from a tracker project")]
+    Assigned {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        project_key: String,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    #[command(about = "List open issues from a tracker project")]
+    Open {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        project_key: String,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    #[command(about = "Retrieve an issue attachment as base64")]
+    Asset {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        issue_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        asset_id: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum ConnectOutcome {
+    Connected {
+        connection: TrackerConnection,
+    },
+    Partial {
+        connection: TrackerConnection,
+        credentials: &'static str,
+        metadata_error: String,
+        cleanup_error: Option<String>,
+    },
+}
+
+fn tracker_service() -> Result<TrackerService, Failure> {
+    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    Ok(TrackerService::new(store))
+}
+
+fn repository_path(target: &Target) -> Result<String, Failure> {
+    target
+        .local()?
+        .path()
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }.into())
+}
+
+async fn bindings(
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+) -> Result<Vec<RepositoryTrackerBinding>, Error> {
+    tokio::task::spawn_blocking(move || issue_trackers::get_bindings_impl(&store, &repo_path))
+        .await
+        .map_err(|error| Error::Validation { reason: error.to_string() })?
+}
+
+fn issue_line(issue: &TrackerIssuePreview) -> String {
+    let state = match &issue.state {
+        Some(state) => state.name.as_str(),
+        None => "state unavailable",
+    };
+    format!("{}  {}  {}\n", issue.issue_id, state, issue.summary)
+}
+
+fn preview_text(result: &TrackerIssueOutcome) -> String {
+    match result {
+        TrackerIssueOutcome::Found { issue } => issue_line(issue),
+        TrackerIssueOutcome::NotFound { issue_id, .. } => format!("{issue_id}  not found\n"),
+        TrackerIssueOutcome::SignInRequired { connection_id, .. } => {
+            format!("{connection_id}  sign in to preview this issue\n")
+        }
+        TrackerIssueOutcome::Unavailable { issue_id, reason, .. } => {
+            format!("{issue_id}  unavailable: {reason:?}\n")
+        }
+    }
+}
+
+fn issue_list_text(result: &TrackerIssueListOutcome) -> String {
+    match result {
+        TrackerIssueListOutcome::Fresh { issues, .. } => {
+            issues.iter().map(issue_line).collect::<Vec<_>>().join("")
+        }
+        TrackerIssueListOutcome::Stale { issues, reason, .. } => {
+            let mut text = format!("Cached issues; refresh failed: {reason:?}\n");
+            for issue in issues {
+                text.push_str(&issue_line(issue));
+            }
+            text
+        }
+        TrackerIssueListOutcome::Unavailable { reason, .. } => {
+            format!("Issues unavailable: {reason:?}\n")
+        }
+        TrackerIssueListOutcome::MissingMapping { .. } => {
+            "No issue tracker mapping; bind this project to the repository\n".to_owned()
+        }
+    }
+}
+
+pub async fn run(command: IssueCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    match command {
+        IssueCommand::Provider { command } => run_provider(command).await,
+        IssueCommand::Tracker { command } => run_tracker(command, global).await,
+    }
+}
+
+async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    let service = tracker_service()?;
+    match command {
+        TrackerCommand::Connections => {
+            let connections = issue_trackers::list_connections_impl(&service).await?;
+            let text = connections
+                .iter()
+                .map(|connection| {
+                    format!(
+                        "{}  {}  {}\n",
+                        connection.connection_id, connection.label, connection.base_url
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            Output::new("issue.tracker.connections", &connections, text)
+        }
+        TrackerCommand::Connect { connection_id, base_url, label, token_env } => {
+            let token = std::env::var(&token_env).map_err(|_| Error::MissingCredential {
+                host: TRACKER_TOKEN_ENV_MISSING.to_owned(),
+                username: None,
+            })?;
+            let connection = TrackerConnection { connection_id, base_url, label };
+            let outcome = issue_trackers::connect_impl(&service, connection, token).await?;
+            let outcome = match outcome {
+                TrackerPersistence::Connected(connection) => {
+                    ConnectOutcome::Connected { connection }
+                }
+                TrackerPersistence::Partial {
+                    connection,
+                    previously_configured,
+                    metadata_error,
+                    cleanup_error,
+                } => ConnectOutcome::Partial {
+                    connection,
+                    credentials: if previously_configured { "saved" } else { "cleanupUncertain" },
+                    metadata_error: metadata_error.to_string(),
+                    cleanup_error: cleanup_error.map(|error| error.to_string()),
+                },
+            };
+            Output::new(
+                "issue.tracker.connect",
+                &outcome,
+                format!(
+                    "{outcome_kind}\n",
+                    outcome_kind = match &outcome {
+                        ConnectOutcome::Connected { .. } => "Issue tracker connected",
+                        ConnectOutcome::Partial { .. } =>
+                            "Issue tracker connection requires repair",
+                    }
+                ),
+            )
+        }
+        TrackerCommand::Disconnect { connection_id } => {
+            let connection = issue_trackers::list_connections_impl(&service)
+                .await?
+                .into_iter()
+                .find(|connection| connection.connection_id == connection_id)
+                .ok_or_else(|| Error::RecordNotFound {
+                    table: "issue tracker connections",
+                    detail: connection_id,
+                })?;
+            issue_trackers::disconnect_impl(&service, connection.clone()).await?;
+            Output::new(
+                "issue.tracker.disconnect",
+                &connection,
+                "Issue tracker disconnected\n".to_owned(),
+            )
+        }
+        command => {
+            let target = Target::open(global).await?;
+            let output = run_repository_tracker(command, &service, &target).await;
+            Failure::settle(output, target.close().await)
+        }
+    }
+}
+
+async fn run_repository_tracker(
+    command: TrackerCommand,
+    service: &TrackerService,
+    target: &Target,
+) -> Result<Output, Failure> {
+    let repo_path = repository_path(target)?;
+    match command {
+        TrackerCommand::Bindings { refresh } => {
+            let candidates = bindings(service.store(), repo_path.clone()).await?;
+            if refresh {
+                service.refresh_project_lists(&candidates).await;
+            }
+            let result = service.verify_detected_bindings(&repo_path, candidates, !refresh).await?;
+            let text = result
+                .bindings
+                .iter()
+                .map(|binding| {
+                    format!("{}  {}\n", binding.connection_id, binding.prefixes.join(", "))
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            Output::new("issue.tracker.bindings", &result, text)
+        }
+        TrackerCommand::Bind { connection_id, prefix } => {
+            let binding = RepositoryTrackerBinding {
+                repository_path: repo_path,
+                connection_id,
+                prefixes: prefix,
+            };
+            issue_trackers::put_binding_admitted(
+                service,
+                binding.clone(),
+                |store, binding| async move { issue_trackers::put_binding_impl(&store, &binding) },
+            )
+            .await?;
+            Output::new("issue.tracker.bind", &binding, "Issue tracker binding saved\n".to_owned())
+        }
+        TrackerCommand::Unbind { connection_id } => {
+            issue_trackers::remove_binding_admitted(
+                service,
+                repo_path.clone(),
+                connection_id.clone(),
+                |store, repo_path, connection_id| async move {
+                    issue_trackers::remove_binding_impl(&store, &repo_path, &connection_id)
+                },
+            )
+            .await?;
+            Output::new(
+                "issue.tracker.unbind",
+                &connection_id,
+                "Issue tracker binding removed\n".to_owned(),
+            )
+        }
+        TrackerCommand::Preview { connection_id, issue_id } => {
+            let result = issue_trackers::preview_admitted(
+                service,
+                repo_path,
+                connection_id,
+                issue_id,
+                |store, repo_path| async move {
+                    bindings(store, repo_path).await.map_err(Failure::from)
+                },
+            )
+            .await?;
+            Output::new("issue.tracker.preview", &result, preview_text(&result))
+        }
+        TrackerCommand::Assigned { connection_id, project_key, offset } => {
+            let result = issue_trackers::list_assigned_admitted(
+                service,
+                repo_path,
+                connection_id,
+                project_key,
+                offset,
+                bindings,
+            )
+            .await?;
+            Output::new("issue.tracker.assigned", &result, issue_list_text(&result))
+        }
+        TrackerCommand::Open { connection_id, project_key, offset } => {
+            let result = issue_trackers::list_open_admitted(
+                service,
+                repo_path,
+                connection_id,
+                project_key,
+                offset,
+                bindings,
+            )
+            .await?;
+            Output::new("issue.tracker.open", &result, issue_list_text(&result))
+        }
+        TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
+            let bytes = issue_trackers::asset_admitted(
+                service,
+                repo_path,
+                connection_id,
+                issue_id,
+                asset_id,
+                bindings,
+            )
+            .await?;
+            let encoded =
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes);
+            Output::new("issue.tracker.asset", &encoded, format!("{encoded}\n"))
+        }
+        TrackerCommand::Connections
+        | TrackerCommand::Connect { .. }
+        | TrackerCommand::Disconnect { .. } => Err(Error::Validation {
+            reason: "issue tracker command has no repository operation".to_owned(),
+        }
+        .into()),
+    }
+}
+
+async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> {
+    let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+    match command {
+        ProviderIssueCommand::List { connection_id, repository, cursor, token_env } => {
+            let supplied = token_env
+                .map(|name| token(&name, &connection_id))
+                .transpose()?
+                .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
+                .transpose()?;
+            let session =
+                gitvane_core::provider_accounts::Session::open(&store, &connection_id, supplied)
+                    .await?;
+            let mapped = session.map(&repository).await?;
+            let result = session.issues(mapped, cursor).await?;
+            let text = result
+                .items
+                .iter()
+                .map(|issue| format!("#{}  {:?}  {}\n", issue.number, issue.state, issue.title))
+                .collect::<Vec<_>>()
+                .join("");
+            Output::new("issue.provider.list", &result, text)
+        }
+        ProviderIssueCommand::Show { connection_id, repository, number, token_env } => {
+            let supplied = token_env
+                .map(|name| token(&name, &connection_id))
+                .transpose()?
+                .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
+                .transpose()?;
+            let session =
+                gitvane_core::provider_accounts::Session::open(&store, &connection_id, supplied)
+                    .await?;
+            let mapped = session.map(&repository).await?;
+            let result = session.issue(mapped, number).await?;
+            Output::new(
+                "issue.provider.show",
+                &result,
+                format!("#{}  {}\n{}\n", result.number, result.title, result.web_url),
+            )
+        }
+    }
+}

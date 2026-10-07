@@ -7,27 +7,26 @@ use gitvane_core::pr_fact_refresh::{FactRefreshConnection, FactRefreshQueue};
 pub(crate) use gitvane_core::pr_fact_refresh::{
     FactRefreshEmitter, PrFactRefreshEvent, PrFactRefreshOutcome,
 };
+use gitvane_core::provider_accounts::{
+    persist_pat_profile_with_credential, persist_profile_with_credential,
+};
 use gitvane_core::provider_adapter::{
     Adapter, AdapterCredential, RestoredAdapter, ReviewSubmission, SessionDependencies,
-    account_registration, oauth_refresh_limiter, restore_adapter, review_permitted, scope_identity,
-    submit_review,
+    account_registration, restore_adapter, review_permitted, scope_identity, submit_review,
 };
 use gitvane_core::provider_commands::{
     self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::contract::{
-    auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
+    auth::{ApiCredentialStore, AuthScheme, BoundCredential, OsApiCredentialStore},
     capability::CapabilityOutcome,
     dto as domain, identity,
-    time::{Clock, SystemClock},
 };
 use providers::oauth::attempt::SignInCompletion;
 use providers::oauth::config::{OAuthClientConfig, api_origin, scopes_for, web_origin};
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
-use providers::oauth::session::{
-    MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
-};
+use providers::oauth::session::{OAuthSession, OAuthSessionParts};
 use providers::transport::{
     ApiClient, HttpTransport, REPEATED_PROVIDER_PAGE, ReqwestTransport, TransportConfig,
     conditional::ValidatorCapture, origin::InstanceOrigin, pagination::PageCursor,
@@ -45,7 +44,6 @@ use crate::pull_request_inbox_commands::ReconnectAccount;
 
 const MAX_CONNECTIONS: usize = 16;
 const CONNECT_PENDING_ACCOUNT: &str = "pending";
-const PROVIDER_PROFILE_TABLE: &str = "provider_profiles_v1";
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
 pub(crate) const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not connected";
 pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
@@ -284,32 +282,6 @@ fn record_failed_save(
     }
 }
 
-pub struct ProfileMetadataSink {
-    database: Arc<store::SqlStore>,
-}
-
-impl OAuthMetadataSink for ProfileMetadataSink {
-    fn record(
-        &self,
-        scope: identity::AccountScope,
-        record: ProviderOAuthGrantRecord,
-    ) -> MetadataFuture<'_> {
-        let database = Arc::clone(&self.database);
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                let connection_id = scope.id();
-                let mut profile = store::get_provider_profile(&database, &connection_id)?
-                    .ok_or_else(|| invalid("Provider profile does not exist"))?;
-                profile.oauth = Some(record);
-                store::validate_provider_profile(&profile)?;
-                store::put_provider_profile(&database, &profile)
-            })
-            .await
-            .map_err(|_| invalid("Provider OAuth metadata task failed"))?
-        })
-    }
-}
-
 pub struct ProviderService {
     database: Arc<store::SqlStore>,
     sql: Arc<store::SqlStore>,
@@ -380,14 +352,11 @@ impl ProviderService {
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let fact_refresh = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
-        let sessions = Arc::new(SessionDependencies {
-            oauth_credentials: Arc::new(OsOAuthCredentialStore),
-            metadata: Arc::new(ProfileMetadataSink { database: Arc::clone(&database) }),
-            refresh_limiter: oauth_refresh_limiter(Arc::clone(&clock))?,
-            clock,
-        });
+        let sessions = gitvane_core::provider_accounts::session_dependencies(
+            Arc::clone(&database),
+            Arc::new(OsOAuthCredentialStore),
+        )?;
         Ok(Self {
             database,
             sql,
@@ -417,14 +386,11 @@ impl ProviderService {
         credentials: Arc<dyn ApiCredentialStore>,
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
     ) -> Result<Self, Error> {
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let fact_refresh = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
-        let sessions = Arc::new(SessionDependencies {
+        let sessions = gitvane_core::provider_accounts::session_dependencies(
+            Arc::clone(&database),
             oauth_credentials,
-            metadata: Arc::new(ProfileMetadataSink { database: Arc::clone(&database) }),
-            refresh_limiter: oauth_refresh_limiter(Arc::clone(&clock))?,
-            clock,
-        });
+        )?;
         let loaded = store::list_provider_profiles(&database)?;
         let restored =
             restore_connections(loaded, credentials.as_ref(), &sessions, &HashMap::new())?;
@@ -864,66 +830,16 @@ impl ProviderService {
         Ok(registered.map(|record| record.id))
     }
 
-    fn connect_transport(
-        request: &ProviderConnectRequest,
-    ) -> Result<Arc<dyn HttpTransport>, Error> {
-        let config = TransportConfig {
-            proxy: request.proxy.clone(),
-            trusted_root_pem: request
-                .trusted_root_pem
-                .iter()
-                .map(|pem| pem.as_bytes().to_vec())
-                .collect(),
-            ..TransportConfig::default()
-        };
-        let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(config)?);
-        Ok(transport)
-    }
-
     async fn connect_with_transport(
         &self,
         request: ProviderConnectRequest,
         transport: Arc<dyn HttpTransport>,
     ) -> Result<ProviderAccountView, Error> {
-        let kind = request.kind;
-        let deployment = request.deployment;
-        let api = InstanceOrigin::parse(&request.api_origin)?;
-        let web = InstanceOrigin::parse(&request.web_origin)?;
-        let instance = identity::ProviderInstance::new(kind, deployment, api.clone(), web);
-        let scope = identity::AccountScope::new(
-            instance,
-            identity::AccountId::new(CONNECT_PENDING_ACCOUNT)?,
-        );
-        let scheme = match (kind, request.token_kind) {
-            (identity::ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => {
-                AuthScheme::GitLabPrivateToken
-            }
-            _ => AuthScheme::Bearer,
-        };
-        let token = ApiToken::from_secret(request.token.into_bytes())?;
-        let credential = BoundCredential::new(scope, api, scheme, token)?;
-        let (client, login) = ApiClient::new(credential, transport)?.authenticate().await?;
-        let adapter = Adapter::for_kind(kind, client)?;
-        let version = adapter.verify_connection().await?;
-        let scope = adapter.scope();
-        let account = ProviderAccount {
-            connection_id: scope.id(),
-            kind: request.kind,
-            deployment: request.deployment,
-            account_id: scope.account().as_str().to_string(),
-            login,
-            api_origin: scope.instance().origin().canonical(),
-            web_origin: scope.instance().web_origin().canonical(),
-            server_version: version.release().map(str::to_string),
-        };
-        let profile = ProviderProfile {
-            account: account.clone(),
-            token_kind: request.token_kind,
-            proxy: request.proxy,
-            trusted_root_pem: request.trusted_root_pem,
-            oauth: None,
-        };
-        store::validate_provider_profile(&profile)?;
+        let prepared =
+            gitvane_core::provider_accounts::prepare_connection(request, transport).await?;
+        let account = prepared.account;
+        let profile = prepared.profile;
+        let adapter = prepared.adapter;
         let connection = Arc::new(Connection {
             account: account.clone(),
             adapter,
@@ -1112,20 +1028,12 @@ impl ProviderService {
         let oauth = Arc::clone(&self.sessions.oauth_credentials);
         let id_owned = id.to_string();
         let result = tokio::task::spawn_blocking(move || {
-            let profile = store::get_provider_profile(&database, &id_owned)?
-                .ok_or_else(|| invalid("Provider profile does not exist"))?;
-            let scope = profile_scope(&profile)?;
-            credentials.disconnect(&scope)?;
-            if profile.oauth.is_some() {
-                oauth.disconnect(&scope)?;
-            }
-            store::remove_provider_profile(&database, &id_owned).map_err(|error| Error::Store {
-                operation: "remove_provider_profile_after_credential",
-                table: PROVIDER_PROFILE_TABLE.into(),
-                detail: format!(
-                    "Credential removed, but profile removal failed; retry disconnect: {error}"
-                ),
-            })
+            gitvane_core::provider_accounts::disconnect_profile(
+                &database,
+                &id_owned,
+                credentials.as_ref(),
+                oauth.as_ref(),
+            )
         })
         .await
         .map_err(|_| invalid("Provider disconnect task failed; retry to inspect saved state"))?;
@@ -1213,46 +1121,6 @@ impl ProviderCommandSource for ProviderService {
             },
         ))
     }
-}
-
-fn persist_pat_profile_with_credential(
-    database: &store::SqlStore,
-    profile: &ProviderProfile,
-    oauth_credentials: &dyn OAuthCredentialStore,
-    save_credential: impl FnOnce() -> Result<(), Error>,
-) -> Result<(), Error> {
-    let previous = store::get_provider_profile(database, &profile.account.connection_id)?;
-    let previous_scope = match previous.filter(|value| value.oauth.is_some()) {
-        Some(value) => Some(profile_scope(&value)?),
-        None => None,
-    };
-    persist_profile_with_credential(database, profile, || {
-        save_credential()?;
-        if let Some(scope) = previous_scope {
-            oauth_credentials.disconnect(&scope).map_err(|_| Error::Store {
-                operation: "replace_oauth_credential",
-                table: PROVIDER_PROFILE_TABLE.into(),
-                detail: "New credential saved, but previous OAuth credential removal failed; reconnect or disconnect to retry".into(),
-            })?;
-        }
-        Ok(())
-    })
-}
-
-fn persist_profile_with_credential(
-    database: &store::SqlStore,
-    profile: &ProviderProfile,
-    save_credential: impl FnOnce() -> Result<(), Error>,
-) -> Result<(), Error> {
-    store::preflight_provider_profile(database, profile)?;
-    save_credential()?;
-    store::put_provider_profile(database, profile).map_err(|error| Error::Store {
-        operation: "save_provider_profile_after_credential",
-        table: PROVIDER_PROFILE_TABLE.into(),
-        detail: format!(
-            "Credential saved, but profile persistence failed; reconnect to retry: {error}"
-        ),
-    })
 }
 
 fn retained_account_ids(
@@ -1364,7 +1232,8 @@ pub async fn connect_provider(
     app: AppHandle,
     request: ProviderConnectRequest,
 ) -> Result<ProviderAccountView, IpcError> {
-    let transport = ProviderService::connect_transport(&request).map_err(IpcError::from)?;
+    let transport =
+        gitvane_core::provider_accounts::connect_transport(&request).map_err(IpcError::from)?;
     connect_provider_with_transport(
         state.inner(),
         request,

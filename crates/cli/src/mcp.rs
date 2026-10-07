@@ -37,6 +37,16 @@ const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
+const OPERATOR_ONLY_TOOLS: &[&str] = &[
+    "account.provider.connect",
+    "account.provider.disconnect",
+    "account.provider.oauth.availability",
+    "issue.tracker.connect",
+    "issue.tracker.disconnect",
+    "issue.tracker.bind",
+    "issue.tracker.unbind",
+    "feedback.submit",
+];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
@@ -134,12 +144,14 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
                 collect_tools(child, path, result);
             } else {
                 let name = path.join(".");
-                result.push(Tool {
-                    input_schema: tool_schema(&name, child),
-                    name,
-                    description: child.get_about().map(ToString::to_string),
-                    command: child.clone(),
-                });
+                if !OPERATOR_ONLY_TOOLS.contains(&name.as_str()) {
+                    result.push(Tool {
+                        input_schema: tool_schema(&name, child),
+                        name,
+                        description: child.get_about().map(ToString::to_string),
+                        command: child.clone(),
+                    });
+                }
             }
         }
         path.pop();

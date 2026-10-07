@@ -116,6 +116,31 @@ describe('GcAgentsView', () => {
     expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(other.runId, null, null)
   })
 
+  it('rejects a deep-linked run absent from the current repository list', async () => {
+    const foreign = agentRun({ runId: '00000000000000000000000000000002', repositoryId: OTHER_REPOSITORY,
+      kind: 'author', state: 'completed', worktreePath: '/work/foreign-agent' })
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: foreign, worktreeAvailability: 'available',
+      steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
+    const { wrapper } = mountView(AGENT_TEST_REPOSITORY, foreign.runId)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.open-worktree"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="agent-workspace.view-flow"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find(`[data-ui="agent-author.publish.${foreign.runId}"]`).exists()).toBe(false)
+    expect(wrapper.find('[data-ui="agent-history.ready"]').exists()).toBe(false)
+    expect(mocks.getAgentRunDetail).not.toHaveBeenCalledWith(foreign.runId, null, null)
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(agentRun().runId)
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).not.toContain(foreign.runId)
+    expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    expect(wrapper.get('.agents-stats').text()).toContain('1')
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
+    expect(wrapper.get('.agents-flow-list').text()).not.toContain(foreign.runId)
+    expect(wrapper.get('.agents-flow-main').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+  })
+
   it('reads recorded log artifacts into Output and filters Raw log lines', async () => {
     const log = 'booting\nexecution result\nfinished'
     const artifactId = 'a'.repeat(32)
@@ -139,6 +164,32 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('execution result')
     await wrapper.get('[data-ui="agent-workspace.log-filter"]').setValue('missing')
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('No matching lines.')
+  })
+
+  it('clears the recorded log filter when selecting another run', async () => {
+    const first = agentRun()
+    const second = agentRun({ runId: '00000000000000000000000000000002', createdAtMs: 0 })
+    const firstArtifact = 'a'.repeat(32)
+    const secondArtifact = 'b'.repeat(32)
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [first, second], nextCursor: null })
+    mocks.getAgentRunDetail.mockImplementation(async (runId: string) => ({
+      run: runId === first.runId ? first : second, worktreeAvailability: 'none', steps: [],
+      artifacts: [{ id: runId === first.runId ? firstArtifact : secondArtifact, runId,
+        stepSequence: null, kind: 'log', sha256Hex: 'c'.repeat(64), sizeBytes: 6,
+        createdAtMs: 1, expiresAtMs: null }], nextStepSequence: null, nextArtifactId: null,
+    }))
+    mocks.readAgentArtifactChunk.mockImplementation(async (artifactId: string) => ({
+      artifactId, offset: 0, bytes: Array.from(new TextEncoder().encode(artifactId === firstArtifact ? 'first!' : 'second')),
+      eof: true,
+    }))
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.log-filter"]').setValue('first')
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('first!')
+    await wrapper.get(`[data-ui="agent-workspace.run.${second.runId}"]`).trigger('click')
+    await flushPromises()
+    expect((wrapper.get('[data-ui="agent-workspace.log-filter"]').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('second')
   })
 
   it('labels the first history page as partial and loads the later step and log artifact from Latest agent update', async () => {
@@ -356,13 +407,52 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.tab.workbench"]').attributes('aria-current')).toBe('page')
   })
 
+  it('keeps repository Map, Metrics and Flows visible while selected history loads or is unavailable', async () => {
+    const first = agentRun({ createdAtMs: 200 })
+    const second = agentRun({ runId: '00000000000000000000000000000002', createdAtMs: 100 })
+    let rejectSecond: ((reason: unknown) => void) | undefined
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [first, second], nextCursor: null })
+    mocks.getAgentRunDetail.mockImplementation((runId: string) => runId === first.runId
+      ? Promise.resolve({ run: first, worktreeAvailability: 'none', steps: [], artifacts: [],
+        nextStepSequence: null, nextArtifactId: null })
+      : new Promise((_resolve, reject) => { rejectSecond = reject }))
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    await wrapper.findAll('button.agents-map-node.run')[1]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(first.runId)
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(second.runId)
+    expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_WORKSPACE_COPY.loading)
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    expect(wrapper.get('.agents-stats').text()).toContain('2')
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).toContain(AGENT_WORKSPACE_COPY.loading)
+    await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
+    expect(wrapper.get('.agents-flow-list').text()).toContain(first.runId)
+    expect(wrapper.get('.agents-flow-list').text()).toContain(second.runId)
+    expect(wrapper.get('.agents-flow-main').text()).toContain(AGENT_WORKSPACE_COPY.loading)
+
+    expect(rejectSecond).toBeDefined()
+    rejectSecond?.({ ipcError: { code: 'agent_run_not_found' } })
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(first.runId)
+    expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    expect(wrapper.get('.agents-stats').text()).toContain('2')
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
+    await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
+    expect(wrapper.get('.agents-flow-list').text()).toContain(first.runId)
+    expect(wrapper.get('.agents-flow-main').text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
+  })
+
   it('labels run ticket linkage as unavailable without typed linkage data', async () => {
     const { wrapper } = mountView()
     await flushPromises()
     expect(wrapper.get('.agents-ticket').text()).toBe('Ticket unavailable')
   })
 
-  it('opens the read only flow designer from the run detail', async () => {
+  it('shows unavailable flow definitions without rendering execution steps in Designer', async () => {
     mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
       steps: [{ runId: agentRun().runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
         runState: 'running', kind: 'admission', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
@@ -373,8 +463,11 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.tab.flows"]').attributes('aria-current')).toBe('page')
     await wrapper.get('[data-ui="agent-workspace.flow.designer"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.flow.designer"]').attributes('aria-pressed')).toBe('true')
-    expect(wrapper.get('[data-ui="agent-workspace.flows.designer-canvas"]').text()).toContain('admission')
-    expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain('Flow definitions are unavailable')
+    expect(wrapper.get('[data-ui="agent-workspace.flows.definitions-unavailable"]').text()).toContain(AGENT_WORKBENCH_COPY.definitionsUnavailable)
+    expect(wrapper.find('[data-ui="agent-workspace.flows.steps"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="agent-workspace.flows.designer-canvas"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="agent-workspace.flow.execution"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.flows.steps"]').text()).toContain('admission')
   })
 
   it('keeps a worktree admission failure in the run detail', async () => {
@@ -718,7 +811,7 @@ describe('GcAgentsView', () => {
 
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain('/work/agent')
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain('admission')
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).not.toContain('admission')
 
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     const metrics = wrapper.get('[data-ui="agent-workspace.metrics.values"]').text()
@@ -898,7 +991,7 @@ describe('GcAgentsView', () => {
     expect(shell.repositorySurface).toBe('rebase')
   })
 
-  it('keeps historical run surfaces open when the repository disappears and returns home', async () => {
+  it('makes a selected run unavailable when the repository disappears and returns home', async () => {
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
     useWorkspaceStore(pinia).openRepositoryTab(AGENT_TEST_REPOSITORY)
@@ -918,37 +1011,28 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
     expect(wrapper.get('[data-ui="agent-workspace"]').text()).toContain(agentRun().runId)
     expect(wrapper.find('[data-ui="agent-tooling.panel"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.find('[data-ui="agent-history.ready"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="agent-workspace.workbench"]').exists()).toBe(true)
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(agentRun().runId)
+    expect(wrapper.get('[data-ui="agent-workspace.map"]').text()).toContain(AGENT_RUN_COPY.unavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.metrics.values"]').text()).toContain(agentRun().state)
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain(AGENT_WORKSPACE_COPY.noFlow)
+    expect(wrapper.get('.agents-flow-main').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
     expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
     expect(shell.activeView).toBe('home')
   })
 
-  it('shows a typed unavailable state on every run surface when history is missing', async () => {
-    mocks.getAgentRunDetail.mockRejectedValueOnce({ ipcError: { code: 'agent_run_not_found' } })
-    const { wrapper } = mountView(null, agentRun().runId)
-    await flushPromises()
-    for (const surface of ['map', 'metrics', 'flows']) {
-      await wrapper.get(`[data-ui="agent-workspace.tab.${surface}"]`).trigger('click')
-      expect(wrapper.get(`[data-ui="agent-workspace.${surface}"]`).text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
-    }
-  })
-
-  it('escapes bidi controls in the mapped historical worktree path', async () => {
+  it('escapes bidi controls in a mapped repository worktree path', async () => {
     const worktreePath = '/work/\u202eagent'
-    mocks.getAgentRunDetail.mockResolvedValueOnce({
-      run: agentRun({ worktreeId: '00000000000000000000000000000002', worktreePath, disposition: 'removed' }),
-      worktreeAvailability: 'removed', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
-    })
-    const { wrapper } = mountView(null, agentRun().runId)
+    mocks.listAgentWorktreeOwners.mockResolvedValueOnce({ state: 'available', value: { rows: [{
+      worktree: { path: worktreePath, branchName: null, headOid: null, locked: false, lockReason: null, prunable: false },
+      owner: null, availability: 'available',
+    }] } })
+    const { wrapper } = mountView()
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     const mapped = wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()
@@ -956,7 +1040,7 @@ describe('GcAgentsView', () => {
     expect(mapped).not.toContain(worktreePath)
   })
 
-  it('opens a newly targeted run while the Agents view stays mounted', async () => {
+  it('marks a newly targeted unlisted run unavailable while the Agents view stays mounted', async () => {
     const otherId = '00000000000000000000000000000003'
     mocks.getAgentRunDetail.mockResolvedValueOnce({
       run: agentRun({ runId: otherId }), worktreeAvailability: 'none', steps: [], artifacts: [],
@@ -967,11 +1051,12 @@ describe('GcAgentsView', () => {
     useShellStore(pinia).openAgentRun(otherId)
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-workspace"]').text()).toContain(otherId)
-    expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(otherId, null, null)
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(mocks.getAgentRunDetail).not.toHaveBeenCalledWith(otherId, null, null)
     expect(useShellStore(pinia).agentRunTarget).toBeNull()
   })
 
-  it('opens a historical run directly even when the repository is unavailable', async () => {
+  it('marks a deep-linked run unavailable when the repository is unavailable', async () => {
     mocks.getAgentRunDetail.mockResolvedValueOnce({
       run: agentRun({ disposition: 'removed' }), worktreeAvailability: 'removed', steps: [], artifacts: [],
       nextStepSequence: null, nextArtifactId: null,
@@ -979,10 +1064,9 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView(null, agentRun().runId)
     await flushPromises()
     expect(wrapper.find('[data-ui="agent-runs.unavailable"]').exists()).toBe(true)
-    expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, null)
-    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
-    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(AGENT_WORKSPACE_COPY.worktreeAvailability.removed)
+    expect(mocks.getAgentRunDetail).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.view-flow"]').attributes('disabled')).toBeDefined()
   })
 
   it('keeps a linked author run history open while showing publication controls', async () => {

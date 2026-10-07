@@ -80,7 +80,11 @@ const mapY = ref(0)
 let mapDrag: { x: number; y: number; left: number; top: number } | null = null
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
 const historyPanel = ref<InstanceType<typeof GcAgentHistoryPanel> | null>(null)
-const detail = computed(() => history.value.phase === 'ready' ? history.value.detail : null)
+const selectedRun = computed(() => selectedRunId.value === null || repository.repoPath === null
+  || agentRuns.repositoryPath !== repository.repoPath ? null : agentRuns.runs[selectedRunId.value] ?? null)
+const selectedRunUnavailable = computed(() => selectedRunId.value !== null
+  && agentRuns.phase !== 'loading' && selectedRun.value === null)
+const detail = computed(() => history.value.phase === 'ready' && selectedRun.value !== null ? history.value.detail : null)
 const partialHistory = computed(() => detail.value !== null
   && (detail.value.nextStepSequence !== null || detail.value.nextArtifactId !== null))
 const recordedLog = ref<{ phase: 'loading' | 'ready' | 'unavailable'; text: string }>({ phase: 'loading', text: '' })
@@ -90,7 +94,6 @@ const completedSteps = computed(() => detail.value?.steps.filter(step => step.st
 const failedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'failed').length ?? 0)
 const artifactBytes = computed(() => detail.value?.artifacts.reduce((total, artifact) => total + artifact.sizeBytes, 0) ?? 0)
 const runList = computed(() => Object.values(agentRuns.runs).sort((a, b) => b.createdAtMs - a.createdAtMs))
-const selectedRun = computed(() => selectedRunId.value === null ? null : agentRuns.runs[selectedRunId.value] ?? detail.value?.run ?? null)
 const matchingRuns = computed(() => {
   const query = runQuery.value.trim().toLocaleLowerCase()
   return query.length === 0 ? runList.value : runList.value.filter(run =>
@@ -241,6 +244,7 @@ function selectRun(runId: AgentRunId | null): void {
   selectedRunId.value = runId
   detailTab.value = 'overview'
   consoleTab.value = 'output'
+  logQuery.value = ''
   history.value = { phase: 'loading', detail: null }
   worktreeOpenError.value = null
   if (runId !== null) void nextTick(() => { if (selectedRunId.value === runId && viewElement.value !== null) viewElement.value.scrollTop = 0 })
@@ -756,6 +760,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   <GcButton
                     size="row"
                     data-ui="agent-workspace.view-flow"
+                    :disabled="selectedRun === null"
                     @click="viewFlowExecution"
                   >
                     {{ AGENT_WORKBENCH_COPY.viewFlow }}
@@ -807,7 +812,13 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               </nav>
               <template v-if="selectedRunId !== null">
                 <GcEmptyState
-                  v-if="history.phase === 'loading'"
+                  v-if="selectedRunUnavailable"
+                  data-ui="agent-workspace.run-unavailable"
+                  icon="warning"
+                  :line="AGENT_WORKSPACE_COPY.selectedRunUnavailable"
+                />
+                <GcEmptyState
+                  v-else-if="history.phase === 'loading' || selectedRun === null"
                   icon="spinner"
                   :line="AGENT_WORKSPACE_COPY.loading"
                 />
@@ -914,12 +925,12 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     </p>
                   </div>
                 </template>
-                <div v-show="detailTab === 'events'">
+                <div v-if="selectedRun" v-show="detailTab === 'events'">
                   <GcAgentHistoryPanel
                     ref="historyPanel"
                     :key="selectedRunId"
                     :run-id="selectedRunId"
-                    :revision="agentRuns.runs[selectedRunId]?.revision ?? 0"
+                    :revision="selectedRun.revision"
                     @state="history = $event"
                   />
                 </div>
@@ -931,7 +942,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 <GcAgentBusPanel :principal-id="busPrincipalId ?? null" />
               </div>
               <GcAgentToolingPanel
-                v-if="detailTab === 'tools' && selectedRunId !== null && repository.repoPath !== null && agentRuns.runs[selectedRunId] !== undefined"
+                v-if="detailTab === 'tools' && selectedRun !== null && repository.repoPath !== null"
                 :key="selectedRunId"
                 :repository-path="repository.repoPath"
                 :run-id="selectedRunId"
@@ -1031,22 +1042,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             </div>
           </div>
           <GcEmptyState
-            v-if="selectedRunId !== null && history.phase === 'unavailable'"
-            icon="warning"
-            :line="AGENT_WORKSPACE_COPY.unavailable"
-          />
-          <GcEmptyState
-            v-else-if="selectedRunId !== null && history.phase === 'error'"
-            icon="warning"
-            :line="AGENT_WORKSPACE_COPY.failed"
-          />
-          <GcEmptyState
-            v-else-if="selectedRunId !== null && history.phase === 'loading'"
-            icon="spinner"
-            :line="AGENT_WORKSPACE_COPY.loading"
-          />
-          <GcEmptyState
-            v-else-if="agentRuns.phase === 'repositoryUnavailable' && detail === null"
+            v-if="agentRuns.phase === 'repositoryUnavailable'"
             icon="warning"
             :line="AGENT_RUN_COPY.unavailable"
           />
@@ -1086,7 +1082,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     {{ AGENT_WORKSPACE_COPY.repository }}
                   </small>
                   <strong>
-                    {{ visibleRepositoryText(detail?.run.repositoryId ?? repository.repoPath ?? AGENT_WORKBENCH_COPY.unknown) }}
+                    {{ repository.repoPath === null ? AGENT_WORKBENCH_COPY.unknown : visibleRepositoryText(repository.repoPath) }}
                   </strong>
                 </div>
                 <div
@@ -1100,18 +1096,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   </small>
                   <strong>
                     {{ visibleRepositoryText(entry.owner.worktree.path) }}
-                  </strong>
-                </div>
-                <div
-                  v-if="detail?.run.worktreePath && !mapOwners.some(entry => entry.owner.worktree.path === detail?.run.worktreePath)"
-                  class="agents-map-node worktree"
-                  :style="{ left: `${AGENT_MAP_NODE_GAP.worktreeX}px`, top: `${AGENT_MAP_NODE_GAP.top + mapOwners.length * AGENT_MAP_NODE_GAP.row}px` }"
-                >
-                  <small>
-                    {{ AGENT_WORKSPACE_COPY.worktree }} · {{ AGENT_WORKSPACE_COPY.worktreeAvailability[detail.worktreeAvailability] }}
-                  </small>
-                  <strong>
-                    {{ visibleRepositoryText(detail.run.worktreePath) }}
                   </strong>
                 </div>
                 <button
@@ -1133,39 +1117,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     {{ entry.run.runId }}
                   </span>
                 </button>
-                <div
-                  v-if="selectedRun && !mapRuns.some(entry => entry.run.runId === selectedRun?.runId)"
-                  class="agents-map-node run"
-                  :style="{ left: `${AGENT_MAP_NODE_GAP.runX}px`, top: `${AGENT_MAP_NODE_GAP.top}px` }"
-                >
-                  <small>
-                    {{ AGENT_WORKSPACE_COPY.run }} · {{ selectedRun.state }}
-                  </small>
-                  <strong>
-                    {{ selectedRun.runId }}
-                  </strong>
-                </div>
-                <div
-                  v-if="detail"
-                  class="agents-map-steps"
-                  :style="{ left: `${AGENT_MAP_NODE_GAP.runX}px`, top: `${AGENT_MAP_NODE_GAP.top + Math.max(mapRuns.length, 1) * AGENT_MAP_NODE_GAP.row}px` }"
-                >
-                  <div
-                    v-for="step in detail.steps"
-                    :key="step.sequence"
-                    class="agents-map-node"
-                  >
-                    <small>
-                      {{ AGENT_WORKSPACE_COPY.stepTimeline }} {{ step.sequence }}
-                    </small>
-                    <strong>
-                      {{ step.kind }} · {{ step.state }}
-                    </strong>
-                  </div>
-                  <p v-if="detail.worktreeAvailability !== 'available' && detail.worktreeAvailability !== 'none'">
-                    {{ AGENT_WORKSPACE_COPY.worktreeAvailability[detail.worktreeAvailability] }}
-                  </p>
-                </div>
               </div>
             </div>
             <aside class="agents-map-inspector">
@@ -1188,6 +1139,24 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 <p>
                   {{ selectedRun.worktreePath === null ? AGENT_WORKSPACE_COPY.noWorktree : visibleRepositoryText(selectedRun.worktreePath) }}
                 </p>
+                <GcEmptyState
+                  v-if="history.phase === 'loading'"
+                  icon="spinner"
+                  :line="AGENT_WORKSPACE_COPY.loading"
+                />
+                <GcEmptyState
+                  v-else-if="history.phase === 'unavailable'"
+                  icon="warning"
+                  :line="AGENT_WORKSPACE_COPY.unavailable"
+                />
+                <GcEmptyState
+                  v-else-if="history.phase === 'error'"
+                  icon="warning"
+                  :line="AGENT_WORKSPACE_COPY.failed"
+                />
+                <p v-else-if="detail && detail.worktreeAvailability !== 'available' && detail.worktreeAvailability !== 'none'">
+                  {{ AGENT_WORKSPACE_COPY.worktreeAvailability[detail.worktreeAvailability] }}
+                </p>
                 <GcButton
                   size="row"
                   @click="openSelectedInWorkbench"
@@ -1195,9 +1164,17 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   {{ AGENT_WORKBENCH_COPY.openWorkbench }}
                 </GcButton>
               </template>
-              <p v-else>
-                {{ AGENT_WORKBENCH_COPY.selectRun }}
-              </p>
+              <GcEmptyState
+                v-else-if="selectedRunUnavailable"
+                icon="warning"
+                :line="AGENT_WORKSPACE_COPY.selectedRunUnavailable"
+              />
+              <GcEmptyState
+                v-else-if="selectedRunId !== null"
+                icon="spinner"
+                :line="AGENT_WORKSPACE_COPY.loading"
+              />
+              <p v-else>{{ AGENT_WORKBENCH_COPY.selectRun }}</p>
             </aside>
           </div>
         </GcIsland>
@@ -1216,22 +1193,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               </p>
             </div>
           </div>
-          <GcEmptyState
-            v-if="selectedRunId !== null && history.phase === 'unavailable'"
-            icon="warning"
-            :line="AGENT_WORKSPACE_COPY.unavailable"
-          />
-          <GcEmptyState
-            v-else-if="selectedRunId !== null && history.phase === 'error'"
-            icon="warning"
-            :line="AGENT_WORKSPACE_COPY.failed"
-          />
-          <GcEmptyState
-            v-else-if="selectedRunId !== null && history.phase === 'loading'"
-            icon="spinner"
-            :line="AGENT_WORKSPACE_COPY.loading"
-          />
-          <template v-else>
+          <template>
             <GcEmptyState
               v-if="agentRuns.phase !== 'ready'"
               icon="warning"
@@ -1331,6 +1293,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             <GcCard
               v-if="detail"
               class="agents-metric-card"
+              data-ui="agent-workspace.metrics.inspector"
             >
               <h4>
                 {{ selectedRunId }}
@@ -1400,6 +1363,24 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 {{ AGENT_WORKSPACE_COPY.moreRecords }}
               </p>
             </GcCard>
+            <GcCard
+              v-else-if="selectedRunId !== null"
+              class="agents-metric-card"
+              data-ui="agent-workspace.metrics.inspector"
+            >
+              <h4>{{ selectedRunId }}</h4>
+              <GcEmptyState
+                v-if="selectedRunUnavailable || history.phase === 'unavailable'"
+                icon="warning"
+                :line="selectedRunUnavailable ? AGENT_WORKSPACE_COPY.selectedRunUnavailable : AGENT_WORKSPACE_COPY.unavailable"
+              />
+              <GcEmptyState
+                v-else-if="history.phase === 'error'"
+                icon="warning"
+                :line="AGENT_WORKSPACE_COPY.failed"
+              />
+              <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
+            </GcCard>
           </template>
         </div>
         <GcIsland
@@ -1435,23 +1416,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               </button>
             </nav>
           </div>
-          <GcEmptyState
-            v-if="selectedRunId !== null && history.phase === 'unavailable'"
-            icon="warning"
-            :line="AGENT_WORKSPACE_COPY.unavailable"
-          />
-          <GcEmptyState
-            v-else-if="selectedRunId !== null && history.phase === 'error'"
-            icon="warning"
-            :line="AGENT_WORKSPACE_COPY.failed"
-          />
-          <GcEmptyState
-            v-else-if="selectedRunId !== null && history.phase === 'loading'"
-            icon="spinner"
-            :line="AGENT_WORKSPACE_COPY.loading"
-          />
           <div
-            v-else
             class="agents-flows-body"
           >
             <aside class="agents-flow-list">
@@ -1486,12 +1451,17 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               >
                 {{ AGENT_WORKBENCH_COPY.openWorkbench }}
               </GcButton>
-              <template v-if="detail">
+              <GcEmptyState
+                v-if="flowDesignerOpen"
+                data-ui="agent-workspace.flows.definitions-unavailable"
+                icon="warning"
+                :line="AGENT_WORKBENCH_COPY.definitionsUnavailable"
+              />
+              <template v-else-if="detail">
                 <ol
                   v-if="detail.steps.length > 0"
                   class="agents-flow-steps"
-                  :class="{ designer: flowDesignerOpen }"
-                  :data-ui="flowDesignerOpen ? 'agent-workspace.flows.designer-canvas' : 'agent-workspace.flows.steps'"
+                  data-ui="agent-workspace.flows.steps"
                 >
                   <li
                     v-for="step in detail.steps"
@@ -1517,9 +1487,22 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   {{ AGENT_WORKSPACE_COPY.moreRecords }}
                 </p>
               </template>
-              <p v-else>
-                {{ AGENT_WORKBENCH_COPY.selectRun }}
-              </p>
+              <GcEmptyState
+                v-else-if="selectedRunUnavailable || history.phase === 'unavailable'"
+                icon="warning"
+                :line="selectedRunUnavailable ? AGENT_WORKSPACE_COPY.selectedRunUnavailable : AGENT_WORKSPACE_COPY.unavailable"
+              />
+              <GcEmptyState
+                v-else-if="history.phase === 'error'"
+                icon="warning"
+                :line="AGENT_WORKSPACE_COPY.failed"
+              />
+              <GcEmptyState
+                v-else-if="selectedRunId !== null"
+                icon="spinner"
+                :line="AGENT_WORKSPACE_COPY.loading"
+              />
+              <p v-else>{{ AGENT_WORKBENCH_COPY.selectRun }}</p>
               <section
                 v-if="!flowDesignerOpen"
                 class="agents-receipts"
@@ -1714,9 +1697,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-map-node small, .agents-map-node span { color: var(--gc-tx3); }
 .agents-map-node.repo { left: var(--gc-size-32); border-color: var(--gc-ac); }
 .agents-map-node.run.selected { border-color: var(--gc-ac); background: var(--gc-acbg); }
-.agents-map-steps { position: absolute; display: grid; gap: var(--gc-size-8); }
-.agents-map-steps .agents-map-node { position: static; }
-.agents-map-steps p { color: var(--gc-amber); }
 .agents-map-inspector { width: var(--gc-size-260); padding: var(--gc-size-16); border-left: var(--gc-size-1) solid var(--gc-bd); overflow: auto; }
 .agents-map-inspector h4, .agents-flow-list h4, .agents-flow-main h4, .agents-metric-card h4 { font-size: var(--gc-size-13); font-weight: 650; margin-bottom: var(--gc-size-12); }
 .agents-map-inspector h3 { margin: var(--gc-size-12) 0; }
@@ -1740,7 +1720,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-flow-list small { color: var(--gc-tx3); }
 .agents-flow-main { flex: 1; min-width: 0; padding: var(--gc-size-16); overflow: auto; }
 .agents-flow-steps { display: flex; align-items: stretch; gap: var(--gc-size-12); overflow: auto; padding-bottom: var(--gc-size-12); }
-.agents-flow-steps.designer { align-items: center; min-height: var(--gc-size-280); padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background-image: radial-gradient(var(--gc-bd) var(--gc-size-1), transparent var(--gc-size-1)); background-size: var(--gc-size-16) var(--gc-size-16); }
 .agents-flow-steps li { position: relative; display: flex; align-items: center; gap: var(--gc-size-8); min-width: var(--gc-size-180); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); padding: var(--gc-size-12); }
 .agents-flow-steps li:not(:last-child)::after { position: absolute; content: ''; width: var(--gc-size-12); height: var(--gc-size-2); right: calc(-1 * var(--gc-size-13)); top: 50%; background: var(--gc-ac); }
 .agents-flow-steps li > span { display: grid; place-items: center; width: var(--gc-size-24); height: var(--gc-size-24); border-radius: 50%; background: var(--gc-acbg); color: var(--gc-ac2); }

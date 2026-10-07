@@ -131,6 +131,7 @@ export const AGENT_WORKSPACE_COPY = {
   noReceipts: 'No workspace receipts loaded.',
   receiptsUnavailable: 'Workspace receipts unavailable',
   receiptsLoading: 'Loading workspace receipts…',
+  selectedRunUnavailable: 'Selected run unavailable for this repository.',
   unavailable: 'Run history unavailable',
   failed: 'Run history could not be loaded.',
   loading: 'Loading run history…',

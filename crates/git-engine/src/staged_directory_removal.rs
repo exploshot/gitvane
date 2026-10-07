@@ -238,9 +238,9 @@ pub fn record_staged_checkout_snapshot(
     while let Some((directory, prefix)) = pending.pop() {
         for entry in Dir::read_from(&directory).map_err(io::Error::from)? {
             let entry = entry.map_err(io::Error::from)?;
-            let name = entry.file_name();
-            if name.to_bytes() == CURRENT_DIRECTORY_ENTRY
-                || name.to_bytes() == PARENT_DIRECTORY_ENTRY
+            let name = OsStr::from_bytes(entry.file_name().to_bytes());
+            if name.as_bytes() == CURRENT_DIRECTORY_ENTRY
+                || name.as_bytes() == PARENT_DIRECTORY_ENTRY
             {
                 continue;
             }
@@ -255,7 +255,7 @@ pub fn record_staged_checkout_snapshot(
             } else {
                 return Err(io::ErrorKind::InvalidData.into());
             };
-            let relative = prefix.join(OsStr::from_bytes(name.to_bytes()));
+            let relative = prefix.join(OsStr::from_bytes(name.as_bytes()));
             if matches!(kind, SnapshotKind::Directory) {
                 let child =
                     openat(&directory, name, flags, Mode::empty()).map_err(io::Error::from)?;
@@ -857,12 +857,12 @@ fn remove_staged_directory_without_checkout_bound_with(
     let mut sidecar_identity = None;
     for entry in entries {
         let entry = entry.map_err(io::Error::from)?;
-        let name = entry.file_name();
-        if name.to_bytes() == CURRENT_DIRECTORY_ENTRY || name.to_bytes() == PARENT_DIRECTORY_ENTRY {
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name.as_bytes() == CURRENT_DIRECTORY_ENTRY || name.as_bytes() == PARENT_DIRECTORY_ENTRY {
             continue;
         }
-        if !provenance_name.is_some_and(|provenance| name.to_bytes() == provenance.as_bytes())
-            && name.to_bytes() != sidecar_name.as_bytes()
+        if !provenance_name.is_some_and(|provenance| name.as_bytes() == provenance.as_bytes())
+            && name.as_bytes() != sidecar_name.as_bytes()
         {
             return Ok(false);
         }
@@ -874,7 +874,7 @@ fn remove_staged_directory_without_checkout_bound_with(
         if !FileType::from_raw_mode(metadata.st_mode).is_file() {
             return Ok(false);
         }
-        if name.to_bytes() == sidecar_name.as_bytes() {
+        if name.as_bytes() == sidecar_name.as_bytes() {
             sidecar_identity = Some(stat_identity(&metadata)?);
         }
     }
@@ -1464,8 +1464,8 @@ pub fn reconcile_staged_directory_quarantine_with(
     let mut moved_sidecar = false;
     for entry in Dir::read_from(&quarantine_dir).map_err(io::Error::from)? {
         let entry = entry.map_err(io::Error::from)?;
-        let name = entry.file_name();
-        if name.to_bytes() == CURRENT_DIRECTORY_ENTRY || name.to_bytes() == PARENT_DIRECTORY_ENTRY {
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name.as_bytes() == CURRENT_DIRECTORY_ENTRY || name.as_bytes() == PARENT_DIRECTORY_ENTRY {
             continue;
         }
         let metadata = snapshot_stat(&quarantine_dir, name)?;
@@ -1604,8 +1604,8 @@ pub fn reconcile_staged_directory_quarantine_with(
 fn directory_is_empty(directory: &OwnedFd) -> io::Result<bool> {
     for entry in Dir::read_from(directory).map_err(io::Error::from)? {
         let entry = entry.map_err(io::Error::from)?;
-        let name = entry.file_name();
-        if name.to_bytes() != CURRENT_DIRECTORY_ENTRY && name.to_bytes() != PARENT_DIRECTORY_ENTRY {
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name.as_bytes() != CURRENT_DIRECTORY_ENTRY && name.as_bytes() != PARENT_DIRECTORY_ENTRY {
             return Ok(false);
         }
     }
@@ -1628,9 +1628,9 @@ fn token_only_quarantine(
     }
     for entry in Dir::read_from(directory).map_err(io::Error::from)? {
         let entry = entry.map_err(io::Error::from)?;
-        let name = entry.file_name();
-        if name.to_bytes() != CURRENT_DIRECTORY_ENTRY
-            && name.to_bytes() != PARENT_DIRECTORY_ENTRY
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name.as_bytes() != CURRENT_DIRECTORY_ENTRY
+            && name.as_bytes() != PARENT_DIRECTORY_ENTRY
             && name != OsStr::new(QUARANTINE_STAGE_TOKEN_FILE)
         {
             return Ok(false);
@@ -1702,8 +1702,8 @@ fn reconcile_quarantine_in_holder(
     let mut token_in_holder = false;
     for entry in Dir::read_from(holder).map_err(io::Error::from)? {
         let entry = entry.map_err(io::Error::from)?;
-        let name = entry.file_name();
-        if name.to_bytes() == CURRENT_DIRECTORY_ENTRY || name.to_bytes() == PARENT_DIRECTORY_ENTRY {
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name.as_bytes() == CURRENT_DIRECTORY_ENTRY || name.as_bytes() == PARENT_DIRECTORY_ENTRY {
             continue;
         }
         let metadata = snapshot_stat(holder, name)?;
@@ -1727,9 +1727,9 @@ fn reconcile_quarantine_in_holder(
     if let Some(quarantine) = &quarantine {
         for entry in Dir::read_from(quarantine).map_err(io::Error::from)? {
             let entry = entry.map_err(io::Error::from)?;
-            let name = entry.file_name();
-            if name.to_bytes() == CURRENT_DIRECTORY_ENTRY
-                || name.to_bytes() == PARENT_DIRECTORY_ENTRY
+            let name = OsStr::from_bytes(entry.file_name().to_bytes());
+            if name.as_bytes() == CURRENT_DIRECTORY_ENTRY
+                || name.as_bytes() == PARENT_DIRECTORY_ENTRY
             {
                 continue;
             }

@@ -48,6 +48,8 @@ SSH_DIR = STATE_DIR / 'ssh'
 SEED_DIR = STATE_DIR / 'seed'
 FIRMWARE_DIR = STATE_DIR / 'firmware'
 RUN_DIR_ROOT = STATE_DIR / 'run'
+PORT_RESERVATION_ROOT = STATE_DIR / 'port-reservations'
+PORT_OWNER_ENV = 'GITVANE_REMOTE_VM_PORT_OWNER'
 
 SSH_USER = 'gitvane'
 DEFAULT_PORT = int(os.environ.get('GITVANE_REMOTE_VM_PORT', '2222'))
@@ -67,6 +69,7 @@ MIN_GIT_VERSION = (2, 40)
 
 BOOT_TIMEOUT_SECONDS = 90
 DOWN_TIMEOUT_SECONDS = 15
+KILL_WAIT_SECONDS = 5
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DAEMON_BUNDLE_BINARY_NAME = 'gitvane-daemon'
@@ -166,6 +169,18 @@ FIRMWARE_VARS_FILENAME = 'edk2-arm-vars.fd'
 
 def run_dir_for(port):
     return RUN_DIR_ROOT / str(port)
+
+
+def assert_port_owner(port, meta=None):
+    owner = os.environ.get(PORT_OWNER_ENV)
+    reservation = PORT_RESERVATION_ROOT / str(port)
+    if reservation.is_file():
+        if owner is None or reservation.read_text() != owner:
+            raise SystemExit(f'vm: port {port} is reserved by another run')
+    elif owner is not None:
+        raise SystemExit(f'vm: port {port} reservation is missing')
+    if meta is not None and meta.get('owner_token') != owner:
+        raise SystemExit(f'vm: port {port} VM belongs to another run')
 
 
 def meta_path(port):
@@ -756,16 +771,23 @@ def stop_vm(port, meta):
             os.kill(pid, 9)
         except ProcessLookupError:
             pass
+    deadline = time.monotonic() + KILL_WAIT_SECONDS
+    while pid_matches_vm(port, pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if pid_matches_vm(port, pid):
+        raise SystemExit(f'vm: qemu pid {pid} remains alive after shutdown')
 
 
 def cmd_up(args):
     port = args.port
+    assert_port_owner(port)
     bind_addr = args.bind
     probe_host = probe_host_for(bind_addr)
     extra_keys = load_authorized_keys_file(args.authorized_keys_file) if args.authorized_keys_file else []
 
     existing = running_meta(port)
     if existing is not None:
+        assert_port_owner(port, existing)
         if existing.get('host') != bind_addr:
             log(f'already up on {existing.get("host")}:{port} (pid {existing["pid"]}); '
                 f'requested --bind {bind_addr} ignored for an already-running VM')
@@ -792,6 +814,7 @@ def cmd_up(args):
     spawned_qemu = False
     identity_token = qemu_identity_token(port)
     try:
+        assert_port_owner(port)
         if not port_available(bind_addr, port):
             raise SystemExit(f'vm: {bind_addr}:{port} is already in use (or not a local address), refusing to start')
         if bind_addr not in (DEFAULT_BIND_ADDR,) and bind_addr not in WILDCARD_BIND_ADDRS:
@@ -819,6 +842,7 @@ def cmd_up(args):
 
         machine_args, pflash_args = build_machine_args(run_dir)
 
+        assert_port_owner(port)
         log(f'booting VM on {bind_addr}:{port}')
         start = time.monotonic()
         subprocess.run([
@@ -901,6 +925,7 @@ def cmd_up(args):
 
         meta = {
             'port': port,
+            'owner_token': os.environ.get(PORT_OWNER_ENV),
             'pid': pid,
             'qemu_identity': identity_token,
             'host': bind_addr,
@@ -917,6 +942,7 @@ def cmd_up(args):
             'host_profile': HOST_PROFILE.key,
             'extra_authorized_keys_count': len(extra_keys),
         }
+        assert_port_owner(port)
         meta_path(port).write_text(json.dumps(meta, indent=2))
         print_status(port, meta)
     except BaseException:
@@ -941,16 +967,21 @@ def cmd_down(args):
     port = args.port
     run_dir = run_dir_for(port)
     meta = read_meta(port)
+    assert_port_owner(port, meta)
     if meta is None:
         if not run_dir.exists():
             log(f'no tracked VM on port {port}')
             return
         live_pid = scan_proc_for_identity(qemu_identity_token(port))
         if live_pid is not None:
-            raise SystemExit(
-                f'vm: no meta.json on port {port} but pid {live_pid} matches a live qemu for this '
-                'port; refusing to remove run state out from under it'
-            )
+            if os.environ.get(PORT_OWNER_ENV) is None:
+                raise SystemExit(
+                    f'vm: no meta.json on port {port} but pid {live_pid} matches a live qemu for this '
+                    'port; refusing to remove run state out from under it'
+                )
+            stop_vm(port, {'pid': live_pid})
+            if scan_proc_for_identity(qemu_identity_token(port)) is not None:
+                raise SystemExit(f'vm: qemu remains alive on port {port} after recovery shutdown')
         log(f'no meta.json on port {port}; clearing stale run state (including any start lock)')
         subprocess.run(['rm', '-rf', str(run_dir)], check=True)
         return
@@ -980,6 +1011,7 @@ def print_status(port, meta):
 def cmd_status(args):
     port = args.port
     meta = running_meta(port)
+    assert_port_owner(port, meta)
     if meta is None:
         log(f'no VM running on port {port}; run `vm up` first')
         raise SystemExit(1)
@@ -996,6 +1028,7 @@ def cmd_status(args):
 def cmd_ssh(args):
     port = args.port
     meta = running_meta(port)
+    assert_port_owner(port, meta)
     if meta is None:
         raise SystemExit(f'vm: no VM running on port {port}; run `vm up` first')
     command = ssh_base_args(port, Path(meta['ssh_key']), Path(meta['known_hosts'])) + \
@@ -1006,6 +1039,7 @@ def cmd_ssh(args):
 def cmd_screenshot(args):
     port = args.port
     meta = running_meta(port)
+    assert_port_owner(port, meta)
     if meta is None:
         raise SystemExit(f'vm: no VM running on port {port}; run `vm up` first')
     qmp_sock = run_dir_for(port) / 'qmp.sock'

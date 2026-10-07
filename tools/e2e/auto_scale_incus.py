@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import json
 from pathlib import Path
 
 from drivers import IncusClient, SCALE_EXEC_TIMEOUT_SECONDS, new_instance_name, validate_ssh_key
@@ -8,14 +9,29 @@ from drivers import IncusClient, SCALE_EXEC_TIMEOUT_SECONDS, new_instance_name, 
 GUEST_SOURCE = '/nixpkgs'
 GUEST_BINARY = '/e2e_fixtures'
 GUEST_FIXTURE = '/var/tmp/gitvane-e2e-scale/large.git'
+SCALE_NAME = 'large'
+HEAD_OID_HEX_DIGITS = 40
 MINIMUM_COMMITS = 1_186_094
 MANIFEST_CHECK = '\n'.join((
     'import json',
     'from pathlib import Path',
     f"value = json.loads(Path({GUEST_FIXTURE!r}, 'gitvane-e2e-fixture.json').read_text())",
-    f"assert value.get('scale') == 'large' and type(value.get('commits')) is int and value['commits'] >= {MINIMUM_COMMITS}",
+    f"assert value.get('scale') == {SCALE_NAME!r} and type(value.get('commits')) is int and value['commits'] >= {MINIMUM_COMMITS}",
     "assert type(value.get('objectFiles')) is int and value['objectFiles'] > 0",
-    "assert isinstance(value.get('head'), str) and len(value['head']) == 40",
+    f"assert isinstance(value.get('head'), str) and len(value['head']) == {HEAD_OID_HEX_DIGITS}",
+))
+IDENTITY_CHECK = '\n'.join((
+    MANIFEST_CHECK,
+    'import hashlib',
+    'import subprocess',
+    'import sys',
+    'expected = json.loads(sys.argv[1])',
+    "assert value == expected['manifest'], 'fixture manifest identity mismatch'",
+    f"head = subprocess.run(['git', '-C', {GUEST_FIXTURE!r}, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()",
+    "assert head == value['head'], 'fixture HEAD identity mismatch'",
+    f"refs = subprocess.run(['git', '-C', {GUEST_FIXTURE!r}, 'show-ref'], capture_output=True, text=True, check=True).stdout",
+    "digest = hashlib.sha256('\\n'.join(sorted(refs.splitlines())).encode()).hexdigest()",
+    "assert digest == expected['refsSha256'], 'fixture references identity mismatch'",
 ))
 GUEST_AUDIT = '\n'.join((
     'import os',
@@ -34,7 +50,7 @@ GUEST_AUDIT = '\n'.join((
 ))
 
 
-def run(client, public_key, source_path, fixture_binary):
+def run(client, public_key, source_path, fixture_binary, expected_identity=None):
     name = new_instance_name()
     created = False
     try:
@@ -49,9 +65,11 @@ def run(client, public_key, source_path, fixture_binary):
         client.exec(name, ['grep', '-Fx', public_key, '/home/gitvane/.ssh/authorized_keys'])
         client.exec(name, ['systemctl', 'is-active', '--quiet', 'ssh'])
         client.exec(name, ['mkdir', '-p', '/var/tmp/gitvane-e2e-scale'])
-        client.exec(name, [GUEST_BINARY, 'large', GUEST_SOURCE, GUEST_FIXTURE],
+        client.exec(name, [GUEST_BINARY, SCALE_NAME, GUEST_SOURCE, GUEST_FIXTURE],
                     timeout=SCALE_EXEC_TIMEOUT_SECONDS)
         client.exec(name, ['python3', '-c', MANIFEST_CHECK])
+        if expected_identity is not None:
+            client.exec(name, ['python3', '-c', IDENTITY_CHECK, json.dumps(expected_identity)])
         client.exec(name, ['python3', '-c', GUEST_AUDIT])
     finally:
         if created:

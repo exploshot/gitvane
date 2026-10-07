@@ -55,6 +55,125 @@ class HostProfileSelectionTest(unittest.TestCase):
         self.assertEqual(len(targets), 2)
 
 
+class PortOwnershipTest(unittest.TestCase):
+    def test_reserved_port_refuses_foreign_up_and_down(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reservations = root / 'port-reservations'
+            reservations.mkdir()
+            (reservations / '2222').write_text('first-run')
+            with patch.object(vm, 'PORT_RESERVATION_ROOT', reservations):
+                with patch.object(vm, 'RUN_DIR_ROOT', root / 'run'):
+                    with patch.dict(vm.os.environ, {vm.PORT_OWNER_ENV: 'second-run'}):
+                        with self.assertRaisesRegex(SystemExit, 'reserved by another run'):
+                            vm.cmd_up(Mock(port=2222, bind=vm.DEFAULT_BIND_ADDR,
+                                           authorized_keys_file=None))
+                        with self.assertRaisesRegex(SystemExit, 'reserved by another run'):
+                            vm.cmd_down(Mock(port=2222))
+                        with patch.object(vm, 'running_meta', return_value=None):
+                            with self.assertRaisesRegex(SystemExit, 'reserved by another run'):
+                                vm.cmd_status(Mock(port=2222))
+                            with self.assertRaisesRegex(SystemExit, 'reserved by another run'):
+                                vm.cmd_ssh(Mock(port=2222))
+            self.assertEqual((reservations / '2222').read_text(), 'first-run')
+
+    def test_owned_port_refuses_an_unowned_vm_metadata_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reservations = root / 'port-reservations'
+            reservations.mkdir()
+            (reservations / '2222').write_text('this-run')
+            run_dir = root / 'run' / '2222'
+            run_dir.mkdir(parents=True)
+            (run_dir / 'meta.json').write_text(json.dumps({'port': 2222, 'owner_token': 'other-run'}))
+            with patch.object(vm, 'PORT_RESERVATION_ROOT', reservations):
+                with patch.object(vm, 'RUN_DIR_ROOT', root / 'run'):
+                    with patch.dict(vm.os.environ, {vm.PORT_OWNER_ENV: 'this-run'}):
+                        with patch.object(vm, 'running_meta', return_value={'owner_token': 'other-run'}):
+                            with self.assertRaisesRegex(SystemExit, 'belongs to another run'):
+                                vm.cmd_up(Mock(port=2222, bind=vm.DEFAULT_BIND_ADDR,
+                                               authorized_keys_file=None))
+                        with self.assertRaisesRegex(SystemExit, 'belongs to another run'):
+                            vm.cmd_down(Mock(port=2222))
+            self.assertTrue(run_dir.exists())
+
+    def test_screenshot_refuses_foreign_reservation_before_qmp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reservations = root / 'port-reservations'
+            reservations.mkdir()
+            (reservations / '2222').write_text('first-run')
+            with patch.object(vm, 'PORT_RESERVATION_ROOT', reservations):
+                with patch.dict(vm.os.environ, {vm.PORT_OWNER_ENV: 'second-run'}):
+                    with patch.object(vm, 'running_meta', return_value={'owner_token': 'first-run'}):
+                        with patch.object(vm, 'qmp_command') as qmp:
+                            with self.assertRaisesRegex(SystemExit, 'reserved by another run'):
+                                vm.cmd_screenshot(Mock(port=2222, out=None))
+            qmp.assert_not_called()
+
+    def test_screenshot_refuses_foreign_vm_metadata_before_qmp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reservations = root / 'port-reservations'
+            reservations.mkdir()
+            (reservations / '2222').write_text('this-run')
+            with patch.object(vm, 'PORT_RESERVATION_ROOT', reservations):
+                with patch.dict(vm.os.environ, {vm.PORT_OWNER_ENV: 'this-run'}):
+                    with patch.object(vm, 'running_meta', return_value={'owner_token': 'other-run'}):
+                        with patch.object(vm, 'qmp_command') as qmp:
+                            with self.assertRaisesRegex(SystemExit, 'belongs to another run'):
+                                vm.cmd_screenshot(Mock(port=2222, out=None))
+            qmp.assert_not_called()
+
+    def test_owned_down_recovers_qemu_without_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reservations = root / 'port-reservations'
+            reservations.mkdir()
+            (reservations / '2222').write_text('this-run')
+            run_dir = root / 'run' / '2222'
+            run_dir.mkdir(parents=True)
+            with patch.object(vm, 'PORT_RESERVATION_ROOT', reservations):
+                with patch.object(vm, 'RUN_DIR_ROOT', root / 'run'):
+                    with patch.dict(vm.os.environ, {vm.PORT_OWNER_ENV: 'this-run'}):
+                        with patch.object(vm, 'scan_proc_for_identity', side_effect=[42, None]) as scan:
+                            with patch.object(vm, 'stop_vm') as stop:
+                                vm.cmd_down(Mock(port=2222))
+            self.assertEqual(scan.call_count, 2)
+            self.assertEqual(scan.call_args.args, (str(run_dir / 'overlay.qcow2'),))
+            stop.assert_called_once_with(2222, {'pid': 42})
+            self.assertFalse(run_dir.exists())
+
+    def test_failed_recovered_qemu_shutdown_keeps_run_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reservations = root / 'port-reservations'
+            reservations.mkdir()
+            (reservations / '2222').write_text('this-run')
+            run_dir = root / 'run' / '2222'
+            run_dir.mkdir(parents=True)
+            with patch.object(vm, 'PORT_RESERVATION_ROOT', reservations):
+                with patch.object(vm, 'RUN_DIR_ROOT', root / 'run'):
+                    with patch.dict(vm.os.environ, {vm.PORT_OWNER_ENV: 'this-run'}):
+                        with patch.object(vm, 'scan_proc_for_identity', return_value=42):
+                            with patch.object(vm, 'stop_vm', side_effect=SystemExit('QEMU still live')):
+                                with self.assertRaisesRegex(SystemExit, 'QEMU still live'):
+                                    vm.cmd_down(Mock(port=2222))
+            self.assertTrue(run_dir.exists())
+
+    def test_stop_vm_refuses_to_finish_while_qemu_identity_survives_sigkill(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(vm, 'RUN_DIR_ROOT', Path(directory)):
+                with patch.object(vm, 'pid_matches_vm', return_value=True):
+                    with patch.object(vm, 'DOWN_TIMEOUT_SECONDS', 0):
+                        with patch.object(vm, 'KILL_WAIT_SECONDS', 0):
+                            with patch.object(vm.os, 'kill') as kill:
+                                with patch.object(vm.time, 'sleep'):
+                                    with self.assertRaisesRegex(SystemExit, 'remains alive'):
+                                        vm.stop_vm(2222, {'pid': 42})
+            self.assertEqual(kill.call_count, 2)
+
+
 class AuthorizedKeyValidationTest(unittest.TestCase):
     VALID_LINES = [
         'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJv1234567890abcdefghijklmnop marc@laptop',
@@ -204,10 +323,10 @@ class CachedFirmwareTest(unittest.TestCase):
                 recorded_before = json.loads(stamp.read_text())
                 second = vm.ensure_cached_firmware(source, cache)
                 recorded_after = json.loads(stamp.read_text())
+                self.assertEqual(len(cache.read_bytes()), vm.FIRMWARE_PFLASH_SIZE_BYTES)
         self.assertEqual(first, cache)
         self.assertEqual(second, cache)
         self.assertEqual(recorded_before, recorded_after)
-        self.assertEqual(len(cache.read_bytes()), vm.FIRMWARE_PFLASH_SIZE_BYTES)
 
 
 if __name__ == '__main__':

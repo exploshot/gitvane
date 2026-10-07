@@ -65,9 +65,30 @@ host's nixpkgs repository and Linux fixture binary read only, snapshots at least
 processes and staging paths, then deletes the VM. Set `E2E_INCUS_SOURCE` and
 `E2E_INCUS_FIXTURE_BINARY` to absolute paths on the Incus host, alongside the
 Incus endpoint, public key, CA, certificate and key variables above.
-The fixture and UI probes remain separate checks. The full NGG-280 fast and
-scale acceptance targets still require release daemon push event timing,
-actual remote staging operations, and one runner that combines the checks.
+`make test-e2e-auto-scale` is Linux-only because its host process audit requires
+child subreaper containment. It runs the Incus scale fixture check, boots a
+headless Ubuntu 24.04 QEMU VM with a cloud-init SSH key, copies the local bare
+scale repository into QEMU, and verifies its manifest, HEAD, references, and
+commit count against the Incus fixture before checking
+release daemon push event timing. It then runs the debug UI scale seek and
+audits guest processes, staging directories, and QEMU run state during teardown.
+It retains the QEMU port reservation if cleanup fails. Set the Incus variables
+above, `E2E_SCALE_REPOSITORY` to a local bare repository with a matching
+`gitvane-e2e-fixture.json` manifest and Git references,
+`E2E_APP_BINARY` to a Dagger-built debug QA MCP executable,
+`E2E_DAEMON_BUNDLE` to a release Linux daemon bundle. The QEMU runner uses `tools/remote-vm/vm` and
+its pinned image, key injection, and SSH host key. It requires the matching
+QEMU, SSH, and cloud-init seed tools on the host.
+
+The repository-owned `auto_scale_push.py` is sent to the guest over the pinned
+SSH connection. It verifies the copied release daemon digest, starts the daemon,
+authenticates to its socket, and waits for an initial watch event. It then pushes
+seven commits to the guest's disposable repository copy and measures each
+matching head invalidation after the completed push. The probe stops the daemon
+and checks that its socket is removed. The runner rejects non-finite or over
+150 ms measurements. The Incus fixture, local UI
+repository, and QEMU push repository are independently provisioned; their
+checks do not imply that the debug UI opened the guest's repository.
 
 ## Guarded forge runs
 

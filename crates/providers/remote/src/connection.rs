@@ -17,6 +17,7 @@ pub(crate) const ENDPOINT: &str = "/gitvane";
 pub(crate) const CLIENT_URL: &str = "ws://localhost/gitvane";
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const TICK: Duration = Duration::from_millis(50);
+pub(crate) const REQUEST_BUFFER_COPIES: usize = 2;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const PONG_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);

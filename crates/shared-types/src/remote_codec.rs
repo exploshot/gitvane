@@ -58,16 +58,24 @@ impl ProtocolBinding {
         request: &RpcRequest<P>,
     ) -> Result<Vec<u8>> {
         self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
-        let limit = if request.method == RpcMethod::RepositoryMutation {
-            MAX_CHUNKED_REQUEST_WIRE_BYTES
-        } else {
-            self.request_bytes
-        };
-        let bytes = encode(request, limit)?;
+        let bytes = encode(request, self.transfer_request_limit(request.method))?;
         if request.method == RpcMethod::RepositoryMutation {
             validate_decoded_payload(&bytes)?;
         }
         Ok(bytes)
+    }
+
+    pub fn transfer_request_len<P: Serialize>(&self, request: &RpcRequest<P>) -> Result<usize> {
+        self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
+        encoded_len(request, self.transfer_request_limit(request.method))
+    }
+
+    fn transfer_request_limit(&self, method: RpcMethod) -> usize {
+        if method == RpcMethod::RepositoryMutation {
+            MAX_CHUNKED_REQUEST_WIRE_BYTES
+        } else {
+            self.request_bytes
+        }
     }
 
     pub fn decode_transfer_request<P: DeserializeOwned>(
@@ -250,6 +258,40 @@ struct FrameWriter {
     bytes: Vec<u8>,
     limit: usize,
     exceeded: bool,
+}
+
+struct FrameCounter {
+    len: usize,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl Write for FrameCounter {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if buffer.len() > self.limit - self.len {
+            self.exceeded = true;
+            return Err(io::Error::from(io::ErrorKind::FileTooLarge));
+        }
+        self.len += buffer.len();
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encoded_len(value: &impl Serialize, limit: usize) -> Result<usize> {
+    let mut writer = FrameCounter { len: 0, limit, exceeded: false };
+    if serde_json::to_writer(&mut writer, value).is_err() {
+        let reason = if writer.exceeded {
+            RemoteProtocolRefusal::FrameTooLarge
+        } else {
+            RemoteProtocolRefusal::InvalidEnvelope
+        };
+        return Err(refusal(reason));
+    }
+    Ok(writer.len)
 }
 
 impl Write for FrameWriter {

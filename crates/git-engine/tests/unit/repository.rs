@@ -51,6 +51,34 @@ fn observed_ref_target_preserves_direct_symbolic_missing_and_error_results() {
 
 #[cfg(unix)]
 #[test]
+fn local_check_cache_open_refuses_a_symlink_swap_after_pin() {
+    let root = tempfile::tempdir().expect("cache root");
+    let cache = root.path().join("cache");
+    let displaced = root.path().join("displaced");
+    let outside = root.path().join("outside");
+    git2::Repository::init_bare(&cache).expect("cache repository");
+    git2::Repository::init_bare(&outside).expect("outside repository");
+
+    let result = super::open_local_check_cache_repository_with(&cache, |path| {
+        std::fs::rename(path, &displaced).expect("displace cache repository");
+        std::os::unix::fs::symlink(&outside, path).expect("swap cache path");
+        let opened = git2::Repository::open_bare(path).expect("outside repository opens");
+        assert_eq!(
+            opened.commondir().canonicalize().expect("opened path"),
+            outside.canonicalize().expect("outside path")
+        );
+        Ok(opened)
+    });
+
+    assert!(matches!(
+        result,
+        Err(Error::Repo { operation, .. }) if operation == super::LOCAL_CHECK_CACHE_OPERATION
+    ));
+    assert!(std::fs::symlink_metadata(&cache).expect("cache path").file_type().is_symlink());
+}
+
+#[cfg(unix)]
+#[test]
 fn bound_subprocess_refuses_replaced_git_directory_at_same_path() {
     let root = tempfile::tempdir().expect("temporary directory");
     let checkout = root.path().join("checkout");

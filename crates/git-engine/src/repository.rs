@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -521,21 +521,44 @@ pub(crate) fn open_captured_repository(
 }
 
 pub(crate) fn open_local_check_cache_repository(path: &Path) -> Result<Repository, Error> {
+    #[cfg(unix)]
+    return open_local_check_cache_repository_with(path, Repository::open_bare);
+    #[cfg(not(unix))]
+    Err(Error::Repo {
+        operation: LOCAL_CHECK_CACHE_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: REPOSITORY_METADATA_CHANGED.to_owned(),
+    })
+}
+
+#[cfg(unix)]
+fn open_local_check_cache_repository_with(
+    path: &Path,
+    open: impl FnOnce(&Path) -> Result<Repository, git2::Error>,
+) -> Result<Repository, Error> {
     let error = |detail: String| Error::Repo {
         operation: LOCAL_CHECK_CACHE_OPERATION,
         path: Some(path.to_path_buf()),
         detail,
     };
-    let metadata = std::fs::symlink_metadata(path).map_err(|failure| error(failure.to_string()))?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+    let open_directory = |directory: &Path| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+            .open(directory)
+            .map_err(|failure| error(failure.to_string()))
+    };
+    let pinned = open_directory(path)?;
+    let expected = file_identity(&pinned).map_err(|failure| error(failure.to_string()))?;
+    let repository = open(path).map_err(|failure| error(failure.to_string()))?;
+    if !repository.is_bare() || repository.workdir().is_some() {
         return Err(error(REPOSITORY_METADATA_CHANGED.to_owned()));
     }
-    let expected = path.canonicalize().map_err(|failure| error(failure.to_string()))?;
-    let repository = Repository::open_bare(path).map_err(|failure| error(failure.to_string()))?;
-    let actual =
-        repository.commondir().canonicalize().map_err(|failure| error(failure.to_string()))?;
-    if !repository.is_bare() || actual != expected {
-        return Err(error(REPOSITORY_METADATA_CHANGED.to_owned()));
+    for directory in [path, repository.path(), repository.commondir()] {
+        let actual = open_directory(directory)?;
+        if file_identity(&actual).map_err(|failure| error(failure.to_string()))? != expected {
+            return Err(error(REPOSITORY_METADATA_CHANGED.to_owned()));
+        }
     }
     Ok(repository)
 }

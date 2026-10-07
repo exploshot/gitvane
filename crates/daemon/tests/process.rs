@@ -253,7 +253,7 @@ async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
     ];
     arguments.extend(command.iter().map(|argument| (*argument).to_owned()));
     let cli = Cli::try_parse_from(arguments).unwrap();
-    let output = commands::run(cli.command, &cli.global).await.unwrap();
+    let output = Box::pin(commands::run(cli.command, &cli.global)).await.unwrap();
     serde_json::from_str(&Reply::from_output(&output).to_json().unwrap()).unwrap()
 }
 
@@ -280,8 +280,8 @@ async fn stale_run_control(
         "list",
     ])
     .unwrap();
-    let target = gitvane_cli::Target::open(&cli.global).await.unwrap();
-    target.agent_run(operation).await.unwrap_err()
+    let target = Box::pin(gitvane_cli::Target::open(&cli.global)).await.unwrap();
+    Box::pin(target.agent_run(operation)).await.unwrap_err()
 }
 
 #[tokio::test]

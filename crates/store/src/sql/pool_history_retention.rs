@@ -206,12 +206,13 @@ impl SqlStore {
         };
         self.call_blocking(move |connection| {
             diesel::sql_query(
-                "UPDATE pool_history_retention_settings SET sweep_status = ?, sweep_failure_reason = ? WHERE singleton = ? AND sweep_generation = ?",
+                "UPDATE pool_history_retention_settings SET sweep_status = ?, sweep_failure_reason = ? WHERE singleton = ? AND sweep_generation = ? AND sweep_status = ?",
             )
             .bind::<Text, _>(status)
             .bind::<Nullable<Text>, _>(reason)
             .bind::<Integer, _>(RECORD_KEY)
             .bind::<BigInt, _>(generation)
+            .bind::<Text, _>(PENDING)
             .execute(connection)
             .map_err(|_| unavailable())?;
             Ok(())

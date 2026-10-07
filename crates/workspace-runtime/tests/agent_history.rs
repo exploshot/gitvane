@@ -15,6 +15,7 @@ use workspace_runtime::agent_history::{
 };
 
 const SWEEP_INTERVAL: Duration = Duration::from_millis(10);
+const PEER_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 const STARTUP_DEADLINE: Duration = Duration::from_secs(2);
 const CONTINUATION_DEADLINE: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(1);
@@ -100,6 +101,16 @@ fn seed_capacity_samples(directory: &std::path::Path) {
             .get_result(&mut connection)
             .expect("seeded sample count");
     assert_eq!(count.count, i64::from(CONTINUATION_SAMPLE_COUNT));
+}
+
+fn clear_capacity_samples(directory: &std::path::Path) {
+    let database = store::sql_database_path(directory);
+    let mut connection =
+        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
+            .expect("connection");
+    diesel::sql_query("DELETE FROM model_pool_capacity_samples")
+        .execute(&mut connection)
+        .expect("clear sample history");
 }
 
 async fn wait_for_sample_bound(directory: &std::path::Path) {
@@ -262,6 +273,56 @@ async fn retention_scheduler_completes_pending_generation_after_restart() {
     .get_result(&mut connection)
     .expect("recorded generation");
     assert_eq!(recorded.generation, i64::try_from(generation).expect("generation bound"));
+}
+
+#[tokio::test]
+async fn retention_scheduler_settles_peer_generation_started_after_startup() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    seed_capacity_samples(directory.path());
+    let mut settings = store.load_pool_history_retention().expect("settings");
+    settings.capacity_sample_limit = RETAINED_SAMPLE_COUNT as u32;
+    store.set_pool_history_retention(settings).expect("retention policy");
+    let service = AgentHistoryService::new(Arc::clone(&store), directory.path().to_path_buf());
+    let (stop, stopped) = watch::channel(false);
+    let task =
+        tokio::spawn(
+            async move { service.run_retention_sweeps(PEER_SWEEP_INTERVAL, stopped).await },
+        );
+    wait_for_sample_bound(directory.path()).await;
+
+    clear_capacity_samples(directory.path());
+    seed_capacity_samples(directory.path());
+    let peer = Arc::new(store::open_peer_sql_store(directory.path()).expect("peer store"));
+    let (_, generation) = peer.begin_pool_history_retention_sweep(settings).expect("peer sweep");
+    let peer_service = AgentHistoryService::new(Arc::clone(&peer), directory.path().to_path_buf());
+    assert!(peer_service.sweep_configured_tick().await.expect("bounded peer sweep"));
+    assert_eq!(
+        peer.pending_pool_history_retention_generation().expect("peer pending generation"),
+        Some(generation)
+    );
+    drop(peer_service);
+    drop(peer);
+
+    wait_for_sample_bound(directory.path()).await;
+    tokio::time::timeout(CONTINUATION_DEADLINE, async {
+        loop {
+            if store.load_pool_history_retention_outcome().expect("retention outcome").sweep
+                == PoolHistoryRetentionSweepStatus::Completed
+            {
+                break;
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("completed peer generation");
+    assert_eq!(
+        store.pending_pool_history_retention_generation().expect("settled peer generation"),
+        None
+    );
+    stop.send(true).expect("stop signal");
+    task.await.expect("scheduler joined").expect("scheduler stopped");
 }
 
 #[tokio::test]

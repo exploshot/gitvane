@@ -1,31 +1,6 @@
 use std::path::Path;
 
-use providers::review_repository::ReviewRepositoryIdentity;
-use shared_errors::{Error, ReviewRepositoryRejection};
-use shared_types::ReviewAnalysisScope;
-
-pub(crate) fn managed_request(
-    identity: &ReviewRepositoryIdentity,
-    scope: &ReviewAnalysisScope,
-    number: u64,
-) -> shared_errors::Result<git_engine::ManagedReviewRequest> {
-    let base = store::CommitOid::parse(&scope.base_oid)?;
-    let head = store::CommitOid::parse(&scope.head_oid)?;
-    Ok(git_engine::ManagedReviewRequest {
-        key: identity.key().clone(),
-        remote: identity.remote().clone(),
-        base: base.as_str().parse().map_err(|_| Error::ReviewRepository {
-            reason: ReviewRepositoryRejection::MissingCommit,
-        })?,
-        head: head.as_str().parse().map_err(|_| Error::ReviewRepository {
-            reason: ReviewRepositoryRejection::MissingCommit,
-        })?,
-        head_ref: providers::review_capture::change_request_head_ref(
-            identity.scope().instance().kind(),
-            number,
-        ),
-    })
-}
+pub(crate) use gitvane_core::review_analysis::managed_review_request as managed_request;
 
 pub(crate) fn open_review_root(
     app_data_dir: &Path,

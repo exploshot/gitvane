@@ -1,0 +1,368 @@
+use std::sync::Arc;
+
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use clap::Subcommand;
+use gitvane_core::provider_commands::{
+    ProviderCommandSource, get_provider_job_log_impl, get_provider_review_impl,
+    load_provider_review_page_impl, submit_provider_review_impl,
+};
+use serde::{Deserialize, Serialize};
+use shared_errors::Error;
+use shared_types::provider::{
+    ProviderJobLogRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewPage,
+    ProviderReviewSection, ProviderReviewSubmit,
+};
+
+use crate::commands::pr::linked_account;
+use crate::data_dir;
+use crate::reply::{Failure, Output};
+use crate::target::{Local, Target};
+use crate::views;
+use workspace_runtime::jobs::MutationInterruption;
+
+use super::review::parse_payload;
+
+const INVALID_REPOSITORY: &str = "provider review repository is invalid";
+const INVALID_SUBMISSION: &str = "provider review submission is invalid";
+const INVALID_JOB_LOG: &str = "provider review job log request is invalid";
+const REPOSITORY_MISMATCH: &str = "provider review repository does not match the linked checkout";
+const SUBMISSION_CONFIRMATION_INVALID: &str = "provider review confirmation token is invalid";
+const SUBMISSION_CONFIRMATION_MISMATCH: &str =
+    "provider review confirmation token names another submission";
+const SUBMISSION_HEAD_CHANGED: &str = "provider review head changed before submission";
+const SUBMISSION_ACTION_UNAVAILABLE: &str = "provider review action is unavailable";
+const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
+const SUBMISSION_CONFIRMATION_MAX_BYTES: usize = 262_144;
+
+#[derive(Serialize, Deserialize)]
+struct SubmissionConfirmation {
+    version: u32,
+    request: ProviderReviewSubmit,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderReviewPreview {
+    request: ProviderReviewSubmit,
+    confirmation_token: String,
+}
+
+fn confirmation_token(request: &ProviderReviewSubmit) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(&SubmissionConfirmation {
+        version: SUBMISSION_CONFIRMATION_VERSION,
+        request: request.clone(),
+    })
+    .map_err(|_| Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() })?;
+    let token = URL_SAFE_NO_PAD.encode(bytes);
+    if token.len() > SUBMISSION_CONFIRMATION_MAX_BYTES {
+        return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() });
+    }
+    Ok(token)
+}
+
+fn require_confirmation(token: &str, request: &ProviderReviewSubmit) -> Result<(), Error> {
+    if token.len() > SUBMISSION_CONFIRMATION_MAX_BYTES {
+        return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() });
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(token)
+        .map_err(|_| Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() })?;
+    let confirmation: SubmissionConfirmation = serde_json::from_slice(&bytes)
+        .map_err(|_| Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() })?;
+    if confirmation.version != SUBMISSION_CONFIRMATION_VERSION {
+        return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() });
+    }
+    if confirmation_token(&confirmation.request)? != confirmation_token(request)? {
+        return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_MISMATCH.to_owned() });
+    }
+    Ok(())
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum ProviderReviewCommand {
+    Show {
+        #[arg(long, value_parser = crate::parse_text)]
+        repository: String,
+        #[arg(long)]
+        number: u64,
+    },
+    Page {
+        #[arg(long, value_parser = crate::parse_text)]
+        repository: String,
+        #[arg(long)]
+        number: u64,
+        #[arg(long, value_parser = crate::parse_text)]
+        expected_head: String,
+        #[arg(long, value_enum)]
+        section: ReviewSectionArg,
+        #[arg(long, value_parser = crate::parse_text)]
+        cursor: String,
+    },
+    Submit {
+        #[arg(long, value_parser = crate::parse_text)]
+        payload: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        confirm: Option<String>,
+    },
+    JobLog {
+        #[arg(long, value_parser = crate::parse_text)]
+        payload: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ReviewSectionArg {
+    Files,
+    Comments,
+    Checks,
+    Statuses,
+}
+
+impl From<ReviewSectionArg> for ProviderReviewSection {
+    fn from(value: ReviewSectionArg) -> Self {
+        match value {
+            ReviewSectionArg::Files => Self::Files,
+            ReviewSectionArg::Comments => Self::Comments,
+            ReviewSectionArg::Checks => Self::Checks,
+            ReviewSectionArg::Statuses => Self::Statuses,
+        }
+    }
+}
+
+impl ProviderReviewCommand {
+    pub fn detached(&self) -> bool {
+        matches!(self, Self::Show { .. } | Self::Page { .. } | Self::JobLog { .. })
+    }
+}
+
+fn require_repository(
+    requested: &ProviderRepository,
+    linked: &gitvane_core::cli_provider::LinkedAccount,
+    cached: &store::ProviderRepositoryRecord,
+) -> Result<(), Error> {
+    if requested.connection_id != linked.profile.account.connection_id
+        || requested.remote_id != cached.remote_repository_id
+        || !requested.full_path.eq_ignore_ascii_case(&cached.full_path)
+    {
+        return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
+    }
+    Ok(())
+}
+
+async fn require_current_submission(
+    service: &gitvane_core::provider_service::ProviderService,
+    request: &ProviderReviewSubmit,
+) -> Result<ProviderReviewDetail, Error> {
+    let detail =
+        get_provider_review_impl(service, request.repository.clone(), request.number).await?;
+    if detail.request.head_oid != request.expected_head {
+        return Err(Error::Validation { reason: SUBMISSION_HEAD_CHANGED.to_owned() });
+    }
+    if !detail.actions.contains(&request.action) {
+        return Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() });
+    }
+    Ok(detail)
+}
+
+fn submission_output(
+    receipt: shared_types::provider::ProviderReviewReceipt,
+) -> Result<Output, Failure> {
+    Output::new(
+        "review.provider.submit",
+        &receipt,
+        format!("{}\n", views::sanitize(&receipt.detail)),
+    )
+}
+
+pub async fn submit_confirmed<S: ProviderCommandSource + 'static>(
+    source: Arc<S>,
+    sql: Arc<store::SqlStore>,
+    local: &Local,
+    expected_link: store::RepositoryProviderLinkRecord,
+    cached: store::ProviderRepositoryRecord,
+    request: ProviderReviewSubmit,
+) -> Result<Output, Failure> {
+    let receipt = local
+        .stack_mutation(MutationInterruption::Unsupported, move |_, context| {
+            context.checkpoint()?;
+            let _guard = gitvane_core::stack_journal::block_on(
+                sql.lock_provider_repository(expected_link.provider_repository_id.clone()),
+            )?;
+            let current_link = gitvane_core::stack_journal::block_on(
+                sql.find_repository_provider_link_by_local_repository(
+                    expected_link.local_repository_id.clone(),
+                ),
+            )?;
+            let current_repository = gitvane_core::stack_journal::block_on(
+                sql.find_provider_repository(expected_link.provider_repository_id.clone()),
+            )?;
+            if current_link.as_ref() != Some(&expected_link)
+                || current_repository.as_ref() != Some(&cached)
+            {
+                return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
+            }
+            context.checkpoint()?;
+            gitvane_core::stack_journal::block_on(submit_provider_review_impl(
+                source.as_ref(),
+                request,
+            ))
+        })
+        .await?;
+    submission_output(receipt)
+}
+
+pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Output, Failure> {
+    if let ProviderReviewCommand::Submit { payload, confirm: Some(token) } = &command {
+        let request: ProviderReviewSubmit = parse_payload(payload, INVALID_SUBMISSION)?;
+        require_confirmation(token, &request)?;
+    }
+    let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    let service = Arc::new(gitvane_core::provider_service::ProviderService::new(
+        Arc::clone(&sql),
+        Arc::clone(&sql),
+    )?);
+    service.restore().await?;
+    run_with_service(command, target, service, &sql).await
+}
+
+pub async fn run_global(command: ProviderReviewCommand) -> Result<Output, Failure> {
+    let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    let service =
+        gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?;
+    service.restore().await?;
+    run_read(command, &service).await
+}
+
+async fn run_read(
+    command: ProviderReviewCommand,
+    service: &gitvane_core::provider_service::ProviderService,
+) -> Result<Output, Failure> {
+    match command {
+        ProviderReviewCommand::Show { repository, number } => {
+            let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
+            let detail = get_provider_review_impl(service, repository, number).await?;
+            let text = views::provider_review(&detail);
+            Output::new("review.provider.show", &detail, text)
+        }
+        ProviderReviewCommand::Page { repository, number, expected_head, section, cursor } => {
+            let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
+            let page = load_provider_review_page_impl(
+                service,
+                repository,
+                number,
+                expected_head,
+                section.into(),
+                cursor,
+            )
+            .await?;
+            let text = match &page {
+                ProviderReviewPage::Files(page) => page
+                    .items
+                    .iter()
+                    .map(|item| views::sanitize(&item.path))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                ProviderReviewPage::Comments(page) => page
+                    .items
+                    .iter()
+                    .map(|item| views::sanitize(&item.body))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                ProviderReviewPage::Checks(page) | ProviderReviewPage::Statuses(page) => page
+                    .items
+                    .iter()
+                    .map(|item| {
+                        format!(
+                            "{}\t{}",
+                            views::sanitize(&item.name),
+                            views::sanitize(&item.status)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            };
+            Output::new("review.provider.page", &page, text)
+        }
+        ProviderReviewCommand::JobLog { payload } => {
+            let request: ProviderJobLogRequest = parse_payload(&payload, INVALID_JOB_LOG)?;
+            let log = get_provider_job_log_impl(service, request).await?;
+            let text = log
+                .lines
+                .iter()
+                .map(|line| views::sanitize(&line.text))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Output::new("review.provider.job-log", &log, text)
+        }
+        ProviderReviewCommand::Submit { .. } => {
+            Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() }.into())
+        }
+    }
+}
+
+async fn run_with_service(
+    command: ProviderReviewCommand,
+    target: &Target,
+    service: Arc<gitvane_core::provider_service::ProviderService>,
+    sql: &Arc<store::SqlStore>,
+) -> Result<Output, Failure> {
+    if command.detached() {
+        return run_read(command, &service).await;
+    }
+    let local = target.local()?;
+    let linked = linked_account(sql, local).await?;
+    let cached = linked.cached_repository(sql).await?;
+    match command {
+        ProviderReviewCommand::Submit { payload, confirm } => {
+            let request: ProviderReviewSubmit = parse_payload(&payload, INVALID_SUBMISSION)?;
+            require_repository(&request.repository, &linked, &cached)?;
+            let admission = local.admission()?;
+            let expected_link = sql
+                .find_repository_provider_link_by_provider_repository(cached.id.clone())
+                .await?
+                .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
+            let expected_local = sql
+                .find_repository(expected_link.local_repository_id.clone())
+                .await?
+                .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
+            if expected_local.canonical_git_dir.as_str()
+                != admission
+                    .common()
+                    .to_str()
+                    .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?
+            {
+                return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());
+            }
+            match confirm {
+                None => {
+                    let detail = require_current_submission(&service, &request).await?;
+                    let token = confirmation_token(&request)?;
+                    let preview = ProviderReviewPreview { request, confirmation_token: token };
+                    Output::new(
+                        "review.provider.submit-preview",
+                        &preview,
+                        format!(
+                            "#{}\t{}\nconfirm\t{}\n",
+                            detail.request.number,
+                            views::sanitize(&detail.request.title),
+                            preview.confirmation_token
+                        ),
+                    )
+                }
+                Some(_) => {
+                    require_current_submission(&service, &request).await?;
+                    submit_confirmed(
+                        service,
+                        Arc::clone(sql),
+                        local,
+                        expected_link,
+                        cached,
+                        request,
+                    )
+                    .await
+                }
+            }
+        }
+        other => run_read(other, &service).await,
+    }
+}

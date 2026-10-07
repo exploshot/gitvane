@@ -2,6 +2,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use gitvane_core::cli_provider::{
+    require_draft_comment_for_checkout_impl, require_draft_for_checkout_impl,
+};
 use gitvane_core::provider_adapter::ReviewSubmission;
 use gitvane_core::review_drafts::{
     ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture, save_review_draft_impl,
@@ -192,6 +195,49 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
     sql.save_review_draft(draft.clone(), vec![comment.clone()])
         .await
         .expect("initial draft stored");
+
+    let owned_draft = require_draft_for_checkout_impl(&sql, directory.path(), draft_id.as_str())
+        .await
+        .expect("draft owned by checkout");
+    assert_eq!(owned_draft.id, draft_id);
+    let owned_comment = require_draft_comment_for_checkout_impl(
+        &sql,
+        directory.path(),
+        draft_id.as_str(),
+        comment.id.as_str(),
+    )
+    .await
+    .expect("comment belongs to draft");
+    assert_eq!(owned_comment.comment.id, comment.id);
+    let unknown_comment = RecordId::generate().expect("unknown comment id");
+    assert!(matches!(
+        require_draft_comment_for_checkout_impl(
+            &sql,
+            directory.path(),
+            draft_id.as_str(),
+            unknown_comment.as_str(),
+        )
+        .await,
+        Err(Error::RecordNotFound { .. })
+    ));
+    let other_directory = tempfile::tempdir().expect("other checkout");
+    let other_repository_id = RecordId::generate().expect("other repository id");
+    sql.upsert_repository(RepositoryRecord {
+        id: other_repository_id,
+        canonical_git_dir: LocalDirectoryPath::parse(
+            other_directory.path().to_str().expect("other checkout path"),
+        )
+        .expect("other local repository path"),
+        display_name: "other repository".to_owned(),
+        last_opened_at: NOW,
+        pinned_rank: None,
+    })
+    .await
+    .expect("other repository stored");
+    assert!(matches!(
+        require_draft_for_checkout_impl(&sql, other_directory.path(), draft_id.as_str()).await,
+        Err(Error::Validation { .. })
+    ));
 
     let mut updated_draft = draft;
     updated_draft.body = UPDATED_BODY.to_owned();

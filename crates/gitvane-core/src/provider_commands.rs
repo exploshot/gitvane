@@ -121,6 +121,7 @@ const BROWSER_REVIEW_URL_INVALID: &str = "Pull request browser URL is invalid";
 const REVIEW_DETAIL_NUMBER_INVALID: &str = "Pull request detail number is invalid";
 const PROVIDER_REPOSITORY_PATH_CHANGED: &str = "Provider returned a different repository";
 const REVIEW_PAGE_NUMBER_INVALID: &str = "Pull request page number is invalid";
+const REVIEW_REPOSITORY_IDENTITY_CHANGED: &str = "Provider review repository identity changed";
 const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
@@ -148,6 +149,21 @@ pub fn repository_identity(
         identity::RemoteRepositoryId::new(&repository.remote_id)?,
         identity::RepositoryLocator::parse(&repository.full_path)?,
     ))
+}
+
+pub async fn resolve_provider_review_read_target(
+    source: &impl ProviderCommandSource,
+    repository: &ProviderRepository,
+) -> Result<(Arc<dyn ProviderCommandConnection>, identity::RepositoryIdentity), Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), repository)?;
+    let current = connection.repository(identity.locator()).await?;
+    if current.remote_id != *identity.remote_id()
+        || !current.full_path.eq_ignore_ascii_case(&repository.full_path)
+    {
+        return Err(invalid(REVIEW_REPOSITORY_IDENTITY_CHANGED));
+    }
+    Ok((connection, identity))
 }
 
 pub fn repository_dto(connection_id: &str, value: domain::RepositorySummary) -> ProviderRepository {
@@ -345,8 +361,7 @@ pub async fn get_provider_review_impl(
     repository: ProviderRepository,
     number: u64,
 ) -> Result<ProviderReviewDetail, Error> {
-    let connection = source.connection(&repository.connection_id).await?;
-    let repository = repository_identity(connection.scope(), &repository)?;
+    let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
     let request = connection.request(&repository, number).await?;
     if request.number != number {
         return Err(invalid(REVIEW_DETAIL_NUMBER_INVALID));
@@ -430,8 +445,7 @@ pub async fn load_provider_review_page_impl(
     section: ProviderReviewSection,
     cursor: String,
 ) -> Result<ProviderReviewPage, Error> {
-    let connection = source.connection(&repository.connection_id).await?;
-    let repository = repository_identity(connection.scope(), &repository)?;
+    let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
     let request = connection.request(&repository, number).await?;
     if request.number != number {
         return Err(invalid(REVIEW_PAGE_NUMBER_INVALID));
@@ -481,8 +495,8 @@ pub async fn get_provider_job_log_impl(
     source: &impl ProviderCommandSource,
     request: ProviderJobLogRequest,
 ) -> Result<ProviderJobLog, Error> {
-    let connection = source.connection(&request.repository.connection_id).await?;
-    let repository = repository_identity(connection.scope(), &request.repository)?;
+    let (connection, repository) =
+        resolve_provider_review_read_target(source, &request.repository).await?;
     let log =
         connection.job_log(&repository, &request.check_id, request.search_query.as_deref()).await?;
     Ok(job_log_dto(log))

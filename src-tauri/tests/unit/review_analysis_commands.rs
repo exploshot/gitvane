@@ -27,7 +27,8 @@ use serde_json::{Value, json};
 use shared_errors::{Error, ReviewCaptureRejection};
 use shared_types::{
     AppSettings, DEFAULT_MAX_SYMBOL_FANOUT, InboxSignalValue, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
-    ReviewAnalysisScope, ReviewDensity, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleOverride,
+    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity, ReviewInventoryCompleteness,
+    ReviewInventoryFile, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleOverride,
     ReviewOrderRuleTable, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
     provider::{ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind},
 };
@@ -63,6 +64,9 @@ const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 const STARTUP_REPOSITORY_COUNT: usize = 2;
 const HEAD_FILE: &str = "HEAD";
+const RELINK_TIMESTAMP_INCREMENT: i64 = 1;
+const RELINK_RECONCILIATION_DIGEST: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 async fn analyze_pull_request_manifest_impl(
     review: WorkspaceReview,
@@ -622,10 +626,67 @@ async fn github_ceiling_with_linked_repository_returns_a_complete_manifest() {
         format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
         "/repositories/42/pulls/7".to_owned(),
     ]);
+    let file_id = manifest.file_ids.first().expect("linked review file").clone();
+    let diff = gitvane_cli::commands::review_analysis::run_with_context(
+        gitvane_cli::commands::review_analysis::AnalysisCommand::FileDiff {
+            scope: serde_json::to_string(&manifest.scope).expect("analysis scope"),
+            file_id,
+        },
+        directory.path().join("app"),
+        &store,
+        &provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+    )
+    .await
+    .expect("gv linked review diff");
+    assert_eq!(diff.command, "review.analysis.file-diff");
+    assert!(!diff.result.is_null());
     std::fs::remove_file(worktree.join(".git").join(HEAD_FILE)).unwrap();
     let unavailable =
         crate::review_repository::linked_repository(&store, &target.repository.id).await;
     assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
+}
+
+#[tokio::test]
+async fn gv_start_uses_linked_checkout_for_incomplete_provider_inventory() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).expect("worktree directory");
+    let (base, head) = committed_large_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("store"));
+    let target = target_with_head(head.clone());
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+    ]);
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&scope(), Arc::clone(&transport)),
+    )
+    .await;
+    let output = gitvane_cli::commands::review_analysis::run_with_context(
+        gitvane_cli::commands::review_analysis::AnalysisCommand::Start {
+            review: serde_json::to_string(&workspace_review()).expect("review"),
+        },
+        directory.path().join("app"),
+        &store,
+        &provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+    )
+    .await
+    .expect("gv linked analysis");
+    assert_eq!(output.command, "review.analysis.start");
+    assert_eq!(output.result["scope"]["baseOid"], base);
+    assert_eq!(output.result["scope"]["headOid"], head);
+    assert_eq!(output.result["fileIds"].as_array().expect("files").len(), LARGE_REVIEW_FILE_COUNT);
+    assert!(!directory.path().join("app").join(MANAGED_FIXTURE_PATH).exists());
 }
 
 async fn link_admitted_repository(
@@ -646,6 +707,146 @@ async fn link_admitted_repository(
     };
     store.persist_repository_provider_link(local, repository, 1).await.unwrap();
     FixtureRepositoryGrant { identity: identity.as_str().to_owned() }
+}
+
+#[tokio::test]
+async fn relink_after_final_revalidation_does_not_publish_linked_checkout_analysis() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).expect("worktree directory");
+    let (base, head) = committed_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("store"));
+    let target = target_with_head(head.clone());
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, 1)),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(json!([github_changed_file()])),
+        response(github_pull_for_capture(&head, 1)),
+    ]);
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&scope(), transport),
+    )
+    .await;
+    let review = workspace_review();
+    let published = analyze_pull_request_manifest_impl(
+        review.clone(),
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .expect("initial publication");
+    let analysis = load_analysis(&store, published.scope.clone())
+        .await
+        .expect("analysis lookup")
+        .expect("published analysis");
+    let inventory = ReviewAnalysisInventory {
+        scope: analysis.scope.clone(),
+        completeness: ReviewInventoryCompleteness::Complete,
+        files: analysis
+            .files
+            .iter()
+            .map(|file| ReviewInventoryFile {
+                id: file.id.clone(),
+                path: file.path.clone(),
+                previous_path: file.previous_path.clone(),
+                line_coverage: file.line_coverage.clone(),
+            })
+            .collect(),
+    };
+    assert!(!inventory.files.is_empty());
+    let comparison = store::ReviewComparisonCapture {
+        target_provider_repository_id: analysis.scope.provider_repository_id.clone(),
+        target_ref: "main".to_owned(),
+        target_tip_oid: TARGET_TIP_OID.to_owned(),
+        head_oid: analysis.scope.head_oid.clone(),
+        effective_base_oid: analysis.scope.base_oid.clone(),
+        reconciliation_digest: RELINK_RECONCILIATION_DIGEST.to_owned(),
+        candidate_metadata: "{}".to_owned(),
+        captured_at: RELINK_TIMESTAMP_INCREMENT,
+    };
+    let baseline =
+        store.snapshot_review_publication(selector(&target)).await.expect("publication baseline");
+    let staged = store
+        .begin_review_analysis_publication(
+            baseline,
+            analysis.clone(),
+            inventory,
+            comparison.clone(),
+            RELINK_TIMESTAMP_INCREMENT,
+        )
+        .await
+        .expect("staged publication");
+    assert!(!staged.stack_ids.is_empty());
+    for page in analysis.pages(&staged.generation) {
+        store
+            .publish_review_analysis_stack(analysis.scope.clone(), page.expect("analysis page"))
+            .await
+            .expect("staged page");
+    }
+    let resolved =
+        resolve_review_target(&review, &store, &provider).await.expect("original linked target");
+    let access = repository_access(&resolved).expect("original checkout");
+    let original_link = access.expected_link().expect("linked checkout record");
+    revalidate_repository(&review, &resolved, &store, &provider).await.expect("final revalidation");
+    let replacement_path = directory.path().join("replacement");
+    git2::Repository::init(&replacement_path).expect("replacement repository");
+    let mut replacement = store
+        .find_repository(original_link.local_repository_id.clone())
+        .await
+        .expect("original repository lookup")
+        .expect("original repository");
+    replacement.id = RecordId::generate().expect("replacement repository id");
+    replacement.canonical_git_dir = LocalDirectoryPath::parse(
+        replacement_path.join(".git").to_str().expect("replacement git directory"),
+    )
+    .expect("replacement directory path");
+    let relinked = store
+        .relink_repository_provider_link(
+            replacement,
+            resolved.repository.clone(),
+            original_link.updated_at + RELINK_TIMESTAMP_INCREMENT,
+        )
+        .await
+        .expect("repository relink");
+    assert!(matches!(
+        relinked,
+        store::RepositoryProviderLinkOutcome::Linked(current)
+            if current.local_repository_id != original_link.local_repository_id
+    ));
+
+    let completion = complete_captured_review_publication(
+        &store,
+        access,
+        analysis.scope.clone(),
+        staged.generation.clone(),
+        comparison,
+    )
+    .await
+    .map_err(IpcError::into_shared_error);
+
+    assert!(matches!(
+        completion,
+        Err(Error::ReviewRepository {
+            reason: shared_errors::ReviewRepositoryRejection::IdentityMismatch
+        })
+    ));
+    let visible = store
+        .get_review_analysis_manifest(analysis.scope.clone())
+        .await
+        .expect("visible manifest")
+        .expect("previous publication");
+    assert_eq!(visible.generation, published.generation);
+    assert_ne!(visible.generation, staged.generation);
 }
 
 fn github_pull_for_capture(head: &str, changed_files: u64) -> Value {
@@ -1520,14 +1721,14 @@ fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
         states: Vec::new(),
     };
     let mut inputs = BTreeMap::new();
-    inbox_rows(listing, &connections, None, &mut inputs).unwrap();
+    gitvane_core::review_analysis::inbox_rows(listing, &connections, None, &mut inputs).unwrap();
     assert_eq!(inputs.len(), 1, "one cached inbox row must become one ranking input");
     assert!(inputs.values().next().unwrap().row.change_size_too_large);
-    let ranking = rank_cached_pull_request_inbox(
+    let ranking = review_analysis::rank_pull_request_inbox(
         &inputs.into_values().collect::<Vec<_>>(),
-        &InboxRankingContext {
+        &review_analysis::InboxRankingContext {
             evaluated_at: 1,
-            weights: InboxRankingWeights::default(),
+            weights: review_analysis::InboxRankingWeights::default(),
             accounts: Vec::new(),
             truncated: false,
         },
@@ -1840,6 +2041,310 @@ const EXPECTED_MANAGED_CHANGED_FILES: u64 = 1;
 const EXPECTED_CAPTURE_REQUESTS: usize = 5;
 const FIXTURE_TRANSFER_BYTES: usize = 128;
 const MANAGED_FIXTURE_PATH: &str = "review-sandboxes-v1/github.com/42";
+const SHARED_START_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[tokio::test]
+async fn shared_start_publishes_cached_review_without_analysis() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    assert!(
+        fixture
+            .store
+            .current_review_analysis_scope(selector(&fixture.target))
+            .await
+            .expect("analysis scope")
+            .is_none()
+    );
+    let manifest = gitvane_core::review_analysis_start::start_review_analysis(
+        workspace_review(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .expect("shared analysis start");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope.head_oid, fixture.head);
+    assert_eq!(manifest.scope.base_oid, fixture.base);
+    assert!(!manifest.file_ids.is_empty());
+}
+
+#[tokio::test]
+async fn gv_start_analyzes_cached_review_without_a_manifest() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    let review = serde_json::to_string(&workspace_review()).expect("review payload");
+    let output = gitvane_cli::commands::review_analysis::run_with_context(
+        gitvane_cli::commands::review_analysis::AnalysisCommand::Start { review },
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+    )
+    .await
+    .expect("gv analysis start");
+    assert_eq!(output.command, "review.analysis.start");
+    assert_eq!(output.result["scope"]["headOid"], fixture.head);
+    assert_eq!(output.result["complete"], true);
+    assert!(output.text.contains("files"));
+    let json: Value = serde_json::from_str(
+        &gitvane_cli::Reply::from_output(&output).to_json().expect("CLI start JSON"),
+    )
+    .expect("CLI start reply");
+    assert_eq!(json["status"], "success");
+    assert_eq!(json["result"], output.result);
+    assert!(
+        fixture
+            .store
+            .current_review_analysis_scope(selector(&fixture.target))
+            .await
+            .expect("current analysis scope")
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn gv_cached_review_manifest_page_diff_and_marks_have_human_and_json_results() {
+    use gitvane_cli::commands::review_analysis::{AnalysisCommand, run_with_context};
+    use gitvane_cli::commands::review_mark::{ReviewMarkCommand, run_with_context as run_mark};
+
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.expect("review analyzed");
+    assert!(!analysis.files.is_empty());
+    let app_dir = fixture.directory.path().join("app");
+    let review = serde_json::to_string(&workspace_review()).expect("review payload");
+    let manifest = run_with_context(
+        AnalysisCommand::Manifest { review: review.clone() },
+        app_dir.clone(),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+    )
+    .await
+    .expect("CLI manifest");
+    assert_eq!(manifest.command, "review.analysis.manifest");
+    assert_eq!(manifest.result["scope"]["headOid"], analysis.scope.head_oid);
+    assert!(manifest.text.contains("files"));
+
+    let page = run_with_context(
+        AnalysisCommand::Page { review: review.clone(), ordinal: 0 },
+        app_dir.clone(),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+    )
+    .await
+    .expect("CLI page");
+    assert_eq!(page.command, "review.analysis.page");
+    assert!(!page.result["files"].as_array().expect("page files").is_empty());
+    assert!(page.text.contains(&analysis.files[0].path));
+
+    let scope = serde_json::to_string(&analysis.scope).expect("scope payload");
+    let diff = run_with_context(
+        AnalysisCommand::FileDiff { scope: scope.clone(), file_id: analysis.files[0].id.clone() },
+        app_dir,
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+    )
+    .await
+    .expect("CLI diff");
+    assert_eq!(diff.command, "review.analysis.file-diff");
+    assert!(!diff.result.is_null());
+    assert!(diff.text.contains(&analysis.files[0].path));
+
+    let mark = shared_types::review_marks::ReviewMarkRequest {
+        review: workspace_review(),
+        scope: analysis.scope.clone(),
+        node_id: ReviewNodeId::File { file_id: analysis.files[0].id.clone() },
+    };
+    let payload = serde_json::to_string(&mark).expect("mark payload");
+    let set = run_mark(
+        ReviewMarkCommand::Set { payload: payload.clone() },
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect("CLI mark set");
+    assert_eq!(set.command, "review.mark.set");
+    assert_eq!(set.result["current"].as_array().expect("current marks").len(), 1);
+    assert_eq!(set.text, "1 review marks\n");
+    let listed =
+        run_mark(ReviewMarkCommand::List { review, scope }, &fixture.store, &fixture.provider)
+            .await
+            .expect("CLI mark list");
+    assert_eq!(listed.result, set.result);
+    assert!(!listed.text.is_empty());
+    let cleared = run_mark(ReviewMarkCommand::Clear { payload }, &fixture.store, &fixture.provider)
+        .await
+        .expect("CLI mark clear");
+    assert!(cleared.result["current"].as_array().expect("cleared marks").is_empty());
+    assert_eq!(cleared.text, "0 review marks\n");
+    for output in [&manifest, &page, &diff, &set, &listed, &cleared] {
+        let json: Value = serde_json::from_str(
+            &gitvane_cli::Reply::from_output(output).to_json().expect("CLI JSON"),
+        )
+        .expect("CLI reply");
+        assert_eq!(json["status"], "success");
+        assert_eq!(json["command"], output.command);
+        assert_eq!(json["result"], output.result);
+    }
+}
+
+#[tokio::test]
+async fn managed_file_diff_survives_a_link_without_a_recorded_worktree() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.expect("review analyzed");
+    assert!(!analysis.files.is_empty());
+    let file_id = analysis.files[0].id.clone();
+    let _grant = link_admitted_repository(
+        &fixture.store,
+        fixture.target.repository.clone(),
+        &fixture.worktree,
+    )
+    .await;
+    let link = fixture
+        .store
+        .find_repository_provider_link_by_provider_repository(fixture.target.repository.id.clone())
+        .await
+        .expect("repository link")
+        .expect("linked repository");
+    assert_eq!(
+        fixture
+            .store
+            .list_worktrees(link.local_repository_id)
+            .await
+            .expect("recorded worktrees")
+            .len(),
+        0
+    );
+    let diff = gitvane_core::review_analysis::get_review_file_diff_for_review(
+        analysis.scope.clone(),
+        file_id.clone(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
+        Arc::new(|| Ok(())),
+    )
+    .await
+    .expect("managed review file diff");
+    assert!(diff.is_some());
+    let cli = gitvane_cli::commands::review_analysis::run_with_context(
+        gitvane_cli::commands::review_analysis::AnalysisCommand::FileDiff {
+            scope: serde_json::to_string(&analysis.scope).expect("scope payload"),
+            file_id: file_id.clone(),
+        },
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+    )
+    .await
+    .expect("CLI review file diff");
+    assert_eq!(cli.command, "review.analysis.file-diff");
+    assert_eq!(cli.result, serde_json::to_value(&diff).expect("managed diff JSON"));
+    let gui_diff = get_review_file_diff_impl(
+        analysis.scope,
+        file_id,
+        JobId { query_key: "linked-without-worktree-record".to_owned(), sequence: 1 },
+        &fixture.store,
+        &fixture.provider,
+        &ReviewRepositoryService::new(fixture.directory.path().join("app")),
+    )
+    .await
+    .expect("GUI review file diff");
+    assert!(gui_diff.is_some());
+    assert_eq!(
+        serde_json::to_value(&gui_diff).expect("GUI diff JSON"),
+        serde_json::to_value(&diff).expect("CLI diff JSON")
+    );
+}
+
+#[tokio::test]
+async fn missing_managed_repository_returns_unavailable_file_diff() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.expect("review analyzed");
+    assert!(!analysis.files.is_empty());
+    let file_id = analysis.files[0].id.clone();
+    std::fs::remove_dir_all(fixture.sandbox()).expect("managed repository removed");
+    let diff = gitvane_core::review_analysis::get_review_file_diff_for_review(
+        analysis.scope.clone(),
+        file_id.clone(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
+        Arc::new(|| Ok(())),
+    )
+    .await
+    .expect("missing repository is unavailable");
+    assert!(diff.is_none());
+    let gui_diff = get_review_file_diff_impl(
+        analysis.scope,
+        file_id,
+        JobId { query_key: "missing-managed-review-file".to_owned(), sequence: 1 },
+        &fixture.store,
+        &fixture.provider,
+        &ReviewRepositoryService::new(fixture.directory.path().join("app")),
+    )
+    .await
+    .expect("GUI missing repository is unavailable");
+    assert!(gui_diff.is_none());
+}
+
+#[tokio::test]
+async fn gui_precompute_uses_shared_start_for_managed_review() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    let queue = ReviewPrecomputeQueue::default();
+    let review_id = fixture.target.pull_request.id.as_str().to_owned();
+    let head_oid = fixture.head.clone();
+    let provider = Arc::new(fixture.provider);
+    let store = Arc::clone(&fixture.store);
+    let service = Arc::new(ReviewRepositoryService::new(fixture.directory.path().join("app")));
+    let mut status = queue
+        .enqueue_with_subscription(
+            fixture.target.account.id.as_str().to_owned(),
+            review_id,
+            head_oid,
+            ReviewOrderRuleTable::default().digest(),
+            move |sink, cancellation| {
+                review_precompute_work(
+                    workspace_review(),
+                    sink,
+                    cancellation,
+                    store,
+                    provider,
+                    credentials(),
+                    service,
+                )
+            },
+        )
+        .expect("precompute queued");
+    tokio::time::timeout(SHARED_START_DEADLINE, async {
+        loop {
+            let update = status.borrow_and_update().clone();
+            match update {
+                ReviewPrecomputeStatus::Finished(result) => break result,
+                ReviewPrecomputeStatus::Cancelled => panic!("precompute cancelled"),
+                ReviewPrecomputeStatus::Progress(_) => status.changed().await.expect("status"),
+            }
+        }
+    })
+    .await
+    .expect("precompute deadline")
+    .expect("shared analysis published");
+    let published = fixture
+        .store
+        .current_review_analysis_scope(selector(&fixture.target))
+        .await
+        .expect("current scope");
+    assert!(published.is_some());
+}
 
 struct ManagedCommandFixture {
     directory: tempfile::TempDir,
@@ -1855,6 +2360,30 @@ struct ManagedCommandFixture {
 }
 
 impl ManagedCommandFixture {
+    async fn prepare_managed_repository(&self) {
+        let connection = self
+            .provider
+            .review_capture_connection(&workspace_review().connection_id)
+            .await
+            .expect("review connection");
+        let identity = managed_identity(&connection, &self.target.account, &self.target.repository)
+            .expect("managed identity");
+        let scope = ReviewAnalysisScope {
+            provider_kind: DtoProviderKind::GitHub,
+            provider_account_id: self.target.account.id.as_str().to_owned(),
+            provider_repository_id: self.target.repository.id.as_str().to_owned(),
+            pull_request_id: self.target.pull_request.id.as_str().to_owned(),
+            base_oid: self.base.clone(),
+            head_oid: self.head.clone(),
+        };
+        let request =
+            managed_request(&identity, &scope, workspace_review().number).expect("managed request");
+        self.service
+            .prepare(request, scope, Arc::new(FixtureCredentials), None)
+            .await
+            .expect("review repository prepared");
+    }
+
     async fn new(stale: bool, offline: bool) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let worktree = directory.path().join("fixture-remote");
@@ -2128,7 +2657,7 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
     assert_eq!(page_error.message, manifest_error.message);
     assert!(!analysis.files.is_empty());
     let file_id = analysis.files[0].id.clone();
-    let mark_error = validate_review_mark_scope(
+    let mark_error = gitvane_core::review_analysis::validate_review_mark_scope(
         &workspace_review(),
         &analysis.scope,
         Some(&ReviewNodeId::File { file_id: file_id.clone() }),
@@ -2136,13 +2665,14 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
         &fixture.provider,
     )
     .await
+    .map_err(IpcError::from)
     .expect_err("changed rules reject the file mark");
     assert_eq!(mark_error.code, manifest_error.code);
     let section_id =
         analysis.files[0].section_tree.as_ref().expect("analyzed file has sections").sections[0]
             .id
             .clone();
-    let section_error = validate_review_mark_scope(
+    let section_error = gitvane_core::review_analysis::validate_review_mark_scope(
         &workspace_review(),
         &analysis.scope,
         Some(&ReviewNodeId::Section { file_id: file_id.clone(), section_id }),
@@ -2150,6 +2680,7 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
         &fixture.provider,
     )
     .await
+    .map_err(IpcError::from)
     .expect_err("changed rules reject the section mark");
     assert_eq!(section_error.code, manifest_error.code);
     let diff_error = get_review_file_diff_impl(
@@ -2226,7 +2757,7 @@ async fn moved_capture_fence_prepares_only_healed_oids() {
 }
 
 #[tokio::test]
-async fn dangling_link_is_not_treated_as_absent() {
+async fn dangling_link_without_a_session_uses_managed_resolution() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let grant = link_admitted_repository(
         &fixture.store,
@@ -2252,11 +2783,10 @@ async fn dangling_link_is_not_treated_as_absent() {
             .unwrap()
             .is_some()
     );
-    assert!(
-        resolve_review_target(&workspace_review(), &fixture.store, &fixture.provider)
-            .await
-            .is_err()
-    );
+    let resolved = resolve_review_target(&workspace_review(), &fixture.store, &fixture.provider)
+        .await
+        .expect("managed resolution remains available");
+    assert!(resolved.repository_access.is_none());
     assert!(!fixture.sandbox().exists());
 }
 

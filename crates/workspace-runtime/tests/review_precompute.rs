@@ -21,6 +21,66 @@ use workspace_runtime::review_precompute::{
     precompute_manifest_current,
 };
 
+#[cfg(unix)]
+#[tokio::test]
+async fn peer_reads_running_precompute_progress_from_gui_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let queue = Arc::new(ReviewPrecomputeQueue::default());
+    let gate = Arc::new(Notify::new());
+    let work_gate = Arc::clone(&gate);
+    let expected = ReviewRepositoryProgress {
+        phase: ReviewRepositoryPhase::Analyzing,
+        stage: Some(shared_types::ReviewAnalysisStage::ProcessingFiles),
+        files_done: Some(1),
+        files_total: Some(2),
+        stacks_done: None,
+        stacks_total: None,
+        stacks_persisted: Some(0),
+    };
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |sink, _| async move {
+                sink.update(expected)?;
+                work_gate.notified().await;
+                Ok(())
+            },
+        )
+        .unwrap();
+    let path = workspace_runtime::review_progress::socket_path(directory.path());
+    let server_queue = Arc::clone(&queue);
+    let server =
+        tokio::spawn(
+            async move { workspace_runtime::review_progress::serve(path, server_queue).await },
+        );
+    let actual = tokio::time::timeout(TEST_DEADLINE, async {
+        loop {
+            match workspace_runtime::review_progress::query(directory.path(), "review", "head")
+                .await
+            {
+                Ok(Some(progress)) => break progress,
+                Ok(None) => tokio::task::yield_now().await,
+                Err(error) => panic!("progress source failed: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert!(
+        workspace_runtime::review_progress::query(directory.path(), "review", "other")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    server.abort();
+    gate.notify_one();
+    queue.shutdown_and_drain().await.unwrap();
+}
+
 const TEST_DEADLINE: Duration = Duration::from_secs(2);
 const ORIGINAL_DIGEST: &str = "original-order-rules";
 const REPLACEMENT_DIGEST: &str = "replacement-order-rules";

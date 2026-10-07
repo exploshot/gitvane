@@ -59,7 +59,9 @@ async fn provider_review_detail_rejects_a_different_request_number() {
         ),
         AccountId::new("fixture").unwrap(),
     );
-    let source = FakeSource { connection: Arc::new(FakeConnection { scope }) };
+    let source = FakeSource {
+        connection: Arc::new(FakeConnection { scope, repository_path: REQUESTED_REPOSITORY }),
+    };
     let repository = ProviderRepository {
         connection_id: source.connection.scope().id(),
         remote_id: "42".to_string(),
@@ -76,9 +78,31 @@ async fn provider_review_detail_rejects_a_different_request_number() {
 }
 
 #[tokio::test]
+async fn provider_review_read_rejects_a_repository_changed_by_the_account() {
+    let scope = test_scope();
+    let source = FakeSource {
+        connection: Arc::new(FakeConnection { scope, repository_path: RETURNED_REPOSITORY }),
+    };
+    let repository = ProviderRepository {
+        connection_id: source.connection.scope().id(),
+        remote_id: "42".to_string(),
+        full_path: REQUESTED_REPOSITORY.to_string(),
+        web_url: "https://github.com/example/project".to_string(),
+        can_write: false,
+    };
+    let result = get_provider_review_impl(&source, repository, REQUESTED_NUMBER).await;
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason }) if reason == "Provider review repository identity changed"
+    ));
+}
+
+#[tokio::test]
 async fn provider_repository_lookup_rejects_a_different_repository_path() {
     let scope = test_scope();
-    let source = FakeSource { connection: Arc::new(FakeConnection { scope }) };
+    let source = FakeSource {
+        connection: Arc::new(FakeConnection { scope, repository_path: RETURNED_REPOSITORY }),
+    };
     let result = map_provider_repository_impl(
         &source,
         source.connection.scope().id(),
@@ -94,7 +118,9 @@ async fn provider_repository_lookup_rejects_a_different_repository_path() {
 #[tokio::test]
 async fn review_pagination_rejects_a_different_request_number_with_the_same_head() {
     let scope = test_scope();
-    let source = FakeSource { connection: Arc::new(FakeConnection { scope }) };
+    let source = FakeSource {
+        connection: Arc::new(FakeConnection { scope, repository_path: REQUESTED_REPOSITORY }),
+    };
     let repository = ProviderRepository {
         connection_id: source.connection.scope().id(),
         remote_id: "42".to_string(),
@@ -131,6 +157,7 @@ fn test_scope() -> AccountScope {
 
 struct FakeConnection {
     scope: AccountScope,
+    repository_path: &'static str,
 }
 
 impl FakeConnection {
@@ -181,10 +208,10 @@ impl ProviderCommandConnection for FakeConnection {
         &'a self,
         _locator: &'a RepositoryLocator,
     ) -> ProviderFuture<'a, providers::contract::dto::RepositorySummary> {
-        Box::pin(async {
+        Box::pin(async move {
             Ok(RepositorySummary {
                 remote_id: RemoteRepositoryId::new("42")?,
-                full_path: RETURNED_REPOSITORY.to_string(),
+                full_path: self.repository_path.to_string(),
                 default_branch: None,
                 is_fork: false,
                 upstream: None,

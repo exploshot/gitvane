@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use providers::contract::{
@@ -11,46 +10,38 @@ use providers::review_capture::{
     ReviewComparisonBaseSource, ReviewInventoryTruncation, ReviewPatchCoverage,
 };
 use review_analysis::{
-    InboxRankingContext, InboxRankingInput, InboxRankingWeights, ProviderPatchCoverage,
-    ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
-    ProviderReviewFileStatus, ReviewAnalysisPhaseDurations,
-    analyze_pull_request_with_rules_and_publication,
-    rank_pull_request_inbox as rank_cached_pull_request_inbox, reconcile_review_capture,
+    ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
+    ReviewAnalysisPhaseDurations, analyze_pull_request_with_rules_and_publication,
+    reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
 };
 use shared_types::{
-    DiffFile, InboxRanking, JobId, MAX_REVIEW_NODE_EXPANSION_BATCH, PR_INBOX_LIST_LIMIT,
-    PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage,
-    ReviewAnalysisScope, ReviewAnalysisStage, ReviewDensity, ReviewFile, ReviewFileLineCoverage,
-    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId,
-    ReviewOrderRuleTable, ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest,
-    WorkspaceReview,
+    DiffFile, InboxRanking, JobId, MAX_REVIEW_NODE_EXPANSION_BATCH, ReviewAnalysis,
+    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnalysisStage,
+    ReviewDensity, ReviewFile, ReviewLineUnavailableReason, ReviewNoTextualChangeReason,
+    ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules,
+    ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest, WorkspaceReview,
 };
 use tauri::{State, ipc::Channel};
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::blocking_ipc;
 use crate::ipc::dispatch::managed_review::{
-    RemoteEntry, ReviewCommitFetch, checked_review_file_diff, list_remotes, managed_request,
-    missing_review_commits,
+    RemoteEntry, ReviewCommitFetch, list_remotes, managed_request, missing_review_commits,
 };
 use crate::ipc::dispatch::{
     GitOperationKind, RepositoryCredentials, run_repository_operation,
     run_repository_review_commit_fetch, scheduler,
 };
-use crate::provider_commands::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
-use crate::pull_request_inbox_commands::{
-    PR_INBOX_BUCKETS, account_statuses, every_bucket_filter, provider_account_ids,
-};
+use crate::provider_commands::ProviderService;
 use crate::review_repository::{
     ResolvedReviewRepository, ReviewRepositoryService, linked_repository, managed_identity,
     progress as send_review_progress, refused as repository_refused,
 };
-use gitvane_core::pull_requests::normalize_pull_request;
-use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use workspace_runtime::review_inventory::{
     ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
     select_review_inventory,
@@ -61,16 +52,7 @@ use workspace_runtime::review_precompute::{
 };
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
-const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
-    "Review repository path does not match the cached provider repository";
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
-const REVIEW_NUMBER_MISMATCH: &str = "Fetched pull request number does not match the review";
-const REVIEW_CHANGED_FILE_COUNT_OUT_OF_RANGE: &str =
-    "Review changed file count exceeds storage range";
-const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
-    "Review analysis scope does not match the stored pull request";
-const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the current analysis";
-const REVIEW_ANALYSIS_RECORD_TABLE: &str = "review_analysis";
 const REVIEW_REMOTE_UNRESOLVED: &str =
     "No git remote in this repository matches the review provider repository";
 const REVIEW_COMMITS_UNAVAILABLE: &str =
@@ -123,14 +105,6 @@ struct ResolvedReviewTarget {
     repository_access: Option<Arc<ResolvedReviewRepository>>,
 }
 
-struct ResolvedReviewFile {
-    scope: ReviewAnalysisScope,
-    publication: store::ReviewPublicationBaseline,
-    file: ReviewFile,
-    repository: Arc<ResolvedReviewRepository>,
-    repository_record: store::ProviderRepositoryRecord,
-}
-
 fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
 }
@@ -177,60 +151,11 @@ async fn resolve_review_target(
     provider: &ProviderService,
 ) -> Result<ResolvedReviewTarget, IpcError> {
     let (account, repository, pull_request) =
-        resolve_review_record(review, store, provider).await?;
+        gitvane_core::review_analysis::resolve_review_record(review, store, provider)
+            .await
+            .map_err(IpcError::from)?;
     let repository_access = linked_repository(store, &repository.id).await?.map(Arc::new);
     Ok(ResolvedReviewTarget { account, repository, pull_request, repository_access })
-}
-
-async fn resolve_review_record(
-    review: &WorkspaceReview,
-    store: &store::SqlStore,
-    provider: &ProviderService,
-) -> Result<
-    (store::ProviderAccountRecord, store::ProviderRepositoryRecord, store::PullRequestRecord),
-    IpcError,
-> {
-    let (account, repository, number) =
-        resolve_review_repository_record(review, store, provider).await?;
-    let pull_request = store
-        .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
-    Ok((account, repository, pull_request))
-}
-
-async fn resolve_review_repository_record(
-    review: &WorkspaceReview,
-    store: &store::SqlStore,
-    provider: &ProviderService,
-) -> Result<(store::ProviderAccountRecord, store::ProviderRepositoryRecord, i32), IpcError> {
-    let number = i32::try_from(review.number)
-        .map_err(|_| IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)))?;
-    if number <= 0 {
-        return Err(IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)));
-    }
-    let (identity, registered_account_id) = provider
-        .registered_connected_account_identity(&review.connection_id)
-        .await
-        .map_err(IpcError::from)?;
-    let account = find_account(store, identity).await.map_err(IpcError::from)?;
-    if account.id != registered_account_id {
-        return Err(IpcError::from(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED)));
-    }
-    provider
-        .require_connection_registered_account(&review.connection_id, &account.id)
-        .await
-        .map_err(IpcError::from)?;
-    let repository = store
-        .find_provider_repository_by_remote_id(account.id.clone(), review.remote_id.clone())
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
-    if !repository.full_path.eq_ignore_ascii_case(&review.full_path) {
-        return Err(IpcError::from(invalid(REVIEW_REPOSITORY_PATH_MISMATCH)));
-    }
-    Ok((account, repository, number))
 }
 
 pub(crate) async fn resolve_review_pull_request_id_impl(
@@ -238,76 +163,9 @@ pub(crate) async fn resolve_review_pull_request_id_impl(
     store: &store::SqlStore,
     provider: &ProviderService,
 ) -> Result<String, IpcError> {
-    let (_, repository, number) = resolve_review_repository_record(review, store, provider).await?;
-    if let Some(pull_request) = store
-        .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
+    gitvane_core::review_analysis::resolve_review_pull_request_id(review, store, provider)
         .await
-        .map_err(IpcError::from)?
-    {
-        return Ok(pull_request.id.as_str().to_string());
-    }
-
-    let connection = provider.connection(&review.connection_id).await.map_err(IpcError::from)?;
-    let repository_identity = identity::RepositoryIdentity::new(
-        connection.adapter.scope().clone(),
-        identity::RemoteRepositoryId::new(&review.remote_id).map_err(IpcError::from)?,
-        identity::RepositoryLocator::parse(&repository.full_path).map_err(IpcError::from)?,
-    );
-    let request = connection
-        .adapter
-        .request(&repository_identity, review.number)
-        .await
-        .map_err(IpcError::from)?;
-    if request.number != review.number {
-        return Err(IpcError::from(invalid(REVIEW_NUMBER_MISMATCH)));
-    }
-    let changes_count = request
-        .changed_files
-        .map(i64::try_from)
-        .transpose()
-        .map_err(|_| IpcError::from(invalid(REVIEW_CHANGED_FILE_COUNT_OUT_OF_RANGE)))?;
-    let facts = store::PullRequestFacts {
-        presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
-            is_stacked: request.native_stack.is_some(),
-            changes_count: changes_count.is_some(),
-            head_ref_name: true,
-            base_ref_name: true,
-            ..Default::default()
-        },
-        is_stacked: request.native_stack.as_ref().map(|_| true),
-        changes_count,
-        head_ref_name: Some(request.source.ref_name),
-        base_ref_name: Some(request.target.ref_name),
-        ..Default::default()
-    };
-    let record = store::PullRequestRecord {
-        id: store::RecordId::generate().map_err(IpcError::from)?,
-        provider_repository_id: repository.id,
-        remote_pull_request_id: request.id,
-        number,
-        title: request.title,
-        state: match request.state {
-            providers::contract::dto::ChangeRequestState::Open => store::PullRequestState::Open,
-            providers::contract::dto::ChangeRequestState::Merged => store::PullRequestState::Merged,
-            providers::contract::dto::ChangeRequestState::Closed => store::PullRequestState::Closed,
-            providers::contract::dto::ChangeRequestState::Locked => store::PullRequestState::Locked,
-        },
-        head_oid: store::CommitOid::parse(&request.head_oid).map_err(IpcError::from)?,
-        fetched_at: current_time().map_err(IpcError::from)?,
-        base_oid: request
-            .base_oid
-            .as_deref()
-            .map(store::CommitOid::parse)
-            .transpose()
-            .map_err(IpcError::from)?,
-        author: Some(request.author),
-        labels: None,
-        review_decision: None,
-        provider_updated_at: Some(request.updated_at.epoch_seconds()),
-        facts,
-    };
-    let id = store.insert_review_pull_request_if_missing(record).await.map_err(IpcError::from)?;
-    Ok(id.as_str().to_string())
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -318,62 +176,6 @@ pub async fn resolve_review_pull_request_id(
     provider: State<'_, Arc<ProviderService>>,
 ) -> Result<String, IpcError> {
     resolve_review_pull_request_id_impl(&review, store.inner(), &provider).await
-}
-
-pub(crate) async fn validate_review_mark_scope(
-    review: &WorkspaceReview,
-    scope: &ReviewAnalysisScope,
-    node_id: Option<&ReviewNodeId>,
-    store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-) -> Result<Option<String>, IpcError> {
-    let target = resolve_review_target(review, store, provider).await?;
-    let current_scope = store
-        .current_review_analysis_scope(selector(&target))
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
-    if current_scope != *scope {
-        return Err(IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)));
-    }
-    require_current_order_rule_digest(&target, scope, store).await?;
-    match node_id {
-        Some(ReviewNodeId::File { file_id }) => {
-            if store
-                .get_review_analysis_file(scope.clone(), file_id.clone())
-                .await
-                .map_err(IpcError::from)?
-                .is_some()
-            {
-                return Ok(None);
-            }
-        }
-        Some(ReviewNodeId::Section { file_id, section_id }) => {
-            if let Some(section) = store
-                .get_review_analysis_file(scope.clone(), file_id.clone())
-                .await
-                .map_err(IpcError::from)?
-                .and_then(|file| file.section_tree)
-                .and_then(|tree| {
-                    tree.sections.into_iter().find(|section| &section.id == section_id)
-                })
-            {
-                return Ok(Some(section.content_anchor));
-            }
-        }
-        None => {
-            return store
-                .get_review_analysis_manifest(scope.clone())
-                .await
-                .map_err(IpcError::from)?
-                .map(|_| None)
-                .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
-        }
-    }
-    if !store.has_review_analysis(scope.clone()).await.map_err(IpcError::from)? {
-        return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
-    }
-    Err(IpcError::from(invalid(REVIEW_MARK_NODE_UNKNOWN)))
 }
 
 fn repository_access(
@@ -499,21 +301,6 @@ async fn revalidate_repository(
         )));
     }
     access.run(|_| Ok(())).await
-}
-
-async fn find_account(
-    store: &store::SqlStore,
-    identity: ConnectedAccountIdentity,
-) -> Result<store::ProviderAccountRecord, Error> {
-    store
-        .find_provider_account_by_natural_key(
-            identity.provider_kind,
-            identity.host,
-            identity.origin.canonical(),
-            identity.remote_account_id,
-        )
-        .await?
-        .ok_or_else(|| invalid(REVIEW_TARGET_NOT_CACHED))
 }
 
 async fn require_current_connection_ownership(
@@ -799,6 +586,19 @@ struct CapturedReviewPublication<'a> {
     cancellation: Option<&'a ReviewPrecomputeCancellation>,
 }
 
+async fn complete_captured_review_publication(
+    store: &store::SqlStore,
+    access: &ResolvedReviewRepository,
+    scope: ReviewAnalysisScope,
+    generation: String,
+    comparison: store::ReviewComparisonCapture,
+) -> Result<(), IpcError> {
+    store
+        .complete_review_analysis_publication(scope, generation, comparison, access.expected_link())
+        .await
+        .map_err(IpcError::from)
+}
+
 async fn publish_captured_review(
     request: CapturedReviewPublication<'_>,
 ) -> Result<ReviewAnalysisScope, IpcError> {
@@ -973,11 +773,14 @@ async fn publish_captured_review(
     if let Some(cancellation) = cancellation {
         cancellation.checkpoint().map_err(IpcError::from)?;
     }
-    publication
-        .store
-        .complete_review_analysis_publication(scope.clone(), generation, completed_comparison)
-        .await
-        .map_err(IpcError::from)?;
+    complete_captured_review_publication(
+        publication.store,
+        access,
+        scope.clone(),
+        generation,
+        completed_comparison,
+    )
+    .await?;
     if let Some(cancellation) = cancellation {
         cancellation.checkpoint().map_err(IpcError::from)?;
     }
@@ -1351,6 +1154,24 @@ pub(crate) async fn review_precompute_work(
     credentials: Arc<dyn RepositoryCredentials>,
     service: Arc<ReviewRepositoryService>,
 ) -> Result<(), Error> {
+    let target = resolve_review_target(&review, &store, &provider)
+        .await
+        .map_err(IpcError::into_shared_error)?;
+    if target.repository_access.is_none() && !service.has_custom_driver() {
+        let progress: gitvane_core::review_analysis_start::ReviewProgressSink =
+            Arc::new(move |update| progress_sink.update(update));
+        return gitvane_core::review_analysis_start::start_review_analysis(
+            review,
+            service.app_data_dir().to_path_buf(),
+            &store,
+            &provider,
+            crate::ipc::dispatch::repository_scope_handle(),
+            progress,
+            Some(&cancellation),
+        )
+        .await
+        .map(|_| ());
+    }
     let progress = Channel::new(move |body| {
         let update: ReviewRepositoryProgress = match body {
             tauri::ipc::InvokeResponseBody::Json(json) => serde_json::from_str(&json)?,
@@ -1459,68 +1280,20 @@ pub async fn analyze_pull_request(
     }
 }
 
-async fn load_review_analysis_scope(
+async fn load_review_analysis_manifest(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     _service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
     emit_resolving: bool,
-) -> Result<(ReviewAnalysisScope, ResolvedReviewTarget), IpcError> {
+) -> Result<ReviewAnalysisManifest, IpcError> {
     if emit_resolving {
         send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
     }
-    let target = resolve_review_target(&review, store, provider).await?;
-    let scope = store
-        .current_review_analysis_scope(selector(&target))
+    gitvane_core::review_analysis::get_review_analysis_manifest(&review, store, provider)
         .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
-    let current = resolve_review_target(&review, store, provider).await?;
-    require_stable_review_identity(&target, &current).map_err(IpcError::from)?;
-    if target.pull_request.head_oid != current.pull_request.head_oid
-        || target.pull_request.base_oid != current.pull_request.base_oid
-        || scope.head_oid != current.pull_request.head_oid.as_str()
-    {
-        return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
-    }
-    require_current_order_rule_digest(&target, &scope, store).await?;
-    Ok((scope, target))
-}
-
-async fn require_current_order_rule_digest(
-    target: &ResolvedReviewTarget,
-    scope: &ReviewAnalysisScope,
-    store: &Arc<store::SqlStore>,
-) -> Result<(), IpcError> {
-    let (table, _) = review_order_table_for(target, store).await?;
-    let digest = store
-        .get_review_analysis_order_rule_digest(scope.clone())
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
-    if digest != table.digest() {
-        return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
-    }
-    Ok(())
-}
-
-async fn load_review_analysis_manifest(
-    review: WorkspaceReview,
-    store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-    service: &ReviewRepositoryService,
-    progress: &Channel<ReviewRepositoryProgress>,
-    emit_resolving: bool,
-) -> Result<ReviewAnalysisManifest, IpcError> {
-    let (scope, _) =
-        load_review_analysis_scope(review, store, provider, service, progress, emit_resolving)
-            .await?;
-    store
-        .get_review_analysis_manifest(scope)
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
+        .map_err(IpcError::from)
 }
 
 async fn get_review_analysis_manifest_with_progress(
@@ -1613,16 +1386,14 @@ pub(crate) async fn get_review_analysis_page_impl(
     ordinal: u32,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
-    service: &ReviewRepositoryService,
+    _service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysisPage, IpcError> {
-    let (scope, _) =
-        load_review_analysis_scope(review, store, provider, service, progress, true).await?;
-    let page = store
-        .get_review_analysis_page(scope, ordinal)
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
+    send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
+    let page =
+        gitvane_core::review_analysis::get_review_analysis_page(&review, ordinal, store, provider)
+            .await
+            .map_err(IpcError::from)?;
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
     Ok(page)
 }
@@ -1705,106 +1476,6 @@ async fn require_scope_account(
     provider.require_registered_provider_account(&scope.provider_account_id).await.map(|_| ())
 }
 
-fn project_review_file(
-    repo_path: &str,
-    scope: &ReviewAnalysisScope,
-    file: &ReviewFile,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Option<shared_types::DiffFile>, Error> {
-    if matches!(file.line_coverage, ReviewFileLineCoverage::Unavailable { .. }) {
-        return Ok(None);
-    }
-    checked_review_file_diff(
-        repo_path,
-        &scope.base_oid,
-        &scope.head_oid,
-        &file.path,
-        file.previous_path.as_deref(),
-        checkpoint,
-    )
-}
-
-async fn resolve_review_file(
-    scope: ReviewAnalysisScope,
-    file_id: &str,
-    store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-    service: &ReviewRepositoryService,
-    context: &crate::ipc::dispatch::JobContext,
-) -> Result<Option<ResolvedReviewFile>, Error> {
-    context.checkpoint()?;
-    require_scope_account(provider, &scope).await?;
-    let current_scope = store
-        .current_review_analysis_scope(crate::review_repository::card_selector(&scope))
-        .await?;
-    if current_scope.as_ref() != Some(&scope) {
-        return Ok(None);
-    }
-    let publication =
-        store.snapshot_review_publication(crate::review_repository::card_selector(&scope)).await?;
-    let provider_account_id = store::RecordId::parse(&scope.provider_account_id)?;
-    let provider_repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
-    let pull_request_id = store::RecordId::parse(&scope.pull_request_id)?;
-    let repository = store
-        .find_provider_repository(provider_repository_id.clone())
-        .await?
-        .ok_or_else(|| invalid(REVIEW_FILE_REPOSITORY_MISMATCH))?;
-    let pull_request = store
-        .find_pull_request(pull_request_id)
-        .await?
-        .ok_or_else(|| invalid(REVIEW_FILE_REPOSITORY_MISMATCH))?;
-    if repository.provider_account_id != provider_account_id
-        || pull_request.provider_repository_id != provider_repository_id
-        || pull_request.state != store::PullRequestState::Open
-        || pull_request.head_oid.as_str() != scope.head_oid
-    {
-        return Ok(None);
-    }
-    let rules = match store::get_app_settings(store.as_ref())? {
-        Some(settings) => settings.review_order,
-        None => ReviewOrderRules::default(),
-    };
-    let (table, _) = rules.resolve(&repository.remote_repository_id);
-    let stored_digest = store.get_review_analysis_order_rule_digest(scope.clone()).await?;
-    if stored_digest.as_deref() != Some(table.digest().as_str()) {
-        return Err(Error::RecordNotFound {
-            table: REVIEW_ANALYSIS_RECORD_TABLE,
-            detail: REVIEW_TARGET_NOT_CACHED.to_owned(),
-        });
-    }
-    let Some(file) = store.get_review_analysis_file(scope.clone(), file_id.to_owned()).await?
-    else {
-        return Ok(None);
-    };
-    let access = match linked_repository(store, &provider_repository_id).await? {
-        Some(linked) => linked,
-        None => {
-            let accounts = provider.registered_inbox_accounts().await?;
-            let registered = accounts
-                .iter()
-                .find(|account| account.provider_account_id == provider_account_id)
-                .ok_or_else(|| repository_refused(ReviewRepositoryRejection::IdentityMismatch))?;
-            let connection = provider.review_capture_connection(&registered.connection_id).await?;
-            let account = store
-                .find_provider_account(provider_account_id)
-                .await?
-                .ok_or_else(|| repository_refused(ReviewRepositoryRejection::IdentityMismatch))?;
-            let identity = managed_identity(&connection, &account, &repository)?;
-            let number = u64::try_from(pull_request.number)
-                .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
-            let request = managed_request(&identity, &scope, number)?;
-            service.open(request, scope.clone(), context.clone()).await?
-        }
-    };
-    Ok(Some(ResolvedReviewFile {
-        scope,
-        publication,
-        file,
-        repository: Arc::new(access),
-        repository_record: repository,
-    }))
-}
-
 pub(crate) async fn get_review_file_diff_impl(
     scope: ReviewAnalysisScope,
     file_id: String,
@@ -1829,68 +1500,20 @@ async fn get_review_file_diff_within(
     service: &ReviewRepositoryService,
     context: crate::ipc::dispatch::JobContext,
 ) -> Result<Option<DiffFile>, Error> {
-    let Some(resolved) =
-        resolve_review_file(scope.clone(), &file_id, store, provider, service, &context).await?
-    else {
-        return Ok(None);
-    };
     context.checkpoint()?;
-    let projection_scope = resolved.scope.clone();
-    let projection_file = resolved.file.clone();
-    let diff = resolved
-        .repository
-        .run_in_context(context.clone(), move |path, context| {
-            let repository_path = path
-                .to_str()
-                .ok_or_else(|| repository_refused(ReviewRepositoryRejection::UnsafeDirectory))?;
-            project_review_file(repository_path, &projection_scope, &projection_file, &|| {
-                context.checkpoint()
-            })
-        })
-        .await?;
+    let projection_context = context.clone();
+    let diff = gitvane_core::review_analysis::get_review_file_diff_for_review(
+        scope,
+        file_id,
+        service.app_data_dir().to_path_buf(),
+        store,
+        provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(move || projection_context.checkpoint()),
+    )
+    .await?;
     context.checkpoint()?;
-    require_scope_account(provider, &scope).await?;
-    let current = store
-        .current_review_analysis_scope(store::ReviewPublicationSelector {
-            provider_account_id: scope.provider_account_id.clone(),
-            provider_repository_id: scope.provider_repository_id.clone(),
-            pull_request_id: scope.pull_request_id.clone(),
-        })
-        .await?;
-    if current.as_ref() != Some(&scope) {
-        return Ok(None);
-    }
-    let pull_request_id = store::RecordId::parse(&scope.pull_request_id)?;
-    let Some(pull_request) = store.find_pull_request(pull_request_id).await? else {
-        return Ok(None);
-    };
-    if pull_request.state != store::PullRequestState::Open
-        || pull_request.head_oid.as_str() != scope.head_oid
-    {
-        return Ok(None);
-    }
-    if store.snapshot_review_publication(crate::review_repository::card_selector(&scope)).await?
-        != resolved.publication
-    {
-        return Ok(None);
-    }
-    let repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
-    let current_repository = store.find_provider_repository(repository_id.clone()).await?;
-    if current_repository.as_ref() != Some(&resolved.repository_record)
-        || pull_request.provider_repository_id != repository_id
-    {
-        return Ok(None);
-    }
-    let linked = linked_repository(store, &repository_id).await?;
-    match (resolved.repository.as_ref(), linked) {
-        (ResolvedReviewRepository::Linked { .. }, Some(current))
-            if resolved.repository.same_identity(&current) =>
-        {
-            Ok(diff)
-        }
-        (ResolvedReviewRepository::Managed { .. }, None) => Ok(diff),
-        _ => Ok(None),
-    }
+    Ok(diff)
 }
 
 #[tauri::command]
@@ -1978,136 +1601,13 @@ pub async fn get_review_node_expansions(
     get_review_node_expansions_impl(scope, ordinal, &store, &provider).await
 }
 
-fn inbox_identity(row: &PrInboxRow) -> (String, String, String) {
-    (
-        row.provider_account_id.clone(),
-        row.repository_remote_id.clone(),
-        row.pull_request.remote_pull_request_id.clone(),
-    )
-}
-
-fn inbox_rows(
-    listing: store::PullRequestInboxListing,
-    connections: &BTreeMap<store::RecordId, String>,
-    review_requested_from_me: Option<bool>,
-    inputs: &mut BTreeMap<(String, String, String), InboxRankingInput>,
-) -> Result<(), Error> {
-    for row in listing.rows {
-        let connection_id = connections
-            .get(&row.provider_account_id)
-            .ok_or_else(|| invalid("Cached inbox row belongs to an inactive provider account"))?;
-        let change_size_too_large = gitvane_core::pull_requests::is_gitlab_change_size_too_large(
-            row.provider_kind,
-            &row.pull_request.facts,
-            &row.pull_request.head_oid,
-            row.pull_request.base_oid.as_ref(),
-        );
-        let rendered = PrInboxRow {
-            ci_status: row.pull_request.facts.ci_status.clone(),
-            additions: row.pull_request.facts.additions,
-            deletions: row.pull_request.facts.deletions,
-            changes_count: row.pull_request.facts.changes_count,
-            change_size_too_large,
-            pull_request: normalize_pull_request(row.pull_request),
-            is_draft: row.is_draft,
-            connection_id: connection_id.clone(),
-            provider_account_id: row.provider_account_id.as_str().to_string(),
-            provider_kind: match row.provider_kind {
-                store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
-                store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
-            },
-            provider_host: row.provider_host.as_str().to_string(),
-            repository_remote_id: row.repository_remote_id,
-            repository_full_path: row.repository_full_path,
-        };
-        let key = inbox_identity(&rendered);
-        inputs
-            .entry(key)
-            .and_modify(|input| {
-                if review_requested_from_me == Some(true) {
-                    input.review_requested_from_me = Some(true);
-                }
-            })
-            .or_insert(InboxRankingInput {
-                row: rendered,
-                review_requested_from_me,
-                mentioned_me: None,
-                ci_urgency: None,
-                additions: None,
-                deletions: None,
-                configured_teammate_author: None,
-            });
-    }
-    Ok(())
-}
-
 pub(crate) async fn rank_pull_request_inbox_impl(
     store: &store::SqlStore,
     provider: &ProviderService,
 ) -> Result<InboxRanking, IpcError> {
-    let accounts = provider.registered_inbox_accounts().await.map_err(IpcError::from)?;
-    let ids = provider_account_ids(&accounts);
-    let connections = accounts
-        .iter()
-        .map(|account| (account.provider_account_id.clone(), account.connection_id.clone()))
-        .collect::<BTreeMap<_, _>>();
-    let mut inputs = BTreeMap::new();
-    let mut states = Vec::new();
-    let mut truncated = false;
-    for bucket in PR_INBOX_BUCKETS {
-        let listing = store
-            .list_pull_request_inbox(
-                ids.clone(),
-                bucket.into(),
-                every_bucket_filter(),
-                PR_INBOX_LIST_LIMIT,
-            )
-            .await
-            .map_err(IpcError::from)?;
-        truncated |= listing.truncated;
-        states.extend(listing.states.clone());
-        inbox_rows(
-            listing,
-            &connections,
-            (bucket == PrInboxBucket::ReviewRequested).then_some(true),
-            &mut inputs,
-        )
-        .map_err(IpcError::from)?;
-    }
-    let active_ids = ids.into_iter().collect::<BTreeSet<_>>();
-    for input in inputs.values_mut() {
-        if !active_ids.contains(
-            &store::RecordId::parse(&input.row.provider_account_id).map_err(IpcError::from)?,
-        ) {
-            return Err(IpcError::from(invalid(
-                "Cached inbox row belongs to an inactive provider account",
-            )));
-        }
-        let teammates = store
-            .list_configured_review_teammates(input.row.provider_account_id.clone())
-            .await
-            .map_err(IpcError::from)?;
-        input.configured_teammate_author = input
-            .row
-            .pull_request
-            .author
-            .as_ref()
-            .map(|author| teammates.iter().any(|teammate| teammate == author));
-    }
-    let clock = SystemClock;
-    let statuses = account_statuses(store, &accounts, &states, &[], &clock, &HashMap::new())
+    gitvane_core::review_analysis::rank_pull_request_inbox(store, provider)
         .await
-        .map_err(IpcError::from)?;
-    rank_cached_pull_request_inbox(
-        &inputs.into_values().collect::<Vec<_>>(),
-        &InboxRankingContext {
-            evaluated_at: clock.unix_seconds().map_err(IpcError::from)?,
-            weights: InboxRankingWeights::default(),
-            accounts: statuses,
-            truncated,
-        },
-    )
-    .map_err(IpcError::from)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

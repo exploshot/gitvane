@@ -61,6 +61,7 @@ gtk = { workspace = true }
 
 [dev-dependencies]
 diesel = { workspace = true }
+gitvane-cli = { workspace = true }
 tauri = { workspace = true, features = ["test"] }
 store = { workspace = true, features = ["test-support", "test-fixtures"] }
 tempfile = { workspace = true }

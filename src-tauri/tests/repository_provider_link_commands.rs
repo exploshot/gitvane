@@ -1,6 +1,7 @@
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::common;
 use gitvane_core::provider_adapter::account_git_host;
@@ -14,7 +15,8 @@ use ngg::ipc::dispatch::{
     run_repository_identity_operation,
 };
 use ngg::repository_provider_link_commands::{
-    repository_link_discovery_error, repository_link_read_error, resolve_local_repository_id_impl,
+    link_review_tab_repository_impl, repository_link_discovery_error, repository_link_read_error,
+    resolve_local_repository_id_impl, resolve_local_repository_provider_link_impl,
 };
 use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
@@ -65,6 +67,13 @@ const MANY_ACCOUNT_COUNT: usize = 64;
 const LINK_LOOKUP_ROUND_TRIPS: u64 = 2;
 const DISCOVERY_OPERATION: &str = "list_remotes";
 const DISCOVERY_FAILURE_DETAIL: &str = "remote configuration cannot be read";
+const GUI_RELINK_LEASE_TEST: &str =
+    "repository_provider_link_commands::gui_relink_waits_for_cli_repository_submission_guard";
+const GUI_AUTO_LINK_LEASE_TEST: &str =
+    "repository_provider_link_commands::gui_auto_link_waits_for_cli_repository_submission_guard";
+const GUI_FORWARD_LINK_LEASE_TEST: &str =
+    "repository_provider_link_commands::gui_forward_link_waits_for_cli_repository_submission_guard";
+const GUI_RELINK_LEASE_WAIT: Duration = Duration::from_millis(250);
 
 fn reported(reason: &str) -> String {
     Error::Validation { reason: reason.to_string() }.to_string()
@@ -1534,6 +1543,325 @@ async fn resolved_review_repository_computes_an_anchor_from_its_admitted_worktre
     .await
     .expect("anchor hash");
     assert_eq!(digest.len(), ANCHOR_DIGEST_LEN);
+}
+
+#[tokio::test]
+async fn gui_relink_waits_for_cli_repository_submission_guard() {
+    if common::delegated_to_isolated_process(GUI_RELINK_LEASE_TEST) {
+        return;
+    }
+    common::initialize_desktop_workers();
+    let (_root, store) = setup_store().await;
+    let account_id = RecordId::generate().expect("account id");
+    let origin = InstanceOrigin::parse("https://github.com").expect("provider origin");
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host: provider_host(GITHUB_HOST),
+            origin: origin.canonical(),
+            remote_account_id: GITHUB_ACCOUNT_ID.to_owned(),
+            credential_reference: credential(GITHUB_ACCOUNT_ID),
+            login: Some(ACCOUNT_LOGIN.to_owned()),
+        })
+        .await
+        .expect("provider account stored");
+    let first = ProviderRepositoryRecord {
+        id: RecordId::generate().expect("first repository id"),
+        provider_account_id: account_id.clone(),
+        remote_repository_id: "first".to_owned(),
+        display_name: "first".to_owned(),
+        full_path: OTHER_FULL_PATH.to_owned(),
+    };
+    let second = ProviderRepositoryRecord {
+        id: RecordId::generate().expect("second repository id"),
+        provider_account_id: account_id,
+        remote_repository_id: "second".to_owned(),
+        display_name: "second".to_owned(),
+        full_path: REPO_FULL_PATH.to_owned(),
+    };
+    store.upsert_provider_repository(first.clone()).await.expect("first cached");
+    store.upsert_provider_repository(second.clone()).await.expect("second cached");
+    let clone = local_clone(CLONE_NAME);
+    let git_repository = git2::Repository::open(&clone.worktree).expect("checkout reopened");
+    git_repository.remote("origin", GITHUB_CLONE_URL).expect("matching remote configured");
+    let local = RepositoryRecord {
+        id: RecordId::generate().expect("local repository id"),
+        canonical_git_dir: LocalDirectoryPath::parse(&clone.canonical_git_dir)
+            .expect("local directory"),
+        display_name: CLONE_NAME.to_owned(),
+        last_opened_at: BASE_TIMESTAMP,
+        pinned_rank: None,
+    };
+    store
+        .persist_repository_provider_link(local.clone(), first, BASE_TIMESTAMP)
+        .await
+        .expect("initial link");
+    let admitted = clone.worktree.canonicalize().expect("checkout canonicalized");
+    let repository_identity =
+        repository_identity_from_directory(&admitted).expect("checkout identity");
+    grant_repository_to_scope(repository_identity, &admitted, GrantSource::UserDialog)
+        .expect("GUI grant");
+    let cli = gitvane_cli::target::Local::open(
+        admitted.clone(),
+        admitted.clone(),
+        admitted.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("CLI repository");
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let blocker = tokio::spawn(async move {
+        cli.stack_mutation(
+            workspace_runtime::jobs::MutationInterruption::Unsupported,
+            move |_, _| -> shared_errors::Result<()> {
+                started.send(()).expect("lease acquired");
+                held.recv().expect("lease released");
+                Ok(())
+            },
+        )
+        .await
+    });
+    ready.await.expect("CLI mutation started");
+    let identity = gitvane_core::review_drafts::ConnectedAccountIdentity {
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: provider_host(GITHUB_HOST),
+        origin,
+        remote_account_id: GITHUB_ACCOUNT_ID.to_owned(),
+    };
+    let repo_path = admitted.to_str().expect("checkout path").to_owned();
+    let mut relink = tokio::spawn(link_review_tab_repository_impl(
+        repo_path,
+        "connection".to_owned(),
+        second.remote_repository_id.clone(),
+        Arc::clone(&store),
+        identity,
+    ));
+    let blocked = tokio::time::timeout(GUI_RELINK_LEASE_WAIT, &mut relink).await.is_err();
+    let current = store
+        .find_repository_provider_link_by_local_repository(local.id.clone())
+        .await
+        .expect("link lookup")
+        .expect("link retained");
+    let unchanged = current.provider_repository_id != second.id;
+    release.send(()).expect("release CLI mutation");
+    blocker.await.expect("CLI task").expect("CLI mutation");
+    relink.await.expect("GUI task").expect("GUI relink");
+    assert!(blocked, "GUI relink crossed the CLI repository guard");
+    assert!(unchanged, "GUI relink wrote before the CLI guard was released");
+    let current = store
+        .find_repository_provider_link_by_local_repository(local.id)
+        .await
+        .expect("relinked lookup")
+        .expect("relinked checkout");
+    assert_eq!(current.provider_repository_id, second.id);
+}
+
+#[tokio::test]
+async fn gui_auto_link_waits_for_cli_repository_submission_guard() {
+    if common::delegated_to_isolated_process(GUI_AUTO_LINK_LEASE_TEST) {
+        return;
+    }
+    common::initialize_desktop_workers();
+    let (root, store) = setup_store().await;
+    let connection_id = github_cloud_scope(GITHUB_ACCOUNT_ID).id();
+    let provider = Arc::new(setup_provider(&root, &connection_id).await);
+    let account_id = RecordId::generate().expect("account id");
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host: provider_host(GITHUB_HOST),
+            origin: InstanceOrigin::parse("https://github.com")
+                .expect("provider origin")
+                .canonical(),
+            remote_account_id: GITHUB_ACCOUNT_ID.to_owned(),
+            credential_reference: credential(GITHUB_ACCOUNT_ID),
+            login: Some(ACCOUNT_LOGIN.to_owned()),
+        })
+        .await
+        .expect("provider account stored");
+    let cached = ProviderRepositoryRecord {
+        id: RecordId::generate().expect("provider repository id"),
+        provider_account_id: account_id,
+        remote_repository_id: "auto-link".to_owned(),
+        display_name: CLONE_NAME.to_owned(),
+        full_path: REPO_FULL_PATH.to_owned(),
+    };
+    store.upsert_provider_repository(cached.clone()).await.expect("provider repository cached");
+    let clone = local_clone(CLONE_NAME);
+    let git_repository = git2::Repository::open(&clone.worktree).expect("checkout reopened");
+    git_repository.remote("origin", GITHUB_CLONE_URL).expect("matching remote configured");
+    let local = RepositoryRecord {
+        id: RecordId::generate().expect("local repository id"),
+        canonical_git_dir: LocalDirectoryPath::parse(&clone.canonical_git_dir)
+            .expect("local directory"),
+        display_name: CLONE_NAME.to_owned(),
+        last_opened_at: BASE_TIMESTAMP,
+        pinned_rank: None,
+    };
+    store.upsert_repository(local.clone()).await.expect("local repository stored");
+    store::record_authorized_repository(
+        &store,
+        store::DurableGrantee::Gui,
+        &clone.canonical_git_dir,
+        clone.worktree.to_str().expect("checkout path"),
+    )
+    .expect("GUI grant stored");
+    let admitted = clone.worktree.canonicalize().expect("checkout canonicalized");
+    let repository_identity =
+        repository_identity_from_directory(&admitted).expect("checkout identity");
+    grant_repository_to_scope(repository_identity, &admitted, GrantSource::UserDialog)
+        .expect("GUI grant");
+    let cli = gitvane_cli::target::Local::open(
+        admitted.clone(),
+        admitted.clone(),
+        admitted.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("CLI repository");
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let blocker = tokio::spawn(async move {
+        cli.stack_mutation(
+            workspace_runtime::jobs::MutationInterruption::Unsupported,
+            move |_, _| -> shared_errors::Result<()> {
+                started.send(()).expect("lease acquired");
+                held.recv().expect("lease released");
+                Ok(())
+            },
+        )
+        .await
+    });
+    ready.await.expect("CLI mutation started");
+    let mut link = tokio::spawn({
+        let store = Arc::clone(&store);
+        let provider = Arc::clone(&provider);
+        let remote_id = cached.remote_repository_id.clone();
+        async move {
+            resolve_review_tab_repository_impl(&store, &provider, connection_id, remote_id).await
+        }
+    });
+    let blocked = tokio::time::timeout(GUI_RELINK_LEASE_WAIT, &mut link).await.is_err();
+    let unchanged = store
+        .find_repository_provider_link_by_provider_repository(cached.id.clone())
+        .await
+        .expect("link lookup")
+        .is_none();
+    release.send(()).expect("release CLI mutation");
+    blocker.await.expect("CLI task").expect("CLI mutation");
+    let resolved = link.await.expect("GUI task").expect("auto link");
+    assert!(blocked, "GUI auto link crossed the CLI repository guard");
+    assert!(unchanged, "GUI auto link wrote before the CLI guard was released");
+    assert_eq!(resolved.local_repository_id, local.id.as_str());
+    let persisted = store
+        .find_repository_provider_link_by_provider_repository(cached.id)
+        .await
+        .expect("persisted link lookup")
+        .expect("auto link persisted");
+    assert_eq!(persisted.local_repository_id, local.id);
+}
+
+#[tokio::test]
+async fn gui_forward_link_waits_for_cli_repository_submission_guard() {
+    if common::delegated_to_isolated_process(GUI_FORWARD_LINK_LEASE_TEST) {
+        return;
+    }
+    common::initialize_desktop_workers();
+    let (_root, store) = setup_store().await;
+    let account_id = RecordId::generate().expect("account id");
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host: provider_host(GITHUB_HOST),
+            origin: InstanceOrigin::parse("https://github.com")
+                .expect("provider origin")
+                .canonical(),
+            remote_account_id: GITHUB_ACCOUNT_ID.to_owned(),
+            credential_reference: credential(GITHUB_ACCOUNT_ID),
+            login: Some(ACCOUNT_LOGIN.to_owned()),
+        })
+        .await
+        .expect("provider account stored");
+    let cached = ProviderRepositoryRecord {
+        id: RecordId::generate().expect("provider repository id"),
+        provider_account_id: account_id,
+        remote_repository_id: "forward-link".to_owned(),
+        display_name: CLONE_NAME.to_owned(),
+        full_path: REPO_FULL_PATH.to_owned(),
+    };
+    store.upsert_provider_repository(cached.clone()).await.expect("provider repository cached");
+    let clone = local_clone(CLONE_NAME);
+    let git_repository = git2::Repository::open(&clone.worktree).expect("checkout reopened");
+    git_repository.remote("origin", GITHUB_CLONE_URL).expect("matching remote configured");
+    let local = RepositoryRecord {
+        id: RecordId::generate().expect("local repository id"),
+        canonical_git_dir: LocalDirectoryPath::parse(&clone.canonical_git_dir)
+            .expect("local directory"),
+        display_name: CLONE_NAME.to_owned(),
+        last_opened_at: BASE_TIMESTAMP,
+        pinned_rank: None,
+    };
+    store.upsert_repository(local.clone()).await.expect("local repository stored");
+    let admitted = clone.worktree.canonicalize().expect("checkout canonicalized");
+    let repository_identity =
+        repository_identity_from_directory(&admitted).expect("checkout identity");
+    grant_repository_to_scope(repository_identity, &admitted, GrantSource::UserDialog)
+        .expect("GUI grant");
+    let cli = gitvane_cli::target::Local::open(
+        admitted.clone(),
+        admitted.clone(),
+        admitted.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("CLI repository");
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let blocker = tokio::spawn(async move {
+        cli.stack_mutation(
+            workspace_runtime::jobs::MutationInterruption::Unsupported,
+            move |_, _| -> shared_errors::Result<()> {
+                started.send(()).expect("lease acquired");
+                held.recv().expect("lease released");
+                Ok(())
+            },
+        )
+        .await
+    });
+    ready.await.expect("CLI mutation started");
+    let mut link = tokio::spawn(resolve_local_repository_provider_link_impl(
+        admitted.to_str().expect("checkout path").to_owned(),
+        Arc::clone(&store),
+    ));
+    let blocked = tokio::time::timeout(GUI_RELINK_LEASE_WAIT, &mut link).await.is_err();
+    let unchanged = store
+        .find_repository_provider_link_by_provider_repository(cached.id.clone())
+        .await
+        .expect("link lookup")
+        .is_none();
+    release.send(()).expect("release CLI mutation");
+    blocker.await.expect("CLI task").expect("CLI mutation");
+    let resolved = link.await.expect("GUI task").expect("forward link");
+    assert!(blocked, "GUI forward link crossed the CLI repository guard");
+    assert!(unchanged, "GUI forward link wrote before the CLI guard was released");
+    assert!(matches!(resolved.resolution, ForwardRepositoryLinkResolution::Resolved { .. }));
+    let persisted = store
+        .find_repository_provider_link_by_provider_repository(cached.id)
+        .await
+        .expect("persisted link lookup")
+        .expect("forward link persisted");
+    assert_eq!(persisted.local_repository_id, local.id);
 }
 
 #[tokio::test]

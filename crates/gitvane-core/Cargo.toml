@@ -11,6 +11,7 @@ agents = { workspace = true }
 git-engine = { workspace = true }
 getrandom = { workspace = true }
 libc = { workspace = true }
+review-analysis = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }
 serde = { workspace = true }

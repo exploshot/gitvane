@@ -40,6 +40,12 @@ const LINK_LOCAL_INPUT_REQUIRED: &str = "remote URL or local repository ID is re
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const REMOTE_LINK_READ_MISMATCH: &str = "remote repository link read returned a different result";
 
+#[derive(serde::Serialize)]
+struct LinkedAccountMutation {
+    #[serde(skip)]
+    linked: LinkedAccount,
+}
+
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum PrCommand {
     #[command(about = LIST_ABOUT)]
@@ -466,14 +472,23 @@ async fn run_view(command: ViewCommand, sql: &store::SqlStore) -> Result<Output,
 }
 
 pub async fn linked_account(
-    sql: &store::SqlStore,
+    sql: &Arc<store::SqlStore>,
     local: &Local,
 ) -> Result<LinkedAccount, Failure> {
-    let discovery = gitvane_core::repository_provider_links::repository_link_discovery(
-        local.path(),
-        local.admission()?.common(),
-    )?;
-    Ok(resolve_linked_account(sql, discovery).await?)
+    let common = local.admission()?.common().to_path_buf();
+    let sql = Arc::clone(sql);
+    let result = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            let discovery = gitvane_core::repository_provider_links::repository_link_discovery(
+                &canonical, &common,
+            )?;
+            let linked =
+                gitvane_core::stack_journal::block_on(resolve_linked_account(&sql, discovery))?;
+            Ok(LinkedAccountMutation { linked })
+        })
+        .await?;
+    Ok(result.linked)
 }
 
 pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure> {
@@ -562,13 +577,7 @@ async fn run_link(
 ) -> Result<Output, Failure> {
     match command {
         LinkCommand::Resolve => {
-            let admission = local.admission()?;
-            let result = gitvane_core::repository_provider_links::resolve_forward_link_for_local(
-                sql,
-                local.path(),
-                admission.common(),
-            )
-            .await?;
+            let result = resolve_local_forward_link(local, sql).await?;
             Output::new("pr.link.resolve", &result, crate::views::pr_link(&result))
         }
         LinkCommand::Local { remote_url: Some(remote_url), local_repository_id: None } => {
@@ -595,6 +604,24 @@ async fn run_link(
             Output::new("pr.link.branch", &result, crate::views::pr_branch_review(&result))
         }
     }
+}
+
+pub async fn resolve_local_forward_link(
+    local: &Local,
+    sql: &Arc<store::SqlStore>,
+) -> Result<shared_types::ForwardRepositoryLinkOutcome, Failure> {
+    let common = local.admission()?.common().to_path_buf();
+    let sql = Arc::clone(sql);
+    local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            gitvane_core::stack_journal::block_on(
+                gitvane_core::repository_provider_links::resolve_forward_link_for_local(
+                    &sql, &canonical, &common,
+                ),
+            )
+        })
+        .await
 }
 
 async fn run_reverse_link(sql: &store::SqlStore, remote_url: &str) -> Result<Output, Failure> {

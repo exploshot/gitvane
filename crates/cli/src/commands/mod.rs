@@ -27,7 +27,11 @@ pub mod remote_host;
 pub mod repo;
 pub mod reset;
 pub mod review;
+pub mod review_analysis;
+pub mod review_lifecycle;
 pub mod review_local;
+pub mod review_mark;
+pub mod review_provider;
 pub mod revision;
 pub mod schema;
 pub mod show;
@@ -482,6 +486,9 @@ pub(crate) async fn run_with_placement(
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
         Command::Pr { command } if command.detached() => return pr::run_global(command).await,
+        Command::Review { command } if command.detached() => {
+            return review::run_global(command, global).await;
+        }
         Command::Pr { command: pr::PrCommand::Link { command: pr::LinkCommand::Resolve } } => {
             return pr::run_resolve(global).await;
         }
@@ -554,7 +561,7 @@ async fn dispatch(
         Command::Job { command } => job::run(command, target),
         Command::Repo { command } => repo::run(command, target).await,
         Command::Pr { command } => pr::run(command, target).await,
-        Command::Review { command } => review::run(command, target).await,
+        Command::Review { command } => review::run(command, target, global).await,
         Command::Git { command } => git::run(command, target, mcp).await,
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,

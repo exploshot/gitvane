@@ -78,6 +78,9 @@ const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [
     "agent.model.enable",
     "agent.model.concurrency",
 ];
+const REVIEW_TOOL_PREFIX: &str = "review.";
+const REVIEW_DRAFT_SAVE_TOOL: &str = "review.draft";
+const REVIEW_DRAFT_PAYLOAD_ARG: &str = "payload";
 const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "account.provider.connect",
     "account.provider.disconnect",
@@ -90,6 +93,9 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.bind",
     "issue.tracker.unbind",
     "feedback.submit",
+    "review.submit",
+    "review.provider.submit",
+    "review.analysis.start",
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];
@@ -472,6 +478,7 @@ fn tool_available(name: &str, global: &GlobalArgs, authorize_conflict_operations
         && !EXCLUDED_AGENT_INTERACTION_TOOLS.contains(&name)
         && (authorize_conflict_operations || !AUTHORIZED_CONFLICT_TOOLS.contains(&name))
         && !OPERATOR_ONLY_TOOLS.contains(&name)
+        && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
         && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name) || global.remote.is_none())
         && (!GRANTED_PROVIDER_TOOLS.contains(&name)
@@ -669,7 +676,9 @@ fn emitted_arg_clause(arg: &Arg) -> Value {
 }
 
 fn required_in_tool(tool: &str, arg: &Arg) -> bool {
-    arg.is_required_set() || (tool == LEASE_TAKE_TOOL && arg.get_id() == NESTED_COMMAND_ARG)
+    arg.is_required_set()
+        || (tool == LEASE_TAKE_TOOL && arg.get_id() == NESTED_COMMAND_ARG)
+        || (tool == REVIEW_DRAFT_SAVE_TOOL && arg.get_id() == REVIEW_DRAFT_PAYLOAD_ARG)
 }
 
 fn positional_index(command: &clap::Command, arg: &Arg) -> Option<usize> {

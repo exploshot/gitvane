@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::{ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
 use tauri::ipc::Channel;
@@ -18,7 +17,7 @@ use crate::ipc::dispatch::{
     GitOperationKind, JobContext, admitted_worktree_for_common_directory, repository_scope,
     scheduler,
 };
-use crate::provider_commands::Connection;
+pub(crate) use gitvane_core::review_analysis::managed_review_identity as managed_identity;
 
 #[cfg(debug_assertions)]
 pub type PreparationDriver = dyn Fn(
@@ -37,10 +36,8 @@ pub struct ReviewRepositoryService {
     opener: Option<Arc<PreparationDriver>>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ReviewLinkIdentity {
-    link_id: store::RecordId,
-    local_repository_id: store::RecordId,
+    link: store::RepositoryProviderLinkRecord,
     canonical_git_dir: String,
 }
 
@@ -107,47 +104,38 @@ pub(crate) async fn linked_repository(
         .find_repository(link.local_repository_id.clone())
         .await?
         .ok_or_else(|| refused(ReviewRepositoryRejection::IdentityMismatch))?;
-    let path = admitted_worktree_for_common_directory(Path::new(local.canonical_git_dir.as_str()))?;
+    let path =
+        match admitted_worktree_for_common_directory(Path::new(local.canonical_git_dir.as_str())) {
+            Ok(path) => path,
+            Err(Error::RepositoryNotInSession { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
     let admission = repository_scope().admit(&path)?;
     Ok(Some(ResolvedReviewRepository::Linked {
         admission,
         link_identity: ReviewLinkIdentity {
-            link_id: link.id,
-            local_repository_id: local.id,
+            link,
             canonical_git_dir: local.canonical_git_dir.as_str().to_owned(),
         },
     }))
 }
 
-pub(crate) fn managed_identity(
-    connection: &Connection,
-    account: &store::ProviderAccountRecord,
-    repository: &store::ProviderRepositoryRecord,
-) -> shared_errors::Result<ReviewRepositoryIdentity> {
-    let scope = connection.adapter.scope();
-    if scope.account().as_str() != account.remote_account_id
-        || repository.provider_account_id != account.id
-    {
-        return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
-    }
-    let cached = CachedReviewRepository {
-        scope: scope.clone(),
-        host: account.host.as_str().to_owned(),
-        remote_id: repository.remote_repository_id.clone(),
-        full_path: repository.full_path.clone(),
-    };
-    let identity = providers::contract::identity::RepositoryIdentity::new(
-        scope.clone(),
-        providers::contract::identity::RemoteRepositoryId::new(&cached.remote_id)?,
-        providers::contract::identity::RepositoryLocator::parse(&cached.full_path)?,
-    );
-    let full_path = identity.locator().full_path();
-    let segments: Vec<_> = full_path.split('/').collect();
-    let web_url = scope.instance().web_origin().resolve(&segments, &[])?;
-    ReviewRepositoryIdentity::derive(&cached, scope, &identity, web_url.as_str())
-}
-
 impl ReviewRepositoryService {
+    pub(crate) fn app_data_dir(&self) -> &Path {
+        &self.app_data_dir
+    }
+
+    pub(crate) fn has_custom_driver(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.preparer.is_some() || self.opener.is_some()
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
+    }
+
     pub fn new(app_data_dir: PathBuf) -> Self {
         Self {
             app_data_dir,
@@ -288,6 +276,13 @@ impl ReviewRepositoryService {
 }
 
 impl ResolvedReviewRepository {
+    pub(crate) fn expected_link(&self) -> Option<store::RepositoryProviderLinkRecord> {
+        match self {
+            Self::Linked { link_identity, .. } => Some(link_identity.link.clone()),
+            Self::Managed { .. } => None,
+        }
+    }
+
     pub(crate) fn path_string(&self) -> shared_errors::Result<String> {
         self.path()
             .to_str()
@@ -308,7 +303,9 @@ impl ResolvedReviewRepository {
                 Self::Linked { admission: left, link_identity: left_link },
                 Self::Linked { admission: right, link_identity: right_link },
             ) => {
-                left_link == right_link
+                left_link.link.id == right_link.link.id
+                    && left_link.link.local_repository_id == right_link.link.local_repository_id
+                    && left_link.canonical_git_dir == right_link.canonical_git_dir
                     && left.local() == right.local()
                     && left.common() == right.common()
             }

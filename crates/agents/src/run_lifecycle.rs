@@ -830,6 +830,7 @@ pub fn apply_run_transition(
             RunTransition::CancelRequested,
         ) => (Cancelling, RunStepKind::Stop),
         (Cancelling, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
+        (Queued, RunTransition::Cancelled) => (Cancelled, RunStepKind::Stop),
         (Running, RunTransition::Completed) => (Completed, RunStepKind::GuestExit),
         (Running, RunTransition::Idle { .. }) => (Idle, RunStepKind::GuestExit),
         (

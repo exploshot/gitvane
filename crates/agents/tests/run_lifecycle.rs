@@ -25,7 +25,7 @@ const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const STATE_COUNT: usize = 12;
 const EVENT_COUNT: usize = 15;
-const LEGAL_COUNT: usize = 41;
+const LEGAL_COUNT: usize = 42;
 const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
@@ -150,7 +150,7 @@ fn events() -> Vec<RunTransition> {
 fn allowed(state: RunState, event: usize) -> bool {
     use RunState::*;
     match state {
-        Queued => matches!(event, 0 | 6 | 9 | 10 | 11),
+        Queued => matches!(event, 0 | 6 | 7 | 9 | 10 | 11),
         WaitingForAccount => matches!(event, 6 | 9),
         Preparing => matches!(event, 1 | 2 | 6 | 9 | 10 | 13),
         Running => matches!(event, 3 | 6 | 8 | 9 | 10 | 14),

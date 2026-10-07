@@ -85,6 +85,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::NotFound { .. } } => "agent_run_not_found", NotFound,
     Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } } => "agent_run_invalid_transition", Refused,
     Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } } => "agent_run_revision_conflict", Conflict,
+    Error::AgentRun { reason: AgentRunError::AlreadyAdmitted { .. } } => "agent_run_already_admitted", Conflict,
     Error::AgentRun { reason: AgentRunError::StepConflict { .. } } => "agent_run_step_conflict", Conflict,
     Error::AgentRun { reason: AgentRunError::Capacity } => "agent_run_capacity", Busy,
     Error::AgentRun { reason: AgentRunError::PoolCooling } => "agent_run_pool_cooling", Refused,

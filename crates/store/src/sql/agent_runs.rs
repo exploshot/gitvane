@@ -400,6 +400,7 @@ fn valid_transition(from: RunState, to: RunState, step: RunStepKind) -> bool {
             Cancelling,
         ) => step == RunStepKind::Stop,
         (Cancelling, Cancelled) => matches!(step, RunStepKind::Stop | RunStepKind::Reconcile),
+        (Queued, Cancelled) => step == RunStepKind::Stop,
         (Running, Completed) => step == RunStepKind::GuestExit,
         (
             Queued | Preparing | Running | Idle | Pausing | Paused | Cancelling | RecoveryBlocked
@@ -883,7 +884,8 @@ impl AgentRunRepository {
             let changed = diesel::update(
                 agent_runs::table
                     .filter(agent_runs::run_id.eq(run_id.to_hex()))
-                    .filter(agent_runs::revision.eq(positive_i64(revision)?)),
+                    .filter(agent_runs::revision.eq(positive_i64(revision)?))
+                    .filter(agent_runs::state.eq(encode(&current.run.state)?)),
             )
             .set(&row)
             .execute(connection)

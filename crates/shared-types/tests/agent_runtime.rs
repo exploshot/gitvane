@@ -308,6 +308,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::NotFound { run_id: RUN_HEX.into() },
         AgentRunError::InvalidTransition { from: "queued".into(), to: "running".into() },
         AgentRunError::RevisionConflict { run_id: RUN_HEX.into() },
+        AgentRunError::AlreadyAdmitted { run_id: RUN_HEX.into() },
         AgentRunError::StepConflict { run_id: RUN_HEX.into() },
         AgentRunError::Capacity,
         AgentRunError::PoolCooling,
@@ -344,6 +345,17 @@ fn agent_run_refusals_preserve_code() {
         })
         .collect();
     assert!(offenders.is_empty(), "mismatched IPC codes: {offenders:?}");
+}
+
+#[test]
+fn source_unavailable_failure_round_trips_as_typed_state() {
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::SourceUnavailable);
+    let encoded = serde_json::to_value(&failed).expect("typed failed run");
+    assert_eq!(encoded["failure"], json!("sourceUnavailable"));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded failed run");
+    assert_eq!(decoded.failure, Some(RunFailure::SourceUnavailable));
 }
 
 #[test]

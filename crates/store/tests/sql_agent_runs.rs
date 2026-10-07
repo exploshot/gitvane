@@ -151,6 +151,92 @@ fn concurrent_run_admission_reserves_global_and_repository_capacity() {
 }
 
 #[test]
+fn queued_cancel_and_admission_each_settle_in_one_conditional_transition() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &initial).expect("queued run");
+    let (cancelled, cancel_step) =
+        advance(&initial, RunState::Cancelled, RunStepKind::Stop, FIRST_TRANSITION_SEQUENCE);
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &cancelled,
+        &cancel_step,
+    )
+    .expect("queued cancel");
+    let steps = AgentRunRepository::steps_since(
+        &mut connection,
+        initial.run.run_id,
+        Some(0),
+        HISTORY_PAGE_LIMIT,
+    )
+    .expect("cancel steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].run_state, RunState::Cancelled);
+    let (mut preparing, mut admission_step) =
+        advance(&initial, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    preparing.run.attempt = RunAttempt::new(initial.run.attempt.value() + 1);
+    preparing.lease_id = Some(ADMISSION_LEASE.to_owned());
+    preparing.lease_fence = Some(ADMISSION_FENCE);
+    preparing.owner_instance_id = Some(ADMISSION_OWNER.to_owned());
+    admission_step.attempt = preparing.run.attempt;
+    assert!(matches!(
+        AgentRunRepository::transition_admitting(
+            &mut connection,
+            initial.run.run_id,
+            initial.run.revision,
+            &preparing,
+            &admission_step,
+            ADMISSION_CAPACITY,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+    ));
+
+    let second =
+        record(SECOND_MIGRATION_RUN_SEED, OTHER_REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &second).expect("second queued run");
+    let (mut admitted, mut admitted_step) =
+        advance(&second, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    admitted.run.attempt = RunAttempt::new(second.run.attempt.value() + 1);
+    admitted.lease_id = Some(ADMISSION_LEASE.to_owned());
+    admitted.lease_fence = Some(ADMISSION_FENCE);
+    admitted.owner_instance_id = Some(ADMISSION_OWNER.to_owned());
+    admitted_step.attempt = admitted.run.attempt;
+    AgentRunRepository::transition_admitting(
+        &mut connection,
+        second.run.run_id,
+        second.run.revision,
+        &admitted,
+        &admitted_step,
+        ADMISSION_CAPACITY,
+    )
+    .expect("admission wins");
+    let (cancelled_second, cancel_step_second) =
+        advance(&second, RunState::Cancelled, RunStepKind::Stop, FIRST_TRANSITION_SEQUENCE);
+    assert!(matches!(
+        AgentRunRepository::transition(
+            &mut connection,
+            second.run.run_id,
+            second.run.revision,
+            &cancelled_second,
+            &cancel_step_second,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+    ));
+    let second_steps = AgentRunRepository::steps_since(
+        &mut connection,
+        second.run.run_id,
+        Some(0),
+        HISTORY_PAGE_LIMIT,
+    )
+    .expect("admission steps");
+    assert_eq!(second_steps.len(), 2);
+    assert_eq!(second_steps[1].run_state, RunState::Preparing);
+}
+
+#[test]
 fn waiting_migration_83_is_additive_and_reversible() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

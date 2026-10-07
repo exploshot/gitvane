@@ -337,6 +337,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     before_store_admission: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    before_queued_cancel_transition: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
 }
 
@@ -487,6 +489,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             before_store_admission: None,
             #[cfg(feature = "test-support")]
+            before_queued_cancel_transition: None,
+            #[cfg(feature = "test-support")]
             state_notify: Arc::new(Notify::new()),
         })
     }
@@ -526,6 +530,12 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_before_store_admission_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_store_admission = Some(gate);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_before_queued_cancel_transition_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.before_queued_cancel_transition = Some(gate);
         self
     }
 
@@ -1214,7 +1224,11 @@ impl RunServices {
             transition_record_async(self.store.as_ref(), &record, RunTransition::Requeued).await?;
             record = self.store.get_agent_run(run.run_id).await?;
         }
-        if self.admit_record(&record).is_err() || self.worktree_changed(&record) {
+        if self.admit_source(&record).is_err() {
+            self.fail_queued(run.run_id, RunFailure::SourceUnavailable).await?;
+            return Ok(self.store.get_agent_run(run.run_id).await?.run);
+        }
+        if self.worktree_changed(&record) {
             self.fail_queued(run.run_id, RunFailure::WorktreeChanged).await?;
             return Ok(self.store.get_agent_run(run.run_id).await?.run);
         }
@@ -1225,7 +1239,13 @@ impl RunServices {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 return Err(error);
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                if self.admit_source(&record).is_err() {
+                    self.fail_queued(run.run_id, RunFailure::SourceUnavailable).await?;
+                    return Ok(self.store.get_agent_run(run.run_id).await?.run);
+                }
+                return Err(error);
+            }
         };
         if awaiting_approval {
             return Ok(run);
@@ -1390,11 +1410,17 @@ impl RunServices {
         self.select_runner(run.required_isolation)?;
         let run_id = run.run_id;
         let record = self.store.get_agent_run(run_id).await?;
-        let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
-        let admission = Arc::new(self.scope.admit(&path)?);
-        if admission.common() != Path::new(&run.repository_id) || admission.canonical() != path {
-            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+        if record.run.revision != run.revision || record.run.state != RunState::Queued {
+            return Ok(record.run);
         }
+        let admission = match self.admit_source(&record) {
+            Ok(admission) => Arc::new(admission),
+            Err(_) => {
+                self.fail_queued(run_id, RunFailure::SourceUnavailable).await?;
+                return Ok(self.store.get_agent_run(run_id).await?.run);
+            }
+        };
+        let path = admission.canonical().to_path_buf();
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
         #[cfg(feature = "test-support")]
@@ -1403,9 +1429,6 @@ impl RunServices {
                 || !self.launch.proves_local_task_ref(&record.task_ref))
         {
             return Err(isolation_unavailable());
-        }
-        if record.run.revision != run.revision || record.run.state != RunState::Queued {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
         let worktree_path = agent_worktree_path(&repository_path, run_id)?;
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
@@ -1447,7 +1470,7 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
-        let prepared = self
+        let prepared = match self
             .lifecycle
             .prepare(
                 run_id,
@@ -1456,7 +1479,18 @@ impl RunServices {
                 now_ms()?.max(run.updated_at_ms),
                 if capacity > 0 { capacity } else { self.capacity.min(self.leases.capacity()) },
             )
-            .await?;
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                let current = self.store.get_agent_run(run_id).await?;
+                if current.run.state != RunState::Queued {
+                    return Ok(current.run);
+                }
+                return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+            }
+            Err(error) => return Err(error),
+        };
         let started = self
             .start_prepared(
                 prepared.clone(),
@@ -3136,8 +3170,8 @@ impl RunServices {
                 self.fail_queued(record.run.run_id, RunFailure::Admission).await?;
                 continue;
             }
-            if self.admit_record(&record).is_err() {
-                self.fail_queued(record.run.run_id, RunFailure::WorktreeChanged).await?;
+            if self.admit_source(&record).is_err() {
+                self.fail_queued(record.run.run_id, RunFailure::SourceUnavailable).await?;
                 continue;
             }
             if self.select_runner(record.run.required_isolation).is_err() {
@@ -3187,12 +3221,19 @@ impl RunServices {
     async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.state == RunState::Queued {
-            let failed = transition_record_async(
+            let failed = match transition_record_async(
                 self.store.as_ref(),
                 &current,
                 RunTransition::Failed(failure),
             )
-            .await?;
+            .await
+            {
+                Ok(failed) => failed,
+                Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
                 let current = self.store.get_agent_run(run_id).await?;
                 transition_record_async(
@@ -3282,6 +3323,24 @@ impl RunServices {
         Ok(())
     }
 
+    fn admit_source(&self, record: &AgentRunRecord) -> Result<RepositoryAdmission> {
+        let source = record.source_worktree_path.as_deref().ok_or_else(|| {
+            run_error(AgentRunError::WorktreeChanged { run_id: record.run.run_id.to_hex() })
+        })?;
+        let path = Path::new(source);
+        self.scope.validate_stored_repository_grant(path, Path::new(&record.run.repository_id))?;
+        let admission = self.scope.admit(path)?;
+        if admission.common() != Path::new(&record.run.repository_id)
+            || admission.canonical() != path
+            || !list_worktrees(source)?.iter().any(|worktree| worktree.path == source)
+        {
+            return Err(run_error(AgentRunError::WorktreeChanged {
+                run_id: record.run.run_id.to_hex(),
+            }));
+        }
+        Ok(admission)
+    }
+
     fn worktree_changed(&self, record: &AgentRunRecord) -> bool {
         let (Some(worktree_id), Some(path), Some(admin)) = (
             record.run.worktree_id,
@@ -3356,6 +3415,15 @@ impl RunServices {
         let _dispatch = self.dispatch_lock.lock().await;
         let record = self.store.get_agent_run(run_id).await?;
         if record.run.revision != revision {
+            if matches!(action, Control::Cancel) {
+                return match record.run.state {
+                    RunState::Cancelled | RunState::Failed | RunState::Completed => Ok(record.run),
+                    RunState::Queued => {
+                        Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }))
+                    }
+                    _ => Err(run_error(AgentRunError::AlreadyAdmitted { run_id: run_id.to_hex() })),
+                };
+            }
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
         if matches!(
@@ -3375,17 +3443,35 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Cancelling));
         }
         if matches!(action, Control::Cancel) && record.run.state == RunState::Queued {
-            let source = record.source_worktree_path.as_deref().ok_or_else(persistence)?;
-            self.scope.validate_stored_repository_grant(
-                Path::new(source),
-                Path::new(&record.run.repository_id),
-            )?;
-            transition_record_async(self.store.as_ref(), &record, RunTransition::CancelRequested)
-                .await?;
-            let intent = self.store.get_agent_run(run_id).await?;
-            let cancelled =
-                transition_record_async(self.store.as_ref(), &intent, RunTransition::Cancelled)
-                    .await?;
+            #[cfg(feature = "test-support")]
+            if let Some(gate) = &self.before_queued_cancel_transition {
+                gate.reached.notify_one();
+                gate.release.notified().await;
+            }
+            let cancelled = match transition_record_async(
+                self.store.as_ref(),
+                &record,
+                RunTransition::Cancelled,
+            )
+            .await
+            {
+                Ok(cancelled) => cancelled,
+                Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                    let winner = self.store.get_agent_run(run_id).await?;
+                    return match winner.run.state {
+                        RunState::Cancelled | RunState::Failed | RunState::Completed => {
+                            Ok(winner.run)
+                        }
+                        RunState::Queued => Err(run_error(AgentRunError::RevisionConflict {
+                            run_id: run_id.to_hex(),
+                        })),
+                        _ => Err(run_error(AgentRunError::AlreadyAdmitted {
+                            run_id: run_id.to_hex(),
+                        })),
+                    };
+                }
+                Err(error) => return Err(error),
+            };
             self.queue_notify.notify_one();
             if cancelled.worktree_id.is_some()
                 && cancelled.disposition == WorktreeDisposition::Active

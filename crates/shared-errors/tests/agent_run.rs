@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 26;
+const EXPECTED_RUN_ERRORS: usize = 27;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -20,6 +20,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
         (
             AgentRunError::RevisionConflict { run_id: "run".into() },
             "agent_run_revision_conflict",
+            ErrorClass::Conflict,
+        ),
+        (
+            AgentRunError::AlreadyAdmitted { run_id: "run".into() },
+            "agent_run_already_admitted",
             ErrorClass::Conflict,
         ),
         (

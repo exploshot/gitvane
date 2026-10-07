@@ -4873,7 +4873,7 @@ async fn admitted_run_start_get_list_cancel_and_revision_conflict() {
         .events_since(fixture.path.to_str().expect("UTF-8 path").to_owned(), FIRST_EVENT_SEQUENCE)
         .await
         .expect("events");
-    assert_eq!(events.len(), 3);
+    assert_eq!(events.len(), 2);
     assert!(events.windows(2).all(|pair| pair[0].sequence < pair[1].sequence));
 }
 
@@ -5150,6 +5150,140 @@ async fn separate_run_services_reserve_one_global_slot_atomically() {
     })
     .await
     .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn vanished_linked_source_fails_queue_preflight_across_run_services() {
+    let fixture = fixture().await;
+    let linked = fixture._scratch.path().join("vanished-linked-source");
+    git2::Repository::open(&fixture.path)
+        .expect("main repository")
+        .worktree("vanished-linked-source", &linked, None)
+        .expect("linked source");
+    let linked = linked.canonicalize().expect("canonical linked source");
+    let common = fixture.scope.admit(&fixture.path).expect("main admission").common().to_path_buf();
+    fixture.scope.grant_linked_worktree(&common, &linked).expect("linked grant");
+    let other = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("worker leases"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("other run services");
+    other.reconcile().await.expect("other startup");
+    let queued =
+        fixture.services.admit_queued_for_test(request(&linked)).await.expect("queued linked run");
+    std::fs::remove_dir_all(&linked).expect("remove linked source");
+    let running = other.submit(request(&fixture.path)).await.expect("other worktree run");
+    let failed = fixture.store.get_agent_run(queued.run_id).await.expect("settled source run").run;
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::SourceUnavailable));
+    assert_eq!(failed.worktree_path, None);
+    assert_eq!(
+        fixture.services.cancel(queued.run_id, queued.revision).await.expect("observe failed run"),
+        failed
+    );
+    other.cancel(running.run_id, running.revision).await.expect("cancel other run");
+}
+
+#[tokio::test]
+async fn queued_cancel_wins_admission_race_across_run_services() {
+    let fixture = live_fixture().await;
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let dispatch = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("worker leases"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("dispatch services")
+    .with_before_store_admission_for_test(Arc::clone(&gate));
+    let cancel = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("worker leases"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("cancel services");
+    dispatch.reconcile().await.expect("dispatch startup");
+    cancel.reconcile().await.expect("cancel startup");
+    let submitted = request(&fixture.path);
+    let run_id = submitted.run_id;
+    let task = tokio::spawn(async move { dispatch.submit(submitted).await });
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
+        .await
+        .expect("admission gate deadline");
+    let queued = fixture.store.get_agent_run(run_id).await.expect("queued row").run;
+    let cancelled = cancel.cancel(run_id, queued.revision).await.expect("queued cancel wins");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(cancelled.revision, queued.revision + 1);
+    gate.release.notify_one();
+    let observed = task.await.expect("dispatch task").expect("dispatch observes cancel");
+    assert_eq!(observed.state, RunState::Cancelled);
+    assert_eq!(fixture.store.get_agent_run(run_id).await.expect("final row").run, cancelled);
+}
+
+#[tokio::test]
+async fn admitted_run_reports_typed_outcome_to_other_run_services() {
+    let fixture = live_fixture().await;
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let dispatch = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("worker leases"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("dispatch services");
+    let cancel = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("worker leases"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("cancel services")
+    .with_before_queued_cancel_transition_for_test(Arc::clone(&gate));
+    dispatch.reconcile().await.expect("dispatch startup");
+    cancel.reconcile().await.expect("cancel startup");
+    let submitted = request(&fixture.path);
+    let run_id = submitted.run_id;
+    let queued = dispatch.admit_queued_for_test(submitted.clone()).await.expect("queued run");
+    let cancellation = tokio::spawn(async move { cancel.cancel(run_id, queued.revision).await });
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
+        .await
+        .expect("cancel read deadline");
+    let running = dispatch.submit(submitted).await.expect("admitted run");
+    assert_eq!(running.state, RunState::Running);
+    gate.release.notify_one();
+    assert!(matches!(
+        cancellation.await.expect("cancel task"),
+        Err(Error::AgentRun { reason: AgentRunError::AlreadyAdmitted { .. } })
+    ));
+    dispatch.cancel(run_id, running.revision).await.expect("running cancel");
 }
 
 #[tokio::test]

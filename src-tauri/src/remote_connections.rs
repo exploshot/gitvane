@@ -1358,6 +1358,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_not_found" => Ok(IpcErrorCode::AgentRunNotFound),
         "agent_run_invalid_transition" => Ok(IpcErrorCode::AgentRunInvalidTransition),
         "agent_run_revision_conflict" => Ok(IpcErrorCode::AgentRunRevisionConflict),
+        "agent_run_already_admitted" => Ok(IpcErrorCode::AgentRunAlreadyAdmitted),
         "agent_run_step_conflict" => Ok(IpcErrorCode::AgentRunStepConflict),
         "agent_run_capacity" => Ok(IpcErrorCode::AgentRunCapacity),
         "agent_run_limit_attempts_exhausted" => Ok(IpcErrorCode::AgentRunLimitAttemptsExhausted),

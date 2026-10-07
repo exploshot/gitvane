@@ -259,6 +259,7 @@ pub enum RunFailure {
     LeaseOccupied,
     LeaseFenced,
     WorktreeChanged,
+    SourceUnavailable,
     SessionUnavailable,
     RunnerLost,
     RunnerFailed,

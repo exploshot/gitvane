@@ -5,8 +5,8 @@ use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take
 use gitvane_cli::{
     Cli,
     mcp::{
-        MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES,
-        bound_failure_reply, bound_output,
+        MAX_ARGUMENTS, MAX_LINE_BYTES, MAX_REQUEST_ID_BYTES, MCP_LOG_PAGE_LIMIT,
+        MCP_OUTPUT_BUDGET_BYTES, bound_failure_reply, bound_output,
     },
     reply::{Output, Reply},
 };
@@ -109,6 +109,41 @@ fn mcp_patch_apply_returns_a_bounded_truthful_receipt_after_publication() {
     assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
 }
 
+#[cfg(unix)]
+#[test]
+fn mcp_rejects_oversized_serialized_request_id_before_patch_dispatch() {
+    const JSON_NUL_BYTES: usize = 6;
+    const JSON_STRING_QUOTES_BYTES: usize = 2;
+
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let patch = "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+published\n";
+    let id = "x".repeat(MCP_OUTPUT_BUDGET_BYTES);
+    assert!(serde_json::to_vec(&id).unwrap().len() > MAX_REQUEST_ID_BYTES);
+    let rejected = server.send_with_timeout(&json!({
+        "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"patch": patch, "yes": true}}
+    }));
+    assert_eq!(rejected["id"], Value::Null);
+    assert_eq!(rejected["error"]["code"], -32600);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(), "one\n");
+    let escaped_id = "\0".repeat(MAX_REQUEST_ID_BYTES / JSON_NUL_BYTES + 1);
+    assert!(escaped_id.len() < MAX_REQUEST_ID_BYTES);
+    assert!(serde_json::to_vec(&escaped_id).unwrap().len() > MAX_REQUEST_ID_BYTES);
+    let rejected_escaped = server.send(&json!({
+        "jsonrpc": "2.0", "id": escaped_id, "method": "initialize"
+    }));
+    assert_eq!(rejected_escaped["error"]["code"], -32600);
+    let largest_id = "x".repeat(MAX_REQUEST_ID_BYTES - JSON_STRING_QUOTES_BYTES);
+    assert_eq!(serde_json::to_vec(&largest_id).unwrap().len(), MAX_REQUEST_ID_BYTES);
+    let accepted = server.send(&json!({
+        "jsonrpc": "2.0", "id": largest_id, "method": "initialize"
+    }));
+    assert_eq!(accepted["id"], largest_id);
+    let recovered = server.send(&json!({"jsonrpc": "2.0", "id": 1542, "method": "initialize"}));
+    assert_eq!(recovered["result"]["serverInfo"]["name"], "gv");
+}
+
 #[test]
 fn mcp_file_inputs_require_regular_files_in_the_granted_repository() {
     let fixture = common::repository();
@@ -189,7 +224,7 @@ fn mcp_file_inputs_require_regular_files_in_the_granted_repository() {
 }
 
 #[test]
-fn mcp_rebase_plan_file_inputs_require_the_repository_grant() {
+fn mcp_rebase_plan_file_inputs_require_the_repository_grant_and_page_large_plans() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(common::TRACKED), "two\n").unwrap();
     let mut index = fixture.repo.index().unwrap();
@@ -265,10 +300,50 @@ fn mcp_rebase_plan_file_inputs_require_the_repository_grant() {
         "params": {"name": "git.rebase.parse", "arguments": {"input_file": inside}}
     }));
     assert_eq!(parsed["result"]["isError"], false, "{parsed}");
+    let parsed_page = &parsed["result"]["structuredContent"]["result"];
+    assert_eq!(parsed_page["nextOffset"], Value::Null);
     assert_eq!(
-        parsed["result"]["structuredContent"]["result"],
+        serde_json::from_str::<Value>(parsed_page["content"].as_str().unwrap()).unwrap(),
         serde_json::to_value(&plan).unwrap()
     );
+
+    let mut large_plan = serde_json::to_value(&plan).unwrap();
+    large_plan["steps"][0]["action"] = json!("reword");
+    large_plan["steps"][0]["message"] = json!("é".repeat(MCP_OUTPUT_BUDGET_BYTES));
+    let large_plan_file = fixture.path.join("large-rebase-plan.json");
+    std::fs::write(&large_plan_file, large_plan.to_string()).unwrap();
+    let mut contents = String::new();
+    let mut offset = 0;
+    let mut pages = 0;
+    loop {
+        let response = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1551, "method": "tools/call",
+            "params": {"name": "git.rebase.parse", "arguments": {
+                "input_file": large_plan_file, "offset": offset, "limit": READ_PAGE_BYTES
+            }}
+        }));
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+        let page = &response["result"]["structuredContent"]["result"];
+        assert_eq!(page["offset"], offset);
+        assert!(page["content"].as_str().unwrap().len() <= READ_PAGE_BYTES);
+        contents.push_str(page["content"].as_str().unwrap());
+        pages += 1;
+        match page["nextOffset"].as_u64() {
+            Some(next) => {
+                assert!(next > offset);
+                offset = next;
+            }
+            None => {
+                assert_eq!(page["totalBytes"], contents.len());
+                break;
+            }
+        }
+    }
+    assert!(pages > 1);
+    assert!(contents.len() > MCP_OUTPUT_BUDGET_BYTES);
+    assert_eq!(serde_json::from_str::<Value>(&contents).unwrap(), large_plan);
+
     let executed = server.send(&json!({
         "jsonrpc": "2.0", "id": 1550, "method": "tools/call",
         "params": {"name": "git.rebase.execute", "arguments": {"input_file": inside, "yes": true}}
@@ -1282,7 +1357,7 @@ fn mcp_read_pages_advertise_ranges_and_preserve_unavailable_files() {
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1546, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    for name in ["git.file.read", "git.patch.from-commit"] {
+    for name in ["git.file.read", "git.patch.from-commit", "git.rebase.parse"] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         let properties = &tool["inputSchema"]["properties"];
         assert_eq!(properties["offset"]["type"], "integer");

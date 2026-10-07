@@ -9,6 +9,7 @@ use clap::{Arg, ArgAction, CommandFactory, Parser};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use shared_errors::Error;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
@@ -62,6 +63,7 @@ const NESTED_COMMAND_ARG: &str = "command";
 const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
 pub const MCP_OUTPUT_BUDGET_BYTES: usize = 131_072;
+pub const MAX_REQUEST_ID_BYTES: usize = 256;
 const MCP_READ_PAGE_BYTES: usize = 8 * 1024;
 const MCP_MIN_READ_PAGE_BYTES: usize = 1;
 const MCP_READ_OFFSET_ARG: &str = "offset";
@@ -78,6 +80,8 @@ const MCP_PARTIAL_FAILURE_BUDGET_DIVISOR: usize = 2;
 const MCP_EMBEDDED_REPLY_COPIES: usize = 2;
 const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply limit";
 const MCP_RESPONSE_TOO_LARGE: &str = "MCP tool response exceeds the reply limit";
+const MCP_REQUEST_ID_TOO_LARGE: &str = "MCP request id exceeds the byte limit";
+const REBASE_PARSE_TOOL: &str = "git.rebase.parse";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -431,11 +435,14 @@ async fn process(
     let Some(id) = request.id else {
         return Ok(None);
     };
-    if request.jsonrpc != "2.0" {
-        return Ok(Some(rpc_error(id, INVALID_REQUEST, INVALID_VERSION)));
-    }
     if !valid_id(&id) {
         return Ok(Some(rpc_error(Value::Null, INVALID_REQUEST, INVALID_ID)));
+    }
+    if serde_json::to_vec(&id).map_err(json_error)?.len() > MAX_REQUEST_ID_BYTES {
+        return Ok(Some(rpc_error(Value::Null, INVALID_REQUEST, MCP_REQUEST_ID_TOO_LARGE)));
+    }
+    if request.jsonrpc != "2.0" {
+        return Ok(Some(rpc_error(id, INVALID_REQUEST, INVALID_VERSION)));
     }
     let result = match request.method.as_str() {
         "initialize" => json!({
@@ -509,7 +516,7 @@ async fn call(
 }
 
 fn is_paged_read(name: &str) -> bool {
-    name == FILE_READ_TOOL || name == PATCH_FROM_COMMIT_TOOL
+    name == FILE_READ_TOOL || name == PATCH_FROM_COMMIT_TOOL || name == REBASE_PARSE_TOOL
 }
 
 fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error> {
@@ -532,20 +539,25 @@ fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error>
 }
 
 fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> {
-    let content = if output.command == FILE_READ_TOOL {
-        match output.result.get("kind").and_then(Value::as_str) {
-            Some("editable") => output.result.get("content").and_then(Value::as_str),
-            Some("unavailable") => return Ok(()),
-            _ => None,
-        }
+    let content = if output.command == REBASE_PARSE_TOOL {
+        Cow::Owned(serde_json::to_string(&output.result).map_err(json_error)?)
     } else {
-        output.result.as_str()
-    }
-    .ok_or_else(|| Error::Repo {
-        operation: JSON_OPERATION,
-        path: None,
-        detail: INVALID_TOOL_PARAMS.to_owned(),
-    })?;
+        let content = if output.command == FILE_READ_TOOL {
+            match output.result.get("kind").and_then(Value::as_str) {
+                Some("editable") => output.result.get("content").and_then(Value::as_str),
+                Some("unavailable") => return Ok(()),
+                _ => None,
+            }
+        } else {
+            output.result.as_str()
+        }
+        .ok_or_else(|| Error::Repo {
+            operation: JSON_OPERATION,
+            path: None,
+            detail: INVALID_TOOL_PARAMS.to_owned(),
+        })?;
+        Cow::Borrowed(content)
+    };
     let total_bytes = content.len();
     if range.offset > total_bytes || !content.is_char_boundary(range.offset) {
         return Err(argument_error(MCP_READ_RANGE_BOUNDARY));
@@ -592,6 +604,8 @@ fn tool_response(
 ) -> Result<Value, Error> {
     let mut budget = MCP_OUTPUT_BUDGET_BYTES;
     let mut kept_receipt_paths = None;
+    let mut previous_receipt_bytes = None;
+    let mut minimal_receipt = false;
     loop {
         let text = reply.to_json()?;
         let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
@@ -608,13 +622,32 @@ fn tool_response(
         if response_bytes <= MCP_OUTPUT_BUDGET_BYTES {
             return Ok(response);
         }
+        if minimal_receipt {
+            return Err(Error::Repo {
+                operation: JSON_OPERATION,
+                path: None,
+                detail: MCP_RESPONSE_TOO_LARGE.to_owned(),
+            });
+        }
         if !is_error && name == PATCH_APPLY_TOOL {
             let total_paths = receipt_path_count(&reply)?;
-            let keep = kept_receipt_paths
-                .map(|count: usize| count / 2)
-                .unwrap_or(total_paths.min(MCP_RECEIPT_INITIAL_PATHS));
+            if previous_receipt_bytes.is_some_and(|previous| response_bytes >= previous) {
+                minimal_patch_receipt(&mut reply, total_paths)?;
+                minimal_receipt = true;
+                continue;
+            }
+            let keep = match kept_receipt_paths {
+                Some(count) => count / 2,
+                None => total_paths.min(MCP_RECEIPT_INITIAL_PATHS),
+            };
+            if keep == 0 {
+                minimal_patch_receipt(&mut reply, total_paths)?;
+                minimal_receipt = true;
+                continue;
+            }
             truncate_patch_receipt(&mut reply, total_paths, keep)?;
             kept_receipt_paths = Some(keep);
+            previous_receipt_bytes = Some(response_bytes);
             continue;
         }
         if !is_error {
@@ -636,6 +669,21 @@ fn tool_response(
         }
         bound_tool_reply_to_budget(&mut reply, budget)?;
     }
+}
+
+fn minimal_patch_receipt(reply: &mut Reply, total_paths: usize) -> Result<(), Error> {
+    let Reply::Success { result, warning, .. } = reply else {
+        return Err(argument_error(INVALID_TOOL_PARAMS));
+    };
+    *result = json!({
+        "appliedPaths": [],
+        "conflictedPaths": [],
+        "skippedPaths": [],
+        "totalPathCount": total_paths,
+        "truncated": true
+    });
+    *warning = None;
+    Ok(())
 }
 
 fn receipt_path_count(reply: &Reply) -> Result<usize, Error> {

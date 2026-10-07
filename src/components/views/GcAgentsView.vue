@@ -172,8 +172,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
   <div class="flex h-full min-h-0 flex-col gap-gc-16 overflow-auto" data-ui="agent-runs.view">
     <h1 class="text-gc-16 font-semibold text-tx1">{{ AGENT_RUN_COPY.title }}</h1>
     <GcAgentBusPanel :principal-id="busPrincipalId ?? null" />
-    <GcAgentMailboxControl v-if="repository.repoPath !== null && selectedRunId !== null && agentRuns.runs[selectedRunId] !== undefined"
-      :run-id="selectedRunId" />
+    <GcAgentMailboxControl v-if="agentRuns.phase === 'ready' && repository.repoPath !== null && selectedRunId !== null && agentRuns.runs[selectedRunId] !== undefined"
+      :run-id="selectedRunId" :run-revision="agentRuns.runs[selectedRunId].revision" />
     <GcCard class="p-gc-14" data-ui="agent-author.form">
       <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.authorTitle }}</h2>
       <p v-if="agentRuns.phase !== 'ready' || repository.repoPath === null || !repository.localBranches.some(branch => branch.isHead)" role="status">{{ AGENT_RUN_COPY.authorUnavailable }}</p>

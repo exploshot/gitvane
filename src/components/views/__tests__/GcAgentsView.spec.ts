@@ -7,11 +7,12 @@ import { AgentBusApiError } from '@/api/agentBus'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useAgentRunsStore } from '@/stores/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { AGENT_TEST_REPOSITORY, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
+import { AGENT_TEST_REPOSITORY, agentEvent, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
 
 const WAITING_RESET_AT_MS = Date.UTC(2026, 9, 7, 12)
 
@@ -94,6 +95,67 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeDenied)
     expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
+  })
+
+  it('refreshes selected run inboxes when a session is created or retired', async () => {
+    const runId = agentRun().runId
+    const runMailbox = { principalId: runId, kind: 'agentRun', mode: 'accept' }
+    const sessionMailbox = { principalId: 'new-session', kind: 'agentSession', mode: 'accept' }
+    busMocks.getAgentBusMailboxes
+      .mockResolvedValueOnce([runMailbox])
+      .mockResolvedValueOnce([runMailbox, sessionMailbox])
+      .mockResolvedValueOnce([runMailbox])
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentSession"]').exists()).toBe(false)
+    const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    receive(agentEvent({ state: 'running', revision: 5, sequence: 1 }))
+    await flushPromises()
+    expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(2)
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentSession"]').setValue('refuse')
+    await flushPromises()
+    expect(busMocks.setAgentBusMailboxMode).toHaveBeenCalledWith(runId, sessionMailbox.principalId, 'refuse')
+    receive(agentEvent({ state: 'running', revision: 6, sequence: 2 }))
+    await flushPromises()
+    expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentSession"]').exists()).toBe(false)
+  })
+
+  it('hides selected inboxes when the repository becomes unavailable after runs load', async () => {
+    const runId = agentRun().runId
+    busMocks.getAgentBusMailboxes.mockResolvedValue([
+      { principalId: runId, kind: 'agentRun', mode: 'accept' },
+    ])
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="agent-mailboxes.panel"]').exists()).toBe(true)
+    mocks.listAgentWorktreeOwners.mockResolvedValueOnce({
+      state: 'repositoryUnavailable', value: { repositoryPath: AGENT_TEST_REPOSITORY },
+    })
+    const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    receive(agentEvent({ state: 'running', revision: 5, sequence: 1 }))
+    await flushPromises()
+    expect(useAgentRunsStore(pinia).runs[runId]).toBeDefined()
+    expect(wrapper.find('[data-ui="agent-mailboxes.panel"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(busMocks.setAgentBusMailboxMode).not.toHaveBeenCalled()
+  })
+
+  it('shows the typed unavailable mailbox state when its repository admission expires', async () => {
+    busMocks.getAgentBusMailboxes.mockRejectedValueOnce(new AgentBusApiError({
+      code: 'repository_not_in_session', message: 'repository unavailable',
+    }))
+    const runId = agentRun().runId
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
   it('starts an isolated author run at the checked out commit', async () => {

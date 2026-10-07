@@ -6,9 +6,11 @@ use shared_types::agent_bus::{
     BusPageRequest, BusPrincipalId, BusReceipt, BusReviewBridge, BusSubscription, MailboxMode,
     SendBusMessageRequest,
 };
+use std::sync::Arc;
 use tauri::State;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_runs::RunServices;
 
 const BUS_RETENTION_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -74,7 +76,9 @@ pub async fn get_bus_mailbox_mode(state: State<'_, BusService>) -> Result<Mailbo
 pub async fn get_agent_bus_mailboxes(
     run_id: AgentRunId,
     state: State<'_, BusService>,
+    runs: State<'_, Arc<RunServices>>,
 ) -> Result<Vec<BusMailbox>, IpcError> {
+    runs.get(run_id).await?;
     Ok(state.run_mailboxes(run_id).await?)
 }
 
@@ -85,7 +89,9 @@ pub async fn set_agent_bus_mailbox_mode(
     principal_id: BusPrincipalId,
     mode: MailboxMode,
     state: State<'_, BusService>,
+    runs: State<'_, Arc<RunServices>>,
 ) -> Result<(), IpcError> {
+    runs.get(run_id).await?;
     Ok(state.set_run_mailbox_mode(run_id, principal_id, mode).await?)
 }
 

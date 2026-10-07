@@ -2,10 +2,10 @@
 import { ref, watch } from 'vue'
 import { AgentBusApiError, getAgentBusMailboxes, setAgentBusMailboxMode } from '@/api/agentBus'
 import GcCard from '@/components/atoms/GcCard.vue'
-import { AGENT_BUS_COPY } from '@/constants/agentBus'
+import { AGENT_BUS_COPY, AGENT_BUS_UNAVAILABLE_CODES } from '@/constants/agentBus'
 import type { AgentRunId, BusMailbox, MailboxMode } from '@/types/generated/bindings'
 
-const props = defineProps<{ runId: AgentRunId }>()
+const props = defineProps<{ runId: AgentRunId; runRevision: number }>()
 const mailboxes = ref<BusMailbox[]>([])
 const pending = ref<string | null>(null)
 const loading = ref(true)
@@ -13,7 +13,7 @@ const failure = ref<string | null>(null)
 const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 let generation = 0
 
-watch(() => props.runId, async runId => {
+watch(() => [props.runId, props.runRevision] as const, async ([runId]) => {
   const current = ++generation
   mailboxes.value = []
   pending.value = null
@@ -32,7 +32,7 @@ watch(() => props.runId, async runId => {
 function failureText(reason: unknown): string {
   if (reason instanceof AgentBusApiError) {
     if (reason.ipcError.code === 'agent_bus_grant_denied') return AGENT_BUS_COPY.modeChangeDenied
-    if (reason.ipcError.code === 'agent_bus_unknown_principal' || reason.ipcError.code === 'agent_bus_storage_unavailable') {
+    if (AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)) {
       return AGENT_BUS_COPY.modeChangeUnavailable
     }
   }

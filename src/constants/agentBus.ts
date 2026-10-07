@@ -4,7 +4,8 @@ export const AGENT_BUS_RECENT_SEQUENCE = -1
 export const AGENT_BUS_INITIAL_SEQUENCE = 0
 export const AGENT_BUS_FOCUS_PAGE_BUDGET = 20
 export const AGENT_BUS_UNAVAILABLE_CODES = new Set([
-  'agent_bus_storage_unavailable', 'agent_bus_unknown_principal', 'ipc',
+  'agent_bus_storage_unavailable', 'agent_bus_unknown_principal',
+  'repository_not_found', 'repository_path_unavailable', 'repository_not_in_session', 'ipc',
 ])
 
 export const AGENT_BUS_COPY = {

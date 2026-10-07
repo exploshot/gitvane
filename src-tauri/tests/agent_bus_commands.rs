@@ -1,5 +1,6 @@
+use agents::{LeaseService, SystemLeaseClock};
 use diesel::prelude::*;
-use diesel::sql_types::Text;
+use diesel::sql_types::{BigInt, Text};
 use ngg::agent_bus_commands;
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{AgentBusRejection, Error};
@@ -10,10 +11,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 use tauri::ipc::Channel;
-use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_bus::{BUS_DEFAULT_PENDING_CAP, BusService};
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const CONVERSATION_PAGE_LIMIT: u32 = 10;
 const EXPECTED_CONVERSATION_ROWS: usize = 2;
+const AGENT_WORKERS: usize = 4;
+const UNADMITTED_RUN_SEED: u8 = 7;
+const EXPECTED_RUN_MAILBOXES: usize = 1;
 
 #[derive(QueryableByName)]
 struct StoredMode {
@@ -21,17 +31,55 @@ struct StoredMode {
     mode: String,
 }
 
+fn run_services(scope: Arc<RepositoryScope>, store: Arc<store::SqlStore>) -> Arc<RunServices> {
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    Arc::new(
+        RunServices::new(
+            scope,
+            store,
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::default(),
+        )
+        .expect("run services"),
+    )
+}
+
 #[tokio::test]
 async fn gui_cannot_change_unowned_or_retired_mailbox() {
     let app = tauri::test::mock_app();
     let directory = tempfile::TempDir::new().expect("bus test directory");
+    let repository = directory.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let repository = repository.canonicalize().expect("canonical repository");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository).expect("repository identity"),
+            &repository,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let repository_id = scope
+        .admit(&repository)
+        .expect("admitted repository")
+        .common()
+        .to_str()
+        .expect("UTF-8 repository ID")
+        .to_owned();
     let run_id = AgentRunId::from_bytes([5; 16]);
     let other_run = AgentRunId::from_bytes([6; 16]);
     let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
         .expect("bus SQL database");
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session'), (?, 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, NULL)")
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', ?, 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session'), (?, 'group', ?, 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, NULL)")
         .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(&repository_id)
         .bind::<Text, _>(other_run.to_hex())
+        .bind::<Text, _>(&repository_id)
         .execute(&mut connection)
         .expect("run population");
     diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms, retired_at_ms) VALUES (?, 'agent_run', ?, NULL, 1, NULL), (?, 'agent_run', ?, NULL, 1, NULL), ('retired-session', 'agent_session', ?, 'session', 1, 2)")
@@ -44,14 +92,18 @@ async fn gui_cannot_change_unowned_or_retired_mailbox() {
         .expect("principal population");
     connection.batch_execute("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, 'accept', 50, 1 FROM bus_principals")
         .expect("mailbox population");
-    let service = BusService::new(
-        Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"))
-            .bus()
-            .expect("bus"),
-    );
+    let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
+    let service = BusService::new(sql_store.bus().expect("bus"));
     service.register_gui_human().await.expect("GUI human");
     assert!(app.manage(service));
+    assert!(app.manage(run_services(scope, sql_store)));
     let state = app.state::<BusService>();
+    let runs = app.state::<Arc<RunServices>>();
+    let mailboxes =
+        agent_bus_commands::get_agent_bus_mailboxes(run_id, state.clone(), runs.clone())
+            .await
+            .expect("admitted run mailboxes");
+    assert_eq!(mailboxes.len(), EXPECTED_RUN_MAILBOXES);
     for principal_id in
         [BusPrincipalId(other_run.to_hex()), BusPrincipalId("retired-session".to_owned())]
     {
@@ -60,6 +112,7 @@ async fn gui_cannot_change_unowned_or_retired_mailbox() {
             principal_id.clone(),
             MailboxMode::Refuse,
             state.clone(),
+            runs.clone(),
         )
         .await;
         assert!(matches!(result, Err(IpcError { code: IpcErrorCode::AgentBusGrantDenied, .. })));
@@ -69,6 +122,77 @@ async fn gui_cannot_change_unowned_or_retired_mailbox() {
             .expect("unchanged mode");
         assert_eq!(stored.mode, "accept");
     }
+}
+
+#[tokio::test]
+async fn gui_cannot_read_or_change_mailboxes_from_unadmitted_repository() {
+    let app = tauri::test::mock_app();
+    let directory = tempfile::TempDir::new().expect("bus test directory");
+    let admitted = directory.path().join("admitted");
+    let foreign = directory.path().join("foreign");
+    git2::Repository::init(&admitted).expect("admitted repository");
+    git2::Repository::init(&foreign).expect("foreign repository");
+    let admitted = admitted.canonicalize().expect("canonical admitted repository");
+    let foreign = foreign.canonicalize().expect("canonical foreign repository");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&admitted).expect("admitted identity"),
+            &admitted,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    assert!(scope.admit(&admitted).is_ok());
+    assert!(matches!(scope.admit(&foreign), Err(Error::RepositoryNotInSession { .. })));
+    let foreign_repository_id =
+        git_engine::repository_identity(foreign.to_str().expect("UTF-8 foreign repository"))
+            .expect("foreign common directory");
+    let run_id = AgentRunId::from_bytes([UNADMITTED_RUN_SEED; 16]);
+    let principal_id = BusPrincipalId(run_id.to_hex());
+    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
+        .expect("bus SQL database");
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', ?, 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1)")
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(foreign_repository_id.to_str().expect("UTF-8 common directory"))
+        .execute(&mut connection)
+        .expect("foreign run population");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1)")
+        .bind::<Text, _>(&principal_id.0)
+        .bind::<Text, _>(run_id.to_hex())
+        .execute(&mut connection)
+        .expect("foreign principal population");
+    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', ?, 1)")
+        .bind::<Text, _>(&principal_id.0)
+        .bind::<BigInt, _>(i64::from(BUS_DEFAULT_PENDING_CAP))
+        .execute(&mut connection)
+        .expect("foreign mailbox population");
+    let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
+    let service = BusService::new(sql_store.bus().expect("bus"));
+    service.register_gui_human().await.expect("GUI human");
+    assert!(app.manage(service));
+    assert!(app.manage(run_services(scope, sql_store)));
+    let state = app.state::<BusService>();
+    let runs = app.state::<Arc<RunServices>>();
+    let unguarded = state.run_mailboxes(run_id).await.expect("valid foreign run mailbox");
+    assert_eq!(unguarded.len(), EXPECTED_RUN_MAILBOXES);
+    assert_eq!(unguarded[0].principal_id, principal_id);
+    let read =
+        agent_bus_commands::get_agent_bus_mailboxes(run_id, state.clone(), runs.clone()).await;
+    assert!(matches!(read, Err(IpcError { code: IpcErrorCode::RepositoryNotInSession, .. })));
+    let change = agent_bus_commands::set_agent_bus_mailbox_mode(
+        run_id,
+        principal_id.clone(),
+        MailboxMode::Refuse,
+        state,
+        runs,
+    )
+    .await;
+    assert!(matches!(change, Err(IpcError { code: IpcErrorCode::RepositoryNotInSession, .. })));
+    let stored = diesel::sql_query("SELECT mode FROM bus_mailboxes WHERE principal_id = ?")
+        .bind::<Text, _>(&principal_id.0)
+        .get_result::<StoredMode>(&mut connection)
+        .expect("unchanged mode");
+    assert_eq!(stored.mode, "accept");
 }
 
 #[test]

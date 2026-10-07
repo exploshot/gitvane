@@ -1,13 +1,37 @@
+use crate::common;
+use agents::{
+    AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, RepositoryLeaseFence,
+    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+};
 use clap::Parser;
 use diesel::connection::SimpleConnection;
 use gitvane_cli::Cli;
 use serde_json::{Value, json};
+use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId};
 use shared_types::agent_bus::BusPrincipalId;
-use std::path::Path;
-use std::process::{Command, Output};
+use shared_types::agent_runtime::{
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind, RunState,
+};
+use shared_types::agent_tooling::{AgentRole, RunToolGrant};
+use shared_types::microvm::{SessionEvent, TeardownReport};
+use shared_types::repository_configuration::EffectiveConfiguration;
+use std::ffi::OsString;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use store::{open_app_sql_store, open_migrated, sql_database_path};
 use tempfile::TempDir;
+use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const BRIDGE_BODY: &str = "review body";
 const FIRST_COMMENT: &str = "comment-one";
@@ -22,11 +46,158 @@ const PAGE_SIZE: usize = 1;
 const COMMAND_COUNT: usize = 8;
 const STALE_GENERATION_DELTA: u64 = 1;
 const ESCAPED_BODY_CHARACTERS: usize = 400_000;
-const RUNNING_RECIPIENT: &str = "0123456789abcdef0123456789abcdef";
 const CROSS_PROCESS_THREAD: &str = "cross-process-thread";
 const CROSS_PROCESS_KEY: &str = "cross-process-send";
 const CROSS_PROCESS_BODY: &str = "wake the running recipient";
-const WAKE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+const CROSS_PROCESS_TASK: &str = "cross-process-task";
+const CROSS_PROCESS_INSTRUCTIONS: &str = "Review the repository";
+const CROSS_PROCESS_APP_DATA: &str = "app-data";
+const CROSS_PROCESS_SHELL: &str = "/bin/sh";
+const CROSS_PROCESS_SHELL_FLAG: &str = "-c";
+const CROSS_PROCESS_SHELL_ARGUMENT: &str = "exit 0";
+const CROSS_PROCESS_GUEST: &str = "codex";
+const CROSS_PROCESS_PATH_VARIABLE: &str = "PATH";
+const CROSS_PROCESS_CREATED_AT_MS: i64 = 1;
+const CROSS_PROCESS_SIGNAL_CAPACITY: usize = 4;
+const CROSS_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const WAKE_DEADLINE: Duration = Duration::from_secs(5);
+
+struct DoorbellGuest {
+    run_id: AgentRunId,
+    fence: RepositoryLeaseFence,
+    status: watch::Sender<RunnerLiveness>,
+    events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
+    _event_sender: mpsc::Sender<SessionEvent>,
+    revisions: mpsc::Sender<u64>,
+}
+
+impl MicroVmBackendHandle for DoorbellGuest {
+    fn session_id(&self) -> MicroVmSessionId {
+        MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session ID")
+    }
+
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.status.subscribe()
+    }
+
+    fn take_events(&self) -> shared_errors::Result<mpsc::Receiver<SessionEvent>> {
+        self.events
+            .lock()
+            .expect("guest events")
+            .take()
+            .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    }
+
+    fn cancel(&self) {}
+
+    fn stop(&self) -> AgentRunFuture<TeardownReport> {
+        let session_id = self.session_id();
+        Box::pin(async move {
+            Ok(TeardownReport {
+                session_id,
+                guest_stopped: true,
+                sidecars_reaped: true,
+                mounts_released: true,
+                overlay_removed: true,
+                residue: Vec::new(),
+            })
+        })
+    }
+
+    fn send_inbox_doorbell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        revision: u64,
+    ) -> AgentRunFuture<()> {
+        let accepted = run_id == self.run_id && fence == self.fence;
+        let revisions = self.revisions.clone();
+        Box::pin(async move {
+            if !accepted {
+                return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
+            }
+            revisions.send(revision).await.map_err(|_| Error::AgentTooling {
+                reason: AgentToolingRejection::ProtocolRejected,
+            })
+        })
+    }
+}
+
+struct DoorbellRunner {
+    revisions: mpsc::Sender<u64>,
+}
+
+impl AgentRunner for DoorbellRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        let revisions = self.revisions.clone();
+        Box::pin(async move {
+            assert!(context.guest_mcp.is_some());
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
+            let (event_sender, events) = mpsc::channel(CROSS_PROCESS_SIGNAL_CAPACITY);
+            RunHandle::micro_vm(
+                context.run_id,
+                context.attempt,
+                Box::new(DoorbellGuest {
+                    run_id: context.run_id,
+                    fence: context.lease_fence,
+                    status,
+                    events: Mutex::new(Some(events)),
+                    _event_sender: event_sender,
+                    revisions,
+                }),
+            )
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: shared_types::agent_runtime::RunAttempt,
+    ) -> AgentRunFuture<RunnerStopVerdict> {
+        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+    }
+}
+
+struct InProcessMcpHost;
+
+impl RunMcpHost for InProcessMcpHost {
+    fn register<'a>(
+        &'a self,
+        _grant: RunToolGrant,
+        _role: AgentRole,
+        _repository_identity: String,
+        _effective: EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn serve<'a>(
+        &'a self,
+        _channel: agents::microvm::session::McpHostChannel,
+        _grant: RunToolGrant,
+        _effective: EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async {
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
+        })
+    }
+}
 
 fn fixture() -> TempDir {
     let directory = tempfile::tempdir().expect("temporary app data");
@@ -172,20 +343,102 @@ fn bus_send_release_and_mode_preserve_active_checkout() {
 }
 
 #[tokio::test]
-async fn gv_process_send_wakes_gui_hosted_running_recipient_from_durable_poll() {
-    let directory = fixture();
-    let root = directory.path();
-    let mut connection = open_migrated(&sql_database_path(root)).expect("database");
+async fn gv_process_send_wakes_live_gui_run_services_recipient() {
+    let repository = common::repository();
+    let root = repository.temp.path().join(CROSS_PROCESS_APP_DATA);
+    let store = Arc::new(open_app_sql_store(&root).expect("GUI store"));
+    let gui = BusService::new(store.bus().expect("GUI bus"));
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository.path).expect("repository identity"),
+            &repository.path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let leases = Arc::new(
+        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+            .expect("run leases"),
+    );
+    let mut launch = RunLaunchConfig::default();
+    launch.register_local_task_ref(CROSS_PROCESS_TASK.to_owned()).expect("task reference");
+    launch
+        .insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            PathBuf::from(CROSS_PROCESS_SHELL),
+            vec![
+                OsString::from(CROSS_PROCESS_SHELL_FLAG),
+                OsString::from(CROSS_PROCESS_SHELL_ARGUMENT),
+            ],
+            vec![(
+                OsString::from(CROSS_PROCESS_PATH_VARIABLE),
+                std::env::var_os(CROSS_PROCESS_PATH_VARIABLE).expect("runner PATH"),
+            )],
+        )
+        .expect("launch profile");
+    launch
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            CROSS_PROCESS_GUEST.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let (revisions, mut received) = mpsc::channel(CROSS_PROCESS_SIGNAL_CAPACITY);
+    let services = RunServices::new(
+        scope,
+        Arc::clone(&store),
+        GitScheduler::default(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        launch,
+    )
+    .expect("GUI run services")
+    .with_mcp_host(Arc::new(InProcessMcpHost))
+    .with_bus(gui.clone())
+    .with_runner_for_test(Arc::new(DoorbellRunner { revisions }));
+    services.reconcile().await.expect("startup reconciliation");
+    let run = services
+        .submit(
+            AgentRunRequest::new(
+                AgentRunId::generate().expect("run ID"),
+                repository.path.to_str().expect("repository path").to_owned(),
+                RunKind::Reviewer,
+                CROSS_PROCESS_TASK.to_owned(),
+                IsolationClass::MicroVm,
+                AgentRunInput::new(
+                    BoundedText::new(CROSS_PROCESS_INSTRUCTIONS.to_owned()).expect("instructions"),
+                    vec![],
+                )
+                .expect("run input"),
+            )
+            .expect("run request"),
+        )
+        .await
+        .expect("running recipient");
+    assert_eq!(run.state, RunState::Running);
+    let recipient = BusPrincipalId(run.run_id.to_hex());
+    gui.bind_run(
+        run.run_id,
+        store.get_agent_run(run.run_id).await.expect("stored run").lease_fence.expect("run fence"),
+    )
+    .await
+    .expect("run principal");
+    tokio::time::timeout(WAKE_DEADLINE, async {
+        while !gui.has_subscriber_for_test(&recipient).expect("subscriber state") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("subscription readiness");
+    let human = gui.register_gui_human().await.expect("GUI human");
+    let mut connection = open_migrated(&sql_database_path(&root)).expect("database");
     connection
         .batch_execute(&format!(
-            "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES ('{RUNNING_RECIPIENT}', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) VALUES ('{RUNNING_RECIPIENT}', 'agent_run', '{RUNNING_RECIPIENT}', 'gui-owner', 1, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('{CROSS_PROCESS_THREAD}', 'note', 1)"
+            "INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('{CROSS_PROCESS_THREAD}', 'note', {CROSS_PROCESS_CREATED_AT_MS})"
         ))
-        .expect("running recipient");
+        .expect("inbox thread");
     drop(connection);
-    let store = std::sync::Arc::new(open_app_sql_store(root).expect("GUI store"));
-    let gui = BusService::new(store.bus().expect("GUI bus"));
-    let human = gui.register_gui_human().await.expect("GUI human");
-    let recipient = BusPrincipalId(RUNNING_RECIPIENT.to_owned());
     gui.set_mailbox_mode_by_human(
         human,
         recipient.clone(),
@@ -193,30 +446,58 @@ async fn gv_process_send_wakes_gui_hosted_running_recipient_from_durable_poll() 
     )
     .await
     .expect("accept inbox");
-    let (subscription, mut changes, _) =
-        gui.subscribe_recipient(recipient.clone(), 0).expect("GUI subscription");
-    let mut observed = gui.pending_delivery_sequences(&recipient).await.expect("initial inbox");
-    assert!(observed.is_empty());
+    let mode_revision = tokio::time::timeout(WAKE_DEADLINE, received.recv())
+        .await
+        .expect("mailbox mode deadline")
+        .expect("mailbox mode doorbell");
+    assert!(mode_revision > 0);
+    assert!(gui.pending_delivery_sequences(&recipient).await.expect("empty inbox").is_empty());
     let request = json!({
         "threadId": CROSS_PROCESS_THREAD,
-        "recipients": [RUNNING_RECIPIENT],
+        "recipients": [recipient.0.clone()],
         "kind": "note",
         "body": CROSS_PROCESS_BODY,
         "idempotencyKey": CROSS_PROCESS_KEY,
         "parentMessageId": null
     })
     .to_string();
-    let sent = json_success(root, &["send", "--request", &request], "agent.bus.send");
-    gui.poll_pending_delivery(&recipient, &mut observed).await.expect("durable poll");
-    tokio::time::timeout(WAKE_DEADLINE, changes.changed())
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--json")
+        .args(["agent", "bus", "send", "--request", &request])
+        .env("GITVANE_DATA_DIR", &root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn gv send");
+    let completed = tokio::time::timeout(WAKE_DEADLINE, async {
+        loop {
+            if child.try_wait().expect("poll gv send").is_some() {
+                break;
+            }
+            tokio::time::sleep(CROSS_PROCESS_POLL_INTERVAL).await;
+        }
+    })
+    .await;
+    if completed.is_err() {
+        child.kill().expect("kill stalled gv send");
+        child.wait().expect("reap stalled gv send");
+        panic!("gv send deadline");
+    }
+    let output = child.wait_with_output().expect("gv send output");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stderr.is_empty());
+    let reply: Value = serde_json::from_slice(&output.stdout).expect("gv send JSON");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "agent.bus.send");
+    let sent_sequence = reply["result"]["seq"].as_i64().expect("sent sequence");
+    let delivery_revision = tokio::time::timeout(WAKE_DEADLINE, received.recv())
         .await
-        .expect("inbox wake deadline")
-        .expect("inbox wake");
-    assert!(sent["seq"].as_i64().is_some_and(|sequence| observed.contains(&sequence)));
-    changes.borrow_and_update();
-    gui.poll_pending_delivery(&recipient, &mut observed).await.expect("repeat durable poll");
-    assert!(!changes.has_changed().expect("repeat wake state"));
-    gui.finish_subscription(subscription.subscription_id).expect("subscription cleanup");
+        .expect("delivery deadline")
+        .expect("driver doorbell");
+    assert!(delivery_revision > mode_revision);
+    let pending = gui.pending_delivery_sequences(&recipient).await.expect("durable inbox");
+    assert!(pending.contains(&sent_sequence));
+    assert_eq!(services.get(run.run_id).await.expect("live run").state, RunState::Running);
 }
 
 #[test]

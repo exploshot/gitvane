@@ -11,6 +11,7 @@ interface StatusTaskSource {
   subject?: () => string | null
   identityKey?: () => string | null
   failure?: () => string | null
+  cancelled?: () => boolean
 }
 
 export function useBackgroundStatusTask(source: StatusTaskSource): void {
@@ -27,7 +28,8 @@ export function useBackgroundStatusTask(source: StatusTaskSource): void {
       if (active === null) active = { id: tasks.begin({ kind: source.kind, repoPath, subject, identityKey }), key }
     } else if (active !== null) {
       const failure = source.failure?.() ?? null
-      if (failure === null) tasks.settle(active.id)
+      if (source.cancelled?.() === true) tasks.abandon(active.id)
+      else if (failure === null) tasks.settle(active.id)
       else tasks.fail(active.id, failure, null)
       active = null
     }

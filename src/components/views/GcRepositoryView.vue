@@ -958,6 +958,7 @@ useBackgroundStatusTask({
   repoPath: () => repoPath.value,
   identityKey: () => JSON.stringify([repository.activeTabId, repository.loadGeneration]),
   failure: () => viewPersistence.restoreFailure.value,
+  cancelled: () => viewPersistence.restoreOutcome.value === 'cancelled',
 })
 watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,
   repository.loadState, repository.worktreeLoadState, repository.loadGeneration] as const, () => {

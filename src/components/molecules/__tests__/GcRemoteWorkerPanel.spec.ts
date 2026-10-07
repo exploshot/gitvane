@@ -24,7 +24,7 @@ it('tracks one private channel wait without inline progress', async () => {
   expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
 })
 
-it('fails the running background task when a worker frame is invalid', async () => {
+it('renders an invalid worker frame without owning its background task', async () => {
   const workers = useRemoteWorkersStore()
   vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
   workers.subscriptionReady()
@@ -33,18 +33,13 @@ it('fails the running background task when a worker frame is invalid', async () 
     leaseId: '0123456789abcdef0123456789abcdef', sequence: 1, logs: [], bytes: 0,
     truncated: false, outcome: null, error: null,
   }
-  const tasks = useBackgroundTasksStore()
   const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
-  const running = tasks.tasks.find(task => task.subject === WORKER_COPY.running)
-  expect(running).toBeDefined()
+  expect(useBackgroundTasksStore().tasks.some(task => task.subject === WORKER_COPY.running)).toBe(false)
 
   workers.runs.repo!.error = WORKER_COPY.invalid
   await flushPromises()
 
   expect(workers.runs.repo?.outcome).toBeNull()
-  expect(tasks.tasks.some(task => task.id === running?.id)).toBe(false)
-  expect(tasks.failures.filter(failure => failure.subject === WORKER_COPY.running))
-    .toEqual([expect.objectContaining({ message: WORKER_COPY.invalid })])
   expect(wrapper.get('[role="alert"]').text()).toContain(WORKER_COPY.invalid)
   wrapper.unmount()
 })
@@ -54,7 +49,7 @@ it.each([
   { kind: 'signaled', signal: 9 },
   { kind: 'fenced' },
   { kind: 'exited', code: 1 },
-] satisfies RemoteWorkerOutcome[])('fails the running background task for outcome $kind', async outcome => {
+] satisfies RemoteWorkerOutcome[])('renders worker outcome $kind without settling a task', async outcome => {
   const workers = useRemoteWorkersStore()
   vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
   workers.subscriptionReady()
@@ -63,20 +58,13 @@ it.each([
     leaseId: '0123456789abcdef0123456789abcdef', sequence: 1, logs: [], bytes: 0,
     truncated: false, outcome: null, error: null,
   }
-  const tasks = useBackgroundTasksStore()
-  const fail = vi.spyOn(tasks, 'fail')
-  const settle = vi.spyOn(tasks, 'settle')
   const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
-  const running = tasks.tasks.find(task => task.subject === WORKER_COPY.running)
-  expect(running).toBeDefined()
+  expect(useBackgroundTasksStore().tasks.some(task => task.subject === WORKER_COPY.running)).toBe(false)
 
   workers.runs.repo!.outcome = outcome
   await flushPromises()
 
-  expect(fail).toHaveBeenCalledWith(running?.id, workerOutcomeLabel(outcome), null)
-  expect(settle).not.toHaveBeenCalledWith(running?.id)
-  expect(tasks.failures).toEqual([expect.objectContaining({ message: workerOutcomeLabel(outcome) })])
-  expect(tasks.tasks.some(task => task.id === running?.id)).toBe(false)
+  expect(wrapper.get('[role="status"]').text()).toBe(workerOutcomeLabel(outcome))
   wrapper.unmount()
 })
 

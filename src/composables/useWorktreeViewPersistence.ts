@@ -162,6 +162,7 @@ export async function flushWorktreeViewPatchesOnClose(): Promise<void> {
 export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   const remoteMemory = new Map<string, WorktreeViewState>()
   const restoring = ref(false)
+  const restoreOutcome = ref<'cancelled' | 'completed' | null>(null)
   const restoreError = ref<string | null>(null)
   const error = computed(() => queued.value.get(adapter.path.value ?? '')?.message
     ?? [...queued.value.values()].find(entry => entry.message !== null)?.message ?? restoreError.value)
@@ -210,6 +211,10 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     const path = adapter.path.value
     const ready = adapter.ready.value
     if (key === activeKey && path === activePath && ready === activeReady) return
+    if (restoring.value) {
+      restoreOutcome.value = 'cancelled'
+      restoring.value = false
+    }
     const previousPath = activePath
     clearTimer()
     if (previousPath !== null && !isRemoteRepository(previousPath) && queued.value.has(previousPath)) void drain([previousPath])
@@ -217,9 +222,10 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     activeKey = key; activePath = path; activeReady = ready; loaded = false; interactionArmed = false
     previous = key === null || path === null ? null : clone(snapshot.value)
     editsSinceRead = {}; notice.value = null; restoreError.value = null
+    restoreOutcome.value = null
     restoring.value = ready && key !== null && path !== null
     if (!ready || key === null || path === null) return
-    const current = () => !disposed && request === generation && adapter.key.value === key && adapter.path.value === path
+    const current = () => !disposed && request === generation && adapter.key.value === key && adapter.path.value === path && adapter.ready.value
     try {
       await pendingWrites
       if (!current()) return
@@ -266,7 +272,12 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
       editsSinceRead = {}
     } catch (reason: unknown) {
       if (current()) restoreError.value = `${copy.restoreFailed} ${failureDetail(reason)}`
-    } finally { if (current()) restoring.value = false }
+    } finally {
+      if (current()) {
+        restoreOutcome.value = 'completed'
+        restoring.value = false
+      }
+    }
   }
   function interact(event?: Event): void {
     if (event?.target instanceof Element && event.target.closest(VIEW_STATE_SELECTORS.retry) !== null) return
@@ -282,5 +293,5 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     if (restoreError.value !== null) { activeKey = null; await activate() }
   }
   onScopeDispose(() => { void flush(); activeFlushers.delete(flush); disposed = true; generation += 1; clearTimer() })
-  return { restoring, error, restoreFailure: restoreError, notice, capture, flush, interact, retry, clearNotice }
+  return { restoring, restoreOutcome, error, restoreFailure: restoreError, notice, capture, flush, interact, retry, clearNotice }
 }

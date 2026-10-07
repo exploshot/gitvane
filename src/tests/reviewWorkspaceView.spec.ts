@@ -307,10 +307,16 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
-  it('keeps Constellation open with determinate progress before a manifest exists', async () => {
+  it('keeps Constellation open with a Background jobs task before a manifest exists', async () => {
     const id = openReviewWorkspace()
     useReviewTabsStore().records[id]!.detail = review()
     const wrapper = mountWorkspace()
+    await flushPromises()
+    commands.analyzePullRequest.mockReturnValue(new Promise(() => {}))
+    await wrapper.find(`[aria-label="${REVIEW_DIFF_COPY.actions}"]`).trigger('click')
+    await flushPromises()
+    Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find(button => button.textContent === REVIEW_ANALYSIS_COPY.analyze)!.click()
     await flushPromises()
     const state = useReviewAnalysisStore().active
     state.analysis = null
@@ -326,13 +332,10 @@ describe('GcReviewWorkspaceView', () => {
     expect(useReviewTabsStore().records[id]!.section).toBe('constellation')
     expect(wrapper.get('[data-review-mode="constellation"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.find('.review-constellation-host').exists()).toBe(true)
-    const progress = wrapper.get('[data-ui="review-constellation.progress"]')
-    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressDetail)
-    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressFiles(1200, 3145))
-    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressStacks(2, 8))
-    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressPersisted(1))
-    expect(Number(progress.get('progress').attributes('value'))).toBeGreaterThan(0)
-    expect(commands.analyzePullRequest).not.toHaveBeenCalled()
+    expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(true)
+    expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
+    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBe('true')
+    expect(commands.analyzePullRequest).toHaveBeenCalled()
     wrapper.unmount()
   })
 

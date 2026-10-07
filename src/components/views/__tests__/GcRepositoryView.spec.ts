@@ -1533,6 +1533,30 @@ it('keeps one workspace restore task for the full request and settles it on succ
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
 })
 
+it('abandons a pending restore when readiness changes without changing its identity', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const abandon = vi.spyOn(tasks, 'abandon')
+  const settle = vi.spyOn(tasks, 'settle')
+  let finish!: (value: { status: 'ok'; data: { state: null; recovery: null } }) => void
+  commands.getWorktreeViewState.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await nextTick()
+  const taskId = tasks.tasks.find(task => task.kind === 'workspace-restore')?.id
+  expect(taskId).toBeDefined()
+
+  repository.worktreeLoadState = 'loading'
+  await nextTick()
+  expect(abandon).toHaveBeenCalledWith(taskId)
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
+  finish({ status: 'ok', data: { state: null, recovery: null } })
+  await flushPromises()
+  expect(settle).not.toHaveBeenCalledWith(taskId)
+  wrapper.unmount()
+})
+
 it('abandons the prior workspace restore on supersession and unmount', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)

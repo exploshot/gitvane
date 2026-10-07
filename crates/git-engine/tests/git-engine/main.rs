@@ -144,6 +144,8 @@ mod local_pull_request_merge;
 mod local_review_threads;
 #[path = "../managed_review.rs"]
 mod managed_review;
+#[path = "../unit/merge_cleanup.rs"]
+mod merge_cleanup_unit;
 #[path = "../merge_output_limit.rs"]
 mod merge_output_limit;
 #[path = "../merge_structural.rs"]
@@ -192,6 +194,8 @@ mod remote_show_output_limit;
 mod remote_show_timeout;
 #[path = "../remotes.rs"]
 mod remotes;
+#[path = "../repository_binding.rs"]
+mod repository_binding;
 #[path = "../repository_discovery.rs"]
 mod repository_discovery;
 #[path = "../reset.rs"]

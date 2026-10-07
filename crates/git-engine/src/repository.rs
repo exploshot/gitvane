@@ -1191,7 +1191,6 @@ pub(crate) fn observed_ref_target(
     }
 }
 
-#[cfg(test)]
 #[path = "../tests/unit/repository.rs"]
 mod tests;
 

@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use super::{
     across_filesystem_enabled, observed_ref_target, open_repository, open_repository_directory,
     open_repository_worktree, repository_directories, subprocess_git_directory,

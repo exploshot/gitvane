@@ -634,11 +634,131 @@ fn remove_staged_directory_retries_after_injected_directory_not_empty_with_concu
 
 #[cfg(unix)]
 #[test]
+fn prune_staging_preserves_replacement_inserted_during_directory_removal() {
+    let fixture = build_fixture("prune-staging-final-swap");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}final-swap"));
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(
+        staged.join(REMOVAL_PROVENANCE_FILE),
+        staged.file_name().unwrap().as_encoded_bytes(),
+    )
+    .unwrap();
+
+    let recovered =
+        git_engine::staged_directory_removal::remove_staged_directory_without_checkout_with(
+            &staged,
+            Some(REMOVAL_PROVENANCE_FILE),
+            MACOS_FINDER_FILE,
+            |directory, name| {
+                rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())
+                    .map_err(std::io::Error::from)
+            },
+            |parent, name| {
+                std::fs::create_dir(&staged)?;
+                rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
+                    .map_err(std::io::Error::from)
+            },
+        )
+        .unwrap();
+
+    assert!(recovered);
+    assert!(staged.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_staging_refuses_same_token_replacement_after_validation() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = build_fixture("prune-staging-same-token-replacement");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}replaced"));
+    let displaced = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}displaced"));
+    std::fs::create_dir(&staged).unwrap();
+    let token = staged.file_name().unwrap().as_encoded_bytes();
+    std::fs::write(staged.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    let validated = std::fs::symlink_metadata(&staged).unwrap();
+    std::fs::rename(&staged, &displaced).unwrap();
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(staged.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    std::fs::write(staged.join(MACOS_FINDER_FILE), b"replacement").unwrap();
+
+    let recovered = git_engine::staged_directory_removal::remove_staged_directory_without_checkout(
+        &staged,
+        Some(REMOVAL_PROVENANCE_FILE),
+        MACOS_FINDER_FILE,
+        (validated.dev(), validated.ino()),
+    )
+    .unwrap();
+
+    assert!(!recovered);
+    assert_eq!(std::fs::read(staged.join(REMOVAL_PROVENANCE_FILE)).unwrap(), token);
+    assert_eq!(std::fs::read(staged.join(MACOS_FINDER_FILE)).unwrap(), b"replacement");
+    assert!(displaced.join(REMOVAL_PROVENANCE_FILE).is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_staging_refuses_replacement_with_allowed_names_but_wrong_provenance() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = build_fixture("prune-staging-replacement-provenance");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}replacement"));
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(staged.join(REMOVAL_PROVENANCE_FILE), b"different-stage").unwrap();
+    std::fs::write(staged.join(MACOS_FINDER_FILE), b"finder").unwrap();
+
+    let metadata = std::fs::symlink_metadata(&staged).unwrap();
+    let recovered = git_engine::staged_directory_removal::remove_staged_directory_without_checkout(
+        &staged,
+        Some(REMOVAL_PROVENANCE_FILE),
+        MACOS_FINDER_FILE,
+        (metadata.dev(), metadata.ino()),
+    )
+    .unwrap();
+
+    assert!(!recovered);
+    assert_eq!(std::fs::read(staged.join(REMOVAL_PROVENANCE_FILE)).unwrap(), b"different-stage");
+    assert_eq!(std::fs::read(staged.join(MACOS_FINDER_FILE)).unwrap(), b"finder");
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_recorded_staging_refuses_same_name_directory_replacement() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = build_fixture("prune-recorded-staging-replacement");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}recorded"));
+    let displaced = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}displaced"));
+    std::fs::create_dir(&staged).unwrap();
+    let validated = std::fs::symlink_metadata(&staged).unwrap();
+    std::fs::rename(&staged, &displaced).unwrap();
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(staged.join(MACOS_FINDER_FILE), b"replacement").unwrap();
+
+    let recovered = git_engine::staged_directory_removal::remove_staged_directory_without_checkout(
+        &staged,
+        None,
+        MACOS_FINDER_FILE,
+        (validated.dev(), validated.ino()),
+    )
+    .unwrap();
+
+    assert!(!recovered);
+    assert_eq!(std::fs::read(staged.join(MACOS_FINDER_FILE)).unwrap(), b"replacement");
+    assert!(displaced.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
 fn prune_staging_without_checkout_preserves_directory_added_after_validation() {
     let fixture = build_fixture("prune-staging-concurrent-checkout");
     let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}concurrent"));
     std::fs::create_dir(&staged).unwrap();
-    std::fs::write(staged.join(REMOVAL_PROVENANCE_FILE), b"validated").unwrap();
+    std::fs::write(
+        staged.join(REMOVAL_PROVENANCE_FILE),
+        staged.file_name().unwrap().as_encoded_bytes(),
+    )
+    .unwrap();
     std::fs::write(staged.join(MACOS_FINDER_FILE), b"finder").unwrap();
     let added_checkout = staged.join(STAGED_CHECKOUT_DIRECTORY);
     let recovered =
@@ -675,10 +795,14 @@ fn prune_staging_without_checkout_does_not_delete_symlink_replacement_target() {
     let victim = fixture.path.join("victim");
     std::fs::create_dir(&staged).unwrap();
     std::fs::create_dir(&victim).unwrap();
-    for directory in [&staged, &victim] {
-        std::fs::write(directory.join(REMOVAL_PROVENANCE_FILE), b"provenance").unwrap();
-        std::fs::write(directory.join(MACOS_FINDER_FILE), b"finder").unwrap();
-    }
+    std::fs::write(
+        staged.join(REMOVAL_PROVENANCE_FILE),
+        staged.file_name().unwrap().as_encoded_bytes(),
+    )
+    .unwrap();
+    std::fs::write(staged.join(MACOS_FINDER_FILE), b"finder").unwrap();
+    std::fs::write(victim.join(REMOVAL_PROVENANCE_FILE), b"provenance").unwrap();
+    std::fs::write(victim.join(MACOS_FINDER_FILE), b"finder").unwrap();
 
     let mut swapped = false;
     let recovered =

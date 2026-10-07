@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 3),
-    'crates/git-engine': ('git-engine', 148),
+    'crates/git-engine': ('git-engine', 149),
     'crates/store': ('store', 101),
     'src-tauri': ('ngg', 81),
     'crates/providers': ('providers', 49),

@@ -328,6 +328,31 @@ impl AccountPool {
         clock: Arc<dyn AccountPoolClock>,
         store: Arc<SqlStore>,
     ) -> Result<Self> {
+        let (current_registry, revision) = store.load_configured_account_registry_revision()?;
+        if &current_registry != registry {
+            return Err(unavailable());
+        }
+        Self::new_durable_guarded(registry, accounts, clock, store, revision)?
+            .ok_or_else(unavailable)
+    }
+
+    pub fn new_durable_at_revision(
+        registry: &AccountRegistry,
+        accounts: Vec<ModelAccount>,
+        clock: Arc<dyn AccountPoolClock>,
+        store: Arc<SqlStore>,
+        revision: String,
+    ) -> Result<Option<Self>> {
+        Self::new_durable_guarded(registry, accounts, clock, store, revision)
+    }
+
+    fn new_durable_guarded(
+        registry: &AccountRegistry,
+        accounts: Vec<ModelAccount>,
+        clock: Arc<dyn AccountPoolClock>,
+        store: Arc<SqlStore>,
+        revision: String,
+    ) -> Result<Option<Self>> {
         let mut pool = Self::new(registry, accounts, clock)?;
         let baseline = pool.state.lock().map_err(|_| unavailable())?.clone();
         for _ in 0..MAX_POOL_CAS_RETRIES {
@@ -336,12 +361,27 @@ impl AccountPool {
                 Some(encoded) => serde_json::from_str(encoded).map_err(|_| unavailable())?,
                 None => baseline.clone(),
             };
-            next.reconcile_config(&baseline)?;
+            if let Err(error) = next.reconcile_config(&baseline) {
+                let (_, current_revision) = store.load_configured_account_registry_revision()?;
+                if current_revision != revision {
+                    return Ok(None);
+                }
+                return Err(error);
+            }
             let encoded = serde_json::to_string(&next).map_err(|_| unavailable())?;
-            if store.compare_model_account_pool_state(previous, encoded)? {
-                *pool.state.lock().map_err(|_| unavailable())? = next;
-                pool.store = Some(store);
-                return Ok(pool);
+            let written = store.compare_model_account_pool_state_at_registry_revision(
+                previous,
+                encoded,
+                revision.clone(),
+            )?;
+            match written {
+                Some(true) => {
+                    *pool.state.lock().map_err(|_| unavailable())? = next;
+                    pool.store = Some(store);
+                    return Ok(Some(pool));
+                }
+                Some(false) => continue,
+                None => return Ok(None),
             }
         }
         Err(unavailable())

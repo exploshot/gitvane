@@ -291,20 +291,31 @@ fn prepare_applied_mutation(
     revision: String,
 ) -> Result<PreparedSnapshot> {
     let (_, current_revision) = store.load_configured_account_registry_revision()?;
-    let include_pool = current_revision == revision;
-    if include_pool {
-        reconcile_pool(Arc::clone(&store), registry)?;
-    }
+    let include_pool = if current_revision == revision {
+        reconcile_pool(Arc::clone(&store), registry, revision.clone())?
+    } else {
+        false
+    };
     snapshot_from_registry(store, profile_root, registry, revision, include_pool)
 }
 
-fn reconcile_pool(store: Arc<SqlStore>, registry: &AccountRegistry) -> Result<()> {
+fn reconcile_pool(
+    store: Arc<SqlStore>,
+    registry: &AccountRegistry,
+    revision: String,
+) -> Result<bool> {
     if registry.accounts().is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let accounts = model_accounts(registry);
-    AccountPool::new_durable(registry, accounts, Arc::new(SystemAccountPoolClock), store)?;
-    Ok(())
+    let pool = AccountPool::new_durable_at_revision(
+        registry,
+        accounts,
+        Arc::new(SystemAccountPoolClock),
+        store,
+        revision,
+    )?;
+    Ok(pool.is_some())
 }
 
 pub(crate) fn model_accounts(registry: &AccountRegistry) -> Vec<ModelAccount> {

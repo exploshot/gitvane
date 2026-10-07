@@ -91,6 +91,51 @@ mod subject {
     }
 
     #[test]
+    fn stale_reconciliation_preserves_newer_account_capacity() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));
+        let (_, initial_revision) =
+            store.load_configured_account_registry_revision().expect("initial registry");
+        let profile = endpoint_profile();
+        let account = profile.id.clone();
+        let (stale_registry, stale_revision) = store
+            .mutate_configured_account_registry(
+                initial_revision,
+                AccountRegistryMutation::Add(profile),
+            )
+            .expect("add account");
+        assert!(
+            reconcile_pool(Arc::clone(&store), &stale_registry, stale_revision.clone())
+                .expect("initial reconciliation")
+        );
+
+        let (latest_registry, latest_revision) = store
+            .mutate_configured_account_registry(
+                stale_revision.clone(),
+                AccountRegistryMutation::SetConcurrency { account, concurrency_cap: INCREASED_CAP },
+            )
+            .expect("increase capacity");
+        assert!(
+            reconcile_pool(Arc::clone(&store), &latest_registry, latest_revision)
+                .expect("latest reconciliation")
+        );
+        let latest_pool = store.load_model_account_pool_state().expect("latest pool");
+
+        assert!(
+            !reconcile_pool(Arc::clone(&store), &stale_registry, stale_revision)
+                .expect("stale reconciliation")
+        );
+        assert_eq!(store.load_model_account_pool_state().expect("preserved pool"), latest_pool);
+        let statuses = AccountPool::load_existing(store, Arc::new(SystemAccountPoolClock))
+            .expect("durable pool")
+            .expect("configured pool")
+            .snapshot()
+            .expect("pool snapshot");
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].concurrency_cap, INCREASED_CAP);
+    }
+
+    #[test]
     fn snapshot_retries_when_registry_changes_before_pool_read() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));

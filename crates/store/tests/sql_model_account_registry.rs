@@ -222,6 +222,60 @@ fn stale_pool_admission_cannot_lease_disabled_account() {
 }
 
 #[test]
+fn stale_registry_revision_cannot_replace_newer_pool_configuration() {
+    let directory = scratch();
+    let gui = open_app_sql_store(directory.path()).expect("gui sql store");
+    let peer = open_peer_sql_store(directory.path()).expect("peer sql store");
+    let (_, revision) = gui.load_configured_account_registry_revision().expect("empty registry");
+    let (_, stale_revision) = gui
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(profile(FIRST_ID)),
+        )
+        .expect("first account");
+    let first_pool = serde_json::json!({
+        "accounts": [{ "account": { "id": FIRST_ID }, "held": 0 }],
+        "leases": {}
+    })
+    .to_string();
+    assert!(gui.compare_model_account_pool_state(None, first_pool.clone()).expect("first pool"));
+
+    let (_, latest_revision) = peer
+        .mutate_configured_account_registry(
+            stale_revision.clone(),
+            AccountRegistryMutation::Add(profile(SECOND_ID)),
+        )
+        .expect("peer adds account");
+    let latest_pool = serde_json::json!({
+        "accounts": [
+            { "account": { "id": FIRST_ID }, "held": 0 },
+            { "account": { "id": SECOND_ID }, "held": 0 }
+        ],
+        "leases": {}
+    })
+    .to_string();
+    assert!(
+        peer.compare_model_account_pool_state(Some(first_pool.clone()), latest_pool.clone())
+            .expect("peer reconciles pool")
+    );
+    assert_ne!(stale_revision, latest_revision);
+
+    let result = gui
+        .compare_model_account_pool_state_at_registry_revision(
+            Some(latest_pool.clone()),
+            first_pool,
+            stale_revision,
+        )
+        .expect("stale reconciliation");
+    assert_eq!(result, None);
+    assert_eq!(gui.load_model_account_pool_state().expect("pool state"), Some(latest_pool));
+    assert_eq!(
+        gui.load_configured_account_registry_revision().expect("registry").1,
+        latest_revision
+    );
+}
+
+#[test]
 fn stale_pool_admission_obeys_reduced_registry_cap() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("sql store");

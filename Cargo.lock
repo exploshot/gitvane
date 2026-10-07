@@ -2044,6 +2044,7 @@ dependencies = [
  "tree-sitter-json",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "url",
 ]
 
 [[package]]
@@ -2066,6 +2067,10 @@ dependencies = [
  "agents",
  "base64 0.22.1",
  "clap",
+ "daemon-binding",
+ "dependency-insights",
+ "diesel",
+ "flate2",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
@@ -2078,6 +2083,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sha2",
  "shared-errors",
  "shared-types",
  "store",
@@ -2091,14 +2097,19 @@ dependencies = [
 name = "gitvane-core"
 version = "0.1.0"
 dependencies = [
+ "agent-mcp",
  "agents",
+ "dependency-insights",
+ "getrandom 0.3.4",
  "git-engine",
  "git2",
  "keyring",
+ "libc",
  "openssl",
  "providers",
  "providers-remote",
  "reqwest",
+ "review-analysis",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2116,14 +2127,15 @@ dependencies = [
 name = "gitvane-daemon"
 version = "0.1.0"
 dependencies = [
+ "agent-mcp",
  "agents",
  "clap",
  "daemon-binding",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
- "gitvane-core",
  "gitvane-cli",
+ "gitvane-core",
  "libc",
  "proc-macro2",
  "providers-remote",
@@ -3364,9 +3376,11 @@ dependencies = [
  "agent-mcp",
  "agents",
  "dependency-insights",
+ "diesel",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
+ "gitvane-cli",
  "gitvane-core",
  "gtk",
  "libc",

@@ -5354,6 +5354,27 @@ async fn queued_cancel_refuses_revoked_repository_without_transition() {
 }
 
 #[tokio::test]
+async fn cancelled_run_refuses_revoked_repository_for_stale_and_current_revisions() {
+    let fixture = fixture().await;
+    let queued =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+    let cancelled =
+        fixture.services.cancel(queued.run_id, queued.revision).await.expect("cancel queued run");
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    assert!(fixture.scope.remove_repository_grant(identity.as_str()).expect("revoke grant"));
+    for revision in [queued.revision, cancelled.revision] {
+        assert!(matches!(
+            fixture.services.cancel(queued.run_id, revision).await,
+            Err(Error::RepositoryNotInSession { .. })
+        ));
+        assert_eq!(
+            fixture.store.get_agent_run(queued.run_id).await.expect("unchanged run").run,
+            cancelled
+        );
+    }
+}
+
+#[tokio::test]
 async fn queued_cancel_settles_without_opening_missing_repository() {
     let fixture = fixture().await;
     let queued =

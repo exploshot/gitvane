@@ -3414,6 +3414,15 @@ impl RunServices {
     ) -> Result<AgentRun> {
         let _dispatch = self.dispatch_lock.lock().await;
         let record = self.store.get_agent_run(run_id).await?;
+        if matches!(action, Control::Cancel) {
+            let source = record.source_worktree_path.as_deref().ok_or_else(|| {
+                run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+            })?;
+            self.scope.validate_stored_repository_grant(
+                Path::new(source),
+                Path::new(&record.run.repository_id),
+            )?;
+        }
         if record.run.revision != revision {
             if matches!(action, Control::Cancel) {
                 return match record.run.state {

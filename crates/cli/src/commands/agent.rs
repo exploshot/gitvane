@@ -1,4 +1,5 @@
 use crate::GlobalArgs;
+use crate::commands::{agent_bus, agent_conflict, agent_tool};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
@@ -39,6 +40,9 @@ const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
 const JSON_VALUE: &str = "JSON";
 const RUN_ABOUT: &str = "Inspect and control agent runs";
 const MODEL_ABOUT: &str = "Inspect and configure model accounts";
+const BUS_ABOUT: &str = "Read and send agent bus messages";
+const TOOL_ABOUT: &str = "Inspect and configure agent tools";
+const CONFLICT_ABOUT: &str = "Inspect and resolve agent conflict proposals";
 const START_ABOUT: &str = "Start an agent run from a JSON request";
 const SHOW_ABOUT: &str = "Show one agent run";
 const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
@@ -90,6 +94,21 @@ pub enum AgentCommand {
     Model {
         #[command(subcommand)]
         command: ModelCommand,
+    },
+    #[command(about = BUS_ABOUT)]
+    Bus {
+        #[command(subcommand)]
+        command: agent_bus::BusCommand,
+    },
+    #[command(about = TOOL_ABOUT)]
+    Tool {
+        #[command(subcommand)]
+        command: agent_tool::ToolCommand,
+    },
+    #[command(about = CONFLICT_ABOUT)]
+    Conflict {
+        #[command(subcommand)]
+        command: agent_conflict::ConflictCommand,
     },
 }
 
@@ -225,8 +244,13 @@ pub enum ModelCommand {
 }
 
 pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failure> {
-    let AgentCommand::Run { command } = command else {
-        return Err(Error::Validation { reason: AGENT_MODEL_ONLY.to_owned() }.into());
+    let command = match command {
+        AgentCommand::Run { command } => command,
+        AgentCommand::Tool { command } => return agent_tool::run(command, target).await,
+        AgentCommand::Conflict { command } => return agent_conflict::run(command, target).await,
+        AgentCommand::Bus { .. } | AgentCommand::Model { .. } => {
+            return Err(Error::Validation { reason: AGENT_MODEL_ONLY.to_owned() }.into());
+        }
     };
     let local = match target {
         Target::Local(local) => local,

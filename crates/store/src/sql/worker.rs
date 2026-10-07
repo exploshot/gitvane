@@ -304,6 +304,12 @@ pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     start_store(connection, path, SchemaPolicy::RequireCurrent, None)
 }
 
+pub fn open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
+    let mut store = open_peer_sql_store(app_data_dir)?;
+    store.bus_enabled = true;
+    Ok(store)
+}
+
 fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
     let mut random = [0_u8; PEER_MIGRATION_RANDOM_BYTES];
     getrandom::fill(&mut random).map_err(|error| {

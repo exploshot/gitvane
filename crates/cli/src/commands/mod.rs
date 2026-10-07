@@ -1,4 +1,7 @@
 pub mod agent;
+pub mod agent_bus;
+pub mod agent_conflict;
+pub mod agent_tool;
 pub mod branch;
 pub mod checkout;
 pub mod commit;
@@ -83,7 +86,10 @@ const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository comman
 const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
-const AGENT_ABOUT: &str = "Inspect and control agent runs and model accounts";
+const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling and conflicts";
+const AGENT_BUS_LOCAL_ONLY: &str = "agent bus commands require a local session";
+const MCP_CONFLICT_AUTHORIZATION_HELP: &str =
+    "Advertise conflict dispatch and accept tools to this MCP session";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -93,7 +99,10 @@ pub enum Command {
         command: agent::AgentCommand,
     },
     #[command(about = MCP_ABOUT)]
-    Mcp,
+    Mcp {
+        #[arg(long, help = MCP_CONFLICT_AUTHORIZATION_HELP)]
+        authorize_conflict_operations: bool,
+    },
     #[command(about = PR_ABOUT)]
     Pr {
         #[command(subcommand)]
@@ -365,7 +374,7 @@ pub(crate) async fn run_with_placement(
     placement: git_engine::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
-    if matches!(&command, Command::Mcp) {
+    if matches!(&command, Command::Mcp { .. }) {
         return Err(
             shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into()
         );
@@ -375,6 +384,24 @@ pub(crate) async fn run_with_placement(
     }
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
+    }
+    if let Command::Agent { command: agent::AgentCommand::Bus { command } } = &command {
+        if global.remote.is_some() {
+            return Err(shared_errors::Error::Validation {
+                reason: AGENT_BUS_LOCAL_ONLY.to_owned(),
+            }
+            .into());
+        }
+        if global.repo.is_some() {
+            Target::open(global).await?.close().await?;
+        }
+        return agent_bus::run(command.clone(), &crate::data_dir::app_data_dir()?).await;
+    }
+    if let Command::Agent {
+        command: agent::AgentCommand::Tool { command: agent_tool::ToolCommand::Scope { set } },
+    } = &command
+    {
+        return agent_tool::scope(*set, global).await;
     }
     let target = Target::open_leased(global, lease).await?;
     let output = dispatch(command, &target, global, placement).await;
@@ -390,7 +417,7 @@ async fn dispatch(
 ) -> Result<Output, Failure> {
     match command {
         Command::Agent { command } => agent::run(command, target).await,
-        Command::Mcp => {
+        Command::Mcp { .. } => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }
         Command::Pr { command } => pr::run(command, target).await,

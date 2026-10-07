@@ -44,6 +44,16 @@ const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [
     "agent.model.enable",
     "agent.model.concurrency",
 ];
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 7] = [
+    "agent.bus.mode",
+    "agent.bus.release",
+    "agent.bus.bridge",
+    "agent.tool.grant-approve",
+    "agent.tool.server",
+    "agent.tool.scope",
+    "agent.conflict.discard",
+];
+const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.conflict.accept"];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
@@ -104,12 +114,12 @@ fn empty_arguments() -> Value {
     json!({})
 }
 
-pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
+pub async fn serve(global: &GlobalArgs, authorize_conflict_operations: bool) -> Result<(), Error> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut input = stdin.lock();
     let mut output = stdout.lock();
-    let tools = tools();
+    let tools = tools(authorize_conflict_operations);
     while let Some(frame) = read_frame(&mut input)? {
         let oversized = frame.is_err();
         let response = match frame {
@@ -126,22 +136,31 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     Ok(())
 }
 
-fn tools() -> Vec<Tool> {
+fn tools(authorize_conflict_operations: bool) -> Vec<Tool> {
     let mut result = Vec::new();
-    collect_tools(&Cli::command(), &mut Vec::new(), &mut result);
+    collect_tools(&Cli::command(), &mut Vec::new(), &mut result, authorize_conflict_operations);
     result
 }
 
-fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut Vec<Tool>) {
+fn collect_tools(
+    command: &clap::Command,
+    path: &mut Vec<String>,
+    result: &mut Vec<Tool>,
+    authorize_conflict_operations: bool,
+) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
         let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
         if !excluded {
             if child.get_subcommands().next().is_some() {
-                collect_tools(child, path, result);
+                collect_tools(child, path, result, authorize_conflict_operations);
             } else {
                 let name = path.join(".");
-                if !EXCLUDED_AGENT_MODEL_TOOLS.contains(&name.as_str()) {
+                if !EXCLUDED_AGENT_MODEL_TOOLS.contains(&name.as_str())
+                    && !EXCLUDED_AGENT_INTERACTION_TOOLS.contains(&name.as_str())
+                    && (authorize_conflict_operations
+                        || !AUTHORIZED_CONFLICT_TOOLS.contains(&name.as_str()))
+                {
                     result.push(Tool {
                         input_schema: tool_schema(&name, child),
                         name,

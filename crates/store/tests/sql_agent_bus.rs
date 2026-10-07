@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BusClock, GuiBusStore, StoredBusAck,
-    StoredBusClaim, StoredBusRecipient, StoredBusSend, open_app_sql_store, open_migrated,
-    open_peer_sql_store, sql_database_path,
+    StoredBusClaim, StoredBusRecipient, StoredBusSend, open_app_sql_store, open_cli_bus_sql_store,
+    open_migrated, open_peer_sql_store, sql_database_path,
 };
 use tempfile::TempDir;
 
@@ -264,6 +264,22 @@ fn peer_store_cannot_construct_a_bus_handle() {
         Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
     ));
     runtime().block_on(peer.close()).expect("close peer SQL store");
+}
+
+#[test]
+fn cli_bus_peer_can_write_while_gui_owns_store() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let gui = Arc::new(open_app_sql_store(directory.path()).expect("GUI SQL store"));
+    let cli = Arc::new(open_cli_bus_sql_store(directory.path()).expect("CLI SQL store"));
+    let bus = cli.bus().expect("CLI bus capability");
+    let runtime = runtime();
+    runtime
+        .block_on(bus.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
+        .expect("CLI bus send");
+    runtime.block_on(cli.close()).expect("close CLI store");
+    runtime.block_on(gui.close()).expect("close GUI store");
+    assert_eq!(table_count(&mut open(&directory), "bus_messages"), EXPECTED_ONE);
 }
 
 #[test]

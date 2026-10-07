@@ -433,7 +433,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         }
     };
     let tooling_service = ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store));
-    let mcp_host = Arc::new(ngg::agent_tooling_commands::DesktopMcpHost::new(
+    let mcp_host = Arc::new(ngg::agent_tooling_commands::initialize_mcp_host(
         tooling_service.as_ref(),
         Arc::clone(&sql_store),
         bus_service.clone(),

@@ -53,6 +53,22 @@ impl Server {
         Self { child, input, output }
     }
 
+    fn start_with_conflict_authorization(repository: &std::path::Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(repository)
+            .arg("mcp")
+            .arg("--authorize-conflict-operations")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Self { child, input, output }
+    }
+
     fn send(&mut self, request: &Value) -> Value {
         self.send_bytes(serde_json::to_string(request).unwrap().as_bytes())
     }
@@ -721,6 +737,15 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.model.reorder",
         "agent.model.enable",
         "agent.model.concurrency",
+        "agent.bus.mode",
+        "agent.bus.release",
+        "agent.bus.bridge",
+        "agent.tool.grant-approve",
+        "agent.tool.server",
+        "agent.tool.scope",
+        "agent.conflict.discard",
+        "agent.conflict.dispatch",
+        "agent.conflict.accept",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
@@ -759,8 +784,8 @@ fn initialize_and_list_match_the_clap_tree() {
 }
 
 #[test]
-fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
-    const EXPECTED_AGENT_TOOLS: usize = 14;
+fn agent_interaction_tools_advertise_only_approved_operations() {
+    const EXPECTED_AGENT_TOOLS: usize = 25;
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
@@ -784,6 +809,17 @@ fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
         "agent.run.resume",
         "agent.model.snapshot",
         "agent.model.pool",
+        "agent.bus.inbox",
+        "agent.bus.read",
+        "agent.bus.send",
+        "agent.bus.ack",
+        "agent.tool.status",
+        "agent.tool.calls",
+        "agent.tool.grant-preview",
+        "agent.conflict.available",
+        "agent.conflict.bundle",
+        "agent.conflict.proposal",
+        "agent.conflict.draft",
     ] {
         assert!(names.contains(name), "missing tool {name}");
     }
@@ -793,13 +829,39 @@ fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
         "agent.model.reorder",
         "agent.model.enable",
         "agent.model.concurrency",
+        "agent.bus.mode",
+        "agent.bus.release",
+        "agent.bus.bridge",
+        "agent.tool.grant-approve",
+        "agent.tool.server",
+        "agent.tool.scope",
+        "agent.conflict.discard",
+        "agent.conflict.dispatch",
+        "agent.conflict.accept",
     ] {
-        assert!(!names.contains(name), "account mutation advertised as {name}");
+        assert!(!names.contains(name), "restricted tool advertised as {name}");
         let response = server.send(&json!({
             "jsonrpc": "2.0", "id": 121, "method": "tools/call",
             "params": {"name": name, "arguments": {}}
         }));
         assert_eq!(response["error"]["code"], -32602, "{name}: {response}");
+    }
+}
+
+#[test]
+fn conflict_mutation_tools_require_explicit_mcp_operator_authorization() {
+    const AUTHORIZED_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.conflict.accept"];
+    let fixture = common::repository();
+    let mut server = Server::start_with_conflict_authorization(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 122, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let names: BTreeSet<_> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    for name in AUTHORIZED_TOOLS {
+        assert!(names.contains(name), "authorized tool missing: {name}");
+    }
+    for name in ["agent.tool.grant-approve", "agent.tool.scope", "agent.tool.server"] {
+        assert!(!names.contains(name), "privileged tooling mutation advertised: {name}");
     }
 }
 

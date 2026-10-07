@@ -35,6 +35,7 @@ fn open_list_and_revoke_repository_grant_with_typed_missing_path() {
     let identity = listed["result"]["grants"][0]["identity"].as_str().expect("identity");
     let revoked = json(data.path(), &["--json", "repo", "grant", "revoke", identity]);
     assert_eq!(revoked["result"]["removedFromStore"], true);
+    assert_eq!(revoked["result"]["activeGuiScopesRemainAuthorizedUntilReadmission"], true);
     let empty = json(data.path(), &["--json", "repo", "grant", "list"]);
     assert_eq!(empty["result"]["grants"].as_array().expect("grants").len(), 0);
 
@@ -42,6 +43,22 @@ fn open_list_and_revoke_repository_grant_with_typed_missing_path() {
     let failure = json(data.path(), &["--json", "repo", "open", missing.to_str().expect("path")]);
     assert_eq!(failure["status"], "failure");
     assert_eq!(failure["code"], "repo");
+}
+
+#[test]
+fn grant_revocation_human_reply_explains_active_gui_scope_limit() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let opened = json(data.path(), &["--json", "repo", "open", path]);
+    assert_eq!(opened["status"], "success", "{opened}");
+    let listed = json(data.path(), &["--json", "repo", "grant", "list"]);
+    let identity = listed["result"]["grants"][0]["identity"].as_str().expect("identity");
+    let revoked = gv(data.path(), &["repo", "grant", "revoke", identity]);
+    assert!(revoked.status.success());
+    let message = String::from_utf8_lossy(&revoked.stdout);
+    assert!(message.contains("GUI scopes that are already active remain authorized"), "{message}");
+    assert!(message.contains("until the GUI process re-admits"), "{message}");
 }
 
 #[test]
@@ -62,6 +79,10 @@ fn identity_worktree_state_and_human_output_are_available() {
     assert!(state["result"]["worktree"].is_object(), "{state}");
     let states = json(data.path(), &["--repo", path, "--json", "repo", "state", path]);
     assert_eq!(states["result"].as_array().expect("worktree states").len(), 1);
+    let normalized = json(data.path(), &["--repo", path, "--json", "repo", "state", "."]);
+    assert_eq!(normalized["status"], "success", "{normalized}");
+    assert_eq!(normalized["result"][0]["path"], path);
+    assert!(normalized["result"][0]["state"].is_object(), "{normalized}");
     let missing = data.path().join("missing-worktree");
     let unavailable = json(
         data.path(),
@@ -76,54 +97,27 @@ fn identity_worktree_state_and_human_output_are_available() {
 }
 
 #[test]
-fn indexed_history_status_range_and_position_are_typed() {
+fn local_index_commands_report_owned_snapshots_unavailable() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let path = fixture.path.to_str().expect("path");
-    let status = json(data.path(), &["--repo", path, "--json", "graph", "index-status"]);
-    assert_eq!(status["status"], "success", "{status}");
-    assert_eq!(status["result"]["isComplete"], true);
-    assert_eq!(status["result"]["indexedCount"], 1);
-    let snapshot = status["result"]["snapshot"].as_str().expect("snapshot");
-
-    let progress =
-        json(data.path(), &["--repo", path, "--json", "graph", "index-progress", snapshot]);
-    assert_eq!(progress["result"]["snapshot"], snapshot);
-    assert_eq!(progress["result"]["isComplete"], true);
-
-    let range =
-        json(data.path(), &["--repo", path, "--json", "graph", "range", snapshot, "0", "1"]);
-    assert_eq!(range["status"], "success", "{range}");
-    assert_eq!(range["result"]["nodes"].as_array().expect("nodes").len(), 1);
-    let sha = range["result"]["nodes"][0]["sha"].as_str().expect("sha");
-
-    let position =
-        json(data.path(), &["--repo", path, "--json", "graph", "position", snapshot, sha]);
-    assert_eq!(position["result"], 0);
-    let human = gv(data.path(), &["--repo", path, "graph", "range", snapshot, "0", "1"]);
-    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
-    assert!(String::from_utf8_lossy(&human.stdout).contains("1 commits"));
-}
-
-#[test]
-fn indexed_snapshot_selection_must_match_on_range_read() {
-    let fixture = common::repository();
-    let data = tempfile::tempdir().expect("data");
-    let path = fixture.path.to_str().expect("path");
-    let status = json(
-        data.path(),
-        &["--repo", path, "--json", "graph", "index-status", "--solo-ref", "HEAD"],
-    );
-    assert_eq!(status["status"], "success", "{status}");
-    let snapshot = status["result"]["snapshot"].as_str().expect("snapshot");
-    let accepted = json(
-        data.path(),
-        &["--repo", path, "--json", "graph", "range", snapshot, "0", "1", "--solo-ref", "HEAD"],
-    );
-    assert_eq!(accepted["status"], "success", "{accepted}");
-    let stale =
-        json(data.path(), &["--repo", path, "--json", "graph", "range", snapshot, "0", "1"]);
-    assert_eq!(stale["status"], "failure", "{stale}");
+    for command in [
+        vec!["graph", "index-status"],
+        vec!["graph", "index-progress", "previous-snapshot"],
+        vec!["graph", "range", "previous-snapshot", "0", "1"],
+        vec!["graph", "position", "previous-snapshot", "deadbeef"],
+    ] {
+        let mut args = vec!["--repo", path, "--json"];
+        args.extend(command);
+        let unavailable = json(data.path(), &args);
+        assert_eq!(unavailable["status"], "failure", "{unavailable}");
+        assert_eq!(unavailable["code"], "process_state_unavailable", "{unavailable}");
+        assert_eq!(unavailable["class"], "unavailable", "{unavailable}");
+        assert!(
+            unavailable["message"].as_str().expect("message").contains("GitVane GUI process"),
+            "{unavailable}"
+        );
+    }
 }
 
 #[test]
@@ -154,20 +148,27 @@ fn agent_lease_controls_report_unavailable_local_state() {
     let path = fixture.path.to_str().expect("path");
     let listed = json(data.path(), &["--repo", path, "--json", "agent", "lease", "list"]);
     assert_eq!(listed["status"], "failure", "{listed}");
-    assert!(listed["message"].as_str().expect("message").contains("unavailable"));
+    assert_eq!(listed["code"], "process_state_unavailable");
+    assert_eq!(listed["class"], "unavailable");
+    assert!(listed["message"].as_str().expect("message").contains("GitVane GUI process"));
     let broken = json(
         data.path(),
         &["--repo", path, "--json", "agent", "lease", "break", "00000000000000000000000000000000"],
     );
     assert_eq!(broken["status"], "failure");
-    assert!(broken["message"].as_str().expect("message").contains("unavailable"));
+    assert_eq!(broken["code"], "process_state_unavailable");
+    assert_eq!(broken["class"], "unavailable");
+    assert!(broken["message"].as_str().expect("message").contains("GitVane GUI process"));
 }
 
 #[test]
-fn job_issue_and_missing_progress_or_cancel_have_typed_results() {
+fn job_issue_and_cross_process_controls_report_registry_owner() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let path = fixture.path.to_str().expect("path");
+    let help = gv(data.path(), &["job", "progress", "--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("owning process"));
     let issued = json(data.path(), &["--repo", path, "--json", "job", "issue"]);
     assert_eq!(issued["status"], "success", "{issued}");
     assert!(issued["result"].as_u64().is_some());
@@ -175,7 +176,11 @@ fn job_issue_and_missing_progress_or_cancel_have_typed_results() {
         let missing =
             json(data.path(), &["--repo", path, "--json", "job", command, "unknown", "1"]);
         assert_eq!(missing["status"], "failure");
-        assert_eq!(missing["class"], "not_found");
+        assert_eq!(missing["code"], "process_state_unavailable");
+        assert_eq!(missing["class"], "unavailable");
+        assert!(
+            missing["message"].as_str().expect("message").contains("GUI or another gv process")
+        );
     }
 }
 

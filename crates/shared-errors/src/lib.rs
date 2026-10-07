@@ -456,6 +456,9 @@ pub enum Error {
     #[error("job '{query_key}' sequence {sequence} is unknown to the scheduler")]
     JobNotFound { query_key: String, sequence: u32 },
 
+    #[error("{state} is unavailable; owned by {owner}")]
+    ProcessStateUnavailable { state: &'static str, owner: &'static str },
+
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
 

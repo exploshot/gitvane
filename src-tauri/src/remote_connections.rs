@@ -1493,6 +1493,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "review_analysis_cancelled" => Ok(IpcErrorCode::JobCancelled),
         "review_analysis_inventory_limit_exceeded" => Ok(IpcErrorCode::Refused),
         "job_not_found" => Ok(IpcErrorCode::JobNotFound),
+        "process_state_unavailable" => Ok(IpcErrorCode::Refused),
         "scheduler_saturated" => Ok(IpcErrorCode::SchedulerSaturated),
         "review_precompute_failed" => Ok(IpcErrorCode::ReviewPrecomputeFailed),
         "history_pin_retirement_overflow" => Ok(IpcErrorCode::HistoryPinRetirementOverflow),

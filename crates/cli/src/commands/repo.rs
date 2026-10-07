@@ -32,8 +32,8 @@ const WATCH_ABOUT: &str = "Wait for a repository change";
 const GRANT_ABOUT: &str = "Inspect and revoke repository grants";
 const SETTINGS_ABOUT: &str = "Inspect and save application settings";
 const SETTINGS_INVALID: &str = "settings must be a valid AppSettings JSON object";
-const GRANT_REVOKED: &str = "grant record removed\n";
-const GRANT_ABSENT: &str = "grant absent\n";
+const GRANT_REVOKED: &str = "grant record removed; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
+const GRANT_ABSENT: &str = "grant absent in store; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
 const AVAILABLE: &str = "available";
 const UNAVAILABLE: &str = "unavailable";
 const WATCH_OWNER: &str = "gv";
@@ -115,6 +115,7 @@ struct WatchResult {
 struct GrantRevocation {
     identity: String,
     removed_from_store: bool,
+    active_gui_scopes_remain_authorized_until_readmission: bool,
 }
 
 #[derive(Serialize)]
@@ -191,7 +192,11 @@ pub fn run_global(command: RepoCommand) -> Result<Output, Failure> {
                 GrantCommand::Revoke { identity } => {
                     let removed_from_store =
                         operational_repository::revoke_repository_grant(&store, &scope, &identity)?;
-                    let result = GrantRevocation { identity, removed_from_store };
+                    let result = GrantRevocation {
+                        identity,
+                        removed_from_store,
+                        active_gui_scopes_remain_authorized_until_readmission: true,
+                    };
                     Output::new(
                         GRANT_REVOKE_COMMAND,
                         &result,

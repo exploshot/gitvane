@@ -15,6 +15,7 @@ pub const EXIT_CONFLICT: u8 = 5;
 pub const EXIT_BUSY: u8 = 6;
 pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
+pub const EXIT_UNAVAILABLE: u8 = 9;
 pub const EXIT_GIT_PATHSPEC_UNMATCHED: u8 = 128;
 pub const EXIT_GIT_MAINLINE_REQUIRED: u8 = 128;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
@@ -37,6 +38,7 @@ pub fn exit_code(class: ErrorClass) -> u8 {
         ErrorClass::Busy => EXIT_BUSY,
         ErrorClass::Credential => EXIT_CREDENTIAL,
         ErrorClass::Transport => EXIT_TRANSPORT,
+        ErrorClass::Unavailable => EXIT_UNAVAILABLE,
     }
 }
 

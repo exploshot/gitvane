@@ -15,11 +15,12 @@ pub enum ErrorClass {
     Busy,
     Credential,
     Transport,
+    Unavailable,
     Internal,
 }
 
 impl ErrorClass {
-    pub const ALL: [ErrorClass; 8] = [
+    pub const ALL: [ErrorClass; 9] = [
         ErrorClass::InvalidInput,
         ErrorClass::NotFound,
         ErrorClass::Refused,
@@ -27,6 +28,7 @@ impl ErrorClass {
         ErrorClass::Busy,
         ErrorClass::Credential,
         ErrorClass::Transport,
+        ErrorClass::Unavailable,
         ErrorClass::Internal,
     ];
 
@@ -39,6 +41,7 @@ impl ErrorClass {
             ErrorClass::Busy => "busy",
             ErrorClass::Credential => "credential",
             ErrorClass::Transport => "transport",
+            ErrorClass::Unavailable => "unavailable",
             ErrorClass::Internal => "internal",
         }
     }
@@ -252,6 +255,7 @@ define_error_codes! {
     Error::ReviewAnalysisCancelled => "review_analysis_cancelled", Refused,
     Error::ReviewAnalysisInventoryLimitExceeded { .. } => "review_analysis_inventory_limit_exceeded", Refused,
     Error::JobNotFound { .. } => "job_not_found", NotFound,
+    Error::ProcessStateUnavailable { .. } => "process_state_unavailable", Unavailable,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
     Error::HistoryPinRetirementOverflow { .. } => "history_pin_retirement_overflow", Internal,
     Error::ReviewPrecomputeCapacityBusy { .. } => "review_precompute_capacity_busy", Busy,

@@ -7,8 +7,8 @@ const ISSUE_COMMAND: &str = "job.issue";
 const PROGRESS_COMMAND: &str = "job.progress";
 const CANCEL_COMMAND: &str = "job.cancel";
 const ISSUE_ABOUT: &str = "Issue a job sequence number";
-const PROGRESS_ABOUT: &str = "Read a job's progress in this gv process";
-const CANCEL_ABOUT: &str = "Request cancellation of a job in this gv process";
+const PROGRESS_ABOUT: &str = "Read a job's progress from its owning process";
+const CANCEL_ABOUT: &str = "Request cancellation from a job's owning process";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum JobCommand {

@@ -17,7 +17,6 @@ use tokio::net::UnixStream;
 use workspace_runtime::{
     credential_settlement::settle_credentials_off_runtime,
     graph_cache::GraphCacheService,
-    history_index::HistoryIndexService,
     jobs::{GitScheduler, JobContext, MutationInterruption},
     lease_gate::LeaseMutationAdmission,
     mutations::{MutationAdmission, MutationOperation, MutationResult, execute_guarded_mutation},
@@ -55,11 +54,11 @@ const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
 const CURRENT_DIRECTORY_PATHSPEC: &str = ".";
 const CURRENT_DIRECTORY_PREFIX: &str = "./";
-const INDEX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
-const INDEX_STATUS_MISMATCH: &str = "history index returned an unexpected status";
-const INDEX_SNAPSHOT_STALE: &str = "history snapshot is unavailable; reload the index";
-const LOCAL_AGENT_LEASES_UNAVAILABLE: &str =
-    "agent lease state is unavailable outside the desktop process";
+const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
+const JOB_REGISTRY: &str = "job registry";
+const HISTORY_INDEX: &str = "history index snapshots";
+const GUI_PROCESS: &str = "the GitVane GUI process";
+const JOB_OWNER: &str = "the process that started the job (GUI or another gv process)";
 
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -195,7 +194,19 @@ impl Target {
                 } else {
                     local.invocation_directory.join(supplied)
                 };
-                path.to_str().map(str::to_owned).ok_or_else(|| {
+                let canonical = match path.canonicalize() {
+                    Ok(canonical) => canonical,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::NotFound | ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        canonicalize_argument_path(&path)?
+                    }
+                    Err(_) => return Err(Error::RepositoryPathUnavailable { path }.into()),
+                };
+                canonical.to_str().map(str::to_owned).ok_or_else(|| {
                     Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
                 })
             }
@@ -249,19 +260,30 @@ impl Target {
     pub async fn indexed_read(
         &self,
         operation: ReadOperation,
-        seed_filter: Option<shared_types::GraphSeedFilter>,
+        _seed_filter: Option<shared_types::GraphSeedFilter>,
     ) -> Result<ReadResult, Failure> {
         match self {
-            Self::Local(local) => local.indexed_read(operation, seed_filter).await,
+            Self::Local(_) => match operation {
+                ReadOperation::CommitIndexStatus { .. }
+                | ReadOperation::CommitIndexProgress { .. }
+                | ReadOperation::CommitRange { .. }
+                | ReadOperation::CommitPosition { .. } => {
+                    Err(Error::ProcessStateUnavailable { state: HISTORY_INDEX, owner: GUI_PROCESS }
+                        .into())
+                }
+                _ => Err(result_mismatch(READ_COMMAND)),
+            },
             Self::Remote(_) => self.read(operation).await,
         }
     }
 
     pub async fn agent_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
         match self {
-            Self::Local(_) => {
-                Err(Error::Ipc { detail: LOCAL_AGENT_LEASES_UNAVAILABLE.to_owned() }.into())
+            Self::Local(_) => Err(Error::ProcessStateUnavailable {
+                state: AGENT_LEASE_REGISTRY,
+                owner: GUI_PROCESS,
             }
+            .into()),
             Self::Remote(remote) => {
                 match remote
                     .request(RepositoryOperation::LeaseControl(LeaseControlOperation::List {}))
@@ -278,9 +300,11 @@ impl Target {
 
     pub async fn break_agent_lease(&self, lease_id: &str) -> Result<(), Failure> {
         match self {
-            Self::Local(_) => {
-                Err(Error::Ipc { detail: LOCAL_AGENT_LEASES_UNAVAILABLE.to_owned() }.into())
+            Self::Local(_) => Err(Error::ProcessStateUnavailable {
+                state: AGENT_LEASE_REGISTRY,
+                owner: GUI_PROCESS,
             }
+            .into()),
             Self::Remote(remote) => {
                 let lease_id = RemoteLeaseId::try_from(lease_id.to_owned())?;
                 match remote
@@ -298,14 +322,14 @@ impl Target {
         }
     }
 
-    pub fn job_progress(&self, job: &JobId) -> Result<JobProgress, Failure> {
-        let local = self.local()?;
-        Ok(local.scheduler.poll(job)?)
+    pub fn job_progress(&self, _job: &JobId) -> Result<JobProgress, Failure> {
+        self.local()?;
+        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner: JOB_OWNER }.into())
     }
 
-    pub fn cancel_job(&self, request: &JobCancelRequest) -> Result<JobProgress, Failure> {
-        let local = self.local()?;
-        Ok(local.scheduler.cancel(request)?)
+    pub fn cancel_job(&self, _request: &JobCancelRequest) -> Result<JobProgress, Failure> {
+        self.local()?;
+        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner: JOB_OWNER }.into())
     }
 
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
@@ -492,80 +516,6 @@ impl Local {
             git_engine::GitEnvironmentPolicy::HonourCaller,
         )
         .await?)
-    }
-
-    async fn indexed_read(
-        &self,
-        operation: ReadOperation,
-        selection: Option<shared_types::GraphSeedFilter>,
-    ) -> Result<ReadResult, Failure> {
-        let (seed_filter, retry_failed, requested_snapshot) = match &operation {
-            ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
-                (seed_filter.clone(), *retry_failed, None)
-            }
-            ReadOperation::CommitIndexProgress { snapshot }
-            | ReadOperation::CommitRange { snapshot, .. }
-            | ReadOperation::CommitPosition { snapshot, .. } => {
-                (selection, false, Some(snapshot.as_str()))
-            }
-            _ => return Err(result_mismatch(READ_COMMAND)),
-        };
-        let history = Arc::new(HistoryIndexService::new(
-            Arc::new(store::open_in_memory()?),
-            self.scope(),
-            self.scheduler.clone(),
-            tokio::runtime::Handle::current(),
-            Arc::new(|_| Ok(())),
-        ));
-        let services =
-            ReadServices { graph_cache: None, graph_pages: None, history_index: Some(history) };
-        let start = execute_read(
-            self.scope(),
-            &self.scheduler,
-            services.clone(),
-            self.path.clone(),
-            ReadOperation::CommitIndexStatus { seed_filter, retry_failed },
-            None,
-            git_engine::GitEnvironmentPolicy::HonourCaller,
-        )
-        .await?;
-        let ReadResult::CommitIndexStatus(status) = start else {
-            return Err(result_mismatch(READ_COMMAND));
-        };
-        if requested_snapshot.is_some_and(|snapshot| snapshot != status.snapshot) {
-            return Err(Error::Validation { reason: INDEX_SNAPSHOT_STALE.to_owned() }.into());
-        }
-        let mut current = status;
-        while !current.is_complete {
-            tokio::time::sleep(INDEX_POLL_INTERVAL).await;
-            let progress = execute_read(
-                self.scope(),
-                &self.scheduler,
-                services.clone(),
-                self.path.clone(),
-                ReadOperation::CommitIndexProgress { snapshot: current.snapshot.clone() },
-                None,
-                git_engine::GitEnvironmentPolicy::HonourCaller,
-            )
-            .await?;
-            let ReadResult::CommitIndexProgress(status) = progress else {
-                return Err(Error::Ipc { detail: INDEX_STATUS_MISMATCH.to_owned() }.into());
-            };
-            current = status;
-        }
-        match operation {
-            ReadOperation::CommitIndexStatus { .. } => Ok(ReadResult::CommitIndexStatus(current)),
-            operation => Ok(execute_read(
-                self.scope(),
-                &self.scheduler,
-                services,
-                self.path.clone(),
-                operation,
-                None,
-                git_engine::GitEnvironmentPolicy::HonourCaller,
-            )
-            .await?),
-        }
     }
 
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {

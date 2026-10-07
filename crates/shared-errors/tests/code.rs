@@ -6,8 +6,8 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 234;
-const EXPECTED_CLASS_COUNT: usize = 8;
+const EXPECTED_ERROR_CODE_COUNT: usize = 235;
+const EXPECTED_CLASS_COUNT: usize = 9;
 const HELPER_MISSING: &str = "missing";
 
 #[test]
@@ -28,6 +28,11 @@ fn class_labels_are_unique() {
 #[test]
 fn representative_variants_carry_their_code_and_class() {
     let cases = [
+        (
+            Error::ProcessStateUnavailable { state: "job registry", owner: "GUI" },
+            "process_state_unavailable",
+            ErrorClass::Unavailable,
+        ),
         (Error::Validation { reason: "bad".into() }, "validation", ErrorClass::InvalidInput),
         (
             Error::RecordNotFound { table: "stack", detail: "missing".into() },

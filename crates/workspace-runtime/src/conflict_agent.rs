@@ -116,6 +116,7 @@ impl VerifiedPausedConflict<'_> {
         &self,
         read: impl FnOnce(&str) -> Result<Vec<MergeConflict>>,
     ) -> Result<ConflictAgentBundle> {
+        self.validate_alias()?;
         let path = self
             .worktree_path
             .to_str()
@@ -123,7 +124,8 @@ impl VerifiedPausedConflict<'_> {
         let conflicts =
             git_engine::with_repository_binding(&self.worktree_path, &self.metadata, || {
                 read(path).map_err(|_| refused(ConflictAgentRefusal::Unavailable))
-            })?;
+            })
+            .map_err(|_| refused(ConflictAgentRefusal::Unavailable))?;
         let bundle = seal_paused_conflicts(self.operation, self.branch_name, conflicts)?;
         self.validate_alias()?;
         Ok(bundle)

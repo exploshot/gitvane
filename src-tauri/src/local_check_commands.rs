@@ -273,10 +273,16 @@ async fn unavailable_local_check_report(
     store: &store::SqlStore,
     request: &RunLocalChecksRequest,
 ) -> Result<RunLocalChecksOutcome, IpcError> {
-    let definitions = store
-        .list_local_check_definitions(LocalRepositoryIdentity::new(&request.repository_path))
-        .await
+    let common = repository_scope()
+        .granted_common_for_path(std::path::Path::new(&request.repository_path))
         .map_err(IpcError::from)?;
+    let definitions = match common {
+        Some(common) => {
+            let identity = identity(&common).map_err(IpcError::from)?;
+            store.list_local_check_definitions(identity).await.map_err(IpcError::from)?
+        }
+        None => Vec::new(),
+    };
     workspace_runtime::local_checks::unavailable_review_check_suite(
         request.id.as_str(),
         request.expected_head_oid.as_str(),

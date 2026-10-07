@@ -24,7 +24,7 @@ use shared_types::{
 };
 
 use crate::{
-    repository::{LinkedWorktreeWriteGuard, git_err, open_repository},
+    repository::{LinkedWorktreeWriteGuard, git_err, open_repository, with_admitted_worktree},
     validation::{validated_index_entry_path, validated_path},
 };
 
@@ -115,6 +115,16 @@ fn resolve_merge_conflicts_with_root(
     worktree_pin: Option<&std::fs::File>,
 ) -> Result<(), Error> {
     validate_conflict_resolutions(resolutions)?;
+    with_admitted_worktree(Path::new(repo_path), "resolve_merge_conflicts", || {
+        resolve_merge_conflicts_bound(repo_path, resolutions, worktree_pin)
+    })
+}
+
+fn resolve_merge_conflicts_bound(
+    repo_path: &str,
+    resolutions: &[ConflictResolution],
+    worktree_pin: Option<&std::fs::File>,
+) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     if let Some(pin) = worktree_pin {
         let workdir = repo.workdir().ok_or_else(|| Error::Validation {

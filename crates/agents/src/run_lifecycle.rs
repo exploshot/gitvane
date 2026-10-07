@@ -2620,6 +2620,20 @@ impl RunLifecycle {
                         Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
                     );
                     if unconfirmed {
+                        let fence = permit.grant().record().fence();
+                        let proof = runner.recover_lost(run.run_id, run.attempt, fence).await;
+                        if matches!(
+                            proof,
+                            Ok(Some(proof)) if proof.matches_attempt(run.run_id, run.attempt, fence)
+                        ) {
+                            if let Err(release_error) = publication.release() {
+                                eprintln!(
+                                    "agent run proven stop publication release failed: {release_error}"
+                                );
+                            }
+                            let _sent = sender.send(Err(error));
+                            return;
+                        }
                         let _sent = sender.send(Err(error));
                         std::future::pending::<()>().await;
                         return;

@@ -32,6 +32,7 @@ const FIXTURE_DIGEST_BYTE: &str = "a";
 const FIXTURE_SUMMARY: &str = "fixture advisory";
 const BASE_LOCKFILE: &str = "version = 3\n[[package]]\nname = 'fixture'\nversion = '1.0.0'\ndependencies = ['unicode-width']\n[[package]]\nname = 'unicode-width'\nversion = '0.2.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n";
 const HEAD_LOCKFILE: &str = "version = 3\n[[package]]\nname = 'fixture'\nversion = '1.0.0'\ndependencies = ['unicode-width']\n[[package]]\nname = 'unicode-width'\nversion = '0.3.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n";
+const FIXTURE_FIXED_VERSION: &str = "0.3.0";
 const GUEST_KERNEL: &[u8] = b"review-fixture-kernel";
 const GUEST_DISK: &[u8] = b"review-fixture-rootfs";
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
@@ -827,9 +828,9 @@ fn install_fixture_corpus(data: &Path) {
                         last_affected: None,
                         limit: None,
                         introduced: "0".to_owned(),
-                        fixed: Some("0.3".to_owned()),
+                        fixed: Some(FIXTURE_FIXED_VERSION.to_owned()),
                     }],
-                    fixed_versions: vec!["0.3".to_owned()],
+                    fixed_versions: vec![FIXTURE_FIXED_VERSION.to_owned()],
                     severity: shared_types::AdvisorySeverity::Unavailable,
                     summary: FIXTURE_SUMMARY.to_owned(),
                     links: Vec::new(),

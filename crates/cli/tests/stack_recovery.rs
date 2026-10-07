@@ -19,6 +19,7 @@ const LARGE_IMPORT_STACKS: usize = 700;
 const PREVIOUS_TOKEN_MAX_BYTES: usize = 262_144;
 const BOUNDED_IMPORT_TOKEN_BYTES: usize = 256;
 const PROVIDER_CONNECTION_ID: &str = "github|https://api.github.com:443|1";
+const MERGED_TRUNK_REFLOG: &str = "fixture merged feature into trunk";
 
 fn invoke(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -242,10 +243,22 @@ fn merge_detection_and_reparent_require_a_fresh_confirmation() {
     let data = fixture.data_dir.path();
     let repo = &fixture.repository.path;
     let parent = fixture.repository.head.to_string();
+    fixture
+        .repository
+        .repo
+        .head()
+        .unwrap()
+        .set_target(fixture.feature_tip, MERGED_TRUNK_REFLOG)
+        .unwrap();
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force();
+    fixture.repository.repo.checkout_head(Some(&mut checkout)).unwrap();
+    let merged_tip = fixture.feature_tip.to_string();
     let (exit, detection) =
-        invoke(data, repo, &["stack", "detect-merge", &parent, &parent, &parent]);
+        invoke(data, repo, &["stack", "detect-merge", &merged_tip, &parent, &merged_tip]);
     assert_eq!(exit, 0, "{detection}");
     assert_success(&detection, "stack.detect-merge", "detectMerge");
+    assert_eq!(detection["result"]["data"]["kind"], "merged");
     let edge = json!({
         "childBranch": FEATURE_BRANCH, "parentBranch": fixture.trunk,
         "forkOid": parent, "primary": true,
@@ -260,11 +273,11 @@ fn merge_detection_and_reparent_require_a_fresh_confirmation() {
         "--upstream-branch",
         &fixture.trunk,
         "--recorded-parent-tip-oid",
-        &parent,
+        &merged_tip,
         "--fork-oid",
         &parent,
         "--upstream-tip-oid",
-        &parent,
+        &merged_tip,
     ];
     let (exit, preview) = invoke(data, repo, &args);
     assert_eq!(exit, 0, "{preview}");
@@ -287,11 +300,11 @@ fn merge_detection_and_reparent_require_a_fresh_confirmation() {
             "--upstream-branch",
             &fixture.trunk,
             "--recorded-parent-tip-oid",
-            &parent,
+            &merged_tip,
             "--fork-oid",
             &parent,
             "--upstream-tip-oid",
-            &parent,
+            &merged_tip,
             "--confirm",
             token,
         ],

@@ -287,7 +287,8 @@ fn submodule_list_inspect_init_sync_update_and_remove_share_runtime_operations()
     assert_eq!(exit, 0, "{removed}");
     assert_submodule_mutation(&removed, "submodule.remove", "removeSubmodule", "removed");
     assert!(!parent.path.join(SUBMODULE_PATH).exists());
-    assert!(parent.repo.index().unwrap().get_path(Path::new(SUBMODULE_PATH), 0).is_none());
+    let index = git2::Index::open(&parent.repo.path().join("index")).unwrap();
+    assert!(index.get_path(Path::new(SUBMODULE_PATH), 0).is_none());
 }
 
 #[cfg(unix)]

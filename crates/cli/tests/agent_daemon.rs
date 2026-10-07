@@ -129,7 +129,8 @@ fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
     command
         .args(["--repo", fixture.repository.path.to_str().unwrap(), "--json", "agent", "run"])
         .args(arguments)
-        .env("GITVANE_DAEMON_RUNTIME_BASE", fixture.runtime.path().parent().unwrap());
+        .env("GITVANE_DAEMON_RUNTIME_BASE", fixture.runtime.path().parent().unwrap())
+        .env_remove("GITVANE_DAEMON_RUNTIME_DIR");
     let output = command.output().unwrap();
     assert!(
         output.status.success(),

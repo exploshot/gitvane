@@ -51,6 +51,15 @@ const repository = useRepositoryStore()
 const providers = useProvidersStore()
 const state = computed(() => stacks.stateFor(props.repoPath))
 const stack = computed(() => stacks.selectedStack(props.repoPath))
+const visibleReconciliationError = ref<IpcError | null>(null)
+watch(() => [props.repoPath, stack.value?.id ?? null,
+  stack.value === null ? null : state.value.reconciliationErrors[stack.value.id] ?? null,
+  stack.value !== null && state.value.reconciliationPending[stack.value.id] === true] as const,
+([repoPath, stackId, error, pending], previous) => {
+  if (repoPath !== previous?.[0] || stackId !== previous?.[1]) visibleReconciliationError.value = null
+  if (error !== null) visibleReconciliationError.value = error
+  else if (!pending) visibleReconciliationError.value = null
+}, { immediate: true, flush: 'sync' })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.loadState === 'loading',
   repoPath: () => props.repoPath, subject: () => STACK_COPY.loading,
   failure: () => state.value.loadError?.message ?? null })
@@ -410,7 +419,7 @@ function nodeResolutionDetail(branchName: string): StackResolutionDetail | null 
 }
 
 function nodeJoin(branchName: string): StackNavigationJoin | null {
-  if (stack.value !== null && state.value.reconciliationErrors[stack.value.id] !== undefined) return null
+  if (visibleReconciliationError.value !== null) return null
   return state.value.joinNavigation[branchName]?.join ?? null
 }
 
@@ -677,7 +686,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><button type="button" @click.stop="emit('openHistory', commit.oid)"><code>{{ commit.oid.slice(0, STACK_SHORT_OID_LENGTH) }}</code> {{ commit.subject }}</button></li></ol>
                   <p v-if="rowSummary(row.branchName)?.commitsTruncated">{{ STACK_ROW_COPY.moreCommits }}</p>
                 </div>
-                <p v-if="rowSummary(row.branchName)?.unavailable || state.branchActionErrors[row.branchName] || rowErrors[row.branchName] || state.reconciliationErrors[stack.id]" role="alert" :data-stack-row-error="row.branchName">{{ rowSummary(row.branchName)?.unavailable ? STACK_BRANCH_UNAVAILABLE_COPY[rowSummary(row.branchName)!.unavailable!] : errorMessage(state.branchActionErrors[row.branchName] ?? state.reconciliationErrors[stack.id] ?? null) ?? rowErrors[row.branchName] }}</p>
+                <p v-if="rowSummary(row.branchName)?.unavailable || state.branchActionErrors[row.branchName] || rowErrors[row.branchName] || visibleReconciliationError" role="alert" :data-stack-row-error="row.branchName">{{ rowSummary(row.branchName)?.unavailable ? STACK_BRANCH_UNAVAILABLE_COPY[rowSummary(row.branchName)!.unavailable!] : errorMessage(state.branchActionErrors[row.branchName] ?? visibleReconciliationError) ?? rowErrors[row.branchName] }}</p>
                 <p v-if="rowNotices[row.branchName]" role="status" :data-stack-row-notice="row.branchName">{{ rowNotices[row.branchName] }}</p>
               </div>
               <span v-else>{{ STACK_COPY.trunkBranch(stack.trunkBranch) }}</span>

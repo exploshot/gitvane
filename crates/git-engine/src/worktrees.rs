@@ -1549,10 +1549,30 @@ fn observe_removal_link(path: &Path) -> RemovalLink {
 
 fn removal_link_matches(path: &Path, expected: &str, allow_missing: bool) -> bool {
     match observe_removal_link(path) {
-        RemovalLink::Value(value) => value == expected,
+        RemovalLink::Value(value) => {
+            match (value.strip_prefix(GITDIR_PREFIX), expected.strip_prefix(GITDIR_PREFIX)) {
+                (Some(value), Some(expected)) => {
+                    removal_path_matches(Path::new(value), Path::new(expected))
+                }
+                (None, None) => removal_path_matches(Path::new(&value), Path::new(expected)),
+                _ => false,
+            }
+        }
         RemovalLink::Missing => allow_missing,
         RemovalLink::Invalid => false,
     }
+}
+
+fn removal_path_matches(path: &Path, expected: &Path) -> bool {
+    absolute_normal_path(path)
+        && absolute_normal_path(expected)
+        && matches!(
+            (
+                canonicalize_missing_target(path, PRUNE_OPERATION),
+                canonicalize_missing_target(expected, PRUNE_OPERATION),
+            ),
+            (Ok(actual), Ok(expected)) if actual == expected
+        )
 }
 
 fn write_removal_record(
@@ -1960,8 +1980,8 @@ fn removal_record_matches(common: &Path, marker: &Path, record: &RemovalRecord) 
             .any(|path| has_parent_component(path))
         && record.staging.parent() == Some(staging_root.as_path())
         && record.staging.file_name() == marker.file_name()
-        && record.admin == common.join(WORKTREE_ADMIN_DIR).join(admin_name)
-        && record.staged_admin.parent() == Some(common)
+        && removal_path_matches(&record.admin, &common.join(WORKTREE_ADMIN_DIR).join(admin_name))
+        && record.staged_admin.parent().is_some_and(|parent| removal_path_matches(parent, common))
         && record
             .staged_admin
             .file_name()
@@ -1980,8 +2000,8 @@ fn admin_removal_record_matches(common: &Path, marker: &Path, record: &AdminRemo
         && ![&record.checkout, &record.admin, &record.staged_admin]
             .iter()
             .any(|path| has_parent_component(path))
-        && record.admin == common.join(WORKTREE_ADMIN_DIR).join(admin_name)
-        && record.staged_admin.parent() == Some(common)
+        && removal_path_matches(&record.admin, &common.join(WORKTREE_ADMIN_DIR).join(admin_name))
+        && record.staged_admin.parent().is_some_and(|parent| removal_path_matches(parent, common))
         && record.staged_admin.file_name() == marker.file_name()
 }
 

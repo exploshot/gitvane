@@ -1635,8 +1635,12 @@ it('tracks direct diff file reads through supersession, failure and retry succes
   const first = diffFile
   const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts' }
   const third = { ...diffFile, oldPath: 'third.ts', newPath: 'third.ts' }
-  const { store, wrapper, pinia } = mountView()
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
   vi.spyOn(store, 'loadDiff').mockResolvedValue()
+  const wrapper = mount(GcRepositoryView, {
+    global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
+  })
   const tasks = useBackgroundTasksStore(pinia)
   const begin = vi.spyOn(tasks, 'begin')
   const abandon = vi.spyOn(tasks, 'abandon')

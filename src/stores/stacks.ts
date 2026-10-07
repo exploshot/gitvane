@@ -700,6 +700,7 @@ export const useStacksStore = defineStore('stacks', {
       this.reconciliationGenerations[key] = generation
       delete state.reconciliationByStack[stack.id]
       state.reconciliationPending[stack.id] = true
+      delete state.reconciliationErrors[stack.id]
       try {
         const result = await commands.reconcileStack(repoPath, stack)
         if (this.reconciliationGenerations[key] !== generation) return

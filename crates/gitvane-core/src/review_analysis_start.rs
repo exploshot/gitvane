@@ -32,8 +32,7 @@ use workspace_runtime::review_precompute::ReviewPrecomputeCancellation;
 
 use crate::provider_service::{Connection, ProviderService};
 use crate::review_analysis::{
-    admitted_linked_review_repository, managed_review_identity, managed_review_request,
-    resolve_review_record,
+    admitted_linked_review_repository, managed_review_identity, resolve_review_record,
 };
 
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
@@ -659,7 +658,7 @@ async fn prepare_repository(
     let identity = managed_review_identity(connection, &target.account, &target.repository)?;
     let number = u64::try_from(target.pull_request.number)
         .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
-    let request = managed_review_request(&identity, scope, number)?;
+    let request = crate::review_analysis::managed_review_request(&identity, scope, number)?;
     let root =
         tokio::task::spawn_blocking(move || git_engine::ManagedReviewRoot::open(&app_data_dir))
             .await

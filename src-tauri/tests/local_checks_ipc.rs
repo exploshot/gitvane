@@ -194,6 +194,12 @@ fn fixture() -> (tempfile::TempDir, Arc<store::SqlStore>, RunLocalChecksRequest)
     (directory, store, request)
 }
 
+fn common_identity(path: &Path) -> LocalRepositoryIdentity {
+    let common = git_engine::repository_identity(path.to_str().expect("repository UTF-8"))
+        .expect("common Git directory");
+    LocalRepositoryIdentity::new(common.to_str().expect("common UTF-8"))
+}
+
 async fn latest(
     store: &store::SqlStore,
     request: &RunLocalChecksRequest,
@@ -350,6 +356,7 @@ async fn local_check_ipc_missing_vm_and_repository_report_unavailable() {
         .to_string();
     let path = path.canonicalize().expect("canonical repository");
     let path_text = path.to_str().expect("repository UTF-8").to_owned();
+    let identity = common_identity(&path);
     let pr_id = git_engine::LocalPullRequestId::parse(PR_ID).expect("PR id");
     git_engine::create_local_pull_request(
         &path_text,
@@ -372,7 +379,7 @@ async fn local_check_ipc_missing_vm_and_repository_report_unavailable() {
     let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).expect("store"));
     store
         .put_local_check_definition(
-            LocalRepositoryIdentity::new(path_text.as_str()),
+            identity.clone(),
             LocalCheckDefinition {
                 name: CHECK_NAME.to_owned(),
                 program: "sh".to_owned(),
@@ -410,7 +417,7 @@ async fn local_check_ipc_missing_vm_and_repository_report_unavailable() {
     assert_eq!(
         store
             .latest_local_check_run(
-                LocalRepositoryIdentity::new(path_text.as_str()),
+                identity,
                 LocalPullRequestId::new(PR_ID),
                 LocalCommitOid::new(head.as_str()),
             )
@@ -581,7 +588,7 @@ async fn local_check_guest_wait_does_not_hold_repository_mutation_slot() {
     ngg::desktop_workers::initialize().expect("worker authority");
     store
         .put_local_check_definition(
-            LocalRepositoryIdentity::new(&request.repository_path),
+            common_identity(path),
             LocalCheckDefinition {
                 name: CHECK_NAME.to_owned(),
                 program: CHECK_PROGRAM.to_owned(),
@@ -644,7 +651,7 @@ async fn local_check_worktree_ref_writes_wait_for_repository_mutations() {
     ngg::desktop_workers::initialize().expect("worker authority");
     store
         .put_local_check_definition(
-            LocalRepositoryIdentity::new(&request.repository_path),
+            common_identity(&canonical),
             LocalCheckDefinition {
                 name: CHECK_NAME.to_owned(),
                 program: CHECK_PROGRAM.to_owned(),
@@ -812,7 +819,7 @@ async fn cancelling_local_check_command_stops_before_next_check() {
     for name in ["first", "second"] {
         store
             .put_local_check_definition(
-                LocalRepositoryIdentity::new(&request.repository_path),
+                common_identity(path),
                 LocalCheckDefinition {
                     name: name.to_owned(),
                     program: CHECK_PROGRAM.to_owned(),

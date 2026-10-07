@@ -810,11 +810,13 @@ async fn cancelled_resume_requeues_when_runner_has_no_recovery_record() {
         gate.reached.notified().await;
         let queued = fixture.store.get_agent_run(run_id).await.expect("queued row");
         assert_eq!(queued.run.state, RunState::Queued);
-        assert!(queued.owner_instance_id.is_some());
-        assert!(matches!(
-            fixture.store.reserve_agent_run_pending_output(run_id, OUTPUT_CAPACITY).await,
-            Err(Error::AgentRun { reason: AgentRunError::OutputUnread { .. } })
-        ));
+        assert!(queued.owner_instance_id.is_none());
+        fixture
+            .store
+            .reserve_agent_run_pending_output(run_id, OUTPUT_CAPACITY)
+            .await
+            .expect("capacity remains free until dispatch");
+        fixture.store.release_agent_run_pending_output(run_id).await.expect("release probe");
         drop(fixture.services);
         resume.abort();
         assert!(resume.await.expect_err("cancelled resume").is_cancelled());

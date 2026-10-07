@@ -442,6 +442,35 @@ fn unreadable_unrelated_grant_keeps_unknown_repository_refusal_opaque() {
 }
 
 #[test]
+fn linked_repository_lookup_ignores_unrelated_unavailable_grants() {
+    let root = tempfile::tempdir().unwrap();
+    let stale = root.path().join("stale");
+    let linked = root.path().join("linked");
+    git2::Repository::init(&stale).unwrap();
+    git2::Repository::init(&linked).unwrap();
+    let common = git_engine::repository_identity(linked.to_str().unwrap()).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &stale);
+    let linked_identity = enroll(&scope, &linked);
+    assert_eq!(scope.list().unwrap().len(), EXPECTED_GRANTS);
+    std::fs::remove_dir_all(&stale).unwrap();
+
+    assert_eq!(scope.admitted_worktree_for_common_directory(&common).unwrap(), linked);
+    assert!(scope.remove_repository_grant(&linked_identity).unwrap());
+    assert!(matches!(
+        scope.admitted_worktree_for_common_directory(&common),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+
+    enroll(&scope, &linked);
+    std::fs::remove_dir_all(&linked).unwrap();
+    assert!(matches!(
+        scope.admitted_worktree_for_common_directory(&common),
+        Err(Error::RepositoryPathUnavailable { path }) if path == linked
+    ));
+}
+
+#[test]
 fn broken_unrelated_rebase_recovery_keeps_unknown_repository_refusal_opaque() {
     let root = tempfile::tempdir().unwrap();
     let stale = root.path().join("stale");

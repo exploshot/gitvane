@@ -6482,9 +6482,8 @@ async fn separate_run_services_reserve_one_global_slot_atomically() {
         let fixture = live_fixture().await;
         let second_path = add_repository(&fixture, "competing-repository");
         let first_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
-        let second_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
-        let services = [Arc::clone(&first_gate), Arc::clone(&second_gate)].map(|gate| {
-            RunServices::new(
+        let services = [true, false].map(|gated| {
+            let service = RunServices::new(
                 Arc::clone(&fixture.scope),
                 Arc::clone(&fixture.store),
                 fixture.scheduler.clone(),
@@ -6495,8 +6494,12 @@ async fn separate_run_services_reserve_one_global_slot_atomically() {
                 SINGLE_RUN_CAPACITY,
                 process_config(PROCESS_ARGUMENT),
             )
-            .expect("bounded services")
-            .with_before_store_admission_for_test(gate)
+            .expect("bounded services");
+            if gated {
+                service.with_before_store_admission_for_test(Arc::clone(&first_gate))
+            } else {
+                service
+            }
         });
         for service in &services {
             service.reconcile().await.expect("startup reconciliation");
@@ -6516,16 +6519,15 @@ async fn separate_run_services_reserve_one_global_slot_atomically() {
             let service = first_service.clone();
             async move { service.submit(first_request).await }
         });
+        first_gate.reached.notified().await;
         let second_task = tokio::spawn({
             let service = second_service.clone();
             async move { service.submit(second_request).await }
         });
-        first_gate.reached.notified().await;
-        second_gate.reached.notified().await;
-        first_gate.release.notify_one();
-        second_gate.release.notify_one();
-        let first = first_task.await.expect("first task").expect("first admission");
         let second = second_task.await.expect("second task").expect("second admission");
+        assert_eq!(second.state, RunState::Queued);
+        first_gate.release.notify_one();
+        let first = first_task.await.expect("first task").expect("first admission");
         let runs = [first, second];
         assert_eq!(runs.iter().filter(|run| run.state == RunState::Running).count(), 1);
         assert_eq!(runs.iter().filter(|run| run.state == RunState::Queued).count(), 1);

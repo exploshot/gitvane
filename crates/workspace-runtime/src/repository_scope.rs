@@ -359,17 +359,43 @@ impl RepositoryScope {
         Err(refuse_repository(source))
     }
 
+    pub fn granted_common_for_path(&self, path: &Path) -> shared_errors::Result<Option<PathBuf>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries
+            .entries
+            .values()
+            .find(|grant| grant.entry.canonical == path)
+            .and_then(|grant| grant.granted_common.clone()))
+    }
+
     pub fn admitted_worktree_for_common_directory(
         &self,
         common_directory: &Path,
     ) -> shared_errors::Result<PathBuf> {
-        let mut entries = self.list()?;
-        entries.sort_by(|(_, left), (_, right)| left.canonical.cmp(&right.canonical));
+        let mut entries = self.list_with_granted_metadata()?;
+        entries.sort_by(|(left, _), (right, _)| left.canonical.cmp(&right.canonical));
         let mut unreadable_grant = None;
-        for (_, entry) in entries {
+        for (entry, granted_metadata) in entries {
+            if !granted_metadata.is_some_and(|metadata| metadata.common() == common_directory) {
+                continue;
+            }
             let admission = match self.admit(&entry.canonical) {
                 Ok(admission) => admission,
-                Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                Err(
+                    shared_errors::Error::RepositoryNotInSession { .. }
+                    | shared_errors::Error::Repo { .. },
+                ) => {
+                    if self.granted_common_for_path(&entry.canonical)?.as_deref()
+                        == Some(common_directory)
+                    {
+                        unreadable_grant.get_or_insert_with(|| {
+                            shared_errors::Error::RepositoryPathUnavailable {
+                                path: entry.canonical.clone(),
+                            }
+                        });
+                    }
+                    continue;
+                }
                 Err(error) => {
                     unreadable_grant.get_or_insert(error);
                     continue;

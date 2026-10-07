@@ -40,7 +40,6 @@ const REVIEW_REF: &str = "review-one";
 const SENTINEL_FILE: &str = "active-checkout.txt";
 const SENTINEL_CONTENT: &str = "untouched\n";
 const CHECKOUT_DIRECTORY: &str = "active-checkout";
-const AGENT_PRINCIPAL: &str = "agent-recipient";
 const NOTE_THREAD: &str = "note-thread";
 const PAGE_SIZE: usize = 1;
 const COMMAND_COUNT: usize = 8;
@@ -315,14 +314,18 @@ fn bus_send_release_and_mode_preserve_active_checkout() {
     std::fs::write(&sentinel, SENTINEL_CONTENT).expect("sentinel");
     let mut connection = open_migrated(&sql_database_path(root)).expect("database");
     connection
-        .batch_execute("INSERT INTO bus_principals (id, kind, created_at_ms) VALUES ('agent-recipient', 'agent_session', 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('note-thread', 'note', 1)")
+        .batch_execute(
+            "INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('note-thread', 'note', 1)",
+        )
         .expect("bus fixture");
     drop(connection);
+    let held_mode = json_success(root, &["mode", "--set", "hold"], "agent.bus.mode");
+    assert_eq!(held_mode, "hold");
     let request = json!({
         "threadId": NOTE_THREAD,
-        "recipients": [AGENT_PRINCIPAL],
+        "recipients": ["gui-human"],
         "kind": "note",
-        "body": "message to held agent",
+        "body": "message to held human",
         "idempotencyKey": "held-key",
         "parentMessageId": null
     })
@@ -338,6 +341,8 @@ fn bus_send_release_and_mode_preserve_active_checkout() {
     assert_eq!(released, delivery_id);
     let page = json_success(root, &["inbox", "--after-seq", "0"], "agent.bus.inbox");
     assert_eq!(page["rows"][0]["receipts"][0]["state"], "pending");
+    let accepted_mode = json_success(root, &["mode", "--set", "accept"], "agent.bus.mode");
+    assert_eq!(accepted_mode, "accept");
     let mode = json_success(root, &["mode", "--set", "hold"], "agent.bus.mode");
     assert_eq!(mode, "hold");
     let mode = json_success(root, &["mode"], "agent.bus.mode");

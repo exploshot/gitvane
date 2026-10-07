@@ -72,6 +72,7 @@ const DAEMON_RUNTIME_PARENT: &str = "/private/tmp";
 #[cfg(not(target_os = "macos"))]
 const DAEMON_RUNTIME_PARENT: &str = "/tmp";
 const MAX_DISCOVERY_CANDIDATES: usize = 64;
+const DAEMON_DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const DAEMON_RUNTIME_OVERFLOW: &str = "too many daemon runtime directories to discover";
 const DAEMON_RUNTIME_UNTRUSTED: &str = "daemon runtime directory is not private";
 const DAEMON_PRIVATE_DIRECTORY_MODE: u32 = 0o700;
@@ -991,9 +992,14 @@ impl Remote {
             if !private {
                 continue;
             }
-            let stream = match UnixStream::connect(runtime.join(SOCKET_NAME)).await {
-                Ok(stream) => stream,
-                Err(_) => continue,
+            let stream = match tokio::time::timeout(
+                DAEMON_DISCOVERY_TIMEOUT,
+                UnixStream::connect(runtime.join(SOCKET_NAME)),
+            )
+            .await
+            {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(_)) | Err(_) => continue,
             };
             let token = match read_token(&runtime.join(TOKEN_NAME)) {
                 Ok(token) => token,
@@ -1001,16 +1007,21 @@ impl Remote {
                 Err(_) => continue,
             };
             let secret = AuthSecret::from_bytes(token);
-            let client = match Client::connect_private_stream(
-                stream,
-                &secret,
-                hello()?,
-                TransportLimits::default(),
+            let client = match tokio::time::timeout(
+                DAEMON_DISCOVERY_TIMEOUT,
+                Client::connect_private_stream(
+                    stream,
+                    &secret,
+                    hello()?,
+                    TransportLimits::default(),
+                ),
             )
             .await
             {
-                Ok(client) => client,
-                Err(error) if explicit.is_some() => return Err(error.into()),
+                Ok(Ok(client)) => client,
+                Ok(Err(error)) if explicit.is_some() => return Err(error.into()),
+                Err(_) if explicit.is_some() => return Err(daemon_error()),
+                Ok(Err(_)) => continue,
                 Err(_) => continue,
             };
             let mut matches = client

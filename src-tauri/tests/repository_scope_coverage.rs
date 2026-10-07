@@ -1156,10 +1156,10 @@ impl CoreImports {
 fn core_imports(file: &File) -> CoreImports {
     let mut imports = CoreImports::default();
     for item in &file.items {
-        if let syn::Item::Use(item) = item {
-            if !is_test_only(&item.attrs) {
-                imports.add(&item.tree);
-            }
+        if let syn::Item::Use(item) = item
+            && !is_test_only(&item.attrs)
+        {
+            imports.add(&item.tree);
         }
     }
     imports
@@ -1483,16 +1483,16 @@ impl EngineScan {
         };
         let mut parameters = BTreeMap::new();
         for input in &signature.inputs {
-            if let FnArg::Typed(typed) = input {
-                if let Pat::Ident(pattern) = typed.pat.as_ref() {
-                    parameters.insert(
-                        pattern.ident.to_string(),
-                        AuditBinding {
-                            receiver_type: audited_type_path(&typed.ty),
-                            ..AuditBinding::default()
-                        },
-                    );
-                }
+            if let FnArg::Typed(typed) = input
+                && let Pat::Ident(pattern) = typed.pat.as_ref()
+            {
+                parameters.insert(
+                    pattern.ident.to_string(),
+                    AuditBinding {
+                        receiver_type: audited_type_path(&typed.ty),
+                        ..AuditBinding::default()
+                    },
+                );
             }
         }
         scan.bindings.push(parameters);
@@ -2310,7 +2310,8 @@ fn imported_engine_helpers(source: &File) -> BTreeMap<String, Vec<String>> {
 }
 
 thread_local! {
-    static PUBLIC_REEXPORTS: RefCell<BTreeMap<String, Vec<UseLeaf>>> = RefCell::new(BTreeMap::new());
+    static PUBLIC_REEXPORTS: RefCell<BTreeMap<String, Vec<UseLeaf>>> =
+        const { RefCell::new(BTreeMap::new()) };
 }
 
 fn public_reexports(file: &str) -> Vec<UseLeaf> {

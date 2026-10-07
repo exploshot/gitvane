@@ -30,6 +30,9 @@ pub enum LocalCheckStatus {
         exit_code: i32,
     },
     TimedOut,
+    Unavailable {
+        reason: String,
+    },
     LaunchFailed {
         reason: String,
     },

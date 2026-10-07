@@ -126,7 +126,7 @@ async fn latest(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn local_check_ipc_refuses_without_vm() {
+async fn local_check_ipc_reports_unavailable_without_vm() {
     let (_directory, store, request) = fixture();
     let store_for_run = Arc::clone(&store);
     let request_for_run = request.clone();
@@ -141,14 +141,18 @@ async fn local_check_ipc_refuses_without_vm() {
     .await
     .expect("run task")
     .expect("local check outcome");
-    assert_eq!(
-        result,
-        RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable }
+    let RunLocalChecksOutcome::Started { run } = result else {
+        panic!("expected unavailable check report");
+    };
+    assert_eq!(run.checks.len(), 4);
+    assert!(
+        run.checks.iter().all(|check| matches!(
+            check.status,
+            shared_types::LocalCheckStatus::Unavailable { .. }
+        ))
     );
-    let wire = serde_json::to_value(result).expect("refusal wire value");
-    assert_eq!(wire["kind"], "Refused");
-    assert_eq!(wire["data"]["reason"]["kind"], "VmUnavailable");
-    assert!(latest(&store, &request).await.is_none());
+    assert!(matches!(run.verdict, LocalCheckVerdict::Red { .. }));
+    assert_eq!(latest(&store, &request).await, Some(run));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -181,11 +185,17 @@ async fn local_check_ipc_records_only_settled_run() {
     .await
     .expect("run task")
     .expect("unsupported outcome");
-    assert_eq!(
-        refused,
-        RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::GuestTaskUnsupported }
+    let RunLocalChecksOutcome::Started { run } = refused else {
+        panic!("expected unavailable check report");
+    };
+    assert_eq!(run.checks.len(), 5);
+    assert!(
+        run.checks.iter().all(|check| matches!(
+            check.status,
+            shared_types::LocalCheckStatus::Unavailable { .. }
+        ))
     );
-    assert!(latest(&store, &request).await.is_none());
+    assert_eq!(latest(&store, &request).await, Some(run));
     store
         .remove_local_check_definition(identity, CHECK_NAME.to_owned())
         .await
@@ -207,8 +217,8 @@ async fn local_check_ipc_records_only_settled_run() {
     let RunLocalChecksOutcome::Started { run } = started else {
         panic!("expected settled run");
     };
-    assert_eq!(run.verdict, LocalCheckVerdict::NotRun);
-    assert!(run.checks.is_empty());
+    assert!(matches!(run.verdict, LocalCheckVerdict::Red { .. }));
+    assert_eq!(run.checks.len(), 4);
     assert_eq!(latest(&store, &request).await, Some(run));
 }
 const FILE_NAME: &str = "tracked.txt";
@@ -217,10 +227,10 @@ const AUTHOR: &str = "GitVane";
 const EMAIL: &str = "checks@gitvane.invalid";
 const TITLE: &str = "Check fixture";
 const TIMEOUT_SECS: u64 = 60;
-const ISOLATED_TEST: &str = "local_checks_ipc::local_check_ipc_missing_vm_does_not_record_run";
+const ISOLATED_TEST: &str = "local_checks_ipc::local_check_ipc_missing_vm_records_unavailable_run";
 
 #[tokio::test]
-async fn local_check_ipc_missing_vm_does_not_record_run() {
+async fn local_check_ipc_missing_vm_records_unavailable_run() {
     if common::delegated_to_isolated_process(ISOLATED_TEST) {
         return;
     }
@@ -287,11 +297,17 @@ async fn local_check_ipc_missing_vm_does_not_record_run() {
     )
     .await
     .expect("run local checks command");
-    assert_eq!(
-        outcome,
-        RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable }
-    );
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected unavailable check report");
+    };
+    assert_eq!(run.checks.len(), 5);
     assert!(
+        run.checks.iter().all(|check| matches!(
+            check.status,
+            shared_types::LocalCheckStatus::Unavailable { .. }
+        ))
+    );
+    assert_eq!(
         store
             .latest_local_check_run(
                 LocalRepositoryIdentity::new(path_text.as_str()),
@@ -299,8 +315,8 @@ async fn local_check_ipc_missing_vm_does_not_record_run() {
                 LocalCommitOid::new(head.as_str()),
             )
             .await
-            .expect("latest run")
-            .is_none()
+            .expect("latest run"),
+        Some(run)
     );
 }
 
@@ -339,8 +355,8 @@ async fn local_check_ipc_uses_each_preflight_program_once() {
     let RunLocalChecksOutcome::Started { run } = outcome else {
         panic!("expected settled run");
     };
-    assert_eq!(run.checks.len(), 1);
-    assert!(matches!(run.checks[0].status, shared_types::LocalCheckStatus::LaunchFailed { .. }));
+    assert_eq!(run.checks.len(), 5);
+    assert!(matches!(run.checks[4].status, shared_types::LocalCheckStatus::LaunchFailed { .. }));
     assert!(latest(&store, &request).await.is_none());
 }
 

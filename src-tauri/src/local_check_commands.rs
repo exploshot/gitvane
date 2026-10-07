@@ -16,7 +16,7 @@ use crate::ipc::dispatch::{
     GitOperationKind, run_custom_repository_mutation, run_repository_identity_operation,
 };
 use gitvane_core::stack_journal::block_on;
-use workspace_runtime::local_checks::{LocalCheckGuest, resolve_local_check_programs};
+use workspace_runtime::local_checks::LocalCheckGuest;
 
 const INVALID_REPOSITORY_PATH: &str = "local check repository path is not UTF-8";
 const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
@@ -119,12 +119,11 @@ pub fn run_local_checks_impl(
         }
     }
     let definitions = block_on(store.list_local_check_definitions(repository_identity.clone()))?;
-    let checks = resolve_local_check_programs(definitions, guest);
-    let outcome = block_on(workspace_runtime::local_checks::run_local_check_suite_contained(
+    let outcome = block_on(workspace_runtime::local_checks::run_review_check_suite_contained(
         path,
         request.id.as_str(),
         request.expected_head_oid.as_str(),
-        checks,
+        definitions,
         guest,
     ))?;
     if let RunLocalChecksOutcome::Started { run } = &outcome

@@ -7653,6 +7653,7 @@ name = "workspace-runtime"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "dependency-insights",
  "diesel",
  "flate2",
  "getrandom 0.3.4",

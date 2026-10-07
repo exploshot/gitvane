@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
@@ -11,11 +11,13 @@ use agents::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, start_owned_contained_worker,
 };
+use dependency_insights::revision;
 use shared_errors::{Error, MicroVmStage, WorkerError};
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
-    LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus,
-    LocalCheckVerdict, LocalCommitOid, MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES,
+    DEPENDENCY_ECOSYSTEMS, DependencyInsight, Ecosystem, LocalCheckDefinition, LocalCheckResult,
+    LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
+    MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_OUTPUT_BYTES, ResolutionState,
     RunLocalChecksOutcome,
 };
 
@@ -33,6 +35,24 @@ const WORKER_FAILURE: &str = "local check worker failed";
 const GUEST_SHELL: &str = "/bin/sh";
 const GUEST_SHELL_NAME: &str = "sh";
 const MAX_PULL_REQUEST_ID_BYTES: usize = git_engine::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
+const REVIEW_CHECK_TIMEOUT_SECS: u64 = 300;
+const DEPENDENCY_FAILURE_EXIT_CODE: i32 = 1;
+const GUEST_COMMAND_NOT_FOUND_EXIT_CODE: i32 = 127;
+const CHECKS_PER_ECOSYSTEM: usize = 2;
+const CARGO_DEPENDENCY_CHECK: &str = "cargo-dependencies";
+const NPM_DEPENDENCY_CHECK: &str = "npm-dependencies";
+const CARGO_LINT_CHECK: &str = "cargo-lint";
+const NPM_LINT_CHECK: &str = "npm-lint";
+const CARGO_LINT_SCRIPT: &str = "cd \"$1\" && cargo clippy --locked --offline -- -D warnings";
+const NPM_LINT_SCRIPT: &str = "cd \"$1\" && npm run lint";
+const GUEST_SCRIPT_OPTION: &str = "-c";
+const ECOSYSTEM_UNDETECTED: &str = "ecosystem manifest was not found at the reviewed commit";
+const REVIEW_SOURCE_UNAVAILABLE: &str = "reviewed revision could not be inspected";
+const REVIEW_DOCUMENT_LIMIT: &str = "reviewed dependency documents exceeded their limit";
+const REVIEW_DOCUMENT_MISSING: &str = "reviewed dependency document is missing";
+const DEPENDENCY_UNAVAILABLE: &str = "dependency resolution is unavailable";
+const LINTER_UNAVAILABLE: &str = "linter is unavailable in the contained guest";
+const VM_UNAVAILABLE: &str = "contained guest is unavailable";
 
 struct BackendGuest {
     backend: Arc<dyn ContainedWorkerBackend>,
@@ -218,26 +238,259 @@ pub async fn run_local_check_suite_contained(
     for check in checks {
         results.push(run_one(repo_path, head_oid, check.definition, check.program, guest).await?);
     }
-    let failed = results
+    Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
+}
+
+pub async fn run_review_check_suite_contained(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Option<&dyn LocalCheckGuest>,
+) -> Result<RunLocalChecksOutcome, Error> {
+    if pr_id.is_empty()
+        || pr_id.len() > MAX_PULL_REQUEST_ID_BYTES
+        || head_oid.len() != COMMIT_OID_BYTES
+        || !head_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || definitions.len()
+            > MAX_LOCAL_CHECK_DEFINITIONS - DEPENDENCY_ECOSYSTEMS.len() * CHECKS_PER_ECOSYSTEM
+    {
+        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+    }
+    let mut names = BTreeSet::new();
+    for name in [CARGO_DEPENDENCY_CHECK, NPM_DEPENDENCY_CHECK, CARGO_LINT_CHECK, NPM_LINT_CHECK] {
+        names.insert(name.to_owned());
+    }
+    for definition in &definitions {
+        store::validate_local_check_definition(definition)?;
+        if !names.insert(definition.name.clone()) {
+            return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+        }
+    }
+    let started_at = timestamp()?;
+    let mut results = Vec::with_capacity(names.len());
+    let source_available = match review_documents(repo_path, head_oid) {
+        Ok(documents) => {
+            for ecosystem in DEPENDENCY_ECOSYSTEMS {
+                let manifest = documents
+                    .keys()
+                    .find(|path| path.rsplit('/').next() == Some(ecosystem.manifest_file_name()));
+                let (dependency_name, lint_name, script) = review_check_names(ecosystem);
+                match manifest {
+                    Some(manifest) => {
+                        let insights = revision::analyze(&documents, &[ecosystem]);
+                        let (status, output_excerpt) = dependency_status(insights);
+                        results.push(LocalCheckResult {
+                            name: dependency_name.to_owned(),
+                            status,
+                            output_excerpt,
+                        });
+                        let directory = manifest.rsplit_once('/').map_or(".", |(parent, _)| parent);
+                        results.push(
+                            run_review_linter(
+                                repo_path, head_oid, lint_name, script, directory, guest,
+                            )
+                            .await?,
+                        );
+                    }
+                    None => {
+                        results.push(unavailable(dependency_name, ECOSYSTEM_UNDETECTED));
+                        results.push(unavailable(lint_name, ECOSYSTEM_UNDETECTED));
+                    }
+                }
+            }
+            true
+        }
+        Err(_) => {
+            for ecosystem in DEPENDENCY_ECOSYSTEMS {
+                let (dependency_name, lint_name, _) = review_check_names(ecosystem);
+                results.push(unavailable(dependency_name, REVIEW_SOURCE_UNAVAILABLE));
+                results.push(unavailable(lint_name, REVIEW_SOURCE_UNAVAILABLE));
+            }
+            false
+        }
+    };
+    for definition in definitions {
+        let name = definition.name.clone();
+        if !source_available {
+            results.push(unavailable(&name, REVIEW_SOURCE_UNAVAILABLE));
+            continue;
+        }
+        let Some(guest) = guest else {
+            results.push(unavailable(&name, VM_UNAVAILABLE));
+            continue;
+        };
+        let Some(program) = guest.program_path(&definition.program) else {
+            results.push(unavailable(&name, LINTER_UNAVAILABLE));
+            continue;
+        };
+        if !valid_guest_program(&program) {
+            results.push(unavailable(&name, LINTER_UNAVAILABLE));
+            continue;
+        }
+        results.push(run_one(repo_path, head_oid, definition, program, guest).await?);
+    }
+    Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
+}
+
+fn review_documents(repo_path: &str, head_oid: &str) -> Result<BTreeMap<String, Vec<u8>>, Error> {
+    let source = git_engine::RevisionBlobSource::open(repo_path)?;
+    let reader = source.revision(head_oid)?;
+    let names = revision::MANIFEST_NAMES
+        .iter()
+        .chain(revision::RELATED_NAMES.iter())
+        .map(|name| (*name).to_owned())
+        .collect();
+    let listing = reader.list_blob_paths_by_name(&names)?;
+    if listing.truncation != git_engine::RevisionTreeListingTruncation::Complete
+        || listing.paths.len() > revision::MAX_REVISION_DOCUMENTS
+    {
+        return Err(Error::Validation { reason: REVIEW_DOCUMENT_LIMIT.to_owned() });
+    }
+    let mut documents = BTreeMap::new();
+    let mut total = 0usize;
+    for path in listing.paths {
+        let bytes = reader
+            .read_blob_bytes(&path)?
+            .ok_or_else(|| Error::Validation { reason: REVIEW_DOCUMENT_MISSING.to_owned() })?;
+        total = total
+            .checked_add(bytes.len())
+            .ok_or_else(|| Error::Validation { reason: REVIEW_DOCUMENT_LIMIT.to_owned() })?;
+        if total > revision::MAX_REVISION_BYTES {
+            return Err(Error::Validation { reason: REVIEW_DOCUMENT_LIMIT.to_owned() });
+        }
+        documents.insert(path, bytes);
+    }
+    Ok(documents)
+}
+
+fn review_check_names(ecosystem: Ecosystem) -> (&'static str, &'static str, &'static str) {
+    match ecosystem {
+        Ecosystem::CratesIo => (CARGO_DEPENDENCY_CHECK, CARGO_LINT_CHECK, CARGO_LINT_SCRIPT),
+        Ecosystem::Npm => (NPM_DEPENDENCY_CHECK, NPM_LINT_CHECK, NPM_LINT_SCRIPT),
+    }
+}
+
+fn dependency_status(
+    insights: Result<Vec<DependencyInsight>, Error>,
+) -> (LocalCheckStatus, String) {
+    match insights {
+        Err(error) => (
+            LocalCheckStatus::Failed { exit_code: DEPENDENCY_FAILURE_EXIT_CODE },
+            bounded_reason(&error.to_string()),
+        ),
+        Ok(insights) => {
+            let unresolved = insights
+                .iter()
+                .filter(|insight| {
+                    matches!(
+                        insight.resolution_state,
+                        ResolutionState::Unresolved | ResolutionState::LockfileMalformed
+                    )
+                })
+                .count();
+            let unavailable = insights
+                .iter()
+                .filter(|insight| {
+                    matches!(
+                        insight.resolution_state,
+                        ResolutionState::LockfileMissing | ResolutionState::UnsupportedSource
+                    )
+                })
+                .count();
+            let status = if unresolved > 0 {
+                LocalCheckStatus::Failed { exit_code: DEPENDENCY_FAILURE_EXIT_CODE }
+            } else if unavailable > 0 {
+                LocalCheckStatus::Unavailable { reason: DEPENDENCY_UNAVAILABLE.to_owned() }
+            } else {
+                LocalCheckStatus::Passed
+            };
+            (
+                status,
+                format!(
+                    "{} dependencies inspected; {unresolved} unresolved; {unavailable} unavailable",
+                    insights.len()
+                ),
+            )
+        }
+    }
+}
+
+async fn run_review_linter(
+    repo_path: &str,
+    head_oid: &str,
+    name: &str,
+    script: &str,
+    directory: &str,
+    guest: Option<&dyn LocalCheckGuest>,
+) -> Result<LocalCheckResult, Error> {
+    let Some(guest) = guest else {
+        return Ok(unavailable(name, VM_UNAVAILABLE));
+    };
+    let Some(program) = guest.program_path(GUEST_SHELL_NAME) else {
+        return Ok(unavailable(name, LINTER_UNAVAILABLE));
+    };
+    if !valid_guest_program(&program) {
+        return Ok(unavailable(name, LINTER_UNAVAILABLE));
+    }
+    let definition = LocalCheckDefinition {
+        name: name.to_owned(),
+        program: GUEST_SHELL_NAME.to_owned(),
+        args: vec![
+            GUEST_SCRIPT_OPTION.to_owned(),
+            script.to_owned(),
+            GUEST_SHELL_NAME.to_owned(),
+            directory.to_owned(),
+        ],
+        timeout_secs: REVIEW_CHECK_TIMEOUT_SECS,
+    };
+    store::validate_local_check_definition(&definition)?;
+    let mut result = run_one(repo_path, head_oid, definition, program, guest).await?;
+    if result.status == (LocalCheckStatus::Failed { exit_code: GUEST_COMMAND_NOT_FOUND_EXIT_CODE })
+    {
+        result.status = LocalCheckStatus::Unavailable { reason: LINTER_UNAVAILABLE.to_owned() };
+    }
+    Ok(result)
+}
+
+fn unavailable(name: &str, reason: &str) -> LocalCheckResult {
+    LocalCheckResult {
+        name: name.to_owned(),
+        status: LocalCheckStatus::Unavailable { reason: reason.to_owned() },
+        output_excerpt: String::new(),
+    }
+}
+
+fn valid_guest_program(program: &Path) -> bool {
+    program.is_absolute()
+        && program
+            .components()
+            .all(|component| matches!(component, Component::RootDir | Component::Normal(_)))
+}
+
+fn local_check_run(
+    head_oid: &str,
+    started_at: i64,
+    checks: Vec<LocalCheckResult>,
+) -> Result<LocalCheckRun, Error> {
+    let failed = checks
         .iter()
         .filter(|check| !matches!(check.status, LocalCheckStatus::Passed))
         .map(|check| check.name.clone())
         .collect::<Vec<_>>();
-    let verdict = if results.is_empty() {
+    let verdict = if checks.is_empty() {
         LocalCheckVerdict::NotRun
     } else if failed.is_empty() {
         LocalCheckVerdict::Green
     } else {
         LocalCheckVerdict::Red { failed }
     };
-    Ok(RunLocalChecksOutcome::Started {
-        run: LocalCheckRun {
-            head_oid: LocalCommitOid::new(head_oid),
-            started_at,
-            finished_at: timestamp()?,
-            checks: results,
-            verdict,
-        },
+    Ok(LocalCheckRun {
+        head_oid: LocalCommitOid::new(head_oid),
+        started_at,
+        finished_at: timestamp()?,
+        checks,
+        verdict,
     })
 }
 

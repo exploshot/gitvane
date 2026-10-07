@@ -450,6 +450,27 @@ describe('GcLocalReview', () => {
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).not.toBe(LOCAL_PULL_REQUEST_COPY.checksGreen)
   })
 
+  it('shows unavailable dependency and linter reports without a green verdict', async () => {
+    commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
+    commands.runLocalChecks.mockResolvedValue({ status: 'ok', data: {
+      kind: 'Started', data: { run: {
+        head_oid: 'b'.repeat(40), started_at: 1, finished_at: 2,
+        verdict: { kind: 'Red', data: { failed: ['npm-dependencies', 'npm-lint'] } },
+        checks: [
+          { name: 'npm-dependencies', status: { kind: 'Unavailable', data: { reason: 'manifest missing' } }, output_excerpt: '' },
+          { name: 'npm-lint', status: { kind: 'Unavailable', data: { reason: 'manifest missing' } }, output_excerpt: '' },
+        ],
+      } },
+    } })
+    const wrapper = mountReview(reactive(review('checks')))
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksRed)
+    expect(wrapper.findAll('[data-ui="local-review.checks"] li')).toHaveLength(2)
+    expect(wrapper.get('[data-ui="local-review.checks"]').text()).toContain(LOCAL_PULL_REQUEST_COPY.checkUnavailable)
+  })
+
   it('shows VM unavailability as a local-check refusal', async () => {
     commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
     commands.runLocalChecks.mockResolvedValue({

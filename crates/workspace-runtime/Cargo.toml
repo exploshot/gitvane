@@ -22,6 +22,7 @@ flate2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "time"] }
 git-engine = { workspace = true }
+dependency-insights = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }

@@ -337,7 +337,8 @@ fn validate_run(run: &LocalCheckRun) -> Result<()> {
             valid_text(&check.name, MAX_LOCAL_CHECK_NAME_BYTES)
                 && check.output_excerpt.len() <= MAX_LOCAL_CHECK_OUTPUT_BYTES
                 && match &check.status {
-                    shared_types::LocalCheckStatus::LaunchFailed { reason } => {
+                    shared_types::LocalCheckStatus::LaunchFailed { reason }
+                    | shared_types::LocalCheckStatus::Unavailable { reason } => {
                         !reason.is_empty() && reason.len() <= MAX_LOCAL_CHECK_FAILURE_REASON_BYTES
                     }
                     _ => true,

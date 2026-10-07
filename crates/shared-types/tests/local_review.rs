@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use shared_types::LocalCheckStatus;
 use shared_types::local_review::*;
 use shared_types::{DiffContext, DiffFile, DiffFileStatus, DiffTarget};
 
@@ -371,4 +372,11 @@ fn local_review_ipc_graph_is_exported() {
     exported::<LocalPullRequestDiff>();
     exported::<ReadLocalPullRequestDiffOutcome>();
     exported::<LocalPullRequestDiffRefusal>();
+}
+
+#[test]
+fn unavailable_local_check_status_has_a_typed_wire_payload() {
+    let status = LocalCheckStatus::Unavailable { reason: "manifest missing".to_owned() };
+    let value = round_trip(status);
+    assert_eq!(value, json!({"kind":"Unavailable","data":{"reason":"manifest missing"}}));
 }

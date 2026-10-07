@@ -13,6 +13,7 @@ use shared_types::{
     LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus, LocalCheckVerdict,
     MAX_LOCAL_CHECK_OUTPUT_BYTES, RunLocalChecksOutcome,
 };
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Cursor;
 use std::os::unix::process::CommandExt;
@@ -25,7 +26,7 @@ use tokio::sync::Notify;
 use workspace_runtime::local_checks::{
     LocalCheckGuest, WorktreeDirectoryIdentity, classify_wait, finish_check,
     resolve_local_check_programs, run_local_check_suite, run_local_check_suite_contained,
-    run_local_check_suite_with_backend,
+    run_local_check_suite_with_backend, run_review_check_suite_contained,
 };
 
 const PR_ID: &str = "fixture-pr";
@@ -230,9 +231,16 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_files(&[])
+    }
+
+    fn with_files(files: &[(&str, &str)]) -> Self {
         let directory = tempfile::tempdir().expect("fixture directory");
         let repository = Repository::init(directory.path()).expect("fixture repository");
         fs::write(directory.path().join(FILE_NAME), FILE_CONTENT).expect("fixture file");
+        for (name, content) in files {
+            fs::write(directory.path().join(name), content).expect("fixture source");
+        }
         let mut index = repository.index().expect("fixture index");
         index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture");
         index.write().expect("write index");
@@ -293,6 +301,148 @@ impl Fixture {
     }
 }
 
+#[tokio::test]
+async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
+    let fixture = Fixture::with_files(&[
+        ("Cargo.toml", "[package]\nname = 'fixture'\nversion = '1.0.0'\n"),
+        (
+            "package.json",
+            "{\"name\":\"fixture\",\"version\":\"1.0.0\",\"scripts\":{\"lint\":\"true\"}}",
+        ),
+    ]);
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let outcome = run_review_check_suite_contained(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+    )
+    .await
+    .expect("review checks");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    let expected = ["npm-dependencies", "npm-lint", "cargo-dependencies", "cargo-lint"];
+    assert_eq!(run.checks.len(), expected.len());
+    assert_eq!(run.checks.iter().map(|check| check.name.as_str()).collect::<Vec<_>>(), expected);
+    assert!(run.checks.iter().all(|check| check.status == LocalCheckStatus::Passed));
+    assert_eq!(run.verdict, LocalCheckVerdict::Green);
+    let launches = guest.launches.lock().expect("launches");
+    assert_eq!(launches.len(), 2);
+    assert!(
+        launches
+            .iter()
+            .any(|args| args.iter().any(|arg| arg.to_string_lossy().contains("cargo clippy")))
+    );
+    assert!(
+        launches
+            .iter()
+            .any(|args| args.iter().any(|arg| arg.to_string_lossy().contains("npm run lint")))
+    );
+    assert_eq!(fixture.worktree_count(), 0);
+    fixture.assert_active_checkout_untouched();
+}
+
+#[tokio::test]
+async fn review_start_reports_undetected_ecosystem_and_missing_guest_as_unavailable() {
+    let fixture =
+        Fixture::with_files(&[("Cargo.toml", "[package]\nname = 'fixture'\nversion = '1.0.0'\n")]);
+    let outcome = run_review_check_suite_contained(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        None,
+    )
+    .await
+    .expect("review checks");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    assert_eq!(run.checks.len(), 4);
+    assert!(matches!(run.checks[0].status, LocalCheckStatus::Unavailable { .. }));
+    assert!(matches!(run.checks[1].status, LocalCheckStatus::Unavailable { .. }));
+    assert_eq!(run.checks[2].status, LocalCheckStatus::Passed);
+    assert!(matches!(run.checks[3].status, LocalCheckStatus::Unavailable { .. }));
+    assert!(matches!(run.verdict, LocalCheckVerdict::Red { .. }));
+    assert_eq!(fixture.worktree_count(), 0);
+}
+
+#[tokio::test]
+async fn configured_review_checks_do_not_replace_builtin_checks() {
+    let fixture =
+        Fixture::with_files(&[("Cargo.toml", "[package]\nname = 'fixture'\nversion = '1.0.0'\n")]);
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let outcome = run_review_check_suite_contained(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.script_definition("custom", "true", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    )
+    .await
+    .expect("review checks");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    assert_eq!(run.checks.len(), 5);
+    assert_eq!(run.checks[4].name, "custom");
+    assert_eq!(run.checks[4].status, LocalCheckStatus::Passed);
+    assert!(matches!(run.checks[0].status, LocalCheckStatus::Unavailable { .. }));
+    assert_eq!(run.checks[2].status, LocalCheckStatus::Passed);
+    assert_eq!(run.checks[3].status, LocalCheckStatus::Passed);
+}
+
+#[tokio::test]
+async fn dependency_without_lockfile_is_reported_unavailable() {
+    let fixture = Fixture::with_files(&[(
+        "Cargo.toml",
+        "[package]\nname = 'fixture'\nversion = '1.0.0'\n[dependencies]\nserde = '1.0'\n",
+    )]);
+    let outcome = run_review_check_suite_contained(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        None,
+    )
+    .await
+    .expect("review checks");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    assert_eq!(run.checks.len(), 4);
+    assert_eq!(run.checks[2].name, "cargo-dependencies");
+    assert!(matches!(run.checks[2].status, LocalCheckStatus::Unavailable { .. }));
+    assert!(run.checks[2].output_excerpt.contains("1 dependencies inspected"));
+}
+
+#[tokio::test]
+async fn missing_repository_reports_unavailable_checks() {
+    let fixture = Fixture::new();
+    let missing = fixture.path().join("missing");
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let outcome = run_review_check_suite_contained(
+        missing.to_str().expect("missing path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.script_definition("custom", "true", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    )
+    .await
+    .expect("unavailable review report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    assert_eq!(run.checks.len(), 5);
+    assert!(
+        run.checks.iter().all(|check| matches!(check.status, LocalCheckStatus::Unavailable { .. }))
+    );
+    assert_eq!(fixture.worktree_count(), 0);
+    assert!(guest.launches.lock().expect("launches").is_empty());
+}
+
 #[derive(Clone, Copy)]
 enum Mode {
     Exit,
@@ -307,6 +457,7 @@ enum Mode {
 struct FakeGuest {
     program: Option<PathBuf>,
     mode: Mode,
+    launches: Arc<Mutex<Vec<Vec<OsString>>>>,
     stopping: Arc<AtomicBool>,
     stop_gate: Arc<Notify>,
     attempted: Arc<AtomicBool>,
@@ -317,6 +468,7 @@ impl FakeGuest {
         Self {
             program: program.map(PathBuf::from),
             mode,
+            launches: Arc::new(Mutex::new(Vec::new())),
             stopping: Arc::new(AtomicBool::new(false)),
             stop_gate: Arc::new(Notify::new()),
             attempted: Arc::new(AtomicBool::new(false)),
@@ -336,6 +488,7 @@ impl LocalCheckGuest for FakeGuest {
         assert!(worktree_directory.metadata().expect("pinned worktree").is_dir());
         Ok(Arc::new(FakeBackend {
             mode: self.mode,
+            launches: Arc::clone(&self.launches),
             stopping: Arc::clone(&self.stopping),
             stop_gate: Arc::clone(&self.stop_gate),
             attempted: Arc::clone(&self.attempted),
@@ -345,6 +498,7 @@ impl LocalCheckGuest for FakeGuest {
 
 struct FakeBackend {
     mode: Mode,
+    launches: Arc<Mutex<Vec<Vec<OsString>>>>,
     stopping: Arc<AtomicBool>,
     stop_gate: Arc<Notify>,
     attempted: Arc<AtomicBool>,
@@ -353,6 +507,7 @@ struct FakeBackend {
 impl ContainedWorkerBackend for FakeBackend {
     fn preflight(&self, task: &GuestTask) -> WorkerResult<()> {
         assert_eq!(task.profile().executable(), Path::new(GUEST_PROGRAM));
+        self.launches.lock().expect("launches").push(task.profile().arguments().to_vec());
         Ok(())
     }
 

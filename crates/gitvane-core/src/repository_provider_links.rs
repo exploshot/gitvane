@@ -40,6 +40,7 @@ const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
 const DEFAULT_SSH_PORT: u16 = 22;
 const DEFAULT_HTTPS_PORT: u16 = 443;
 const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
+const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
 const LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE: &str = "local repository has no available worktree";
 const REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED: &str =
     "remote branch review repository identity changed during inspection";
@@ -603,6 +604,24 @@ pub async fn resolve_reverse_link_for_remote_url(
     let host = store::ProviderHost::parse(identity.host())?;
     resolve_reverse_link(store, host, identity.port(), identity.is_ssh(), identity.full_path())
         .await
+}
+
+pub async fn resolve_local_repository_id_with_admission<A: ReviewTabRepositoryAdmission>(
+    store: &store::SqlStore,
+    local_repository_id: &str,
+    admission: &A,
+) -> Result<LocalRepositoryIdResolution, Error> {
+    let id = store::RecordId::parse(local_repository_id)?;
+    let Some(repository) = store.find_repository(id).await? else {
+        return Ok(LocalRepositoryIdResolution::Unavailable { reason: LOCAL_REPOSITORY_NOT_FOUND });
+    };
+    let Some(repo_path) = admission.worktree(Path::new(repository.canonical_git_dir.as_str()))?
+    else {
+        return Ok(LocalRepositoryIdResolution::Unavailable {
+            reason: LOCAL_REPOSITORY_NOT_ADMITTED,
+        });
+    };
+    Ok(LocalRepositoryIdResolution::Resolved { repo_path })
 }
 
 pub async fn resolve_local_repository_id(

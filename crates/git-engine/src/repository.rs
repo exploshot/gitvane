@@ -1,5 +1,7 @@
 use crate::validation::canonical_input_path;
-use git2::{ErrorCode, Oid, Repository, Worktree};
+#[cfg(unix)]
+use flate2::{Compression, write::ZlibEncoder};
+use git2::{ErrorCode, ObjectType, Oid, Repository, Worktree};
 use shared_errors::Error;
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -34,6 +36,24 @@ const OPEN_OPERATION: &str = "open";
 const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
 const INDEX_FILE_NAME: &str = "index";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
+#[cfg(unix)]
+const LOCAL_CHECK_HEAD: &str = "HEAD";
+#[cfg(unix)]
+const LOCAL_CHECK_HEAD_CONTENT: &[u8] = b"ref: refs/heads/main\n";
+#[cfg(unix)]
+const LOCAL_CHECK_CONFIG_CONTENT: &[u8] = b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
+#[cfg(unix)]
+const LOCAL_CHECK_REFS: &str = "refs";
+#[cfg(unix)]
+const LOCAL_CHECK_HEADS: &str = "heads";
+#[cfg(unix)]
+const LOCAL_CHECK_TAGS: &str = "tags";
+#[cfg(unix)]
+const LOCAL_CHECK_INFO: &str = "info";
+#[cfg(unix)]
+const LOCAL_CHECK_PACK: &str = "pack";
+#[cfg(unix)]
+const OBJECT_FANOUT_PREFIX_LENGTH: usize = 2;
 const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
 const LOCAL_CHECK_CACHE_OPERATION: &str = "stage_local_check_git_revision";
 #[cfg(unix)]
@@ -48,7 +68,7 @@ const LOCAL_CHECK_FILE_MODE: rustix::fs::Mode =
 
 pub(crate) struct LocalCheckCacheRepository {
     pub(crate) repository: Repository,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     #[cfg(unix)]
     pin: std::fs::File,
     #[cfg(unix)]
@@ -56,6 +76,68 @@ pub(crate) struct LocalCheckCacheRepository {
 }
 
 impl LocalCheckCacheRepository {
+    pub(crate) fn write_pinned_object(&self, kind: ObjectType, data: &[u8]) -> Result<Oid, Error> {
+        #[cfg(unix)]
+        {
+            use rustix::fs::{Mode, OFlags, mkdirat, openat};
+
+            self.verify()?;
+            if !kind.is_loose() {
+                return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+            }
+            let oid = Oid::hash_object_ext(kind, data, self.repository.object_format())
+                .map_err(|error| self.cache_io(error))?;
+            let hex = oid.to_string();
+            let (prefix, suffix) = hex.split_at(OBJECT_FANOUT_PREFIX_LENGTH);
+            match mkdirat(&self.objects_pin, prefix, Mode::RWXU) {
+                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                Err(error) => return Err(self.cache_io(error)),
+            }
+            let fanout = std::fs::File::from(
+                openat(
+                    &self.objects_pin,
+                    prefix,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|error| self.cache_io(error))?,
+            );
+            let fanout_path =
+                PathBuf::from(format!("{FD_DIRECTORY_PREFIX}/{}", fanout.as_raw_fd()));
+            let mut temporary = tempfile::NamedTempFile::new_in(&fanout_path)
+                .map_err(|error| self.cache_io(error))?;
+            {
+                let mut compressed = ZlibEncoder::new(&mut temporary, Compression::default());
+                compressed
+                    .write_all(format!("{} {}\0", kind.str(), data.len()).as_bytes())
+                    .map_err(|error| self.cache_io(error))?;
+                compressed.write_all(data).map_err(|error| self.cache_io(error))?;
+                compressed.finish().map_err(|error| self.cache_io(error))?;
+            }
+            temporary.as_file().sync_all().map_err(|error| self.cache_io(error))?;
+            temporary
+                .persist(fanout_path.join(suffix))
+                .map_err(|error| self.cache_io(error.error))?;
+            fanout.sync_all().map_err(|error| self.cache_io(error))?;
+            let current = std::fs::File::from(
+                openat(
+                    &self.objects_pin,
+                    prefix,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|error| self.cache_io(error))?,
+            );
+            if file_identity(&current)? != file_identity(&fanout)? {
+                return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+            }
+            self.verify()?;
+            Ok(oid)
+        }
+        #[cfg(not(unix))]
+        Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+    }
+
     pub(crate) fn verify(&self) -> Result<(), Error> {
         #[cfg(unix)]
         {
@@ -83,12 +165,14 @@ impl LocalCheckCacheRepository {
         Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
     }
 
-    pub(crate) fn attach_pinned_object_database(&self) -> Result<(), Error> {
+    pub(crate) fn attach_pinned_read_database(&self) -> Result<(), Error> {
         #[cfg(unix)]
         {
             self.verify()?;
             let path = format!("{FD_DIRECTORY_PREFIX}/{}", self.objects_pin.as_raw_fd());
-            let odb = git2::Odb::open_ext(Path::new(&path), self.repository.object_format())
+            let odb = git2::Odb::new_ext(self.repository.object_format())
+                .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
+            odb.add_disk_alternate(&path)
                 .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
             self.repository
                 .set_odb(&odb)
@@ -705,6 +789,96 @@ pub(crate) fn open_local_check_cache_repository(
     });
     #[cfg(not(unix))]
     Err(local_check_cache_error(path, REPOSITORY_METADATA_CHANGED))
+}
+
+pub(crate) fn open_or_create_local_check_cache_repository(
+    destination: &Path,
+    name: &OsStr,
+) -> Result<LocalCheckCacheRepository, Error> {
+    #[cfg(unix)]
+    return open_or_create_local_check_cache_repository_with(destination, name, || {});
+    #[cfg(not(unix))]
+    Err(local_check_cache_error(destination, REPOSITORY_METADATA_CHANGED))
+}
+
+#[cfg(unix)]
+fn open_or_create_local_check_cache_repository_with(
+    destination: &Path,
+    name: &OsStr,
+    after_create: impl FnOnce(),
+) -> Result<LocalCheckCacheRepository, Error> {
+    use rustix::fs::{Mode, OFlags, mkdirat, openat};
+
+    std::fs::create_dir_all(destination)
+        .map_err(|error| local_check_cache_error(destination, error.to_string()))?;
+    let parent = open_local_check_cache_directory(destination)?;
+    let target = destination.join(name);
+    let created = match mkdirat(&parent, name, Mode::RWXU) {
+        Ok(()) => true,
+        Err(rustix::io::Errno::EXIST) => false,
+        Err(error) => return Err(local_check_cache_error(&target, error.to_string())),
+    };
+    let pin = std::fs::File::from(
+        openat(
+            &parent,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| local_check_cache_error(&target, error.to_string()))?,
+    );
+    after_create();
+    if created {
+        initialize_local_check_cache_repository(&pin, &target)?;
+    }
+    let guarded = open_local_check_cache_repository(&target)?;
+    if file_identity(&pin)? != file_identity(&guarded.pin)? {
+        return Err(local_check_cache_error(&target, REPOSITORY_METADATA_CHANGED));
+    }
+    guarded.verify()?;
+    Ok(guarded)
+}
+
+#[cfg(unix)]
+fn initialize_local_check_cache_repository(pin: &std::fs::File, path: &Path) -> Result<(), Error> {
+    use rustix::fs::{Mode, OFlags, mkdirat, openat};
+
+    let create_directory = |parent: &std::fs::File, name: &str| {
+        mkdirat(parent, name, Mode::RWXU)
+            .map_err(|error| local_check_cache_error(path, error.to_string()))?;
+        Ok::<_, Error>(std::fs::File::from(
+            openat(
+                parent,
+                name,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|error| local_check_cache_error(path, error.to_string()))?,
+        ))
+    };
+    let objects = create_directory(pin, OBJECTS_DIRECTORY_NAME)?;
+    create_directory(&objects, LOCAL_CHECK_INFO)?;
+    create_directory(&objects, LOCAL_CHECK_PACK)?;
+    let refs = create_directory(pin, LOCAL_CHECK_REFS)?;
+    create_directory(&refs, LOCAL_CHECK_HEADS)?;
+    create_directory(&refs, LOCAL_CHECK_TAGS)?;
+    for (name, content) in [
+        (LOCAL_CHECK_HEAD, LOCAL_CHECK_HEAD_CONTENT),
+        (LOCAL_CHECK_CONFIG, LOCAL_CHECK_CONFIG_CONTENT),
+    ] {
+        let descriptor = openat(
+            pin,
+            name,
+            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            LOCAL_CHECK_FILE_MODE,
+        )
+        .map_err(|error| local_check_cache_error(path, error.to_string()))?;
+        let mut file = std::fs::File::from(descriptor);
+        file.write_all(content)
+            .map_err(|error| local_check_cache_error(path, error.to_string()))?;
+        file.sync_all().map_err(|error| local_check_cache_error(path, error.to_string()))?;
+    }
+    pin.sync_all().map_err(|error| local_check_cache_error(path, error.to_string()))
 }
 
 #[cfg(unix)]

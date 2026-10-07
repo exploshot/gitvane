@@ -265,12 +265,13 @@ async fn issue_lists_request_closed_state_from_both_providers() {
     assert_eq!(github_page.items.len(), 1);
     assert_eq!(github_page.items[0].state, shared_types::provider::ProviderRequestState::Closed);
     github_transport.assert_exhausted(2);
-    let github_requests = github_transport.requests.lock().unwrap();
-    assert_eq!(
-        github_requests[1].url().query_pairs().find(|(key, _)| key == "state").unwrap().1,
-        "closed"
-    );
-    drop(github_requests);
+    {
+        let github_requests = github_transport.requests.lock().unwrap();
+        assert_eq!(
+            github_requests[1].url().query_pairs().find(|(key, _)| key == "state").unwrap().1,
+            "closed"
+        );
+    }
 
     let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let gitlab_transport = ScriptedTransport::new(vec![response(json!([{

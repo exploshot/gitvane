@@ -122,6 +122,7 @@ const LIVE_STATE_DEADLINE: Duration = Duration::from_secs(5);
 const TEST_OPERATION_DEADLINE: Duration = Duration::from_secs(30);
 const TEST_RUN_CAPACITY: usize = 2;
 const SINGLE_RUN_CAPACITY: usize = 1;
+const GLOBAL_CAPACITY_REPOSITORY: &str = "global-capacity-repository";
 const SUCCESS_EXIT_CODE: u8 = 0;
 const FAILED_EXIT_CODE: u8 = 1;
 const DEFINITION_EXECUTABLE: &str = "./server";
@@ -5199,6 +5200,154 @@ async fn cancelled_queued_run_settles_without_lease() {
         fixture.services.get(queued.run_id).await.expect("cancelled run").state,
         RunState::Cancelled
     );
+}
+
+#[tokio::test]
+async fn queued_cancel_refuses_revoked_repository_without_transition() {
+    let fixture = fixture().await;
+    let queued =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    assert!(fixture.scope.remove_repository_grant(identity.as_str()).expect("revoke grant"));
+    assert!(matches!(
+        fixture.services.cancel(queued.run_id, queued.revision).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert_eq!(
+        fixture.store.get_agent_run(queued.run_id).await.expect("unchanged run").run,
+        queued
+    );
+}
+
+#[tokio::test]
+async fn queued_cancel_reports_missing_repository_without_transition() {
+    let fixture = fixture().await;
+    let queued =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+    std::fs::remove_dir_all(&fixture.path).expect("remove repository");
+    assert!(matches!(
+        fixture.services.cancel(queued.run_id, queued.revision).await,
+        Err(Error::RepositoryPathUnavailable { .. })
+    ));
+    assert_eq!(
+        fixture.store.get_agent_run(queued.run_id).await.expect("unchanged run").run,
+        queued
+    );
+}
+
+#[tokio::test]
+async fn queued_retry_cancel_retains_existing_worktree() {
+    let fixture = fixture().await;
+    let mut current = prepare_for_restart(&fixture).await;
+    let identity = create_agent_worktree(
+        fixture.path.to_str().expect("repository path"),
+        current.run.run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("agent worktree");
+    for transition in [
+        RunTransition::WorktreeCreated(identity),
+        RunTransition::Started(IsolationClass::DirectProcess),
+        RunTransition::RetryAfterLimit,
+    ] {
+        let (next, step) = apply_run_transition(&current, &transition, current.run.updated_at_ms)
+            .expect("run transition");
+        fixture
+            .store
+            .transition_agent_run(current.run.run_id, current.run.revision, next.clone(), step)
+            .await
+            .expect("persist transition");
+        current = next;
+    }
+    assert_eq!(current.run.state, RunState::Queued);
+    assert_eq!(current.run.disposition, WorktreeDisposition::Active);
+    let cancelled = fixture
+        .services
+        .cancel(current.run.run_id, current.run.revision)
+        .await
+        .expect("cancel queued retry");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(cancelled.disposition, WorktreeDisposition::RetainedUnknown);
+    assert!(PathBuf::from(cancelled.worktree_path.expect("worktree path")).exists());
+}
+
+#[tokio::test]
+async fn paused_run_queues_behind_repository_and_dispatches_after_release() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start run");
+        let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+        fixture.services.read_validated_output(started.run_id).await.expect("paused output");
+        let incumbent = fixture.services.submit(request(&fixture.path)).await.expect("incumbent");
+        assert_eq!(incumbent.state, RunState::Running);
+        let queued = fixture.services.resume(paused.run_id, paused.revision).await.expect("queue");
+        assert_eq!(queued.state, RunState::Queued);
+        fixture.services.cancel(incumbent.run_id, incumbent.revision).await.expect("release");
+        let running = wait_for_state(&fixture.services, started.run_id, RunState::Running).await;
+        assert_eq!(running.worktree_id, started.worktree_id);
+        fixture.services.cancel(running.run_id, running.revision).await.expect("cancel resumed");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn paused_run_queues_behind_global_capacity_and_dispatches_after_release() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut fixture = live_fixture().await;
+        let other = add_repository(&fixture, GLOBAL_CAPACITY_REPOSITORY);
+        fixture.services = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("lease service"),
+            ),
+            SINGLE_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("bounded services");
+        fixture.services.reconcile().await.expect("bounded startup");
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start run");
+        let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+        fixture.services.read_validated_output(started.run_id).await.expect("paused output");
+        let incumbent = fixture.services.submit(request(&other)).await.expect("incumbent");
+        assert_eq!(incumbent.state, RunState::Running);
+        let queued = fixture.services.resume(paused.run_id, paused.revision).await.expect("queue");
+        assert_eq!(queued.state, RunState::Queued);
+        fixture.services.cancel(incumbent.run_id, incumbent.revision).await.expect("release");
+        let running = wait_for_state(&fixture.services, started.run_id, RunState::Running).await;
+        assert_eq!(running.worktree_id, started.worktree_id);
+        fixture.services.cancel(running.run_id, running.revision).await.expect("cancel resumed");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn queued_resume_with_unavailable_session_settles_as_retained() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start run");
+        let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+        fixture.services.read_validated_output(started.run_id).await.expect("paused output");
+        let mut connection =
+            store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+                .expect("SQL connection");
+        diesel::sql_query("UPDATE agent_runs SET resume_session_id = ? WHERE run_id = ?")
+            .bind::<Text, _>(CODEX_SESSION_ID)
+            .bind::<Text, _>(started.run_id.to_hex())
+            .execute(&mut connection)
+            .expect("record unavailable session");
+        let failed = fixture.services.resume(paused.run_id, paused.revision).await.expect("resume");
+        assert_eq!(failed.state, RunState::Failed);
+        assert_eq!(failed.failure, Some(RunFailure::SessionUnavailable));
+        assert_eq!(failed.disposition, WorktreeDisposition::RetainedUnknown);
+        assert!(PathBuf::from(failed.worktree_path.expect("worktree path")).exists());
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 #[tokio::test]

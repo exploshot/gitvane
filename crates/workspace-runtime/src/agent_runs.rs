@@ -1276,29 +1276,45 @@ impl RunServices {
             return Ok(run);
         };
         if let Some(session) = session {
-            let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
-                return Err(run_error(AgentRunError::InvalidRequest));
-            };
-            let model = command
-                .input
-                .provider_model()
-                .cloned()
-                .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
-            let input = if self.store.agent_run_has_active_inbox_wake(run.run_id).await? {
-                inbox_wake_input(model.clone())?
-            } else {
-                command.input.clone()
-            };
-            let request =
-                AgentLaunchRequest::new(input, vec![model.clone()], command.environment.clone())?;
-            let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
-            let driver: Box<dyn AgentCliDriver> = match tool {
-                AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
-                AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
-            };
-            lane_launch = Some(LaneLaunch::Subscription(
-                driver.resume_session(&session, &AgentResumeRequest::new(request)).await?,
-            ));
+            let resumed = async {
+                let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
+                    return Err(run_error(AgentRunError::SessionUnavailable {
+                        run_id: run.run_id.to_hex(),
+                    }));
+                };
+                let model = command.input.provider_model().cloned().ok_or_else(|| {
+                    run_error(AgentRunError::SessionUnavailable { run_id: run.run_id.to_hex() })
+                })?;
+                let input = if self.store.agent_run_has_active_inbox_wake(run.run_id).await? {
+                    inbox_wake_input(model.clone())?
+                } else {
+                    command.input.clone()
+                };
+                let request = AgentLaunchRequest::new(
+                    input,
+                    vec![model.clone()],
+                    command.environment.clone(),
+                )?;
+                let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
+                let driver: Box<dyn AgentCliDriver> = match tool {
+                    AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
+                    AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
+                };
+                driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(
+                    |_| {
+                        run_error(AgentRunError::SessionUnavailable { run_id: run.run_id.to_hex() })
+                    },
+                )
+            }
+            .await;
+            match resumed {
+                Ok(command) => lane_launch = Some(LaneLaunch::Subscription(command)),
+                Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } }) => {
+                    self.fail_queued(run.run_id, RunFailure::SessionUnavailable).await?;
+                    return Ok(self.store.get_agent_run(run.run_id).await?.run);
+                }
+                Err(error) => return Err(error),
+            }
         }
         match self.dispatch(run.clone(), launch, account_lease, lane_launch).await {
             Err(Error::AgentRun {
@@ -2727,8 +2743,7 @@ impl RunServices {
         if !matches!(record.run.state, RunState::Paused | RunState::Idle) {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
-        let launch = self
-            .launch
+        self.launch
             .resolve(LOCAL_TASK_PROFILE)
             .map_err(|_| launch_unavailable(record.run.required_isolation))?;
         self.validate_guest_launch(record.run.required_isolation)?;
@@ -2745,64 +2760,21 @@ impl RunServices {
         let output_capacity = MAX_RETAINED_RUN_OUTPUTS
             .checked_sub(retained + preserving)
             .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?;
-        let capacity = self.dispatch_capacity(&record)?;
-        let (active, repository_active) =
-            active_run_counts(self.store.as_ref(), &record.run.repository_id).await?;
-        if active >= self.capacity.min(self.leases.capacity())
-            || (capacity > 0 && active >= capacity)
-            || repository_active > 0
-        {
-            return Err(run_error(AgentRunError::Capacity));
-        }
+        self.dispatch_capacity(&record)?;
         if self.worktree_changed(&record) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        if self.owner_live(&record)? {
-            return Err(self.owner_conflict(&record)?);
-        }
-        let (account_lease, mut lane_launch) =
-            self.acquire_account(&record)?.ok_or_else(|| run_error(AgentRunError::Capacity))?;
-        if let Some(session) = record.resume_session_id.as_ref() {
-            let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
-                return Err(run_error(AgentRunError::SessionUnavailable {
-                    run_id: run_id.to_hex(),
-                }));
-            };
-            let model = command.input.provider_model().cloned().ok_or_else(|| {
-                run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() })
-            })?;
-            let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
-            let driver: Box<dyn AgentCliDriver> = match tool {
-                AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model.clone())),
-                AccountToolKind::Codex => Box::new(CodexDriver::new(model.clone(), None)),
-            };
-            let wake_input = inbox_wake_input(model.clone())?;
-            let request =
-                AgentLaunchRequest::new(wake_input, vec![model], command.environment.clone())?;
-            lane_launch = Some(LaneLaunch::Subscription(
-                driver.resume_session(session, &AgentResumeRequest::new(request)).await?,
-            ));
-        }
-        let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
-        let admission = Arc::new(self.scope.admit(&path)?);
+        let source = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
+        let admission = self.scope.admit(&source)?;
         if admission.common() != Path::new(&record.run.repository_id)
-            || admission.canonical() != path
+            || admission.canonical() != source
         {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
-        let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
-        let worktree_path = agent_worktree_path(&repository_path, run_id)?;
-        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
-        let permit = Arc::new(
-            gate.acquire_run_lease(
-                Arc::clone(&admission),
-                &owner,
-                &record.task_ref,
-                &worktree_path,
-            )
-            .map_err(map_lease_conflict)?,
-        );
+        self.scope.validate_repository_admission(&admission)?;
+        if self.owner_live(&record)? {
+            return Err(self.owner_conflict(&record)?);
+        }
         let resume_at_ms = now_ms()?.max(record.run.updated_at_ms);
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.resume_before_transition {
@@ -2815,14 +2787,16 @@ impl RunServices {
         {
             self.store.record_agent_run_inbox_wake(run_id, delivery_id, revision).await?;
         }
-        let queued = self
-            .lifecycle
-            .resume(
+        let (queued, step) =
+            apply_run_transition(&record, &RunTransition::ResumeQueued, resume_at_ms)?;
+        self.store
+            .transition_agent_run_reserving_output(
                 run_id,
                 revision,
-                RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
-                resume_at_ms,
+                queued.clone(),
+                step,
                 output_capacity,
+                retain_unread,
             )
             .await?;
         if retain_unread {
@@ -2845,8 +2819,10 @@ impl RunServices {
             gate.release.notified().await;
         }
         self.paused_proofs.lock().await.remove(&run_id);
-        let grant = RunGrant { permit, admission, repository_path, owner };
-        self.dispatch_with_permit(queued.run, launch, grant, account_lease, lane_launch).await
+        self.start_queue_worker();
+        self.queue_notify.notify_one();
+        self.drain_queue_locked(Some(run_id)).await?;
+        Ok(self.store.get_agent_run(run_id).await?.run)
     }
 
     pub async fn events_since(
@@ -3211,8 +3187,21 @@ impl RunServices {
     async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.state == RunState::Queued {
-            transition_record_async(self.store.as_ref(), &current, RunTransition::Failed(failure))
+            let failed = transition_record_async(
+                self.store.as_ref(),
+                &current,
+                RunTransition::Failed(failure),
+            )
+            .await?;
+            if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
+                let current = self.store.get_agent_run(run_id).await?;
+                transition_record_async(
+                    self.store.as_ref(),
+                    &current,
+                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                )
                 .await?;
+            }
             #[cfg(feature = "test-support")]
             self.state_notify.notify_waiters();
         }
@@ -3386,6 +3375,7 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Cancelling));
         }
         if matches!(action, Control::Cancel) && record.run.state == RunState::Queued {
+            self.admit_record(&record)?;
             transition_record_async(self.store.as_ref(), &record, RunTransition::CancelRequested)
                 .await?;
             let intent = self.store.get_agent_run(run_id).await?;
@@ -3393,6 +3383,17 @@ impl RunServices {
                 transition_record_async(self.store.as_ref(), &intent, RunTransition::Cancelled)
                     .await?;
             self.queue_notify.notify_one();
+            if cancelled.worktree_id.is_some()
+                && cancelled.disposition == WorktreeDisposition::Active
+            {
+                let current = self.store.get_agent_run(run_id).await?;
+                return transition_record_async(
+                    self.store.as_ref(),
+                    &current,
+                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                )
+                .await;
+            }
             return Ok(cancelled);
         }
         if matches!(action, Control::Cancel)

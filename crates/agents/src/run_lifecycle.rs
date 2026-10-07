@@ -784,11 +784,7 @@ pub enum RunTransition {
     Started(IsolationClass),
     PauseRequested,
     Paused,
-    Resume {
-        lease_id: String,
-        fence: RepositoryLeaseFence,
-        owner_instance_id: String,
-    },
+    ResumeQueued,
     CancelRequested,
     Cancelled,
     Completed,
@@ -828,7 +824,7 @@ pub fn apply_run_transition(
         (Preparing, RunTransition::Started(_)) => (Running, RunStepKind::RunnerStart),
         (Running, RunTransition::PauseRequested) => (Pausing, RunStepKind::Pause),
         (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
-        (Paused | Idle, RunTransition::Resume { .. }) => (Queued, RunStepKind::Reconcile),
+        (Paused | Idle, RunTransition::ResumeQueued) => (Queued, RunStepKind::Reconcile),
         (
             Queued | Preparing | Running | Idle | Paused | RecoveryBlocked | WaitingForAccount,
             RunTransition::CancelRequested,
@@ -913,17 +909,11 @@ pub fn apply_run_transition(
             }
             next.run.actual_isolation = Some(*isolation);
         }
-        RunTransition::Resume { lease_id, fence, owner_instance_id } => {
-            if lease_id.is_empty() || owner_instance_id.is_empty() {
-                return Err(run_error(AgentRunError::InvalidRequest));
-            }
-            if current.lease_fence.is_some_and(|previous| fence.get() <= previous) {
-                return Err(fenced(&current.run));
-            }
+        RunTransition::ResumeQueued => {
             next.run.attempt = increment_attempt(next.run.attempt)?;
-            next.lease_id = Some(lease_id.clone());
-            next.lease_fence = Some(fence.get());
-            next.owner_instance_id = Some(owner_instance_id.clone());
+            next.lease_id = None;
+            next.lease_fence = None;
+            next.owner_instance_id = None;
             next.run.actual_isolation = None;
             next.run.failure = None;
         }
@@ -1512,52 +1502,6 @@ impl RunLifecycle {
                 .await;
         }
         self.transition(run_id, intent.run.revision, RunTransition::Paused, now_ms).await
-    }
-
-    pub async fn resume<P: RepositoryLeasePermit + Sync + 'static>(
-        &self,
-        run_id: AgentRunId,
-        revision: u64,
-        scope: RepositoryLeaseScope<'_, P>,
-        now_ms: i64,
-        output_capacity: usize,
-    ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
-        if !matches!(current.run.state, RunState::Paused | RunState::Idle) {
-            return Err(invalid_transition(
-                current.run.state,
-                &RunTransition::Resume {
-                    lease_id: String::new(),
-                    fence: scope.permit.grant().record().fence(),
-                    owner_instance_id: String::new(),
-                },
-            ));
-        }
-        self.check_reconcile_permit(&current, scope.permit.as_ref())?;
-        self.inspect_worktree(&current, &scope).await?;
-        let (next, step) = apply_run_transition(
-            &current,
-            &RunTransition::Resume {
-                lease_id: scope.permit.grant().record().holder().lease_id().to_hex(),
-                fence: scope.permit.grant().record().fence(),
-                owner_instance_id: scope.permit.grant().record().holder().owner().to_owned(),
-            },
-            now_ms,
-        )?;
-        self.store
-            .transition_agent_run_reserving_output(
-                run_id,
-                revision,
-                next.clone(),
-                step,
-                output_capacity,
-                current.run.state == RunState::Idle,
-            )
-            .await?;
-        Ok(next)
     }
 
     pub async fn reconcile_one<P: RepositoryLeasePermit + Sync + 'static>(

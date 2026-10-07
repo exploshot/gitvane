@@ -127,11 +127,7 @@ fn events() -> Vec<RunTransition> {
         RunTransition::Started(IsolationClass::DirectProcess),
         RunTransition::PauseRequested,
         RunTransition::Paused,
-        RunTransition::Resume {
-            lease_id: LEASE_ID.to_owned(),
-            fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
-            owner_instance_id: OWNER.to_owned(),
-        },
+        RunTransition::ResumeQueued,
         RunTransition::CancelRequested,
         RunTransition::Cancelled,
         RunTransition::Completed,
@@ -782,17 +778,15 @@ fn pause_resume_and_cancel_keep_identity_and_advance_attempts() {
         .expect("pause intent");
     let (paused, _) =
         apply_run_transition(&pausing, &RunTransition::Paused, NEXT_TIME).expect("paused");
-    let resumed = RunTransition::Resume {
-        lease_id: LEASE_ID.to_owned(),
-        fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
-        owner_instance_id: OWNER.to_owned(),
-    };
+    let resumed = RunTransition::ResumeQueued;
     let (queued, _) = apply_run_transition(&paused, &resumed, NEXT_TIME).expect("resumed");
     assert_eq!(queued.run.run_id, running.run.run_id);
     assert_eq!(queued.run.worktree_id, running.run.worktree_id);
     assert_eq!(queued.run.worktree_path, running.run.worktree_path);
     assert_eq!(queued.run.attempt.value(), running.run.attempt.value() + 1);
-    assert_eq!(queued.lease_fence, Some(NEXT_FENCE));
+    assert!(queued.lease_id.is_none());
+    assert!(queued.lease_fence.is_none());
+    assert!(queued.owner_instance_id.is_none());
     assert_eq!(queued.run.state, RunState::Queued);
     let (cancelling, _) = apply_run_transition(&queued, &RunTransition::CancelRequested, NEXT_TIME)
         .expect("cancel intent");

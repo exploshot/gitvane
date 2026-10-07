@@ -2,7 +2,10 @@ use clap::Parser;
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, views};
 use serde_json::{Value, json};
-use shared_types::{DeleteRemoteBranchOutcome, PushOutcome, PushWarning, Worktree};
+use shared_types::{
+    DeleteRemoteBranchOutcome, PushOutcome, PushWarning, SubmoduleIssue, SubmoduleIssueReason,
+    SubmoduleListing, SubmoduleTruncation, Worktree,
+};
 use std::process::Command as Process;
 use unicode_width::UnicodeWidthStr;
 
@@ -87,6 +90,28 @@ fn empty_and_missing_values_are_explicit() {
     let output = views::worktrees(&result(vec![detached]));
     assert!(output.contains("(no branch)"));
     assert!(output.contains("(none)"));
+}
+
+#[test]
+fn empty_submodule_listings_with_issues_or_truncation_are_incomplete() {
+    let mut listing =
+        SubmoduleListing { entries: Vec::new(), truncation: None, issues: Vec::new() };
+    assert_eq!(views::submodules(&listing), "Submodules\nNo submodules.\n");
+
+    listing
+        .issues
+        .push(SubmoduleIssue { path: None, reason: SubmoduleIssueReason::GitmodulesMalformed });
+    let issued = views::submodules(&listing);
+    assert!(issued.contains("unavailable or incomplete"), "{issued}");
+    assert!(issued.contains("Metadata issues: 1"), "{issued}");
+    assert!(!issued.contains("No submodules."), "{issued}");
+
+    listing.issues.clear();
+    listing.truncation = Some(SubmoduleTruncation::MetadataBudgetExhausted);
+    let truncated = views::submodules(&listing);
+    assert!(truncated.contains("unavailable or incomplete"), "{truncated}");
+    assert!(truncated.contains("Listing truncated."), "{truncated}");
+    assert!(!truncated.contains("No submodules."), "{truncated}");
 }
 
 #[test]

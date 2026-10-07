@@ -50,6 +50,7 @@ const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
+const SUBPROJECT_SYMLINK_COMPONENT: &str = "subproject path contains a symlink component";
 const CURRENT_DIRECTORY_PATHSPEC: &str = ".";
 const CURRENT_DIRECTORY_PREFIX: &str = "./";
 
@@ -157,6 +158,13 @@ impl Target {
     pub fn path_argument(&self, value: &str) -> Result<String, Failure> {
         match self {
             Self::Local(local) => local.path_argument(value),
+            Self::Remote(_) => Ok(normalized_remote_pathspec(value)),
+        }
+    }
+
+    pub fn subproject_path_argument(&self, value: &str) -> Result<String, Failure> {
+        match self {
+            Self::Local(local) => local.subproject_path_argument(value),
             Self::Remote(_) => Ok(normalized_remote_pathspec(value)),
         }
     }
@@ -348,6 +356,69 @@ impl Local {
         let relative = canonical.strip_prefix(&self.path).map_err(|_| {
             Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
         })?;
+        relative.to_str().map(str::to_owned).ok_or_else(|| {
+            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
+        })
+    }
+
+    fn subproject_path_argument(&self, value: &str) -> Result<String, Failure> {
+        let supplied = Path::new(value);
+        let argument = if supplied.is_absolute() {
+            supplied
+                .strip_prefix(&self.path)
+                .map_err(|_| Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })?
+                .to_path_buf()
+        } else {
+            self.invocation_directory
+                .strip_prefix(&self.path)
+                .map_err(|_| Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })?
+                .join(supplied)
+        };
+        let mut relative = PathBuf::new();
+        for component in argument.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !relative.pop() {
+                        return Err(Error::Validation {
+                            reason: PATH_OUTSIDE_REPOSITORY.to_owned(),
+                        }
+                        .into());
+                    }
+                }
+                Component::Normal(segment) => {
+                    relative.push(segment);
+                    let candidate = self.path.join(&relative);
+                    match candidate.symlink_metadata() {
+                        Ok(metadata) if metadata.file_type().is_symlink() => {
+                            return Err(Error::Validation {
+                                reason: SUBPROJECT_SYMLINK_COMPONENT.to_owned(),
+                            }
+                            .into());
+                        }
+                        Ok(_) => {}
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                ErrorKind::NotFound | ErrorKind::NotADirectory
+                            ) => {}
+                        Err(error) => {
+                            return Err(Error::Repo {
+                                operation: PATH_ARGUMENT_OPERATION,
+                                path: Some(candidate),
+                                detail: error.to_string(),
+                            }
+                            .into());
+                        }
+                    }
+                }
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(
+                        Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() }.into()
+                    );
+                }
+            }
+        }
         relative.to_str().map(str::to_owned).ok_or_else(|| {
             Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
         })

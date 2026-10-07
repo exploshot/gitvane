@@ -2,6 +2,7 @@ use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
+use serde::Serialize;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -15,6 +16,37 @@ const INIT_COMPLETE: &str = "Initialized submodule";
 const SYNC_URL_COMPLETE: &str = "Synchronized submodule URL";
 const UPDATE_COMPLETE: &str = "Updated submodule";
 const REMOVE_COMPLETE: &str = "Removed submodule";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmoduleMutationData {
+    path: String,
+    outcome: SubmoduleMutationOutcome,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum SubmoduleMutationOutcome {
+    Initialized,
+    UrlSynchronized,
+    UpdatedToRecordedCommit,
+    Removed,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum SubmoduleMutationOperation {
+    InitSubmodule,
+    SyncSubmoduleUrl,
+    UpdateSubmoduleToRecordedCommit,
+    RemoveSubmodule,
+}
+
+#[derive(Serialize)]
+struct SubmoduleMutationReply {
+    operation: SubmoduleMutationOperation,
+    data: SubmoduleMutationData,
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum SubmoduleCommand {
@@ -57,7 +89,7 @@ pub async fn run(command: SubmoduleCommand, target: &Target) -> Result<Output, F
             Output::new(LIST_COMMAND, &result, views::submodules(listing))
         }
         SubmoduleCommand::Inspect { path } => {
-            let submodule_path = target.path_argument(&path)?;
+            let submodule_path = target.subproject_path_argument(&path)?;
             let result = target.read(ReadOperation::SubmoduleInspection { submodule_path }).await?;
             let ReadResult::SubmoduleInspection(inspection) = &result else {
                 return Err(result_mismatch(INSPECT_COMMAND));
@@ -98,18 +130,29 @@ async fn mutate(
     complete: &'static str,
     operation: impl FnOnce(String) -> MutationOperation,
 ) -> Result<Output, Failure> {
-    let submodule_path = target.path_argument(&path)?;
+    let submodule_path = target.subproject_path_argument(&path)?;
     let result = target.mutate(operation(submodule_path.clone())).await?;
-    let matched = matches!(
-        (&result, command),
-        (MutationResult::InitSubmodule(_), INIT_COMMAND)
-            | (MutationResult::SyncSubmoduleUrl(_), SYNC_URL_COMMAND)
-            | (MutationResult::UpdateSubmoduleToRecordedCommit(_), UPDATE_COMMAND)
-            | (MutationResult::RemoveSubmodule(_), REMOVE_COMMAND)
-    );
-    if !matched {
-        return Err(result_mismatch(command));
-    }
+    let (operation, outcome) = match (&result, command) {
+        (MutationResult::InitSubmodule(_), INIT_COMMAND) => {
+            (SubmoduleMutationOperation::InitSubmodule, SubmoduleMutationOutcome::Initialized)
+        }
+        (MutationResult::SyncSubmoduleUrl(_), SYNC_URL_COMMAND) => (
+            SubmoduleMutationOperation::SyncSubmoduleUrl,
+            SubmoduleMutationOutcome::UrlSynchronized,
+        ),
+        (MutationResult::UpdateSubmoduleToRecordedCommit(_), UPDATE_COMMAND) => (
+            SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
+            SubmoduleMutationOutcome::UpdatedToRecordedCommit,
+        ),
+        (MutationResult::RemoveSubmodule(_), REMOVE_COMMAND) => {
+            (SubmoduleMutationOperation::RemoveSubmodule, SubmoduleMutationOutcome::Removed)
+        }
+        _ => return Err(result_mismatch(command)),
+    };
     let human = format!("{complete} {}\n", views::sanitize(&submodule_path));
-    Output::new(command, &result, human)
+    let reply = SubmoduleMutationReply {
+        operation,
+        data: SubmoduleMutationData { path: submodule_path, outcome },
+    };
+    Output::new(command, &reply, human)
 }

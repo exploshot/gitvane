@@ -7,6 +7,7 @@ use shared_types::{
 const TITLE: &str = "Submodules";
 const HEADERS: [&str; 3] = ["PATH", "REMOTE", "PRESENCE"];
 const NO_SUBMODULES: &str = "Submodules\nNo submodules.\n";
+const INCOMPLETE_SUBMODULES: &str = "Submodules\nSubmodule listing unavailable or incomplete.\n";
 const REMOTE_UNAVAILABLE: &str = "unavailable";
 const UNDECLARED: &str = "undeclared";
 const MISSING: &str = "missing";
@@ -20,7 +21,11 @@ const ISSUES: &str = "Metadata issues";
 
 pub fn list(listing: &SubmoduleListing) -> String {
     let mut output = if listing.entries.is_empty() {
-        NO_SUBMODULES.to_owned()
+        if listing.truncation.is_some() || !listing.issues.is_empty() {
+            INCOMPLETE_SUBMODULES.to_owned()
+        } else {
+            NO_SUBMODULES.to_owned()
+        }
     } else {
         let rows = listing.entries.iter().map(row).collect();
         render_table(TITLE, HEADERS, rows)

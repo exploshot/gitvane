@@ -50,7 +50,7 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
             Output::new(LIST_COMMAND, &result, views::subtrees(listing))
         }
         SubtreeCommand::Add { prefix, remote_url, git_ref, squash } => {
-            let prefix = target.path_argument(&prefix)?;
+            let prefix = target.subproject_path_argument(&prefix)?;
             let request = SubtreeAddRequest { prefix, remote_url, git_ref, squash };
             let result = target.mutate(MutationOperation::AddSubtree { request }).await?;
             let MutationResult::AddSubtree(entry) = &result else {
@@ -59,7 +59,7 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
             Output::new(ADD_COMMAND, &result, views::subtree_entry(ADD_COMPLETE, entry))
         }
         SubtreeCommand::Pull { prefix, remote_url, git_ref, squash } => {
-            let prefix = target.path_argument(&prefix)?;
+            let prefix = target.subproject_path_argument(&prefix)?;
             let request = SubtreePullRequest { prefix, remote_url, git_ref, squash };
             let result = target.mutate(MutationOperation::PullSubtree { request }).await?;
             let MutationResult::PullSubtree(entry) = &result else {

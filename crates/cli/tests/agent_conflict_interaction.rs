@@ -285,9 +285,6 @@ async fn recorded_proposal(
     resolution_path: &str,
 ) -> AgentRunId {
     let root = fixture.temp.path().join("app-data");
-    let resources = fixture.temp.path().join("mounted-appimage/usr/lib/GitVane");
-    std::fs::create_dir_all(resources.join("guest-image")).unwrap();
-    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture").unwrap();
     let store = store::open_app_sql_store(&root).unwrap();
     let run_id = AgentRunId::from_bytes([seed; 16]);
     let identity = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
@@ -613,6 +610,9 @@ async fn conflict_host_ignores_unfinished_run_from_another_repository() {
 async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
     let fixture = common::repository();
     let root = fixture.temp.path().join("app-data");
+    let resources = fixture.temp.path().join("mounted-appimage/usr/lib/GitVane");
+    std::fs::create_dir_all(resources.join("guest-image")).unwrap();
+    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture").unwrap();
     let store = Arc::new(store::open_app_sql_store(&root).unwrap());
     let path = fixture.path.clone();
     let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();

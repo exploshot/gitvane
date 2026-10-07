@@ -1,5 +1,5 @@
 use crate::repository_scope::RepositoryAdmission;
-use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags, flock, openat, renameat, unlinkat};
+use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags, flock, open, openat, renameat, unlinkat};
 use rustix::io::Errno;
 use shared_errors::{Error, Result};
 use shared_types::agent_lease::{
@@ -27,6 +27,12 @@ const PUBLICATION_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
 const PUBLICATION_LOCK_RETRY: Duration = Duration::from_millis(10);
 
 pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
+    let result = listed_worker_pinned(admission);
+    verify_current_path_identity(admission)?;
+    result
+}
+
+fn listed_worker_pinned(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
     let directory = worker_metadata_directory(admission)?;
     let publication_descriptor = openat(
         &directory,
@@ -160,6 +166,7 @@ pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> R
     let prepared = (|| -> Result<()> {
         file.write_all(lease_id.as_bytes()).map_err(|_| unavailable())?;
         file.sync_all().map_err(|_| unavailable())?;
+        verify_current_path_identity(admission)?;
         renameat(&directory, temporary.as_str(), &directory, STOP_REQUEST)
             .map_err(|_| unavailable())
     })();
@@ -209,6 +216,7 @@ fn validate_stop_request(bytes: &[u8]) -> Result<()> {
 }
 
 fn worker_metadata_directory(admission: &RepositoryAdmission) -> Result<File> {
+    verify_current_path_identity(admission)?;
     let gitdir = admission.gitdir();
     let common = admission.common();
     if gitdir != common && gitdir.parent() != Some(common.join(WORKTREE_ADMIN_DIRECTORY).as_path())
@@ -216,6 +224,23 @@ fn worker_metadata_directory(admission: &RepositoryAdmission) -> Result<File> {
         return Err(unavailable());
     }
     admission.pinned_gitdir().map_err(|_| unavailable())
+}
+
+fn verify_current_path_identity(admission: &RepositoryAdmission) -> Result<()> {
+    let current = admission.local().canonicalize().map_err(|_| unavailable())?;
+    if current != admission.canonical() {
+        return Err(unavailable());
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let directory = File::from(open(&current, flags, Mode::empty()).map_err(|_| unavailable())?);
+    if !admission.matches_directory(&directory).map_err(|_| unavailable())? {
+        return Err(unavailable());
+    }
+    let path = current.to_str().ok_or_else(unavailable)?;
+    if git_engine::repository_metadata(path).map_err(|_| unavailable())? != *admission.metadata() {
+        return Err(unavailable());
+    }
+    Ok(())
 }
 
 fn unavailable() -> Error {

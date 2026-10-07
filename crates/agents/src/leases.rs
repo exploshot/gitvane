@@ -44,7 +44,7 @@ pub trait WorktreeAuthority: Send + Sync {
     fn inspected_directory(&self) -> Option<&File> {
         None
     }
-    fn advisory_directory(&self) -> Option<&Path> {
+    fn advisory_directory(&self) -> Option<&File> {
         None
     }
 }
@@ -139,7 +139,7 @@ impl WorktreeHandle {
     pub(crate) fn directory(&self) -> Arc<File> {
         Arc::clone(&self.directory)
     }
-    pub(crate) fn advisory_directory(&self) -> Option<&Path> {
+    pub(crate) fn advisory_directory(&self) -> Option<&File> {
         self.authority.advisory_directory()
     }
 }

@@ -152,7 +152,7 @@ impl ContainedWorkerBackend for EscapedBackend {
     }
 }
 
-struct Authority(PathBuf, Option<PathBuf>);
+struct Authority(PathBuf, Option<std::fs::File>);
 impl WorktreeAuthority for Authority {
     fn canonical_path(&self) -> &Path {
         &self.0
@@ -160,8 +160,8 @@ impl WorktreeAuthority for Authority {
     fn common_repository_path(&self) -> &Path {
         &self.0
     }
-    fn advisory_directory(&self) -> Option<&Path> {
-        self.1.as_deref()
+    fn advisory_directory(&self) -> Option<&std::fs::File> {
+        self.1.as_ref()
     }
     fn validate(&self) -> LeaseResult<()> {
         Ok(())
@@ -1252,7 +1252,10 @@ async fn advisory_release_failure_keeps_process_exit_and_output() {
     std::fs::create_dir(&advisory).unwrap();
     let worktree = fixture
         .service
-        .register_worktree(Arc::new(Authority(fixture.authority.0.clone(), Some(advisory.clone()))))
+        .register_worktree(Arc::new(Authority(
+            fixture.authority.0.clone(),
+            Some(std::fs::File::open(&advisory).unwrap()),
+        )))
         .unwrap();
     let (process, mut output) = start_owned_process(
         fixture.service.clone(),

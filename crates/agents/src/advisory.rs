@@ -1,6 +1,6 @@
 use crate::{LeaseId, LeaseService, LeaseSnapshot, LeaseStatus};
 use rustix::fs::{
-    AtFlags, FlockOperation, Mode, OFlags, flock, linkat, open, openat, renameat, unlinkat,
+    AtFlags, FlockOperation, Mode, OFlags, flock, linkat, openat, renameat, unlinkat,
 };
 use rustix::io::Errno;
 use shared_errors::AgentLeaseAdvisoryError;
@@ -11,7 +11,6 @@ use shared_types::agent_lease::{
 };
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -36,17 +35,11 @@ impl AdvisoryPublication {
         self.active = false;
     }
     pub(crate) fn new(
-        path: &Path,
+        directory: &File,
         service: &LeaseService,
         lease_id: LeaseId,
     ) -> WorkerResult<Self> {
-        let descriptor = open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(fault)?;
-        let directory = File::from(descriptor);
+        let directory = directory.try_clone().map_err(fault)?;
         let publication_lock = lock_directory(&directory)?;
         let owner_descriptor = openat(
             &directory,

@@ -26,7 +26,7 @@ const PUBLICATION_WAIT_CHECK: Duration = Duration::from_millis(250);
 const LIST_RESULT_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[test]
-fn worker_control_stays_in_admitted_gitdir_after_repository_path_swap() {
+fn worker_control_reports_unavailable_after_repository_path_swap() {
     let root = tempfile::tempdir().unwrap();
     let repository_path = root.path().join("repository");
     let replacement_path = root.path().join("replacement");
@@ -60,15 +60,22 @@ fn worker_control_stays_in_admitted_gitdir_after_repository_path_swap() {
     std::fs::rename(&repository_path, &parked_path).unwrap();
     std::fs::rename(&replacement_path, &repository_path).unwrap();
 
-    assert_eq!(listed_worker(&admission).unwrap().unwrap().lease_id, VALID_LEASE_ID);
-    request_worker_stop(&admission, VALID_LEASE_ID).unwrap();
-    assert!(worker_stop_requested(&admission, VALID_LEASE_ID).unwrap());
-    assert_eq!(
-        std::fs::read(parked_path.join(".git").join(STOP_REQUEST_FILE)).unwrap(),
-        VALID_LEASE_ID.as_bytes()
-    );
-    assert!(!repository_path.join(".git").join(ADVISORY_LOCK_FILE).exists());
+    assert!(matches!(
+        listed_worker(&admission),
+        Err(Error::Validation { reason }) if reason == WORKER_CONTROL_UNAVAILABLE
+    ));
+    assert!(matches!(
+        request_worker_stop(&admission, VALID_LEASE_ID),
+        Err(Error::Validation { reason }) if reason == WORKER_CONTROL_UNAVAILABLE
+    ));
+    assert!(matches!(
+        worker_stop_requested(&admission, VALID_LEASE_ID),
+        Err(Error::Validation { reason }) if reason == WORKER_CONTROL_UNAVAILABLE
+    ));
+    assert!(!parked_path.join(".git").join(STOP_REQUEST_FILE).exists());
+    assert!(!parked_path.join(".git").join(ADVISORY_LOCK_FILE).exists());
     assert!(!repository_path.join(".git").join(STOP_REQUEST_FILE).exists());
+    assert!(!repository_path.join(".git").join(ADVISORY_LOCK_FILE).exists());
 }
 
 #[test]

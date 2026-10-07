@@ -1,14 +1,16 @@
 #![cfg(unix)]
 use agents::{
-    LeaseError, LeaseId, LeaseService, RepositoryLeaseAcquire, RepositoryLeaseBackend,
+    LeaseClock, LeaseError, LeaseId, LeaseService, RepositoryLeaseAcquire, RepositoryLeaseBackend,
     RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseStatus, SystemLeaseClock,
+    WorkerTiming, start_owned_worker,
 };
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -33,6 +35,88 @@ const HANDOFF_PARSE_TEST_NAME: &str =
     "lease_gate::handoff_numeric_values_propagate_parse_failures_as_typed_refusals";
 const HANDOFF_PARSE_TEST_MARKER: &str = "handoff parse refusal checked";
 const SECOND_RUN_ID: &str = "0123456789abcdef0123456789abcdee";
+const PUBLICATION_SWAP_CLOCK_CALL: usize = 2;
+const PUBLICATION_OBSERVATION_CLOCK_CALL: usize = 4;
+const PUBLICATION_SWAP_TIMEOUT: Duration = Duration::from_secs(5);
+const PUBLICATION_WORKER_TTL: Duration = Duration::from_secs(60);
+const PUBLICATION_HEARTBEAT: Duration = Duration::from_secs(20);
+const PUBLICATION_ADVISORY_FILE: &str = "gitvane-lease.json";
+
+struct PublicationSwapClock {
+    calls: AtomicUsize,
+    entered: mpsc::Sender<usize>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl LeaseClock for PublicationSwapClock {
+    fn now(&self) -> Duration {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if call == PUBLICATION_SWAP_CLOCK_CALL || call == PUBLICATION_OBSERVATION_CLOCK_CALL {
+            self.entered.send(call).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+        }
+        Duration::ZERO
+    }
+}
+
+#[tokio::test]
+async fn launch_publishes_to_admitted_gitdir_after_publication_time_path_swap() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    let replacement = root.path().join("replacement");
+    let parked = root.path().join("parked");
+    git2::Repository::init(&repository).unwrap();
+    git2::Repository::init(&replacement).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository).unwrap(),
+            &repository,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&repository).unwrap());
+    let (entered_sender, entered_receiver) = mpsc::channel();
+    let (release_sender, release_receiver) = mpsc::channel();
+    let clock = PublicationSwapClock {
+        calls: AtomicUsize::new(0),
+        entered: entered_sender,
+        release: Mutex::new(release_receiver),
+    };
+    let leases = Arc::new(LeaseService::new(1, Arc::new(clock)).unwrap());
+    let gate = LeaseMutationAdmission::new(scope, Arc::clone(&leases));
+    let worktree = gate.admit_worktree(admission).unwrap();
+    let (launched_sender, launched_receiver) = mpsc::channel();
+    let launch = std::thread::spawn(move || {
+        let worker = start_owned_worker(
+            leases,
+            worktree,
+            "worker",
+            "task",
+            WorkerTiming { ttl: PUBLICATION_WORKER_TTL, heartbeat_interval: PUBLICATION_HEARTBEAT },
+            |_| Ok(()),
+        );
+        launched_sender.send(worker).unwrap();
+    });
+
+    assert_eq!(
+        entered_receiver.recv_timeout(PUBLICATION_SWAP_TIMEOUT).unwrap(),
+        PUBLICATION_SWAP_CLOCK_CALL
+    );
+    std::fs::rename(&repository, &parked).unwrap();
+    std::fs::rename(&replacement, &repository).unwrap();
+    release_sender.send(()).unwrap();
+    assert_eq!(
+        entered_receiver.recv_timeout(PUBLICATION_SWAP_TIMEOUT).unwrap(),
+        PUBLICATION_OBSERVATION_CLOCK_CALL
+    );
+    assert!(parked.join(".git").join(PUBLICATION_ADVISORY_FILE).is_file());
+    assert!(!repository.join(".git").join(PUBLICATION_ADVISORY_FILE).exists());
+    release_sender.send(()).unwrap();
+    let worker = launched_receiver.recv_timeout(PUBLICATION_SWAP_TIMEOUT).unwrap().unwrap();
+    assert!(worker.wait().await.is_err());
+    launch.join().unwrap();
+}
 
 #[test]
 fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {

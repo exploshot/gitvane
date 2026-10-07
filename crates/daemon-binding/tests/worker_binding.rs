@@ -855,6 +855,28 @@ async fn another_worktree_does_not_inherit_the_shared_worker_lease() -> TestResu
 }
 
 #[tokio::test]
+async fn unrelated_worktree_publication_lock_does_not_block_worker_list() -> TestResult {
+    let mut daemon = daemon().await?;
+    let first = daemon.agent(0)?;
+    let other = daemon.agent(1)?;
+    let lease = daemon.launched(&first, SLEEPER, "task-scoped-control", "scoped").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let metadata = git_engine::worktree_metadata_directory(
+        daemon.repository.agents[1].to_str().ok_or("worktree path")?,
+    )?;
+    let lock_path = metadata.join(ADVISORY_LOCK_FILE);
+    std::fs::write(&lock_path, b"")?;
+    let publication = std::fs::File::options().read(true).write(true).open(lock_path)?;
+    rustix::fs::flock(&publication, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+
+    assert!(daemon.listed(&other).await?.is_empty());
+    assert_eq!(daemon.listed(&first).await?.len(), 1);
+
+    drop(publication);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
 async fn remote_break_refuses_a_normal_repository_mutation_lease() -> TestResult {
     let daemon = daemon().await?;
     let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);

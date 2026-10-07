@@ -1,5 +1,9 @@
 use shared_errors::Error;
-use workspace_runtime::mutations::MutationResult;
+use shared_types::{
+    BranchContentEquivalence, BranchHygieneVerdict, BranchLandedEvidence, BranchRemovalOutcome,
+    BranchRemovalRequest, BranchRemovalUndo,
+};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadResult;
 
 const ORIGINAL_ACCESSOR_COUNT: usize = 71;
@@ -40,4 +44,38 @@ fn generated_accessors_preserve_values_and_mismatch_errors() {
         Err(Error::Validation { reason })
             if reason == "repository mutation response does not match its operation"
     ));
+}
+
+#[test]
+fn branch_removal_results_match_their_repository_operations() {
+    let remove = MutationOperation::RemoveBranchAndWorktree {
+        base_ref: "HEAD".to_owned(),
+        request: BranchRemovalRequest {
+            branch_name: "landed".to_owned(),
+            observed_tip_oid: "tip".to_owned(),
+            observed_verdict: BranchHygieneVerdict::Landed {
+                evidence: BranchLandedEvidence {
+                    equivalence: BranchContentEquivalence::Reachable,
+                    base_tip_oid: "tip".to_owned(),
+                    matched: Vec::new(),
+                },
+            },
+        },
+    };
+    let undo = MutationOperation::UndoBranchRemoval { branch_name: "landed".to_owned() };
+    let removed = MutationResult::RemoveBranchAndWorktree(BranchRemovalOutcome {
+        branch_name: "landed".to_owned(),
+        removed_worktree_path: None,
+        backup_ref: "refs/backup/landed".to_owned(),
+    });
+    let restored = MutationResult::UndoBranchRemoval(BranchRemovalUndo {
+        branch_name: "landed".to_owned(),
+        restored_tip_oid: "tip".to_owned(),
+    });
+    assert!(removed.matches(&remove));
+    assert!(restored.matches(&undo));
+    assert!(!removed.matches(&undo));
+    assert!(!restored.matches(&remove));
+    assert_eq!(removed.into_remove_branch_and_worktree().unwrap().branch_name, "landed");
+    assert_eq!(restored.into_undo_branch_removal().unwrap().restored_tip_oid, "tip");
 }

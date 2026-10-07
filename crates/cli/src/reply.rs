@@ -283,6 +283,7 @@ pub struct Output {
     pub command: &'static str,
     pub result: serde_json::Value,
     pub text: String,
+    pub(crate) content_digest: Option<String>,
     pub(crate) warning: Option<String>,
     stderr: Option<String>,
     exit_class: Option<ErrorClass>,
@@ -300,6 +301,7 @@ impl Output {
             command,
             result: to_value(result)?,
             text,
+            content_digest: None,
             warning: None,
             stderr: None,
             exit_class: None,
@@ -310,6 +312,11 @@ impl Output {
 
     pub fn with_exit_class(mut self, class: ErrorClass) -> Self {
         self.exit_class = Some(class);
+        self
+    }
+
+    pub(crate) fn with_content_digest(mut self, digest: String) -> Self {
+        self.content_digest = Some(digest);
         self
     }
 

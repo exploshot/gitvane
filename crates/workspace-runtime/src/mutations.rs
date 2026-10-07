@@ -7,8 +7,9 @@ use shared_errors::Error;
 use shared_types::history_purge::{PurgeReport, PurgeRequest};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
-    BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest, CommitOutcome,
-    CommitRequest, HunkSelection, JobId,
+    BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo, BranchRenameRequest,
+    BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest, CommitOutcome, CommitRequest,
+    HunkSelection, JobId,
 };
 use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
@@ -130,6 +131,13 @@ pub enum MutationOperation {
     CleanupBranch {
         candidate: git_engine::MergeCleanupCandidate,
         condition: git_engine::BranchCleanupCondition,
+    },
+    RemoveBranchAndWorktree {
+        base_ref: String,
+        request: BranchRemovalRequest,
+    },
+    UndoBranchRemoval {
+        branch_name: String,
     },
 
     AddWorktree {
@@ -328,6 +336,8 @@ pub enum MutationResult {
     AbortBranchIntegrationRebase(()),
     UndoBranchIntegration(BranchIntegrationOutcome),
     CleanupBranch(shared_types::MergeCleanup),
+    RemoveBranchAndWorktree(BranchRemovalOutcome),
+    UndoBranchRemoval(BranchRemovalUndo),
 
     AddWorktree(WorktreeState),
     AddWorktreeFromStart(WorktreeState),
@@ -419,6 +429,8 @@ impl MutationOperation {
             Self::AbortBranchIntegrationRebase { .. } => "abort_branch_integration_rebase",
             Self::UndoBranchIntegration { .. } => "undo_branch_integration",
             Self::CleanupBranch { .. } => "cleanup_branch",
+            Self::RemoveBranchAndWorktree { .. } => "remove_branch_and_worktree",
+            Self::UndoBranchRemoval { .. } => "undo_branch_removal",
             Self::AddWorktree { .. } => "add_worktree",
             Self::AddWorktreeFromStart { .. } => "add_worktree_from_start",
             Self::AddWorktreeAtRevision { .. } => "add_worktree_at_revision",
@@ -485,6 +497,8 @@ impl MutationResult {
         into_abort_native_rebase => AbortNativeRebase: CommitOutcome,
         into_continue_rebase_plan => ContinueRebase: RebaseExecution,
         into_resolve_merge_conflicts => ResolveConflicts: (),
+        into_remove_branch_and_worktree => RemoveBranchAndWorktree: BranchRemovalOutcome,
+        into_undo_branch_removal => UndoBranchRemoval: BranchRemovalUndo,
         into_abort_rebase => AbortRebase: RebaseRecovery,
         into_integrate_branches => IntegrateBranches: BranchIntegrationOutcome,
         into_resolve_branch_integration_conflicts => ResolveBranchIntegrationConflicts: (),
@@ -583,6 +597,11 @@ impl MutationResult {
                 )
                 | (Self::UndoBranchIntegration(_), MutationOperation::UndoBranchIntegration { .. })
                 | (Self::CleanupBranch(_), MutationOperation::CleanupBranch { .. })
+                | (
+                    Self::RemoveBranchAndWorktree(_),
+                    MutationOperation::RemoveBranchAndWorktree { .. }
+                )
+                | (Self::UndoBranchRemoval(_), MutationOperation::UndoBranchRemoval { .. })
                 | (Self::AddWorktree(_), MutationOperation::AddWorktree { .. })
                 | (Self::AddWorktreeFromStart(_), MutationOperation::AddWorktreeFromStart { .. })
                 | (Self::AddWorktreeAtRevision(_), MutationOperation::AddWorktreeAtRevision { .. })
@@ -850,6 +869,14 @@ fn dispatch_mutation(
         MutationOperation::ResolveConflicts { resolutions } => {
             git_engine::resolve_merge_conflicts(path, &resolutions)
                 .map(MutationResult::ResolveConflicts)
+        }
+        MutationOperation::RemoveBranchAndWorktree { base_ref, request } => {
+            git_engine::remove_branch_and_worktree(path, &base_ref, &request)
+                .map(MutationResult::RemoveBranchAndWorktree)
+        }
+        MutationOperation::UndoBranchRemoval { branch_name } => {
+            git_engine::undo_branch_removal(path, &branch_name)
+                .map(MutationResult::UndoBranchRemoval)
         }
         MutationOperation::AbortRebase { pause } => {
             git_engine::abort_rebase(path, pause).map(MutationResult::AbortRebase)

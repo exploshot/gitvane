@@ -1,5 +1,7 @@
 #![cfg(unix)]
 use daemon_binding::{RepositoryOperation, RepositoryResult};
+use gitvane_cli::commands::branch::{self, BranchCommand, HygieneCommand};
+use gitvane_cli::{GlobalArgs, Target};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::{MicroVmRefusal, MicroVmStage};
 use shared_types::AgentWorktreeLease;
@@ -44,6 +46,66 @@ const MARKER_LABEL: &str = "Marker helper";
 const IDLE_PROFILE: &str = "idle-helper";
 const IDLE_LABEL: &str = "Idle helper";
 const GROUP_WRITABLE_CONFIG_MODE: u32 = 0o775;
+
+#[tokio::test]
+async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
+    let fixture = Fixture::new();
+    let repository_path = fixture.root.join("repository");
+    let repository = git2::Repository::open(&repository_path).unwrap();
+    let head = repository.head().unwrap().peel_to_commit().unwrap();
+    repository.branch("landed", &head, false).unwrap();
+    let mut daemon = fixture.spawn(true);
+    let ready = fixture.ready(&mut daemon).await;
+    drop(ready);
+    let target = Target::open(&GlobalArgs {
+        remote: Some(fixture.runtime.clone()),
+        grant: Some(MAIN_LABEL.to_owned()),
+        ..GlobalArgs::default()
+    })
+    .await
+    .unwrap();
+    let report = branch::run(
+        BranchCommand::Hygiene {
+            command: None,
+            base: Some("HEAD".to_owned()),
+            cleanup: false,
+            dry_run: false,
+        },
+        &target,
+    )
+    .await
+    .unwrap();
+    let entries = report.result["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{}", report.result);
+    assert_eq!(entries[0]["branchName"], "landed");
+    let request = serde_json::json!({
+        "branchName": entries[0]["branchName"],
+        "observedTipOid": entries[0]["tipOid"],
+        "observedVerdict": entries[0]["verdict"]
+    })
+    .to_string();
+    let removed = branch::run(
+        BranchCommand::Hygiene {
+            command: Some(HygieneCommand::Remove {
+                base_ref: "HEAD".to_owned(),
+                request,
+                yes: true,
+            }),
+            base: None,
+            cleanup: false,
+            dry_run: false,
+        },
+        &target,
+    )
+    .await
+    .unwrap();
+    assert_eq!(removed.result["branchName"], "landed");
+    assert!(repository.find_branch("landed", git2::BranchType::Local).is_err());
+    target.close().await.unwrap();
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 struct Running(Child);

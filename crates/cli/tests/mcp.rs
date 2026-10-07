@@ -5,17 +5,18 @@ use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take
 use gitvane_cli::{
     Cli,
     mcp::{
-        MAX_ARGUMENTS, MAX_LINE_BYTES, MAX_PENDING_PREVIEW_RECEIPTS, MCP_LOG_PAGE_LIMIT,
-        MCP_OUTPUT_BUDGET_BYTES, bound_failure_reply, bound_output,
+        MAX_ARGUMENTS, MAX_LINE_BYTES, MAX_PENDING_PREVIEW_RECEIPTS, MAX_REQUEST_ID_BYTES,
+        MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES, bound_failure_reply, bound_output,
     },
     reply::{Output, Reply},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use shared_types::{BranchIntegrationOperation, BranchIntegrationRequest};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -30,6 +31,25 @@ const OVERSIZED_PREVIEW_BRANCH_PADDING: usize = 900;
 const INTEGRATION_RECEIPTS_PER_CANDIDATE: usize = 3;
 const LATE_PREVIEW_TARGET: &str = "refs/heads/zz-late-target";
 const PREVIEW_TARGET_LIMIT: usize = 1024;
+
+#[test]
+fn mcp_advertises_integration_receipts_and_paged_git_tools_together() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1542, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let integration = tools.iter().find(|tool| tool["name"] == "branch.integrate.run").unwrap();
+    assert!(
+        integration["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("preview_receipt"))
+    );
+    let rebase = tools.iter().find(|tool| tool["name"] == "git.rebase.parse").unwrap();
+    assert_eq!(rebase["inputSchema"]["properties"]["offset"]["type"], "integer");
+    assert_eq!(rebase["inputSchema"]["properties"]["contentDigest"]["type"], "string");
+}
 
 #[test]
 fn branch_integration_tools_are_advertised_with_confirmation() {
@@ -774,6 +794,434 @@ fn mcp_lease_take_cannot_bypass_integration_preview_receipts() {
     assert_eq!(fixture.repo.refname_to_id("refs/heads/main").unwrap(), fixture.head);
 }
 
+const INLINE_PATCH_BYTES: usize = 70 * 1024;
+const FILE_PATCH_BYTES: usize = 300 * 1024;
+const PREVIOUS_MCP_FRAME_BYTES: usize = 65_536;
+const INLINE_CONFLICT_COUNT: usize = 5;
+const INLINE_CONFLICT_BYTES: usize = git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES / 4;
+const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
+const READ_PAGE_BYTES: usize = 8 * 1024;
+const SHA256_HEX_BYTES: usize = 64;
+const MERGED_CONTENT_BYTE: u8 = b'x';
+#[cfg(unix)]
+const MCP_RESPONSE_TIMEOUT_MS: i32 = 5_000;
+
+#[test]
+fn mcp_patch_apply_accepts_large_inline_and_file_inputs() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let stdin = server.send(&json!({
+        "jsonrpc": "2.0", "id": 0, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"input_file": "-", "yes": true}}
+    }));
+    assert_eq!(stdin["error"]["code"], -32602);
+    let patch = format!(
+        "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+{}\n",
+        "x".repeat(FILE_PATCH_BYTES)
+    );
+    let input = fixture.path.join("mcp.patch");
+    std::fs::write(&input, &patch).unwrap();
+    let from_file = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"input_file": input.to_str().unwrap(), "yes": true}}
+    }));
+    assert_eq!(from_file["result"]["isError"], false, "{from_file}");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(),
+        format!("one\n{}\n", "x".repeat(FILE_PATCH_BYTES))
+    );
+    let original = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.reset(&original, git2::ResetType::Hard, None).unwrap();
+    let inline = patch.replace(&"x".repeat(FILE_PATCH_BYTES), &"y".repeat(INLINE_PATCH_BYTES));
+    assert!(inline.len() > PREVIOUS_MCP_FRAME_BYTES);
+    let from_inline = server.send(&json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"patch": inline, "yes": true}}
+    }));
+    assert_eq!(from_inline["result"]["isError"], false, "{from_inline}");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(),
+        format!("one\n{}\n", "y".repeat(INLINE_PATCH_BYTES))
+    );
+}
+
+#[test]
+fn mcp_patch_apply_returns_a_bounded_truthful_receipt_after_publication() {
+    const PATH_COUNT: usize = 700;
+    const MIN_PUBLISHED_PATHS: usize = 600;
+    const PATH_PADDING: usize = 140;
+
+    let fixture = common::repository();
+    let paths: Vec<_> = (0..PATH_COUNT)
+        .map(|index| format!("receipt-{index:04}-{}.txt", "x".repeat(PATH_PADDING)))
+        .collect();
+    let patch = paths
+        .iter()
+        .map(|path| {
+            format!(
+                "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+published\n"
+            )
+        })
+        .collect::<String>();
+    let mut server = Server::start(&fixture.path);
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1545, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"patch": patch, "yes": true}}
+    }));
+    let published = paths.iter().filter(|path| fixture.path.join(path).exists()).count();
+    assert!(published >= MIN_PUBLISHED_PATHS, "published {published} paths");
+    assert_eq!(published, PATH_COUNT);
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let receipt = &response["result"]["structuredContent"];
+    assert_eq!(receipt["status"], "success", "{response}");
+    assert_eq!(receipt["result"]["totalPathCount"], PATH_COUNT);
+    assert_eq!(receipt["result"]["truncated"], true);
+    let kept = receipt["result"]["appliedPaths"].as_array().unwrap();
+    assert!(!kept.is_empty());
+    assert!(kept.len() < PATH_COUNT);
+    for (actual, expected) in kept.iter().zip(&paths) {
+        assert_eq!(actual.as_str(), Some(expected.as_str()));
+    }
+    assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_rejects_oversized_serialized_request_id_before_patch_dispatch() {
+    const JSON_NUL_BYTES: usize = 6;
+    const JSON_STRING_QUOTES_BYTES: usize = 2;
+
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let patch = "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+published\n";
+    let id = "x".repeat(MCP_OUTPUT_BUDGET_BYTES);
+    assert!(serde_json::to_vec(&id).unwrap().len() > MAX_REQUEST_ID_BYTES);
+    let rejected = server.send_with_timeout(&json!({
+        "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"patch": patch, "yes": true}}
+    }));
+    assert_eq!(rejected["id"], Value::Null);
+    assert_eq!(rejected["error"]["code"], -32600);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(), "one\n");
+    let escaped_id = "\0".repeat(MAX_REQUEST_ID_BYTES / JSON_NUL_BYTES + 1);
+    assert!(escaped_id.len() < MAX_REQUEST_ID_BYTES);
+    assert!(serde_json::to_vec(&escaped_id).unwrap().len() > MAX_REQUEST_ID_BYTES);
+    let rejected_escaped = server.send(&json!({
+        "jsonrpc": "2.0", "id": escaped_id, "method": "initialize"
+    }));
+    assert_eq!(rejected_escaped["error"]["code"], -32600);
+    let largest_id = "x".repeat(MAX_REQUEST_ID_BYTES - JSON_STRING_QUOTES_BYTES);
+    assert_eq!(serde_json::to_vec(&largest_id).unwrap().len(), MAX_REQUEST_ID_BYTES);
+    let accepted = server.send(&json!({
+        "jsonrpc": "2.0", "id": largest_id, "method": "initialize"
+    }));
+    assert_eq!(accepted["id"], largest_id);
+    let recovered = server.send(&json!({"jsonrpc": "2.0", "id": 1542, "method": "initialize"}));
+    assert_eq!(recovered["result"]["serverInfo"]["name"], "gv");
+}
+
+#[test]
+fn mcp_file_inputs_require_regular_files_in_the_granted_repository() {
+    let fixture = common::repository();
+    let patch = "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+outside\n";
+    let outside = fixture.temp.path().join("outside.patch");
+    std::fs::write(&outside, patch).unwrap();
+    let (_, read) = json_in(&fixture.path, ["git", "file", "read", common::TRACKED]);
+    let save = fixture.temp.path().join("outside-save.json");
+    std::fs::write(
+        &save,
+        json!({
+            "path": common::TRACKED,
+            "content": "outside\n",
+            "version": read["result"]["version"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let conflicts = fixture.temp.path().join("outside-conflicts.json");
+    std::fs::write(&conflicts, "[]").unwrap();
+    let mut server = Server::start(&fixture.path);
+    for (id, name, path, yes) in [
+        (101, "git.patch.apply", &outside, true),
+        (102, "git.file.save", &save, false),
+        (103, "git.conflicts.resolve-plan", &conflicts, true),
+    ] {
+        let arguments = if yes {
+            json!({"input_file": path.to_str().unwrap(), "yes": true})
+        } else {
+            json!({"input_file": path.to_str().unwrap()})
+        };
+        let reply = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+        assert!(
+            reply["result"]["structuredContent"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("granted repository"),
+            "{reply}"
+        );
+    }
+    let directory = fixture.path.join("input-directory");
+    std::fs::create_dir(&directory).unwrap();
+    let directory_reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 104, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"input_file": directory.to_str().unwrap(), "yes": true}}
+    }));
+    assert_failure(&directory_reply["result"]["structuredContent"], "validation", "invalid_input");
+    assert!(
+        directory_reply["result"]["structuredContent"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("regular file"),
+        "{directory_reply}"
+    );
+    #[cfg(unix)]
+    {
+        let link = fixture.path.join("input-link.patch");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let linked = server.send(&json!({
+            "jsonrpc": "2.0", "id": 105, "method": "tools/call",
+            "params": {"name": "git.patch.apply", "arguments": {"input_file": link.to_str().unwrap(), "yes": true}}
+        }));
+        assert_failure(&linked["result"]["structuredContent"], "validation", "invalid_input");
+    }
+    let nested = take(
+        &mut server,
+        106,
+        &["git", "patch", "apply", "--input-file", outside.to_str().unwrap(), "--yes"],
+    );
+    assert_eq!(nested["result"]["isError"], true, "{nested}");
+    assert_failure(&nested["result"]["structuredContent"], "validation", "invalid_input");
+    assert_eq!(std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(), "one\n");
+}
+
+#[test]
+fn mcp_relative_file_input_uses_selected_repository_root_from_unrelated_directory() {
+    let fixture = common::repository();
+    let unrelated = tempfile::tempdir().unwrap();
+    let patch = "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+relative\n";
+    let input_name = "relative.patch";
+    std::fs::write(fixture.path.join(input_name), patch).unwrap();
+    let mut server = Server::start_in(&fixture.path, unrelated.path());
+    let applied = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {
+            "input_file": input_name, "yes": true
+        }}
+    }));
+    assert_eq!(applied["result"]["isError"], false, "{applied}");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(),
+        "one\nrelative\n"
+    );
+}
+
+#[test]
+fn mcp_rebase_plan_pages_require_the_original_input_digest() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(common::TRACKED), "two\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let head = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent])
+        .unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("user.name", common::AUTHOR).unwrap();
+    config.set_str("user.email", common::EMAIL).unwrap();
+    config.set_bool("commit.gpgsign", false).unwrap();
+    let plan = git_engine::build_rebase_plan(
+        fixture.path.to_str().unwrap(),
+        &fixture.head.to_string(),
+        &head.to_string(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    let plan_text = serde_json::to_string(&plan).unwrap();
+    let inside = fixture.path.join("rebase-plan.json");
+    let outside = fixture.temp.path().join("outside-rebase-plan.json");
+    std::fs::write(&inside, &plan_text).unwrap();
+    std::fs::write(&outside, &plan_text).unwrap();
+    let mut server = Server::start(&fixture.path);
+
+    for (id, name, yes) in [(1545, "git.rebase.parse", false), (1546, "git.rebase.execute", true)] {
+        let arguments = if yes {
+            json!({"input_file": outside, "yes": true})
+        } else {
+            json!({"input_file": outside})
+        };
+        let denied = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        assert_eq!(denied["result"]["isError"], true, "{denied}");
+        assert_failure(&denied["result"]["structuredContent"], "validation", "invalid_input");
+        assert!(
+            denied["result"]["structuredContent"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("granted repository")
+        );
+        let stdin = server.send(&json!({
+            "jsonrpc": "2.0", "id": id + 2, "method": "tools/call",
+            "params": {"name": name, "arguments": {"input_file": "-", "yes": yes}}
+        }));
+        assert_eq!(stdin["error"]["code"], -32602);
+        let command = if yes {
+            vec!["git", "rebase", "execute", "--input-file", "-", "--yes"]
+        } else {
+            vec!["git", "rebase", "parse", "--input-file", "-"]
+        };
+        let nested = take(&mut server, id + 10, &command);
+        assert_eq!(nested["result"]["isError"], true, "{nested}");
+        assert_failure(&nested["result"]["structuredContent"], "validation", "invalid_input");
+        assert!(
+            nested["result"]["structuredContent"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("must name a file")
+        );
+    }
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(head));
+
+    let parsed = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1549, "method": "tools/call",
+        "params": {"name": "git.rebase.parse", "arguments": {"input_file": inside}}
+    }));
+    assert_eq!(parsed["result"]["isError"], false, "{parsed}");
+    let parsed_page = &parsed["result"]["structuredContent"]["result"];
+    assert_eq!(parsed_page["nextOffset"], Value::Null);
+    assert_eq!(parsed_page["contentDigest"].as_str().unwrap().len(), SHA256_HEX_BYTES);
+    assert_eq!(parsed_page["contentDigest"], format!("{:x}", Sha256::digest(plan_text.as_bytes())));
+    assert_eq!(
+        serde_json::from_str::<Value>(parsed_page["content"].as_str().unwrap()).unwrap(),
+        serde_json::to_value(&plan).unwrap()
+    );
+
+    let mut large_plan = serde_json::to_value(&plan).unwrap();
+    large_plan["steps"][0]["action"] = json!("reword");
+    large_plan["steps"][0]["message"] = json!("é".repeat(MCP_OUTPUT_BUDGET_BYTES));
+    let large_plan_file = fixture.path.join("large-rebase-plan.json");
+    let large_plan_text = large_plan.to_string();
+    std::fs::write(&large_plan_file, &large_plan_text).unwrap();
+    let mut contents = String::new();
+    let mut offset = 0;
+    let mut pages = 0;
+    let mut digest = None::<String>;
+    loop {
+        let mut arguments = json!({
+            "input_file": large_plan_file, "offset": offset, "limit": READ_PAGE_BYTES
+        });
+        if let Some(digest) = &digest {
+            arguments["contentDigest"] = json!(digest);
+        }
+        let response = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1551, "method": "tools/call",
+            "params": {"name": "git.rebase.parse", "arguments": arguments}
+        }));
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+        let page = &response["result"]["structuredContent"]["result"];
+        let page_digest = page["contentDigest"].as_str().unwrap();
+        assert_eq!(page_digest.len(), SHA256_HEX_BYTES);
+        assert_eq!(page_digest, format!("{:x}", Sha256::digest(large_plan_text.as_bytes())));
+        if let Some(digest) = &digest {
+            assert_eq!(page_digest, digest);
+        }
+        digest = Some(page_digest.to_owned());
+        assert_eq!(page["offset"], offset);
+        assert!(page["content"].as_str().unwrap().len() <= READ_PAGE_BYTES);
+        contents.push_str(page["content"].as_str().unwrap());
+        pages += 1;
+        match page["nextOffset"].as_u64() {
+            Some(next) => {
+                assert!(next > offset);
+                if pages == 1 {
+                    let changed = large_plan_text.replace('é', "ø");
+                    assert_eq!(changed.len(), large_plan_text.len());
+                    assert_ne!(changed, large_plan_text);
+                    std::fs::write(&large_plan_file, changed).unwrap();
+                    let changed_page = server.send(&json!({
+                        "jsonrpc": "2.0", "id": 1552, "method": "tools/call",
+                        "params": {"name": "git.rebase.parse", "arguments": {
+                            "input_file": large_plan_file, "offset": next,
+                            "contentDigest": digest, "limit": READ_PAGE_BYTES
+                        }}
+                    }));
+                    assert_eq!(changed_page["result"]["isError"], true, "{changed_page}");
+                    assert_failure(
+                        &changed_page["result"]["structuredContent"],
+                        "validation",
+                        "invalid_input",
+                    );
+                    assert!(
+                        changed_page["result"]["structuredContent"]["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("changed between pages")
+                    );
+                    let missing_digest = server.send(&json!({
+                        "jsonrpc": "2.0", "id": 1553, "method": "tools/call",
+                        "params": {"name": "git.rebase.parse", "arguments": {
+                            "input_file": large_plan_file, "offset": next, "limit": READ_PAGE_BYTES
+                        }}
+                    }));
+                    assert_eq!(missing_digest["error"]["code"], -32602);
+                    std::fs::write(&large_plan_file, &large_plan_text).unwrap();
+                }
+                offset = next;
+            }
+            None => {
+                assert_eq!(page["totalBytes"], contents.len());
+                break;
+            }
+        }
+    }
+    assert!(pages > 1);
+    assert!(contents.len() > MCP_OUTPUT_BUDGET_BYTES);
+    assert_eq!(serde_json::from_str::<Value>(&contents).unwrap(), large_plan);
+
+    let executed = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1550, "method": "tools/call",
+        "params": {"name": "git.rebase.execute", "arguments": {"input_file": inside, "yes": true}}
+    }));
+    assert_eq!(executed["result"]["isError"], false, "{executed}");
+    assert_eq!(executed["result"]["structuredContent"]["result"]["appliedStepCount"], 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_file_inputs_reject_symlinks_within_the_granted_repository() {
+    let fixture = common::repository();
+    let patch = "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+linked\n";
+    let directory = fixture.path.join("input-directory");
+    std::fs::create_dir(&directory).unwrap();
+    let input = directory.join("input.patch");
+    std::fs::write(&input, patch).unwrap();
+    let file_link = fixture.path.join("input-link.patch");
+    std::os::unix::fs::symlink(&input, &file_link).unwrap();
+    let directory_link = fixture.path.join("input-link-directory");
+    std::os::unix::fs::symlink(&directory, &directory_link).unwrap();
+    let mut server = Server::start(&fixture.path);
+    for (id, path) in [(107, file_link), (108, directory_link.join("input.patch"))] {
+        let reply = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "git.patch.apply", "arguments": {"input_file": path, "yes": true}}
+        }));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    }
+    assert_eq!(std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(), "one\n");
+}
+
 struct Server {
     child: Child,
     input: ChildStdin,
@@ -782,12 +1230,27 @@ struct Server {
 
 impl Server {
     fn start(repository: &std::path::Path) -> Self {
-        Self::start_in(repository, None)
+        Self::start_with_options(repository, None, None)
     }
 
-    fn start_in(repository: &std::path::Path, data_dir: Option<&std::path::Path>) -> Self {
+    fn start_in(repository: &std::path::Path, current_directory: &std::path::Path) -> Self {
+        Self::start_with_options(repository, Some(current_directory), None)
+    }
+
+    fn start_with_data_dir(repository: &std::path::Path, data_dir: &std::path::Path) -> Self {
+        Self::start_with_options(repository, None, Some(data_dir))
+    }
+
+    fn start_with_options(
+        repository: &std::path::Path,
+        current_directory: Option<&std::path::Path>,
+        data_dir: Option<&std::path::Path>,
+    ) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
         command.arg("--repo").arg(repository).arg("mcp");
+        if let Some(current_directory) = current_directory {
+            command.current_dir(current_directory);
+        }
         if let Some(data_dir) = data_dir {
             command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir);
         }
@@ -815,6 +1278,23 @@ impl Server {
         assert!(bytes > 0, "gv mcp closed before a JSON-RPC response");
         serde_json::from_str(&line).unwrap()
     }
+
+    #[cfg(unix)]
+    fn send_with_timeout(&mut self, request: &Value) -> Value {
+        self.input.write_all(serde_json::to_string(request).unwrap().as_bytes()).unwrap();
+        self.input.write_all(b"\n").unwrap();
+        self.input.flush().unwrap();
+        let mut descriptor = libc::pollfd {
+            fd: self.output.get_ref().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut descriptor, 1, MCP_RESPONSE_TIMEOUT_MS) };
+        assert_eq!(ready, 1, "MCP server did not answer the nested input request");
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
 }
 
 impl Drop for Server {
@@ -828,6 +1308,9 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
         if child.get_subcommands().next().is_some() {
+            if child.get_arguments().next().is_some() {
+                names.push(path.join("."));
+            }
             leaf_names(child, path, names);
         } else {
             names.push(path.join("."));
@@ -873,48 +1356,39 @@ fn mcp_stdin_read_error_is_typed() {
 }
 
 #[test]
-fn mcp_closes_after_oversized_unterminated_frame() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("mcp")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    input.write_all(&vec![b'x'; MAX_LINE_BYTES + 1]).unwrap();
-    input.flush().unwrap();
-    let output = child.stdout.take().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut output = BufReader::new(output);
-        let mut line = String::new();
-        let read = output.read_line(&mut line);
-        sender.send((read, line)).unwrap();
+fn mcp_drains_oversized_frame_and_bounds_preserved_request_id() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let resolutions: Vec<_> = (0..INLINE_CONFLICT_COUNT)
+        .map(|index| {
+            json!({
+                "path": format!("conflict-{index}.txt"),
+                "choice": {"kind": "merged", "content": vec![MERGED_CONTENT_BYTE; INLINE_CONFLICT_BYTES]},
+            })
+        })
+        .collect();
+    assert_eq!(resolutions.len(), INLINE_CONFLICT_COUNT);
+    assert!(
+        INLINE_CONFLICT_COUNT * INLINE_CONFLICT_BYTES
+            <= git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES
+    );
+    let mut oversized = json!({
+        "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
+        "params": {"name": "git.conflicts.resolve-plan", "arguments": {
+            "resolutions": serde_json::to_string(&resolutions).unwrap(), "yes": true,
+        }},
     });
-
-    let response = receiver.recv_timeout(OVERSIZED_FRAME_RESPONSE_TIMEOUT);
-    if response.is_err() {
-        child.kill().unwrap();
-        child.wait().unwrap();
-    }
-    let (read, line) = response.expect("oversized frame should be rejected immediately");
-    assert!(read.unwrap() > 0);
-    let response: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(response["error"]["code"], -32700);
-    let deadline = Instant::now() + OVERSIZED_FRAME_EXIT_TIMEOUT;
-    let exit = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("oversized frame response did not close the server");
-        }
-        std::thread::sleep(PROCESS_POLL_INTERVAL);
-    };
-    assert!(exit.success());
+    assert!(serde_json::to_vec(&oversized).unwrap().len() > MAX_LINE_BYTES);
+    let response = server.send(&oversized);
+    assert_eq!(response["id"], 1542);
+    assert_eq!(response["error"]["code"], -32600);
+    oversized["id"] = json!("x".repeat(MAX_REQUEST_ID_BYTES));
+    let rejected = server.send(&oversized);
+    assert_eq!(rejected["id"], Value::Null);
+    assert_eq!(rejected["error"]["code"], -32700);
+    let recovered = server.send(&json!({"jsonrpc": "2.0", "id": 1543, "method": "initialize"}));
+    assert_eq!(recovered["id"], 1543);
+    assert_eq!(recovered["result"]["serverInfo"]["name"], "gv");
 }
 
 fn schema_accepts(schema: &Value, input: &Value) -> bool {
@@ -1573,7 +2047,7 @@ fn agent_run_u64_arguments_are_advertised_and_accepted_as_integers() {
     const WIDE_NUMBER: u64 = u32::MAX as u64 + 1;
 
     let fixture = common::repository();
-    let mut server = Server::start_in(&fixture.path, Some(fixture.temp.path()));
+    let mut server = Server::start_with_data_dir(&fixture.path, fixture.temp.path());
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
@@ -1701,10 +2175,13 @@ fn status_uses_the_cli_envelope_and_invalid_frames_are_recoverable() {
     assert_eq!(unknown["error"]["code"], -32602);
     let oversized = server.send_bytes(&vec![b'x'; MAX_LINE_BYTES + 1]);
     assert_eq!(oversized["error"]["code"], -32700);
+    let recovered = server.send(&json!({"jsonrpc": "2.0", "id": 5, "method": "initialize"}));
+    assert_eq!(recovered["id"], 5);
+    assert_eq!(recovered["result"]["serverInfo"]["name"], "gv");
 }
 
 #[test]
-fn mcp_status_reply_bounds_large_changed_file_sets() {
+fn mcp_status_refuses_large_changed_file_sets() {
     let fixture = common::repository();
     for index in 0..700 {
         let name = format!("mcp-bound-{index:04}-{}.txt", "x".repeat(180));
@@ -1723,13 +2200,10 @@ fn mcp_status_reply_bounds_large_changed_file_sets() {
         "params": {"name": "status", "arguments": {}}
     }));
     let structured = &response["result"]["structuredContent"];
-    let entries = structured["result"]["data"]["entries"].as_array().unwrap();
-    assert!(entries.len() < expected_population);
-    assert_eq!(structured["warning"], "MCP tool output was truncated to the reply limit");
-    assert_eq!(
-        response["result"]["content"][0]["text"].as_str().unwrap().len(),
-        serde_json::to_string(structured).unwrap().len()
-    );
+    assert_eq!(response["result"]["isError"], true);
+    assert_failure(structured, "validation", "invalid_input");
+    assert!(structured["message"].as_str().unwrap().contains("reply limit"));
+    assert!(structured.get("result").is_none());
     assert!(
         response["result"]["content"][0]["text"].as_str().unwrap().len()
             <= MCP_OUTPUT_BUDGET_BYTES * 2 + 4096
@@ -1737,7 +2211,7 @@ fn mcp_status_reply_bounds_large_changed_file_sets() {
 }
 
 #[test]
-fn mcp_success_reply_fits_the_serialized_json_rpc_budget() {
+fn mcp_size_refusal_fits_the_serialized_json_rpc_budget() {
     const FILE_COUNT: usize = 700;
     const FILE_NAME_PADDING: usize = 180;
     const MIN_FIXTURE_POPULATION: usize = 600;
@@ -1764,10 +2238,155 @@ fn mcp_success_reply_fits_the_serialized_json_rpc_budget() {
     let structured = &response["result"]["structuredContent"];
     let text = response["result"]["content"][0]["text"].as_str().unwrap();
     assert_eq!(serde_json::from_str::<Value>(text).unwrap(), *structured);
-    assert_eq!(structured["warning"], "MCP tool output was truncated to the reply limit");
-    let entries = structured["result"]["data"]["entries"].as_array().unwrap();
-    assert!(!entries.is_empty());
-    assert!(entries.len() < population);
+    assert_eq!(response["result"]["isError"], true);
+    assert_failure(structured, "validation", "invalid_input");
+    assert!(structured["message"].as_str().unwrap().contains("reply limit"));
+    assert!(structured.get("result").is_none());
+}
+
+#[test]
+fn mcp_large_file_read_and_commit_patch_return_complete_byte_pages() {
+    const LINE_BYTES: usize = 100;
+    const LINE_COUNT: usize = 2_000;
+
+    let fixture = common::repository();
+    let content =
+        format!("one\n{}", format!("{}\n", "é".repeat(LINE_BYTES / "é".len())).repeat(LINE_COUNT));
+    assert!(content.len() > MCP_OUTPUT_BUDGET_BYTES);
+    std::fs::write(fixture.path.join(common::TRACKED), &content).unwrap();
+    let mut server = Server::start(&fixture.path);
+    let mut read_content = String::new();
+    let mut offset = 0;
+    let mut version = None;
+    loop {
+        let file = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
+            "params": {"name": "git.file.read", "arguments": {
+                "path": common::TRACKED, "offset": offset, "limit": READ_PAGE_BYTES
+            }}
+        }));
+        assert_eq!(file["result"]["isError"], false, "{file}");
+        assert!(serde_json::to_vec(&file).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+        let page = &file["result"]["structuredContent"]["result"];
+        assert_eq!(page["kind"], "editable");
+        assert_eq!(page["offset"], offset);
+        assert_eq!(page["totalBytes"], content.len());
+        assert!(page["content"].as_str().unwrap().len() <= READ_PAGE_BYTES);
+        let current_version = page["version"].clone();
+        if let Some(previous) = &version {
+            assert_eq!(&current_version, previous);
+        }
+        version = Some(current_version);
+        read_content.push_str(page["content"].as_str().unwrap());
+        match page["nextOffset"].as_u64() {
+            Some(next) => {
+                assert!(next > offset);
+                offset = next;
+            }
+            None => break,
+        }
+    }
+    assert_eq!(read_content, content);
+
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let commit = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "large file", &tree, &[&parent])
+        .unwrap();
+    let (_, expected_patch) =
+        json_in(&fixture.path, ["git", "patch", "from-commit", &commit.to_string()]);
+    let mut read_patch = String::new();
+    let mut offset = 0;
+    loop {
+        let patch = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1544, "method": "tools/call",
+            "params": {"name": "git.patch.from-commit", "arguments": {
+                "commit_oid": commit.to_string(), "offset": offset, "limit": READ_PAGE_BYTES
+            }}
+        }));
+        assert_eq!(patch["result"]["isError"], false, "{patch}");
+        assert!(serde_json::to_vec(&patch).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+        let page = &patch["result"]["structuredContent"]["result"];
+        assert_eq!(page["offset"], offset);
+        assert_eq!(page["totalBytes"], expected_patch["result"].as_str().unwrap().len());
+        assert!(page["content"].as_str().unwrap().len() <= READ_PAGE_BYTES);
+        read_patch.push_str(page["content"].as_str().unwrap());
+        match page["nextOffset"].as_u64() {
+            Some(next) => {
+                assert!(next > offset);
+                offset = next;
+            }
+            None => break,
+        }
+    }
+    assert_eq!(read_patch, expected_patch["result"].as_str().unwrap());
+}
+
+#[test]
+fn mcp_read_pages_advertise_ranges_and_preserve_unavailable_files() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(common::TRACKED), "éa").unwrap();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1546, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    for name in ["git.file.read", "git.patch.from-commit", "git.rebase.parse"] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let properties = &tool["inputSchema"]["properties"];
+        assert_eq!(properties["offset"]["type"], "integer");
+        assert_eq!(properties["limit"]["type"], "integer");
+        assert_eq!(properties["limit"]["maximum"], READ_PAGE_BYTES);
+        if name == "git.rebase.parse" {
+            assert_eq!(properties["contentDigest"]["minLength"], SHA256_HEX_BYTES);
+            assert_eq!(properties["contentDigest"]["maxLength"], SHA256_HEX_BYTES);
+        }
+    }
+    let read = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1547, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {"path": common::TRACKED}}
+    }));
+    assert_eq!(read["result"]["isError"], false, "{read}");
+    let page = &read["result"]["structuredContent"]["result"];
+    assert_eq!(page["content"], "éa");
+    assert_eq!(page["totalBytes"], "éa".len());
+    assert_eq!(page["nextOffset"], Value::Null);
+    let invalid_offset = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1548, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {"path": common::TRACKED, "offset": 1}}
+    }));
+    assert_eq!(invalid_offset["result"]["isError"], true);
+    assert_failure(&invalid_offset["result"]["structuredContent"], "validation", "invalid_input");
+    let single_byte = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1551, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {
+            "path": common::TRACKED, "offset": "é".len(), "limit": 1
+        }}
+    }));
+    assert_eq!(single_byte["result"]["isError"], false, "{single_byte}");
+    assert_eq!(single_byte["result"]["structuredContent"]["result"]["content"], "a");
+    let split_character = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1552, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {"path": common::TRACKED, "limit": 1}}
+    }));
+    assert_eq!(split_character["result"]["isError"], true);
+    assert_failure(&split_character["result"]["structuredContent"], "validation", "invalid_input");
+    let invalid_limit = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1549, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {
+            "path": common::TRACKED, "limit": READ_PAGE_BYTES + 1
+        }}
+    }));
+    assert_eq!(invalid_limit["error"]["code"], -32602);
+    let missing = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1550, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {"path": "missing.txt"}}
+    }));
+    assert_eq!(missing["result"]["isError"], false, "{missing}");
+    assert_eq!(missing["result"]["structuredContent"]["result"]["kind"], "unavailable");
 }
 
 #[test]
@@ -1966,6 +2585,72 @@ fn tools_list_includes_lease_take() {
     assert!(tools.iter().any(|tool| tool["name"] == "lease.take"), "{tools:?}");
 }
 
+#[test]
+fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1542, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let expected = [
+        "git.file.read",
+        "git.file.save",
+        "git.file.ignore",
+        "git.patch.apply",
+        "git.patch.from-commit",
+        "git.diff.context",
+        "git.diff.wip",
+        "git.diff.merge-base",
+        "git.hunk.discard",
+        "git.history-edit.apply",
+        "git.history-edit.preview",
+        "git.rebase.parse",
+        "git.rebase.execute",
+        "git.rebase.continue-plan",
+        "git.conflicts.resolve-plan",
+        "branch.hygiene",
+        "branch.hygiene.remove",
+        "branch.hygiene.undo",
+    ];
+    for &name in &expected {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+    }
+    let advertised = tools
+        .iter()
+        .filter(|tool| tool["name"].as_str().is_some_and(|name| expected.contains(&name)))
+        .count();
+    assert_eq!(advertised, expected.len());
+    let patch = tools.iter().find(|tool| tool["name"] == "git.patch.apply").unwrap();
+    assert_eq!(patch["inputSchema"]["properties"]["yes"]["type"], "boolean");
+    for (name, inline) in [
+        ("git.file.save", "request"),
+        ("git.patch.apply", "patch"),
+        ("git.rebase.parse", "plan"),
+        ("git.rebase.execute", "plan"),
+        ("git.conflicts.resolve-plan", "resolutions"),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert!(schema_accepts(&tool["inputSchema"], &json!({(inline): "text"})));
+        assert!(schema_accepts(&tool["inputSchema"], &json!({"input_file": "/tmp/input"})));
+        assert!(!schema_accepts(&tool["inputSchema"], &json!({})));
+        assert!(!schema_accepts(
+            &tool["inputSchema"],
+            &json!({(inline): "text", "input_file": "/tmp/input"})
+        ));
+    }
+    let conflict = tools.iter().find(|tool| tool["name"] == "git.conflicts.resolve-plan").unwrap();
+    assert_eq!(
+        conflict["inputSchema"]["properties"]["resolutions"]["maxLength"],
+        MAX_LINE_BYTES - MCP_FRAME_OVERHEAD_BYTES
+    );
+    let refused = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"patch": "invalid"}}
+    }));
+    assert_eq!(refused["result"]["isError"], true);
+    assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
+}
+
 // NGG-598
 #[test]
 fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() {
@@ -1992,6 +2677,41 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
         !followup["result"]["tools"].as_array().unwrap().is_empty(),
         "json-rpc stream desynchronised after lease.take: {followup}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_lease_take_rejects_nested_stdin_input_and_answers_followup() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let commands: [&[&str]; 3] = [
+        &["git", "file", "save", "--input-file", "-"],
+        &["git.patch.apply", "--input-file", "-", "--yes"],
+        &["git", "conflicts", "resolve-plan", "--input-file", "-", "--yes"],
+    ];
+    let command_count = commands.len();
+    for (id, command) in commands.into_iter().enumerate() {
+        let reply = server.send_with_timeout(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "lease.take", "arguments": {
+                "owner": "marc", "task": "ngg-1542", "command": command
+            }}
+        }));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+        assert!(
+            reply["result"]["structuredContent"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("input_file"),
+            "{reply}"
+        );
+        let followup = server.send_with_timeout(&json!({
+            "jsonrpc": "2.0", "id": id + command_count, "method": "tools/list"
+        }));
+        assert!(!followup["result"]["tools"].as_array().unwrap().is_empty(), "{followup}");
+    }
+    assert_no_lease(&fixture.path);
 }
 
 #[test]

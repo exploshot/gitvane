@@ -3,20 +3,32 @@ use shared_types::{
 };
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{
-    GitOperationKind, run_custom_repository_mutation, run_repository_workdir_operation,
-};
+use crate::ipc::dispatch::{run_repository_mutation, run_repository_read};
+use crate::ipc::route;
+use crate::remote_connections::RemoteWindowRegistry;
+use crate::remote_connections::service::RemoteConnectionService;
+use tauri::State;
+use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 #[tauri::command]
 #[specta::specta]
 pub async fn classify_branch_hygiene(
     repo_path: String,
     base_ref: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<BranchHygieneReport, IpcError> {
-    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
-        gitvane_core::branch_hygiene::classify(&path.to_string_lossy(), &base_ref)
-    })
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::BranchHygiene { base_ref },
+        ReadServices::default(),
+        None,
+    )
     .await
+    .and_then(|result| result.into_branch_hygiene().map_err(IpcError::from))
 }
 
 #[tauri::command]
@@ -25,12 +37,19 @@ pub async fn remove_branch_and_worktree(
     repo_path: String,
     base_ref: String,
     request: BranchRemovalRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<BranchRemovalOutcome, IpcError> {
-    run_custom_repository_mutation(repo_path, move |path, checkpoint| {
-        checkpoint()?;
-        gitvane_core::branch_hygiene::remove(&path.to_string_lossy(), &base_ref, &request)
-    })
-    .await
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::RemoveBranchAndWorktree { base_ref, request },
+        None,
+    )
+    .await?
+    .into_remove_branch_and_worktree()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -38,10 +57,17 @@ pub async fn remove_branch_and_worktree(
 pub async fn undo_branch_removal(
     repo_path: String,
     branch_name: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<BranchRemovalUndo, IpcError> {
-    run_custom_repository_mutation(repo_path, move |path, checkpoint| {
-        checkpoint()?;
-        gitvane_core::branch_hygiene::undo(&path.to_string_lossy(), &branch_name)
-    })
-    .await
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::UndoBranchRemoval { branch_name },
+        None,
+    )
+    .await?
+    .into_undo_branch_removal()
+    .map_err(IpcError::from)
 }

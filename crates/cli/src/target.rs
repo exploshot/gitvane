@@ -4,7 +4,7 @@ use crate::reply::{Failure, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
-use shared_errors::Error;
+use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::parse_repository_endpoint;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
@@ -45,6 +45,7 @@ const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
 const REPOSITORY_UNREADABLE: &str = "repository directory is not accessible";
+const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
 const GRANT_MISSING: &str = "the daemon grants no repository with this label";
 const GRANT_AMBIGUOUS: &str = "the daemon grants several repositories with this label";
@@ -184,6 +185,13 @@ impl Target {
     pub fn subproject_path_argument(&self, value: &str) -> Result<String, Failure> {
         match self {
             Self::Local(local) => local.subproject_path_argument(value),
+            Self::Remote(_) => Ok(normalized_remote_pathspec(value)),
+        }
+    }
+
+    pub fn repository_path_argument(&self, value: &str) -> Result<String, Failure> {
+        match self {
+            Self::Local(local) => local.repository_path_argument(value),
             Self::Remote(_) => Ok(normalized_remote_pathspec(value)),
         }
     }
@@ -429,12 +437,17 @@ impl Local {
     }
 
     fn path_argument(&self, value: &str) -> Result<String, Failure> {
+        self.path_argument_from(&self.invocation_directory, value)
+    }
+
+    fn repository_path_argument(&self, value: &str) -> Result<String, Failure> {
+        self.path_argument_from(&self.path, value)
+    }
+
+    fn path_argument_from(&self, directory: &Path, value: &str) -> Result<String, Failure> {
         let supplied = Path::new(value);
-        let absolute = if supplied.is_absolute() {
-            supplied.to_path_buf()
-        } else {
-            self.invocation_directory.join(supplied)
-        };
+        let absolute =
+            if supplied.is_absolute() { supplied.to_path_buf() } else { directory.join(supplied) };
         let canonical = canonicalize_argument_path(&absolute)?;
         let relative = canonical.strip_prefix(&self.path).map_err(|_| {
             Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
@@ -778,7 +791,15 @@ impl Remote {
     }
 
     async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult, Failure> {
-        match self.client.request(self.grant.clone(), operation).await? {
+        let response = self.client.request(self.grant.clone(), operation).await.map_err(
+            |error| match error {
+                Error::RemoteProtocol { reason: RemoteProtocolRefusal::FrameTooLarge } => {
+                    Error::Validation { reason: REMOTE_REQUEST_EXCEEDS_LIMIT.to_owned() }
+                }
+                error => error,
+            },
+        )?;
+        match response {
             RpcResponse::Success(success) => Ok(success.result),
             RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
         }

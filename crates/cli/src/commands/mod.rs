@@ -4,6 +4,7 @@ pub mod checkout;
 pub mod commit;
 pub mod conflicts;
 pub mod diff;
+pub mod git;
 pub mod graph;
 pub mod history;
 pub mod integrate;
@@ -89,6 +90,7 @@ const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log sele
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const AGENT_ABOUT: &str = "Inspect and control agent runs and model accounts";
+const GIT_ABOUT: &str = "Edit files, patches, rebases and conflicts";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -108,6 +110,11 @@ pub enum Command {
     Review {
         #[command(subcommand)]
         command: review::ReviewCommand,
+    },
+    #[command(about = GIT_ABOUT)]
+    Git {
+        #[command(subcommand)]
+        command: git::GitCommand,
     },
     #[command(about = SCHEMA_ABOUT)]
     Schema,
@@ -420,6 +427,7 @@ async fn dispatch(
         }
         Command::Pr { command } => pr::run(command, target).await,
         Command::Review { command } => review::run(command, target).await,
+        Command::Git { command } => git::run(command, target, mcp).await,
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target, placement).await,

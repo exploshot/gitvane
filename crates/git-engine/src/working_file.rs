@@ -13,7 +13,7 @@ use crate::{
     validation::{is_canonical_oid_hex, validated_path},
 };
 
-const MAX_EDIT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_EDIT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_EDIT_READ: u64 = MAX_EDIT_BYTES as u64 + 1;
 const PERMISSION_BITS: u32 = 0o7777;
 const GIT_DIRECTORY: &str = ".git";

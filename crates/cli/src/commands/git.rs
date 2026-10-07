@@ -1,0 +1,639 @@
+use crate::parse_text;
+use crate::reply::{Failure, Output, result_mismatch};
+use crate::target::Target;
+use crate::views;
+use clap::Subcommand;
+use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::io::Errno;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
+use shared_errors::Error;
+use shared_types::{
+    ConflictResolution, DestructiveOperation, DiffContextRequest, DiffTarget, HistoryEdit,
+    PatchApplyRequest, RebasePause, RebasePlan, WorkingFileRead, WorkingFileSaveRequest,
+};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const CONFIRM_REQUIRED: &str = "this operation requires --yes after reviewing its plan or diff";
+const INVALID_JSON: &str = "invalid structured request";
+const STRUCTURED_TEXT_OPERATION: &str = "cli_structured_text";
+const FILE_READ: &str = "git.file.read";
+const FILE_SAVE: &str = "git.file.save";
+const FILE_IGNORE: &str = "git.file.ignore";
+const PATCH_APPLY: &str = "git.patch.apply";
+const PATCH_FROM_COMMIT: &str = "git.patch.from-commit";
+const DIFF_CONTEXT: &str = "git.diff.context";
+const DIFF_WIP: &str = "git.diff.wip";
+const DIFF_MERGE_BASE: &str = "git.diff.merge-base";
+const HUNK_DISCARD: &str = "git.hunk.discard";
+const HISTORY_APPLY: &str = "git.history-edit.apply";
+const HISTORY_PREVIEW: &str = "git.history-edit.preview";
+const REBASE_PARSE: &str = "git.rebase.parse";
+const REBASE_EXECUTE: &str = "git.rebase.execute";
+const REBASE_CONTINUE: &str = "git.rebase.continue-plan";
+const CONFLICTS_RESOLVE: &str = "git.conflicts.resolve-plan";
+const FILE_ABOUT: &str = "Read, save or ignore working files";
+const PATCH_ABOUT: &str = "Apply a patch or create one from a commit";
+const DIFF_ABOUT: &str = "Inspect diff context and worktree comparisons";
+const HUNK_ABOUT: &str = "Discard a selected working tree hunk";
+const HISTORY_ABOUT: &str = "Preview or apply a history edit";
+const REBASE_ABOUT: &str = "Parse, execute or continue a rebase plan";
+const CONFLICTS_ABOUT: &str = "Resolve a plan of merge conflicts";
+const FILE_READ_ABOUT: &str = "Read a working file and its version";
+const FILE_SAVE_ABOUT: &str = "Save a version checked working file";
+const FILE_IGNORE_ABOUT: &str = "Add a working file to Git ignore rules";
+const PATCH_APPLY_ABOUT: &str = "Apply a Git patch to the working tree";
+const PATCH_FROM_COMMIT_ABOUT: &str = "Create an email patch from a commit";
+const DIFF_CONTEXT_ABOUT: &str = "Read unchanged lines around a diff hunk";
+const DIFF_WIP_ABOUT: &str = "Diff a worktree against a target revision";
+const DIFF_MERGE_BASE_ABOUT: &str = "Find the merge base of two commits";
+const HUNK_DISCARD_ABOUT: &str = "Discard a digest checked hunk";
+const HISTORY_APPLY_ABOUT: &str = "Apply a history edit";
+const HISTORY_PREVIEW_ABOUT: &str = "Preview a destructive operation";
+const REBASE_PARSE_ABOUT: &str = "Validate and normalize a rebase plan";
+const REBASE_EXECUTE_ABOUT: &str = "Execute a rebase plan";
+const REBASE_CONTINUE_ABOUT: &str = "Continue a paused rebase plan";
+const CONFLICTS_RESOLVE_ABOUT: &str = "Resolve conflict paths from a JSON plan";
+const PATH_HELP: &str = "Path relative to the selected repository";
+const JSON_HELP: &str = "JSON request matching the GUI operation";
+const PATCH_HELP: &str = "Git diff text to apply";
+const OID_HELP: &str = "Commit object id";
+const REF_HELP: &str = "Target revision";
+const HUNK_ID_HELP: &str = "Digest checked id from gv diff --hunks";
+const CONFIRM_HELP: &str = "Confirm after reviewing the plan or diff";
+const BASE_HELP: &str = "First commit object id";
+const HEAD_HELP: &str = "Second commit object id";
+const INPUT_FILE_HELP: &str = "Read input from a file, or - for standard input";
+const INPUT_OPERATION: &str = "cli_input";
+const INPUT_TOO_LARGE: &str = "input exceeds the command limit";
+const INPUT_NOT_UTF8: &str = "input is not UTF-8";
+const MCP_INPUT_OUTSIDE_GRANT: &str = "MCP input file must be inside the granted repository";
+const MCP_INPUT_NOT_REGULAR: &str = "MCP input file must be a regular file";
+const JSON_OVERHEAD_BYTES: usize = 1024 * 1024;
+const JSON_STRING_ESCAPE_MULTIPLIER: usize = 6;
+const JSON_BYTE_ARRAY_MULTIPLIER: usize = 4;
+const FILE_SAVE_INPUT_BYTES: usize =
+    JSON_STRING_ESCAPE_MULTIPLIER * git_engine::MAX_EDIT_BYTES + JSON_OVERHEAD_BYTES;
+const REBASE_PLAN_INPUT_BYTES: usize =
+    JSON_STRING_ESCAPE_MULTIPLIER * git_engine::MAX_EDIT_BYTES + JSON_OVERHEAD_BYTES;
+const CONFLICT_INPUT_BYTES: usize =
+    JSON_BYTE_ARRAY_MULTIPLIER * git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES + JSON_OVERHEAD_BYTES;
+const STDIN_PATH: &str = "-";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum GitCommand {
+    #[command(about = FILE_ABOUT)]
+    File {
+        #[command(subcommand)]
+        command: FileCommand,
+    },
+    #[command(about = PATCH_ABOUT)]
+    Patch {
+        #[command(subcommand)]
+        command: PatchCommand,
+    },
+    #[command(about = DIFF_ABOUT)]
+    Diff {
+        #[command(subcommand)]
+        command: DiffCommand,
+    },
+    #[command(about = HUNK_ABOUT)]
+    Hunk {
+        #[command(subcommand)]
+        command: HunkCommand,
+    },
+    #[command(about = HISTORY_ABOUT)]
+    HistoryEdit {
+        #[command(subcommand)]
+        command: HistoryEditCommand,
+    },
+    #[command(about = REBASE_ABOUT)]
+    Rebase {
+        #[command(subcommand)]
+        command: RebasePlanCommand,
+    },
+    #[command(about = CONFLICTS_ABOUT)]
+    Conflicts {
+        #[command(subcommand)]
+        command: ConflictPlanCommand,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum FileCommand {
+    #[command(about = FILE_READ_ABOUT)]
+    Read {
+        #[arg(help = PATH_HELP, value_parser = parse_text)]
+        path: String,
+    },
+    #[command(about = FILE_SAVE_ABOUT)]
+    Save {
+        #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        request: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "request", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
+    },
+    #[command(about = FILE_IGNORE_ABOUT)]
+    Ignore {
+        #[arg(help = PATH_HELP, value_parser = parse_text)]
+        path: String,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum PatchCommand {
+    #[command(about = PATCH_APPLY_ABOUT)]
+    Apply {
+        #[arg(help = PATCH_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        patch: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "patch", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
+        #[arg(long, help = CONFIRM_HELP)]
+        yes: bool,
+    },
+    #[command(about = PATCH_FROM_COMMIT_ABOUT)]
+    FromCommit {
+        #[arg(help = OID_HELP, value_parser = parse_text)]
+        commit_oid: String,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum DiffCommand {
+    #[command(about = DIFF_CONTEXT_ABOUT)]
+    Context {
+        #[arg(help = JSON_HELP, value_parser = parse_text)]
+        request: String,
+    },
+    #[command(about = DIFF_WIP_ABOUT)]
+    Wip {
+        #[arg(help = REF_HELP, value_parser = parse_text)]
+        target_ref: String,
+    },
+    #[command(about = DIFF_MERGE_BASE_ABOUT)]
+    MergeBase {
+        #[arg(help = BASE_HELP, value_parser = parse_text)]
+        base_sha: String,
+        #[arg(help = HEAD_HELP, value_parser = parse_text)]
+        head_sha: String,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum HunkCommand {
+    #[command(about = HUNK_DISCARD_ABOUT)]
+    Discard {
+        #[arg(help = HUNK_ID_HELP, value_parser = parse_text)]
+        id: String,
+        #[arg(long, help = CONFIRM_HELP)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum HistoryEditCommand {
+    #[command(about = HISTORY_APPLY_ABOUT)]
+    Apply {
+        #[arg(help = JSON_HELP, value_parser = parse_text)]
+        edit: String,
+        #[arg(long, help = CONFIRM_HELP)]
+        yes: bool,
+    },
+    #[command(about = HISTORY_PREVIEW_ABOUT)]
+    Preview {
+        #[arg(help = JSON_HELP, value_parser = parse_text)]
+        operation: String,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum RebasePlanCommand {
+    #[command(about = REBASE_PARSE_ABOUT)]
+    Parse {
+        #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        plan: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "plan", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
+    },
+    #[command(about = REBASE_EXECUTE_ABOUT)]
+    Execute {
+        #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        plan: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "plan", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
+        #[arg(long, help = CONFIRM_HELP)]
+        yes: bool,
+    },
+    #[command(about = REBASE_CONTINUE_ABOUT)]
+    ContinuePlan {
+        #[arg(help = JSON_HELP, value_parser = parse_text)]
+        pause: String,
+        #[arg(long, help = CONFIRM_HELP)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum ConflictPlanCommand {
+    #[command(about = CONFLICTS_RESOLVE_ABOUT)]
+    ResolvePlan {
+        #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        resolutions: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "resolutions", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
+        #[arg(long, help = CONFIRM_HELP)]
+        yes: bool,
+    },
+}
+
+fn json_request<T: DeserializeOwned>(value: &str) -> Result<T, Failure> {
+    serde_json::from_str(value)
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_JSON}: {error}") }.into())
+}
+
+fn read_input(
+    value: Option<String>,
+    file: Option<PathBuf>,
+    limit: usize,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<String, Failure> {
+    let text = match (value, file) {
+        (Some(value), None) => value,
+        (None, Some(path)) if path.to_str() == Some(STDIN_PATH) => {
+            if mcp_input_scope {
+                return Err(Error::Validation {
+                    reason: crate::mcp::MCP_STDIN_UNAVAILABLE.to_owned(),
+                }
+                .into());
+            }
+            read_bounded(std::io::stdin().lock(), limit)?
+        }
+        (None, Some(path)) => {
+            let source = if mcp_input_scope {
+                open_mcp_input(&path, target)?
+            } else {
+                std::fs::File::open(&path).map_err(|error| Error::Repo {
+                    operation: INPUT_OPERATION,
+                    path: Some(path.clone()),
+                    detail: error.to_string(),
+                })?
+            };
+            read_bounded(source, limit)?
+        }
+        _ => return Err(Error::Validation { reason: INVALID_JSON.to_owned() }.into()),
+    };
+    if text.len() > limit {
+        return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
+    }
+    Ok(text)
+}
+
+fn open_mcp_input(path: &Path, target: &Target) -> Result<std::fs::File, Failure> {
+    let local = target.local()?;
+    let root = local.path();
+    let absolute = if path.is_absolute() { path.to_path_buf() } else { root.join(path) };
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                normalized.push(component.as_os_str());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+        }
+    }
+    let relative = normalized
+        .strip_prefix(root)
+        .map_err(|_| Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() })?;
+    if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
+        return Err(Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into());
+    }
+    let file_name = relative
+        .file_name()
+        .ok_or_else(|| Error::Validation { reason: MCP_INPUT_NOT_REGULAR.to_owned() })?;
+    let admission = local.admission()?;
+    let directory_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let directory = open(root, directory_flags, Mode::empty())
+        .map_err(|error| mcp_input_open_error(error, root.to_path_buf()))?;
+    let mut directory = std::fs::File::from(directory);
+    if !admission.matches_directory(&directory)? {
+        return Err(Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into());
+    }
+    let mut opened_path = root.to_path_buf();
+    for component in relative.parent().into_iter().flat_map(Path::components) {
+        let Component::Normal(name) = component else {
+            return Err(Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into());
+        };
+        opened_path.push(name);
+        directory = std::fs::File::from(
+            openat(&directory, name, directory_flags, Mode::empty())
+                .map_err(|error| mcp_input_open_error(error, opened_path.clone()))?,
+        );
+    }
+    opened_path.push(file_name);
+    let source = std::fs::File::from(
+        openat(
+            &directory,
+            file_name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| mcp_input_open_error(error, opened_path.clone()))?,
+    );
+    if !source
+        .metadata()
+        .map_err(|error| Error::Repo {
+            operation: INPUT_OPERATION,
+            path: Some(opened_path),
+            detail: error.to_string(),
+        })?
+        .is_file()
+    {
+        return Err(Error::Validation { reason: MCP_INPUT_NOT_REGULAR.to_owned() }.into());
+    }
+    Ok(source)
+}
+
+fn mcp_input_open_error(error: Errno, path: PathBuf) -> Failure {
+    match error {
+        Errno::LOOP | Errno::NOTDIR => {
+            Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into()
+        }
+        _ => {
+            Error::Repo { operation: INPUT_OPERATION, path: Some(path), detail: error.to_string() }
+                .into()
+        }
+    }
+}
+
+fn read_bounded(source: impl Read, limit: usize) -> Result<String, Failure> {
+    let mut bytes = Vec::new();
+    source.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|error| Error::Repo {
+        operation: INPUT_OPERATION,
+        path: None,
+        detail: error.to_string(),
+    })?;
+    if bytes.len() > limit {
+        return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| Error::Validation { reason: INPUT_NOT_UTF8.to_owned() }.into())
+}
+
+fn confirmed(yes: bool) -> Result<(), Failure> {
+    if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
+}
+
+fn structured_text<T: Serialize>(value: &T) -> Result<String, Failure> {
+    let text = serde_json::to_string_pretty(value).map_err(|error| Error::Repo {
+        operation: STRUCTURED_TEXT_OPERATION,
+        path: None,
+        detail: error.to_string(),
+    })?;
+    Ok(format!("{}\n", crate::output::terminal_safe(&text)))
+}
+
+pub async fn run(
+    command: GitCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
+    match command {
+        GitCommand::File { command } => file(command, target, mcp_input_scope).await,
+        GitCommand::Patch { command } => patch(command, target, mcp_input_scope).await,
+        GitCommand::Diff { command } => diff(command, target).await,
+        GitCommand::Hunk { command } => hunk(command, target).await,
+        GitCommand::HistoryEdit { command } => history_edit(command, target).await,
+        GitCommand::Rebase { command } => rebase(command, target, mcp_input_scope).await,
+        GitCommand::Conflicts { command } => conflicts(command, target, mcp_input_scope).await,
+    }
+}
+
+async fn file(
+    command: FileCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
+    match command {
+        FileCommand::Read { path } => {
+            let path = target.path_argument(&path)?;
+            let result = target.read(ReadOperation::WorkingFile { path }).await?;
+            let ReadResult::WorkingFile(file) = result else {
+                return Err(result_mismatch(FILE_READ));
+            };
+            let text = match &file {
+                WorkingFileRead::Editable { path, content, .. } => {
+                    format!("{}\n{}", views::sanitize(path), crate::output::terminal_safe(content))
+                }
+                WorkingFileRead::Unavailable { .. } => structured_text(&file)?,
+            };
+            Output::new(FILE_READ, &file, text)
+        }
+        FileCommand::Save { request, input_file } => {
+            let request =
+                read_input(request, input_file, FILE_SAVE_INPUT_BYTES, target, mcp_input_scope)?;
+            let mut request: WorkingFileSaveRequest = json_request(&request)?;
+            request.path = target.repository_path_argument(&request.path)?;
+            let result = target.mutate(MutationOperation::SaveWorkingFile { request }).await?;
+            let MutationResult::SaveWorkingFile(saved) = result else {
+                return Err(result_mismatch(FILE_SAVE));
+            };
+            let text = format!("Saved {}\n", views::sanitize(&saved.path));
+            Output::new(FILE_SAVE, &saved, text)
+        }
+        FileCommand::Ignore { path } => {
+            let path = target.path_argument(&path)?;
+            let result =
+                target.mutate(MutationOperation::IgnoreFile { file: path.clone() }).await?;
+            let MutationResult::IgnoreFile(()) = result else {
+                return Err(result_mismatch(FILE_IGNORE));
+            };
+            Output::new(FILE_IGNORE, &(), format!("Ignored {}\n", views::sanitize(&path)))
+        }
+    }
+}
+
+async fn patch(
+    command: PatchCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
+    match command {
+        PatchCommand::Apply { patch, input_file, yes } => {
+            confirmed(yes)?;
+            let patch = read_input(
+                patch,
+                input_file,
+                git_engine::MAX_PATCH_BYTES,
+                target,
+                mcp_input_scope,
+            )?;
+            let result = target
+                .mutate(MutationOperation::ApplyPatch {
+                    request: PatchApplyRequest { patch_text: patch },
+                })
+                .await?;
+            let MutationResult::ApplyPatch(outcome) = result else {
+                return Err(result_mismatch(PATCH_APPLY));
+            };
+            let text = structured_text(&outcome)?;
+            Output::new(PATCH_APPLY, &outcome, text)
+        }
+        PatchCommand::FromCommit { commit_oid } => {
+            let result = target.read(ReadOperation::CommitPatch { commit_oid }).await?;
+            let ReadResult::CommitPatch(patch) = result else {
+                return Err(result_mismatch(PATCH_FROM_COMMIT));
+            };
+            Output::new(PATCH_FROM_COMMIT, &patch, crate::output::terminal_safe(&patch))
+        }
+    }
+}
+
+async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        DiffCommand::Context { request } => {
+            let request: DiffContextRequest = json_request(&request)?;
+            let result = target.read(ReadOperation::DiffContext { request }).await?;
+            let ReadResult::DiffContext(lines) = result else {
+                return Err(result_mismatch(DIFF_CONTEXT));
+            };
+            let text = structured_text(&lines)?;
+            Output::new(DIFF_CONTEXT, &lines, text)
+        }
+        DiffCommand::Wip { target_ref } => {
+            let result = target.read(ReadOperation::WorktreeWipDiff { target_ref }).await?;
+            let ReadResult::Diff(files) = result else {
+                return Err(result_mismatch(DIFF_WIP));
+            };
+            let text = views::diff_patch(&files);
+            Output::new(DIFF_WIP, &files, text)
+        }
+        DiffCommand::MergeBase { base_sha, head_sha } => {
+            let result =
+                target.read(ReadOperation::ResolveMergeBase { base_sha, head_sha }).await?;
+            let ReadResult::ResolveMergeBase(oid) = result else {
+                return Err(result_mismatch(DIFF_MERGE_BASE));
+            };
+            Output::new(DIFF_MERGE_BASE, &oid, format!("{}\n", views::sanitize(&oid)))
+        }
+    }
+}
+
+async fn hunk(command: HunkCommand, target: &Target) -> Result<Output, Failure> {
+    let HunkCommand::Discard { id, yes } = command;
+    confirmed(yes)?;
+    let parsed = parse_hunk_id(&id)?;
+    let path = parsed.path.to_owned();
+    let result = target
+        .read(ReadOperation::DiffFile { target: DiffTarget::WorkdirToIndex, path: path.clone() })
+        .await?;
+    let ReadResult::DiffFile(file) = result else {
+        return Err(result_mismatch(HUNK_DISCARD));
+    };
+    let selection = resolve_selection(&id, &file)?;
+    let result = target.mutate(MutationOperation::DiscardHunk { selection }).await?;
+    let MutationResult::DiscardHunk(()) = result else {
+        return Err(result_mismatch(HUNK_DISCARD));
+    };
+    Output::new(HUNK_DISCARD, &(), format!("Discarded hunk in {}\n", views::sanitize(&path)))
+}
+
+async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        HistoryEditCommand::Apply { edit, yes } => {
+            confirmed(yes)?;
+            let edit: HistoryEdit = json_request(&edit)?;
+            let result = target.mutate(MutationOperation::HistoryEdit { edit }).await?;
+            let MutationResult::HistoryEdit(execution) = result else {
+                return Err(result_mismatch(HISTORY_APPLY));
+            };
+            let text = views::rebase_execution(&execution);
+            Output::new(HISTORY_APPLY, &execution, text)
+        }
+        HistoryEditCommand::Preview { operation } => {
+            let operation: DestructiveOperation = json_request(&operation)?;
+            let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
+            let ReadResult::DestructivePreview(preview) = result else {
+                return Err(result_mismatch(HISTORY_PREVIEW));
+            };
+            let text = structured_text(&preview)?;
+            Output::new(HISTORY_PREVIEW, &preview, text)
+        }
+    }
+}
+
+async fn rebase(
+    command: RebasePlanCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
+    match command {
+        RebasePlanCommand::Parse { plan, input_file } => {
+            let plan =
+                read_input(plan, input_file, REBASE_PLAN_INPUT_BYTES, target, mcp_input_scope)?;
+            let digest = format!("{:x}", Sha256::digest(plan.as_bytes()));
+            let plan: RebasePlan = json_request(&plan)?;
+            let result = target.read(ReadOperation::ParseRebase { plan }).await?;
+            let ReadResult::ParseRebase(plan) = result else {
+                return Err(result_mismatch(REBASE_PARSE));
+            };
+            let text = views::rebase_plan(&plan);
+            Ok(Output::new(REBASE_PARSE, &plan, text)?.with_content_digest(digest))
+        }
+        RebasePlanCommand::Execute { plan, input_file, yes } => {
+            confirmed(yes)?;
+            let plan =
+                read_input(plan, input_file, REBASE_PLAN_INPUT_BYTES, target, mcp_input_scope)?;
+            let plan: RebasePlan = json_request(&plan)?;
+            let result = target.mutate(MutationOperation::ExecuteRebase { plan }).await?;
+            let MutationResult::ExecuteRebase(execution) = result else {
+                return Err(result_mismatch(REBASE_EXECUTE));
+            };
+            let text = views::rebase_execution(&execution);
+            Output::new(REBASE_EXECUTE, &execution, text)
+        }
+        RebasePlanCommand::ContinuePlan { pause, yes } => {
+            confirmed(yes)?;
+            let pause: RebasePause = json_request(&pause)?;
+            let result = target.mutate(MutationOperation::ContinueRebase { pause }).await?;
+            let MutationResult::ContinueRebase(execution) = result else {
+                return Err(result_mismatch(REBASE_CONTINUE));
+            };
+            let text = views::rebase_execution(&execution);
+            Output::new(REBASE_CONTINUE, &execution, text)
+        }
+    }
+}
+
+async fn conflicts(
+    command: ConflictPlanCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
+    let ConflictPlanCommand::ResolvePlan { resolutions, input_file, yes } = command;
+    confirmed(yes)?;
+    let resolutions =
+        read_input(resolutions, input_file, CONFLICT_INPUT_BYTES, target, mcp_input_scope)?;
+    let mut resolutions: Vec<ConflictResolution> = json_request(&resolutions)?;
+    for resolution in &mut resolutions {
+        resolution.path = target.repository_path_argument(&resolution.path)?;
+    }
+    let paths: Vec<_> = resolutions.iter().map(|resolution| resolution.path.clone()).collect();
+    let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;
+    let MutationResult::ResolveConflicts(()) = result else {
+        return Err(result_mismatch(CONFLICTS_RESOLVE));
+    };
+    Output::new(
+        CONFLICTS_RESOLVE,
+        &(),
+        format!("Resolved {}\n", views::sanitize(&paths.join(", "))),
+    )
+}

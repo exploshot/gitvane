@@ -1,4 +1,7 @@
 use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
+use crate::commands::git::{
+    ConflictPlanCommand, FileCommand, GitCommand, PatchCommand, RebasePlanCommand,
+};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -9,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use shared_errors::Error;
 use shared_types::BranchIntegrationPreview;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
@@ -16,7 +20,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
-pub const MAX_LINE_BYTES: usize = 65_536;
+const MCP_BYTE_ARRAY_JSON_MULTIPLIER: usize = 4;
+const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
+const MAX_FRAME_ID_PREFIX_BYTES: usize = 4 * 1024;
+pub const MAX_LINE_BYTES: usize = MCP_BYTE_ARRAY_JSON_MULTIPLIER
+    * git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES
+    + MCP_FRAME_OVERHEAD_BYTES;
 pub const MAX_ARGUMENTS: usize = 64;
 const MIN_EMITTED_VALUES: usize = 1;
 const MAX_FORCE_FLAGS: usize = 2;
@@ -38,6 +47,14 @@ const TOO_MANY_ARGUMENTS: &str = "too many tool arguments";
 const INVALID_COMMAND: &str = "invalid command arguments";
 const INVALID_FRAME: &str = "invalid JSON-RPC frame";
 const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
+pub(crate) const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
+const FILE_SAVE_TOOL: &str = "git.file.save";
+const FILE_READ_TOOL: &str = "git.file.read";
+const PATCH_APPLY_TOOL: &str = "git.patch.apply";
+const PATCH_FROM_COMMIT_TOOL: &str = "git.patch.from-commit";
+const CONFLICT_RESOLVE_TOOL: &str = "git.conflicts.resolve-plan";
+const INPUT_FILE_ARG: &str = "input_file";
+const STDIN_PATH: &str = "-";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
@@ -71,6 +88,20 @@ const INTEGRATION_OPERATIONS: [&str; 3] = ["fast-forward", "merge", "rebase"];
 const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
 pub const MCP_OUTPUT_BUDGET_BYTES: usize = 131_072;
+pub const MAX_REQUEST_ID_BYTES: usize = 256;
+const MCP_READ_PAGE_BYTES: usize = 8 * 1024;
+const MCP_MIN_READ_PAGE_BYTES: usize = 1;
+const MCP_READ_OFFSET_ARG: &str = "offset";
+const MCP_READ_LIMIT_ARG: &str = "limit";
+const MCP_CONTENT_DIGEST_ARG: &str = "contentDigest";
+const MCP_CONTENT_DIGEST_MISSING: &str = "rebase parse page requires a content digest";
+const MCP_CONTENT_DIGEST_MISMATCH: &str = "rebase parse input changed between pages";
+const SHA256_HEX_BYTES: usize = 64;
+const MCP_READ_RANGE_INVALID: &str = "invalid MCP read byte range";
+const MCP_READ_RANGE_BOUNDARY: &str = "MCP read offset must be a UTF-8 boundary";
+const MCP_READ_LIMIT_BOUNDARY: &str = "MCP read limit must include a full UTF-8 character";
+const MCP_RECEIPT_PATH_FIELDS: [&str; 3] = ["appliedPaths", "conflictedPaths", "skippedPaths"];
+const MCP_RECEIPT_INITIAL_PATHS: usize = 256;
 const MCP_VALUE_OVERHEAD_BYTES: usize = 16;
 const MCP_JSON_SEPARATOR_BYTES: usize = 1;
 const MCP_JSON_ESCAPE_MULTIPLIER: usize = 6;
@@ -79,6 +110,8 @@ const MCP_EMBEDDED_REPLY_COPIES: usize = 2;
 const MCP_INTEGRATION_PREVIEW_TEXT_BYTES: usize = 2048;
 const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply limit";
 const MCP_RESPONSE_TOO_LARGE: &str = "MCP tool response exceeds the reply limit";
+const MCP_REQUEST_ID_TOO_LARGE: &str = "MCP request id exceeds the byte limit";
+const REBASE_PARSE_TOOL: &str = "git.rebase.parse";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,6 +139,12 @@ struct ToolCall {
     arguments: Value,
     #[serde(default)]
     _meta: Option<Value>,
+}
+
+struct ReadRange {
+    offset: usize,
+    limit: usize,
+    expected_digest: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -289,16 +328,13 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     let tools = tools();
     let mut receipts = PreviewReceipts::default();
     while let Some(frame) = read_frame(&mut input)? {
-        let oversized = frame.is_err();
         let response = match frame {
             Ok(bytes) => process(&bytes, global, &tools, &mut receipts).await?,
-            Err(()) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
+            Err(Some(id)) => Some(rpc_error(id, INVALID_REQUEST, OVERSIZED_FRAME)),
+            Err(None) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
         };
         if let Some(response) = response {
             write_frame(&mut output, &response)?;
-        }
-        if oversized {
-            break;
         }
     }
     Ok(())
@@ -316,6 +352,15 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
         let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
         if !excluded {
             if child.get_subcommands().next().is_some() {
+                if child.get_arguments().next().is_some() {
+                    let name = path.join(".");
+                    result.push(Tool {
+                        input_schema: tool_schema(&name, child),
+                        name,
+                        description: child.get_about().map(ToString::to_string),
+                        command: child.clone(),
+                    });
+                }
                 collect_tools(child, path, result);
             } else {
                 let name = path.join(".");
@@ -379,6 +424,9 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
                 field["minLength"] = json!(1);
             }
         }
+        if tool == CONFLICT_RESOLVE_TOOL && name == "resolutions" {
+            field["maxLength"] = json!(MAX_LINE_BYTES - MCP_FRAME_OVERHEAD_BYTES);
+        }
         let possible: Vec<_> = arg
             .get_possible_values()
             .into_iter()
@@ -399,6 +447,19 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             json!({"type": "string", "minLength": 1, "description": "Receipt from the matching preview tool"}),
         );
         required.push(PREVIEW_RECEIPT_ARGUMENT.to_owned());
+    }
+    if is_paged_read(tool) {
+        properties.insert(MCP_READ_OFFSET_ARG.to_owned(), json!({"type": "integer", "minimum": 0}));
+        properties.insert(
+            MCP_READ_LIMIT_ARG.to_owned(),
+            json!({"type": "integer", "minimum": MCP_MIN_READ_PAGE_BYTES, "maximum": MCP_READ_PAGE_BYTES}),
+        );
+        if tool == REBASE_PARSE_TOOL {
+            properties.insert(
+                MCP_CONTENT_DIGEST_ARG.to_owned(),
+                json!({"type": "string", "minLength": SHA256_HEX_BYTES, "maxLength": SHA256_HEX_BYTES}),
+            );
+        }
     }
     let mut schema = json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
     let groups: Vec<_> = command
@@ -429,6 +490,21 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
                 })
                 .collect::<Vec<_>>()
         );
+    }
+    let source = match tool {
+        FILE_SAVE_TOOL => Some("request"),
+        PATCH_APPLY_TOOL => Some("patch"),
+        CONFLICT_RESOLVE_TOOL => Some("resolutions"),
+        _ => None,
+    };
+    if let Some(source) = source {
+        let source_clause =
+            json!({"anyOf": [{"required": [source]}, {"required": [INPUT_FILE_ARG]}]});
+        if let Some(all_of) = schema["allOf"].as_array_mut() {
+            all_of.push(source_clause);
+        } else {
+            schema["allOf"] = json!([source_clause]);
+        }
     }
     let mut conflicts = BTreeMap::new();
     for arg in command.get_arguments() {
@@ -569,11 +645,14 @@ async fn process(
     let Some(id) = request.id else {
         return Ok(None);
     };
-    if request.jsonrpc != "2.0" {
-        return Ok(Some(rpc_error(id, INVALID_REQUEST, INVALID_VERSION)));
-    }
     if !valid_id(&id) {
         return Ok(Some(rpc_error(Value::Null, INVALID_REQUEST, INVALID_ID)));
+    }
+    if serde_json::to_vec(&id).map_err(json_error)?.len() > MAX_REQUEST_ID_BYTES {
+        return Ok(Some(rpc_error(Value::Null, INVALID_REQUEST, MCP_REQUEST_ID_TOO_LARGE)));
+    }
+    if request.jsonrpc != "2.0" {
+        return Ok(Some(rpc_error(id, INVALID_REQUEST, INVALID_VERSION)));
     }
     let result = match request.method.as_str() {
         "initialize" => json!({
@@ -612,6 +691,13 @@ async fn call(
     if let Err(error) = receipts.confirm(&call.name, &mut call.arguments) {
         return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string()));
     }
+    if call.arguments.get(INPUT_FILE_ARG).and_then(Value::as_str) == Some(STDIN_PATH) {
+        return Ok(rpc_error(id, INVALID_PARAMS, MCP_STDIN_UNAVAILABLE));
+    }
+    let range = match read_range(&call.name, &mut call.arguments) {
+        Ok(range) => range,
+        Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
+    };
     let arguments = match tool_arguments(tool, &call.arguments) {
         Ok(arguments) => arguments,
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
@@ -626,10 +712,18 @@ async fn call(
                 bound_failure_reply(&mut reply)?;
                 return tool_response(id, reply, true);
             }
-            if call.name != OWNERS_COMMAND && bound_output(&mut output)? {
+            if !output.is_error() {
+                if let Some(range) = range {
+                    if let Err(error) = page_read_output(&mut output, range) {
+                        return tool_response(id, Reply::failure(&Failure::from(error)), true);
+                    }
+                }
+            }
+            let is_error = output.is_error();
+            if is_error && bound_output(&mut output)? {
                 output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
             }
-            (Reply::from_output(&output), output.is_error())
+            (Reply::from_output(&output), is_error)
         }
         Err(failure) => (Reply::failure(&failure), true),
     };
@@ -637,12 +731,127 @@ async fn call(
     tool_response(id, reply, is_error)
 }
 
+fn is_paged_read(name: &str) -> bool {
+    name == FILE_READ_TOOL || name == PATCH_FROM_COMMIT_TOOL || name == REBASE_PARSE_TOOL
+}
+
+fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error> {
+    if !is_paged_read(name) {
+        return Ok(None);
+    }
+    let fields = input.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    let offset = match fields.remove(MCP_READ_OFFSET_ARG) {
+        Some(value) => value.as_u64().and_then(|value| usize::try_from(value).ok()),
+        None => Some(0),
+    }
+    .ok_or_else(|| argument_error(MCP_READ_RANGE_INVALID))?;
+    let limit = match fields.remove(MCP_READ_LIMIT_ARG) {
+        Some(value) => value.as_u64().and_then(|value| usize::try_from(value).ok()),
+        None => Some(MCP_READ_PAGE_BYTES),
+    }
+    .filter(|limit| (MCP_MIN_READ_PAGE_BYTES..=MCP_READ_PAGE_BYTES).contains(limit))
+    .ok_or_else(|| argument_error(MCP_READ_RANGE_INVALID))?;
+    let expected_digest = if name == REBASE_PARSE_TOOL {
+        match fields.remove(MCP_CONTENT_DIGEST_ARG) {
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .filter(|digest| digest.len() == SHA256_HEX_BYTES)
+                    .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                    .to_owned(),
+            ),
+            None if offset > 0 => return Err(argument_error(MCP_CONTENT_DIGEST_MISSING)),
+            None => None,
+        }
+    } else {
+        None
+    };
+    Ok(Some(ReadRange { offset, limit, expected_digest }))
+}
+
+fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> {
+    let digest = if output.command == REBASE_PARSE_TOOL {
+        let digest =
+            output.content_digest.as_deref().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        if range.expected_digest.as_deref().is_some_and(|expected| expected != digest) {
+            return Err(argument_error(MCP_CONTENT_DIGEST_MISMATCH));
+        }
+        Some(digest.to_owned())
+    } else {
+        None
+    };
+    let content = if output.command == REBASE_PARSE_TOOL {
+        Cow::Owned(serde_json::to_string(&output.result).map_err(json_error)?)
+    } else {
+        let content = if output.command == FILE_READ_TOOL {
+            match output.result.get("kind").and_then(Value::as_str) {
+                Some("editable") => output.result.get("content").and_then(Value::as_str),
+                Some("unavailable") => return Ok(()),
+                _ => None,
+            }
+        } else {
+            output.result.as_str()
+        }
+        .ok_or_else(|| Error::Repo {
+            operation: JSON_OPERATION,
+            path: None,
+            detail: INVALID_TOOL_PARAMS.to_owned(),
+        })?;
+        Cow::Borrowed(content)
+    };
+    let total_bytes = content.len();
+    if range.offset > total_bytes || !content.is_char_boundary(range.offset) {
+        return Err(argument_error(MCP_READ_RANGE_BOUNDARY));
+    }
+    let mut end = range.offset.saturating_add(range.limit).min(total_bytes);
+    while !content.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == range.offset && end < total_bytes {
+        return Err(argument_error(MCP_READ_LIMIT_BOUNDARY));
+    }
+    let page = content
+        .get(range.offset..end)
+        .ok_or_else(|| argument_error(MCP_READ_RANGE_BOUNDARY))?
+        .to_owned();
+    let next_offset = (end < total_bytes).then_some(end);
+    if output.command == FILE_READ_TOOL {
+        let fields =
+            output.result.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        fields.insert("content".to_owned(), json!(page));
+        fields.insert("offset".to_owned(), json!(range.offset));
+        fields.insert("totalBytes".to_owned(), json!(total_bytes));
+        fields.insert("nextOffset".to_owned(), json!(next_offset));
+    } else {
+        let mut result = json!({
+            "content": page,
+            "offset": range.offset,
+            "totalBytes": total_bytes,
+            "nextOffset": next_offset
+        });
+        if let Some(digest) = digest {
+            result[MCP_CONTENT_DIGEST_ARG] = json!(digest);
+        }
+        output.result = result;
+    }
+    Ok(())
+}
+
 pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
     bound_failure_reply_to_budget(reply, MCP_OUTPUT_BUDGET_BYTES)
 }
 
-pub fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, Error> {
+pub fn tool_response(id: Value, mut reply: Reply, mut is_error: bool) -> Result<Value, Error> {
+    let name = match &reply {
+        Reply::Success { command, .. }
+        | Reply::Incomplete { command, .. }
+        | Reply::PartialFailure { command, .. } => *command,
+        Reply::Failure { .. } => "",
+    };
     let mut budget = MCP_OUTPUT_BUDGET_BYTES;
+    let mut kept_receipt_paths = None;
+    let mut previous_receipt_bytes = None;
+    let mut minimal_receipt = false;
     loop {
         let response = tool_response_value(&id, &reply, is_error)?;
         let response_bytes = serde_json::to_vec(&response).map_err(json_error)?.len();
@@ -650,6 +859,41 @@ pub fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Valu
             return Ok(response);
         }
         if trim_ownership_reply(&mut reply)? {
+            continue;
+        }
+        if minimal_receipt {
+            return Err(Error::Repo {
+                operation: JSON_OPERATION,
+                path: None,
+                detail: MCP_RESPONSE_TOO_LARGE.to_owned(),
+            });
+        }
+        if !is_error && name == PATCH_APPLY_TOOL {
+            let total_paths = receipt_path_count(&reply)?;
+            if previous_receipt_bytes.is_some_and(|previous| response_bytes >= previous) {
+                minimal_patch_receipt(&mut reply, total_paths)?;
+                minimal_receipt = true;
+                continue;
+            }
+            let keep = match kept_receipt_paths {
+                Some(count) => count / 2,
+                None => total_paths.min(MCP_RECEIPT_INITIAL_PATHS),
+            };
+            if keep == 0 {
+                minimal_patch_receipt(&mut reply, total_paths)?;
+                minimal_receipt = true;
+                continue;
+            }
+            truncate_patch_receipt(&mut reply, total_paths, keep)?;
+            kept_receipt_paths = Some(keep);
+            previous_receipt_bytes = Some(response_bytes);
+            continue;
+        }
+        if !is_error {
+            reply = Reply::failure(&Failure::from(Error::Validation {
+                reason: MCP_RESPONSE_TOO_LARGE.to_owned(),
+            }));
+            is_error = true;
             continue;
         }
         budget = budget.saturating_sub(
@@ -705,6 +949,57 @@ fn trim_ownership_reply(reply: &mut Reply) -> Result<bool, Error> {
     *result = serde_json::to_value(OwnershipPage::AvailablePage { rows, next_cursor })
         .map_err(json_error)?;
     Ok(true)
+}
+
+fn minimal_patch_receipt(reply: &mut Reply, total_paths: usize) -> Result<(), Error> {
+    let Reply::Success { result, warning, .. } = reply else {
+        return Err(argument_error(INVALID_TOOL_PARAMS));
+    };
+    *result = json!({
+        "appliedPaths": [],
+        "conflictedPaths": [],
+        "skippedPaths": [],
+        "totalPathCount": total_paths,
+        "truncated": true
+    });
+    *warning = None;
+    Ok(())
+}
+
+fn receipt_path_count(reply: &Reply) -> Result<usize, Error> {
+    let Reply::Success { result, .. } = reply else {
+        return Err(argument_error(INVALID_TOOL_PARAMS));
+    };
+    if let Some(count) = result.get("totalPathCount").and_then(Value::as_u64) {
+        return usize::try_from(count).map_err(|_| argument_error(INVALID_TOOL_PARAMS));
+    }
+    MCP_RECEIPT_PATH_FIELDS.iter().try_fold(0, |count, field| {
+        let paths = result
+            .get(field)
+            .and_then(Value::as_array)
+            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        Ok(count + paths.len())
+    })
+}
+
+fn truncate_patch_receipt(reply: &mut Reply, total_paths: usize, keep: usize) -> Result<(), Error> {
+    let Reply::Success { result, .. } = reply else {
+        return Err(argument_error(INVALID_TOOL_PARAMS));
+    };
+    let fields = result.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    let mut remaining = keep;
+    for field in MCP_RECEIPT_PATH_FIELDS {
+        let paths = fields
+            .get_mut(field)
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        let kept = paths.len().min(remaining);
+        paths.truncate(kept);
+        remaining -= kept;
+    }
+    fields.insert("totalPathCount".to_owned(), json!(total_paths));
+    fields.insert("truncated".to_owned(), json!(true));
+    Ok(())
 }
 
 fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {
@@ -1047,6 +1342,9 @@ async fn run_tool(
     match cli.command {
         Command::Lease { command: LeaseCommand::Take { owner, task, command } } => {
             let mut nested = parse_nested(command, global, tools)?;
+            if nested_stdin_input(&nested.command) {
+                return Err(validation(MCP_STDIN_UNAVAILABLE));
+            }
             if let Command::Log { limit, .. } = &mut nested.command {
                 *limit =
                     Some(limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)));
@@ -1080,6 +1378,29 @@ async fn run_tool(
         }
         command => run_contained(command, &cli.global, None).await,
     }
+}
+
+fn nested_stdin_input(command: &Command) -> bool {
+    let input_file = match command {
+        Command::Git {
+            command: GitCommand::File { command: FileCommand::Save { input_file, .. } },
+        }
+        | Command::Git {
+            command: GitCommand::Patch { command: PatchCommand::Apply { input_file, .. } },
+        }
+        | Command::Git {
+            command: GitCommand::Rebase { command: RebasePlanCommand::Parse { input_file, .. } },
+        }
+        | Command::Git {
+            command: GitCommand::Rebase { command: RebasePlanCommand::Execute { input_file, .. } },
+        }
+        | Command::Git {
+            command:
+                GitCommand::Conflicts { command: ConflictPlanCommand::ResolvePlan { input_file, .. } },
+        } => input_file,
+        _ => return false,
+    };
+    input_file.as_deref().and_then(std::path::Path::to_str) == Some(STDIN_PATH)
 }
 
 async fn run_contained(
@@ -1173,27 +1494,75 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, ()>>, Error> {
+fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, Option<Value>>>, Error> {
     let mut frame = Vec::new();
+    let mut oversized = false;
     loop {
         let available = reader.fill_buf().map_err(io_error)?;
         if available.is_empty() {
-            return if frame.is_empty() { Ok(None) } else { Ok(Some(Ok(frame))) };
+            return if oversized {
+                Ok(Some(Err(frame_id(&frame))))
+            } else if frame.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(Ok(frame)))
+            };
         }
         let end = available.iter().position(|byte| *byte == b'\n').map(|index| index + 1);
         let length = match end {
             Some(length) => length,
             None => available.len(),
         };
-        if frame.len().saturating_add(length) > MAX_LINE_BYTES {
-            return Ok(Some(Err(())));
+        if !oversized && frame.len().saturating_add(length) > MAX_LINE_BYTES {
+            oversized = true;
         }
-        frame.extend_from_slice(&available[..length]);
+        if !oversized {
+            frame.extend_from_slice(&available[..length]);
+        }
         reader.consume(length);
         if end.is_some() {
-            return Ok(Some(Ok(frame)));
+            return if oversized { Ok(Some(Err(frame_id(&frame)))) } else { Ok(Some(Ok(frame))) };
         }
     }
+}
+
+fn frame_id(frame: &[u8]) -> Option<Value> {
+    let mut depth = 0_usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, byte) in frame.iter().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if *byte == b'\\' {
+                escaped = true;
+            } else if *byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 1 => {
+                if index > MAX_FRAME_ID_PREFIX_BYTES {
+                    return None;
+                }
+                let mut prefix = frame[..index].to_vec();
+                prefix.push(b'}');
+                if let Ok(value) = serde_json::from_slice::<Value>(&prefix)
+                    && let Some(id) = value.get("id")
+                    && valid_id(id)
+                    && id.to_string().len() <= MAX_REQUEST_ID_BYTES
+                {
+                    return Some(id.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn write_frame(writer: &mut impl Write, value: &Value) -> Result<(), Error> {

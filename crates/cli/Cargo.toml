@@ -24,6 +24,7 @@ libc = { workspace = true }
 clap = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }
+rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true }

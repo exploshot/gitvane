@@ -151,10 +151,11 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 46;
-const TYPED_READ_COMMANDS: usize = 29;
+const READ_REGISTRY_COMMANDS: usize = 47;
+const TYPED_READ_COMMANDS: usize = 30;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
+    "BranchHygiene",
     "BuildRebase",
     "ChangeToken",
     "CommitGraph",
@@ -233,8 +234,8 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "list",
     ),
 ];
-const MUTATION_REGISTRY_COMMANDS: usize = 43;
-const MUTATION_REGISTRY_VARIANTS: usize = 65;
+const MUTATION_REGISTRY_COMMANDS: usize = 45;
+const MUTATION_REGISTRY_VARIANTS: usize = 67;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -247,6 +248,8 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "AbortNativeRebase",
     "ContinueRebase",
     "ResolveConflicts",
+    "RemoveBranchAndWorktree",
+    "UndoBranchRemoval",
     "AbortRebase",
     "StartMerge",
     "ContinueMerge",
@@ -2687,6 +2690,59 @@ fn every_registered_command_resolves_to_the_module_that_defines_it() {
          registration site so that a new module cannot silently escape coverage",
         universe.files
     );
+}
+
+#[test]
+fn branch_hygiene_classification_uses_the_remote_read_route() {
+    #[derive(Default)]
+    struct Calls {
+        read: usize,
+        route: usize,
+        operation: usize,
+    }
+
+    impl<'ast> Visit<'ast> for Calls {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(path) = &*call.func {
+                match path.path.segments.last().map(|segment| segment.ident.to_string()).as_deref()
+                {
+                    Some("run_repository_read") => self.read += 1,
+                    Some("route") => self.route += 1,
+                    _ => {}
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+
+        fn visit_expr_struct(&mut self, expression: &'ast syn::ExprStruct) {
+            if expression
+                .path
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == "BranchHygiene")
+            {
+                self.operation += 1;
+            }
+            syn::visit::visit_expr_struct(self, expression);
+        }
+    }
+
+    let source = syn::parse_file(include_str!("../src/branch_hygiene_commands.rs")).unwrap();
+    let command = source
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == "classify_branch_hygiene" => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("classification command exists");
+    let mut calls = Calls::default();
+    calls.visit_block(&command.block);
+    assert_eq!(calls.read, 1);
+    assert_eq!(calls.route, 1);
+    assert_eq!(calls.operation, 1);
 }
 
 #[test]

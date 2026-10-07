@@ -153,6 +153,10 @@ pub trait ReviewTabRepositoryAdmission {
     ) -> ReviewFuture<'a, store::RepositoryProviderLinkOutcome, Error>;
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "link persistence validates separate repository and provider identities"
+)]
 pub async fn persist_review_tab_link(
     store: &store::SqlStore,
     admission: &impl ReviewTabRepositoryAdmission,

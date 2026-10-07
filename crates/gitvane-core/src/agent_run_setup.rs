@@ -83,6 +83,7 @@ pub fn packaged_cli_resource_directory(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "run setup receives independent host services")]
 pub fn initialize_run_services(
     store: Arc<SqlStore>,
     app_data_dir: &Path,

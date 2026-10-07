@@ -354,6 +354,7 @@ impl LiveJobController {
                 .await);
             }
         };
+        let lease_id = launch.lease_id.clone();
         tokio::spawn(async move {
             loop {
                 let full = match lock(&state) {
@@ -365,7 +366,7 @@ impl LiveJobController {
                     continue;
                 }
                 match output.next().await {
-                    Ok(frame) if frame.lease_id().as_str() == launch.lease_id => {
+                    Ok(frame) if frame.lease_id().as_str() == lease_id.as_str() => {
                         if crate::remote_workers::project(connected.catalog(), &frame).is_err() {
                             if let Ok(mut state) = lock(&state) {
                                 state.fail();

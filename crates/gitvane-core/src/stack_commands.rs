@@ -1062,6 +1062,10 @@ pub fn stack_restore_validation_refusal(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "restore requires separate backup and checkout authority"
+)]
 pub fn restore_stack_backup_impl(
     services: &StackServices,
     store: Arc<store::SqlStore>,
@@ -1547,6 +1551,10 @@ fn require_recovery_revision(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "reparent planning requires stack and upstream snapshots"
+)]
 fn planned_reparent_stack(
     services: &StackServices,
     store: &store::SqlStore,
@@ -1623,6 +1631,10 @@ pub fn preview_reparent_stack_onto_merged_upstream_impl(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "reparent execution requires separate stack and repository inputs"
+)]
 pub fn reparent_stack_onto_merged_upstream_impl(
     scope: StackExecutionScope<'_>,
     repo_path: String,

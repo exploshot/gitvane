@@ -854,12 +854,11 @@ async fn call(
                     bound_failure_reply(&mut reply)?;
                     return tool_response(id, reply, true);
                 }
-                if !output.is_error() {
-                    if let Some(range) = range {
-                        if let Err(error) = page_read_output(&mut output, range) {
-                            return tool_response(id, Reply::failure(&Failure::from(error)), true);
-                        }
-                    }
+                if !output.is_error()
+                    && let Some(range) = range
+                    && let Err(error) = page_read_output(&mut output, range)
+                {
+                    return tool_response(id, Reply::failure(&Failure::from(error)), true);
                 }
                 let is_error = output.is_error();
                 if is_error && bound_output(&mut output)? {

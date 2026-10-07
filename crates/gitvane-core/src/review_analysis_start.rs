@@ -426,6 +426,10 @@ fn review_capture(
     Ok((capture, comparison))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "review publication carries captured and live authority"
+)]
 async fn publish(
     review: &WorkspaceReview,
     target: &ReviewTarget,

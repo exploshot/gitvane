@@ -55,6 +55,7 @@ pub enum HostErrorClass {
     Busy,
     Credential,
     Transport,
+    Unavailable,
 }
 
 impl From<ErrorClass> for HostErrorClass {
@@ -68,6 +69,7 @@ impl From<ErrorClass> for HostErrorClass {
             ErrorClass::Busy => Self::Busy,
             ErrorClass::Credential => Self::Credential,
             ErrorClass::Transport => Self::Transport,
+            ErrorClass::Unavailable => Self::Unavailable,
         }
     }
 }
@@ -83,6 +85,7 @@ impl From<HostErrorClass> for ErrorClass {
             HostErrorClass::Busy => Self::Busy,
             HostErrorClass::Credential => Self::Credential,
             HostErrorClass::Transport => Self::Transport,
+            HostErrorClass::Unavailable => Self::Unavailable,
         }
     }
 }

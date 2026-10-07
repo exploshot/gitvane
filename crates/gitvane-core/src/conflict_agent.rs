@@ -238,7 +238,8 @@ pub async fn dispatch(
     repository.validate()?;
     let run_id = request.run_id;
     let submitted = submit_checked(&checkpoint, services.submit(request), |run: &AgentRun| {
-        cancel_dispatched_run(store, services, run.run_id)
+        let run_id = run.run_id;
+        async move { cancel_dispatched_run(store, services, run_id).await.map(|_| ()) }
     })
     .await;
     let run = match submitted {
@@ -246,7 +247,9 @@ pub async fn dispatch(
         Err(error) => {
             if checkpoint().is_err() {
                 match store.get_agent_run(run_id).await {
-                    Ok(_) => cancel_dispatched_run(store, services, run_id).await?,
+                    Ok(_) => {
+                        cancel_dispatched_run(store, services, run_id).await?;
+                    }
                     Err(Error::RecordNotFound { .. }) => {}
                     Err(error) => return Err(error),
                 }

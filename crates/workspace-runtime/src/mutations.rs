@@ -1041,8 +1041,13 @@ fn dispatch_mutation(
                 Path::new(path),
                 Path::new(&submodule_path),
             )?;
-            git_engine::update_submodule_to_recorded_commit(path, &submodule_path, submodule_source)
-                .map(MutationResult::UpdateSubmoduleToRecordedCommit)
+            git_engine::update_submodule_to_recorded_commit(
+                path,
+                &submodule_path,
+                submodule_source,
+                checkpoint,
+            )
+            .map(MutationResult::UpdateSubmoduleToRecordedCommit)
         }
         MutationOperation::RemoveSubmodule { submodule_path } => {
             crate::subproject_path::validate_subproject_path(

@@ -2,7 +2,7 @@ mod fetch_process;
 mod mutation;
 mod trailers;
 
-pub use mutation::{add_subtree, pull_subtree};
+pub use mutation::{add_subtree, pull_subtree, subtree_source_url};
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};

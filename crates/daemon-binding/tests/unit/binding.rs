@@ -7,6 +7,7 @@ const WATCH_CLEANUP_FAILURE: &str = "native watcher cleanup failed";
 const SUBTREE_PREFIX: &str = "vendor/imported";
 const SUBTREE_SOURCE_FILE: &str = "library.txt";
 const SUBTREE_REF: &str = "HEAD";
+const SUBTREE_REMOTE_NAME: &str = "origin";
 const SUBMODULE_PATH: &str = "vendor/library";
 const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
 
@@ -935,6 +936,78 @@ async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source(
             .unwrap(),
         "first\n"
     );
+    binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let allowed = mutation_request(&session, destination_grant, 4, pull());
+    assert!(matches!(
+        binding.execute(allowed, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::PullSubtree(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(destination.path().join(SUBTREE_PREFIX).join(SUBTREE_SOURCE_FILE))
+            .unwrap(),
+        "second\n"
+    );
+}
+
+#[tokio::test]
+async fn subtree_remote_name_binds_configured_source_for_add_and_pull() {
+    use shared_types::{SubtreeAddRequest, SubtreePullRequest};
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+    let (destination, scope, _, binding) = fixture();
+    let source = tempfile::tempdir().unwrap();
+    let destination_repo = git2::Repository::open(destination.path()).unwrap();
+    let source_repo = git2::Repository::init(source.path()).unwrap();
+    commit_subtree_fixture(&destination_repo, destination.path(), "destination\n");
+    commit_subtree_fixture(&source_repo, source.path(), "first\n");
+    destination_repo.config().unwrap().set_str("user.name", "Fixture").unwrap();
+    destination_repo.config().unwrap().set_str("user.email", "fixture@example.test").unwrap();
+    destination_repo.remote(SUBTREE_REMOTE_NAME, source.path().to_str().unwrap()).unwrap();
+    enroll(&scope, source.path());
+    let session = welcome("subtree-configured-source");
+    binding.session_opened(&session).unwrap();
+    let destination_grant =
+        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    let add = || MutationOperation::AddSubtree {
+        request: SubtreeAddRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: SUBTREE_REMOTE_NAME.to_owned(),
+            git_ref: SUBTREE_REF.to_owned(),
+            squash: true,
+        },
+    };
+    let denied = mutation_request(&session, destination_grant.clone(), 1, add());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    let source_grant = binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let allowed = mutation_request(&session, destination_grant.clone(), 2, add());
+    assert!(matches!(
+        binding.execute(allowed, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::AddSubtree(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(destination.path().join(SUBTREE_PREFIX).join(SUBTREE_SOURCE_FILE))
+            .unwrap(),
+        "first\n"
+    );
+
+    commit_subtree_fixture(&source_repo, source.path(), "second\n");
+    let pull = || MutationOperation::PullSubtree {
+        request: SubtreePullRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: SUBTREE_REMOTE_NAME.to_owned(),
+            git_ref: SUBTREE_REF.to_owned(),
+            squash: true,
+        },
+    };
+    assert!(binding.revoke_grant(&session.session_id, &source_grant).await.unwrap());
+    let denied = mutation_request(&session, destination_grant.clone(), 3, pull());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
     binding.grant_repository(&session.session_id, source.path()).await.unwrap();
     let allowed = mutation_request(&session, destination_grant, 4, pull());
     assert!(matches!(

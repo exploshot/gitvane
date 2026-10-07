@@ -8,12 +8,13 @@ mod safe_read;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use git2::{
-    Config, ConfigLevel, ErrorCode, Index, ObjectType, Oid, Remote, Repository,
-    RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree, TreeWalkMode,
-    TreeWalkResult,
+    Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
+    Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
+    TreeWalkMode, TreeWalkResult,
 };
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
@@ -83,6 +84,8 @@ const SUBMODULE_REMOTE_NAME_INVALID: &str = "submodule remote name is not UTF-8"
 const SUBMODULE_INDEX_MISSING_REASON: &str = "submodule has no recorded commit";
 const SUBMODULE_SOURCE_REWRITTEN_REASON: &str = "submodule source URL was rewritten";
 const SUBMODULE_FETCH_REFS: [&str; 3] = ["refs/heads/*", "refs/tags/*", "HEAD"];
+const SUBMODULE_FETCH_TIME_BUDGET: Duration = Duration::from_secs(10);
+const SUBMODULE_FETCH_TIMEOUT_REASON: &str = "submodule fetch exceeded its time budget";
 const SUBMODULE_GITDIR_UNOWNED_REASON: &str =
     "submodule Git directory is not owned by this repository";
 
@@ -301,11 +304,16 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
 }
 
 // see NGG-193: local-path fixtures only; a network URL is a typed refusal.
-pub fn update_submodule_to_recorded_commit(
+pub fn update_submodule_to_recorded_commit<F>(
     repo_path: &str,
     path: &str,
     bound_source: Option<&str>,
-) -> Result<(), Error> {
+    checkpoint: F,
+) -> Result<(), Error>
+where
+    F: Fn() -> Result<(), Error>,
+{
+    checkpoint()?;
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
     let Some(exact) = normalized_path(path) else {
@@ -342,6 +350,7 @@ pub fn update_submodule_to_recorded_commit(
                 &exact,
                 source,
                 status.is_wd_uninitialized(),
+                &checkpoint,
             )
         }
         None => submodule
@@ -389,6 +398,7 @@ fn update_submodule_from_bound_source(
     path: &str,
     source: &str,
     uninitialized: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let source_path = Path::new(source);
     let canonical = source_path
@@ -400,6 +410,7 @@ fn update_submodule_from_bound_source(
     let recorded = submodule
         .index_id()
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
+    checkpoint()?;
     if uninitialized {
         require_parent_source_url(repository, source)?;
         let rewritten = Cell::new(false);
@@ -429,18 +440,62 @@ fn update_submodule_from_bound_source(
                     .remote_anonymous(source)
                     .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
                 require_bound_source_url(&remote, source)?;
-                remote
-                    .download(&SUBMODULE_FETCH_REFS, None)
-                    .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                download_bound_source(&mut remote, checkpoint)?;
             }
             Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
         }
     }
     let mut options = SubmoduleUpdateOptions::new();
     options.allow_fetch(false);
+    checkpoint()?;
     submodule
         .update(false, Some(&mut options))
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+}
+
+fn download_bound_source(
+    remote: &mut Remote<'_>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    checkpoint()?;
+    let deadline = Instant::now() + SUBMODULE_FETCH_TIME_BUDGET;
+    let failure = Rc::new(Cell::new(None));
+    let mut callbacks = RemoteCallbacks::new();
+    let transfer_failure = Rc::clone(&failure);
+    callbacks.transfer_progress(move |_| fetch_checkpoint(deadline, checkpoint, &transfer_failure));
+    let sideband_failure = Rc::clone(&failure);
+    callbacks.sideband_progress(move |_| fetch_checkpoint(deadline, checkpoint, &sideband_failure));
+    let mut options = FetchOptions::new();
+    options.remote_callbacks(callbacks);
+    let outcome = remote.download(&SUBMODULE_FETCH_REFS, Some(&mut options));
+    if let Some(error) = failure.take() {
+        return Err(error);
+    }
+    outcome.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    checkpoint()?;
+    if Instant::now() >= deadline {
+        return Err(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() });
+    }
+    Ok(())
+}
+
+fn fetch_checkpoint(
+    deadline: Instant,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    failure: &Cell<Option<Error>>,
+) -> bool {
+    match checkpoint() {
+        Err(error) => {
+            failure.set(Some(error));
+            false
+        }
+        Ok(()) if Instant::now() >= deadline => {
+            failure
+                .set(Some(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() }));
+            false
+        }
+        Ok(()) => true,
+    }
 }
 
 fn require_parent_source_url(repository: &Repository, source: &str) -> Result<(), Error> {
@@ -476,6 +531,7 @@ pub fn submodule_update_source(repo_path: &str, path: &str) -> Result<Option<Str
         .url()
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_string() })?;
+    require_owned_child_gitdir(&repository, &workdir, &exact)?;
     match submodule.open() {
         Ok(child) => {
             let remote_name = match child.head() {

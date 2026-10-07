@@ -20,6 +20,7 @@ use crate::submodules::gitmodules::sanitized_url;
 
 const ADD_OPERATION: &str = "add_subtree";
 const PULL_OPERATION: &str = "pull_subtree";
+const SOURCE_OPERATION: &str = "subtree_source_url";
 const HEAD_REF: &str = "HEAD";
 // see NGG-193: a private scratch ref namespace; each fetch mints its own
 // unique name below so concurrent fetches on one repo never collide.
@@ -372,12 +373,16 @@ struct RemoteUrl {
     configured: bool,
 }
 
-fn validated_remote_url(
+pub fn subtree_source_url(repo_path: &str, remote_url: &str) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    resolved_remote_url(SOURCE_OPERATION, &repo, remote_url).map(|(url, _)| url)
+}
+
+fn resolved_remote_url(
     operation: &'static str,
-    prefix: &str,
     repo: &Repository,
     remote_url: &str,
-) -> Result<RemoteUrl, Error> {
+) -> Result<(String, bool), Error> {
     let names = repo.remotes().map_err(|error| git_err(operation, error))?;
     let configured = names.iter().flatten().any(|name| name == remote_url);
     let source = if configured {
@@ -386,6 +391,16 @@ fn validated_remote_url(
     } else {
         remote_url.to_owned()
     };
+    Ok((source, configured))
+}
+
+fn validated_remote_url(
+    operation: &'static str,
+    prefix: &str,
+    repo: &Repository,
+    remote_url: &str,
+) -> Result<RemoteUrl, Error> {
+    let (source, configured) = resolved_remote_url(operation, repo, remote_url)?;
     match sanitized_url(&source) {
         Ok(url) => {
             if !matches!(url.scheme, SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative)

@@ -949,14 +949,28 @@ impl DaemonReadBinding {
         &self,
         session: &Session,
         destination: &Grant,
-        operation: &RepositoryOperation,
+        operation: &mut RepositoryOperation,
     ) -> Result<Option<(GrantOperation, String)>> {
         let url = match operation {
             RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
-                Some(request.remote_url.clone())
+                let repository = destination
+                    .admission
+                    .canonical()
+                    .to_str()
+                    .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+                let source = git_engine::subtree_source_url(repository, &request.remote_url)?;
+                request.remote_url.clone_from(&source);
+                Some(source)
             }
             RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
-                Some(request.remote_url.clone())
+                let repository = destination
+                    .admission
+                    .canonical()
+                    .to_str()
+                    .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+                let source = git_engine::subtree_source_url(repository, &request.remote_url)?;
+                request.remote_url.clone_from(&source);
+                Some(source)
             }
             RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
                 submodule_path,
@@ -1995,8 +2009,8 @@ impl ReadHandler for DaemonReadBinding {
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
-        let source_guard = self.mutation_source_grant(&session, &grant, &request.params)?;
         let mut request = request;
+        let source_guard = self.mutation_source_grant(&session, &grant, &mut request.params)?;
         if let Some((_, canonical)) = &source_guard {
             match &mut request.params {
                 RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {

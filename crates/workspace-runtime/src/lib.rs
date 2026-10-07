@@ -16,6 +16,8 @@ pub mod lease_gate;
 pub mod local_agent_review;
 pub mod local_checks;
 pub mod mutations;
+pub mod operational_repository;
+pub mod operational_settings;
 pub mod overlap;
 pub mod path_probe;
 pub mod pull_request_inbox_sweep;

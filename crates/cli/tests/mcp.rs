@@ -708,7 +708,15 @@ fn initialize_and_list_match_the_clap_tree() {
     let actual = listed["result"]["tools"].as_array().unwrap();
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
-    let exclusions = ["mcp"];
+    let exclusions = [
+        "mcp",
+        "repo.open",
+        "repo.store",
+        "repo.grant.list",
+        "repo.grant.revoke",
+        "repo.settings.show",
+        "repo.settings.set",
+    ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
         assert!(tree.iter().any(|name| name == excluded), "missing exclusion {excluded}");
@@ -724,6 +732,21 @@ fn initialize_and_list_match_the_clap_tree() {
     );
     for name in expected {
         assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
+    }
+    for advertised in [
+        "repo.identity",
+        "repo.state",
+        "graph.index-status",
+        "graph.range",
+        "job.progress",
+        "job.cancel",
+        "agent.lease.list",
+        "agent.lease.break",
+    ] {
+        assert!(actual.iter().any(|tool| tool["name"] == advertised), "{advertised}");
+    }
+    for omitted in ["repo.grant.revoke", "repo.settings.show", "repo.settings.set"] {
+        assert!(!actual.iter().any(|tool| tool["name"] == omitted), "{omitted}");
     }
     assert!(actual.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false));
     assert!(actual.iter().all(|tool| tool["inputSchema"]["properties"]["argv"].is_null()));

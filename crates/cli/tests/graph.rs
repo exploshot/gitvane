@@ -103,7 +103,7 @@ fn graph_renders_merge_lanes_and_json_edges_from_a_repository() {
     assert!(!expected_nodes.is_empty());
 
     let parsed = Cli::try_parse_from(["gv", "graph"]).unwrap();
-    assert_eq!(parsed.command, Command::Graph { limit: None, cursor: None });
+    assert_eq!(parsed.command, Command::Graph { command: None, limit: None, cursor: None });
     let (exit, reply) = json_in(&fixture.path, ["graph"]);
     assert_eq!(exit, 0);
     assert_eq!(reply["status"], "success");

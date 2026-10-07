@@ -37,6 +37,14 @@ const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
+const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
+    "repo.open",
+    "repo.store",
+    "repo.grant.list",
+    "repo.grant.revoke",
+    "repo.settings.show",
+    "repo.settings.set",
+];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
@@ -128,12 +136,12 @@ fn tools() -> Vec<Tool> {
 fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut Vec<Tool>) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
-        let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
+        let name = path.join(".");
+        let excluded = name == EXCLUDED_TOOL || EXCLUDED_REPOSITORY_TOOLS.contains(&name.as_str());
         if !excluded {
             if child.get_subcommands().next().is_some() {
                 collect_tools(child, path, result);
             } else {
-                let name = path.join(".");
                 result.push(Tool {
                     input_schema: tool_schema(&name, child),
                     name,
@@ -351,6 +359,7 @@ fn rejects_empty_value(arg: &Arg) -> bool {
 fn numeric_arg(arg: &clap::Arg) -> bool {
     let parser = arg.get_value_parser().type_id();
     parser == clap::builder::ValueParser::from(clap::value_parser!(u32)).type_id()
+        || parser == clap::builder::ValueParser::from(clap::value_parser!(u64)).type_id()
         || parser == clap::builder::ValueParser::from(clap::value_parser!(usize)).type_id()
 }
 

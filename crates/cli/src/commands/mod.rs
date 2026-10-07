@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod branch;
 pub mod checkout;
 pub mod commit;
@@ -5,12 +6,14 @@ pub mod conflicts;
 pub mod diff;
 pub mod graph;
 pub mod history;
+pub mod job;
 pub mod lease;
 pub mod log;
 pub mod merge;
 pub mod pr;
 pub mod rebase;
 pub mod remote;
+pub mod repo;
 pub mod reset;
 pub mod review;
 pub mod revision;
@@ -82,11 +85,29 @@ const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository comman
 const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
+const REPO_ABOUT: &str = "Inspect repository state and operational settings";
+const AGENT_ABOUT: &str = "Inspect and control agent worktree leases";
+const JOB_ABOUT: &str = "Issue and control repository jobs";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
     #[command(about = MCP_ABOUT)]
     Mcp,
+    #[command(about = AGENT_ABOUT)]
+    Agent {
+        #[command(subcommand)]
+        command: agent::AgentCommand,
+    },
+    #[command(about = JOB_ABOUT)]
+    Job {
+        #[command(subcommand)]
+        command: job::JobCommand,
+    },
+    #[command(about = REPO_ABOUT)]
+    Repo {
+        #[command(subcommand)]
+        command: repo::RepoCommand,
+    },
     #[command(about = PR_ABOUT)]
     Pr {
         #[command(subcommand)]
@@ -142,6 +163,8 @@ pub enum Command {
     },
     #[command(about = GRAPH_ABOUT)]
     Graph {
+        #[command(subcommand)]
+        command: Option<graph::GraphCommand>,
         #[arg(long, value_name = "N", help = GRAPH_LIMIT_HELP, value_parser = log::parse_limit)]
         limit: Option<u32>,
         #[arg(long, value_name = "SNAPSHOT:POSITION", help = GRAPH_CURSOR_HELP, value_parser = log::parse_cursor)]
@@ -366,6 +389,10 @@ pub(crate) async fn run_with_placement(
     if let Command::Schema = command {
         return schema::run();
     }
+    let command = match command {
+        Command::Repo { command } if repo::global(&command) => return repo::run_global(command),
+        command => command,
+    };
     let target = Target::open_leased(global, lease).await?;
     let output = dispatch(command, &target, global, placement).await;
     let closed = target.close().await;
@@ -382,6 +409,9 @@ async fn dispatch(
         Command::Mcp => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }
+        Command::Agent { command } => agent::run(command, target).await,
+        Command::Job { command } => job::run(command, target),
+        Command::Repo { command } => repo::run(command, target).await,
         Command::Pr { command } => pr::run(command, target).await,
         Command::Review { command } => review::run(command, target).await,
         Command::Schema => schema::run(),
@@ -400,7 +430,8 @@ async fn dispatch(
             .await
         }
         Command::Show { revision } => show::run(target, &revision).await,
-        Command::Graph { limit, cursor } => graph::run(target, limit, cursor).await,
+        Command::Graph { command: Some(command), .. } => graph::run_indexed(target, command).await,
+        Command::Graph { command: None, limit, cursor } => graph::run(target, limit, cursor).await,
         Command::History { command } => history::run(command, target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
             diff::hunks(target, staged, commit, range, paths, literal_first_path).await

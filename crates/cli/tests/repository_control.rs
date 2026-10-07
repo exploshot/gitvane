@@ -1,0 +1,211 @@
+use crate::common;
+use serde_json::Value;
+use shared_types::{AppSettings, BranchIntegrationDefault};
+use std::path::Path;
+use std::process::{Command, Output};
+use std::time::Duration;
+
+fn gv(data: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_gv"))
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data)
+        .args(args)
+        .output()
+        .expect("gv")
+}
+
+fn json(data: &Path, args: &[&str]) -> Value {
+    let output = gv(data, args);
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).expect("JSON reply")
+}
+
+#[test]
+fn open_list_and_revoke_repository_grant_with_typed_missing_path() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("UTF-8 fixture");
+    let opened = json(data.path(), &["--json", "repo", "open", path]);
+    assert_eq!(opened["status"], "success", "{opened}");
+    assert_eq!(opened["result"]["kind"], "local");
+    assert_eq!(opened["result"]["path"], path);
+
+    let listed = json(data.path(), &["--json", "repo", "grant", "list"]);
+    assert_eq!(listed["result"]["grants"].as_array().expect("grants").len(), 1);
+    assert!(listed["result"]["grants"][0]["active"].is_null());
+    let identity = listed["result"]["grants"][0]["identity"].as_str().expect("identity");
+    let revoked = json(data.path(), &["--json", "repo", "grant", "revoke", identity]);
+    assert_eq!(revoked["result"]["removedFromStore"], true);
+    let empty = json(data.path(), &["--json", "repo", "grant", "list"]);
+    assert_eq!(empty["result"]["grants"].as_array().expect("grants").len(), 0);
+
+    let missing = data.path().join("missing");
+    let failure = json(data.path(), &["--json", "repo", "open", missing.to_str().expect("path")]);
+    assert_eq!(failure["status"], "failure");
+    assert_eq!(failure["code"], "repo");
+}
+
+#[test]
+fn identity_worktree_state_and_human_output_are_available() {
+    let fixture = common::repository();
+    let mut config = fixture.repo.config().expect("config");
+    config.set_str("user.name", common::AUTHOR).expect("name");
+    config.set_str("user.email", common::EMAIL).expect("email");
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let identity = json(data.path(), &["--repo", path, "--json", "repo", "identity"]);
+    assert_eq!(identity["status"], "success");
+    assert!(identity["result"]["repository"].as_str().is_some());
+    assert!(identity["result"]["commit"].is_object());
+    assert!(identity["result"]["changeToken"].as_str().is_some());
+
+    let state = json(data.path(), &["--repo", path, "--json", "repo", "state"]);
+    assert!(state["result"]["worktree"].is_object(), "{state}");
+    let states = json(data.path(), &["--repo", path, "--json", "repo", "state", path]);
+    assert_eq!(states["result"].as_array().expect("worktree states").len(), 1);
+    let missing = data.path().join("missing-worktree");
+    let unavailable = json(
+        data.path(),
+        &["--repo", path, "--json", "repo", "state", missing.to_str().expect("missing path")],
+    );
+    assert_eq!(unavailable["status"], "success", "{unavailable}");
+    assert!(unavailable["result"][0]["state"].is_null());
+    assert!(unavailable["result"][0]["error"].as_str().is_some());
+    let human = gv(data.path(), &["--repo", path, "repo", "state"]);
+    assert!(human.status.success());
+    assert!(String::from_utf8_lossy(&human.stdout).contains("available"));
+}
+
+#[test]
+fn indexed_history_status_range_and_position_are_typed() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let status = json(data.path(), &["--repo", path, "--json", "graph", "index-status"]);
+    assert_eq!(status["status"], "success", "{status}");
+    assert_eq!(status["result"]["isComplete"], true);
+    assert_eq!(status["result"]["indexedCount"], 1);
+    let snapshot = status["result"]["snapshot"].as_str().expect("snapshot");
+
+    let progress =
+        json(data.path(), &["--repo", path, "--json", "graph", "index-progress", snapshot]);
+    assert_eq!(progress["result"]["snapshot"], snapshot);
+    assert_eq!(progress["result"]["isComplete"], true);
+
+    let range =
+        json(data.path(), &["--repo", path, "--json", "graph", "range", snapshot, "0", "1"]);
+    assert_eq!(range["status"], "success", "{range}");
+    assert_eq!(range["result"]["nodes"].as_array().expect("nodes").len(), 1);
+    let sha = range["result"]["nodes"][0]["sha"].as_str().expect("sha");
+
+    let position =
+        json(data.path(), &["--repo", path, "--json", "graph", "position", snapshot, sha]);
+    assert_eq!(position["result"], 0);
+    let human = gv(data.path(), &["--repo", path, "graph", "range", snapshot, "0", "1"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    assert!(String::from_utf8_lossy(&human.stdout).contains("1 commits"));
+}
+
+#[test]
+fn indexed_snapshot_selection_must_match_on_range_read() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let status = json(
+        data.path(),
+        &["--repo", path, "--json", "graph", "index-status", "--solo-ref", "HEAD"],
+    );
+    assert_eq!(status["status"], "success", "{status}");
+    let snapshot = status["result"]["snapshot"].as_str().expect("snapshot");
+    let accepted = json(
+        data.path(),
+        &["--repo", path, "--json", "graph", "range", snapshot, "0", "1", "--solo-ref", "HEAD"],
+    );
+    assert_eq!(accepted["status"], "success", "{accepted}");
+    let stale =
+        json(data.path(), &["--repo", path, "--json", "graph", "range", snapshot, "0", "1"]);
+    assert_eq!(stale["status"], "failure", "{stale}");
+}
+
+#[test]
+fn watch_reports_a_repository_change() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let changed = fixture.path.join(common::TRACKED);
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        for index in 0..5 {
+            std::fs::write(&changed, format!("change {index}\n")).expect("write change");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    let watched =
+        json(data.path(), &["--repo", path, "--json", "repo", "watch", "--timeout-seconds", "5"]);
+    writer.join().expect("writer");
+    assert_eq!(watched["status"], "success", "{watched}");
+    assert!(watched["result"]["event"]["sequence"].as_u64().is_some());
+    assert!(watched["result"]["changeToken"].as_str().is_some());
+}
+
+#[test]
+fn agent_lease_controls_report_unavailable_local_state() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let listed = json(data.path(), &["--repo", path, "--json", "agent", "lease", "list"]);
+    assert_eq!(listed["status"], "failure", "{listed}");
+    assert!(listed["message"].as_str().expect("message").contains("unavailable"));
+    let broken = json(
+        data.path(),
+        &["--repo", path, "--json", "agent", "lease", "break", "00000000000000000000000000000000"],
+    );
+    assert_eq!(broken["status"], "failure");
+    assert!(broken["message"].as_str().expect("message").contains("unavailable"));
+}
+
+#[test]
+fn job_issue_and_missing_progress_or_cancel_have_typed_results() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let issued = json(data.path(), &["--repo", path, "--json", "job", "issue"]);
+    assert_eq!(issued["status"], "success", "{issued}");
+    assert!(issued["result"].as_u64().is_some());
+    for command in ["progress", "cancel"] {
+        let missing =
+            json(data.path(), &["--repo", path, "--json", "job", command, "unknown", "1"]);
+        assert_eq!(missing["status"], "failure");
+        assert_eq!(missing["class"], "not_found");
+    }
+}
+
+#[test]
+fn settings_save_and_reload_review_dependency_and_branch_values() {
+    let data = tempfile::tempdir().expect("data");
+    let mut settings = AppSettings::default();
+    settings.review_order.global.maximum_symbol_fanout += 1;
+    settings.dependency_insights.offline_only = false;
+    settings.dependency_insights.online_scan_enabled = true;
+    settings.branch_integration.default_operation = BranchIntegrationDefault::Rebase;
+    let encoded = serde_json::to_string(&settings).expect("settings JSON");
+    let saved = json(data.path(), &["--json", "repo", "settings", "set", &encoded]);
+    assert_eq!(saved["status"], "success", "{saved}");
+    let loaded = json(data.path(), &["--json", "repo", "settings", "show"]);
+    assert_eq!(loaded["result"], serde_json::to_value(&settings).expect("settings value"));
+    let human = gv(data.path(), &["repo", "settings", "show"]);
+    assert!(human.status.success());
+    assert!(String::from_utf8_lossy(&human.stdout).contains("branch integration Rebase"));
+
+    let mut invalid = settings.clone();
+    invalid.review_order.version += 1;
+    let invalid = serde_json::to_string(&invalid).expect("invalid settings JSON");
+    let failed = json(data.path(), &["--json", "repo", "settings", "set", &invalid]);
+    assert_eq!(failed["status"], "failure");
+    let after = json(data.path(), &["--json", "repo", "settings", "show"]);
+    assert_eq!(after["result"], loaded["result"]);
+
+    let store = json(data.path(), &["--json", "repo", "store"]);
+    assert_eq!(store["status"], "success", "{store}");
+    assert!(store["result"]["schemaVersion"].as_u64().is_some());
+    assert_eq!(store["result"]["appSettingsRows"], 1);
+}

@@ -1,15 +1,150 @@
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
+use clap::Subcommand;
 use serde::Serialize;
 use shared_types::{
-    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPageRequest, GraphTruncation,
+    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPageRequest, GraphSeedFilter,
+    GraphTruncation,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "graph";
 const NEXT_PREFIX: &str = "next ";
 const TRUNCATED_PREFIX: &str = "truncated: ";
+const INDEX_STATUS_COMMAND: &str = "graph.index-status";
+const INDEX_PROGRESS_COMMAND: &str = "graph.index-progress";
+const RANGE_COMMAND: &str = "graph.range";
+const POSITION_COMMAND: &str = "graph.position";
+const INDEX_STATUS_ABOUT: &str = "Index and report commit history status";
+const INDEX_PROGRESS_ABOUT: &str = "Read commit index progress";
+const RANGE_ABOUT: &str = "Read an indexed commit range";
+const POSITION_ABOUT: &str = "Find a commit in an indexed snapshot";
+const COMMIT_ABSENT: &str = "commit absent\n";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum GraphCommand {
+    #[command(about = INDEX_STATUS_ABOUT)]
+    IndexStatus {
+        #[arg(long)]
+        retry_failed: bool,
+        #[arg(long, value_parser = crate::parse_text)]
+        solo_ref: Option<String>,
+        #[arg(long, value_parser = crate::parse_text)]
+        hidden_ref: Vec<String>,
+    },
+    #[command(about = INDEX_PROGRESS_ABOUT)]
+    IndexProgress {
+        #[arg(value_parser = crate::parse_text)]
+        snapshot: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        solo_ref: Option<String>,
+        #[arg(long, value_parser = crate::parse_text)]
+        hidden_ref: Vec<String>,
+    },
+    #[command(about = RANGE_ABOUT)]
+    Range {
+        #[arg(value_parser = crate::parse_text)]
+        snapshot: String,
+        start: u64,
+        count: u32,
+        #[arg(long, value_parser = crate::parse_text)]
+        pinned_sha: Option<String>,
+        #[arg(long, value_parser = crate::parse_text)]
+        solo_ref: Option<String>,
+        #[arg(long, value_parser = crate::parse_text)]
+        hidden_ref: Vec<String>,
+    },
+    #[command(about = POSITION_ABOUT)]
+    Position {
+        #[arg(value_parser = crate::parse_text)]
+        snapshot: String,
+        #[arg(value_parser = crate::parse_text)]
+        sha: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        solo_ref: Option<String>,
+        #[arg(long, value_parser = crate::parse_text)]
+        hidden_ref: Vec<String>,
+    },
+}
+
+fn seed_filter(solo_ref: Option<String>, hidden_refs: Vec<String>) -> Option<GraphSeedFilter> {
+    if solo_ref.is_none() && hidden_refs.is_empty() {
+        None
+    } else {
+        Some(GraphSeedFilter { hidden_refs, solo_ref })
+    }
+}
+
+pub async fn run_indexed(target: &Target, command: GraphCommand) -> Result<Output, Failure> {
+    match command {
+        GraphCommand::IndexStatus { retry_failed, solo_ref, hidden_ref } => {
+            let seed_filter = seed_filter(solo_ref, hidden_ref);
+            let result = target
+                .indexed_read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed }, None)
+                .await?;
+            let ReadResult::CommitIndexStatus(status) = result else {
+                return Err(result_mismatch(INDEX_STATUS_COMMAND));
+            };
+            Output::new(
+                INDEX_STATUS_COMMAND,
+                &status,
+                format!("{} commits indexed; snapshot {}\n", status.indexed_count, status.snapshot),
+            )
+        }
+        GraphCommand::IndexProgress { snapshot, solo_ref, hidden_ref } => {
+            let result = target
+                .indexed_read(
+                    ReadOperation::CommitIndexProgress { snapshot },
+                    seed_filter(solo_ref, hidden_ref),
+                )
+                .await?;
+            let ReadResult::CommitIndexProgress(status) = result else {
+                return Err(result_mismatch(INDEX_PROGRESS_COMMAND));
+            };
+            Output::new(
+                INDEX_PROGRESS_COMMAND,
+                &status,
+                format!(
+                    "{} commits indexed; complete {}\n",
+                    status.indexed_count, status.is_complete
+                ),
+            )
+        }
+        GraphCommand::Range { snapshot, start, count, pinned_sha, solo_ref, hidden_ref } => {
+            let result = target
+                .indexed_read(
+                    ReadOperation::CommitRange { snapshot, start, count, pinned_sha },
+                    seed_filter(solo_ref, hidden_ref),
+                )
+                .await?;
+            let ReadResult::CommitRange(range) = result else {
+                return Err(result_mismatch(RANGE_COMMAND));
+            };
+            Output::new(
+                RANGE_COMMAND,
+                &range,
+                format!("{} commits from {}\n", range.nodes.len(), range.start),
+            )
+        }
+        GraphCommand::Position { snapshot, sha, solo_ref, hidden_ref } => {
+            let result = target
+                .indexed_read(
+                    ReadOperation::CommitPosition { snapshot, sha },
+                    seed_filter(solo_ref, hidden_ref),
+                )
+                .await?;
+            let ReadResult::CommitPosition(position) = result else {
+                return Err(result_mismatch(POSITION_COMMAND));
+            };
+            let text = match position {
+                Some(index) => format!("{index}\n"),
+                None => COMMIT_ABSENT.to_owned(),
+            };
+            Output::new(POSITION_COMMAND, &position, text)
+        }
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

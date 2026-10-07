@@ -1362,3 +1362,9 @@ fn superseding_reads_rejects_invalid_identity_and_shutdown() {
     scheduler.shutdown().unwrap();
     assert!(matches!(scheduler.supersede_reads(&job(SUPERSEDED_QUERY)), Err(Error::Ipc { .. })));
 }
+#[test]
+fn issued_job_sequences_advance_in_the_shared_runtime() {
+    let first = workspace_runtime::jobs::issue_job_sequence().expect("first sequence");
+    let next = workspace_runtime::jobs::issue_job_sequence().expect("next sequence");
+    assert_eq!(next, first + 1);
+}

@@ -46,6 +46,8 @@ mod rebase;
 mod reflog_differential;
 #[path = "../remote.rs"]
 mod remote;
+#[path = "../repository_control.rs"]
+mod repository_control;
 #[path = "../reset.rs"]
 mod reset;
 #[path = "../review.rs"]

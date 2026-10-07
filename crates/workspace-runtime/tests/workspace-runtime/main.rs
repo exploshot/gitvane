@@ -56,6 +56,8 @@ mod microvm_launch;
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]
 mod native_mutation_protocol;
+#[path = "../operational_settings.rs"]
+mod operational_settings;
 #[path = "../overlap.rs"]
 mod overlap;
 #[path = "../path_probe.rs"]

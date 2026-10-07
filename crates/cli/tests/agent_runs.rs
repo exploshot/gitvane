@@ -11,19 +11,23 @@ use diesel::sql_types::{BigInt, Text};
 use gitvane_cli::{
     Cli,
     commands::agent::{
-        ModelCommand, RunCommand, cancel_headless_queued, model_with_store, run_with_services,
+        ModelCommand, RunCommand, cancel_headless_queued, model_with_store, owners_output,
+        run_with_services,
     },
     target::Local,
 };
+use shared_types::Worktree;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunPage, AgentRunReplay, AgentRunRequest,
-    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunAttempt, RunKind, RunState,
+    AgentWorktreeAvailability, AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, BoundedText,
+    IsolationClass, RunAttempt, RunKind, RunState, WorktreeId,
 };
 use shared_types::model_pool_history::ModelPoolObservability;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
@@ -73,6 +77,10 @@ const UNAVAILABLE_AUTHOR_RUN_SEED: u8 = 46;
 const CLAIMED_CANCEL_RUN_SEED: u8 = 47;
 const MOVED_REPOSITORY: &str = "moved-repository";
 const HEADLESS_IDEMPOTENT_RUN_SEED: u8 = 48;
+const OVERSIZED_PAGE_ROWS: usize = store::AGENT_RUN_PAGE_LIMIT as usize;
+const LONG_WORKTREE_PATH_BYTES: usize = 1800;
+const OVERSIZED_RUN_TEMPLATE_SEED: u8 = 151;
+const RUN_WORKTREE_UPDATE: &str = "UPDATE agent_runs SET worktree_id = ?, worktree_path = ?, worktree_admin_identity = ? WHERE run_id = ?";
 
 struct RunFixture {
     repository: common::Fixture,
@@ -189,6 +197,128 @@ fn request_for(fixture: &RunFixture, run_id: AgentRunId) -> AgentRunRequest {
     .unwrap()
 }
 
+#[tokio::test]
+async fn oversized_run_list_returns_typed_pages_with_a_resumable_cursor() {
+    let fixture = run_fixture().await;
+    let seed = AgentRunId::from_bytes([OVERSIZED_RUN_TEMPLATE_SEED; 16]);
+    fixture.services.admit_queued_for_test(request_for(&fixture, seed)).await.unwrap();
+    let template = fixture.store.get_agent_run(seed).await.unwrap();
+    let database = store::sql_database_path(&fixture.root);
+    let mut connection =
+        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
+    for index in 0..OVERSIZED_PAGE_ROWS {
+        let mut record = template.clone();
+        let byte = u8::try_from(index + 1).unwrap();
+        record.run.run_id = AgentRunId::from_bytes([byte; 16]);
+        fixture.store.insert_agent_run(record.clone()).await.unwrap();
+        diesel::sql_query(RUN_WORKTREE_UPDATE)
+            .bind::<Text, _>(WorktreeId::from_bytes([byte; 16]).to_hex())
+            .bind::<Text, _>(format!("/{}{index}", "x".repeat(LONG_WORKTREE_PATH_BYTES)))
+            .bind::<Text, _>(format!("admin-{index}"))
+            .bind::<Text, _>(record.run.run_id.to_hex())
+            .execute(&mut connection)
+            .unwrap();
+    }
+    let raw = fixture
+        .services
+        .list(
+            fixture.repository.path.to_str().unwrap().to_owned(),
+            None,
+            store::AGENT_RUN_PAGE_LIMIT,
+        )
+        .await
+        .unwrap();
+    assert_eq!(raw.rows().len(), OVERSIZED_PAGE_ROWS);
+    assert!(serde_json::to_vec(&raw).unwrap().len() > MAX_JSON_RESULT_BYTES);
+    let expected = OVERSIZED_PAGE_ROWS + 1;
+    let mut seen = HashSet::new();
+    let mut cursor = None;
+    let mut page_count = 0;
+    loop {
+        let output =
+            run_command(&fixture, RunCommand::List { cursor, limit: store::AGENT_RUN_PAGE_LIMIT })
+                .await;
+        assert!(serde_json::to_vec(&output.result).unwrap().len() <= MAX_JSON_RESULT_BYTES);
+        let page: AgentRunPage = serde_json::from_value(output.result).unwrap();
+        assert!(!page.rows().is_empty());
+        if page_count == 0 {
+            assert!(page.rows().len() < OVERSIZED_PAGE_ROWS);
+        }
+        for row in page.rows() {
+            assert!(seen.insert(row.run_id));
+        }
+        page_count += 1;
+        assert!(page_count <= expected);
+        cursor = page.next_cursor().map(str::to_owned);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(page_count > 1);
+    assert_eq!(seen.len(), expected);
+}
+
+#[test]
+fn oversized_ownership_returns_typed_pages_with_a_resumable_cursor() {
+    let rows = (0..OVERSIZED_PAGE_ROWS)
+        .map(|index| AgentWorktreeOwnership {
+            worktree: Worktree {
+                path: format!("/{}{index}", "x".repeat(LONG_WORKTREE_PATH_BYTES)),
+                branch_name: None,
+                head_oid: None,
+                locked: false,
+                lock_reason: None,
+                prunable: false,
+                unavailable_reason: None,
+            },
+            owner: None,
+            availability: AgentWorktreeAvailability::Available,
+        })
+        .collect::<Vec<_>>();
+    let snapshot = AgentWorktreeOwnershipSnapshot::Available { rows };
+    assert!(serde_json::to_vec(&snapshot).unwrap().len() > MAX_JSON_RESULT_BYTES);
+    let mut seen = HashSet::new();
+    let mut cursor = None;
+    let mut page_count = 0;
+    loop {
+        let output = owners_output(snapshot.clone(), cursor).unwrap();
+        assert!(serde_json::to_vec(&output.result).unwrap().len() <= MAX_JSON_RESULT_BYTES);
+        let next = output.result["value"]["nextCursor"].as_str().map(str::to_owned);
+        let page: AgentWorktreeOwnershipSnapshot = serde_json::from_value(output.result).unwrap();
+        let AgentWorktreeOwnershipSnapshot::Available { rows } = page else {
+            panic!("available ownership page reported unavailable");
+        };
+        assert!(!rows.is_empty());
+        if page_count == 0 {
+            assert!(rows.len() < OVERSIZED_PAGE_ROWS);
+        }
+        for row in rows {
+            assert!(seen.insert(row.worktree.path));
+        }
+        page_count += 1;
+        assert!(page_count <= OVERSIZED_PAGE_ROWS);
+        cursor = next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(page_count > 1);
+    assert_eq!(seen.len(), OVERSIZED_PAGE_ROWS);
+    assert_eq!(
+        owners_output(snapshot, Some("invalid".to_owned())).unwrap_err().code(),
+        "validation"
+    );
+    let unavailable = AgentWorktreeOwnershipSnapshot::RepositoryUnavailable {
+        repository_path: "/missing".to_owned(),
+    };
+    let output = owners_output(unavailable, Some("invalid".to_owned())).unwrap();
+    assert!(matches!(
+        serde_json::from_value::<AgentWorktreeOwnershipSnapshot>(output.result).unwrap(),
+        AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path }
+            if repository_path == "/missing"
+    ));
+}
+
 #[test]
 fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
     let paths: [&[&str]; AGENT_COMMAND_COUNT] = [
@@ -200,7 +330,7 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "run", "artifact", RUN_ID, ARTIFACT_ID],
         &["agent", "run", "author", RUN_ID],
         &["agent", "run", "session", RUN_ID],
-        &["agent", "run", "owners"],
+        &["agent", "run", "owners", "--cursor", "/example"],
         &["agent", "run", "cancel", RUN_ID, "--revision", REVISION],
         &["agent", "run", "pause", RUN_ID, "--revision", REVISION],
         &["agent", "run", "resume", RUN_ID, "--revision", REVISION],
@@ -290,7 +420,7 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     .await
     .unwrap_err();
     assert_eq!(session.code(), "agent_run_isolation_unavailable");
-    let owners = run_command(&fixture, RunCommand::Owners).await;
+    let owners = run_command(&fixture, RunCommand::Owners { cursor: None }).await;
     assert_bounded(&owners);
     let owners: AgentWorktreeOwnershipSnapshot = serde_json::from_value(owners.result).unwrap();
     let AgentWorktreeOwnershipSnapshot::Available { rows } = owners else {

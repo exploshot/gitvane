@@ -660,6 +660,8 @@ fn provider_import_fixture(
             .unwrap();
     }
     drop(sql);
+    drop(tree);
+    drop(parent);
     (repository, data)
 }
 

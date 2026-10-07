@@ -471,7 +471,7 @@ async fn connection_loads_persisted_validators_once_for_an_unseeded_account() {
     assert!(seeded(&installed).is_empty());
     service.state.lock().await.connections.insert(CONNECTION_ID.to_owned(), installed);
 
-    let connection = service.connection(CONNECTION_ID).await.unwrap();
+    let connection = (*service).connection(CONNECTION_ID).await.unwrap();
 
     let validators = seeded(&connection);
     let expected_validators = 1;
@@ -483,6 +483,6 @@ async fn connection_loads_persisted_validators_once_for_an_unseeded_account() {
         .upsert_conditional_validator(record(LATE_KEY, SECOND_ETAG, NEWER_STORED_AT))
         .await
         .unwrap();
-    let again = service.connection(CONNECTION_ID).await.unwrap();
+    let again = (*service).connection(CONNECTION_ID).await.unwrap();
     assert_eq!(seeded(&again).len(), expected_validators);
 }

@@ -776,6 +776,7 @@ fn remove_staged_directory_without_checkout_bound_with(
         return Ok(false);
     }
     let entries = Dir::read_from(&directory).map_err(io::Error::from)?;
+    let mut sidecar_identity = None;
     for entry in entries {
         let entry = entry.map_err(io::Error::from)?;
         let name = entry.file_name();
@@ -795,19 +796,9 @@ fn remove_staged_directory_without_checkout_bound_with(
         if !FileType::from_raw_mode(metadata.st_mode).is_file() {
             return Ok(false);
         }
-    }
-    match remove_file(&directory, OsStr::new(sidecar_name)) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::IsADirectory | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return Ok(false);
+        if name.to_bytes() == sidecar_name.as_bytes() {
+            sidecar_identity = Some((metadata.st_dev, metadata.st_ino));
         }
-        Err(error) => return Err(error),
     }
     let staged_metadata = fstat(&directory).map_err(io::Error::from)?;
     let current_metadata = match statat(&parent, staged_name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -836,6 +827,42 @@ fn remove_staged_directory_without_checkout_bound_with(
         || created_metadata.st_ino != bound_metadata.st_ino
     {
         return Err(io::ErrorKind::InvalidData.into());
+    }
+    if let Some(sidecar_identity) = sidecar_identity {
+        let sidecar = OsStr::new(sidecar_name);
+        match renameat(&directory, sidecar, &quarantine_directory, sidecar) {
+            Ok(()) => {}
+            Err(Errno::NOENT | Errno::NOTDIR | Errno::ISDIR) => {
+                unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+                return Ok(false);
+            }
+            Err(error) => return Err(error.into()),
+        }
+        let moved = snapshot_stat(&quarantine_directory, sidecar)?;
+        if (moved.st_dev, moved.st_ino) != sidecar_identity
+            || !FileType::from_raw_mode(moved.st_mode).is_file()
+        {
+            restore_snapshot_entry(
+                &quarantine_directory,
+                sidecar,
+                &directory,
+                sidecar,
+                &quarantine_path,
+            )?;
+            unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+            return Ok(false);
+        }
+        if let Err(error) = remove_file(&quarantine_directory, sidecar) {
+            restore_snapshot_entry(
+                &quarantine_directory,
+                sidecar,
+                &directory,
+                sidecar,
+                &quarantine_path,
+            )?;
+            unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+            return Err(error);
+        }
     }
     match renameat(&parent, staged_name, &quarantine_directory, staged_name) {
         Ok(()) => {}

@@ -766,6 +766,50 @@ fn prune_staging_without_checkout_preserves_directory_added_after_validation() {
 
 #[cfg(unix)]
 #[test]
+fn prune_staging_preserves_sidecar_replaced_after_type_check() {
+    let fixture = build_fixture("prune-staging-sidecar-replacement");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}sidecar-replacement"));
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(
+        staged.join(REMOVAL_PROVENANCE_FILE),
+        staged.file_name().unwrap().as_encoded_bytes(),
+    )
+    .unwrap();
+    let sidecar = staged.join(MACOS_FINDER_FILE);
+    std::fs::write(&sidecar, b"original").unwrap();
+    let mut replaced = false;
+
+    let recovered =
+        git_engine::staged_directory_removal::remove_staged_directory_without_checkout_with(
+            &staged,
+            REMOVAL_PROVENANCE_FILE,
+            MACOS_FINDER_FILE,
+            |directory, name| {
+                if name == std::ffi::OsStr::new(MACOS_FINDER_FILE) {
+                    if sidecar.exists() {
+                        std::fs::remove_file(&sidecar)?;
+                    }
+                    std::fs::write(&sidecar, b"replacement")?;
+                    replaced = true;
+                }
+                rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())
+                    .map_err(std::io::Error::from)
+            },
+            |parent, name| {
+                rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::REMOVEDIR)
+                    .map_err(std::io::Error::from)
+            },
+        )
+        .unwrap();
+
+    assert!(replaced);
+    assert!(!recovered);
+    assert_eq!(std::fs::read(&sidecar).unwrap(), b"replacement");
+    assert!(staged.join(REMOVAL_PROVENANCE_FILE).is_file());
+}
+
+#[cfg(unix)]
+#[test]
 fn prune_staging_without_checkout_does_not_delete_symlink_replacement_target() {
     let fixture = build_fixture("prune-staging-symlink-swap");
     let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}swapped"));
@@ -1014,6 +1058,60 @@ fn prune_removes_validated_staged_checkout_snapshot() {
     assert!(result.unrecovered_staged_paths.is_empty());
     assert!(!stage.exists());
     assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_preserves_checkout_file_added_after_provenance_validation() {
+    let fixture = build_fixture("prune-late-staged-checkout-file");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree created");
+    let checkout = PathBuf::from(added.worktree.path);
+    let staging_root = checkout.parent().unwrap().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir_all(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    let staged_checkout = stage.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::rename(&checkout, &staged_checkout).unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(token);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": fixture.repo.commondir().canonicalize().unwrap(),
+            "original_checkout": checkout,
+            "admin": admin,
+            "staging_directory": stage,
+            "token": token,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let late_file = staged_checkout.join("late-user-file");
+    let result = git_engine::prune_worktrees_with(repo_path(&fixture), |_| {
+        std::fs::write(&late_file, b"keep")
+    })
+    .unwrap();
+
+    assert_eq!(result.pruned_registrations.len(), EXPECTED_PRUNED_WORKTREE_COUNT);
+    assert!(result.unrecovered_staged_paths.contains(&stage.to_string_lossy().into_owned()));
+    assert!(result.unrecovered_staged_paths.contains(&marker.to_string_lossy().into_owned()));
+    assert_eq!(std::fs::read(&late_file).unwrap(), b"keep");
+    assert!(staged_checkout.is_dir());
+    assert!(marker.is_file());
 }
 
 #[test]

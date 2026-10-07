@@ -160,6 +160,8 @@ struct ValidatedRemovalProvenance {
     staging_identity: (u64, u64),
     #[cfg(unix)]
     checkout_identity: Option<(u64, u64)>,
+    #[cfg(unix)]
+    checkout_entries: Vec<crate::staged_directory_removal::SnapshotEntry>,
 }
 
 struct AddRollback<'a> {
@@ -1598,6 +1600,13 @@ pub struct WorktreePruneResult {
 }
 
 pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
+    prune_worktrees_with(repo_path, |_| Ok(()))
+}
+
+pub fn prune_worktrees_with(
+    repo_path: &str,
+    mut before_recovery: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<WorktreePruneResult, Error> {
     let repo = open_repository(repo_path)?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
@@ -1622,13 +1631,16 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         }
     }
 
-    let unrecovered_markers = recover_staged_removals(&repo)?;
+    let unrecovered_markers = recover_staged_removals(&repo, &mut before_recovery)?;
     let unrecovered_staged_paths =
         list_unrecovered_staged_removals(&checkout_parents, unrecovered_markers)?;
     Ok(WorktreePruneResult { pruned_registrations: pruned, unrecovered_staged_paths })
 }
 
-fn recover_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
+fn recover_staged_removals(
+    repo: &Repository,
+    before_recovery: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<Vec<String>, Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     match std::fs::symlink_metadata(&recovery) {
         Ok(metadata) if metadata.is_dir() => {}
@@ -1652,6 +1664,8 @@ fn recover_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
         }
         let recovered = match validated_removal_provenance(repo, &marker)? {
             Some(validated) => {
+                before_recovery(&validated.provenance.staging_directory)
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
                 #[cfg(unix)]
                 if validated.staged_checkout_present && !recover_staged_checkout(&validated)? {
                     unrecovered_markers.push(path_as_string(&marker, PRUNE_OPERATION)?);
@@ -1697,21 +1711,13 @@ fn recover_staged_checkout(validated: &ValidatedRemovalProvenance) -> Result<boo
     };
     let staging = &validated.provenance.staging_directory;
     let checkout = staging.join(STAGED_CHECKOUT_DIRECTORY);
-    let removed = crate::staged_directory_removal::record_staged_checkout_snapshot(
-        staging,
-        STAGED_CHECKOUT_DIRECTORY,
+    let removed = crate::staged_directory_removal::remove_snapshot_directory_bound(
+        &checkout,
+        &validated.checkout_entries,
         validated.staging_identity,
         checkout_identity,
-    )
-    .and_then(|entries| {
-        crate::staged_directory_removal::remove_snapshot_directory_bound(
-            &checkout,
-            &entries,
-            validated.staging_identity,
-            checkout_identity,
-            GITLINK_FILE,
-        )
-    });
+        GITLINK_FILE,
+    );
     match removed {
         Ok(()) => Ok(true),
         Err(error)
@@ -1842,6 +1848,8 @@ fn validated_removal_provenance(
     let staged_checkout = provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY);
     #[cfg(unix)]
     let mut checkout_identity = None;
+    #[cfg(unix)]
+    let mut checkout_entries = Vec::new();
     let staged_checkout_present = match std::fs::symlink_metadata(&staged_checkout) {
         Ok(metadata) if metadata.is_dir() => {
             #[cfg(unix)]
@@ -1853,6 +1861,29 @@ fn validated_removal_provenance(
                 &provenance.admin,
             )? {
                 return Ok(None);
+            }
+            #[cfg(unix)]
+            {
+                let recorded = crate::staged_directory_removal::record_staged_checkout_snapshot(
+                    &provenance.staging_directory,
+                    STAGED_CHECKOUT_DIRECTORY,
+                    (staging_metadata.dev(), staging_metadata.ino()),
+                    (metadata.dev(), metadata.ino()),
+                );
+                checkout_entries = match recorded {
+                    Ok(entries) => entries,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::InvalidData
+                                | std::io::ErrorKind::NotFound
+                                | std::io::ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+                };
             }
             true
         }
@@ -1881,6 +1912,8 @@ fn validated_removal_provenance(
         staging_identity: (staging_metadata.dev(), staging_metadata.ino()),
         #[cfg(unix)]
         checkout_identity,
+        #[cfg(unix)]
+        checkout_entries,
     }))
 }
 

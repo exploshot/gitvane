@@ -72,7 +72,7 @@ const GUI_PROCESS: &str = "the GitVane GUI process";
 const JOB_OWNER: &str = "the process that started the job (GUI or another gv process)";
 const REMOTE_JOB_OWNER: &str = "the gitvane-daemon process";
 
-type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
+pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 pub enum Target {
     Local(Local),
@@ -775,12 +775,7 @@ pub async fn settle_transport_result(
 
 impl Remote {
     async fn open(runtime: &Path, label: &str) -> Result<Self, Failure> {
-        let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
-        let stream =
-            UnixStream::connect(runtime.join(SOCKET_NAME)).await.map_err(|_| daemon_error())?;
-        let client =
-            Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())
-                .await?;
+        let client = open_host_client(runtime).await?;
         let mut matches = client
             .repository_grants()
             .repositories
@@ -803,6 +798,14 @@ impl Remote {
             RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
         }
     }
+}
+
+pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> {
+    let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
+    let stream =
+        UnixStream::connect(runtime.join(SOCKET_NAME)).await.map_err(|_| daemon_error())?;
+    Ok(Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())
+        .await?)
 }
 
 fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {

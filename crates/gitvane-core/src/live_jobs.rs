@@ -1,0 +1,451 @@
+use crate::remote_connections::{
+    self, HeadlessRemoteConnection, RemoteCloneFailure, RemoteWorkerFailure,
+};
+use crate::remote_consent::DeploymentConsentService;
+use providers_remote::{SshConnectConfig, TransportLimits};
+use shared_errors::{Error, Result};
+use shared_types::remote_clone::{
+    CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
+};
+use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId};
+use std::collections::{BTreeMap, VecDeque};
+use std::mem::size_of;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::{Notify, mpsc};
+use workspace_runtime::clone_operation::CloneProgressPublisher;
+use workspace_runtime::live_control::{
+    CloneProgressPage, LiveConnection, LiveOperation, LiveResult, LiveWorkerSubscription,
+    MAX_LIVE_EVENTS, MAX_LIVE_JOBS, WorkerOutputPage, WorkerStarted,
+};
+use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
+use workspace_runtime::repository_scope::RepositoryScope;
+
+const LOCK_FAILED: &str = "live job controller is unavailable";
+const JOB_MISSING: &str = "live clone job is unavailable";
+const SUBSCRIPTION_MISSING: &str = "live worker subscription is unavailable";
+const CURSOR_EXPIRED: &str = "live clone progress cursor expired";
+const PROGRESS_FAILED: &str = "live clone progress is unavailable";
+const CAPACITY: &str = "live job controller capacity reached";
+const REMOTE_CONNECTION_FAILED: &str = "remote host session is unavailable";
+const REMOTE_OPERATION_FAILED: &str = "remote host operation failed";
+const WORKER_OPERATION_FAILED: &str = "remote worker operation failed";
+const RANDOM_EXHAUSTED: &str = "worker subscription ids are exhausted";
+const CONTROLLER_OWNER: &str = "the running gitvane-daemon process";
+const SUBSCRIPTION_ATTEMPTS: usize = 8;
+const JSON_SAFE_SUBSCRIPTION_BITS: u32 = 53;
+const JSON_SAFE_SUBSCRIPTION_MASK: u64 = (1_u64 << JSON_SAFE_SUBSCRIPTION_BITS) - 1;
+
+struct CloneState {
+    start: Option<CloneStartOutcome>,
+    base: u64,
+    updates: VecDeque<CloneJobUpdate>,
+    complete: bool,
+    failed: bool,
+}
+
+struct CloneEntry {
+    state: Arc<Mutex<CloneState>>,
+    cancel: Option<mpsc::Sender<()>>,
+}
+
+struct WorkerEntry {
+    state: Arc<Mutex<LiveWorkerSubscription>>,
+    acknowledged: Arc<Notify>,
+}
+
+struct LocalPublisher(Arc<Mutex<CloneState>>);
+
+impl CloneProgressPublisher for LocalPublisher {
+    fn publish(&self, _job_id: RemoteCloneJobId, update: CloneJobUpdate) -> Result<()> {
+        push_clone_update(&self.0, update)
+    }
+}
+
+pub struct LiveJobController {
+    local: LocalCloneRegistry,
+    clones: Mutex<BTreeMap<RemoteCloneJobId, CloneEntry>>,
+    workers: Mutex<BTreeMap<u64, WorkerEntry>>,
+}
+
+impl LiveJobController {
+    pub fn new(scope: Arc<RepositoryScope>) -> Self {
+        Self {
+            local: LocalCloneRegistry::new(scope),
+            clones: Mutex::new(BTreeMap::new()),
+            workers: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    pub async fn execute(&self, operation: LiveOperation) -> Result<LiveResult> {
+        match operation {
+            LiveOperation::StartLocal { request, data_dir } => {
+                self.start_local(request, data_dir).map(LiveResult::CloneStarted)
+            }
+            LiveOperation::StartRemote { request, connection } => {
+                self.start_remote(request, connection).await.map(LiveResult::CloneStarted)
+            }
+            LiveOperation::CloneProgress { job_id, cursor } => {
+                self.clone_progress(&job_id, cursor).map(LiveResult::CloneProgress)
+            }
+            LiveOperation::CancelClone { job_id } => {
+                self.cancel_clone(&job_id).map(LiveResult::CloneCancelled)
+            }
+            LiveOperation::LaunchWorker { connection, profile_id, task_id, input } => self
+                .launch_worker(connection, profile_id, task_id, input)
+                .await
+                .map(LiveResult::WorkerStarted),
+            LiveOperation::WorkerOutput { subscription } => {
+                self.worker_output(subscription).map(LiveResult::WorkerOutput)
+            }
+            LiveOperation::AcknowledgeWorkerOutput { subscription, delivered } => {
+                self.acknowledge_worker_output(subscription, delivered)?;
+                Ok(LiveResult::WorkerOutputAcknowledged { subscription, delivered })
+            }
+        }
+    }
+
+    fn start_local(
+        &self,
+        request: RemoteCloneRequest,
+        data_dir: std::path::PathBuf,
+    ) -> Result<CloneStartOutcome> {
+        self.ensure_clone_room()?;
+        let database = Arc::new(store::open_peer_sql_store(&data_dir)?);
+        let state = Arc::new(Mutex::new(CloneState {
+            start: None,
+            base: 0,
+            updates: VecDeque::new(),
+            complete: false,
+            failed: false,
+        }));
+        let start = self.local.start_with_store(
+            request,
+            Arc::new(LocalPublisher(Arc::clone(&state))),
+            LocalCloneConsent::Granted,
+            database,
+            store::DurableGrantee::Cli,
+        )?;
+        lock(&state)?.start = Some(start.clone());
+        lock(&self.clones)?.insert(start.job_id.clone(), CloneEntry { state, cancel: None });
+        Ok(start)
+    }
+
+    async fn start_remote(
+        &self,
+        request: RemoteCloneRequest,
+        connection: LiveConnection,
+    ) -> Result<CloneStartOutcome> {
+        request.ensure_network_transport()?;
+        self.ensure_clone_room()?;
+        let mut connected = connect(connection).await?;
+        let mut progress =
+            connected.take_clone_progress().map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))?;
+        let start = remote_connections::start_remote_clone_impl(request, |operation| {
+            connected.request_host(operation)
+        })
+        .await
+        .map_err(clone_failure)?;
+        let state = Arc::new(Mutex::new(CloneState {
+            start: Some(start.clone()),
+            base: 0,
+            updates: VecDeque::new(),
+            complete: false,
+            failed: false,
+        }));
+        let (cancel, mut cancellations) = mpsc::channel(1);
+        lock(&self.clones)?.insert(
+            start.job_id.clone(),
+            CloneEntry { state: Arc::clone(&state), cancel: Some(cancel) },
+        );
+        let job_id = start.job_id.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    frame = progress.next() => {
+                        match frame {
+                            Ok(frame) if frame.job_id == job_id => {
+                                let terminal = frame.update.is_terminal();
+                                if push_clone_update(&state, frame.update).is_err() || terminal {
+                                    break;
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(_) => {
+                                if let Ok(mut state) = lock(&state) { state.failed = true; }
+                                break;
+                            }
+                        }
+                    }
+                    Some(()) = cancellations.recv() => {
+                        if remote_connections::cancel_remote_clone_impl(job_id.as_str().to_owned(), |operation| connected.request_host(operation)).await.is_err() {
+                            if let Ok(mut state) = lock(&state) { state.failed = true; }
+                            break;
+                        }
+                    }
+                }
+            }
+            if connected.shutdown().await.is_err() {
+                if let Ok(mut state) = lock(&state) {
+                    if !state.complete {
+                        state.failed = true;
+                    }
+                }
+            }
+        });
+        Ok(start)
+    }
+
+    fn clone_progress(&self, job_id: &RemoteCloneJobId, cursor: u64) -> Result<CloneProgressPage> {
+        let state = lock(&self.clones)?
+            .get(job_id)
+            .map(|entry| Arc::clone(&entry.state))
+            .ok_or_else(|| unavailable(JOB_MISSING))?;
+        let state = lock(&state)?;
+        if state.failed {
+            return Err(unavailable(PROGRESS_FAILED));
+        }
+        if cursor < state.base || cursor > state.base + state.updates.len() as u64 {
+            return Err(unavailable(CURSOR_EXPIRED));
+        }
+        let updates: Vec<_> =
+            state.updates.iter().skip((cursor - state.base) as usize).cloned().collect();
+        Ok(CloneProgressPage {
+            start: state.start.clone().ok_or_else(|| unavailable(PROGRESS_FAILED))?,
+            cursor: cursor + updates.len() as u64,
+            updates,
+            complete: state.complete,
+        })
+    }
+
+    fn cancel_clone(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
+        let clones = lock(&self.clones)?;
+        let entry = clones.get(job_id).ok_or_else(|| unavailable(JOB_MISSING))?;
+        if lock(&entry.state)?.complete {
+            return Ok(CloneCancelOutcome { job_id: job_id.clone(), accepted: false });
+        }
+        match &entry.cancel {
+            Some(cancel) => Ok(CloneCancelOutcome {
+                job_id: job_id.clone(),
+                accepted: cancel.try_send(()).is_ok(),
+            }),
+            None => self.local.cancel(job_id),
+        }
+    }
+
+    async fn launch_worker(
+        &self,
+        connection: LiveConnection,
+        profile_id: String,
+        task_id: String,
+        input: String,
+    ) -> Result<WorkerStarted> {
+        self.ensure_worker_room()?;
+        let mut connected = connect(connection).await?;
+        let mut output =
+            connected.take_worker_output().map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))?;
+        let endpoint = connected
+            .catalog()
+            .repositories()
+            .first()
+            .ok_or_else(|| unavailable(REMOTE_CONNECTION_FAILED))?
+            .endpoint()
+            .to_owned();
+        let launch = connected
+            .launch_worker(&endpoint, profile_id, task_id, input)
+            .await
+            .map_err(worker_failure)?;
+        let state = Arc::new(Mutex::new(LiveWorkerSubscription::new(launch.lease_id.clone())));
+        let acknowledged = Arc::new(Notify::new());
+        let subscription = {
+            let mut workers = lock(&self.workers)?;
+            let mut chosen = None;
+            for _ in 0..SUBSCRIPTION_ATTEMPTS {
+                let mut bytes = [0u8; size_of::<u64>()];
+                getrandom::fill(&mut bytes).map_err(|_| unavailable(RANDOM_EXHAUSTED))?;
+                let candidate = u64::from_le_bytes(bytes) & JSON_SAFE_SUBSCRIPTION_MASK;
+                if candidate != 0 && !workers.contains_key(&candidate) {
+                    chosen = Some(candidate);
+                    break;
+                }
+            }
+            let id = chosen.ok_or_else(|| unavailable(RANDOM_EXHAUSTED))?;
+            workers.insert(
+                id,
+                WorkerEntry { state: Arc::clone(&state), acknowledged: Arc::clone(&acknowledged) },
+            );
+            id
+        };
+        tokio::spawn(async move {
+            loop {
+                let full = match lock(&state) {
+                    Ok(state) => state.is_full(),
+                    Err(_) => break,
+                };
+                if full {
+                    acknowledged.notified().await;
+                    continue;
+                }
+                match output.next().await {
+                    Ok(frame) if frame.lease_id().as_str() == launch.lease_id => {
+                        if crate::remote_workers::project(connected.catalog(), &frame).is_err() {
+                            if let Ok(mut state) = lock(&state) {
+                                state.fail();
+                            }
+                            break;
+                        }
+                        let terminal = match lock(&state) {
+                            Ok(mut state) => match state.push(frame) {
+                                Ok(terminal) => terminal,
+                                Err(_) => {
+                                    state.fail();
+                                    break;
+                                }
+                            },
+                            Err(_) => break,
+                        };
+                        if terminal {
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        if let Ok(mut state) = lock(&state) {
+                            state.fail();
+                        }
+                        break;
+                    }
+                }
+            }
+            if connected.shutdown().await.is_err() {
+                if let Ok(mut state) = lock(&state) {
+                    if !state.is_complete() {
+                        state.fail();
+                    }
+                }
+            }
+        });
+        Ok(WorkerStarted {
+            profile_id: launch.profile_id,
+            task_id: launch.task_id,
+            lease_id: launch.lease_id,
+            subscription,
+        })
+    }
+
+    fn worker_output(&self, subscription: u64) -> Result<WorkerOutputPage> {
+        let state = lock(&self.workers)?
+            .get(&subscription)
+            .map(|entry| Arc::clone(&entry.state))
+            .ok_or_else(|| unavailable(SUBSCRIPTION_MISSING))?;
+        lock(&state)?.read(subscription)
+    }
+
+    fn acknowledge_worker_output(&self, subscription: u64, delivered: u64) -> Result<()> {
+        let workers = lock(&self.workers)?;
+        let entry = workers.get(&subscription).ok_or_else(|| unavailable(SUBSCRIPTION_MISSING))?;
+        lock(&entry.state)?.acknowledge(delivered)?;
+        entry.acknowledged.notify_one();
+        Ok(())
+    }
+
+    fn ensure_clone_room(&self) -> Result<()> {
+        let mut clones = lock(&self.clones)?;
+        while clones.len() >= MAX_LIVE_JOBS {
+            let mut retired = None;
+            for (job_id, entry) in clones.iter() {
+                let state = lock(&entry.state)?;
+                if state.complete || state.failed {
+                    retired = Some(job_id.clone());
+                    break;
+                }
+            }
+            let job_id = retired.ok_or_else(|| unavailable(CAPACITY))?;
+            clones.remove(&job_id);
+        }
+        Ok(())
+    }
+
+    fn ensure_worker_room(&self) -> Result<()> {
+        let mut workers = lock(&self.workers)?;
+        while workers.len() >= MAX_LIVE_JOBS {
+            let mut retired = None;
+            for (subscription, entry) in workers.iter() {
+                if lock(&entry.state)?.can_retire() {
+                    retired = Some(*subscription);
+                    break;
+                }
+            }
+            let subscription = retired.ok_or_else(|| unavailable(CAPACITY))?;
+            workers.remove(&subscription);
+        }
+        Ok(())
+    }
+}
+
+fn push_clone_update(state: &Mutex<CloneState>, update: CloneJobUpdate) -> Result<()> {
+    let mut state = lock(state)?;
+    if state.updates.len() >= MAX_LIVE_EVENTS {
+        state.updates.pop_front();
+        state.base += 1;
+    }
+    state.complete = update.is_terminal();
+    state.updates.push_back(update);
+    Ok(())
+}
+
+async fn connect(connection: LiveConnection) -> Result<HeadlessRemoteConnection> {
+    let database = Arc::new(store::open_peer_sql_store(&connection.data_dir)?);
+    let artifacts = providers_remote::load_daemon_artifact_catalog(
+        &connection.artifact_dir,
+        env!("CARGO_PKG_VERSION"),
+    );
+    if artifacts.is_empty() {
+        return Err(Error::RemoteDaemonArtifactUnavailable);
+    }
+    let consent = Arc::new(DeploymentConsentService::new(
+        database,
+        artifacts.clone(),
+        connection.resource_dir.clone(),
+        store::DurableGrantee::Cli,
+    ));
+    let config = SshConnectConfig {
+        ssh_binary: remote_connections::discover_ssh_binary()?,
+        known_hosts: providers_remote::user_known_hosts()
+            .map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))?,
+        artifacts,
+        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
+        limits: TransportLimits::default(),
+        consent,
+    };
+    remote_connections::connect_headless(config, connection.intent, connection.resource_dir)
+        .await
+        .map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))
+}
+
+fn clone_failure(error: RemoteCloneFailure) -> Error {
+    match error {
+        RemoteCloneFailure::Operation(Error::RemoteTransport { .. }) => {
+            unavailable(REMOTE_OPERATION_FAILED)
+        }
+        RemoteCloneFailure::Operation(error) => error,
+        RemoteCloneFailure::Rpc(_) => unavailable(REMOTE_OPERATION_FAILED),
+    }
+}
+
+fn worker_failure(error: RemoteWorkerFailure) -> Error {
+    match error {
+        RemoteWorkerFailure::Operation(Error::RemoteTransport { .. }) => {
+            unavailable(WORKER_OPERATION_FAILED)
+        }
+        RemoteWorkerFailure::Operation(error) => error,
+        RemoteWorkerFailure::Rpc(_) => unavailable(WORKER_OPERATION_FAILED),
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
+    mutex.lock().map_err(|_| unavailable(LOCK_FAILED))
+}
+
+fn unavailable(reason: &'static str) -> Error {
+    Error::ProcessStateUnavailable { state: reason, owner: CONTROLLER_OWNER }
+}

@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod data_dir;
+mod live_client;
 pub mod mcp;
 pub mod output;
 pub mod reply;
@@ -20,6 +21,7 @@ const REPO_HELP: &str = "Repository directory; defaults to discovery from the cu
 const JSON_HELP: &str = "Emit versioned JSON; complete logs stream one response per page";
 const REMOTE_HELP: &str = "Private runtime directory of a running gitvane-daemon";
 const GRANT_HELP: &str = "Label of the daemon repository grant to target";
+const DAEMON_HELP: &str = "Private runtime directory of the live job controller";
 const EMPTY_ARGUMENT: &str = "argument must not be empty";
 
 #[derive(Debug, Parser, PartialEq, Eq)]
@@ -67,6 +69,8 @@ pub struct GlobalArgs {
         requires = "grant"
     )]
     pub remote: Option<PathBuf>,
+    #[arg(long, global = true, value_name = "RUNTIME_DIR", help = DAEMON_HELP, value_parser = parse_path)]
+    pub daemon: Option<PathBuf>,
     #[arg(
         long,
         global = true,

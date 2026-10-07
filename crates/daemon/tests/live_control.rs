@@ -1,0 +1,193 @@
+#![cfg(unix)]
+
+use daemon_binding::{RepositoryOperation, RepositoryResult};
+use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
+use shared_types::remote_clone::{
+    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
+    CloneUrl, RemoteCloneRequest,
+};
+use shared_types::remote_protocol::{
+    ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
+};
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+use tokio::net::UnixStream;
+use workspace_runtime::live_control::{LiveOperation, LiveResult};
+
+const TOKEN: [u8; 32] = [71; 32];
+const DEADLINE: Duration = Duration::from_secs(15);
+const POLL: Duration = Duration::from_millis(20);
+const CLONE_STALL: &str = "#!/bin/sh\nexec sleep 30\n";
+const DAEMON_READY: &str = "GitVane daemon ready";
+type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Fixture {
+    _temporary: tempfile::TempDir,
+    root: PathBuf,
+    runtime: PathBuf,
+    source: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let runtime = root.join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+        let source = root.join("source");
+        let repository = git2::Repository::init(&source).unwrap();
+        let tree = repository.find_tree(repository.index().unwrap().write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        repository.commit(Some("HEAD"), &signature, &signature, "Fixture", &tree, &[]).unwrap();
+        let config =
+            serde_json::json!({"version":1,"repositories":[{"label":"Fixture","path":source}]});
+        fs::write(runtime.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
+        fs::write(runtime.join("token"), TOKEN).unwrap();
+        for name in ["config.json", "token"] {
+            fs::set_permissions(runtime.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let bin = root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        fs::write(bin.join("git"), CLONE_STALL).unwrap();
+        fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o700)).unwrap();
+        Self { _temporary: temporary, root, runtime, source }
+    }
+
+    async fn spawn(&self) -> Running {
+        let inherited = std::env::var_os("PATH").unwrap();
+        let mut paths = vec![self.root.join("bin")];
+        paths.extend(std::env::split_paths(&inherited));
+        let mut daemon = Running(
+            Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
+                .arg(&self.runtime)
+                .env("HOME", &self.root)
+                .env("PATH", std::env::join_paths(paths).unwrap())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let stdout = daemon.0.stdout.take().unwrap();
+        let ready = tokio::task::spawn_blocking(move || {
+            let mut line = String::new();
+            BufReader::new(stdout).read_line(&mut line).unwrap();
+            line
+        });
+        assert_eq!(
+            tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+            DAEMON_READY
+        );
+        daemon
+    }
+
+    async fn client(&self) -> Client {
+        let stream = UnixStream::connect(self.runtime.join("gitvane.sock")).await.unwrap();
+        Client::connect_private_stream(
+            stream,
+            &AuthSecret::from_bytes(TOKEN),
+            ClientHello {
+                protocol_version: REMOTE_PROTOCOL_VERSION,
+                client_nonce: HandshakeNonce::try_from(
+                    "live-control-test-nonce-1234567".to_owned(),
+                )
+                .unwrap(),
+                client_version: ProtocolText::try_from("live-control-test".to_owned()).unwrap(),
+            },
+            TransportLimits::default(),
+        )
+        .await
+        .unwrap()
+    }
+}
+
+async fn request(client: &Client, operation: LiveOperation) -> LiveResult {
+    let response = client
+        .request(client.host_grant().clone(), RepositoryOperation::LiveControl(operation))
+        .await
+        .unwrap();
+    match response {
+        RpcResponse::Success(success) => match success.result {
+            RepositoryResult::LiveControl(result) => result,
+            other => panic!("unexpected result: {other:?}"),
+        },
+        other => panic!("unexpected response: {other:?}"),
+    }
+}
+
+fn clone_request(source: &Path, destination: &Path) -> RemoteCloneRequest {
+    RemoteCloneRequest::new(
+        CloneUrl::try_from(format!("file://{}", source.display())).unwrap(),
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn local_clone_id_is_returned_at_start_and_another_session_cancels_the_live_job() {
+    let fixture = Fixture::new();
+    let _daemon = fixture.spawn().await;
+    let first = fixture.client().await;
+    let destination = fixture.root.join("destination");
+    let started = request(
+        &first,
+        LiveOperation::StartLocal {
+            request: clone_request(&fixture.source, &destination),
+            data_dir: fixture.root.join("app-data"),
+        },
+    )
+    .await;
+    let LiveResult::CloneStarted(start) = started else {
+        panic!("start was not returned");
+    };
+    assert!(!start.job_id.as_str().is_empty());
+    first.shutdown().await.unwrap();
+    let second = fixture.client().await;
+    let cancelled =
+        request(&second, LiveOperation::CancelClone { job_id: start.job_id.clone() }).await;
+    let LiveResult::CloneCancelled(outcome) = cancelled else {
+        panic!("cancel was not returned");
+    };
+    assert!(outcome.accepted);
+    let completed = tokio::time::timeout(DEADLINE, async {
+        loop {
+            let progress = request(
+                &second,
+                LiveOperation::CloneProgress { job_id: start.job_id.clone(), cursor: 0 },
+            )
+            .await;
+            let LiveResult::CloneProgress(page) = progress else {
+                panic!("progress was not returned");
+            };
+            if page.complete {
+                break page;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        completed
+            .updates
+            .iter()
+            .any(|update| matches!(update, CloneJobUpdate::Finished(CloneCompletion::Cancelled)))
+    );
+    second.shutdown().await.unwrap();
+}

@@ -5,7 +5,7 @@ use shared_errors::{
     Error, ErrorClass, RemoteProtocolRefusal, Result, canonical_error_code, error_class_for_code,
 };
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 13;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 14;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;
@@ -137,6 +137,8 @@ pub enum RpcMethod {
     RepositoryMutation,
     #[serde(rename = "host.clone")]
     HostClone,
+    #[serde(rename = "host.liveControl")]
+    HostLiveControl,
     #[serde(rename = "repository.leaseControl")]
     RepositoryLeaseControl,
     #[serde(rename = "repository.workerControl")]

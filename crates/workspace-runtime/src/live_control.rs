@@ -1,0 +1,181 @@
+use serde::{Deserialize, Serialize};
+use shared_errors::{Error, Result};
+use shared_types::remote_clone::{
+    CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
+};
+use shared_types::remote_connect::RemoteConnectIntent;
+use shared_types::remote_protocol::{RemoteCloneJobId, RpcMethod, RpcOperation};
+use shared_types::remote_workers::WorkerOutputFrame;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+
+pub const MAX_LIVE_EVENTS: usize = 64;
+pub const MAX_LIVE_JOBS: usize = 128;
+const OUTPUT_UNAVAILABLE: &str = "live worker output is unavailable";
+const OUTPUT_OWNER: &str = "the running gitvane-daemon process";
+const OUTPUT_FULL: &str = "live worker output capacity reached";
+const OUTPUT_SCOPE: &str = "worker output lease does not match the subscription";
+const OUTPUT_TERMINAL: &str = "worker output already completed";
+const ACK_OUT_OF_RANGE: &str = "worker output acknowledgement is out of range";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LiveConnection {
+    pub intent: RemoteConnectIntent,
+    pub artifact_dir: PathBuf,
+    pub resource_dir: Option<PathBuf>,
+    pub data_dir: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LiveOperation {
+    StartLocal { request: RemoteCloneRequest, data_dir: PathBuf },
+    StartRemote { request: RemoteCloneRequest, connection: LiveConnection },
+    CloneProgress { job_id: RemoteCloneJobId, cursor: u64 },
+    CancelClone { job_id: RemoteCloneJobId },
+    LaunchWorker { connection: LiveConnection, profile_id: String, task_id: String, input: String },
+    WorkerOutput { subscription: u64 },
+    AcknowledgeWorkerOutput { subscription: u64, delivered: u64 },
+}
+
+impl RpcOperation for LiveOperation {
+    fn method(&self) -> RpcMethod {
+        RpcMethod::HostLiveControl
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloneProgressPage {
+    pub start: CloneStartOutcome,
+    pub cursor: u64,
+    pub updates: Vec<CloneJobUpdate>,
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkerStarted {
+    pub profile_id: String,
+    pub task_id: String,
+    pub lease_id: String,
+    pub subscription: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkerOutputPage {
+    pub subscription: u64,
+    pub delivered: u64,
+    pub frames: Vec<WorkerOutputFrame>,
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LiveResult {
+    CloneStarted(CloneStartOutcome),
+    CloneProgress(CloneProgressPage),
+    CloneCancelled(CloneCancelOutcome),
+    WorkerStarted(WorkerStarted),
+    WorkerOutput(WorkerOutputPage),
+    WorkerOutputAcknowledged { subscription: u64, delivered: u64 },
+}
+
+impl LiveResult {
+    pub fn matches(&self, operation: &LiveOperation) -> bool {
+        matches!(
+            (self, operation),
+            (
+                Self::CloneStarted(_),
+                LiveOperation::StartLocal { .. } | LiveOperation::StartRemote { .. }
+            ) | (Self::CloneProgress(_), LiveOperation::CloneProgress { .. })
+                | (Self::CloneCancelled(_), LiveOperation::CancelClone { .. })
+                | (Self::WorkerStarted(_), LiveOperation::LaunchWorker { .. })
+                | (Self::WorkerOutput(_), LiveOperation::WorkerOutput { .. })
+                | (
+                    Self::WorkerOutputAcknowledged { .. },
+                    LiveOperation::AcknowledgeWorkerOutput { .. }
+                )
+        )
+    }
+}
+
+pub struct LiveWorkerSubscription {
+    lease_id: String,
+    frames: VecDeque<WorkerOutputFrame>,
+    sent: u64,
+    acknowledged: u64,
+    complete: bool,
+    failed: bool,
+}
+
+impl LiveWorkerSubscription {
+    pub fn new(lease_id: String) -> Self {
+        Self {
+            lease_id,
+            frames: VecDeque::new(),
+            sent: 0,
+            acknowledged: 0,
+            complete: false,
+            failed: false,
+        }
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.frames.len() >= MAX_LIVE_EVENTS
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+
+    pub fn can_retire(&self) -> bool {
+        self.failed || (self.complete && self.frames.is_empty())
+    }
+
+    pub fn push(&mut self, frame: WorkerOutputFrame) -> Result<bool> {
+        if self.complete {
+            return Err(Error::RemoteTransport { reason: OUTPUT_TERMINAL });
+        }
+        if frame.lease_id().as_str() != self.lease_id {
+            return Err(Error::RemoteTransport { reason: OUTPUT_SCOPE });
+        }
+        if self.is_full() {
+            return Err(Error::RemoteTransport { reason: OUTPUT_FULL });
+        }
+        let finished = frame.update().is_terminal();
+        self.frames.push_back(frame);
+        self.complete = finished;
+        Ok(finished)
+    }
+
+    pub fn fail(&mut self) {
+        self.failed = true;
+    }
+
+    pub fn read(&mut self, subscription: u64) -> Result<WorkerOutputPage> {
+        if self.failed {
+            return Err(Error::ProcessStateUnavailable {
+                state: OUTPUT_UNAVAILABLE,
+                owner: OUTPUT_OWNER,
+            });
+        }
+        let frames: Vec<_> = self.frames.iter().cloned().collect();
+        self.sent = self.acknowledged + frames.len() as u64;
+        Ok(WorkerOutputPage { subscription, delivered: self.sent, frames, complete: self.complete })
+    }
+
+    pub fn acknowledge(&mut self, delivered: u64) -> Result<()> {
+        if delivered < self.acknowledged || delivered > self.sent {
+            return Err(Error::Validation { reason: ACK_OUT_OF_RANGE.to_owned() });
+        }
+        let count = (delivered - self.acknowledged) as usize;
+        for _ in 0..count {
+            self.frames.pop_front();
+        }
+        self.acknowledged = delivered;
+        Ok(())
+    }
+}

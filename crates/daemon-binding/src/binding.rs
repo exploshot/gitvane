@@ -44,6 +44,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+use gitvane_core::live_jobs::LiveJobController;
 use providers_remote::{
     Cancellation, CloneProgressReceiver, CloneProgressSink, InvalidationDiscontinuitySource,
     InvalidationReceiver, InvalidationSink, ReadHandler, TerminalReceipt, WorkerFrameReceiver,
@@ -436,6 +437,7 @@ impl BoundRepository {
 #[derive(Clone)]
 pub struct DaemonReadBinding {
     scope: Arc<RepositoryScope>,
+    live_jobs: Arc<LiveJobController>,
     scheduler: GitScheduler,
     services: ReadServices,
     leases: Arc<LeaseService>,
@@ -560,6 +562,7 @@ impl DaemonReadBinding {
         leases: Arc<LeaseService>,
     ) -> Self {
         Self {
+            live_jobs: Arc::new(LiveJobController::new(Arc::clone(&scope))),
             scope,
             scheduler,
             services,
@@ -993,6 +996,17 @@ impl DaemonReadBinding {
             }
         };
         Ok(RepositoryResult::HostClone(result))
+    }
+
+    async fn execute_live_control(
+        &self,
+        request: RpcRequest<RepositoryOperation>,
+    ) -> Result<RepositoryResult> {
+        self.host_session(&request)?;
+        let RepositoryOperation::LiveControl(operation) = request.params else {
+            return Err(refusal(SESSION_REFUSED));
+        };
+        self.live_jobs.execute(operation).await.map(RepositoryResult::LiveControl)
     }
 
     fn lease_control(
@@ -1886,7 +1900,10 @@ impl ReadHandler for DaemonReadBinding {
     }
 
     fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId> {
-        if matches!(request.params, RepositoryOperation::HostClone(_)) {
+        if matches!(
+            request.params,
+            RepositoryOperation::HostClone(_) | RepositoryOperation::LiveControl(_)
+        ) {
             self.host_session(request)?;
         } else {
             self.grant(request)?;
@@ -1905,6 +1922,9 @@ impl ReadHandler for DaemonReadBinding {
     ) -> Result<Self::Output> {
         if matches!(request.params, RepositoryOperation::HostClone(_)) {
             return self.execute_host_clone(request, cancellation).await;
+        }
+        if matches!(request.params, RepositoryOperation::LiveControl(_)) {
+            return self.execute_live_control(request).await;
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
@@ -2001,6 +2021,7 @@ impl ReadHandler for DaemonReadBinding {
                     .map(RepositoryResult::Transport)
                 }
                 RepositoryOperation::HostClone(_)
+                | RepositoryOperation::LiveControl(_)
                 | RepositoryOperation::LeaseControl(_)
                 | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
             }
@@ -2053,7 +2074,7 @@ async fn cancellable<T>(
                 RpcMethod::RepositoryMutation => scheduler.cancel_queued_mutation(job).map(|_| ()),
                 RpcMethod::RepositoryTransport if pull => scheduler.cancel(&JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser }).map(|_| ()),
                 RpcMethod::RepositoryTransport => scheduler.cancel_queued_mutation(job).map(|_| ()),
-                RpcMethod::HostClone | RpcMethod::RepositoryLeaseControl | RpcMethod::RepositoryWorkerControl => Ok(()),
+                RpcMethod::HostClone | RpcMethod::HostLiveControl | RpcMethod::RepositoryLeaseControl | RpcMethod::RepositoryWorkerControl => Ok(()),
             };
             let result = future.await;
             cancellation_result?;

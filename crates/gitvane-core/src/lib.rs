@@ -5,6 +5,7 @@ pub mod cli_provider;
 pub mod conflict_agent;
 pub mod inbox_filters;
 pub mod issue_trackers;
+pub mod live_jobs;
 pub mod model_providers;
 pub mod oauth;
 pub mod pr_fact_refresh;

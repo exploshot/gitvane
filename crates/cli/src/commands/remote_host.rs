@@ -1,15 +1,10 @@
-use crate::data_dir;
 use crate::reply::{Failure, Output};
+use crate::{GlobalArgs, data_dir, live_client};
 use clap::{Args, Subcommand};
 use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFailure};
 use gitvane_core::remote_connections::{HeadlessRemoteConnection, RemoteWorkerFailure};
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
-use gitvane_core::remote_workers::{
-    OutputOwner, RemoteWorkerLaunch, RemoteWorkerOutcome, RemoteWorkerOutputEvent,
-    RemoteWorkerOutputUpdate, project,
-};
 use providers_remote::{SshConnectConfig, TransportLimits};
-use serde::Serialize;
 use shared_errors::{Error, ErrorClass, SshDirectoryError, SshHostSpecsError};
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_connect::{RemoteDirectoryRequest, SshConfigHosts};
@@ -18,7 +13,7 @@ use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_protocol::ProtocolText;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use workspace_runtime::live_control::{LiveConnection, LiveOperation, LiveResult};
 
 const HOSTS_COMMAND: &str = "remote-host.hosts";
 const DIRECTORY_COMMAND: &str = "remote-host.directory";
@@ -41,19 +36,6 @@ const CONSENT_TEXT_FAILED: &str = "consent text rendering failed";
 const CONNECT_INTENT_INVALID: &str = "invalid remote connection intent JSON";
 const REMOTE_CONNECT_CODE: &str = "remote_connect";
 const NO_CONNECTED_REPOSITORY: &str = "connected host has no repository grant";
-const OUTPUT_TIMED_OUT: &str = "remote worker output timed out";
-const OUTPUT_SUBSCRIPTION_UNAVAILABLE: &str = "remote worker output subscription unavailable";
-const OUTPUT_LIMIT_REACHED: &str = "remote worker output frame limit reached";
-const WORKER_FAILED_CODE: &str = "remote_worker_failed";
-const OUTPUT_WAIT_LIMIT: Duration = Duration::from_secs(30);
-const MAX_OUTPUT_EVENTS: usize = 4096;
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WorkerOutputRun {
-    launch: RemoteWorkerLaunch,
-    events: Vec<RemoteWorkerOutputEvent>,
-}
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct HostArgs {
@@ -112,16 +94,10 @@ pub enum RemoteHostCommand {
         #[arg(long, value_parser = crate::parse_text)]
         input: String,
     },
-    #[command(about = "Launch a worker and read its scoped output")]
+    #[command(about = "Read a live worker's scoped output subscription")]
     Output {
-        #[command(flatten)]
-        connection: ConnectionArgs,
-        #[arg(long, value_parser = crate::parse_text)]
-        profile_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
-        task_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
-        input: String,
+        #[arg(long)]
+        subscription: u64,
     },
     #[command(about = "Acknowledge an active worker output subscription")]
     Ack {
@@ -166,7 +142,7 @@ pub enum ConsentCommand {
     List,
 }
 
-pub async fn run(command: RemoteHostCommand) -> Result<Output, Failure> {
+pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match command {
         RemoteHostCommand::Connect { connection } => {
             let connected = connect(connection).await?;
@@ -246,92 +222,61 @@ pub async fn run(command: RemoteHostCommand) -> Result<Output, Failure> {
             Output::new(WORKER_PROFILES_COMMAND, &profiles, text)
         }
         RemoteHostCommand::Launch { connection, profile_id, task_id, input } => {
-            let connected = connect(connection).await?;
-            let endpoint = primary_endpoint(&connected)?;
-            let result = connected
-                .launch_worker(&endpoint, profile_id, task_id, input)
-                .await
-                .map_err(worker_failure);
-            let closed = connected.shutdown().await.map_err(connect_failure);
-            let launch = settle_remote(result, closed)?;
-            let text = format!("Worker {}\nLease {}\n", launch.task_id, launch.lease_id);
+            let result = live_client::request(
+                global,
+                LiveOperation::LaunchWorker {
+                    connection: live_connection(connection)?,
+                    profile_id,
+                    task_id,
+                    input,
+                },
+            )
+            .await?;
+            let LiveResult::WorkerStarted(launch) = result else {
+                return Err(crate::reply::result_mismatch(LAUNCH_COMMAND));
+            };
+            let text = format!(
+                "Worker {}\nLease {}\nSubscription {}\n",
+                launch.task_id, launch.lease_id, launch.subscription
+            );
             Output::new(LAUNCH_COMMAND, &launch, text)
         }
-        RemoteHostCommand::Output { connection, profile_id, task_id, input } => {
-            let mut connected = connect(connection).await?;
-            let mut output = connected.take_worker_output().map_err(connect_failure)?;
-            let endpoint = primary_endpoint(&connected)?;
-            let launch = connected
-                .launch_worker(&endpoint, profile_id, task_id, input)
-                .await
-                .map_err(worker_failure);
-            let events = match launch {
-                Ok(launch) => collect_worker_output(&connected, &mut output, launch).await,
-                Err(error) => Err(error),
+        RemoteHostCommand::Output { subscription } => {
+            let result =
+                live_client::request(global, LiveOperation::WorkerOutput { subscription }).await?;
+            let LiveResult::WorkerOutput(page) = result else {
+                return Err(crate::reply::result_mismatch(OUTPUT_COMMAND));
             };
-            let closed = connected.shutdown().await.map_err(connect_failure);
-            let run = settle_remote(events, closed)?;
-            let mut text = format!("Worker {}\n", run.launch.task_id);
-            for event in &run.events {
-                text.push_str(&format!("{}\t{:?}\n", event.sequence, event.update));
+            let mut text = String::new();
+            for frame in &page.frames {
+                text.push_str(&format!("{}\t{:?}\n", frame.sequence().value(), frame.update()));
             }
-            let mut reply = Output::new(OUTPUT_COMMAND, &run, text)?;
-            if let Some(event) = run.events.last()
-                && let Some(failure) = worker_output_failure(&event.update)
-            {
-                reply = reply.with_partial_failure(failure);
-            }
-            Ok(reply)
+            Output::new(OUTPUT_COMMAND, &page, text)
         }
-        RemoteHostCommand::Ack { subscription: _, delivered: _ } => {
-            Err(Error::RemoteTransport { reason: OUTPUT_SUBSCRIPTION_UNAVAILABLE }.into())
+        RemoteHostCommand::Ack { subscription, delivered } => {
+            let result = live_client::request(
+                global,
+                LiveOperation::AcknowledgeWorkerOutput { subscription, delivered },
+            )
+            .await?;
+            if !matches!(&result, LiveResult::WorkerOutputAcknowledged { .. }) {
+                return Err(crate::reply::result_mismatch(OUTPUT_COMMAND));
+            }
+            Output::new("remote-host.ack", &result, format!("{delivered}\n"))
         }
         RemoteHostCommand::Consent { command } => consent(command).await,
     }
 }
 
-fn worker_output_failure(update: &RemoteWorkerOutputUpdate) -> Option<Failure> {
-    let RemoteWorkerOutputUpdate::Finished { outcome } = update else {
-        return None;
-    };
-    let class = match outcome {
-        RemoteWorkerOutcome::Exited { code: 0 } => return None,
-        RemoteWorkerOutcome::Fenced => ErrorClass::Refused,
-        RemoteWorkerOutcome::LaunchFailed => ErrorClass::Unavailable,
-        RemoteWorkerOutcome::Exited { .. } | RemoteWorkerOutcome::Signaled { .. } => {
-            ErrorClass::Transport
-        }
-    };
-    Some(Failure::Remote { code: WORKER_FAILED_CODE, class, message: format!("{outcome:?}") })
-}
-
-async fn collect_worker_output(
-    connected: &HeadlessRemoteConnection,
-    output: &mut providers_remote::ClientWorkerOutput,
-    launch: RemoteWorkerLaunch,
-) -> Result<WorkerOutputRun, Failure> {
-    let mut owner = OutputOwner::default();
-    let subscription = owner.subscribe_channel(Arc::new(|_| Ok(())))?;
-    let mut events = Vec::new();
-    loop {
-        if events.len() >= MAX_OUTPUT_EVENTS {
-            return Err(Error::RemoteTransport { reason: OUTPUT_LIMIT_REACHED }.into());
-        }
-        let frame = tokio::time::timeout(OUTPUT_WAIT_LIMIT, output.next())
-            .await
-            .map_err(|_| Error::RemoteTransport { reason: OUTPUT_TIMED_OUT })??;
-        let event = project(connected.catalog(), &frame).map_err(connect_failure)?;
-        if event.lease_id != launch.lease_id {
-            continue;
-        }
-        let finished = matches!(&event.update, RemoteWorkerOutputUpdate::Finished { .. });
-        owner.deliver(event.clone()).map_err(connect_failure)?;
-        events.push(event);
-        owner.acknowledge(subscription.id, events.len() as u64)?;
-        if finished {
-            return Ok(WorkerOutputRun { launch, events });
-        }
-    }
+pub(crate) fn live_connection(args: ConnectionArgs) -> Result<LiveConnection, Failure> {
+    let intent: RemoteConnectIntent = serde_json::from_str(&args.intent)
+        .map_err(|_| Error::Validation { reason: CONNECT_INTENT_INVALID.to_owned() })?;
+    Ok(LiveConnection {
+        intent,
+        artifact_dir: args.artifact_dir,
+        resource_dir: args.resource_dir,
+        data_dir: data_dir::app_data_dir()?,
+    })
 }
 
 pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnection, Failure> {

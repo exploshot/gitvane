@@ -407,10 +407,10 @@ pub(crate) async fn run_with_placement(
     }
     let command = match command {
         Command::RemoteHost { command } => {
-            return remote_host::run(command).await;
+            return remote_host::run(command, global).await;
         }
         Command::Clone { command } => {
-            return clone::run(command).await;
+            return clone::run(command, global).await;
         }
         Command::Repo { command } if repo::global(&command) => {
             return repo::run_global(command, global);
@@ -482,8 +482,8 @@ async fn dispatch(
                 .await
         }
         Command::Remote { command } => remote::run(command, target).await,
-        Command::RemoteHost { command } => remote_host::run(command).await,
-        Command::Clone { command } => clone::run(command).await,
+        Command::RemoteHost { command } => remote_host::run(command, global).await,
+        Command::Clone { command } => clone::run(command, global).await,
         Command::Branch { command } => branch::run(command, target).await,
         Command::Checkout { revision } => checkout::run(target, revision).await,
         Command::Tag { command } => tag::run(command, target).await,

@@ -6,6 +6,8 @@ use std::process::Command as Process;
 
 use crate::common;
 
+const VALID_INTENT: &str = r#"{"schemaVersion":1,"host":"fixture.example.test","user":null,"port":22,"repository":{"label":"Fixture","path":"/srv/repo"}}"#;
+
 #[test]
 fn remote_host_commands_parse_without_repository_selection() {
     let commands = [
@@ -19,22 +21,8 @@ fn remote_host_commands_parse_without_repository_selection() {
         assert!(matches!(cli.command, Command::RemoteHost { .. }));
         assert!(cli.global.repo.is_none());
     }
-    let output = Cli::try_parse_from([
-        "gv",
-        "remote-host",
-        "output",
-        "--intent",
-        "{}",
-        "--artifact-dir",
-        "/tmp/artifacts",
-        "--profile-id",
-        "reviewer",
-        "--task-id",
-        "task",
-        "--input",
-        "review",
-    ])
-    .unwrap();
+    let output =
+        Cli::try_parse_from(["gv", "remote-host", "output", "--subscription", "42"]).unwrap();
     assert!(matches!(output.command, Command::RemoteHost { .. }));
 }
 
@@ -58,12 +46,74 @@ fn headless_remote_connect_rejects_malformed_intent_before_network() {
 fn worker_output_ack_without_a_live_session_is_typed_unavailable() {
     let output = Process::new(env!("CARGO_BIN_EXE_gv"))
         .args(["remote-host", "ack", "--subscription", "1", "--delivered", "1", "--json"])
+        .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(8));
+    assert_eq!(output.status.code(), Some(9));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["code"], "remote_transport");
-    assert_eq!(reply["class"], "transport");
+    assert_eq!(reply["code"], "process_state_unavailable");
+    assert_eq!(reply["class"], "unavailable");
+}
+
+#[test]
+fn worker_output_read_without_live_daemon_is_typed_unavailable() {
+    let runtime = tempfile::tempdir().unwrap();
+    let output = Process::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["remote-host", "output", "--subscription", "42", "--daemon"])
+        .arg(runtime.path())
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(9));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["code"], "process_state_unavailable");
+}
+
+#[test]
+fn worker_launch_requires_daemon_owned_session_before_ssh() {
+    let root = tempfile::tempdir().unwrap();
+    let output = Process::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["remote-host", "launch", "--intent", VALID_INTENT, "--artifact-dir"])
+        .arg(root.path())
+        .args(["--profile-id", "reviewer", "--task-id", "task", "--input", "review", "--daemon"])
+        .arg(root.path().join("missing-daemon"))
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", root.path().join("app-data"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(9));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["code"], "process_state_unavailable");
+    assert!(!reply["message"].as_str().unwrap().contains("artifact"));
+}
+
+#[test]
+fn remote_clone_start_and_cancel_require_the_daemon_controller() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("missing-daemon");
+    let start = Process::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["clone", "remote", "--intent", VALID_INTENT, "--artifact-dir"])
+        .arg(root.path())
+        .args(["ssh://fixture.example.test/srv/repo.git"])
+        .arg(root.path().join("clone"))
+        .arg("--daemon")
+        .arg(&runtime)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", root.path().join("app-data"))
+        .output()
+        .unwrap();
+    assert_eq!(start.status.code(), Some(9));
+    let start_reply: Value = serde_json::from_slice(&start.stdout).unwrap();
+    assert_eq!(start_reply["code"], "process_state_unavailable");
+    let cancel = Process::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["clone", "cancel", "remote-job-1234567890", "--daemon"])
+        .arg(&runtime)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(9));
+    let cancel_reply: Value = serde_json::from_slice(&cancel.stdout).unwrap();
+    assert_eq!(cancel_reply["code"], "process_state_unavailable");
 }
 
 #[test]
@@ -149,14 +199,16 @@ fn remote_clone_refuses_local_transport_before_connecting() {
 }
 
 #[test]
-fn remote_clone_cancel_requires_a_complete_host_connection() {
-    assert!(
-        Cli::try_parse_from(["gv", "clone", "cancel", "remote-job", "--intent", "{}",]).is_err()
-    );
+fn clone_cancel_uses_only_the_live_job_id() {
+    let cli =
+        Cli::try_parse_from(["gv", "clone", "cancel", "remote-job", "--daemon", "/tmp/runtime"])
+            .unwrap();
+    assert!(matches!(cli.command, Command::Clone { .. }));
+    assert_eq!(cli.global.daemon, Some("/tmp/runtime".into()));
 }
 
 #[test]
-fn local_clone_returns_typed_progress_and_destination() {
+fn local_clone_requires_a_live_daemon_before_starting() {
     let fixture = common::repository();
     let destination = fixture.temp.path().join("cloned");
     let data_dir = fixture.temp.path().join("app-data");
@@ -165,16 +217,13 @@ fn local_clone_returns_typed_progress_and_destination() {
         .arg(&destination)
         .args(["--yes", "--json"])
         .env("GITVANE_DATA_DIR", &data_dir)
+        .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stdout));
+    assert_eq!(output.status.code(), Some(9), "{}", String::from_utf8_lossy(&output.stdout));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["command"], "clone.local");
-    assert_eq!(reply["result"]["start"]["destination"], destination.to_str().unwrap());
-    let updates = reply["result"]["updates"].as_array().unwrap();
-    assert!(!updates.is_empty());
-    assert_eq!(updates.last().unwrap()["kind"], "finished");
-    assert!(destination.join(".git").exists());
+    assert_eq!(reply["code"], "process_state_unavailable");
+    assert!(!destination.exists());
 }
 
 #[test]

@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import auto_fast
@@ -40,6 +41,14 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 RUN_TOKEN_ENV = 'GITVANE_E2E_RUN_TOKEN'
 RUN_TOKEN_BYTES = 16
 HOST_AUDIT_POLL_SECONDS = 0.1
+LINUX_PROC_START_FIELD = 19
+MAC_PS_IDENTITY_FIELDS = 7
+
+
+@dataclass(frozen=True, order=True)
+class ProcessIdentity:
+    pid: int
+    started: str
 
 
 def command(argv, deadline, check=True):
@@ -294,25 +303,53 @@ def scan_runner_processes(token):
                 if entry.stat().st_uid != os.getuid():
                     continue
                 if assignment in (entry / 'environ').read_bytes().split(b'\0'):
-                    offenders.append(pid)
+                    fields = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                    offenders.append(ProcessIdentity(pid, fields[LINUX_PROC_START_FIELD].decode()))
             except (FileNotFoundError, ProcessLookupError):
                 continue
         return sorted(offenders)
     if sys.platform == 'darwin':
         environment = dict(os.environ)
         environment.pop(RUN_TOKEN_ENV, None)
-        result = subprocess.run(['ps', '-Ewwx', '-U', str(os.getuid()), '-o', 'pid=', '-o', 'command='],
+        result = subprocess.run(['ps', '-Ewwx', '-U', str(os.getuid()), '-o', 'pid=',
+                                 '-o', 'lstart=', '-o', 'command='],
                                 capture_output=True, text=True, check=True,
                                 timeout=COMMAND_LIMIT_SECONDS, env=environment)
         assignment = re.compile(rf'(?<!\S){RUN_TOKEN_ENV}={re.escape(token)}(?!\S)')
         offenders = []
         for line in result.stdout.splitlines():
-            parts = line.strip().split(maxsplit=1)
-            if len(parts) == 2 and parts[0].isdecimal() and int(parts[0]) != own_pid:
-                if assignment.search(parts[1]):
-                    offenders.append(int(parts[0]))
+            parts = line.strip().split(maxsplit=MAC_PS_IDENTITY_FIELDS - 1)
+            if len(parts) == MAC_PS_IDENTITY_FIELDS and parts[0].isdecimal() and int(parts[0]) != own_pid:
+                if assignment.search(parts[-1]):
+                    offenders.append(ProcessIdentity(int(parts[0]), ' '.join(parts[1:-1])))
         return sorted(offenders)
     raise RuntimeError(f'unsupported host process audit platform: {sys.platform}')
+
+
+def signal_runner_process(identity, token, signum):
+    if sys.platform.startswith('linux'):
+        if not callable(getattr(os, 'pidfd_open', None)) or not callable(getattr(signal, 'pidfd_send_signal', None)):
+            raise RuntimeError('Linux pidfd signaling is unavailable for E2E process cleanup')
+        try:
+            descriptor = os.pidfd_open(identity.pid)
+        except ProcessLookupError:
+            return
+        try:
+            if identity not in scan_runner_processes(token):
+                return
+            try:
+                signal.pidfd_send_signal(descriptor, signum)
+            except ProcessLookupError:
+                return
+        finally:
+            os.close(descriptor)
+        return
+    if identity not in scan_runner_processes(token):
+        return
+    try:
+        os.kill(identity.pid, signum)
+    except ProcessLookupError:
+        return
 
 
 def audit_host_processes(token, deadline):
@@ -324,29 +361,23 @@ def audit_host_processes(token, deadline):
         return found
 
     owned_processes()
-    for pid in owned_processes():
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            continue
+    for identity in owned_processes():
+        signal_runner_process(identity, token, signal.SIGTERM)
     if observed:
         remaining = owned_processes()
         grace_deadline = min(deadline, time.monotonic() + SHUTDOWN_SECONDS)
         while remaining and time.monotonic() < grace_deadline:
             time.sleep(min(HOST_AUDIT_POLL_SECONDS, grace_deadline - time.monotonic()))
             remaining = owned_processes()
-        for pid in remaining & owned_processes():
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                continue
+        for identity in remaining & owned_processes():
+            signal_runner_process(identity, token, signal.SIGKILL)
         remaining = owned_processes()
         while remaining and time.monotonic() < deadline:
             time.sleep(min(HOST_AUDIT_POLL_SECONDS, deadline - time.monotonic()))
             remaining = owned_processes()
         if remaining:
             raise RuntimeError(f'E2E host processes survived cleanup: {sorted(observed)}; remaining: {sorted(remaining)}')
-    return [f'process:{pid}' for pid in sorted(observed)]
+    return [f'process:{pid}' for pid in sorted({identity.pid for identity in observed})]
 
 
 def remove_container(name, deadline):

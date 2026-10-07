@@ -166,7 +166,7 @@ elif tool == 'ps':
     record()
     detached = state / 'detached'
     if detached.exists() and not (state / 'detached-exited').exists():
-        print(f'{detached.read_text()} python GITVANE_E2E_RUN_TOKEN={(state / "detached-token").read_text()}')
+        print(f'{detached.read_text()} Wed Oct 7 12:00:00 2026 python GITVANE_E2E_RUN_TOKEN={(state / "detached-token").read_text()}')
 else:
     sys.exit(1)
 '''
@@ -436,14 +436,16 @@ else:
     def test_mac_process_scan_matches_only_run_token_and_scrubs_ps_environment(self):
         token = 'a' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
         other = 'b' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
-        output = (f'110 app GITVANE_E2E_RUN_TOKEN={token}\n'
-                  f'111 app GITVANE_E2E_RUN_TOKEN={other}\n'
-                  f'112 app GITVANE_E2E_RUN_TOKEN={token}suffix\n')
+        started = 'Wed Oct 7 12:00:00 2026'
+        output = (f'110 {started} app GITVANE_E2E_RUN_TOKEN={token}\n'
+                  f'111 {started} app GITVANE_E2E_RUN_TOKEN={other}\n'
+                  f'112 {started} app GITVANE_E2E_RUN_TOKEN={token}suffix\n')
         with patch.object(auto_fast_full.sys, 'platform', 'darwin'):
             with patch.dict(os.environ, {auto_fast_full.RUN_TOKEN_ENV: token}):
                 with patch.object(auto_fast_full.subprocess, 'run',
                                   return_value=SimpleNamespace(stdout=output)) as process:
-                    self.assertEqual(auto_fast_full.scan_runner_processes(token), [110])
+                    self.assertEqual(auto_fast_full.scan_runner_processes(token),
+                                     [auto_fast_full.ProcessIdentity(110, started)])
         self.assertNotIn(auto_fast_full.RUN_TOKEN_ENV, process.call_args.kwargs['env'])
         self.assertEqual(process.call_args.args[0][:2], ['ps', '-Ewwx'])
 
@@ -465,27 +467,67 @@ else:
             owned = root / '99999991'
             owned.mkdir()
             (owned / 'environ').write_bytes(f'PATH=/bin\0GITVANE_E2E_RUN_TOKEN={token}\0'.encode())
+            (owned / 'stat').write_text('99999991 (owned) ' + ' '.join(['S', *(['0'] * 18), '123']))
             other = root / '99999992'
             other.mkdir()
             (other / 'environ').write_bytes(f'GITVANE_E2E_RUN_TOKEN={token}suffix\0'.encode())
             real_path = Path
             with patch.object(auto_fast_full.sys, 'platform', 'linux'):
                 with patch.object(auto_fast_full, 'Path', side_effect=lambda value: root if value == '/proc' else real_path(value)):
-                    self.assertEqual(auto_fast_full.scan_runner_processes(token), [99999991])
+                    self.assertEqual(auto_fast_full.scan_runner_processes(token),
+                                     [auto_fast_full.ProcessIdentity(99999991, '123')])
                     with patch.object(auto_fast_full.os, 'getuid', return_value=os.getuid() + 1):
                         self.assertEqual(auto_fast_full.scan_runner_processes(token), [])
 
     def test_host_audit_reports_all_survivors_before_termination(self):
         token = 'a' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
-        observed = [[42], [42, 43], [42, 43], [42, 43], []]
+        first = auto_fast_full.ProcessIdentity(42, 'first')
+        second = auto_fast_full.ProcessIdentity(43, 'second')
+        observed = [[first], [first, second], [first, second], [first, second], []]
         with patch.object(auto_fast_full, 'scan_runner_processes', side_effect=observed):
             with patch.object(auto_fast_full, 'SHUTDOWN_SECONDS', 0):
-                with patch.object(auto_fast_full.os, 'kill') as kill:
+                with patch.object(auto_fast_full, 'signal_runner_process') as send:
                     orphans = auto_fast_full.audit_host_processes(token, time.monotonic() + 1)
         self.assertEqual(orphans, ['process:42', 'process:43'])
-        self.assertEqual({call.args for call in kill.call_args_list},
-                         {(42, signal.SIGTERM), (43, signal.SIGTERM),
-                          (42, signal.SIGKILL), (43, signal.SIGKILL)})
+        self.assertEqual({call.args for call in send.call_args_list},
+                         {(first, token, signal.SIGTERM), (second, token, signal.SIGTERM),
+                          (first, token, signal.SIGKILL), (second, token, signal.SIGKILL)})
+
+    def test_reused_mac_pid_is_not_signaled_after_identity_changes(self):
+        token = 'a' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
+        original = auto_fast_full.ProcessIdentity(42, 'Wed Oct 7 12:00:00 2026')
+        replacement = auto_fast_full.ProcessIdentity(42, 'Wed Oct 7 12:00:01 2026')
+        with patch.object(auto_fast_full.sys, 'platform', 'darwin'):
+            with patch.object(auto_fast_full, 'scan_runner_processes', return_value=[replacement]):
+                with patch.object(auto_fast_full.os, 'kill') as kill:
+                    auto_fast_full.signal_runner_process(original, token, signal.SIGTERM)
+        kill.assert_not_called()
+
+    def test_linux_pidfd_rechecks_identity_and_signals_only_original_process(self):
+        token = 'a' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
+        original = auto_fast_full.ProcessIdentity(42, '123')
+        replacement = auto_fast_full.ProcessIdentity(42, '124')
+        with patch.object(auto_fast_full.sys, 'platform', 'linux'):
+            with patch.object(auto_fast_full.os, 'pidfd_open', return_value=17, create=True) as open_pidfd:
+                with patch.object(auto_fast_full.signal, 'pidfd_send_signal', create=True) as send:
+                    with patch.object(auto_fast_full.os, 'close') as close:
+                        with patch.object(auto_fast_full.os, 'kill') as kill:
+                            with patch.object(auto_fast_full, 'scan_runner_processes', side_effect=[[replacement], [original]]):
+                                auto_fast_full.signal_runner_process(original, token, signal.SIGTERM)
+                                auto_fast_full.signal_runner_process(original, token, signal.SIGKILL)
+        self.assertEqual(open_pidfd.call_count, 2)
+        send.assert_called_once_with(17, signal.SIGKILL)
+        self.assertEqual(close.call_count, 2)
+        kill.assert_not_called()
+
+    def test_linux_without_pidfd_fails_closed_before_numeric_signal(self):
+        identity = auto_fast_full.ProcessIdentity(42, '123')
+        with patch.object(auto_fast_full.sys, 'platform', 'linux'):
+            with patch.object(auto_fast_full.os, 'pidfd_open', None, create=True):
+                with patch.object(auto_fast_full.os, 'kill') as kill:
+                    with self.assertRaisesRegex(RuntimeError, 'pidfd signaling is unavailable'):
+                        auto_fast_full.signal_runner_process(identity, 'token', signal.SIGTERM)
+        kill.assert_not_called()
 
     def test_runner_reports_detached_child_and_cleans_it(self):
         with tempfile.TemporaryDirectory() as directory:

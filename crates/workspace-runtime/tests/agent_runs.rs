@@ -4526,6 +4526,29 @@ async fn paused_run_cancel_cleans_its_worktree() {
 }
 
 #[tokio::test]
+async fn owned_running_run_cancels_after_repository_admission_disappears() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start run");
+        let running = wait_for_state(&fixture.services, started.run_id, RunState::Running).await;
+        let moved_path = fixture._scratch.path().join("moved-repository");
+        std::fs::rename(&fixture.path, &moved_path).expect("remove admitted path");
+        assert!(fixture.scope.admit(&fixture.path).is_err());
+        let cancelled = fixture
+            .services
+            .cancel(running.run_id, running.revision)
+            .await
+            .expect("cancel owned run");
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        assert_eq!(cancelled.disposition, WorktreeDisposition::RetainedUnknown);
+        let persisted = fixture.store.get_agent_run(running.run_id).await.expect("run row");
+        assert_eq!(persisted.run.state, RunState::Cancelled);
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
 async fn absent_and_unknown_launch_profiles_refuse_without_a_run_row() {
     let fixture = fixture().await;
     let request = request(&fixture.path);

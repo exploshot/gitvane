@@ -384,7 +384,7 @@ fn create_site(
             .worktree(&site.name, &site.path, Some(&options))
             .map_err(|err| git_err(OPERATION, err))?
     };
-    let isolated = crate::repository::open_repository_from_worktree(&worktree, OPERATION)?;
+    let isolated = crate::repository::open_admitted_linked_worktree(worktree.path(), OPERATION)?;
     isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;
     drop(transient);
     delete_ref(repository, &branch_ref(&site.name))?;
@@ -491,7 +491,7 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
         Err(err) if err.code() == ErrorCode::NotFound => return Err(not_paused()),
         Err(err) => return Err(git_err(OPERATION, err)),
     };
-    let isolated = crate::repository::open_repository_from_worktree(&worktree, OPERATION)?;
+    let isolated = crate::repository::open_admitted_linked_worktree(worktree.path(), OPERATION)?;
     let head = isolated
         .head()
         .and_then(|head| head.peel_to_commit())

@@ -538,6 +538,33 @@ async fn running_micro_vm(store: &SqlStore) -> AgentRunRecord {
 }
 
 #[tokio::test]
+async fn admission_loss_stop_waits_for_publication_before_cancelling() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let running = running_micro_vm(&store).await;
+    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+    let mut handle = RunHandle::micro_vm(run_id(), running.run.attempt, backend).expect("handle");
+    handle.fence_publication_after_stop_for_test();
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
+    let grant = permit_with_fence(FIRST_FENCE);
+    let blocked = tokio::time::timeout(
+        Duration::from_secs(1),
+        lifecycle.cancel_owned_after_admission_loss(
+            run_id(),
+            running.run.revision,
+            grant.as_ref(),
+            &handle,
+            NEXT_TIME,
+        ),
+    )
+    .await
+    .expect("publication handshake deadline")
+    .expect("blocked run");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+}
+
+#[tokio::test]
 async fn vm_exit_with_residue_cannot_complete_run() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));

@@ -120,9 +120,9 @@ fn repoint_during_accept_cannot_resolve_a_foreign_repository() {
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
     };
-    let result = verified.accept_with(&bundle, proposal, true, |path, resolutions| {
+    let result = verified.accept_with(&bundle, proposal, true, |path, pin, resolutions| {
         repoint_to_foreign(root.path(), &alias);
-        git_engine::resolve_merge_conflicts(path, resolutions)
+        git_engine::resolve_merge_conflicts_pinned(path, pin, resolutions)
     });
     assert!(result.is_ok(), "verified worktree remains the resolution target: {result:?}");
     let foreign = root.path().join("foreign");
@@ -135,6 +135,117 @@ fn repoint_during_accept_cannot_resolve_a_foreign_repository() {
             .expect("paused content"),
         "resolved\n"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn accepted_conflict_writes_the_pinned_worktree() {
+    let (root, operation, source_path, _alias) = linked_conflict_fixture();
+    let source = source_path.to_str().expect("source path");
+    let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
+    let bundle = verified.bundle().expect("paused bundle");
+    let proposal = ConflictAgentProposal {
+        node: bundle.node().clone(),
+        resolutions: vec![ConflictResolution {
+            path: CONFLICT_FILE.to_owned(),
+            choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
+        }],
+    };
+    verified.accept(&bundle, proposal, true).expect("pinned resolution");
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("paused-worktree").join(CONFLICT_FILE))
+            .expect("resolved content"),
+        "resolved\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_resolution_rejects_an_unrelated_directory() {
+    let (root, _operation, _source_path, _alias) = linked_conflict_fixture();
+    let paused_path = root.path().join("paused-worktree");
+    let foreign_path = root.path().join("foreign");
+    let foreign = Repository::init(&foreign_path).expect("foreign repository");
+    commit_file(&foreign, &foreign_path.join(CONFLICT_FILE), FOREIGN_CONTENT, "HEAD");
+    let pin = std::fs::File::open(&foreign_path).expect("foreign pin");
+    let resolutions = vec![ConflictResolution {
+        path: CONFLICT_FILE.to_owned(),
+        choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
+    }];
+    assert!(matches!(
+        git_engine::resolve_merge_conflicts_pinned(
+            paused_path.to_str().expect("paused path"),
+            &pin,
+            &resolutions
+        ),
+        Err(Error::Validation { .. })
+    ));
+    assert_eq!(
+        std::fs::read_to_string(paused_path.join(CONFLICT_FILE)).expect("paused content"),
+        OURS_CONTENT
+    );
+    assert_eq!(
+        std::fs::read_to_string(foreign_path.join(CONFLICT_FILE)).expect("foreign content"),
+        FOREIGN_CONTENT
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution() {
+    let (root, operation, source_path, _alias) = linked_conflict_fixture();
+    let source = source_path.to_str().expect("source path");
+    let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
+    let bundle = verified.bundle().expect("paused bundle");
+    let proposal = ConflictAgentProposal {
+        node: bundle.node().clone(),
+        resolutions: vec![ConflictResolution {
+            path: CONFLICT_FILE.to_owned(),
+            choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
+        }],
+    };
+    let paused_path = root.path().join("paused-worktree");
+    let moved_path = root.path().join("moved-paused-worktree");
+    let result = verified.accept_with(&bundle, proposal, true, |path, pin, resolutions| {
+        std::fs::rename(&paused_path, &moved_path).expect("move paused worktree");
+        let foreign_path = root.path().join("foreign");
+        let foreign = Repository::init(&foreign_path).expect("foreign repository");
+        commit_file(&foreign, &foreign_path.join(CONFLICT_FILE), FOREIGN_CONTENT, "HEAD");
+        std::os::unix::fs::symlink(&foreign_path, &paused_path).expect("swap paused path");
+        git_engine::resolve_merge_conflicts_pinned(path, pin, resolutions)
+    });
+    assert!(matches!(
+        result,
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("foreign").join(CONFLICT_FILE))
+            .expect("foreign content"),
+        FOREIGN_CONTENT
+    );
+    assert_eq!(
+        std::fs::read_to_string(moved_path.join(CONFLICT_FILE)).expect("paused content"),
+        OURS_CONTENT
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_paused_directory_at_same_path_refuses_pinned_bundle() {
+    let (root, operation, source_path, _alias) = linked_conflict_fixture();
+    let source = source_path.to_str().expect("source path");
+    let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
+    let paused_path = root.path().join("paused-worktree");
+    let conflicts = git_engine::get_merge_conflicts(paused_path.to_str().expect("paused path"))
+        .expect("original conflicts");
+    let moved_path = root.path().join("moved-paused-worktree");
+    std::fs::rename(&paused_path, &moved_path).expect("move paused worktree");
+    std::fs::create_dir(&paused_path).expect("replace paused directory");
+    std::fs::copy(moved_path.join(".git"), paused_path.join(".git")).expect("copy worktree link");
+    assert!(matches!(
+        verified.bundle_with(|_| Ok(conflicts)),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
 }
 
 fn node() -> ConflictAgentNodeIdentity {

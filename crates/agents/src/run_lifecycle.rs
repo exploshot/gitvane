@@ -327,6 +327,18 @@ impl Drop for RunHandle {
 }
 
 impl RunHandle {
+    #[cfg(feature = "test-support")]
+    pub fn fence_publication_after_stop_for_test(&mut self) {
+        let (publication_sender, publication) = watch::channel(PublicationState::Active);
+        let (stop_proven, mut stopped) = watch::channel(false);
+        self.publication = publication;
+        self.stop_proven = Some(stop_proven);
+        tokio::spawn(async move {
+            if stopped.changed().await.is_ok() && *stopped.borrow() {
+                publication_sender.send_replace(PublicationState::Fenced);
+            }
+        });
+    }
     pub fn run_id(&self) -> AgentRunId {
         self.run_id
     }
@@ -1429,6 +1441,82 @@ impl RunLifecycle {
                 .await;
         }
         self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await
+    }
+
+    pub async fn cancel_owned_after_admission_loss<P: RepositoryLeasePermit>(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        permit: &P,
+        handle: &RunHandle,
+        now_ms: i64,
+    ) -> Result<AgentRunRecord> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.revision != revision {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        self.check_permit(&current, permit)?;
+        self.check_handle(&current, handle)?;
+        let intent = if current.run.state == RunState::Cancelling {
+            current
+        } else {
+            self.transition(run_id, revision, RunTransition::CancelRequested, now_ms).await?
+        };
+        let publication_state = *handle.publication.borrow();
+        let stopped = match publication_state {
+            PublicationState::Active => {
+                let mut report = self.runner.stop(handle).await;
+                if let Ok(confirmed) = &mut report
+                    && confirmed.confirmed()
+                {
+                    if let Some(stop_proven) = &handle.stop_proven {
+                        stop_proven.send_replace(true);
+                    }
+                    if self.wait_publication(&intent, handle).await.is_err() {
+                        return self
+                            .transition(
+                                run_id,
+                                intent.run.revision,
+                                RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                                now_ms,
+                            )
+                            .await;
+                    }
+                    confirmed.publication_settled = true;
+                    if handle.isolation() == IsolationClass::MicroVm {
+                        *handle.settled_stop.lock().await = Some(confirmed.clone());
+                    }
+                }
+                report
+            }
+            PublicationState::Inactive => self.runner.stop(handle).await.map(|mut report| {
+                report.publication_settled = true;
+                report
+            }),
+            PublicationState::Fenced => Err(fenced(&intent.run)),
+        };
+        if !matches!(stopped, Ok(report) if report.confirmed()) {
+            return self
+                .transition(
+                    run_id,
+                    intent.run.revision,
+                    RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+                    now_ms,
+                )
+                .await;
+        }
+        let cancelled =
+            self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await?;
+        if cancelled.run.worktree_id.is_none() {
+            return Ok(cancelled);
+        }
+        self.transition(
+            run_id,
+            cancelled.run.revision,
+            RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+            now_ms,
+        )
+        .await
     }
 
     pub async fn pause<P: RepositoryLeasePermit>(

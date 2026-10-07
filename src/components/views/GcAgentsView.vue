@@ -34,6 +34,20 @@ const agentBus = useAgentBusStore()
 const localPullRequests = useLocalPullRequestsStore()
 const shell = useShellStore()
 const workspace = useWorkspaceStore()
+const activeTab = workspace.activeTab
+const originTab = activeTab?.kind === 'repository' ? activeTab
+  : activeTab?.kind === 'review' && activeTab.repoPath !== null ? workspace.repositoryTabFor(activeTab.repoPath)
+    : repository.activeTabId === null ? null : workspace.tabFor(repository.activeTabId)
+const originTabId = originTab?.kind === 'repository' ? originTab.id : null
+const originSurface = originTabId === null ? null : shell.activeTabId === originTabId
+  ? shell.repositorySurface : shell.tabStates[originTabId]?.repositorySurface ?? null
+const hadRepository = originTabId !== null || repository.repoPath !== null
+const returnAvailable = computed(() => {
+  const tab = originTabId === null ? null : workspace.tabFor(originTabId)
+  return tab !== null && tab.kind === 'repository' && tab.available
+    && repository.resolveTab(tab.id)?.state.repoPath === tab.repoPath && originSurface !== null
+})
+const returnUnavailable = computed(() => hadRepository && !returnAvailable.value)
 const viewElement = ref<HTMLElement | null>(null)
 defineProps<{ busPrincipalId: BusPrincipalId | null }>()
 const selectedRunId = ref<AgentRunId | null>(shell.agentRunTarget)
@@ -77,7 +91,11 @@ function selectRun(runId: AgentRunId | null): void {
 }
 
 function returnFromWorkspace(): void {
-  shell.navigate({ view: shell.repositoryOpen ? 'repository' : 'home', surface: shell.repositorySurface })
+  if (originTabId !== null && originSurface !== null && returnAvailable.value && workspace.activateTab(originTabId)) {
+    shell.navigate({ view: 'repository', surface: originSurface })
+    return
+  }
+  shell.navigate({ view: 'home', surface: shell.repositorySurface })
 }
 
 function act(runId: AgentRunId, action: AgentRunAction): void {
@@ -203,8 +221,9 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
     <section v-if="selectedRunId !== null" class="grid gap-gc-12" data-ui="agent-workspace">
       <div class="flex flex-wrap items-center justify-between gap-gc-8">
         <h2 class="text-gc-14 font-semibold text-tx1">{{ AGENT_WORKSPACE_COPY.title }} · {{ selectedRunId }}</h2>
-        <GcButton data-ui="agent-workspace.return" @click="returnFromWorkspace">{{ shell.repositoryOpen ? AGENT_WORKSPACE_COPY.returnToRepository : AGENT_WORKSPACE_COPY.returnToHome }}</GcButton>
+        <GcButton data-ui="agent-workspace.return" @click="returnFromWorkspace">{{ returnAvailable ? AGENT_WORKSPACE_COPY.returnToRepository : AGENT_WORKSPACE_COPY.returnToHome }}</GcButton>
       </div>
+      <GcEmptyState v-if="returnUnavailable" data-ui="agent-workspace.return-unavailable" role="status" icon="warning" :line="AGENT_WORKSPACE_COPY.repositoryUnavailable" />
       <nav class="flex flex-wrap gap-gc-8" :aria-label="AGENT_WORKSPACE_COPY.title">
         <GcButton v-for="tab in AGENT_WORKSPACE_SURFACES" :key="tab" size="row"
           :data-ui="`agent-workspace.tab.${tab}`" :aria-current="surface === tab ? 'page' : undefined"

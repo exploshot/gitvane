@@ -34,6 +34,7 @@ export const AGENT_WORKSPACE_COPY = {
   title: 'Agent workspace',
   returnToRepository: 'Return to repository',
   returnToHome: 'Return to home',
+  repositoryUnavailable: 'The originating repository tab is unavailable.',
   surfaces: { workbench: 'Workbench', map: 'Map', metrics: 'Metrics', flows: 'Flows' },
   run: 'Run',
   repository: 'Repository',

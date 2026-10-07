@@ -1,5 +1,5 @@
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
+use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
@@ -29,11 +29,14 @@ const SAMPLE_LIMIT: u32 = 2;
 const MODEL: &str = "claude-sonnet";
 const VERSION: &str = "2.1";
 const SECRET: &str = "keychain:private-profile-secret";
+const PROFILE_CONTENT: &str = "private-profile-directory-content";
 const EXPECTED_BINDINGS: usize = 3;
 const EXPECTED_REQUEUES: usize = 2;
 const PREVIOUS_MIGRATION: &str = "00000000000083";
 const MODEL_POOL_MIGRATION: &str = "00000000000084";
 const NEW_TABLES: usize = 2;
+const BINDING_COLUMNS: usize = 13;
+const CAPACITY_COLUMNS: usize = 4;
 const INVALID_POOL_CASES: usize = 7;
 const PAGED_BINDING_COUNT: usize = 257;
 
@@ -47,6 +50,16 @@ struct CountRow {
 struct TextRow {
     #[diesel(sql_type = Text)]
     text: String,
+}
+
+#[derive(QueryableByName)]
+struct NullableTextRow {
+    #[diesel(sql_type = Nullable<Text>)]
+    text: Option<String>,
+}
+
+fn quoted_identifier(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
 }
 
 fn account(raw: &str) -> AccountId {
@@ -296,16 +309,11 @@ fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
     assert_eq!(capacity[0].eligible_slots, 0);
     assert_eq!(capacity[0].cooling_slots, SAMPLE_LIMIT);
     let mut connection = open_in(directory.path());
-    let rows: Vec<TextRow> = diesel::sql_query(
-        "SELECT COALESCE(vendor, '') || model || COALESCE(version, '') || COALESCE(limit_source, '') AS text FROM model_pool_bindings",
-    ).load(&mut connection).expect("persisted fields");
-    assert_eq!(rows.len(), EXPECTED_BINDINGS);
-    assert!(rows.iter().all(|row| !row.text.contains(SECRET)));
     let columns: Vec<TextRow> =
         diesel::sql_query("SELECT name AS text FROM pragma_table_info('model_pool_bindings')")
             .load(&mut connection)
             .expect("columns");
-    assert_eq!(columns.len(), 13);
+    assert_eq!(columns.len(), BINDING_COLUMNS);
     let expected = [
         "run_id",
         "generation",
@@ -346,6 +354,116 @@ fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
             .get_result(&mut connection)
             .expect("remaining bindings");
     assert_eq!(remaining.count, 0);
+}
+
+#[test]
+fn pool_history_persisted_shape_excludes_credentials() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(AccountProfile {
+                id: account(ACCOUNT_IDS[0]),
+                tool: AccountToolKind::ClaudeCode,
+                label: PROFILE_CONTENT.to_owned(),
+                credential: AccountCredentialReference::ApiKey { handle: SECRET.to_owned() },
+                enabled: true,
+                concurrency_cap: 1,
+                created_at_unix_seconds: 1,
+                updated_at_unix_seconds: 1,
+            }),
+        )
+        .expect("add account");
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    drop(connection);
+    let initial = state(None, &[], run);
+    assert!(store.compare_model_account_pool_state(None, initial.clone()).expect("initial state"));
+    let active = state(Some((0, 1)), &[], run);
+    assert!(
+        store
+            .compare_model_account_pool_state_observed(
+                Some(initial),
+                active.clone(),
+                Some(context(OBSERVED_AT_MS, None, Some(MODEL))),
+            )
+            .expect("lease")
+    );
+    store
+        .annotate_model_pool_binding(
+            run,
+            1,
+            account(ACCOUNT_IDS[0]),
+            ModelPoolBindingLane {
+                lane: ModelLane::ApiKey,
+                vendor: "anthropic".to_owned(),
+                model: MODEL.to_owned(),
+                version: VERSION.to_owned(),
+            },
+        )
+        .expect("lane");
+    let signal = LimitSignal::new(
+        LimitKind::Rate,
+        ResetTime::Stated { at_ms: PositiveTimestamp::new(RESET_AT_MS).expect("reset") },
+        "vendor_limit".to_owned(),
+    )
+    .expect("signal");
+    assert!(
+        store
+            .compare_model_account_pool_state_observed(
+                Some(active),
+                state(None, &[0], run),
+                Some(context(OBSERVED_AT_MS + 1, Some(signal), Some(MODEL))),
+            )
+            .expect("release")
+    );
+    let mut connection = open_in(directory.path());
+    let tables: Vec<TextRow> = diesel::sql_query(
+        "SELECT name AS text FROM sqlite_schema WHERE type = 'table' AND name GLOB 'model_pool_*' ORDER BY name",
+    )
+    .load(&mut connection)
+    .expect("history tables");
+    let expected = [
+        ("model_pool_bindings", BINDING_COLUMNS, 1),
+        ("model_pool_capacity_samples", CAPACITY_COLUMNS, SAMPLE_LIMIT as usize),
+    ];
+    assert_eq!(tables.len(), NEW_TABLES);
+    assert_eq!(
+        tables.iter().map(|table| table.text.as_str()).collect::<Vec<_>>(),
+        expected.iter().map(|(name, _, _)| *name).collect::<Vec<_>>()
+    );
+    for (table, (_, expected_columns, expected_rows)) in tables.iter().zip(expected) {
+        let columns: Vec<TextRow> =
+            diesel::sql_query("SELECT name AS text FROM pragma_table_info(?) ORDER BY cid")
+                .bind::<Text, _>(&table.text)
+                .load(&mut connection)
+                .expect("history columns");
+        assert_eq!(columns.len(), expected_columns, "{}", table.text);
+        for column in columns {
+            let query = format!(
+                "SELECT CAST({} AS TEXT) AS text FROM {}",
+                quoted_identifier(&column.text),
+                quoted_identifier(&table.text)
+            );
+            let values: Vec<NullableTextRow> =
+                diesel::sql_query(query).load(&mut connection).expect("history values");
+            assert_eq!(values.len(), expected_rows, "{}.{}", table.text, column.text);
+            for value in values.into_iter().filter_map(|row| row.text) {
+                let lower = value.to_ascii_lowercase();
+                for marker in [SECRET, "keychain:", PROFILE_CONTENT, "credential"] {
+                    assert!(
+                        !lower.contains(marker),
+                        "credential marker in {}.{}",
+                        table.text,
+                        column.text
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

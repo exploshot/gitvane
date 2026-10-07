@@ -92,6 +92,9 @@ pub fn with_repository_binding<T>(
             });
         }
     }
+    if workdir.canonicalize().as_deref() != Ok(workdir) {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
     let current = RepositoryBinding { workdir: workdir.to_path_buf(), metadata: metadata.clone() };
     let restore = Restore(REPOSITORY_BINDING.with(|binding| binding.replace(Some(current))));
     let result = operation();
@@ -103,12 +106,20 @@ fn validate_bound_repository(
     repository: &Repository,
     binding: &RepositoryBinding,
 ) -> Result<(), Error> {
+    validate_bound_workdir(binding)?;
     let metadata = repository_directories(repository)?;
     if metadata.common != binding.metadata.common
         || metadata.common_identity != binding.metadata.common_identity
         || (metadata.gitdir == binding.metadata.gitdir
             && metadata.gitdir_identity != binding.metadata.gitdir_identity)
     {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    Ok(())
+}
+
+fn validate_bound_workdir(binding: &RepositoryBinding) -> Result<(), Error> {
+    if binding.workdir.canonicalize().as_deref() != Ok(binding.workdir.as_path()) {
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     }
     Ok(())
@@ -440,15 +451,16 @@ pub(crate) fn apply_subprocess_repository_selection(command: &mut Command) {
 }
 
 pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBuf, Error> {
-    let bound = REPOSITORY_BINDING.with(|binding| {
+    let bound = REPOSITORY_BINDING.with(|binding| -> Result<_, Error> {
         let binding = binding.borrow();
-        binding.as_ref().and_then(|binding| {
-            repository
-                .workdir()
-                .filter(|workdir| *workdir == binding.workdir.as_path())
-                .map(|_| binding.metadata.clone())
-        })
-    });
+        match binding.as_ref() {
+            Some(binding) if repository.workdir() == Some(binding.workdir.as_path()) => {
+                validate_bound_workdir(binding)?;
+                Ok(Some(binding.metadata.clone()))
+            }
+            _ => Ok(None),
+        }
+    })?;
     match bound {
         Some(metadata) => {
             if repository_directories(repository)? != metadata {

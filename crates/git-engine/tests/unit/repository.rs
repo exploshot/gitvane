@@ -98,3 +98,35 @@ fn bound_opens_reject_aliases_redirected_to_replacement_repository() {
     })
     .expect("bound checks");
 }
+
+#[cfg(unix)]
+#[test]
+fn bound_open_rejects_checkout_redirected_to_sibling_worktree() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let main = git2::Repository::init(root.path().join("main")).expect("main repository");
+    let tree_id = main.treebuilder(None).expect("tree builder").write().expect("empty tree");
+    let tree = main.find_tree(tree_id).expect("tree");
+    let signature = git2::Signature::now("Test", "test@example.com").expect("signature");
+    main.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .expect("initial commit");
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    main.worktree("first", &first, None).expect("first worktree");
+    main.worktree("second", &second, None).expect("second worktree");
+    let opened_first = git2::Repository::open(&first).expect("first open");
+    let admitted = repository_directories(&opened_first).expect("admitted metadata");
+    let first_text = first.to_str().expect("first path");
+    with_repository_binding(&first, &admitted, || {
+        open_repository(first_text)?;
+        std::fs::rename(&first, root.path().join("parked-first")).expect("park first worktree");
+        std::os::unix::fs::symlink(&second, &first).expect("redirect first worktree");
+        assert!(matches!(open_repository(first_text), Err(Error::Validation { .. })));
+        assert!(matches!(subprocess_git_directory(&opened_first), Err(Error::Validation { .. })));
+        Ok(())
+    })
+    .expect("bound checks");
+    assert!(matches!(
+        with_repository_binding(&first, &admitted, || Ok(())),
+        Err(Error::Validation { .. })
+    ));
+}

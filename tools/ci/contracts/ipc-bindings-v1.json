@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "38405083cb4ae3fff1ae066bfdcf0947d3800564",
-  "commandCount": 313,
+  "baselineCommit": "d3fa6f6b45ccbb1d6d571853d874ba249f899ae3",
+  "commandCount": 315,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -30,6 +30,8 @@
     "get_agent_run",
     "get_agent_run_detail",
     "get_model_pool_observability",
+    "get_pool_history_retention",
+    "set_pool_history_retention",
     "read_agent_artifact_chunk",
     "get_model_provider_snapshot",
     "add_model_provider_account",
@@ -317,6 +319,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 222884,
-  "sha256": "9ded2a3974dc5a80eaa2c5feedc6f355775f81ac65f801bbe1e95241363ad1f8"
+  "byteLength": 226911,
+  "sha256": "fc5e56c50b2f65c9a73924374293e6fc71146ddee017680bb4c33641e3df1e25"
 }

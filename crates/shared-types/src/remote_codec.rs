@@ -1,9 +1,10 @@
 use std::io::{self, Write};
 
 use crate::remote_protocol::{
-    CancelNotification, ClientHello, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_FRAME_BYTES,
-    REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
-    RpcRequest, RpcResponse, ServerWelcome,
+    CancelNotification, ClientHello, MAX_CHUNKED_REQUEST_BYTES, MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES, MIN_FRAME_BYTES, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
+    RemoteIncarnationId, RemoteSessionId, RequestId, RpcMethod, RpcRequest, RpcResponse,
+    ServerWelcome,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
@@ -49,6 +50,31 @@ impl ProtocolBinding {
     pub fn encode_request<P: Serialize>(&self, request: &RpcRequest<P>) -> Result<Vec<u8>> {
         self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
         encode(request, self.request_bytes)
+    }
+
+    pub fn encode_transfer_request<P: Serialize>(
+        &self,
+        request: &RpcRequest<P>,
+    ) -> Result<Vec<u8>> {
+        self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
+        let limit = if request.method == RpcMethod::RepositoryMutation {
+            MAX_CHUNKED_REQUEST_BYTES
+        } else {
+            self.request_bytes
+        };
+        encode(request, limit)
+    }
+
+    pub fn decode_transfer_request<P: DeserializeOwned>(
+        &self,
+        bytes: &[u8],
+    ) -> Result<RpcRequest<P>> {
+        let request: RpcRequest<P> = decode(bytes, MAX_CHUNKED_REQUEST_BYTES)?;
+        self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
+        if request.method != RpcMethod::RepositoryMutation || bytes.len() <= self.request_bytes {
+            return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
+        }
+        Ok(request)
     }
 
     pub fn decode_response<R: DeserializeOwned, P>(

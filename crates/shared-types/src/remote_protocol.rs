@@ -5,8 +5,9 @@ use shared_errors::{
     Error, ErrorClass, RemoteProtocolRefusal, Result, canonical_error_code, error_class_for_code,
 };
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 13;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 14;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+pub const MAX_CHUNKED_REQUEST_BYTES: usize = 4 * MAX_REQUEST_BYTES;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;
 pub const MAX_DETAIL_CHARACTERS: usize = 256;

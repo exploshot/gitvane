@@ -57,6 +57,7 @@ pub struct RemoteClient<P, R> {
     slots: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
     reservation: u32,
+    buffered_bytes: usize,
     admission_timeout: Duration,
     invalidations: Option<ClientInvalidations>,
     progress: Option<ClientCloneProgress>,
@@ -151,6 +152,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let slots = Arc::new(Semaphore::new(limits.pending));
         let bytes = Arc::new(Semaphore::new(limits.buffered_bytes));
         let reservation = frame_reservation(&limits)?;
+        let buffered_bytes = limits.buffered_bytes;
         let admission_timeout = limits.request_timeout;
         let (events, disconnected, invalidations) = client_invalidation_channel();
         let (frames, progress_disconnected, progress) = client_clone_progress_channel();
@@ -171,6 +173,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             slots,
             bytes,
             reservation,
+            buffered_bytes,
             admission_timeout,
             invalidations: Some(invalidations),
             progress: Some(progress),
@@ -215,7 +218,6 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let slot = Arc::clone(&self.slots)
             .try_acquire_owned()
             .map_err(|_| transport("client request capacity exhausted"))?;
-        let budget = self.admit_bytes().await?;
         let request = RpcRequest {
             jsonrpc: JsonRpcVersion::V2,
             protocol_version: REMOTE_PROTOCOL_VERSION,
@@ -226,7 +228,21 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             method: params.method(),
             params,
         };
-        self.binding.encode_request(&request)?;
+        let frame = self.binding.encode_transfer_request(&request)?;
+        let reservation = self.reservation.max(
+            u32::try_from(
+                frame
+                    .len()
+                    .checked_mul(2)
+                    .and_then(|bytes| bytes.checked_add(self.welcome.response_bytes))
+                    .ok_or_else(|| transport("client byte reservation overflows"))?,
+            )
+            .map_err(|_| transport("client byte reservation exceeds permits"))?,
+        );
+        if reservation as usize > self.buffered_bytes {
+            return Err(transport("client request byte capacity exhausted"));
+        }
+        let budget = self.admit_bytes(reservation).await?;
         let (reply, result) = oneshot::channel();
         let cancellation = Cancellation::default();
         let _cancel = CancelOnDrop(cancellation.clone());
@@ -240,7 +256,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 cancel_sent: false,
                 attempted: Arc::clone(&attempted),
                 deadline: Instant::now(),
-                bytes: self.reservation as usize,
+                bytes: reservation as usize,
                 _slot: slot,
                 _bytes: budget,
             }))
@@ -258,10 +274,10 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         }
     }
 
-    async fn admit_bytes(&self) -> Result<OwnedSemaphorePermit> {
+    async fn admit_bytes(&self, reservation: u32) -> Result<OwnedSemaphorePermit> {
         let admission = async {
             tokio::select! {
-                permit = Arc::clone(&self.bytes).acquire_many_owned(self.reservation) => {
+                permit = Arc::clone(&self.bytes).acquire_many_owned(reservation) => {
                     permit.map_err(|_| transport(CONNECTION_CLOSED))
                 }
                 () = self.sender.closed() => Err(transport(CONNECTION_CLOSED)),
@@ -353,17 +369,27 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             }
                             sequence = sequence.checked_add(1).ok_or_else(|| transport("request identifiers exhausted"))?;
                             entry.request.id = RequestId::new(sequence)?;
-                            let frame = binding.encode_request(&entry.request)?;
+                            let frame = binding.encode_transfer_request(&entry.request)?;
                             if frame.len() * 2 + limits.response_bytes > entry.bytes {
                                 return Err(transport("request identifier growth exceeds reservation"));
                             }
                             if entry.bytes > limits.buffered_bytes - bytes { return Err(transport("client request byte capacity exhausted")); }
                             entry.deadline = Instant::now() + limits.request_timeout;
                             bytes += entry.bytes;
-                            let message = connection::message(frame)?;
                             entry.attempted.store(entry.request.id.value(), Ordering::Release);
                             pending.insert(entry.request.id, entry);
-                            send(&mut socket, message).await?;
+                            if frame.len() <= limits.request_bytes {
+                                send(&mut socket, connection::message(frame)?).await?;
+                            } else {
+                                let chunk_bytes = limits.request_bytes - 1;
+                                let chunk_count = frame.chunks(chunk_bytes).count();
+                                for (index, chunk) in frame.chunks(chunk_bytes).enumerate() {
+                                    let mut payload = Vec::with_capacity(chunk.len() + 1);
+                                    payload.push(u8::from(index + 1 == chunk_count));
+                                    payload.extend_from_slice(chunk);
+                                    send(&mut socket, Message::Binary(payload.into())).await?;
+                                }
+                            }
                         }
                         Some(Command::Close) | None => {
                             send(&mut socket, Message::Close(None)).await?;

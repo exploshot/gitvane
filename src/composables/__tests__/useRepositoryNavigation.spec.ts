@@ -270,6 +270,44 @@ describe('useRepositoryNavigation', () => {
     expect(shell.managingWorktrees).toBe(true)
   })
 
+  it('retains commit, file and history selections through a failed grant reload and restores them on retry', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
+      selectedSha: childCommit.sha, selectedPath: diffFile.newPath, historySelection })
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Grant expired' }
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      const first = load.mock.calls.length === 1
+      repository.$patch({ repoPath: path, loadState: first ? 'error' : 'ready', error: first ? refusal : null,
+        loadGeneration: repository.loadGeneration + 1, selectedSha: null, selectedPath: null,
+        historySelection: null, commitGraph: first ? [] : [childCommit, rootCommit] })
+      return first ? { status: 'unavailable', error: refusal } : { status: 'ready' }
+    })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, commitDiffFileSummaries: [diffFile] })
+    })
+    const selectPath = vi.spyOn(repository, 'selectPath').mockImplementation(async path => {
+      repository.selectedPath = path
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
+      .toEqual({ status: 'unavailable', error: refusal })
+    expect(repository.selectedSha).toBeNull()
+    expect(repository.selectedPath).toBeNull()
+    expect(repository.historySelection).toBeNull()
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
+      .toEqual({ status: 'opened' })
+
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId)
+    expect(selectPath).toHaveBeenCalledWith(diffFile.newPath, tabId)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+  })
+
   it('validates and restores selected and saved commits outside the renewed graph window through the index', async () => {
     const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
     const repository = useRepositoryStore()
@@ -302,6 +340,7 @@ describe('useRepositoryNavigation', () => {
     })
 
     expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
     expect(status).toHaveBeenCalledOnce()
     expect(position).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index', rootCommit.sha)
     expect(position).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index', childCommit.sha)
@@ -350,6 +389,8 @@ describe('useRepositoryNavigation', () => {
     if (finishStatus === null) throw new Error('The index status request must be pending')
     finishStatus({ status: 'ok', data: { snapshot: 'renewed-index', indexedCount: 1, totalCount: 1, isComplete: true } })
     expect(await opening).toEqual({ status: 'opened' })
+
+    await vi.waitFor(() => expect(repository.resolveTab(first)?.state.historySelection?.sha).toBe(rootCommit.sha))
 
     expect(repository.resolveTab(first)?.state.historySelection).toEqual({
       ...historySelection, loadGeneration: repository.resolveTab(first)?.handles.loadGeneration,
@@ -402,6 +443,41 @@ describe('useRepositoryNavigation', () => {
     expect(repository.historySelection).toBeNull()
   })
 
+  it('restores the current commit and settles opening while saved history remains unindexed', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+    }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
+      selectedSha: childCommit.sha, historySelection })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, historySelection: null, commitGraph: [childCommit] })
+      return { status: 'ready' }
+    })
+    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 2, isComplete: false,
+    } })
+    const position = vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: null })
+    vi.spyOn(commands, 'getCommitIndexProgress').mockResolvedValue({ status: 'ok', data: {
+      snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 2, isComplete: false,
+    } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+
+    const opening = useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })
+    await vi.waitFor(() => expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
+
+    expect(await opening).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(position).toHaveBeenCalledWith(SLOW_REPO, INDEX_SNAPSHOT, rootCommit.sha))
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.historySelection).toBeNull()
+    repository.selectUncommitted(tabId)
+  })
+
   it('retries saved commits outside the graph window as the renewed index grows', async () => {
     const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
     const repository = useRepositoryStore()
@@ -437,6 +513,8 @@ describe('useRepositoryNavigation', () => {
     })
 
     expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+    await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
 
     expect(progress).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index')
     expect(position).toHaveBeenCalledWith(SLOW_REPO, 'renewed-index', rootCommit.sha)

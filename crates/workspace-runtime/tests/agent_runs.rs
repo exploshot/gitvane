@@ -5153,6 +5153,109 @@ async fn separate_run_services_reserve_one_global_slot_atomically() {
 }
 
 #[tokio::test]
+async fn earlier_queued_run_keeps_global_slot_while_its_lease_awaits_store_admission() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let second_path = add_repository(&fixture, "later-repository");
+        let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+        let first_service = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("first worker leases"),
+            ),
+            SINGLE_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("first services")
+        .with_before_store_admission_for_test(Arc::clone(&gate));
+        let second_service = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("second worker leases"),
+            ),
+            SINGLE_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("second services");
+        first_service.reconcile().await.expect("first startup");
+        second_service.reconcile().await.expect("second startup");
+        let first_request = request(&fixture.path);
+        let second_request = request(&second_path);
+        let first_run_id = first_request.run_id;
+        first_service
+            .admit_queued_for_test(first_request.clone())
+            .await
+            .expect("earlier queued run");
+        second_service
+            .admit_queued_for_test(second_request.clone())
+            .await
+            .expect("later queued run");
+        let first_task = tokio::spawn({
+            let service = first_service.clone();
+            async move { service.submit(first_request).await }
+        });
+        gate.reached.notified().await;
+        let later = second_service.submit(second_request).await.expect("later admission");
+        assert_eq!(later.state, RunState::Queued);
+        assert_eq!(
+            first_service.get(first_run_id).await.expect("earlier run").state,
+            RunState::Queued
+        );
+        gate.release.notify_one();
+        let first = first_task.await.expect("first task").expect("earlier admission");
+        assert_eq!(first.state, RunState::Running);
+        first_service.cancel(first.run_id, first.revision).await.expect("release first slot");
+        let later = wait_for_state(&second_service, later.run_id, RunState::Running).await;
+        second_service.cancel(later.run_id, later.revision).await.expect("cancel later run");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn queued_run_behind_active_repository_does_not_hold_another_repository_slot() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let other_path = add_repository(&fixture, "independent-repository");
+        let services = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("worker leases"),
+            ),
+            TEST_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("bounded services");
+        services.reconcile().await.expect("startup reconciliation");
+        let first = services.submit(request(&fixture.path)).await.expect("first running run");
+        let blocked = services.submit(request(&fixture.path)).await.expect("same repository run");
+        assert_eq!(blocked.state, RunState::Queued);
+        let independent =
+            services.submit(request(&other_path)).await.expect("other repository run");
+        assert_eq!(independent.state, RunState::Running);
+        assert_eq!(services.get(blocked.run_id).await.expect("queued run").state, RunState::Queued);
+        services.cancel(first.run_id, first.revision).await.expect("release first run");
+        let blocked = wait_for_state(&services, blocked.run_id, RunState::Running).await;
+        services.cancel(blocked.run_id, blocked.revision).await.expect("cancel queued run");
+        services
+            .cancel(independent.run_id, independent.revision)
+            .await
+            .expect("cancel independent run");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
 async fn vanished_linked_source_fails_queue_preflight_across_run_services() {
     let fixture = fixture().await;
     let linked = fixture._scratch.path().join("vanished-linked-source");

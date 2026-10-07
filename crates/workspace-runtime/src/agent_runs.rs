@@ -1006,7 +1006,10 @@ impl RunServices {
             gate.release.notified().await;
         }
         let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
-        self.try_dispatch_locked(record.run, launch, Some((lease, session))).await?;
+        match self.try_dispatch_locked(record.run, launch, Some((lease, session))).await {
+            Ok(_) | Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {}
+            Err(error) => return Err(error),
+        }
         #[cfg(feature = "test-support")]
         self.state_notify.notify_waiters();
         Ok(())
@@ -1337,9 +1340,10 @@ impl RunServices {
             }
         }
         match self.dispatch(run.clone(), launch, account_lease, lane_launch).await {
-            Err(Error::AgentRun {
-                reason: AgentRunError::LeaseOccupied { .. } | AgentRunError::Capacity,
-            }) => Ok(run),
+            Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
+                Err(error)
+            }
+            Err(Error::AgentRun { reason: AgentRunError::Capacity }) => Ok(run),
             Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 Err(error)
@@ -3192,6 +3196,10 @@ impl RunServices {
             let run_id = record.run.run_id;
             match self.try_dispatch_locked(record.run, launch, None).await {
                 Ok(run) => pending |= run.state == RunState::Queued,
+                Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
+                    pending = true;
+                    break;
+                }
                 Err(
                     error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },
                 ) => {

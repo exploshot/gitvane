@@ -5,13 +5,15 @@ mod limits;
 mod metadata;
 mod safe_read;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use git2::{
-    Config, ConfigLevel, ErrorCode, Index, ObjectType, Oid, Repository, RepositoryOpenFlags,
-    Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree, TreeWalkMode, TreeWalkResult,
+    Config, ConfigLevel, ErrorCode, Index, ObjectType, Oid, Remote, Repository,
+    RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree, TreeWalkMode,
+    TreeWalkResult,
 };
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
@@ -79,6 +81,7 @@ const SUBMODULE_DEFAULT_REMOTE: &str = "origin";
 const SUBMODULE_URL_CONFIG_SUFFIX: &str = ".url";
 const SUBMODULE_REMOTE_NAME_INVALID: &str = "submodule remote name is not UTF-8";
 const SUBMODULE_INDEX_MISSING_REASON: &str = "submodule has no recorded commit";
+const SUBMODULE_SOURCE_REWRITTEN_REASON: &str = "submodule source URL was rewritten";
 const SUBMODULE_FETCH_REFS: [&str; 3] = ["refs/heads/*", "refs/tags/*", "HEAD"];
 
 struct Discovery<'repo> {
@@ -330,6 +333,7 @@ pub fn update_submodule_to_recorded_commit(
                 .submodule_status(&name, SubmoduleIgnore::Unspecified)
                 .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
             update_submodule_from_bound_source(
+                &repository,
                 &mut submodule,
                 &workdir,
                 &exact,
@@ -344,6 +348,7 @@ pub fn update_submodule_to_recorded_commit(
 }
 
 fn update_submodule_from_bound_source(
+    repository: &Repository,
     submodule: &mut Submodule<'_>,
     workdir: &Path,
     path: &str,
@@ -361,16 +366,34 @@ fn update_submodule_from_bound_source(
         .index_id()
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
     if uninitialized {
-        Repository::clone(source, workdir.join(path))
-            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        require_parent_source_url(repository, source)?;
+        let rewritten = Cell::new(false);
+        let cloned = {
+            let mut builder = git2::build::RepoBuilder::new();
+            builder.remote_create(|child, name, url| {
+                let remote = child.remote(name, url)?;
+                if url != source || remote.url()? != source {
+                    rewritten.set(true);
+                    return Err(git2::Error::from_str(SUBMODULE_SOURCE_REWRITTEN_REASON));
+                }
+                Ok(remote)
+            });
+            builder.clone(source, &workdir.join(path))
+        };
+        if rewritten.get() {
+            return Err(source_rewritten());
+        }
+        cloned.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
     } else {
         let child = submodule.open().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
         match child.find_commit(recorded) {
             Ok(_) => {}
             Err(error) if error.code() == ErrorCode::NotFound => {
+                require_parent_source_url(repository, source)?;
                 let mut remote = child
                     .remote_anonymous(source)
                     .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                require_bound_source_url(&remote, source)?;
                 remote
                     .download(&SUBMODULE_FETCH_REFS, None)
                     .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
@@ -383,6 +406,25 @@ fn update_submodule_from_bound_source(
     submodule
         .update(false, Some(&mut options))
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+}
+
+fn require_parent_source_url(repository: &Repository, source: &str) -> Result<(), Error> {
+    let remote = repository
+        .remote_anonymous(source)
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    require_bound_source_url(&remote, source)
+}
+
+fn require_bound_source_url(remote: &Remote<'_>, source: &str) -> Result<(), Error> {
+    let resolved = remote.url().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    if resolved != source {
+        return Err(source_rewritten());
+    }
+    Ok(())
+}
+
+fn source_rewritten() -> Error {
+    Error::Validation { reason: SUBMODULE_SOURCE_REWRITTEN_REASON.to_owned() }
 }
 
 pub fn submodule_update_source(repo_path: &str, path: &str) -> Result<Option<String>, Error> {

@@ -1042,6 +1042,58 @@ async fn submodule_update_requires_a_separate_session_grant_for_local_source() {
 }
 
 #[tokio::test]
+async fn submodule_update_passes_bound_source_to_guarded_mutation_for_clone() {
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+    let (destination, scope, _, binding) = fixture();
+    let source = tempfile::tempdir().unwrap();
+    let destination_repo = git2::Repository::open(destination.path()).unwrap();
+    let source_repo = git2::Repository::init(source.path()).unwrap();
+    commit_subtree_fixture(&destination_repo, destination.path(), "destination\n");
+    commit_subtree_fixture(&source_repo, source.path(), "source\n");
+    let recorded = source_repo.head().unwrap().target().unwrap();
+    let source_url = source.path().to_str().unwrap();
+    let mut submodule =
+        destination_repo.submodule(source_url, Path::new(SUBMODULE_PATH), true).unwrap();
+    std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
+    git2::Repository::clone(source_url, destination.path().join(SUBMODULE_PATH)).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    let mut index = destination_repo.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    index.write().unwrap();
+    let tree = destination_repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parent = destination_repo.head().unwrap().peel_to_commit().unwrap();
+    destination_repo
+        .commit(Some("HEAD"), &signature, &signature, "submodule", &tree, &[&parent])
+        .unwrap();
+    std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
+
+    enroll(&scope, source.path());
+    let session = welcome("bound-submodule-clone");
+    binding.session_opened(&session).unwrap();
+    let destination_grant =
+        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let request = mutation_request(
+        &session,
+        destination_grant,
+        1,
+        MutationOperation::UpdateSubmoduleToRecordedCommit {
+            submodule_path: SUBMODULE_PATH.to_owned(),
+        },
+    );
+
+    assert!(matches!(
+        binding.execute(request, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::UpdateSubmoduleToRecordedCommit(()))
+    ));
+    let child = git2::Repository::open(destination.path().join(SUBMODULE_PATH)).unwrap();
+    assert_eq!(child.head().unwrap().target(), Some(recorded));
+}
+
+#[tokio::test]
 async fn submodule_update_fetches_from_admitted_source_after_alias_is_retargeted() {
     use workspace_runtime::mutations::{MutationOperation, MutationResult};
 

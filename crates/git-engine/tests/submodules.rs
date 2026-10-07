@@ -47,6 +47,8 @@ const ORIGIN_PATH: &str = "origin-repo";
 const ALTERNATE_ORIGIN_PATH: &str = "alternate-origin-repo";
 const SOURCE_ALIAS_PATH: &str = "source-alias";
 const UPDATED_PATH: &str = "updated";
+const SOURCE_REWRITTEN_REASON: &str = "submodule source URL was rewritten";
+const INSTEAD_OF_SUFFIX: &str = ".insteadOf";
 
 const GITLINK_MODE: u32 = 0o160_000;
 const INDEX_STAGE_SHIFT: u16 = 12;
@@ -1323,6 +1325,122 @@ fn bound_submodule_update_clones_from_authorized_source_after_alias_changes() {
     let child = Repository::open(fixture.parent_path().join(UPDATED_PATH)).unwrap();
     assert_eq!(child.head().unwrap().target(), Some(recorded));
     assert!(child.find_commit(alternate).is_err());
+}
+
+fn setup_bound_submodule(fixture: &Fixture, source: &str) -> Oid {
+    let mut submodule = fixture.parent.submodule(source, Path::new(UPDATED_PATH), true).unwrap();
+    std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    Repository::clone(source, fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    fixture.commit_parent();
+    Repository::open(fixture.parent_path().join(UPDATED_PATH))
+        .unwrap()
+        .head()
+        .unwrap()
+        .target()
+        .unwrap()
+}
+
+fn configure_source_rewrite(repository: &Repository, source: &str, alternate: &str) {
+    repository
+        .config()
+        .unwrap()
+        .set_str(&format!("url.{alternate}{INSTEAD_OF_SUFFIX}"), source)
+        .unwrap();
+}
+
+fn advance_recorded_submodule_commit(fixture: &Fixture, source: &Path) -> Oid {
+    let source_repo = Repository::open(source).unwrap();
+    write_file(source, CHILD_FILE, CHILD_BODY_LONGER);
+    let mut source_index = source_repo.index().unwrap();
+    source_index.add_path(Path::new(CHILD_FILE)).unwrap();
+    source_index.write().unwrap();
+    let recorded = commit(&source_repo, CHILD_COMMIT);
+    let mut parent_index = fixture.parent.index().unwrap();
+    let mut entry = parent_index.get_path(Path::new(UPDATED_PATH), 0).unwrap();
+    entry.id = recorded;
+    parent_index.add(&entry).unwrap();
+    parent_index.write().unwrap();
+    fixture.commit_parent();
+    recorded
+}
+
+#[test]
+fn bound_submodule_update_refuses_superproject_rewrite_before_clone() {
+    let fixture = Fixture::new();
+    init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    let alternate = init_child(fixture.root(), ALTERNATE_ORIGIN_PATH, CHILD_BODY_LONGER);
+    let source = fixture.root().join(ORIGIN_PATH).canonicalize().unwrap();
+    let other = fixture.root().join(ALTERNATE_ORIGIN_PATH).canonicalize().unwrap();
+    let source_url = source.to_str().unwrap();
+    setup_bound_submodule(&fixture, source_url);
+    std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    configure_source_rewrite(&fixture.parent, source_url, other.to_str().unwrap());
+
+    let result = git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        Some(source_url),
+    );
+
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason == SOURCE_REWRITTEN_REASON)
+    );
+    assert!(!fixture.parent_path().join(UPDATED_PATH).exists());
+    assert_eq!(Repository::open(&other).unwrap().head().unwrap().target(), Some(alternate));
+}
+
+#[test]
+fn bound_submodule_update_refuses_superproject_rewrite_before_fetch() {
+    let fixture = Fixture::new();
+    init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    init_child(fixture.root(), ALTERNATE_ORIGIN_PATH, CHILD_BODY_LONGER);
+    let source = fixture.root().join(ORIGIN_PATH).canonicalize().unwrap();
+    let other = fixture.root().join(ALTERNATE_ORIGIN_PATH).canonicalize().unwrap();
+    let source_url = source.to_str().unwrap();
+    let original = setup_bound_submodule(&fixture, source_url);
+    let recorded = advance_recorded_submodule_commit(&fixture, &source);
+    configure_source_rewrite(&fixture.parent, source_url, other.to_str().unwrap());
+
+    let result = git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        Some(source_url),
+    );
+
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason == SOURCE_REWRITTEN_REASON)
+    );
+    let child = Repository::open(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    assert_eq!(child.head().unwrap().target(), Some(original));
+    assert!(child.find_commit(recorded).is_err());
+}
+
+#[test]
+fn bound_submodule_update_refuses_child_rewrite_before_fetch() {
+    let fixture = Fixture::new();
+    init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    init_child(fixture.root(), ALTERNATE_ORIGIN_PATH, CHILD_BODY_LONGER);
+    let source = fixture.root().join(ORIGIN_PATH).canonicalize().unwrap();
+    let other = fixture.root().join(ALTERNATE_ORIGIN_PATH).canonicalize().unwrap();
+    let source_url = source.to_str().unwrap();
+    let original = setup_bound_submodule(&fixture, source_url);
+    let recorded = advance_recorded_submodule_commit(&fixture, &source);
+    let child = Repository::open(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    configure_source_rewrite(&child, source_url, other.to_str().unwrap());
+
+    let result = git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        Some(source_url),
+    );
+
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason == SOURCE_REWRITTEN_REASON)
+    );
+    assert_eq!(child.head().unwrap().target(), Some(original));
+    assert!(child.find_commit(recorded).is_err());
 }
 
 #[test]

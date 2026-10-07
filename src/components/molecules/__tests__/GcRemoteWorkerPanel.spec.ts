@@ -4,7 +4,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import GcRemoteWorkerPanel from '@/components/molecules/GcRemoteWorkerPanel.vue'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { WORKER_COPY } from '@/constants/remoteWorkers'
+import { WORKER_COPY, workerOutcomeLabel } from '@/constants/remoteWorkers'
+import type { RemoteWorkerOutcome } from '@/types/generated/bindings'
 
 beforeEach(() => { setActivePinia(createPinia()) })
 it('tracks one private channel wait without inline progress', async () => {
@@ -45,6 +46,37 @@ it('fails the running background task when a worker frame is invalid', async () 
   expect(tasks.failures.filter(failure => failure.subject === WORKER_COPY.running))
     .toEqual([expect.objectContaining({ message: WORKER_COPY.invalid })])
   expect(wrapper.get('[role="alert"]').text()).toContain(WORKER_COPY.invalid)
+  wrapper.unmount()
+})
+
+it.each([
+  { kind: 'launchFailed' },
+  { kind: 'signaled', signal: 9 },
+  { kind: 'fenced' },
+  { kind: 'exited', code: 1 },
+] satisfies RemoteWorkerOutcome[])('fails the running background task for outcome $kind', async outcome => {
+  const workers = useRemoteWorkersStore()
+  vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
+  workers.subscriptionReady()
+  workers.runs.repo = {
+    origin: { endpoint: 'repo', sessionId: 'session', incarnation: 'incarnation', grantId: 'grant' },
+    leaseId: '0123456789abcdef0123456789abcdef', sequence: 1, logs: [], bytes: 0,
+    truncated: false, outcome: null, error: null,
+  }
+  const tasks = useBackgroundTasksStore()
+  const fail = vi.spyOn(tasks, 'fail')
+  const settle = vi.spyOn(tasks, 'settle')
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
+  const running = tasks.tasks.find(task => task.subject === WORKER_COPY.running)
+  expect(running).toBeDefined()
+
+  workers.runs.repo!.outcome = outcome
+  await flushPromises()
+
+  expect(fail).toHaveBeenCalledWith(running?.id, workerOutcomeLabel(outcome), null)
+  expect(settle).not.toHaveBeenCalledWith(running?.id)
+  expect(tasks.failures).toEqual([expect.objectContaining({ message: workerOutcomeLabel(outcome) })])
+  expect(tasks.tasks.some(task => task.id === running?.id)).toBe(false)
   wrapper.unmount()
 })
 

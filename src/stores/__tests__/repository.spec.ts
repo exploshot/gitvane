@@ -76,6 +76,32 @@ describe('useRepositoryStore', () => {
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
   })
 
+  it('abandons a superseded repository load task while its request is still pending', async () => {
+    let finishOldSeed!: (value: string | null) => void
+    fetchRepositoryChangeTokenSeed.mockReturnValueOnce(new Promise(resolve => { finishOldSeed = resolve }))
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([makeCommit('new')]) })
+    fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
+    const store = useRepositoryStore()
+    const tasks = useBackgroundTasksStore()
+    const abandon = vi.spyOn(tasks, 'abandon')
+    const oldLoad = store.loadRepository('/old')
+    const oldTask = tasks.tasks.find(task => task.kind === 'repository-load')
+    expect(oldTask).toBeDefined()
+
+    const newLoad = store.loadRepository('/new')
+    const activeLoads = tasks.tasks.filter(task => task.kind === 'repository-load')
+    expect(abandon).toHaveBeenCalledWith(oldTask?.id)
+    expect(activeLoads).toHaveLength(1)
+    expect(activeLoads[0]?.id).not.toBe(oldTask?.id)
+    expect(activeLoads[0]?.repoPath).toBe('/new')
+    expect(store.pendingRepositoryLoad(TEST_TAB_ID)).toBe(newLoad)
+
+    await expect(newLoad).resolves.toEqual({ status: 'ready' })
+    finishOldSeed(TOKEN)
+    await expect(oldLoad).resolves.toEqual({ status: 'unavailable', error: null })
+  })
+
   it('returns typed unavailable when no repository tab is open', async () => {
     const store = useRepositoryStore()
     store.discardTab(TEST_TAB_ID)

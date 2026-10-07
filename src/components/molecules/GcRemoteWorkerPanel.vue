@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { WORKER_COPY, WORKER_LIMITS, workerOutcomeLabel } from '@/constants/remoteWorkers'
+import { WORKER_COPY, WORKER_LIMITS, WORKER_SUCCESS_EXIT_CODE, workerOutcomeLabel } from '@/constants/remoteWorkers'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 
 const props = defineProps<{ endpoint: string; worktreePath: string; blocked: boolean }>()
@@ -19,7 +19,13 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => profiles.val
   identityKey: () => props.endpoint, failure: () => profiles.value?.error ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => run.value !== undefined && run.value.outcome === null && run.value.error === null,
   repoPath: () => props.worktreePath, subject: () => WORKER_COPY.running,
-  identityKey: () => props.endpoint, failure: () => run.value?.error ?? null })
+  identityKey: () => props.endpoint, failure: () => {
+    const outcome = run.value?.outcome
+    const error = run.value?.error ?? null
+    if (error !== null) return error
+    return outcome !== null && outcome !== undefined && (outcome.kind !== 'exited' || outcome.code !== WORKER_SUCCESS_EXIT_CODE)
+      ? workerOutcomeLabel(outcome) : null
+  } })
 const pending = computed(() => workers.pending[props.endpoint] !== undefined)
 const error = computed(() => workers.launchErrors[props.endpoint] ?? profiles.value?.error ?? run.value?.error ?? null)
 const disabled = computed(() => props.blocked || !workers.ready || pending.value || profiles.value?.loading !== false || profileId.value === '' || input.value.trim() === '')

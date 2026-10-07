@@ -45,13 +45,34 @@ it('registers and settles exactly one task across a successful status interval',
 it('registers and fails exactly one task across a failed status interval', async () => {
   const flow = fixture()
   flow.busy.value = true
-  flow.busy.value = false
   flow.failure.value = 'Unavailable'
+  flow.busy.value = false
   await nextTick()
   expect(flow.begin).toHaveBeenCalledTimes(1)
   expect(flow.fail).toHaveBeenCalledTimes(1)
   expect(flow.store.tasks).toHaveLength(0)
   expect(flow.store.failures).toHaveLength(1)
+})
+
+it('settles a completed interval before starting another with the same key', async () => {
+  const flow = fixture()
+  flow.busy.value = true
+  const first = flow.store.tasks[0]!.id
+  flow.busy.value = false
+  expect(flow.settle).toHaveBeenCalledWith(first)
+  expect(flow.store.tasks).toHaveLength(0)
+
+  flow.busy.value = true
+  const second = flow.store.tasks[0]!.id
+  expect(second).not.toBe(first)
+  expect(flow.begin).toHaveBeenCalledTimes(2)
+  await nextTick()
+  expect(flow.store.tasks.map(task => task.id)).toEqual([second])
+
+  flow.busy.value = false
+  expect(flow.settle).toHaveBeenCalledWith(second)
+  expect(flow.settle).toHaveBeenCalledTimes(2)
+  expect(flow.store.tasks).toHaveLength(0)
 })
 
 it('abandons a superseded task and its successor on unmount', async () => {

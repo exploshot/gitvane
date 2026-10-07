@@ -8,6 +8,7 @@ import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { REBASE_ACTIONS, REBASE_COPY, REBASE_RECOVERY_UNAVAILABLE_REASONS, REBASE_STEP_PAGE_SIZE } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import type { MergeConflict, RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 
@@ -47,14 +48,55 @@ function panel(execution: RebaseExecution | null = null) {
   const repository = useRepositoryStore(pinia)
   repository.$patch({ repoPath: path, loadState: 'ready' })
   const store = useRebaseStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
   const session = store.sessionFor(path)
   session.plan = structuredClone(plan)
   session.execution = execution
   const wrapper = mount(GcRebasePanel, { global: { plugins: [pinia] } })
-  return { wrapper, store, session, repository }
+  return { wrapper, store, session, repository, tasks }
 }
 
 describe('GcRebasePanel', () => {
+  it('tracks one recovery discovery task through settlement without an inline progress note', async () => {
+    let finish!: (value: unknown) => void
+    commands.listRebaseRecoveries.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const { wrapper, tasks } = panel()
+    const discovery = tasks.tasks.filter(task => task.subject === REBASE_COPY.discovering)
+    expect(discovery).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(REBASE_COPY.discovering)
+    const settle = vi.spyOn(tasks, 'settle')
+
+    finish({ status: 'ok', data: { entries: [] } })
+    await flushPromises()
+
+    expect(settle).toHaveBeenCalledWith(discovery[0]!.id)
+    expect(tasks.tasks.some(task => task.id === discovery[0]!.id)).toBe(false)
+    expect(wrapper.text()).not.toContain(REBASE_COPY.discovering)
+  })
+
+  it('tracks one rebase operation task through settlement without an inline progress note', async () => {
+    const { wrapper, session, tasks } = panel()
+    await flushPromises()
+    let finish!: (value: unknown) => void
+    commands.buildRebasePlan.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    session.upstreamOid = 'base'
+    session.headOid = 'head'
+    await nextTick()
+    const settle = vi.spyOn(tasks, 'settle')
+
+    await wrapper.get('fieldset button').trigger('click')
+    const operation = tasks.tasks.filter(task => task.subject === REBASE_COPY.busy)
+    expect(operation).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(REBASE_COPY.busy)
+
+    finish({ status: 'ok', data: plan })
+    await flushPromises()
+
+    expect(settle).toHaveBeenCalledWith(operation[0]!.id)
+    expect(tasks.tasks.some(task => task.id === operation[0]!.id)).toBe(false)
+    expect(wrapper.text()).not.toContain(REBASE_COPY.busy)
+  })
+
   it('opens the existing conflict resolver on the retained sequencer and keeps abort available', async () => {
     const recovery = { plan, execution: paused, phase: 'conflict', canContinue: true, canAbort: true, detail: 'Resolve files' }
     commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })

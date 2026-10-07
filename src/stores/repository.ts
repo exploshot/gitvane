@@ -30,6 +30,7 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 
 import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
 import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
@@ -104,12 +105,17 @@ interface RepositoryRefreshEntry {
 
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
 const repositoryDiffReads = new WeakMap<object, ReturnType<typeof createLatestReadQueue<symbol>>>()
-const repositoryLoads = new WeakMap<object, Map<TabId, Promise<RepositoryLoadResult>>>()
+interface RepositoryLoadEntry {
+  task: BackgroundTaskId
+  result: Promise<RepositoryLoadResult>
+}
 
-function loadEntries(store: object): Map<TabId, Promise<RepositoryLoadResult>> {
+const repositoryLoads = new WeakMap<object, Map<TabId, RepositoryLoadEntry>>()
+
+function loadEntries(store: object): Map<TabId, RepositoryLoadEntry> {
   const existing = repositoryLoads.get(store)
   if (existing !== undefined) return existing
-  const created = new Map<TabId, Promise<RepositoryLoadResult>>()
+  const created = new Map<TabId, RepositoryLoadEntry>()
   repositoryLoads.set(store, created)
   return created
 }
@@ -1770,10 +1776,12 @@ export const useRepositoryStore = defineStore('repository', {
       if (scope === null) return Promise.resolve({ status: 'unavailable', error: null })
       const entries = loadEntries(toRaw(this))
       const tasks = useBackgroundTasksStore()
+      const previous = entries.get(scope)
+      if (previous !== undefined) tasks.abandon(previous.task)
       const task = tasks.begin({ kind: 'repository-load', repoPath })
       const result = this.performRepositoryLoad(repoPath, scope).then((): RepositoryLoadResult => {
         const loaded = this.resolveTab(scope)
-        if (entries.get(scope) !== result || loaded?.state.repoPath !== repoPath) {
+        if (entries.get(scope)?.result !== result || loaded?.state.repoPath !== repoPath) {
           tasks.abandon(task)
           return { status: 'unavailable', error: null }
         }
@@ -1787,7 +1795,7 @@ export const useRepositoryStore = defineStore('repository', {
         else tasks.fail(task, error.message, null)
         return { status: 'unavailable', error }
       }).catch((reason: unknown): RepositoryLoadResult => {
-        if (entries.get(scope) !== result) {
+        if (entries.get(scope)?.result !== result) {
           tasks.abandon(task)
           return { status: 'unavailable', error: null }
         }
@@ -1800,13 +1808,13 @@ export const useRepositoryStore = defineStore('repository', {
         tasks.fail(task, error.message, null)
         return { status: 'unavailable', error }
       }).finally(() => {
-        if (entries.get(scope) === result) entries.delete(scope)
+        if (entries.get(scope)?.result === result) entries.delete(scope)
       })
-      entries.set(scope, result)
+      entries.set(scope, { task, result })
       return result
     },
     pendingRepositoryLoad(tabId: TabId): Promise<RepositoryLoadResult> | null {
-      return loadEntries(toRaw(this)).get(tabId) ?? null
+      return loadEntries(toRaw(this)).get(tabId)?.result ?? null
     },
     async performRepositoryLoad(repoPath: string, scope: TabId): Promise<void> {
       const tab = this.resolveTab(scope)

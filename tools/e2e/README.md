@@ -52,8 +52,8 @@ runtime and waits for SSH session processes to exit before auditing the guest.
 fast tier. Prepare `dist/e2e/e2e_fixtures` with `make build-e2e-fixtures` and
 build the Ubuntu SSH image once with `docker build -t gitvane-e2e-ssh:ubuntu24.04 tools/e2e`.
 The app must be a Dagger-built debug QA MCP executable for the host platform.
-The runner uses the host's default local Docker context so the app can reach its
-published SSH port on `127.0.0.1`.
+The target selects Docker's `default` context and verifies that it uses a local
+Unix socket so the app can reach its published SSH port on `127.0.0.1`.
 The target starts one ephemeral Docker container with a pinned SSH host key,
 generates and verifies both repositories over SSH, then checks remote directory
 IPC and browser UI selection for small and medium against that live container.

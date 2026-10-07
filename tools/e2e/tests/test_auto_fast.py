@@ -53,7 +53,9 @@ if tool == 'ssh-keygen':
 elif tool == 'docker':
     action = args[0]
     record(containerPresent=(state / 'container').exists())
-    if action == 'image':
+    if action == 'context':
+        print(os.environ.get('FAKE_E2E_DOCKER_ENDPOINT', 'unix:///var/run/docker.sock'))
+    elif action == 'image':
         print('image-id')
     elif action == 'run':
         (state / 'container').write_text(args[args.index('--name') + 1])
@@ -92,6 +94,13 @@ elif tool == 'ssh':
         print('injected key was not pinned', file=sys.stderr)
         sys.exit(1)
     if args[-2:] == ['git', '--version']:
+        failures = state / 'ssh_failures'
+        if failures.exists():
+            remaining = int(failures.read_text())
+            if remaining:
+                failures.write_text(str(remaining - 1))
+                print('SSH daemon is starting', file=sys.stderr)
+                sys.exit(255)
         print('git version 2.47.0')
     elif args[-3] == '/usr/local/bin/e2e_fixtures':
         binary = shutil.which('e2e_fixtures')
@@ -130,7 +139,8 @@ class AutoFastTests(unittest.TestCase):
         app.write_text(f'#!{sys.executable}\nimport signal\nsignal.pause()\n')
         app.chmod(0o700)
         environment = dict(os.environ, PATH=f'{executables}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
-                           FAKE_E2E_STATE=str(state))
+                           FAKE_E2E_STATE=str(state), DOCKER_CONTEXT='default')
+        environment.pop('DOCKER_HOST', None)
         environment.pop('FAKE_E2E_BLOCK', None)
         environment.pop('FAKE_E2E_INSPECT_FAILURE', None)
         if blocked is not None:
@@ -207,6 +217,48 @@ class AutoFastTests(unittest.TestCase):
             self.assertEqual(len([call for call in calls if call['tool'] == 'docker'
                                   and call['args'][0] == 'rm']), 1)
             self.assertFalse((state / 'container').exists())
+
+    def test_transient_ssh_command_failure_is_retried_during_boot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, fixture, app, state = self.fake_runner(directory)
+            (state / 'ssh_failures').write_text('1')
+            result = self.run_fake_main(environment, fixture, app)
+            attempts = [call for call in self.fake_calls(state)
+                        if call['tool'] == 'ssh' and call['args'][-2:] == ['git', '--version']]
+            self.assertEqual(len(attempts), 2)
+            self.assertEqual(result['orphans'], [])
+
+    def test_local_docker_context_rejects_remote_endpoint_before_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, fixture, app, state = self.fake_runner(directory)
+            environment['FAKE_E2E_DOCKER_ENDPOINT'] = 'ssh://remote.example'
+            with self.assertRaisesRegex(RuntimeError, 'Docker context is not local'):
+                with patch.dict(os.environ, environment, clear=True):
+                    auto_fast_full.run_fast(fixture, app)
+            calls = self.fake_calls(state)
+            self.assertEqual(len([call for call in calls if call['tool'] == 'docker'
+                                  and call['args'][0] == 'context']), 1)
+            self.assertFalse(any(call['tool'] == 'docker' and call['args'][0] == 'run'
+                                 for call in calls))
+
+    def test_unselected_remote_docker_context_cannot_launch_container(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, fixture, app, state = self.fake_runner(directory)
+            config = Path(directory) / 'docker-config'
+            config.mkdir()
+            (config / 'config.json').write_text('{"currentContext":"remote"}')
+            environment['DOCKER_CONFIG'] = str(config)
+            environment.pop('DOCKER_CONTEXT')
+            with self.assertRaisesRegex(RuntimeError, 'requires the default local Docker context'):
+                with patch.dict(os.environ, environment, clear=True):
+                    auto_fast_full.run_fast(fixture, app)
+            calls = self.fake_calls(state)
+            self.assertFalse(any(call['tool'] == 'docker' and call['args'][0] == 'run'
+                                 for call in calls))
+
+    def test_make_fast_target_pins_default_docker_context(self):
+        makefile = (FULL_SOURCE.parents[2] / 'Makefile').read_text()
+        self.assertIn('env -u DOCKER_HOST DOCKER_CONTEXT=default python3 tools/e2e/auto_fast_full.py', makefile)
 
     def test_cleanup_classifies_missing_container_and_removal_failure(self):
         name = 'gitvane-e2e-012345abcdef'
@@ -358,7 +410,7 @@ class AutoFastTests(unittest.TestCase):
                 with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token') as rotate:
                     with self.assertRaisesRegex(RuntimeError, 'bridge port is occupied'):
                         auto_fast_full.run_ui(Path('/tmp/app'), Path('/tmp/home'), 49152,
-                                              time.monotonic() + 1)
+                                              time.monotonic() + 1, auto_fast_full.Termination())
             rotate.assert_not_called()
 
     def test_bridge_lock_excludes_second_runner(self):
@@ -381,33 +433,68 @@ class AutoFastTests(unittest.TestCase):
 
             def command(argv, deadline, check=True):
                 calls.append(argv)
-                return SimpleNamespace(stdout='', returncode=0)
+                endpoint = 'unix:///var/run/docker.sock' if argv[1:3] == ['context', 'inspect'] else ''
+                return SimpleNamespace(stdout=endpoint, returncode=0)
 
             def terminate(*args):
                 signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
                 calls.append('create resumed')
 
-            with patch.object(auto_fast_full, 'command', side_effect=command):
-                with patch.object(auto_fast_full, 'configure_ssh', return_value=fixture):
-                    with patch.object(auto_fast_full.drivers, 'DockerDriver') as driver_type:
-                        driver = driver_type.return_value
-                        driver.create.side_effect = terminate
-                        with self.assertRaises(SystemExit) as exited:
-                            auto_fast_full.run_fast(fixture, app)
+            environment = dict(os.environ, DOCKER_CONTEXT='default')
+            environment.pop('DOCKER_HOST', None)
+            with patch.dict(os.environ, environment, clear=True):
+                with patch.object(auto_fast_full, 'command', side_effect=command):
+                    with patch.object(auto_fast_full, 'configure_ssh', return_value=fixture):
+                        with patch.object(auto_fast_full.drivers, 'DockerDriver') as driver_type:
+                            driver = driver_type.return_value
+                            driver.create.side_effect = terminate
+                            with self.assertRaises(SystemExit) as exited:
+                                auto_fast_full.run_fast(fixture, app)
             self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
             self.assertNotIn('create resumed', calls)
             self.assertTrue(any(argv[:3] == ['docker', 'rm', '--force'] for argv in calls))
             self.assertTrue(any(argv[:2] == ['docker', 'ps'] for argv in calls))
 
+    def test_sigterm_during_container_removal_finishes_removal_and_audit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / 'fixtures'
+            app = Path(directory) / 'app'
+            fixture.touch(mode=0o700)
+            app.touch(mode=0o700)
+            calls = []
+
+            def command(argv, deadline, check=True):
+                calls.append(argv)
+                if argv[1:3] == ['context', 'inspect']:
+                    return SimpleNamespace(stdout='unix:///var/run/docker.sock', returncode=0)
+                if argv[1] == 'rm':
+                    signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+                    calls.append('removal finished')
+                return SimpleNamespace(stdout='', returncode=0)
+
+            environment = dict(os.environ, DOCKER_CONTEXT='default')
+            environment.pop('DOCKER_HOST', None)
+            with patch.dict(os.environ, environment, clear=True):
+                with patch.object(auto_fast_full, 'command', side_effect=command):
+                    with patch.object(auto_fast_full, 'configure_ssh', return_value=fixture):
+                        with patch.object(auto_fast_full.drivers, 'DockerDriver') as driver_type:
+                            driver_type.return_value.create.side_effect = RuntimeError('launch failed')
+                            with self.assertRaisesRegex(RuntimeError, 'launch failed'):
+                                auto_fast_full.run_fast(fixture, app)
+            self.assertIn('removal finished', calls)
+            audits = [call for call in calls if isinstance(call, list) and call[:2] == ['docker', 'ps']]
+            self.assertEqual(len(audits), 1)
+
     def test_sigterm_during_app_wait_finishes_shutdown_and_container_audit(self):
         process = Mock(pid=42)
-        container = Mock()
         name = 'gitvane-e2e-012345abcdef'
         calls = []
 
         def wait(timeout):
             calls.append('wait entered')
-            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            if calls.count('wait entered') == 1:
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+                raise subprocess.TimeoutExpired('app', timeout)
 
         def killpg(pid, signum):
             calls.append(signum)
@@ -415,20 +502,50 @@ class AutoFastTests(unittest.TestCase):
                 raise ProcessLookupError
 
         process.wait.side_effect = wait
-        with patch.object(auto_fast_full.os, 'killpg', side_effect=killpg):
-            with patch.object(auto_fast_full, 'command', return_value=SimpleNamespace(stdout='', returncode=0)) as command:
-                with self.assertRaises(SystemExit) as exited:
-                    with auto_fast_full.termination_cleanup():
-                        try:
-                            auto_fast_full.stop_app(process)
-                        finally:
-                            container.delete(name)
-                            auto_fast_full.audit_container(name, 100)
-                            calls.append('audit finished')
+        bridge, connection, driver = self.fake_bridge()
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(auto_fast_full.os, 'killpg', side_effect=killpg):
+                with patch.object(auto_fast_full, 'command', return_value=SimpleNamespace(stdout='', returncode=0)) as command:
+                    with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                        with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                            with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process):
+                                with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
+                                    with self.assertRaises(SystemExit) as exited:
+                                        with auto_fast_full.termination_cleanup() as termination:
+                                            try:
+                                                auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
+                                                                      time.monotonic() + 1, termination)
+                                            finally:
+                                                auto_fast_full.remove_container(name, 100)
+                                                auto_fast_full.audit_container(name, 100)
+                                                calls.append('audit finished')
         self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
-        self.assertEqual(calls, [signal.SIGTERM, 'wait entered', 'audit finished'])
-        container.delete.assert_called_once_with(name)
-        self.assertEqual(command.call_args.args[0][:2], ['docker', 'ps'])
+        self.assertEqual(calls, [signal.SIGTERM, 'wait entered', signal.SIGKILL,
+                                 'wait entered', 0, 'audit finished'])
+        self.assertEqual([call.args[0][:2] for call in command.call_args_list],
+                         [['docker', 'rm'], ['docker', 'ps']])
+        connection.close.assert_called_once()
+
+    def test_sigterm_during_app_launch_stops_started_process(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bridge, connection, driver = self.fake_bridge()
+            process = Mock()
+
+            def launch(*args, **kwargs):
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+                return process
+
+            with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                    with patch.object(auto_fast_full.subprocess, 'Popen', side_effect=launch):
+                        with patch.object(auto_fast_full, 'stop_app') as stop:
+                            with self.assertRaises(SystemExit) as exited:
+                                with auto_fast_full.termination_cleanup() as termination:
+                                    auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
+                                                          time.monotonic() + 1, termination)
+            self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
+            stop.assert_called_once_with(process)
+            connection.close.assert_not_called()
 
     def test_stop_app_accepts_group_exit_before_final_kill(self):
         process = Mock(pid=42)
@@ -454,9 +571,9 @@ class AutoFastTests(unittest.TestCase):
                         with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
                             with patch.object(auto_fast_full, 'stop_app') as stop:
                                 with self.assertRaises(SystemExit):
-                                    with auto_fast_full.termination_cleanup():
+                                    with auto_fast_full.termination_cleanup() as termination:
                                         auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
-                                                              time.monotonic() + 1)
+                                                              time.monotonic() + 1, termination)
             connection.close.assert_called_once()
             stop.assert_called_once_with(process)
 
@@ -488,7 +605,7 @@ class AutoFastTests(unittest.TestCase):
                         with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
                             with patch.object(auto_fast_full, 'stop_app') as stop:
                                 observed = auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
-                                                                 time.monotonic() + 1)
+                                                                 time.monotonic() + 1, auto_fast_full.Termination())
         self.assertEqual(Path(launch.call_args.kwargs['env']['PATH'].split(os.pathsep)[0]).name, 'bin')
         self.assertEqual(observed, result)
         self.assertEqual(driver.request.call_count, 3)

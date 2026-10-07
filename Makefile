@@ -321,7 +321,7 @@ test-e2e-auto-fast: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
 	test -n "$(E2E_APP_BINARY)" && test -x "$(E2E_APP_BINARY)" || { echo 'Set E2E_APP_BINARY to a Dagger-built debug QA MCP executable' >&2; exit 1; }; \
-	env -u DOCKER_HOST -u DOCKER_CONTEXT python3 tools/e2e/auto_fast_full.py --fixture-bin dist/e2e/e2e_fixtures --app-binary "$(E2E_APP_BINARY)"
+	env -u DOCKER_HOST DOCKER_CONTEXT=default python3 tools/e2e/auto_fast_full.py --fixture-bin dist/e2e/e2e_fixtures --app-binary "$(E2E_APP_BINARY)"
 
 .PHONY: test-e2e-auto-scale-ui
 test-e2e-auto-scale-ui:

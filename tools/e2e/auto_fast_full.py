@@ -26,6 +26,8 @@ POLL_SECONDS = 0.1
 SHUTDOWN_SECONDS = 5
 CLEANUP_BUDGET_SECONDS = 10
 SIGNAL_EXIT_BASE = 128
+LOCAL_DOCKER_CONTEXT = 'default'
+LOCAL_DOCKER_ENDPOINT_PREFIX = 'unix:///'
 SSH_USER = 'root'
 SSH_HOST = '127.0.0.1'
 GUEST_FIXTURE_BINARY = '/usr/local/bin/e2e_fixtures'
@@ -99,16 +101,39 @@ def bridge_ownership(bridge):
 @contextmanager
 def termination_cleanup():
     previous = signal.getsignal(signal.SIGTERM)
+    termination = Termination()
 
-    def terminate(signum, frame):
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        raise SystemExit(SIGNAL_EXIT_BASE + signum)
-
-    signal.signal(signal.SIGTERM, terminate)
+    signal.signal(signal.SIGTERM, termination.handle)
     try:
-        yield
+        yield termination
     finally:
         signal.signal(signal.SIGTERM, previous)
+    termination.raise_if_pending()
+
+
+class Termination:
+    def __init__(self):
+        self.signum = None
+        self.defer_count = 0
+
+    def handle(self, signum, frame):
+        if self.signum is not None:
+            return
+        self.signum = signum
+        if self.defer_count == 0:
+            raise SystemExit(SIGNAL_EXIT_BASE + signum)
+
+    @contextmanager
+    def deferred(self):
+        self.defer_count += 1
+        try:
+            yield
+        finally:
+            self.defer_count -= 1
+
+    def raise_if_pending(self):
+        if self.signum is not None:
+            raise SystemExit(SIGNAL_EXIT_BASE + self.signum)
 
 
 def assert_listing(listing, path, names):
@@ -171,7 +196,7 @@ def stop_app(process):
     raise RuntimeError('QA app process group remains after shutdown')
 
 
-def run_ui(app_binary, home, port, deadline):
+def run_ui(app_binary, home, port, deadline, termination):
     bridge = auto_scale_ui.load_bridge()
     with bridge_ownership(bridge):
         ssh_directory = configure_app_ssh(home)
@@ -183,10 +208,13 @@ def run_ui(app_binary, home, port, deadline):
         argv = [str(app_binary)]
         if sys.platform.startswith('linux'):
             argv = ['dbus-run-session', '--', 'xvfb-run', '-a', *argv]
-        process = subprocess.Popen(argv, cwd=REPOSITORY, env=environment,
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, start_new_session=True)
+        process = None
         try:
+            with termination.deferred():
+                process = subprocess.Popen(argv, cwd=REPOSITORY, env=environment,
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL, start_new_session=True)
+            termination.raise_if_pending()
             connection, driver = wait_for_bridge(bridge, token, process, deadline)
             try:
                 source = BROWSER_PROBE.read_text(encoding='utf8').strip()
@@ -215,7 +243,9 @@ def run_ui(app_binary, home, port, deadline):
             finally:
                 connection.close()
         finally:
-            stop_app(process)
+            if process is not None:
+                with termination.deferred():
+                    stop_app(process)
 
 
 def audit_container(name, deadline):
@@ -244,12 +274,28 @@ def assert_acceptance(manifests, elapsed, orphans):
         raise RuntimeError(f'E2E containers remain: {orphans}')
 
 
+def driver_command(argv, deadline):
+    try:
+        return command(argv, deadline).stdout.strip()
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        raise drivers.DriverError(str(error)) from error
+
+
+def verify_local_docker_context(deadline):
+    if os.environ.get('DOCKER_CONTEXT') != LOCAL_DOCKER_CONTEXT or 'DOCKER_HOST' in os.environ:
+        raise RuntimeError('fast E2E requires the default local Docker context')
+    endpoint = command(['docker', 'context', 'inspect', LOCAL_DOCKER_CONTEXT,
+                        '--format', '{{.Endpoints.docker.Host}}'], deadline).stdout.strip()
+    if not endpoint.startswith(LOCAL_DOCKER_ENDPOINT_PREFIX):
+        raise RuntimeError(f'fast E2E Docker context is not local: {endpoint}')
+
+
 def run_fast(fixture_binary, app_binary, image=IMAGE):
-    with termination_cleanup():
-        return run_fast_owned(fixture_binary, app_binary, image)
+    with termination_cleanup() as termination:
+        return run_fast_owned(fixture_binary, app_binary, image, termination)
 
 
-def run_fast_owned(fixture_binary, app_binary, image):
+def run_fast_owned(fixture_binary, app_binary, image, termination):
     if not fixture_binary.is_file() or not os.access(fixture_binary, os.X_OK):
         raise RuntimeError(f'fixture binary is missing or not executable: {fixture_binary}')
     if not app_binary.is_file() or not os.access(app_binary, os.X_OK):
@@ -260,9 +306,10 @@ def run_fast_owned(fixture_binary, app_binary, image):
     manifests = {}
     with tempfile.TemporaryDirectory(prefix='gitvane-e2e-fast-') as directory:
         home = Path(directory)
-        driver = drivers.DockerDriver(image=image, command=lambda argv: command(argv, deadline).stdout.strip())
+        driver = drivers.DockerDriver(image=image, command=lambda argv: driver_command(argv, deadline))
         launched = False
         try:
+            verify_local_docker_context(deadline)
             command(['docker', 'image', 'inspect', image], deadline)
             key = configure_ssh(home, deadline)
             launched = True
@@ -286,14 +333,15 @@ def run_fast_owned(fixture_binary, app_binary, image):
                 if stored != manifest:
                     raise RuntimeError(f'{scale} fixture manifest differs from disk')
                 manifests[scale] = manifest
-            ui = run_ui(app_binary, home, port, deadline)
+            ui = run_ui(app_binary, home, port, deadline, termination)
         finally:
-            cleanup_deadline = time.monotonic() + CLEANUP_BUDGET_SECONDS
-            try:
-                if launched:
-                    remove_container(name, cleanup_deadline)
-            finally:
-                orphans = audit_container(name, cleanup_deadline)
+            with termination.deferred():
+                cleanup_deadline = time.monotonic() + CLEANUP_BUDGET_SECONDS
+                try:
+                    if launched:
+                        remove_container(name, cleanup_deadline)
+                finally:
+                    orphans = audit_container(name, cleanup_deadline)
     elapsed = time.monotonic() - started
     assert_acceptance(manifests, elapsed, orphans)
     return {'containerName': name, 'manifests': manifests, 'ui': ui,

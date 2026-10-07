@@ -3831,6 +3831,103 @@ async fn rate_limit_fallback_switch_reuses_run_and_input() {
 }
 
 #[tokio::test]
+async fn fallback_dispatch_yields_global_slot_to_older_queued_run() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut fixture = microvm_fixture().await;
+        let older_path = add_repository(&fixture, "fallback-older-repository");
+        let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID, LAST_FALLBACK_ACCOUNT_ID];
+        assert_eq!(ids.len(), EXPECTED_HANDOFF_DISPATCHES);
+        let pool = model_account_pool_for(&ids);
+        let profiles = ids
+            .iter()
+            .map(|id| AccountProfile {
+                id: AccountId::try_from((*id).to_owned()).expect("account ID"),
+                tool: AccountToolKind::Codex,
+                label: MODEL_FAMILY.to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+                updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+            })
+            .collect::<Vec<_>>();
+        let profile_root = fixture._scratch.path().join(WAITING_PROFILE_DIRECTORY);
+        for profile in &profiles {
+            std::fs::create_dir_all(profile_root.join(profile.directory_name()))
+                .expect("profile directory");
+        }
+        let registry = AccountRegistry::new(profiles, Vec::new(), Vec::new()).expect("registry");
+        let dispatcher = Arc::new(
+            LaneDispatcher::new(
+                Arc::clone(&pool),
+                registry,
+                vec![Box::new(SubscriptionLane)],
+                profile_root,
+            )
+            .expect("dispatcher"),
+        );
+        let dispatches = Arc::new(Mutex::new(Vec::new()));
+        let before_limit = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+        let fallback = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+        fixture.services = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("leases"),
+            ),
+            SINGLE_RUN_CAPACITY,
+            microvm_config(),
+        )
+        .expect("bounded services")
+        .with_runner_for_test(Arc::new(AccountSwitchRunner { dispatches: Arc::clone(&dispatches) }))
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_lane_dispatcher(dispatcher)
+        .with_before_limit_pool_for_test(Arc::clone(&before_limit))
+        .with_fallback_after_account_acquire_for_test(Arc::clone(&fallback));
+        fixture.services.reconcile().await.expect("startup");
+        let mut first_request = request(&fixture.path);
+        first_request.required_isolation = IsolationClass::MicroVm;
+        first_request.input = first_request
+            .input
+            .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
+        let started = fixture.services.submit(first_request).await.expect("first dispatch");
+        before_limit.reached.notified().await;
+        let mut older_request = request(&older_path);
+        older_request.required_isolation = IsolationClass::MicroVm;
+        older_request.input = older_request
+            .input
+            .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
+        let older =
+            fixture.services.admit_queued_for_test(older_request).await.expect("older queued run");
+        assert_eq!(older.state, RunState::Queued);
+        before_limit.release.notify_one();
+        fallback.reached.notified().await;
+        assert_eq!(
+            fixture.services.get(older.run_id).await.expect("older queued row").state,
+            RunState::Queued
+        );
+        fallback.release.notify_one();
+        let older_done = wait_for_removed_completion(&fixture.services, older.run_id).await;
+        let first_done = wait_for_removed_completion(&fixture.services, started.run_id).await;
+        assert_eq!(older_done.state, RunState::Completed);
+        assert_eq!(first_done.state, RunState::Completed);
+        let calls = dispatches.lock().expect("dispatch records");
+        assert_eq!(calls.len(), EXPECTED_HANDOFF_DISPATCHES);
+        assert_eq!(calls[0].run_id, started.run_id);
+        assert_eq!(calls[1].run_id, older.run_id);
+        assert_eq!(calls[2].run_id, started.run_id);
+        assert_eq!(
+            calls[2].resume_session.as_ref().map(CliSessionId::as_str),
+            Some(CODEX_SESSION_ID)
+        );
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
 async fn leased_fallback_remains_queued_when_another_repository_takes_capacity() {
     let mut fixture = microvm_fixture().await;
     let competing_path = add_repository(&fixture, "fallback-competing-repository");
@@ -5067,6 +5164,81 @@ async fn queued_submissions_exceed_output_retention_capacity() {
 }
 
 #[tokio::test]
+async fn queued_resume_waits_for_output_admission_without_blocking_independent_run() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let filler_path = add_repository(&fixture, "output-capacity-fillers");
+        let independent_path = add_repository(&fixture, "output-capacity-independent");
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start run");
+        let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
+        fixture.services.read_validated_output(started.run_id).await.expect("paused output");
+        let resume_admission =
+            Arc::new(fixture.scope.admit(&fixture.path).expect("resume admission"));
+        let resume_hold =
+            hold_repository_lease(Arc::clone(&fixture.scope), resume_admission, OWNER, TASK_REF)
+                .expect("hold resumed repository");
+        let filler_admission =
+            Arc::new(fixture.scope.admit(&filler_path).expect("filler admission"));
+        let filler_hold =
+            hold_repository_lease(Arc::clone(&fixture.scope), filler_admission, OWNER, TASK_REF)
+                .expect("hold filler repository");
+        let mut fillers = Vec::new();
+        for _ in 0..MAX_RETAINED_RUN_OUTPUTS {
+            let filler = fixture
+                .services
+                .admit_queued_for_test(request(&filler_path))
+                .await
+                .expect("queued filler");
+            fixture
+                .store
+                .reserve_agent_run_pending_output(filler.run_id, MAX_RETAINED_RUN_OUTPUTS)
+                .await
+                .expect("reserve filler output");
+            fillers.push(filler);
+        }
+        assert_eq!(fillers.len(), MAX_RETAINED_RUN_OUTPUTS);
+        let queued = fixture.services.resume(paused.run_id, paused.revision).await.expect("queue");
+        assert_eq!(queued.state, RunState::Queued);
+        assert_eq!(
+            fixture.services.get(queued.run_id).await.expect("queued resume").state,
+            RunState::Queued
+        );
+        fixture
+            .store
+            .release_agent_run_pending_output(fillers[0].run_id)
+            .await
+            .expect("release one output slot");
+        let independent = fixture
+            .services
+            .submit(request(&independent_path))
+            .await
+            .expect("independent admission");
+        assert_eq!(independent.state, RunState::Running);
+        assert_eq!(
+            fixture.services.get(queued.run_id).await.expect("waiting resume").state,
+            RunState::Queued
+        );
+        fixture
+            .services
+            .cancel(independent.run_id, independent.revision)
+            .await
+            .expect("cancel independent run");
+        fixture
+            .services
+            .cancel(queued.run_id, queued.revision)
+            .await
+            .expect("cancel queued resume");
+        for filler in fillers {
+            fixture.services.cancel(filler.run_id, filler.revision).await.expect("cancel filler");
+        }
+        filler_hold.release().expect("release filler repository");
+        resume_hold.release().expect("release resumed repository");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
 async fn independent_repositories_run_concurrently() {
     let fixture = live_fixture().await;
     let second = add_repository(&fixture, "second-repository");
@@ -5714,7 +5886,7 @@ async fn queued_retry_cancel_retains_existing_worktree() {
     for transition in [
         RunTransition::WorktreeCreated(identity),
         RunTransition::Started(IsolationClass::DirectProcess),
-        RunTransition::RetryAfterLimit,
+        RunTransition::RetryAfterLimit { session_id: None },
     ] {
         let (next, step) = apply_run_transition(&current, &transition, current.run.updated_at_ms)
             .expect("run transition");

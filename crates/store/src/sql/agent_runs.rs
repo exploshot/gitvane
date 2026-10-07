@@ -635,7 +635,7 @@ impl AgentRunRepository {
         step: &AgentRunStep,
     ) -> Result<AgentRun> {
         Self::transition_with_output_capacity(
-            connection, run_id, revision, next, step, None, false, None,
+            connection, run_id, revision, next, step, None, false, false, None,
         )
     }
 
@@ -656,17 +656,17 @@ impl AgentRunRepository {
             step,
             Some(output_capacity),
             false,
+            false,
             Some(capacity),
         )
     }
 
-    pub fn transition_reserving_output(
+    pub fn transition_requeueing_output(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
         revision: u64,
         next: &AgentRunRecord,
         step: &AgentRunStep,
-        capacity: usize,
         retain_unread: bool,
     ) -> Result<AgentRun> {
         Self::transition_with_output_capacity(
@@ -675,8 +675,9 @@ impl AgentRunRepository {
             revision,
             next,
             step,
-            Some(capacity),
+            None,
             retain_unread,
+            true,
             None,
         )
     }
@@ -689,6 +690,7 @@ impl AgentRunRepository {
         step: &AgentRunStep,
         capacity: Option<usize>,
         retain_unread: bool,
+        requeue_output: bool,
         admission_capacity: Option<usize>,
     ) -> Result<AgentRun> {
         let row = DbAgentRun::from_record(next)?;
@@ -838,7 +840,7 @@ impl AgentRunRepository {
                     .execute(connection)
                     .map_err(|_| persistence())?;
             }
-            if let Some(capacity) = capacity.filter(|_| admission_capacity.is_none()) {
+            if requeue_output {
                 if !matches!(current.run.state, RunState::Paused | RunState::Idle)
                     || next.run.state != RunState::Queued
                     || step.kind != RunStepKind::Reconcile
@@ -864,10 +866,6 @@ impl AgentRunRepository {
                     }
                     None => {}
                 }
-                if Self::reserved_output_count(connection)? >= capacity {
-                    return Err(run_error(AgentRunError::OutputRetentionCapacity));
-                }
-                Self::insert_pending_output(connection, run_id)?;
             }
             let last: Option<i64> = agent_run_steps::table
                 .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
@@ -1171,23 +1169,21 @@ impl SqlStore {
         .map_err(typed_store_error)
     }
 
-    pub async fn transition_agent_run_reserving_output(
+    pub async fn transition_agent_run_requeueing_output(
         &self,
         run_id: AgentRunId,
         revision: u64,
         next: AgentRunRecord,
         step: AgentRunStep,
-        capacity: usize,
         retain_unread: bool,
     ) -> Result<AgentRun> {
         self.call(move |connection| {
-            AgentRunRepository::transition_reserving_output(
+            AgentRunRepository::transition_requeueing_output(
                 connection,
                 run_id,
                 revision,
                 &next,
                 &step,
-                capacity,
                 retain_unread,
             )
         })

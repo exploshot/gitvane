@@ -794,7 +794,9 @@ pub enum RunTransition {
     Failed(RunFailure),
     RecoveryBlocked(RunFailure),
     Requeued,
-    RetryAfterLimit,
+    RetryAfterLimit {
+        session_id: Option<CliSessionId>,
+    },
     WaitForAccount {
         reset_at_ms: i64,
         session_id: CliSessionId,
@@ -846,7 +848,7 @@ pub fn apply_run_transition(
             (RecoveryBlocked, RunStepKind::Reconcile)
         }
         (Queued | RecoveryBlocked, RunTransition::Requeued) => (Queued, RunStepKind::Reconcile),
-        (Running, RunTransition::RetryAfterLimit) => (Queued, RunStepKind::Reconcile),
+        (Running, RunTransition::RetryAfterLimit { .. }) => (Queued, RunStepKind::Reconcile),
         (Running, RunTransition::WaitForAccount { .. }) => {
             (WaitingForAccount, RunStepKind::Reconcile)
         }
@@ -930,7 +932,7 @@ pub fn apply_run_transition(
                 next.run.disposition = WorktreeDisposition::Active;
             }
         }
-        RunTransition::RetryAfterLimit => {
+        RunTransition::RetryAfterLimit { session_id } => {
             if next.run.attempt.value() >= MAX_LIMIT_ATTEMPTS {
                 return Err(run_error(AgentRunError::LimitAttemptsExhausted {
                     run_id: next.run.run_id.to_hex(),
@@ -938,6 +940,7 @@ pub fn apply_run_transition(
                 }));
             }
             next.run.attempt = increment_attempt(next.run.attempt)?;
+            next.resume_session_id = session_id.clone();
             next.run.actual_isolation = None;
             next.lease_id = None;
             next.lease_fence = None;

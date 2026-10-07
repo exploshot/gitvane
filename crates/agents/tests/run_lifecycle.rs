@@ -759,10 +759,28 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
 }
 
 #[test]
+fn limit_retry_persists_session_for_queued_dispatch() {
+    let running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    let session_id = CliSessionId::new(CLI_SESSION.to_owned()).expect("session ID");
+    let (queued, _) = apply_run_transition(
+        &running,
+        &RunTransition::RetryAfterLimit { session_id: Some(session_id.clone()) },
+        NEXT_TIME,
+    )
+    .expect("queued retry");
+    assert_eq!(queued.run.state, RunState::Queued);
+    assert_eq!(queued.resume_session_id, Some(session_id));
+}
+
+#[test]
 fn limit_retry_at_attempt_cap_returns_typed_failure() {
     let mut running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
     running.run.attempt = RunAttempt::new(MAX_LIMIT_ATTEMPTS);
-    let result = apply_run_transition(&running, &RunTransition::RetryAfterLimit, NEXT_TIME);
+    let result = apply_run_transition(
+        &running,
+        &RunTransition::RetryAfterLimit { session_id: None },
+        NEXT_TIME,
+    );
     assert!(matches!(
         result,
         Err(Error::AgentRun {

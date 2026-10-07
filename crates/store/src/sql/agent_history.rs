@@ -572,7 +572,7 @@ impl SqlStore {
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                 let removed = diesel::delete(agent_runs::table.filter(agent_runs::run_id.eq_any(&selected)))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                let binding_more = if settings.binding_age_ms.is_some() || settings.max_bindings.is_some() {
+                let binding_more = {
                     let binding_cutoff = match settings.binding_age_ms {
                         Some(age) => now_ms.checked_sub(age).ok_or_else(invalid)?,
                         None => 0,
@@ -582,7 +582,7 @@ impl SqlStore {
                         None => i64::MAX,
                     };
                     let bindings: Vec<RetainedBinding> = diesel::sql_query(
-                        "SELECT run_id, generation FROM (SELECT b.run_id, b.generation, COALESCE(b.released_at_ms, r.updated_at_ms) AS observed_at_ms, ROW_NUMBER() OVER (ORDER BY COALESCE(b.released_at_ms, r.updated_at_ms) DESC, b.run_id DESC, b.generation DESC) AS rank FROM model_pool_bindings b JOIN agent_runs r ON r.run_id = b.run_id WHERE r.state IN (?, ?, ?)) AS candidates WHERE observed_at_ms < ? OR rank > ? ORDER BY observed_at_ms ASC, run_id ASC, generation ASC LIMIT ?",
+                        "SELECT run_id, generation FROM (SELECT b.run_id, b.generation, b.released_at_ms, COALESCE(b.released_at_ms, r.updated_at_ms) AS observed_at_ms, ROW_NUMBER() OVER (PARTITION BY b.released_at_ms IS NULL ORDER BY b.released_at_ms DESC, b.run_id DESC, b.generation DESC) AS rank FROM model_pool_bindings b JOIN agent_runs r ON r.run_id = b.run_id WHERE b.released_at_ms IS NOT NULL OR r.state IN (?, ?, ?)) AS candidates WHERE released_at_ms IS NULL OR released_at_ms < ? OR rank > ? ORDER BY observed_at_ms ASC, run_id ASC, generation ASC LIMIT ?",
                     )
                     .bind::<Text, _>(TERMINAL_COMPLETED)
                     .bind::<Text, _>(TERMINAL_FAILED)
@@ -601,8 +601,6 @@ impl SqlStore {
                             .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                     }
                     more
-                } else {
-                    false
                 };
                 let samples: Vec<RetainedSample> = diesel::sql_query(
                     "SELECT id FROM model_pool_capacity_samples WHERE id NOT IN (SELECT id FROM model_pool_capacity_samples ORDER BY id DESC LIMIT ?) ORDER BY id ASC LIMIT ?",

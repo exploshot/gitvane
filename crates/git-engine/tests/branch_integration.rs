@@ -558,6 +558,12 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
     else {
         panic!("expected retained rebase conflict")
     };
+    assert_ne!(source_path, fixture.path());
+    let source_repository = Repository::open(&source_path).expect("linked source repository");
+    assert_eq!(
+        Path::new(&pause.sequencer_path).parent().and_then(Path::parent),
+        Some(source_repository.path())
+    );
     assert!(!paths.is_empty());
     assert_eq!(paths, vec![FILE]);
     let sessions = git_engine::list_branch_integration_sessions(fixture.path())
@@ -566,13 +572,16 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
     assert_eq!(sessions[0].request.operation, BranchIntegrationOperation::Rebase);
     assert_eq!(sessions[0].pause.as_ref(), Some(&pause));
     let request = fixture.request(MAIN, main, BranchIntegrationOperation::Rebase);
-    let conflicts = git_engine::get_branch_integration_conflicts(
-        fixture.path(),
-        Some(&source_path),
-        &worktree_path,
-        &request,
-        Some(&pause),
-    )
+    let metadata = git_engine::repository_metadata(fixture.path()).expect("repository metadata");
+    let conflicts = git_engine::with_repository_binding(&fixture.path, &metadata, || {
+        git_engine::get_branch_integration_conflicts(
+            fixture.path(),
+            Some(&source_path),
+            &worktree_path,
+            &request,
+            Some(&pause),
+        )
+    })
     .expect("registered conflict read");
     assert_eq!(conflicts.len(), paths.len());
     let forged = git_engine::get_branch_integration_conflicts(
@@ -583,23 +592,30 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
         Some(&pause),
     );
     assert!(matches!(forged, Err(Error::Validation { .. })));
-    git_engine::resolve_branch_integration_conflicts(
-        fixture.path(),
-        Some(&source_path),
-        &worktree_path,
-        &request,
-        Some(&pause),
-        &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
-    )
-    .expect("resolve retained conflict");
-    assert!(
-        git_engine::get_branch_integration_conflicts(
+    git_engine::with_repository_binding(&fixture.path, &metadata, || {
+        git_engine::resolve_branch_integration_conflicts(
             fixture.path(),
             Some(&source_path),
             &worktree_path,
             &request,
             Some(&pause),
+            &[ConflictResolution {
+                path: FILE.to_owned(),
+                choice: ConflictResolutionChoice::Theirs,
+            }],
         )
+    })
+    .expect("resolve retained conflict");
+    assert!(
+        git_engine::with_repository_binding(&fixture.path, &metadata, || {
+            git_engine::get_branch_integration_conflicts(
+                fixture.path(),
+                Some(&source_path),
+                &worktree_path,
+                &request,
+                Some(&pause),
+            )
+        })
         .expect("resolved conflict read")
         .is_empty()
     );
@@ -715,10 +731,27 @@ fn temporary_rebase_abort_prunes_source_worktree() {
     else {
         panic!("expected paused rebase")
     };
-    git_engine::abort_branch_integration_rebase(fixture.path(), &source_path, &request, pause)
-        .expect("abort integration rebase");
+    let sequencer_path = pause.sequencer_path.clone();
+    git_engine::abort_branch_integration_rebase(
+        fixture.path(),
+        &source_path,
+        &request,
+        pause.clone(),
+    )
+    .expect("abort integration rebase");
     assert!(!Path::new(&source_path).exists());
     assert_eq!(tip(&fixture.repository, FEATURE), fixture.feature);
+    let unavailable = git_engine::get_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &sequencer_path,
+        &request,
+        Some(&pause),
+    );
+    assert!(matches!(
+        unavailable,
+        Err(Error::RepositoryPathUnavailable { path }) if path.as_path() == Path::new(&sequencer_path)
+    ));
 }
 
 #[test]

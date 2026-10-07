@@ -1568,7 +1568,13 @@ fn dependency_analyze_compare_and_online_refusal_have_typed_json_and_human_repor
         &["dependency", "corpus", "scan", "--scope", &scope, "--visible", "[]"],
     );
     assert_ne!(code, 0, "{refused}");
-    assert!(refused.to_string().contains("online_scan_disabled"), "{refused}");
+    assert_eq!(refused["status"], "failure");
+    assert_eq!(refused["class"], "refused");
+    assert_eq!(refused["code"], "dependency_insights");
+    assert_eq!(
+        refused["message"],
+        "dependency insights rejected: online dependency scanning is disabled"
+    );
     let (code, status) = json_command(&fixture.path, &data, &["dependency", "corpus", "status"]);
     assert_eq!(code, 0, "{status}");
     common::assert_success(&status, "dependency.corpus.status", "status");

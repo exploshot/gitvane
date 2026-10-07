@@ -575,6 +575,8 @@ async fn queued_conflict_dispatch_returns_unavailable_after_daemon_disconnects()
             .unwrap()
     });
     tokio::time::timeout(SETTLEMENT_DEADLINE, dispatched_signal.notified()).await.unwrap();
+    tokio::time::sleep(SETTLEMENT_CHECK_INTERVAL).await;
+    assert!(!dispatched.is_finished());
     serving.abort();
     tokio::time::timeout(SETTLEMENT_DEADLINE, async {
         while !dispatched.is_finished() {

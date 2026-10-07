@@ -143,11 +143,12 @@ fn register_sequencer_identity(
 
 #[cfg(unix)]
 pub fn verify_retained_rebase_sequencer_identity(
-    common: &Path,
+    source_git_directory: &Path,
     path: &Path,
     directory: &fs::File,
 ) -> Result<bool, Error> {
-    let source = crate::repository::open_repository_directory(common, REBASE_EXECUTE_STEP)?;
+    let source =
+        crate::repository::open_repository_directory(source_git_directory, REBASE_EXECUTE_STEP)?;
     let registration = read_recovery_registration(
         &source,
         &recovery_directory(&source)?.join(registration_name(path)?),
@@ -1046,8 +1047,8 @@ pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, 
     list_registered_recoveries(&source)
 }
 
-pub fn is_retained_rebase_sequencer_path(common_directory: &Path, path: &Path) -> bool {
-    path.parent() == Some(common_directory.join(SEQUENCER_ROOT_DIRECTORY).as_path())
+pub fn is_retained_rebase_sequencer_path(source_git_directory: &Path, path: &Path) -> bool {
+    path.parent() == Some(source_git_directory.join(SEQUENCER_ROOT_DIRECTORY).as_path())
 }
 
 #[cfg(unix)]

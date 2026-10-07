@@ -368,6 +368,19 @@ impl RepositoryScope {
             .and_then(|grant| grant.granted_common.clone()))
     }
 
+    pub fn has_grant_for_common_directory(
+        &self,
+        common_directory: &Path,
+    ) -> shared_errors::Result<bool> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries.entries.values().any(|grant| {
+            grant
+                .granted_metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.common() == common_directory)
+        }))
+    }
+
     pub fn admitted_worktree_for_common_directory(
         &self,
         common_directory: &Path,
@@ -378,7 +391,7 @@ impl RepositoryScope {
         for (entry, granted_metadata) in entries {
             let Some(metadata) = granted_metadata else { continue };
             if metadata.common() != common_directory {
-                if !entry.canonical.is_dir() || !metadata.gitdir().is_dir() {
+                if entry.canonical.is_dir() && !metadata.gitdir().is_dir() {
                     unreadable_grant.get_or_insert_with(|| {
                         shared_errors::Error::RepositoryPathUnavailable {
                             path: common_directory.to_path_buf(),

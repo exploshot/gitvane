@@ -23,7 +23,7 @@ use crate::{
         execute_rebase_with_reflog, list_rebase_recoveries,
     },
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
-    repository::{git_err, open_repository},
+    repository::{git_err, open_repository, with_admitted_worktree},
     validation::validated_oid,
 };
 
@@ -210,8 +210,14 @@ fn current_path(repo: &Repository) -> Result<&Path, Error> {
 }
 
 fn canonical_path(path: &Path) -> Result<PathBuf, Error> {
-    fs::canonicalize(path)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+    fs::canonicalize(path).map_err(|error| {
+        if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+        {
+            Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+        } else {
+            Error::Git { operation: OPERATION, detail: error.to_string() }
+        }
+    })
 }
 
 fn same_path(left: &Path, right: &Path) -> Result<bool, Error> {
@@ -1422,13 +1428,16 @@ pub fn get_branch_integration_conflicts(
     match (source_worktree_path, pause) {
         (Some(source), Some(pause)) => {
             require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
+            with_admitted_worktree(Path::new(source), OPERATION, || {
+                crate::get_merge_conflicts(sequencer_path)
+            })
         }
         (None, None) => {
             require_merge_session(repo_path, sequencer_path, request)?;
+            crate::get_merge_conflicts(sequencer_path)
         }
-        _ => return Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
+        _ => Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
     }
-    crate::get_merge_conflicts(sequencer_path)
 }
 
 pub fn resolve_branch_integration_conflicts(
@@ -1442,11 +1451,14 @@ pub fn resolve_branch_integration_conflicts(
     match (source_worktree_path, pause) {
         (Some(source), Some(pause)) => {
             require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
+            with_admitted_worktree(Path::new(source), OPERATION, || {
+                crate::resolve_merge_conflicts(sequencer_path, resolutions)
+            })
         }
         (None, None) => {
             require_merge_session(repo_path, sequencer_path, request)?;
+            crate::resolve_merge_conflicts(sequencer_path, resolutions)
         }
-        _ => return Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
+        _ => Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
     }
-    crate::resolve_merge_conflicts(sequencer_path, resolutions)
 }

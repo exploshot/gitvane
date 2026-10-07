@@ -255,8 +255,12 @@ pub async fn resolve_local_repository_id_impl(
         &ReviewTabAdmission { store: Arc::clone(store) },
     )
     .await
-    .map_err(IpcError::from)?
-    {
+    .map_err(|error| match error {
+        Error::RepositoryPathUnavailable { .. } => IpcError::repository_path_unavailable(
+            gitvane_core::repository_provider_links::LOCAL_REPOSITORY_NOT_ADMITTED,
+        ),
+        other => IpcError::from(other),
+    })? {
         gitvane_core::repository_provider_links::LocalRepositoryIdResolution::Resolved {
             repo_path,
         } => Ok(repo_path),

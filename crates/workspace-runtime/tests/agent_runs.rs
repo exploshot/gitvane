@@ -1586,7 +1586,10 @@ async fn wait_for_state(
             if run.state == state {
                 break run;
             }
-            notified.await;
+            tokio::select! {
+                () = notified => {}
+                () = tokio::time::sleep(QUEUED_RETRY_WAIT) => {}
+            }
         }
     })
     .await
@@ -6561,7 +6564,8 @@ async fn earlier_queued_run_keeps_global_slot_while_its_lease_awaits_store_admis
             process_config(PROCESS_ARGUMENT),
         )
         .expect("first services")
-        .with_before_store_admission_for_test(Arc::clone(&gate));
+        .with_before_store_admission_for_test(Arc::clone(&gate))
+        .with_owned_command_runs();
         let second_service = RunServices::new(
             Arc::clone(&fixture.scope),
             Arc::clone(&fixture.store),

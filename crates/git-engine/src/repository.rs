@@ -1033,7 +1033,7 @@ pub(crate) fn with_admitted_worktree<T>(
     if path == outer.workdir.as_path() {
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     }
-    if crate::is_retained_rebase_sequencer_path(&outer.metadata.common, &requested) {
+    if crate::is_retained_rebase_sequencer_path(&outer.metadata.gitdir, &requested) {
         #[cfg(unix)]
         {
             let flags = rustix::fs::OFlags::RDONLY
@@ -1046,7 +1046,7 @@ pub(crate) fn with_admitted_worktree<T>(
             );
             crate::verify_retained_rebase_sequencer_directory(&directory)?;
             if !crate::verify_retained_rebase_sequencer_identity(
-                &outer.metadata.common,
+                &outer.metadata.gitdir,
                 &requested,
                 &directory,
             )? {
@@ -1063,7 +1063,7 @@ pub(crate) fn with_admitted_worktree<T>(
             let result = with_repository_binding(&requested, &metadata, action);
             if directory_identity(&requested)? != requested_identity
                 || !crate::verify_retained_rebase_sequencer_identity(
-                    &outer.metadata.common,
+                    &outer.metadata.gitdir,
                     &requested,
                     &directory,
                 )?

@@ -508,6 +508,11 @@ const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
 const START_PULL_REQUEST_IMPL: &str = "start_pull_request_url_impl";
 const REMOTE_BRANCH_REVIEW_SNAPSHOT: &str = "snapshot_remote_branch_review";
 const REMOTE_BRANCH_REVIEW_SNAPSHOT_AT: &str = "snapshot_remote_branch_review_at";
+const REPOSITORY_PROVIDER_LINK_SOURCE: &str = "src/repository_provider_link_commands.rs";
+const CORE_REPOSITORY_PROVIDER_LINK_SOURCE: &str =
+    "../crates/gitvane-core/src/repository_provider_links.rs";
+const LINK_REVIEW_TAB_COMMAND: &str = "link_review_tab_repository";
+const LINK_REVIEW_TAB_IMPL: &str = "link_review_tab_repository_impl";
 const RETAINED_ADMISSION_PAYLOAD_COMMANDS: [&str; 3] =
     [REMOTE_BRANCH_REVIEW_COMMAND, "check_start_pull_request", "start_pull_request_in_browser"];
 const RETAINED_ADMISSION_PAYLOAD_COMMAND_FLOOR: usize = 1;
@@ -914,7 +919,7 @@ fn local_review_and_author_engine_helpers_have_unique_names() {
         "open_author_pull_request",
         "position_author_worktree",
         "create_local_pull_request_impl",
-        "advance_local_pull_request_impl",
+        "open_local_pull_request_impl",
         "list_admitted_local_agent_reviews",
         "settle_admitted_local_agent_suggestion",
     ] {
@@ -3817,6 +3822,23 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     verified_local_check_command(&universe);
     dispatched.insert(RUN_LOCAL_CHECKS_COMMAND.to_owned());
     dispatched.extend(verified_agent_tooling_scoped_commands(&universe));
+    let (link_signature, link_command) =
+        universe.commands.get(LINK_REVIEW_TAB_COMMAND).expect("registered link command");
+    assert!(takes_repository_path(link_signature));
+    let Some(syn::Stmt::Expr(Expr::Await(link_await), None)) = link_command.stmts.last() else {
+        panic!("link command must await its admitted implementation");
+    };
+    let Expr::Call(link_call) = link_await.base.as_ref() else {
+        panic!("link command must call its admitted implementation");
+    };
+    assert_eq!(called_name(&link_call.func).as_deref(), Some(LINK_REVIEW_TAB_IMPL));
+    assert!(link_call.args.first().is_some_and(|path| forwards_binding(path, "repo_path")));
+    let link_module = parse(REPOSITORY_PROVIDER_LINK_SOURCE);
+    let link_functions = free_functions(&link_module);
+    let link_impl = link_functions.get(LINK_REVIEW_TAB_IMPL).expect("link implementation");
+    assert!(EngineScan::of_block(&link_impl.block).dispatches);
+    assert!(history_call_names(&link_impl.block).contains(STACK_MUTATION_HELPER));
+    dispatched.insert(LINK_REVIEW_TAB_COMMAND.to_owned());
 
     let unscoped: Vec<&String> = scoped.difference(&dispatched).collect();
     assert!(
@@ -4152,8 +4174,13 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             .get(REMOTE_BRANCH_REVIEW_SNAPSHOT_AT)
             .unwrap_or_else(|| panic!("{REMOTE_BRANCH_REVIEW_SNAPSHOT_AT} is not defined"));
         let snapshot_calls = history_call_names(&snapshot_at.block);
+        assert!(snapshot_calls.contains(REMOTE_BRANCH_REVIEW_SNAPSHOT_AT));
+        let core_links = parse(CORE_REPOSITORY_PROVIDER_LINK_SOURCE);
+        let core_helpers = free_functions(&core_links);
+        let core_snapshot =
+            core_helpers.get(REMOTE_BRANCH_REVIEW_SNAPSHOT_AT).expect("core snapshot helper");
         assert!(
-            snapshot_calls.contains("capture_remote_tracking_snapshot"),
+            history_call_names(&core_snapshot.block).contains("capture_remote_tracking_snapshot"),
             "{REMOTE_BRANCH_REVIEW_SNAPSHOT_AT} must read the selected tracking ref through git-engine"
         );
     }

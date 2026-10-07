@@ -40,6 +40,7 @@ struct Fixture {
     repository: common::Fixture,
     runtime: tempfile::TempDir,
     store: Arc<store::SqlStore>,
+    services: Arc<RunServices>,
     server: JoinHandle<()>,
 }
 
@@ -95,6 +96,7 @@ async fn fixture() -> Fixture {
         Arc::clone(&store),
     )));
     services.reconcile().await.unwrap();
+    let services = Arc::new(services);
     let binding = DaemonReadBinding::with_repositories(
         scope,
         scheduler,
@@ -103,7 +105,7 @@ async fn fixture() -> Fixture {
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap()
-    .with_agent_runs(Arc::new(services));
+    .with_agent_runs(Arc::clone(&services));
     let server = Arc::new(
         RemoteServer::new(
             binding,
@@ -123,7 +125,7 @@ async fn fixture() -> Fixture {
             });
         }
     });
-    Fixture { repository, runtime, store, server: serving }
+    Fixture { repository, runtime, store, services, server: serving }
 }
 
 async fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
@@ -223,6 +225,8 @@ async fn daemon_socket_starts_lists_replays_pauses_resumes_and_cancels_cli_run()
     .await;
     let paused: AgentRun = serde_json::from_value(paused["result"].clone()).unwrap();
     assert_eq!(paused.state, RunState::Paused);
+    fixture.services.read_validated_output(run_id).await.unwrap();
+    assert!(!fixture.store.agent_run_has_unread_output(run_id).await.unwrap());
     let resumed = call_bare(
         &fixture,
         &[

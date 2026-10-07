@@ -14,7 +14,9 @@ use shared_types::agent_tooling::CliSessionId;
 
 use crate::sql::bus::sync_session_principal;
 use crate::sql::error::write_transaction;
-use crate::sql::schema::{agent_run_steps, agent_run_unread_output, agent_runs};
+use crate::sql::schema::{
+    agent_run_process_identity, agent_run_steps, agent_run_unread_output, agent_runs,
+};
 use crate::sql::tables::AGENT_RUNS_TABLE;
 use crate::sql::worker::SqlStore;
 
@@ -28,6 +30,10 @@ const CURSOR_SEPARATOR: char = ':';
 const MAX_CURSOR_BYTES: usize = 64;
 const MAX_TASK_REF_BYTES: usize = 4096;
 const MAX_METADATA_BYTES: usize = 4096;
+const MAX_PROCESS_IDENTITY_BYTES: usize = 4096;
+const PROCESS_IDENTITY_OPERATION: &str = "agent_run_process_identity";
+const PROCESS_EXIT_UNOBSERVED: i32 = 0;
+const PROCESS_EXIT_OBSERVED: i32 = 1;
 const INSERT_OPERATION: &str = "agent_run_insert";
 const TRANSITION_OPERATION: &str = "agent_run_transition";
 const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
@@ -74,6 +80,22 @@ pub struct AgentRunRecord {
 pub struct AgentRunRecordPage {
     pub rows: Vec<AgentRunRecord>,
     pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRunProcessIdentity {
+    pub identity_json: Option<String>,
+    pub observed_exit: bool,
+}
+
+#[derive(Queryable, Insertable)]
+#[diesel(table_name = agent_run_process_identity)]
+struct DbAgentRunProcessIdentity {
+    run_id: String,
+    attempt: i64,
+    fence: i64,
+    identity_json: Option<String>,
+    observed_exit: i32,
 }
 
 #[derive(Debug, Clone, Queryable, Insertable, AsChangeset)]
@@ -464,6 +486,181 @@ fn page(rows: Vec<DbAgentRun>, limit: u32) -> Result<AgentRunPage> {
 pub struct AgentRunRepository;
 
 impl AgentRunRepository {
+    fn check_process_attempt(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: u64,
+    ) -> Result<()> {
+        let current = Self::get(connection, run_id)?;
+        if current.run.attempt != attempt || current.lease_fence != Some(fence) {
+            return Err(invalid_request());
+        }
+        Ok(())
+    }
+
+    pub fn record_process_identity(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: u64,
+        identity_json: &str,
+    ) -> Result<()> {
+        if identity_json.is_empty() || identity_json.len() > MAX_PROCESS_IDENTITY_BYTES {
+            return Err(invalid_request());
+        }
+        write_transaction(connection, PROCESS_IDENTITY_OPERATION, AGENT_RUNS_TABLE, |connection| {
+            Self::check_process_attempt(connection, run_id, attempt, fence)?;
+            let key = run_id.to_hex();
+            let attempt_number = positive_i64(attempt.value())?;
+            let fence_number = positive_i64(fence)?;
+            let prior = agent_run_process_identity::table
+                .find(&key)
+                .first::<DbAgentRunProcessIdentity>(connection)
+                .optional()
+                .map_err(|_| persistence())?;
+            if prior
+                .as_ref()
+                .is_some_and(|row| row.attempt == attempt_number && row.fence == fence_number)
+            {
+                return Err(invalid_request());
+            }
+            diesel::delete(agent_run_process_identity::table.find(&key))
+                .execute(connection)
+                .map_err(|_| persistence())?;
+            diesel::insert_into(agent_run_process_identity::table)
+                .values(DbAgentRunProcessIdentity {
+                    run_id: key,
+                    attempt: attempt_number,
+                    fence: fence_number,
+                    identity_json: Some(identity_json.to_owned()),
+                    observed_exit: PROCESS_EXIT_UNOBSERVED,
+                })
+                .execute(connection)
+                .map_err(|_| persistence())?;
+            Ok(())
+        })
+    }
+
+    pub fn record_process_exit(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: u64,
+    ) -> Result<()> {
+        write_transaction(connection, PROCESS_IDENTITY_OPERATION, AGENT_RUNS_TABLE, |connection| {
+            Self::check_process_attempt(connection, run_id, attempt, fence)?;
+            let key = run_id.to_hex();
+            let row = agent_run_process_identity::table
+                .find(&key)
+                .first::<DbAgentRunProcessIdentity>(connection)
+                .optional()
+                .map_err(|_| persistence())?;
+            match row {
+                Some(row)
+                    if row.attempt == positive_i64(attempt.value())?
+                        && row.fence == positive_i64(fence)? =>
+                {
+                    diesel::update(agent_run_process_identity::table.find(&key))
+                        .set(agent_run_process_identity::observed_exit.eq(PROCESS_EXIT_OBSERVED))
+                        .execute(connection)
+                        .map_err(|_| persistence())?;
+                }
+                Some(_) => return Err(invalid_request()),
+                None => {
+                    diesel::insert_into(agent_run_process_identity::table)
+                        .values(DbAgentRunProcessIdentity {
+                            run_id: key,
+                            attempt: positive_i64(attempt.value())?,
+                            fence: positive_i64(fence)?,
+                            identity_json: None,
+                            observed_exit: PROCESS_EXIT_OBSERVED,
+                        })
+                        .execute(connection)
+                        .map_err(|_| persistence())?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn get_process_identity(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: u64,
+    ) -> Result<Option<AgentRunProcessIdentity>> {
+        let row = agent_run_process_identity::table
+            .find(run_id.to_hex())
+            .first::<DbAgentRunProcessIdentity>(connection)
+            .optional()
+            .map_err(|_| persistence())?;
+        let attempt_number = positive_i64(attempt.value())?;
+        let fence_number = positive_i64(fence)?;
+        Ok(row.filter(|row| row.attempt == attempt_number && row.fence == fence_number).map(
+            |row| AgentRunProcessIdentity {
+                identity_json: row.identity_json,
+                observed_exit: row.observed_exit == PROCESS_EXIT_OBSERVED,
+            },
+        ))
+    }
+
+    pub fn list_terminal_direct_process_identities(
+        connection: &mut SqliteConnection,
+        after: Option<AgentRunId>,
+        limit: u32,
+    ) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
+        let mut query = agent_run_process_identity::table
+            .inner_join(agent_runs::table)
+            .filter(agent_runs::required_isolation.eq(encode(&IsolationClass::DirectProcess)?))
+            .filter(agent_runs::state.eq_any([
+                encode(&RunState::Completed)?,
+                encode(&RunState::Failed)?,
+                encode(&RunState::Cancelled)?,
+                encode(&RunState::Paused)?,
+            ]))
+            .into_boxed();
+        if let Some(after) = after {
+            query = query.filter(agent_run_process_identity::run_id.gt(after.to_hex()));
+        }
+        let rows: Vec<(String, i64, i64)> = query
+            .select((
+                agent_run_process_identity::run_id,
+                agent_run_process_identity::attempt,
+                agent_run_process_identity::fence,
+            ))
+            .order(agent_run_process_identity::run_id.asc())
+            .limit(page_limit(limit)? - i64::from(PAGE_PROBE))
+            .load(connection)
+            .map_err(|_| persistence())?;
+        rows.into_iter()
+            .map(|(run_id, attempt, fence)| {
+                Ok((
+                    AgentRunId::try_from(run_id).map_err(|_| persistence())?,
+                    RunAttempt::new(positive_u64(attempt)?),
+                    positive_u64(fence)?,
+                ))
+            })
+            .collect()
+    }
+
+    pub fn clear_process_identity(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: u64,
+    ) -> Result<()> {
+        diesel::delete(
+            agent_run_process_identity::table
+                .find(run_id.to_hex())
+                .filter(agent_run_process_identity::attempt.eq(positive_i64(attempt.value())?))
+                .filter(agent_run_process_identity::fence.eq(positive_i64(fence)?)),
+        )
+        .execute(connection)
+        .map_err(|_| persistence())?;
+        Ok(())
+    }
+
     pub fn unread_output_count(connection: &mut SqliteConnection) -> Result<usize> {
         let count: i64 = agent_run_unread_output::table
             .filter(agent_run_unread_output::state.eq(OUTPUT_UNREAD))
@@ -1054,6 +1251,77 @@ fn retires_bus_recipients(current: &AgentRunRecord, next: &AgentRunRecord) -> bo
 }
 
 impl SqlStore {
+    pub async fn list_terminal_direct_process_identities(
+        &self,
+        after: Option<AgentRunId>,
+        limit: u32,
+    ) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
+        self.call(move |connection| {
+            AgentRunRepository::list_terminal_direct_process_identities(connection, after, limit)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn record_agent_run_process_identity(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: u64,
+        identity_json: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            AgentRunRepository::record_process_identity(
+                connection,
+                run_id,
+                attempt,
+                fence,
+                &identity_json,
+            )
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn record_agent_run_process_exit(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: u64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            AgentRunRepository::record_process_exit(connection, run_id, attempt, fence)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn get_agent_run_process_identity(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: u64,
+    ) -> Result<Option<AgentRunProcessIdentity>> {
+        self.call(move |connection| {
+            AgentRunRepository::get_process_identity(connection, run_id, attempt, fence)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn clear_agent_run_process_identity(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: u64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            AgentRunRepository::clear_process_identity(connection, run_id, attempt, fence)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
     pub async fn pending_agent_run_inbox_wake(
         &self,
         run_id: AgentRunId,

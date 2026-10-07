@@ -18,9 +18,12 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000089";
+const LATEST_VERSION: &str = "00000000000091";
 const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000087";
 const SESSION_INBOX_VERSION: &str = "00000000000088";
+const PROCESS_IDENTITY_PREVIOUS_VERSION: &str = "00000000000089";
+const PROCESS_IDENTITY_VERSION: &str = "00000000000091";
+const RESERVED_MIGRATION_VERSION: &str = "00000000000090";
 const WAITING_PREVIOUS_VERSION: &str = "00000000000082";
 const WAITING_VERSION: &str = "00000000000083";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
@@ -246,6 +249,31 @@ fn queued_cancel_and_admission_each_settle_in_one_conditional_transition() {
     assert_eq!(second_steps[1].run_state, RunState::Preparing);
 }
 const RETIRED_DELIVERY_COUNT: i64 = 3;
+
+#[test]
+fn process_identity_migration_91_is_additive_and_reversible() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let versions = applied_migration_versions(&mut connection);
+    assert_eq!(versions.len(), MIGRATION_COUNT);
+    assert!(!versions.iter().any(|version| version == RESERVED_MIGRATION_VERSION));
+    revert_after(&mut connection, PROCESS_IDENTITY_PREVIOUS_VERSION);
+    let before_tables = user_table_names(&mut connection);
+    assert!(!before_tables.is_empty());
+    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &run).expect("insert prior run");
+    let applied = connection.run_next_migration(MIGRATIONS).expect("process identity migration");
+    assert_eq!(applied.to_string(), PROCESS_IDENTITY_VERSION);
+    assert_eq!(user_table_names(&mut connection).len(), before_tables.len() + 1);
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
+        run
+    );
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert process identity");
+    assert_eq!(reverted.to_string(), PROCESS_IDENTITY_VERSION);
+    assert_eq!(user_table_names(&mut connection), before_tables);
+    assert_eq!(AgentRunRepository::get(&mut connection, run.run.run_id).expect("run remains"), run);
+}
 
 #[test]
 fn waiting_migration_83_is_additive_and_reversible() {

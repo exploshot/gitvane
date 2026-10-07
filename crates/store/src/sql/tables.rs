@@ -1,6 +1,7 @@
 pub const SQL_RECORD_SUBJECT: &str = "sql_record";
 pub const SQL_DATABASE_SUBJECT: &str = "sql_database";
 pub const AGENT_RUNS_TABLE: &str = "agent_runs";
+pub const AGENT_RUN_PROCESS_IDENTITY_TABLE: &str = "agent_run_process_identity";
 pub const AGENT_ARTIFACTS_TABLE: &str = "agent_artifacts";
 pub const AGENT_RUN_STEPS_TABLE: &str = "agent_run_steps";
 pub const AGENT_RUN_PROVENANCE_TABLE: &str = "agent_run_provenance";
@@ -93,12 +94,13 @@ pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
 pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
-pub const SQL_TABLE_NAMES: [&str; 92] = [
+pub const SQL_TABLE_NAMES: [&str; 93] = [
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,
     MCP_TOOL_APPROVALS_TABLE,
     AGENT_RUNS_TABLE,
+    AGENT_RUN_PROCESS_IDENTITY_TABLE,
     AGENT_ARTIFACTS_TABLE,
     MODEL_ACCOUNT_POOL_TABLE,
     MODEL_POOL_BINDINGS_TABLE,

@@ -2,7 +2,7 @@
 
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, MicroVmBackendHandle,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
 };
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result,
@@ -102,7 +102,8 @@ impl AgentRunner for RunnerLostRecoveryRunner {
         &self,
         run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
         Box::pin(async move {
             Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
         })
@@ -128,10 +129,13 @@ impl AgentRunner for ProvenDeadRunner {
 
     fn recover_lost(
         &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Fenced) })
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async move {
+            Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+        })
     }
 }
 
@@ -160,8 +164,9 @@ impl AgentRunner for UnconfirmedStartRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -190,8 +195,9 @@ impl AgentRunner for FailingRunner {
         &self,
         run_id: AgentRunId,
         attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        self.direct.recover_lost(run_id, attempt)
+        fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        self.direct.recover_lost(run_id, attempt, fence)
     }
 }
 
@@ -217,8 +223,9 @@ impl AgentRunner for RecordingRunner {
         &self,
         run_id: AgentRunId,
         attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        self.direct.recover_lost(run_id, attempt)
+        fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        self.direct.recover_lost(run_id, attempt, fence)
     }
 }
 
@@ -270,7 +277,7 @@ async fn fixture_with_argument(argument: &str) -> Fixture {
         .expect("launch");
     let inputs = Arc::new(Mutex::new(Vec::new()));
     let runner = Arc::new(RecordingRunner {
-        direct: DirectProcessRunner::new(Arc::clone(&leases)),
+        direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)),
         inputs: Arc::clone(&inputs),
     });
     let services = RunServices::new(
@@ -516,7 +523,10 @@ async fn unread_prior_attempt_output_refuses_resume_after_restart() {
             fixture.launch.clone(),
         )
         .expect("restarted services")
-        .with_runner_for_test(Arc::new(DirectProcessRunner::new(Arc::clone(&fixture.leases))));
+        .with_runner_for_test(Arc::new(DirectProcessRunner::new(
+            Arc::clone(&fixture.leases),
+            Arc::clone(&fixture.store),
+        )));
         assert!(matches!(
             restarted.resume(run.run_id, paused.revision).await,
             Err(Error::AgentRun { reason: AgentRunError::OutputUnread { .. } })
@@ -591,7 +601,10 @@ async fn failed_start_releases_pending_capacity_without_unread_output() {
         const RECOVERED_CAPACITY: usize = 1;
         let fixture = fixture().await;
         let services = fixture.services.clone().with_runner_for_test(Arc::new(FailingRunner {
-            direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+            direct: DirectProcessRunner::new(
+                Arc::clone(&fixture.leases),
+                Arc::clone(&fixture.store),
+            ),
         }));
         let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
         assert!(matches!(
@@ -623,7 +636,10 @@ async fn unconfirmed_start_retains_output_capacity_without_safe_recovery() {
         let fixture = fixture().await;
         let services =
             fixture.services.clone().with_runner_for_test(Arc::new(UnconfirmedStartRunner {
-                direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+                direct: DirectProcessRunner::new(
+                    Arc::clone(&fixture.leases),
+                    Arc::clone(&fixture.store),
+                ),
             }));
         let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
         assert!(matches!(
@@ -653,7 +669,10 @@ async fn unconfirmed_start_retains_output_capacity_without_safe_recovery() {
         )
         .expect("restart")
         .with_runner_for_test(Arc::new(ProvenDeadRunner {
-            direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+            direct: DirectProcessRunner::new(
+                Arc::clone(&fixture.leases),
+                Arc::clone(&fixture.store),
+            ),
         }));
         restarted.reconcile().await.expect("dead runner reconciliation");
         assert_eq!(
@@ -706,7 +725,10 @@ async fn cancelled_resume_before_transition_leaves_paused_capacity_free() {
             fixture.launch.clone(),
         )
         .expect("restart")
-        .with_runner_for_test(Arc::new(DirectProcessRunner::new(Arc::clone(&fixture.leases))));
+        .with_runner_for_test(Arc::new(DirectProcessRunner::new(
+            Arc::clone(&fixture.leases),
+            Arc::clone(&fixture.store),
+        )));
         restarted.reconcile().await.expect("reconcile");
         let resumed =
             restarted.resume(run.run_id, paused.revision).await.expect("resume after restart");
@@ -748,7 +770,10 @@ async fn cancelled_resume_after_transition_recovers_queued_reservation() {
         )
         .expect("restart")
         .with_runner_for_test(Arc::new(ProvenDeadRunner {
-            direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+            direct: DirectProcessRunner::new(
+                Arc::clone(&fixture.leases),
+                Arc::clone(&fixture.store),
+            ),
         }));
         restarted.reconcile().await.expect("reconcile");
         let running = tokio::time::timeout(SETTLEMENT_DEADLINE, async {
@@ -803,7 +828,10 @@ async fn cancelled_resume_requeues_when_runner_has_no_recovery_record() {
         )
         .expect("restart")
         .with_runner_for_test(Arc::new(RunnerLostRecoveryRunner {
-            direct: DirectProcessRunner::new(Arc::clone(&fixture.leases)),
+            direct: DirectProcessRunner::new(
+                Arc::clone(&fixture.leases),
+                Arc::clone(&fixture.store),
+            ),
         }));
         restarted.reconcile().await.expect("reconcile");
         let running = tokio::time::timeout(SETTLEMENT_DEADLINE, async {

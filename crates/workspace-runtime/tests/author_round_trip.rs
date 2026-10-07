@@ -2,7 +2,7 @@
 
 use agents::{
     AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, RunContext, RunHandle,
-    RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
 };
 use git_engine::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
@@ -193,8 +193,9 @@ impl AgentRunner for CommittingRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

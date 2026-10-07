@@ -1,10 +1,10 @@
 use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
-    advisory_corpus_pointer, agent_artifacts, agent_run_inbox_wakes, agent_run_provenance,
-    agent_run_steps, agent_run_unread_output, agent_runs, agent_tool_calls, bus_clock_state,
-    bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor,
-    bus_threads, conditional_request_validator, conflict_agent_drafts,
+    advisory_corpus_pointer, agent_artifacts, agent_run_inbox_wakes, agent_run_process_identity,
+    agent_run_provenance, agent_run_steps, agent_run_unread_output, agent_runs, agent_tool_calls,
+    bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals,
+    bus_retention_cursor, bus_threads, conditional_request_validator, conflict_agent_drafts,
     dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
     durable_app_settings, durable_authorized_repositories, durable_import_completion,
     durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
@@ -104,6 +104,20 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(Option<i64>, Option<String>)>(&mut connection)
         .expect("agent run wait projection");
     assert!(run_wait_rows.is_empty());
+    covered += 1;
+
+    let process_identity_rows = agent_run_process_identity::table
+        .select((
+            agent_run_process_identity::run_id,
+            agent_run_process_identity::attempt,
+            agent_run_process_identity::fence,
+            agent_run_process_identity::identity_json,
+            agent_run_process_identity::observed_exit,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64, i64, Option<String>, i32)>(&mut connection)
+        .expect("agent run process identity projection");
+    assert!(process_identity_rows.is_empty());
     covered += 1;
 
     let unread_output_rows = agent_run_unread_output::table

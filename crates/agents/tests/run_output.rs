@@ -4,21 +4,30 @@ use agents::microvm::protocol::{
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseResult, LeaseService,
     MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunnerControlFrame,
-    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport, RunnerStopVerdict,
-    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport, SystemLeaseClock,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, process_identity_json_for_test,
 };
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
 use git_engine::AgentWorktreeIdentity;
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, WorkerError,
+    WorkerProcessWaitError,
+};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, WorktreeId,
+    AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunGroupId,
+    RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::microvm::{
     EventBytes, GuestExit, MAX_SESSION_EVENT_BYTES, SessionEvent, TeardownReport,
 };
+use shared_types::remote_workers::WorkerOutcome;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use store::{AgentRunRecord, SqlStore, open_app_sql_store, open_peer_sql_store, sql_database_path};
 use tokio::sync::{mpsc, watch};
 
 const FIRST_INPUT: &str = "review one";
@@ -28,6 +37,7 @@ const STDERR: &[u8] = b"diagnostic";
 const INVALID_DIRECT_OUTPUT: &[u8] = &[0xff, 0xfe];
 const INVALID_DIRECT_SCRIPT: &str = "printf '\\377\\376'; cat >/dev/null";
 const SHELL_COMMAND: &str = "-c";
+const IDENTITY_DIRECT_SCRIPT: &str = "/bin/cat >/dev/null; /bin/sleep 2";
 const FIRST_SEQUENCE: u64 = 1;
 const SECOND_SEQUENCE: u64 = 2;
 const THIRD_SEQUENCE: u64 = 3;
@@ -45,6 +55,64 @@ const HEARTBEAT: Duration = Duration::from_secs(1);
 const EXECUTABLE: &str = "/bin/sh";
 const OWNER: &str = "agent";
 const TASK: &str = "task";
+const PROCESS_GROUP: &str = "direct-process-output";
+const FIRST_TIME: i64 = 1;
+const NEXT_TIME: i64 = 2;
+const CLEAR_OBSERVED_EXIT: &str = "UPDATE agent_run_process_identity SET observed_exit = 0 WHERE run_id = ? AND attempt = ? AND fence = ?";
+const RECOVERY_WAIT: Duration = Duration::from_secs(10);
+const REUSED_PID_SCRIPT: &str = "/bin/cat >/dev/null; /bin/sleep 30";
+const UNRELATED_SLEEP_SECONDS: &str = "30";
+const STALE_PROCESS_START_TIME: u64 = 1;
+const LEADER_EXIT_CODE: u8 = 0;
+const REPLACE_PROCESS_IDENTITY: &str = "UPDATE agent_run_process_identity SET identity_json = ? WHERE run_id = ? AND attempt = ? AND fence = ?";
+
+async fn prepare_direct_run(store: &SqlStore, context: &RunContext) {
+    let run_id = context.run_id;
+    let queued = AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new(PROCESS_GROUP.to_owned()).expect("group"),
+            repository_id: context.worktree.repository_id.clone(),
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::DirectProcess,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: FIRST_TIME,
+            updated_at_ms: FIRST_TIME,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: TASK.to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    };
+    store.insert_agent_run(queued.clone()).await.expect("queued process run");
+    let (prepared, step) = agents::apply_run_transition(
+        &queued,
+        &agents::RunTransition::Prepare {
+            lease_id: context.worktree.admin_identity.clone(),
+            fence: context.lease_fence,
+            owner_instance_id: context.owner.clone(),
+        },
+        NEXT_TIME,
+    )
+    .expect("prepare process run");
+    store
+        .transition_agent_run(run_id, queued.run.revision, prepared, step)
+        .await
+        .expect("persist prepared run");
+}
 
 struct Authority(PathBuf);
 
@@ -211,8 +279,9 @@ impl AgentRunner for RecordingRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -304,6 +373,7 @@ async fn cancellation_closes_stream_with_terminal_evidence() {
 #[tokio::test]
 async fn direct_run_preserves_invalid_utf8_output_bytes() {
     let directory = tempfile::tempdir().expect("worktree");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
     let path = directory.path().canonicalize().expect("canonical worktree");
     let service = Arc::new(
         LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
@@ -321,7 +391,8 @@ async fn direct_run_preserves_invalid_utf8_output_bytes() {
         )
         .expect("profile"),
     );
-    let runner = DirectProcessRunner::new(service);
+    prepare_direct_run(&store, &context).await;
+    let runner = DirectProcessRunner::new(service, store);
     let handle = runner.start(context).await.expect("direct run");
     let mut stream = handle.take_output().await.expect("take output");
     let mut bytes = Vec::new();
@@ -334,6 +405,305 @@ async fn direct_run_preserves_invalid_utf8_output_bytes() {
     }
     assert_eq!(bytes.as_slice(), INVALID_DIRECT_OUTPUT);
     assert_eq!(stream.recv().await.expect("closed"), None);
+}
+
+#[tokio::test]
+async fn direct_process_identity_proves_a_dead_attempt_after_runner_restart() {
+    tokio::time::timeout(RECOVERY_WAIT, async {
+        let directory = tempfile::tempdir().expect("worktree");
+        let path = directory.path().canonicalize().expect("canonical worktree");
+        let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+        let service = Arc::new(
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        );
+        let mut context = context(&path, FIRST_INPUT, 8);
+        context.worktree_handle =
+            service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
+        context.required_isolation = IsolationClass::DirectProcess;
+        context.launch.profile = Arc::new(
+            WorkerProcessProfile::new(
+                PathBuf::from(EXECUTABLE),
+                vec![SHELL_COMMAND.into(), IDENTITY_DIRECT_SCRIPT.into()],
+                Vec::new(),
+            )
+            .expect("profile"),
+        );
+        prepare_direct_run(&store, &context).await;
+        let run_id = context.run_id;
+        let attempt = context.attempt;
+        let fence = context.lease_fence;
+        let runner = DirectProcessRunner::new(service, Arc::clone(&store));
+        let handle = runner.start(context).await.expect("direct run");
+        let live_probe = DirectProcessRunner::new(
+            Arc::new(
+                LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                    .expect("probe leases"),
+            ),
+            Arc::clone(&store),
+        );
+        assert!(
+            live_probe
+                .recover_lost(run_id, attempt, fence)
+                .await
+                .expect("live process probe")
+                .is_none()
+        );
+        drop(live_probe);
+        let mut output = handle.take_output().await.expect("output");
+        loop {
+            if matches!(
+                output.recv().await.expect("output frame"),
+                Some(RunnerOutputFrame::Terminal(_))
+            ) {
+                break;
+            }
+        }
+        loop {
+            let proof = store
+                .get_agent_run_process_identity(run_id, attempt, fence.get())
+                .await
+                .expect("persisted proof")
+                .expect("identity row");
+            if proof.observed_exit {
+                assert!(proof.identity_json.is_some());
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let mut connection = store::open_migrated(&sql_database_path(directory.path()))
+            .expect("test database connection");
+        let changed = diesel::sql_query(CLEAR_OBSERVED_EXIT)
+            .bind::<Text, _>(run_id.to_hex())
+            .bind::<BigInt, _>(RUN_ATTEMPT as i64)
+            .bind::<BigInt, _>(RUN_FENCE as i64)
+            .execute(&mut connection)
+            .expect("simulate exit observation lost in crash");
+        assert_eq!(changed, 1);
+        drop(connection);
+        drop(output);
+        drop(handle);
+        drop(runner);
+        drop(store);
+        let reopened = Arc::new(open_peer_sql_store(directory.path()).expect("reopened store"));
+        let fresh_leases = Arc::new(
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("fresh leases"),
+        );
+        let fresh = DirectProcessRunner::new(fresh_leases, reopened);
+        let recovered = fresh
+            .recover_lost(run_id, attempt, fence)
+            .await
+            .expect("recovery proof")
+            .expect("dead process identity proves exit");
+        assert!(recovered.matches_attempt(run_id, attempt, fence));
+        assert!(
+            fresh
+                .recover_lost(run_id, RunAttempt::new(attempt.value() + 1), fence)
+                .await
+                .expect("different attempt lookup")
+                .is_none()
+        );
+    })
+    .await
+    .expect("recovery deadline");
+}
+
+#[tokio::test]
+async fn direct_runner_reused_pid_with_different_start_time_proves_old_attempt_stopped() {
+    tokio::time::timeout(RECOVERY_WAIT, async {
+        let directory = tempfile::tempdir().expect("worktree");
+        let path = directory.path().canonicalize().expect("canonical worktree");
+        let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+        let service = Arc::new(
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        );
+        let mut context = context(&path, FIRST_INPUT, 8);
+        context.worktree_handle =
+            service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
+        context.required_isolation = IsolationClass::DirectProcess;
+        context.launch.profile = Arc::new(
+            WorkerProcessProfile::new(
+                PathBuf::from(EXECUTABLE),
+                vec![SHELL_COMMAND.into(), REUSED_PID_SCRIPT.into()],
+                Vec::new(),
+            )
+            .expect("profile"),
+        );
+        prepare_direct_run(&store, &context).await;
+        let run_id = context.run_id;
+        let attempt = context.attempt;
+        let fence = context.lease_fence;
+        let runner = DirectProcessRunner::new(service, Arc::clone(&store));
+        let handle = runner.start(context).await.expect("direct run");
+        let recorded = store
+            .get_agent_run_process_identity(run_id, attempt, fence.get())
+            .await
+            .expect("persisted identity")
+            .expect("identity row");
+        assert!(!recorded.observed_exit);
+        assert!(recorded.identity_json.is_some());
+        let mut unrelated = Command::new("/bin/sleep")
+            .arg(UNRELATED_SLEEP_SECONDS)
+            .spawn()
+            .expect("unrelated live process");
+        let mut identity: serde_json::Value = serde_json::from_str(
+            &process_identity_json_for_test(unrelated.id()).expect("live identity"),
+        )
+        .expect("live process identity");
+        let mut connection = store::open_migrated(&sql_database_path(directory.path()))
+            .expect("test database connection");
+        let changed = diesel::sql_query(REPLACE_PROCESS_IDENTITY)
+            .bind::<Text, _>(identity.to_string())
+            .bind::<Text, _>(run_id.to_hex())
+            .bind::<BigInt, _>(RUN_ATTEMPT as i64)
+            .bind::<BigInt, _>(RUN_FENCE as i64)
+            .execute(&mut connection)
+            .expect("simulate live PID with matching start time");
+        assert_eq!(changed, 1);
+        let fresh = DirectProcessRunner::new(
+            Arc::new(
+                LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                    .expect("probe leases"),
+            ),
+            Arc::clone(&store),
+        );
+        assert!(
+            fresh
+                .recover_lost(run_id, attempt, fence)
+                .await
+                .expect("matching start time probe")
+                .is_none()
+        );
+        identity["start_time"] = serde_json::Value::from(STALE_PROCESS_START_TIME);
+        let changed = diesel::sql_query(REPLACE_PROCESS_IDENTITY)
+            .bind::<Text, _>(identity.to_string())
+            .bind::<Text, _>(run_id.to_hex())
+            .bind::<BigInt, _>(RUN_ATTEMPT as i64)
+            .bind::<BigInt, _>(RUN_FENCE as i64)
+            .execute(&mut connection)
+            .expect("simulate reused PID with different start time");
+        assert_eq!(changed, 1);
+        drop(connection);
+        let proof = fresh
+            .recover_lost(run_id, attempt, fence)
+            .await
+            .expect("reused PID probe")
+            .expect("old attempt stopped despite live reused PID");
+        assert!(proof.matches_attempt(run_id, attempt, fence));
+        assert!(unrelated.try_wait().expect("unrelated status").is_none());
+        unrelated.kill().expect("stop unrelated process");
+        unrelated.wait().expect("reap unrelated process");
+        runner.stop(&handle).await.expect("stop direct run");
+    })
+    .await
+    .expect("recovery deadline");
+}
+
+#[tokio::test]
+async fn wait_error_with_leader_outcome_retains_live_process_identity() {
+    tokio::time::timeout(RECOVERY_WAIT, async {
+        let directory = tempfile::tempdir().expect("worktree");
+        let path = directory.path().canonicalize().expect("canonical worktree");
+        let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+        let service = Arc::new(
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        );
+        let mut context = context(&path, FIRST_INPUT, 8);
+        context.worktree_handle =
+            service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
+        context.required_isolation = IsolationClass::DirectProcess;
+        context.launch.profile = Arc::new(
+            WorkerProcessProfile::new(
+                PathBuf::from(EXECUTABLE),
+                vec![SHELL_COMMAND.into(), REUSED_PID_SCRIPT.into()],
+                Vec::new(),
+            )
+            .expect("profile"),
+        );
+        prepare_direct_run(&store, &context).await;
+        let run_id = context.run_id;
+        let attempt = context.attempt;
+        let fence = context.lease_fence;
+        let runner = DirectProcessRunner::new(service, Arc::clone(&store));
+        let handle = runner.start(context).await.expect("direct run");
+        let result = runner
+            .observe_wait_for_test(
+                run_id,
+                attempt,
+                fence,
+                Err(WorkerProcessWaitError {
+                    outcome: Some(WorkerOutcome::Exited { code: LEADER_EXIT_CODE }),
+                    error: WorkerError::Cancelled,
+                }),
+            )
+            .await;
+        assert_eq!(result, RunnerLiveness::Unknown);
+        let recorded = store
+            .get_agent_run_process_identity(run_id, attempt, fence.get())
+            .await
+            .expect("process identity lookup")
+            .expect("persisted identity");
+        assert!(!recorded.observed_exit);
+        assert!(recorded.identity_json.is_some());
+        assert!(
+            runner.recover_lost(run_id, attempt, fence).await.expect("live group probe").is_none()
+        );
+        runner.stop(&handle).await.expect("stop direct run");
+    })
+    .await
+    .expect("recovery deadline");
+}
+
+#[tokio::test]
+async fn startup_failure_records_successful_wait_before_returning() {
+    tokio::time::timeout(RECOVERY_WAIT, async {
+        let directory = tempfile::tempdir().expect("worktree");
+        let path = directory.path().canonicalize().expect("canonical worktree");
+        let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+        let service = Arc::new(
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        );
+        let mut context = context(&path, FIRST_INPUT, 8);
+        context.worktree_handle =
+            service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
+        context.required_isolation = IsolationClass::DirectProcess;
+        context.launch.profile = Arc::new(
+            WorkerProcessProfile::new(
+                PathBuf::from(EXECUTABLE),
+                vec![SHELL_COMMAND.into(), INVALID_DIRECT_SCRIPT.into()],
+                Vec::new(),
+            )
+            .expect("profile"),
+        );
+        prepare_direct_run(&store, &context).await;
+        let run_id = context.run_id;
+        let attempt = context.attempt;
+        let fence = context.lease_fence;
+        let runner =
+            DirectProcessRunner::new(service, Arc::clone(&store)).fail_start_after_exit_for_test();
+        assert!(matches!(runner.start(context).await, Err(Error::AgentRun { .. })));
+        let proof = store
+            .get_agent_run_process_identity(run_id, attempt, fence.get())
+            .await
+            .expect("persisted proof")
+            .expect("identity row");
+        assert!(proof.observed_exit);
+        drop(runner);
+        drop(store);
+        let reopened = Arc::new(open_peer_sql_store(directory.path()).expect("reopened store"));
+        let fresh_leases = Arc::new(
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("fresh leases"),
+        );
+        let fresh = DirectProcessRunner::new(fresh_leases, reopened);
+        assert!(fresh.recover_lost(run_id, attempt, fence).await.expect("recovery").is_some());
+    })
+    .await
+    .expect("startup failure deadline");
 }
 
 #[tokio::test]

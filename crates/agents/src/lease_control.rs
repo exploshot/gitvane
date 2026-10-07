@@ -10,7 +10,7 @@ pub const MAX_CONTROL_RECORD_BYTES: usize = 4096;
 const CHECKSUM_HEX_BYTES: usize = 64;
 const MAX_WORKTREE_PATH_BYTES: usize = 3072;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u64", into = "u64")]
 pub struct RepositoryLeaseFence(u64);
 

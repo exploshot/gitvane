@@ -19,8 +19,8 @@ use agents::{
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, PublicationPermit,
     RepositoryLeaseFence, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
-    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopReport, RunnerStopVerdict,
-    WorktreeAuthority, apply_run_transition,
+    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopProof, RunnerStopReport,
+    RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree,
@@ -43,6 +43,7 @@ use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::agent_tooling::{CliSessionId, LimitSignal, ModelField};
 use shared_types::microvm::GuestExit;
+use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
@@ -252,8 +253,9 @@ impl AgentRunner for UnavailableRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -303,6 +305,7 @@ pub struct RunServices {
     pool_wait_for_cooling: bool,
     admission: Arc<Mutex<()>>,
     reconciled: Arc<AtomicBool>,
+    reconcile_lock: Arc<AsyncMutex<()>>,
     dispatch_lock: Arc<AsyncMutex<()>>,
     queue_worker_started: Arc<AtomicBool>,
     queue_notify: Arc<Notify>,
@@ -316,6 +319,7 @@ pub struct RunServices {
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     terminal_recovery: Arc<AsyncMutex<HashSet<AgentRunId>>>,
+    pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
@@ -350,6 +354,12 @@ pub struct RunServices {
     before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReconcileScope {
+    All,
+    Blocked,
 }
 
 impl RunServices {
@@ -435,7 +445,7 @@ impl RunServices {
         let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
         #[cfg(feature = "test-support")]
         let runner: Arc<dyn AgentRunner> =
-            Arc::new(agents::DirectProcessRunner::new(Arc::clone(&leases)));
+            Arc::new(agents::DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)));
         if capacity == 0 {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
@@ -464,6 +474,7 @@ impl RunServices {
             pool_wait_for_cooling: true,
             admission: Arc::new(Mutex::new(())),
             reconciled: Arc::new(AtomicBool::new(false)),
+            reconcile_lock: Arc::new(AsyncMutex::new(())),
             dispatch_lock: Arc::new(AsyncMutex::new(())),
             queue_worker_started: Arc::new(AtomicBool::new(false)),
             queue_notify: Arc::new(Notify::new()),
@@ -477,6 +488,7 @@ impl RunServices {
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashSet::new())),
+            pending_recovery_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
@@ -563,6 +575,25 @@ impl RunServices {
         Arc::clone(&self.state_notify)
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn run_lease_fence_for_test(&self, record: &AgentRunRecord) -> Result<Option<u64>> {
+        let repository = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let repository_path = repository.to_str().ok_or_else(persistence)?;
+        let worktree_path = agent_worktree_path(repository_path, record.run.run_id)?;
+        let admission = Arc::new(self.scope.admit(&repository)?);
+        let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+            Arc::clone(&self.scope),
+            admission.clone(),
+            &worktree_path,
+        )?;
+        backend
+            .current_record()
+            .map(|record| record.map(|record| record.fence().get()))
+            .map_err(|error| map_lease_error(&admission, error))
+    }
+
     async fn terminal_transition(
         &self,
         current: &AgentRunRecord,
@@ -643,6 +674,115 @@ impl RunServices {
     async fn hand_off_terminal_recovery(&self, run_id: AgentRunId) {
         self.terminal_recovery.lock().await.insert(run_id);
         self.queue_notify.notify_one();
+    }
+
+    async fn retry_pending_recovery_proofs(&self) {
+        let pending = self.pending_recovery_proofs.lock().await.clone();
+        for (run_id, proof) in pending {
+            match self.runner.complete_recovery(proof).await {
+                Ok(()) => {
+                    self.pending_recovery_proofs.lock().await.remove(&run_id);
+                }
+                Err(error) => eprintln!("agent run recovery completion unavailable: {error}"),
+            }
+        }
+    }
+
+    async fn retry_terminal_direct_recoveries(&self) -> Result<bool> {
+        let direct =
+            agents::DirectProcessRunner::new(Arc::clone(&self.leases), Arc::clone(&self.store));
+        let runner: &dyn AgentRunner = if self.runner.isolation() == IsolationClass::DirectProcess {
+            self.runner.as_ref()
+        } else {
+            &direct
+        };
+        let mut cursor = None;
+        let mut pending = false;
+        loop {
+            let rows = self
+                .store
+                .list_terminal_direct_process_identities(cursor, AGENT_RUN_PAGE_LIMIT)
+                .await?;
+            let has_more = rows.len() == AGENT_RUN_PAGE_LIMIT as usize;
+            for (run_id, attempt, value) in rows {
+                cursor = Some(run_id);
+                let fence = match RepositoryLeaseFence::new(value) {
+                    Ok(fence) => fence,
+                    Err(error) => {
+                        eprintln!("agent run direct recovery fence invalid: {error}");
+                        pending = true;
+                        continue;
+                    }
+                };
+                match runner.recover_lost(run_id, attempt, fence).await {
+                    Ok(Some(proof)) if proof.matches_attempt(run_id, attempt, fence) => {
+                        if let Err(error) = runner.complete_recovery(proof).await {
+                            eprintln!("agent run direct recovery completion unavailable: {error}");
+                            pending = true;
+                        }
+                    }
+                    Ok(_) => pending = true,
+                    Err(error) => {
+                        eprintln!("agent run direct recovery proof unavailable: {error}");
+                        pending = true;
+                    }
+                }
+            }
+            if !has_more {
+                return Ok(pending);
+            }
+        }
+    }
+
+    async fn retry_unsettled_microvm_recoveries(&self) -> Result<bool> {
+        if self.runner.isolation() != IsolationClass::MicroVm {
+            return Ok(false);
+        }
+        let records = self.store.list_unsettled_microvms().await?;
+        let mut attempted = HashSet::new();
+        let mut pending = false;
+        for record in records {
+            if record.session.state != MicroVmState::Stopping {
+                continue;
+            }
+            let run = match self.store.get_agent_run(record.session.run_id).await {
+                Ok(run) => run,
+                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => continue,
+                Err(error) => return Err(error),
+            };
+            if !matches!(
+                run.run.state,
+                RunState::Completed | RunState::Failed | RunState::Cancelled
+            ) || run.run.required_isolation != IsolationClass::MicroVm
+                || run.lease_fence != Some(record.run_fence)
+                || !attempted.insert(record.session.run_id)
+            {
+                continue;
+            }
+            let fence = match RepositoryLeaseFence::new(record.run_fence) {
+                Ok(fence) => fence,
+                Err(error) => {
+                    eprintln!("agent run recovery fence invalid: {error}");
+                    continue;
+                }
+            };
+            match self.runner.recover_lost(run.run.run_id, run.run.attempt, fence).await {
+                Ok(Some(proof))
+                    if proof.matches_attempt(run.run.run_id, run.run.attempt, fence) =>
+                {
+                    if let Err(error) = self.runner.complete_recovery(proof).await {
+                        eprintln!("agent run recovery completion unavailable: {error}");
+                        pending = true;
+                    }
+                }
+                Ok(_) => pending = true,
+                Err(error) => {
+                    eprintln!("agent run recovery proof unavailable: {error}");
+                    pending = true;
+                }
+            }
+        }
+        Ok(pending)
     }
 
     #[cfg(feature = "test-support")]
@@ -3122,8 +3262,22 @@ impl RunServices {
     }
 
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
-        if self.reconciled.load(Ordering::Acquire) {
+        self.reconcile_inner(ReconcileScope::All).await
+    }
+
+    async fn reconcile_inner(&self, scope: ReconcileScope) -> Result<agents::ReconcileReport> {
+        let _reconcile = self.reconcile_lock.lock().await;
+        let (recovery_pending, direct_recovery_pending) = if scope == ReconcileScope::All {
+            (
+                self.retry_unsettled_microvm_recoveries().await?,
+                self.retry_terminal_direct_recoveries().await?,
+            )
+        } else {
+            (false, false)
+        };
+        if scope == ReconcileScope::All && self.reconciled.load(Ordering::Acquire) {
             self.reconcile_terminal_recovery().await;
+            self.retry_pending_recovery_proofs().await;
         }
         let mut cursor = None;
         let mut report = agents::ReconcileReport::default();
@@ -3139,6 +3293,10 @@ impl RunServices {
                 }
                 if !self.in_reconciliation_scope(&record) {
                     live_agents.insert(record.run.run_id);
+                    continue;
+                }
+                if scope == ReconcileScope::Blocked && record.run.state != RunState::RecoveryBlocked
+                {
                     continue;
                 }
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
@@ -3166,9 +3324,11 @@ impl RunServices {
                     live_agents.insert(record.run.run_id);
                 }
                 let lost_local_handle = !unavailable
-                    && self.reconciled.load(Ordering::Acquire)
                     && owner_live
-                    && record.run.state == RunState::Running
+                    && matches!(
+                        record.run.state,
+                        RunState::Running | RunState::Pausing | RunState::Cancelling
+                    )
                     && !self.live.lock().await.contains_key(&record.run.run_id);
                 let mut recovery_refused = false;
                 if !unavailable
@@ -3202,16 +3362,65 @@ impl RunServices {
                             | RunState::Paused
                             | RunState::WaitingForAccount
                     ) {
-                    RunnerStopVerdict::Unknown
+                    None
                 } else {
-                    match self.runner.recover_lost(record.run.run_id, record.run.attempt).await {
-                        Ok(verdict) => verdict,
-                        Err(Error::AgentRun {
-                            reason:
-                                AgentRunError::RunnerLost { .. } | AgentRunError::StopUnconfirmed { .. },
-                        }) => RunnerStopVerdict::Unknown,
-                        Err(error) => return Err(error),
+                    let fence = match record.lease_fence {
+                        Some(value) => match RepositoryLeaseFence::new(value) {
+                            Ok(fence) => Some(fence),
+                            Err(error) => {
+                                eprintln!("agent run recovery fence invalid: {error}");
+                                None
+                            }
+                        },
+                        None => None,
+                    };
+                    match fence {
+                        Some(fence) => match self
+                            .runner
+                            .recover_lost(record.run.run_id, record.run.attempt, fence)
+                            .await
+                        {
+                            Ok(Some(proof))
+                                if proof.matches_attempt(
+                                    record.run.run_id,
+                                    record.run.attempt,
+                                    fence,
+                                ) =>
+                            {
+                                Some(proof)
+                            }
+                            Ok(_) => None,
+                            Err(error) => {
+                                eprintln!("agent run recovery proof unavailable: {error}");
+                                None
+                            }
+                        },
+                        None => None,
                     }
+                };
+                let recovery_permit = if stop.is_some() {
+                    match self.advance_reconcile_fence(&record) {
+                        Ok(permit) => Some(permit),
+                        Err(error) => {
+                            eprintln!("agent run recovery fence unavailable: {error}");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                let stopped = match (stop, recovery_permit.as_ref(), record.lease_fence) {
+                    (Some(proof), Some(permit), Some(old_fence)) => {
+                        let old_fence =
+                            RepositoryLeaseFence::new(old_fence).map_err(|_| persistence())?;
+                        proof.confirms_fenced_attempt(
+                            record.run.run_id,
+                            record.run.attempt,
+                            old_fence,
+                            permit.grant().record().fence(),
+                        )
+                    }
+                    _ => false,
                 };
                 let transition = if owner_live && unavailable {
                     None
@@ -3254,10 +3463,7 @@ impl RunServices {
                         | RunState::Running
                         | RunState::Pausing
                         | RunState::Cancelling
-                            if !matches!(
-                                stop,
-                                RunnerStopVerdict::Unknown | RunnerStopVerdict::NotConfirmed
-                            ) =>
+                            if stopped =>
                         {
                             Some(if record.run.state == RunState::Cancelling {
                                 RunTransition::Cancelled
@@ -3275,14 +3481,20 @@ impl RunServices {
                 };
                 let mut settled = match transition {
                     Some(transition) => {
-                        let next =
-                            transition_record_async(self.store.as_ref(), &record, transition)
-                                .await?;
+                        let next = self.terminal_transition(&record, transition).await?;
                         report.settled = report.settled.checked_add(1).ok_or_else(persistence)?;
                         next
                     }
                     None => record.run,
                 };
+                if stopped
+                    && matches!(settled.state, RunState::Failed | RunState::Cancelled)
+                    && let Some(proof) = stop
+                    && let Err(error) = self.runner.complete_recovery(proof).await
+                {
+                    eprintln!("agent run recovery completion unavailable: {error}");
+                    self.pending_recovery_proofs.lock().await.insert(settled.run_id, proof);
+                }
                 if matches!(settled.state, RunState::Failed | RunState::Cancelled)
                     && settled.worktree_id.is_some()
                     && settled.disposition == WorktreeDisposition::Active
@@ -3316,7 +3528,8 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
-                    if self.command_run_ids.is_none()
+                    if scope == ReconcileScope::All
+                        && self.command_run_ids.is_none()
                         && !self.granted_only
                         && self.reconciliation_repository.is_none()
                     {
@@ -3332,12 +3545,20 @@ impl RunServices {
                             }
                         }
                     }
-                    self.reconciled.store(true, Ordering::Release);
-                    #[cfg(feature = "test-support")]
-                    self.state_notify.notify_waiters();
-                    if queued || waiting {
-                        self.start_queue_worker();
-                        self.queue_notify.notify_one();
+                    if scope == ReconcileScope::All {
+                        self.reconciled.store(true, Ordering::Release);
+                        #[cfg(feature = "test-support")]
+                        self.state_notify.notify_waiters();
+                        if queued
+                            || waiting
+                            || report.blocked > 0
+                            || recovery_pending
+                            || direct_recovery_pending
+                            || !self.pending_recovery_proofs.lock().await.is_empty()
+                        {
+                            self.start_queue_worker();
+                            self.queue_notify.notify_one();
+                        }
                     }
                     return Ok(report);
                 }
@@ -3356,9 +3577,29 @@ impl RunServices {
                     break;
                 }
                 services.reconcile_terminal_recovery().await;
+                services.retry_pending_recovery_proofs().await;
+                if let Err(error) = services.retry_unsettled_microvm_recoveries().await {
+                    eprintln!("agent run microVM retirement retry failed: {error}");
+                }
+                if let Err(error) = services.retry_terminal_direct_recoveries().await {
+                    eprintln!("agent run direct retirement retry failed: {error}");
+                }
                 let interval = match services.drain_queue().await {
-                    Ok(true) => QUEUE_RETRY_INTERVAL,
-                    Ok(false) => QUEUE_IDLE_INTERVAL,
+                    Ok((queued, blocked)) => {
+                        let recovery = if blocked {
+                            services.reconcile_inner(ReconcileScope::Blocked).await.map(|_| ())
+                        } else {
+                            Ok(())
+                        };
+                        match recovery {
+                            Ok(()) if queued => QUEUE_RETRY_INTERVAL,
+                            Ok(()) => QUEUE_IDLE_INTERVAL,
+                            Err(error) => {
+                                eprintln!("agent run blocked recovery retry failed: {error}");
+                                QUEUE_RETRY_INTERVAL
+                            }
+                        }
+                    }
                     Err(error) => {
                         eprintln!("agent run queue dispatch failed: {error}");
                         QUEUE_RETRY_INTERVAL
@@ -3372,17 +3613,18 @@ impl RunServices {
         });
     }
 
-    async fn drain_queue(&self) -> Result<bool> {
+    async fn drain_queue(&self) -> Result<(bool, bool)> {
         let _dispatch = self.dispatch_lock.lock().await;
         if Arc::strong_count(&self.queue_lifetime) == 1 {
-            return Ok(false);
+            return Ok((false, false));
         }
         self.drain_queue_locked(None).await
     }
 
-    async fn drain_queue_locked(&self, submitted_run: Option<AgentRunId>) -> Result<bool> {
+    async fn drain_queue_locked(&self, submitted_run: Option<AgentRunId>) -> Result<(bool, bool)> {
         let mut cursor = None;
         let mut pending = false;
+        let mut blocked = false;
         loop {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
@@ -3393,7 +3635,10 @@ impl RunServices {
                 if !self.in_reconciliation_scope(&record) {
                     continue;
                 }
-                if submitted_run.is_none() && record.run.state == RunState::WaitingForAccount {
+                if record.run.state == RunState::RecoveryBlocked {
+                    blocked = true;
+                } else if submitted_run.is_none() && record.run.state == RunState::WaitingForAccount
+                {
                     let now = now_ms()?;
                     if self.admit_record(&record).is_err() || self.worktree_changed(&record) {
                         self.fail_waiting(&record, RunFailure::WorktreeChanged).await?;
@@ -3493,7 +3738,7 @@ impl RunServices {
                 }
             }
         }
-        Ok(pending)
+        Ok((pending, blocked))
     }
 
     async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {
@@ -3580,6 +3825,22 @@ impl RunServices {
             )
             .await?;
         Ok(Some(recovered))
+    }
+
+    fn advance_reconcile_fence(
+        &self,
+        record: &AgentRunRecord,
+    ) -> Result<RepositoryLocalLeasePermit> {
+        let repository = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let repository_path = repository.to_str().ok_or_else(persistence)?;
+        let worktree_path = agent_worktree_path(repository_path, record.run.run_id)?;
+        let admission = Arc::new(self.scope.admit(&repository)?);
+        let owner = format!("{RUN_OWNER_PREFIX}{}", record.run.run_id);
+        LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases))
+            .acquire_run_lease(admission, &owner, &record.task_ref, &worktree_path)
+            .map_err(map_lease_conflict)
     }
 
     fn admit_path(&self, path: &str) -> Result<String> {

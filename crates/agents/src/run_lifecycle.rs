@@ -1,10 +1,13 @@
 use crate::AccountLease;
 use crate::microvm::session::McpHostChannel;
 use crate::model_lanes::LaneLaunch;
+use crate::process::{
+    ProcessExitRecorder, ProcessIdentity, ProcessIdentityRecorder, process_identity_stopped,
+    start_owned_process_raw_recorded,
+};
 use crate::{
     LeaseService, OwnedProcess, PublicationPermit, RawOutputReceiver, RawOutputUpdate,
     RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLaunch, WorkerTiming, WorktreeHandle,
-    start_owned_process_raw,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, create_agent_worktree, identify_agent_worktree,
@@ -13,7 +16,7 @@ use git_engine::{
 };
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, LeaseError, MicroVmRefusal, MicroVmStage, Result,
-    WorkerError,
+    WorkerError, WorkerProcessWaitError,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
@@ -186,6 +189,7 @@ const STEP_SEQUENCE_OFFSET: u64 = 1;
 const UNASSIGNED_EVENT_SEQUENCE: u64 = 0;
 const SUCCESS_EXIT_CODE: u8 = 0;
 const FENCE_CHECKPOINT_QUEUE_CAPACITY: usize = 1;
+const PROCESS_EXIT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunnerLiveness {
@@ -207,6 +211,67 @@ pub enum RunnerStopVerdict {
     Fenced,
     NotConfirmed,
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunnerStopProof {
+    run_id: AgentRunId,
+    attempt: RunAttempt,
+    fence: RepositoryLeaseFence,
+}
+
+impl RunnerStopProof {
+    fn owned_process_exited(
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> Self {
+        Self { run_id, attempt, fence }
+    }
+
+    pub(crate) fn process_identity_stopped(
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> Self {
+        Self { run_id, attempt, fence }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn observed_exit_for_test(
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> Self {
+        Self { run_id, attempt, fence }
+    }
+
+    pub fn confirms_fenced_attempt(
+        self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        old_fence: RepositoryLeaseFence,
+        new_fence: RepositoryLeaseFence,
+    ) -> bool {
+        self.matches_attempt(run_id, attempt, old_fence) && new_fence > old_fence
+    }
+
+    pub fn matches_attempt(
+        self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> bool {
+        self.run_id == run_id && self.attempt == attempt && self.fence == fence
+    }
+
+    pub(crate) fn run_id(self) -> AgentRunId {
+        self.run_id
+    }
+
+    pub(crate) fn fence(self) -> RepositoryLeaseFence {
+        self.fence
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -592,17 +657,88 @@ pub trait AgentRunner: Send + Sync {
         &self,
         run_id: AgentRunId,
         attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict>;
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>>;
+
+    fn complete_recovery(&self, _proof: RunnerStopProof) -> AgentRunFuture<()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub struct DirectProcessRunner {
     leases: Arc<LeaseService>,
+    store: Arc<SqlStore>,
+    #[cfg(feature = "test-support")]
+    fail_start_after_exit: bool,
+    #[cfg(feature = "test-support")]
+    fail_identity_recording: bool,
+    #[cfg(feature = "test-support")]
+    fail_first_exit_recording: bool,
 }
 
 impl DirectProcessRunner {
-    pub fn new(leases: Arc<LeaseService>) -> Self {
-        Self { leases }
+    pub fn new(leases: Arc<LeaseService>, store: Arc<SqlStore>) -> Self {
+        Self {
+            leases,
+            store,
+            #[cfg(feature = "test-support")]
+            fail_start_after_exit: false,
+            #[cfg(feature = "test-support")]
+            fail_identity_recording: false,
+            #[cfg(feature = "test-support")]
+            fail_first_exit_recording: false,
+        }
     }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_start_after_exit_for_test(mut self) -> Self {
+        self.fail_start_after_exit = true;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_identity_recording_for_test(mut self) -> Self {
+        self.fail_identity_recording = true;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_first_exit_recording_for_test(mut self) -> Self {
+        self.fail_first_exit_recording = true;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn observe_wait_for_test(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+        result: std::result::Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>>,
+    ) -> RunnerLiveness {
+        observe_direct_process_wait(self.store.as_ref(), run_id, attempt, fence, result).await
+    }
+}
+
+async fn observe_direct_process_wait(
+    store: &SqlStore,
+    run_id: AgentRunId,
+    attempt: RunAttempt,
+    fence: RepositoryLeaseFence,
+    result: std::result::Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>>,
+) -> RunnerLiveness {
+    let settled = match result {
+        Ok(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
+        Ok(outcome) => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
+        Err(_) => RunnerLiveness::Unknown,
+    };
+    if matches!(settled, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced) {
+        if let Err(error) = store.record_agent_run_process_exit(run_id, attempt, fence.get()).await
+        {
+            eprintln!("agent run exit proof unavailable: {error}");
+        }
+    }
+    settled
 }
 
 impl AgentRunner for DirectProcessRunner {
@@ -612,8 +748,18 @@ impl AgentRunner for DirectProcessRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let leases = Arc::clone(&self.leases);
+        let store = Arc::clone(&self.store);
+        #[cfg(feature = "test-support")]
+        let fail_start_after_exit = self.fail_start_after_exit;
+        #[cfg(feature = "test-support")]
+        let fail_identity_recording = self.fail_identity_recording;
+        #[cfg(feature = "test-support")]
+        let fail_first_exit_recording = self.fail_first_exit_recording;
+        #[cfg(not(feature = "test-support"))]
+        let fail_first_exit_recording = false;
         Box::pin(async move {
-            tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
+            let runtime =
+                tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
             context.input.validate()?;
             if context.required_isolation != IsolationClass::DirectProcess {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
@@ -632,18 +778,79 @@ impl AgentRunner for DirectProcessRunner {
             }
             let run_id = context.run_id;
             let attempt = context.attempt;
+            let fence = context.lease_fence;
             let mut launch = context.launch;
             let input = serde_json::to_string(&context.input)
                 .map_err(|_| run_error(AgentRunError::InvalidRequest))?;
             launch.input = Some(WorkerTaskInput::try_from(input)?);
+            let recording_store = Arc::clone(&store);
+            let recording_runtime = runtime.clone();
+            let recorder: ProcessIdentityRecorder = Arc::new(move |identity| {
+                #[cfg(feature = "test-support")]
+                if fail_identity_recording {
+                    return Err(WorkerError::Operation(run_error(AgentRunError::Persistence)));
+                }
+                let identity_json = serde_json::to_string(&identity)
+                    .map_err(|_| WorkerError::Operation(runner_lost(run_id)))?;
+                recording_runtime
+                    .block_on(recording_store.record_agent_run_process_identity(
+                        run_id,
+                        attempt,
+                        fence.get(),
+                        identity_json,
+                    ))
+                    .map_err(WorkerError::Operation)
+            });
+            let exit_store = Arc::clone(&store);
+            let exit_runtime = runtime.clone();
+            let exit_recorder: ProcessExitRecorder = Arc::new(move || {
+                let initial_write = if fail_first_exit_recording {
+                    Err(run_error(AgentRunError::Persistence))
+                } else {
+                    exit_runtime.block_on(exit_store.record_agent_run_process_exit(
+                        run_id,
+                        attempt,
+                        fence.get(),
+                    ))
+                };
+                match initial_write {
+                    Ok(()) => Ok(()),
+                    Err(error @ Error::AgentRun { reason: AgentRunError::Persistence }) => {
+                        let retry_store = Arc::clone(&exit_store);
+                        exit_runtime.spawn(async move {
+                            loop {
+                                tokio::time::sleep(PROCESS_EXIT_RETRY_INTERVAL).await;
+                                match retry_store
+                                    .record_agent_run_process_exit(run_id, attempt, fence.get())
+                                    .await
+                                {
+                                    Ok(()) => break,
+                                    Err(Error::AgentRun { reason: AgentRunError::Persistence }) => {
+                                    }
+                                    Err(error) => {
+                                        eprintln!(
+                                            "agent run process exit proof unavailable: {error}"
+                                        );
+                                        break;
+                                    }
+                                }
+                            }
+                        });
+                        Err(WorkerError::Operation(error))
+                    }
+                    Err(error) => Err(WorkerError::Operation(error)),
+                }
+            });
             let (process, output) = tokio::task::spawn_blocking(move || {
-                start_owned_process_raw(
+                start_owned_process_raw_recorded(
                     leases,
                     context.worktree_handle,
                     &context.owner,
                     &context.task,
                     context.timing,
                     launch,
+                    recorder,
+                    exit_recorder,
                 )
             })
             .await
@@ -663,10 +870,27 @@ impl AgentRunner for DirectProcessRunner {
                 _ => runner_lost(run_id),
             })?;
             let process = Arc::new(process);
+            #[cfg(feature = "test-support")]
+            let mut output = output;
+            #[cfg(feature = "test-support")]
+            if fail_start_after_exit {
+                loop {
+                    match output.recv().await {
+                        Some(RawOutputUpdate::Finished { .. }) => break,
+                        Some(_) => {}
+                        None => return Err(stop_unconfirmed(run_id)),
+                    }
+                }
+                process.fail_readiness_for_test();
+            }
             if process.wait_started().await.is_err() {
                 process.cancel();
                 return match process.wait().await {
-                    Ok(_) => Err(runner_lost(run_id)),
+                    Ok(_) => {
+                        store.record_agent_run_process_exit(run_id, attempt, fence.get()).await?;
+                        Err(runner_lost(run_id))
+                    }
+                    Err(_) if process.confirmed_failed_launch_stop() => Err(runner_lost(run_id)),
                     Err(_) => Err(stop_unconfirmed(run_id)),
                 };
             }
@@ -674,20 +898,14 @@ impl AgentRunner for DirectProcessRunner {
             let (_publication_sender, publication) = watch::channel(PublicationState::Inactive);
             let monitored = Arc::clone(&process);
             tokio::spawn(async move {
-                let settled = match monitored.wait().await {
-                    Ok(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
-                    Ok(outcome) => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
-                    Err(error) if matches!(&error.error, WorkerError::Cancelled) => {
-                        match error.outcome {
-                            Some(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
-                            Some(outcome) => {
-                                RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome))
-                            }
-                            None => RunnerLiveness::Unknown,
-                        }
-                    }
-                    Err(_) => RunnerLiveness::Unknown,
-                };
+                let settled = observe_direct_process_wait(
+                    store.as_ref(),
+                    run_id,
+                    attempt,
+                    fence,
+                    monitored.wait().await,
+                )
+                .await;
                 status.send_replace(settled);
             });
             Ok(RunHandle {
@@ -728,10 +946,40 @@ impl AgentRunner for DirectProcessRunner {
 
     fn recover_lost(
         &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>> {
+        let store = Arc::clone(&self.store);
+        Box::pin(async move {
+            let recorded =
+                store.get_agent_run_process_identity(run_id, attempt, fence.get()).await?;
+            let Some(recorded) = recorded else {
+                return Ok(None);
+            };
+            if recorded.observed_exit {
+                return Ok(Some(RunnerStopProof::owned_process_exited(run_id, attempt, fence)));
+            }
+            let Some(identity_json) = recorded.identity_json else {
+                return Ok(None);
+            };
+            let identity: ProcessIdentity =
+                serde_json::from_str(&identity_json).map_err(|_| stop_unconfirmed(run_id))?;
+            let stopped = tokio::task::spawn_blocking(move || process_identity_stopped(&identity))
+                .await
+                .map_err(|_| stop_unconfirmed(run_id))?
+                .map_err(|_| stop_unconfirmed(run_id))?;
+            Ok(stopped.then(|| RunnerStopProof::owned_process_exited(run_id, attempt, fence)))
+        })
+    }
+
+    fn complete_recovery(&self, proof: RunnerStopProof) -> AgentRunFuture<()> {
+        let store = Arc::clone(&self.store);
+        Box::pin(async move {
+            store
+                .clear_agent_run_process_identity(proof.run_id, proof.attempt, proof.fence.get())
+                .await
+        })
     }
 }
 
@@ -1445,7 +1693,22 @@ impl RunLifecycle {
                 )
                 .await;
         }
-        self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await
+        let cancelled =
+            self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await?;
+        if handle.is_some_and(|handle| handle.isolation() == IsolationClass::DirectProcess) {
+            if let Err(error) = self
+                .runner
+                .complete_recovery(RunnerStopProof::owned_process_exited(
+                    run_id,
+                    current.run.attempt,
+                    permit.grant().record().fence(),
+                ))
+                .await
+            {
+                eprintln!("agent run cancel proof retirement unavailable: {error}");
+            }
+        }
+        Ok(cancelled)
     }
 
     pub async fn cancel_owned_after_admission_loss<P: RepositoryLeasePermit>(
@@ -1601,7 +1864,22 @@ impl RunLifecycle {
                 )
                 .await;
         }
-        self.transition(run_id, intent.run.revision, RunTransition::Paused, now_ms).await
+        let paused =
+            self.transition(run_id, intent.run.revision, RunTransition::Paused, now_ms).await?;
+        if handle.isolation() == IsolationClass::DirectProcess {
+            if let Err(error) = self
+                .runner
+                .complete_recovery(RunnerStopProof::owned_process_exited(
+                    run_id,
+                    current.run.attempt,
+                    permit.grant().record().fence(),
+                ))
+                .await
+            {
+                eprintln!("agent run pause proof retirement unavailable: {error}");
+            }
+        }
+        Ok(paused)
     }
 
     pub async fn reconcile_one<P: RepositoryLeasePermit + Sync + 'static>(
@@ -1624,24 +1902,50 @@ impl RunLifecycle {
         if current.run.state == RunState::WaitingForAccount {
             return Ok(current);
         }
-        let verdict = match observation {
+        let proof = match observation {
             ReconcileObservation::LiveOwner => {
                 self.check_permit(&current, scope.permit.as_ref())?;
                 return Ok(current);
             }
             ReconcileObservation::LostHandle => {
                 self.check_reconcile_permit(&current, scope.permit.as_ref())?;
-                match self.runner.recover_lost(current.run.run_id, current.run.attempt).await {
-                    Ok(verdict) => verdict,
-                    Err(Error::AgentRun {
-                        reason:
-                            AgentRunError::RunnerLost { .. } | AgentRunError::StopUnconfirmed { .. },
-                    }) => RunnerStopVerdict::Unknown,
-                    Err(error) => return Err(error),
+                let fence = match current.lease_fence {
+                    Some(value) => match RepositoryLeaseFence::new(value) {
+                        Ok(fence) => Some(fence),
+                        Err(error) => {
+                            eprintln!("agent run recovery fence invalid: {error}");
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                match fence {
+                    Some(fence) => match self
+                        .runner
+                        .recover_lost(current.run.run_id, current.run.attempt, fence)
+                        .await
+                    {
+                        Ok(Some(proof))
+                            if proof.confirms_fenced_attempt(
+                                current.run.run_id,
+                                current.run.attempt,
+                                fence,
+                                scope.permit.grant().record().fence(),
+                            ) =>
+                        {
+                            Some(proof)
+                        }
+                        Ok(_) => None,
+                        Err(error) => {
+                            eprintln!("agent run recovery proof unavailable: {error}");
+                            None
+                        }
+                    },
+                    None => None,
                 }
             }
         };
-        if matches!(verdict, RunnerStopVerdict::Unknown | RunnerStopVerdict::NotConfirmed) {
+        if proof.is_none() {
             if current.run.state == RunState::RecoveryBlocked {
                 return Ok(current);
             }
@@ -1666,33 +1970,43 @@ impl RunLifecycle {
                         now_ms,
                     )
                     .await?;
-                return self
+                if let Some(proof) = proof
+                    && let Err(error) = self.runner.complete_recovery(proof).await
+                {
+                    eprintln!("agent run recovery completion unavailable: {error}");
+                }
+                let cleaned = self
                     .transition(
                         failed.run.run_id,
                         failed.run.revision,
                         RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
                         now_ms,
                     )
-                    .await;
+                    .await?;
+                return Ok(cleaned);
             }
             return Err(error);
         }
         let transition = match current.run.state {
             RunState::Cancelling => RunTransition::Cancelled,
-            RunState::Queued
-            | RunState::Idle
-            | RunState::Paused
-            | RunState::RecoveryBlocked
-            | RunState::WaitingForAccount => return Ok(current),
-            RunState::Preparing | RunState::Running | RunState::Pausing => {
-                RunTransition::Failed(RunFailure::RunnerLost)
+            RunState::Queued | RunState::Idle | RunState::Paused | RunState::WaitingForAccount => {
+                return Ok(current);
             }
+            RunState::Preparing
+            | RunState::Running
+            | RunState::Pausing
+            | RunState::RecoveryBlocked => RunTransition::Failed(RunFailure::RunnerLost),
             RunState::Completed | RunState::Failed | RunState::Cancelled => {
                 return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
             }
         };
         let settled =
             self.transition(current.run.run_id, current.run.revision, transition, now_ms).await?;
+        if let Some(proof) = proof
+            && let Err(error) = self.runner.complete_recovery(proof).await
+        {
+            eprintln!("agent run recovery completion unavailable: {error}");
+        }
         if settled.run.state == RunState::Failed && settled.run.worktree_id.is_some() {
             self.transition(
                 settled.run.run_id,
@@ -2060,7 +2374,7 @@ impl RunLifecycle {
                     .await;
             }
         }
-        match liveness {
+        let settled = match liveness {
             Ok(RunnerLiveness::Alive) => {
                 let publication_state = *handle.publication.borrow();
                 match publication_state {
@@ -2126,7 +2440,19 @@ impl RunLifecycle {
                 .await
             }
             Err(error) => Err(error),
+        }?;
+        if handle.isolation() == IsolationClass::DirectProcess
+            && matches!(settled.run.state, RunState::Completed | RunState::Failed)
+        {
+            self.runner
+                .complete_recovery(RunnerStopProof::owned_process_exited(
+                    run_id,
+                    current.run.attempt,
+                    permit.grant().record().fence(),
+                ))
+                .await?;
         }
+        Ok(settled)
     }
 
     pub async fn block_terminal_observation<P: RepositoryLeasePermit>(

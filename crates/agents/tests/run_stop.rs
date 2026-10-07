@@ -18,13 +18,14 @@ use shared_types::microvm::{
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use store::{AgentRunRecord, SqlStore, open_app_sql_store};
+use store::{AgentRunRecord, SqlStore, open_app_sql_store, open_peer_sql_store};
 use tokio::sync::watch;
 
 const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
+const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const REPOSITORY: &str = "/repository/common";
 const WORKTREE_RUN: &str = "/repository/runs/00000000000000000000000000000001";
@@ -38,6 +39,18 @@ fn run_id() -> AgentRunId {
 
 fn worktree_id() -> WorktreeId {
     WorktreeId::from_bytes([2; 16])
+}
+
+#[test]
+fn runner_stop_proof_requires_matching_attempt_and_advanced_fence() {
+    let attempt = RunAttempt::new(FIRST_FENCE);
+    let old_fence = RepositoryLeaseFence::new(FIRST_FENCE).expect("old fence");
+    let new_fence = RepositoryLeaseFence::new(NEXT_FENCE).expect("new fence");
+    let proof = agents::RunnerStopProof::observed_exit_for_test(run_id(), attempt, old_fence);
+    assert!(proof.confirms_fenced_attempt(run_id(), attempt, old_fence, new_fence));
+    assert!(!proof.confirms_fenced_attempt(run_id(), attempt, old_fence, old_fence));
+    assert!(!proof.matches_attempt(run_id(), RunAttempt::new(NEXT_FENCE), old_fence));
+    assert!(!proof.matches_attempt(AgentRunId::from_bytes(OTHER_RUN_ID_BYTES), attempt, old_fence));
 }
 
 fn queued() -> AgentRunRecord {
@@ -195,8 +208,9 @@ impl AgentRunner for ProviderRunner {
     fn recover_lost(
         &self,
         run_id: AgentRunId,
-        _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
+        attempt: RunAttempt,
+        fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
         let verdict = self.verdict;
         let loses_recovery_handle = self.loses_recovery_handle;
         Box::pin(async move {
@@ -205,7 +219,8 @@ impl AgentRunner for ProviderRunner {
                     reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() },
                 });
             }
-            Ok(verdict)
+            Ok(matches!(verdict, RunnerStopVerdict::Fenced)
+                .then(|| agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
         })
     }
 }
@@ -221,8 +236,10 @@ async fn lost_process_handle_without_exit_evidence_stays_blocked() {
     let current = prepared(&store, false).await;
     let leases =
         Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("leases"));
-    let lifecycle =
-        RunLifecycle::new(Arc::clone(&store), Arc::new(DirectProcessRunner::new(leases)));
+    let lifecycle = RunLifecycle::new(
+        Arc::clone(&store),
+        Arc::new(DirectProcessRunner::new(leases, Arc::clone(&store))),
+    );
     let grant = permit();
     let blocked = lifecycle
         .reconcile_one(current, scope(&grant), ReconcileObservation::LostHandle, NEXT_TIME)
@@ -231,6 +248,33 @@ async fn lost_process_handle_without_exit_evidence_stays_blocked() {
     assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
     assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
     assert_eq!(blocked.ended_at_ms, None);
+}
+
+#[tokio::test]
+async fn fresh_direct_runner_reconciles_a_durable_exit_proof() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let current = prepared(&store, false).await;
+    store
+        .record_agent_run_process_exit(run_id(), current.run.attempt, FIRST_FENCE)
+        .await
+        .expect("persist exit observation");
+    drop(store);
+    let reopened = Arc::new(open_peer_sql_store(scratch.path()).expect("reopened store"));
+    let leases =
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("leases"));
+    let lifecycle = RunLifecycle::new(
+        Arc::clone(&reopened),
+        Arc::new(DirectProcessRunner::new(leases, Arc::clone(&reopened))),
+    );
+    let grant = permit();
+    let settled = lifecycle
+        .reconcile_one(current, scope(&grant), ReconcileObservation::LostHandle, NEXT_TIME)
+        .await
+        .expect("reconcile observed exit");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(settled.ended_at_ms, Some(NEXT_TIME));
 }
 
 #[tokio::test]
@@ -402,8 +446,9 @@ impl AgentRunner for FakeMicroVmRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

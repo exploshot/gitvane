@@ -19,6 +19,10 @@ pub use worker::{
     OwnedWorker, WorkerContext, WorkerTiming, cancellation_refusal, start_owned_worker,
 };
 mod process;
+#[cfg(feature = "test-support")]
+pub use process::process_identity_json_for_test;
+#[cfg(feature = "test-support")]
+pub use process::start_owned_process_with_recorder_for_test;
 pub use process::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerCompletion,
     ContainedWorkerSession, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,
@@ -29,7 +33,7 @@ pub use process::{
     WORKER_PROCESS_OUTPUT_OPERATION, WORKER_PROCESS_RUNTIME_OPERATION,
     WORKER_PROCESS_SIGNAL_OPERATION, WORKER_PROCESS_WAIT_OPERATION, WorkerOutputReceiver,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, start_owned_contained_worker,
-    start_owned_process, start_owned_process_raw,
+    start_owned_process,
 };
 mod vendor_auth_probe;
 pub use vendor_auth_probe::vendor_auth_probe;
@@ -63,6 +67,6 @@ pub use run_lifecycle::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MAX_LIMIT_ATTEMPTS,
     MicroVmBackendHandle, RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation, ReconcileReport,
     RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerControlFrame,
-    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, RunnerStopReport,
-    RunnerStopVerdict, apply_run_transition,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, RunnerStopProof,
+    RunnerStopReport, RunnerStopVerdict, apply_run_transition,
 };

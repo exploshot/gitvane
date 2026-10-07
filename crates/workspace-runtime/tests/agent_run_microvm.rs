@@ -1,7 +1,7 @@
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{Error, MicroVmStage};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;

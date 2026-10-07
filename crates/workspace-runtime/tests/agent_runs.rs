@@ -39,7 +39,6 @@ use shared_types::agent_tooling::{
 use shared_types::microvm::{
     GuestArchitecture, MicroVmState, SessionDescription, SessionEvent, TeardownReport,
 };
-use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
     McpServerDefinition, McpServerTransport, RepositoryConfiguration, ResolutionContext,
@@ -5737,7 +5736,7 @@ async fn live_owner_survives_reconciliation_without_blocking_other_worktree() {
         fixture.services.admit_queued_for_test(request(&fixture.path)).await,
         Ok(shared_types::agent_runtime::AgentRun { state: RunState::Queued, .. })
     ));
-    let foreign_fixture = fixture().await;
+    let foreign_fixture = self::fixture().await;
     let foreign = add_repository(&foreign_fixture, "foreign-daemon-reconciliation");
     let queued = foreign_fixture
         .services

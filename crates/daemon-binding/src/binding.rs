@@ -1072,7 +1072,7 @@ impl DaemonReadBinding {
                     && grant.active.load(Ordering::SeqCst)
             })
             .cloned()
-            .ok_or_else(|| Error::RepositoryNotInSession { path: Some(path) })?;
+            .ok_or(Error::RepositoryNotInSession { path: Some(path) })?;
         drop(grants);
         self.scope.validate_repository_admission(&source.admission)?;
         let canonical =

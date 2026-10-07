@@ -2594,7 +2594,7 @@ fn initialize_and_list_match_the_clap_tree() {
 
 #[test]
 fn agent_interaction_tools_advertise_only_approved_operations() {
-    const EXPECTED_AGENT_TOOLS: usize = 29;
+    const EXPECTED_AGENT_TOOLS: usize = 33;
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
@@ -2626,6 +2626,10 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
         "agent.bus.read",
         "agent.bus.send",
         "agent.bus.ack",
+        "agent.bus.mailboxes",
+        "agent.bus.mailbox-mode",
+        "agent.bus.held",
+        "agent.bus.release-run",
         "agent.tool.status",
         "agent.tool.calls",
         "agent.tool.grant-preview",

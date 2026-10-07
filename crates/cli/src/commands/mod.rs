@@ -516,6 +516,15 @@ pub(crate) async fn run_with_placement(
             }
             .into());
         }
+        if command.requires_repository() {
+            let root = crate::data_dir::app_data_dir()?;
+            let target = Target::open(global).await?;
+            let output =
+                async { agent_bus::run_scoped(command.clone(), target.local()?, &root).await }
+                    .await;
+            let closed = target.close().await;
+            return Failure::settle(output, closed);
+        }
         if global.repo.is_some() {
             Target::open(global).await?.close().await?;
         }

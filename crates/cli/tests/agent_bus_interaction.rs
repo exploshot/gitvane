@@ -5,12 +5,15 @@ use agents::{
 };
 use clap::Parser;
 use diesel::connection::SimpleConnection;
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
 use gitvane_cli::Cli;
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId};
-use shared_types::agent_bus::BusPrincipalId;
+use shared_types::agent_bus::{BusMessageKind, BusPrincipalId, BusThreadId, SendBusMessageRequest};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind, RunState,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
+    RunGroupId, RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{AgentRole, RunToolGrant};
 use shared_types::microvm::{SessionEvent, TeardownReport};
@@ -42,7 +45,18 @@ const SENTINEL_CONTENT: &str = "untouched\n";
 const CHECKOUT_DIRECTORY: &str = "active-checkout";
 const NOTE_THREAD: &str = "note-thread";
 const PAGE_SIZE: usize = 1;
-const COMMAND_COUNT: usize = 8;
+const COMMAND_COUNT: usize = 12;
+const SCOPED_RUN_SEED: u8 = 71;
+const FOREIGN_RUN_SEED: u8 = 72;
+const SCOPED_RUN_GROUP: &str = "scoped-bus";
+const SCOPED_RUN_TASK: &str = "scoped-bus-task";
+const SCOPED_RUN_THREAD: &str = "scoped-bus-thread";
+const SCOPED_RUN_BODY: &str = "held for run";
+const SCOPED_RUN_KEY: &str = "scoped-bus-key";
+const SCOPED_RUN_SECOND_KEY: &str = "scoped-bus-second-key";
+const SCOPED_RUN_TIMESTAMP: i64 = 1;
+const SCOPED_RUN_MAILBOX_CAP: i64 = 50;
+const SCOPED_RUN_PAGE_LIMIT: usize = 1;
 const STALE_GENERATION_DELTA: u64 = 1;
 const ESCAPED_BODY_CHARACTERS: usize = 400_000;
 const CROSS_PROCESS_THREAD: &str = "cross-process-thread";
@@ -216,6 +230,116 @@ fn invoke(root: &Path, args: &[&str], json_output: bool) -> Output {
     command.args(["agent", "bus"]).args(args).output().expect("gv output")
 }
 
+fn invoke_scoped(root: &Path, repository: &Path, args: &[&str], json_output: bool) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command.env("GITVANE_DATA_DIR", root).arg("--repo").arg(repository);
+    if json_output {
+        command.arg("--json");
+    }
+    command.args(["agent", "bus"]).args(args).output().expect("scoped gv output")
+}
+
+fn scoped_json_success(root: &Path, repository: &Path, args: &[&str], command: &str) -> Value {
+    let output = invoke_scoped(root, repository, args, true);
+    assert!(
+        output.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let reply: Value = serde_json::from_slice(&output.stdout).expect("scoped JSON reply");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], command);
+    reply["result"].clone()
+}
+
+fn scoped_run_record(run_id: AgentRunId, repository_id: String) -> store::AgentRunRecord {
+    store::AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new(SCOPED_RUN_GROUP.to_owned()).expect("run group"),
+            repository_id,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::DirectProcess,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: SCOPED_RUN_TIMESTAMP,
+            updated_at_ms: SCOPED_RUN_TIMESTAMP,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: SCOPED_RUN_TASK.to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    }
+}
+
+struct ScopedBusFixture {
+    repository: common::Fixture,
+    root: PathBuf,
+    bus: BusService,
+    run_id_text: String,
+    foreign_text: String,
+}
+
+async fn scoped_bus_fixture() -> ScopedBusFixture {
+    let repository = common::repository();
+    let root = repository.temp.path().join(SCOPED_RUN_TASK);
+    let store = Arc::new(open_app_sql_store(&root).expect("run bus store"));
+    let bus = BusService::new(store.bus().expect("run bus"));
+    bus.register_gui_human().await.expect("human principal");
+    let run_id = AgentRunId::from_bytes([SCOPED_RUN_SEED; 16]);
+    let run_id_text = run_id.to_hex();
+    let foreign_id = AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]);
+    let foreign_text = foreign_id.to_hex();
+    let repository_id =
+        git_engine::repository_identity(repository.path.to_str().expect("repository path"))
+            .expect("common directory")
+            .to_str()
+            .expect("common path")
+            .to_owned();
+    store.insert_agent_run(scoped_run_record(run_id, repository_id)).await.expect("scoped run");
+    store
+        .insert_agent_run(scoped_run_record(
+            foreign_id,
+            repository.temp.path().join("foreign").to_str().expect("foreign path").to_owned(),
+        ))
+        .await
+        .expect("foreign run");
+    let mut connection = open_migrated(&sql_database_path(&root)).expect("bus database");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, ?)")
+        .bind::<Text, _>(&run_id_text)
+        .bind::<Text, _>(&run_id_text)
+        .bind::<BigInt, _>(SCOPED_RUN_TIMESTAMP)
+        .execute(&mut connection)
+        .expect("run principal");
+    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', ?, ?)")
+        .bind::<Text, _>(&run_id_text)
+        .bind::<BigInt, _>(SCOPED_RUN_MAILBOX_CAP)
+        .bind::<BigInt, _>(SCOPED_RUN_TIMESTAMP)
+        .execute(&mut connection)
+        .expect("run mailbox");
+    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
+        .bind::<Text, _>(SCOPED_RUN_THREAD)
+        .bind::<BigInt, _>(SCOPED_RUN_TIMESTAMP)
+        .execute(&mut connection)
+        .expect("bus thread");
+    drop(connection);
+    ScopedBusFixture { repository, root, bus, run_id_text, foreign_text }
+}
+
 fn json_success(root: &Path, args: &[&str], command: &str) -> Value {
     let output = invoke(root, args, true);
     assert!(
@@ -242,6 +366,36 @@ fn bus_command_tree_parses_all_capabilities() {
         &["agent", "bus", "mode", "--set", "hold"],
         &["agent", "bus", "release", "delivery"],
         &["agent", "bus", "bridge", REVIEW_REF, FIRST_COMMENT, "--body", BRIDGE_BODY],
+        &["agent", "bus", "mailboxes", "0123456789abcdef0123456789abcdef"],
+        &[
+            "agent",
+            "bus",
+            "mailbox-mode",
+            "0123456789abcdef0123456789abcdef",
+            "principal",
+            "--set",
+            "hold",
+        ],
+        &[
+            "agent",
+            "bus",
+            "held",
+            "0123456789abcdef0123456789abcdef",
+            "--recipient",
+            "principal",
+            "--after-seq",
+            "0",
+            "--limit",
+            "1",
+        ],
+        &[
+            "agent",
+            "bus",
+            "release-run",
+            "0123456789abcdef0123456789abcdef",
+            "principal",
+            "delivery",
+        ],
     ];
     assert_eq!(paths.len(), COMMAND_COUNT);
     for path in paths {
@@ -249,6 +403,153 @@ fn bus_command_tree_parses_all_capabilities() {
         arguments.extend(path);
         assert!(Cli::try_parse_from(arguments).is_ok(), "{path:?}");
     }
+}
+
+#[tokio::test]
+async fn run_bus_mailboxes_enforce_repository_and_principal_admission() {
+    let ScopedBusFixture { repository, root, run_id_text, foreign_text, .. } =
+        scoped_bus_fixture().await;
+
+    let mailboxes = scoped_json_success(
+        &root,
+        &repository.path,
+        &["mailboxes", &run_id_text],
+        "agent.bus.mailboxes",
+    );
+    assert_eq!(mailboxes.as_array().expect("mailboxes").len(), SCOPED_RUN_PAGE_LIMIT);
+    assert_eq!(mailboxes[0]["principalId"], run_id_text);
+    assert_eq!(mailboxes[0]["mode"], "accept");
+    let human = invoke_scoped(&root, &repository.path, &["mailboxes", &run_id_text], false);
+    assert!(human.status.success());
+    assert!(String::from_utf8(human.stdout).expect("mailboxes text").contains(&run_id_text));
+
+    let changed = scoped_json_success(
+        &root,
+        &repository.path,
+        &["mailbox-mode", &run_id_text, &run_id_text, "--set", "hold"],
+        "agent.bus.mailbox-mode",
+    );
+    assert_eq!(changed, "hold");
+    let human = invoke_scoped(
+        &root,
+        &repository.path,
+        &["mailbox-mode", &run_id_text, &run_id_text, "--set", "hold"],
+        false,
+    );
+    assert!(human.status.success());
+    assert!(String::from_utf8(human.stdout).expect("mailbox mode text").contains("Hold"));
+    let mailboxes = scoped_json_success(
+        &root,
+        &repository.path,
+        &["mailboxes", &run_id_text],
+        "agent.bus.mailboxes",
+    );
+    assert_eq!(mailboxes[0]["mode"], "hold");
+    let denied = invoke_scoped(
+        &root,
+        &repository.path,
+        &["mailbox-mode", &run_id_text, "not-a-run-principal", "--set", "refuse"],
+        true,
+    );
+    assert!(!denied.status.success());
+    let denied: Value = serde_json::from_slice(&denied.stdout).expect("principal refusal");
+    assert_eq!(denied["code"], "agent_bus_grant_denied");
+    let foreign = invoke_scoped(&root, &repository.path, &["mailboxes", &foreign_text], true);
+    assert!(!foreign.status.success());
+    let foreign: Value = serde_json::from_slice(&foreign.stdout).expect("foreign run refusal");
+    assert_eq!(foreign["code"], "repository_not_in_session");
+}
+
+#[tokio::test]
+async fn run_bus_held_page_and_release_preserve_authorization_and_invalid_reference() {
+    let ScopedBusFixture { repository, root, bus, run_id_text, .. } = scoped_bus_fixture().await;
+    scoped_json_success(
+        &root,
+        &repository.path,
+        &["mailbox-mode", &run_id_text, &run_id_text, "--set", "hold"],
+        "agent.bus.mailbox-mode",
+    );
+
+    bus.send_gui(SendBusMessageRequest {
+        thread_id: BusThreadId(SCOPED_RUN_THREAD.to_owned()),
+        recipients: vec![BusPrincipalId(run_id_text.clone())],
+        kind: BusMessageKind::Note,
+        body: SCOPED_RUN_BODY.to_owned(),
+        idempotency_key: SCOPED_RUN_KEY.to_owned(),
+        parent_message_id: None,
+    })
+    .await
+    .expect("held run delivery");
+    let held = scoped_json_success(
+        &root,
+        &repository.path,
+        &["held", &run_id_text, "--recipient", &run_id_text, "--after-seq", "0", "--limit", "1"],
+        "agent.bus.held",
+    );
+    assert_eq!(held["rows"].as_array().expect("held rows").len(), SCOPED_RUN_PAGE_LIMIT);
+    assert_eq!(held["rows"][0]["state"], "held");
+    let delivery_id = held["rows"][0]["id"].as_str().expect("held delivery");
+    let human = invoke_scoped(
+        &root,
+        &repository.path,
+        &["held", &run_id_text, "--recipient", &run_id_text],
+        false,
+    );
+    assert!(human.status.success());
+    assert!(String::from_utf8(human.stdout).expect("held text").contains(delivery_id));
+    let wrong_recipient = invoke_scoped(
+        &root,
+        &repository.path,
+        &["held", &run_id_text, "--recipient", "not-a-run-principal"],
+        true,
+    );
+    assert!(!wrong_recipient.status.success());
+    let wrong_recipient: Value =
+        serde_json::from_slice(&wrong_recipient.stdout).expect("held refusal");
+    assert_eq!(wrong_recipient["code"], "agent_bus_grant_denied");
+    let released = scoped_json_success(
+        &root,
+        &repository.path,
+        &["release-run", &run_id_text, &run_id_text, delivery_id],
+        "agent.bus.release-run",
+    );
+    assert_eq!(released, delivery_id);
+    let released_again = invoke_scoped(
+        &root,
+        &repository.path,
+        &["release-run", &run_id_text, &run_id_text, delivery_id],
+        true,
+    );
+    assert!(!released_again.status.success());
+    let released_again: Value =
+        serde_json::from_slice(&released_again.stdout).expect("release refusal");
+    assert_eq!(released_again["code"], "agent_bus_invalid_reference");
+
+    bus.send_gui(SendBusMessageRequest {
+        thread_id: BusThreadId(SCOPED_RUN_THREAD.to_owned()),
+        recipients: vec![BusPrincipalId(run_id_text.clone())],
+        kind: BusMessageKind::Note,
+        body: SCOPED_RUN_BODY.to_owned(),
+        idempotency_key: SCOPED_RUN_SECOND_KEY.to_owned(),
+        parent_message_id: None,
+    })
+    .await
+    .expect("second held run delivery");
+    let held = scoped_json_success(
+        &root,
+        &repository.path,
+        &["held", &run_id_text, "--recipient", &run_id_text],
+        "agent.bus.held",
+    );
+    let second_delivery = held["rows"][0]["id"].as_str().expect("second held delivery");
+    let human = invoke_scoped(
+        &root,
+        &repository.path,
+        &["release-run", &run_id_text, &run_id_text, second_delivery],
+        false,
+    );
+    assert!(human.status.success());
+    assert!(String::from_utf8(human.stdout).expect("release text").contains(second_delivery));
 }
 
 #[test]

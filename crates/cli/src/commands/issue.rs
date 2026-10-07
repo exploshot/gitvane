@@ -105,6 +105,15 @@ pub enum TrackerCommand {
         #[arg(long, value_parser = crate::parse_text)]
         issue_id: String,
     },
+    #[command(about = "Retrieve a preview asset as base64")]
+    Asset {
+        #[arg(long, value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        issue_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        asset_id: String,
+    },
     #[command(about = "List assigned open issues from a tracker project")]
     Assigned {
         #[arg(long, value_parser = crate::parse_text)]
@@ -208,6 +217,48 @@ where
         }
     }
     TrackerPreviewWithAssets { outcome, assets, unavailable_assets }
+}
+
+pub async fn asset_output<F, Fut>(
+    preview: TrackerIssueOutcome,
+    asset_id: String,
+    fetch: F,
+) -> Result<Output, Failure>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<Vec<u8>, Error>>,
+{
+    let issue = match preview {
+        TrackerIssueOutcome::Found { issue } => issue,
+        TrackerIssueOutcome::NotFound { issue_id, .. } => {
+            return Err(
+                Error::RecordNotFound { table: "issue tracker issues", detail: issue_id }.into()
+            );
+        }
+        TrackerIssueOutcome::SignInRequired { connection_id, .. } => {
+            return Err(Error::MissingCredential { host: connection_id, username: None }.into());
+        }
+        TrackerIssueOutcome::Unavailable { connection_id, reason, .. } => {
+            return Err(Error::Provider {
+                provider: connection_id,
+                detail: format!("issue tracker preview unavailable: {reason:?}"),
+            }
+            .into());
+        }
+    };
+    let registered = issue.project.icon.as_ref().is_some_and(|asset| asset.asset_id == asset_id)
+        || issue.assignees.iter().any(|assignee| {
+            assignee.avatar.as_ref().is_some_and(|asset| asset.asset_id == asset_id)
+        });
+    if !registered {
+        return Err(
+            Error::RecordNotFound { table: "issue tracker assets", detail: asset_id }.into()
+        );
+    }
+    let bytes = fetch(asset_id.clone()).await?;
+    let base64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+    let result = InlineTrackerAsset { asset_id, base64 };
+    Output::new("issue.tracker.asset", &result, format!("{}\n", result.base64))
 }
 
 #[derive(Serialize)]
@@ -456,6 +507,30 @@ async fn run_repository_tracker(
             .await;
             let text = preview_text(&result.outcome);
             Output::new("issue.tracker.preview", &result, text)
+        }
+        TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
+            let preview = issue_trackers::preview_admitted(
+                service,
+                repo_path.clone(),
+                connection_id.clone(),
+                issue_id.clone(),
+                |store, repo_path| async move {
+                    bindings(store, repo_path).await.map_err(Failure::from)
+                },
+            )
+            .await?;
+            asset_output(preview, asset_id, |asset_id| async move {
+                issue_trackers::asset_admitted(
+                    service,
+                    repo_path,
+                    connection_id,
+                    issue_id,
+                    asset_id,
+                    bindings,
+                )
+                .await
+            })
+            .await
         }
         TrackerCommand::Assigned { connection_id, project_key, offset } => {
             let result = issue_trackers::list_assigned_admitted(

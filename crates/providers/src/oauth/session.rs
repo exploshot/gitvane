@@ -152,6 +152,11 @@ impl OAuthSession {
     }
 
     pub async fn disconnect(&self) -> Result<()> {
+        let _serialized = self.rotation.lock().await;
+        let _account_lock = match &self.parts.refresh_lock {
+            Some(lock) => Some(lock.acquire(&self.parts.scope).await?),
+            None => None,
+        };
         let mut state = self.state.lock().await;
         self.parts.credentials.disconnect(&self.parts.scope)?;
         *state = SessionState::Disconnected;
@@ -197,7 +202,7 @@ impl OAuthSession {
         }
     }
 
-    async fn rotate(&self, seen: u64) -> Result<ApiToken> {
+    async fn rotate(&self, mut seen: u64) -> Result<ApiToken> {
         let _serialized = self.rotation.lock().await;
         let _account_lock = match &self.parts.refresh_lock {
             Some(lock) => Some(lock.acquire(&self.parts.scope).await?),
@@ -221,6 +226,7 @@ impl OAuthSession {
                     if !self.is_stale(active.envelope.expires_at())? {
                         return active.envelope.access().to_api_token();
                     }
+                    seen = active.generation;
                 }
             }
             active.envelope.refresh().cloned().ok_or_else(|| Error::Provider {

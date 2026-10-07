@@ -273,9 +273,13 @@ fn register(
     }) {
         return Ok(Some(TrackerAsset { asset_id: id.clone() }));
     }
-    let mut random = [0_u8; ID_BYTES];
-    getrandom::fill(&mut random).map_err(|_| failure("asset identity randomness unavailable"))?;
-    let id: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut digest = Sha256::new();
+    digest.update(generation.account.as_bytes());
+    digest.update(generation.number.to_be_bytes());
+    digest.update(issue_id.as_bytes());
+    digest.update(url.as_str().as_bytes());
+    let identity = digest.finalize();
+    let id: String = identity[..ID_BYTES].iter().map(|byte| format!("{byte:02x}")).collect();
     if state.entries.contains_key(&id) {
         return Err(failure("asset identity collision"));
     }

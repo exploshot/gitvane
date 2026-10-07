@@ -21,7 +21,8 @@ use shared_types::{
 };
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
-const EXPECTED_COMMAND_LEAVES: usize = 21;
+const EXPECTED_COMMAND_LEAVES: usize = 22;
+const OVERSIZED_INLINE_ASSET_BYTES: usize = 32 * 1024 + 1;
 #[cfg(unix)]
 const SOCKET_LOCK_PERMISSIONS: u32 = 0o600;
 #[cfg(unix)]
@@ -62,6 +63,7 @@ fn account_issue_feedback_command_tree_has_every_implemented_path() {
         "issue.tracker.bind",
         "issue.tracker.unbind",
         "issue.tracker.preview",
+        "issue.tracker.asset",
         "issue.tracker.assigned",
         "issue.tracker.open",
         "feedback.kinds",
@@ -86,7 +88,27 @@ fn account_issue_feedback_command_tree_has_every_implemented_path() {
         Cli::try_parse_from(["gv", "issue", "tracker", "connections"]).unwrap().command,
         Command::Issue { .. }
     ));
-    assert!(Cli::try_parse_from(["gv", "issue", "tracker", "asset"]).is_err());
+    assert!(matches!(
+        Cli::try_parse_from([
+            "gv",
+            "issue",
+            "tracker",
+            "asset",
+            "--connection-id",
+            "tracker",
+            "--issue-id",
+            "NGG-1",
+            "--asset-id",
+            "project",
+        ])
+        .unwrap()
+        .command,
+        Command::Issue {
+            command: gitvane_cli::commands::issue::IssueCommand::Tracker {
+                command: gitvane_cli::commands::issue::TrackerCommand::Asset { .. }
+            }
+        }
+    ));
     assert!(matches!(
         Cli::try_parse_from(["gv", "feedback", "kinds"]).unwrap().command,
         Command::Feedback { .. }
@@ -141,6 +163,59 @@ async fn tracker_preview_inlines_available_assets_and_types_missing_assets() {
     assert_eq!(value["kind"], "found");
     assert_eq!(value["issue"]["project"]["icon"]["assetId"], "project");
     assert!(value["issue"]["assignees"][0]["avatar"].is_null());
+}
+
+#[tokio::test]
+async fn tracker_asset_command_retrieves_an_asset_omitted_from_inline_preview() {
+    let issue: TrackerIssuePreview = serde_json::from_value(serde_json::json!({
+        "connectionId": "tracker",
+        "issueId": "NGG-1",
+        "summary": "Preview",
+        "project": {
+            "key": "NGG",
+            "name": "GitVane",
+            "icon": { "assetId": "project" }
+        },
+        "issueType": null,
+        "state": null,
+        "priority": null,
+        "assignees": [],
+        "labels": [],
+        "dueDateMillis": null,
+        "resolvedAtMillis": null,
+        "descriptionExcerpt": null,
+        "reporter": null,
+        "createdAtMillis": null,
+        "updatedAtMillis": null,
+        "linkedIssues": [],
+        "subtaskProgress": null,
+        "estimateMinutes": null,
+        "spentMinutes": null,
+        "commentCount": null,
+        "latestComment": null
+    }))
+    .unwrap();
+    let preview = TrackerIssueOutcome::Found { issue: Box::new(issue) };
+    let inline = gitvane_cli::commands::issue::inline_preview_assets(preview.clone(), |_| async {
+        Ok(vec![42; OVERSIZED_INLINE_ASSET_BYTES])
+    })
+    .await;
+    assert!(inline.assets.is_empty());
+    assert_eq!(inline.unavailable_assets.len(), 1);
+    let output =
+        gitvane_cli::commands::issue::asset_output(preview, "project".to_owned(), |_| async {
+            Ok(vec![42; OVERSIZED_INLINE_ASSET_BYTES])
+        })
+        .await
+        .unwrap();
+    assert_eq!(output.command, "issue.tracker.asset");
+    assert_eq!(output.result["assetId"], "project");
+    let encoded = output.result["base64"].as_str().unwrap();
+    let decoded =
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).unwrap();
+    assert_eq!(decoded.len(), OVERSIZED_INLINE_ASSET_BYTES);
+    assert!(decoded.iter().all(|byte| *byte == 42));
+    assert_eq!(output.text, format!("{encoded}\n"));
 }
 
 fn collect_leaves(command: &clap::Command, prefix: String, leaves: &mut Vec<String>) {

@@ -24,6 +24,8 @@ const SPAWN_ATTEMPTS: usize = 4;
 const TIMEOUT: &str = "subtree fetch exceeded its time budget";
 const TRANSPORT_CONFIG: &str = "gitvane-transport.config";
 const PRIVATE_CONFIG_MODE: u32 = 0o600;
+const HTTP_CONFIG_PREFIX: &str = "http.";
+const EXTRA_HEADER_KEY: &str = "extraheader";
 const CONFIGURATION: [&str; 10] = [
     "credential.helper=",
     "credential.interactive=false",
@@ -71,6 +73,8 @@ struct TransportSetting {
 fn transport_settings(
     operation: &'static str,
     repository: &Repository,
+    destination: &str,
+    configured: bool,
 ) -> Result<Vec<String>, Error> {
     let config = repository.config().map_err(|error| git_err(operation, error))?;
     let mut entries = config.entries(None).map_err(|error| git_err(operation, error))?;
@@ -79,6 +83,9 @@ fn transport_settings(
         let entry = entry.map_err(|error| git_err(operation, error))?;
         let name = entry.name().map_err(|error| git_err(operation, error))?;
         if !TransportKey::allowed(name) {
+            continue;
+        }
+        if !header_matches_destination(name, destination, configured) {
             continue;
         }
         if !entry.has_value() {
@@ -95,6 +102,38 @@ fn transport_settings(
     Ok(settings.into_iter().map(|setting| format!("{}={}", setting.name, setting.value)).collect())
 }
 
+fn header_matches_destination(name: &str, destination: &str, configured: bool) -> bool {
+    let normalized = name.to_ascii_lowercase();
+    if normalized == format!("{HTTP_CONFIG_PREFIX}{EXTRA_HEADER_KEY}") {
+        return configured;
+    }
+    let suffix = format!(".{EXTRA_HEADER_KEY}");
+    if !normalized.ends_with(&suffix) {
+        return true;
+    }
+    let Some(scope) = name.get(HTTP_CONFIG_PREFIX.len()..name.len() - suffix.len()) else {
+        return false;
+    };
+    let (Ok(scope), Ok(destination)) = (url::Url::parse(scope), url::Url::parse(destination))
+    else {
+        return false;
+    };
+    if scope.scheme() != destination.scheme()
+        || scope.host_str() != destination.host_str()
+        || scope.port_or_known_default() != destination.port_or_known_default()
+        || scope.username() != destination.username()
+        || scope.password() != destination.password()
+        || scope.query().is_some()
+        || scope.fragment().is_some()
+    {
+        return false;
+    }
+    let Some(remainder) = destination.path().strip_prefix(scope.path()) else {
+        return false;
+    };
+    remainder.is_empty() || scope.path().ends_with('/') || remainder.starts_with('/')
+}
+
 pub(super) fn fetch(
     operation: &'static str,
     prefix: &str,
@@ -102,8 +141,9 @@ pub(super) fn fetch(
     url: &str,
     git_ref: &str,
     budget: Duration,
+    configured: bool,
 ) -> Result<tempfile::TempDir, Error> {
-    let transport = transport_settings(operation, repository)?;
+    let transport = transport_settings(operation, repository, url, configured)?;
     let directory = tempfile::tempdir().map_err(|error| fault(operation, error))?;
     let outcome = Repository::init_opts(
         directory.path(),

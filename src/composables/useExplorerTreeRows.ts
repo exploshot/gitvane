@@ -53,6 +53,7 @@ export interface ExplorerTreeSources {
   submoduleIssues: () => readonly SubmoduleIssue[]
   submoduleTruncation: () => SubmoduleTruncation | null
   subtrees: () => readonly SubtreeEntry[]
+  subtreeComplete: () => boolean
   subtreeState: () => SubmoduleLoadState
   subtreeError: () => IpcError | null
   subtreeActionError: () => IpcError | null
@@ -220,11 +221,16 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
     const state = sources.subtreeState()
     const count = state === 'ready' ? subtrees.value.length : null
     return {
-      id: 'subtrees', count, defaultExpanded: state === 'loading' || hasEntries(count),
+      id: 'subtrees', count, defaultExpanded: state === 'loading' || hasEntries(count) || (state === 'ready' && !sources.subtreeComplete()),
       body: key => {
         if (state === 'loading') return [note(key, 'loading', 'status', SUBMODULE_COPY.subtreesLoading)]
         if (state !== 'ready') return []
-        if (subtrees.value.length > 0) return subtrees.value.map((entry): ExplorerTreeRow => ({ kind: 'subtree', key: `subtree:${entry.prefix}`, parentKey: key, depth: 0, entry }))
+        if (subtrees.value.length > 0) {
+          const rows = subtrees.value.map((entry): ExplorerTreeRow => ({ kind: 'subtree', key: `subtree:${entry.prefix}`, parentKey: key, depth: 0, entry }))
+          if (!sources.subtreeComplete()) rows.push(note(key, 'incomplete', 'status', SUBMODULE_COPY.subtreesIncomplete, { ui: 'explorer-subtrees.incomplete' }))
+          return rows
+        }
+        if (!sources.subtreeComplete()) return [note(key, 'incomplete', 'status', SUBMODULE_COPY.subtreesIncomplete, { ui: 'explorer-subtrees.incomplete' })]
         return [note(key, 'empty', 'muted', noMatchesOr(SUBMODULE_COPY.subtreesSidebarEmpty), { ui: 'explorer-subtrees.empty' })]
       },
     }

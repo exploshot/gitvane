@@ -32,6 +32,7 @@ const props = defineProps<{
   submoduleActionPending: boolean
   submoduleActionError: IpcError | null
   subtrees: SubtreeEntry[]
+  subtreeComplete?: boolean
   subtreeState: SubmoduleLoadState
   subtreeError: IpcError | null
   isSubtreePullPending: (prefix: string) => boolean
@@ -110,7 +111,7 @@ watch(tab, selected => {
         :submodule-inspect-state="submoduleInspectState" :submodule-inspect-error="submoduleInspectError"
         :submodule-issues-for="submoduleIssuesFor" :submodule-openable="submoduleOpenable"
         :submodule-action-pending="submoduleActionPending" :submodule-action-error="submoduleActionError"
-        :repo-path="repoPath" :subtrees="subtrees" :subtree-state="subtreeState" :subtree-error="subtreeError"
+        :repo-path="repoPath" :subtrees="subtrees" :subtree-complete="subtreeComplete" :subtree-state="subtreeState" :subtree-error="subtreeError"
         :is-subtree-pull-pending="isSubtreePullPending" :is-add-subtree-pending="isAddSubtreePending"
         @select-submodule="path => emit('selectSubmodule', path)" @close-submodule="emit('closeSubmodule')"
         @retry-submodule="emit('retrySubmodule')" @open-submodule="path => emit('openSubmodule', path)"

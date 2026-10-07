@@ -5,12 +5,15 @@ mod limits;
 mod metadata;
 mod safe_read;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use git2::{
-    Config, ConfigLevel, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree,
+    Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
+    Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
     TreeWalkMode, TreeWalkResult,
 };
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
@@ -75,6 +78,16 @@ const SUBMODULE_WORKTREE_FOREIGN_REASON: &str =
 const SUBMODULE_WORKTREE_ESCAPES_REASON: &str =
     "submodule worktree resolves outside the repository";
 const SUBMODULE_HEAD_TREE_OPERATION: &str = "submodule_head_tree";
+const SUBMODULE_DEFAULT_REMOTE: &str = "origin";
+const SUBMODULE_URL_CONFIG_SUFFIX: &str = ".url";
+const SUBMODULE_REMOTE_NAME_INVALID: &str = "submodule remote name is not UTF-8";
+const SUBMODULE_INDEX_MISSING_REASON: &str = "submodule has no recorded commit";
+const SUBMODULE_SOURCE_REWRITTEN_REASON: &str = "submodule source URL was rewritten";
+const SUBMODULE_FETCH_REFS: [&str; 3] = ["refs/heads/*", "refs/tags/*", "HEAD"];
+const SUBMODULE_FETCH_TIME_BUDGET: Duration = Duration::from_secs(10);
+const SUBMODULE_FETCH_TIMEOUT_REASON: &str = "submodule fetch exceeded its time budget";
+const SUBMODULE_GITDIR_UNOWNED_REASON: &str =
+    "submodule Git directory is not owned by this repository";
 
 struct Discovery<'repo> {
     configured: BTreeMap<String, Configured>,
@@ -291,7 +304,16 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
 }
 
 // see NGG-193: local-path fixtures only; a network URL is a typed refusal.
-pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Result<(), Error> {
+pub fn update_submodule_to_recorded_commit<F>(
+    repo_path: &str,
+    path: &str,
+    bound_source: Option<&str>,
+    checkpoint: F,
+) -> Result<(), Error>
+where
+    F: Fn() -> Result<(), Error>,
+{
+    checkpoint()?;
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
     let Some(exact) = normalized_path(path) else {
@@ -301,6 +323,7 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
     let mut submodule = repository
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    require_owned_child_gitdir(&repository, &workdir, &exact)?;
     let url = submodule
         .url()
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
@@ -315,7 +338,268 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
         }
         RemoteEndpoint::Local => {}
     }
-    submodule.update(false, None).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+    match bound_source {
+        Some(source) => {
+            let status = repository
+                .submodule_status(&name, SubmoduleIgnore::Unspecified)
+                .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            update_submodule_from_bound_source(
+                &repository,
+                &mut submodule,
+                &workdir,
+                &exact,
+                source,
+                status.is_wd_uninitialized(),
+                &checkpoint,
+            )
+        }
+        None => submodule
+            .update(false, None)
+            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    }
+}
+
+fn require_owned_child_gitdir(
+    repository: &Repository,
+    workdir: &Path,
+    path: &str,
+) -> Result<(), Error> {
+    let child_path = workdir.join(path);
+    let child_workdir = match child_path.canonicalize() {
+        Ok(canonical) if canonical.starts_with(workdir) && canonical != workdir => Some(canonical),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(_) | Err(_) => {
+            return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
+        }
+    };
+    let marker = child_path.join(GIT_DIRECTORY);
+    match marker.symlink_metadata() {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(());
+        }
+        Err(_) => {
+            return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
+        }
+    }
+    let child_workdir = child_workdir
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
+    let mut resolver = Resolver::new(workdir);
+    let checkpoint = deadline_checkpoint();
+    validated_gitdir(repository, &child_workdir, path, &mut resolver, &checkpoint)?
+        .map_err(|_| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
+    Ok(())
+}
+
+fn update_submodule_from_bound_source(
+    repository: &Repository,
+    submodule: &mut Submodule<'_>,
+    workdir: &Path,
+    path: &str,
+    source: &str,
+    uninitialized: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let source_path = Path::new(source);
+    let canonical = source_path
+        .canonicalize()
+        .map_err(|_| Error::RepositoryPathUnavailable { path: source_path.to_path_buf() })?;
+    if canonical != source_path {
+        return Err(Error::RepositoryPathUnavailable { path: source_path.to_path_buf() });
+    }
+    let recorded = submodule
+        .index_id()
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
+    checkpoint()?;
+    if uninitialized {
+        require_parent_source_url(repository, source)?;
+        let rewritten = Cell::new(false);
+        let deadline = Instant::now() + SUBMODULE_FETCH_TIME_BUDGET;
+        let failure = Rc::new(Cell::new(None));
+        let cloned = {
+            let mut builder = git2::build::RepoBuilder::new();
+            builder.clone_local(git2::build::CloneLocal::None);
+            let mut callbacks = RemoteCallbacks::new();
+            let transfer_failure = Rc::clone(&failure);
+            callbacks.transfer_progress(move |_| {
+                fetch_checkpoint(deadline, checkpoint, &transfer_failure)
+            });
+            let sideband_failure = Rc::clone(&failure);
+            callbacks.sideband_progress(move |_| {
+                fetch_checkpoint(deadline, checkpoint, &sideband_failure)
+            });
+            let mut options = FetchOptions::new();
+            options.remote_callbacks(callbacks);
+            builder.fetch_options(options);
+            builder.remote_create(|child, name, url| {
+                let remote = child.remote(name, url)?;
+                if url != source || remote.url()? != source {
+                    rewritten.set(true);
+                    return Err(git2::Error::from_str(SUBMODULE_SOURCE_REWRITTEN_REASON));
+                }
+                Ok(remote)
+            });
+            builder.clone(source, &workdir.join(path))
+        };
+        if rewritten.get() {
+            return Err(source_rewritten());
+        }
+        if let Some(error) = failure.take() {
+            return Err(error);
+        }
+        cloned.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        checkpoint()?;
+        if Instant::now() >= deadline {
+            return Err(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() });
+        }
+    } else {
+        let child = submodule.open().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        match child.find_commit(recorded) {
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                require_parent_source_url(repository, source)?;
+                let mut remote = child
+                    .remote_anonymous(source)
+                    .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                require_bound_source_url(&remote, source)?;
+                download_bound_source(&mut remote, checkpoint)?;
+            }
+            Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+        }
+    }
+    let mut options = SubmoduleUpdateOptions::new();
+    options.allow_fetch(false);
+    checkpoint()?;
+    submodule
+        .update(false, Some(&mut options))
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+}
+
+fn download_bound_source(
+    remote: &mut Remote<'_>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    checkpoint()?;
+    let deadline = Instant::now() + SUBMODULE_FETCH_TIME_BUDGET;
+    let failure = Rc::new(Cell::new(None));
+    let mut callbacks = RemoteCallbacks::new();
+    let transfer_failure = Rc::clone(&failure);
+    callbacks.transfer_progress(move |_| fetch_checkpoint(deadline, checkpoint, &transfer_failure));
+    let sideband_failure = Rc::clone(&failure);
+    callbacks.sideband_progress(move |_| fetch_checkpoint(deadline, checkpoint, &sideband_failure));
+    let mut options = FetchOptions::new();
+    options.remote_callbacks(callbacks);
+    let outcome = remote.download(&SUBMODULE_FETCH_REFS, Some(&mut options));
+    if let Some(error) = failure.take() {
+        return Err(error);
+    }
+    outcome.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    checkpoint()?;
+    if Instant::now() >= deadline {
+        return Err(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() });
+    }
+    Ok(())
+}
+
+fn fetch_checkpoint(
+    deadline: Instant,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    failure: &Cell<Option<Error>>,
+) -> bool {
+    match checkpoint() {
+        Err(error) => {
+            failure.set(Some(error));
+            false
+        }
+        Ok(()) if Instant::now() >= deadline => {
+            failure
+                .set(Some(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() }));
+            false
+        }
+        Ok(()) => true,
+    }
+}
+
+fn require_parent_source_url(repository: &Repository, source: &str) -> Result<(), Error> {
+    let remote = repository
+        .remote_anonymous(source)
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    require_bound_source_url(&remote, source)
+}
+
+fn require_bound_source_url(remote: &Remote<'_>, source: &str) -> Result<(), Error> {
+    let resolved = remote.url().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    if resolved != source {
+        return Err(source_rewritten());
+    }
+    Ok(())
+}
+
+fn source_rewritten() -> Error {
+    Error::Validation { reason: SUBMODULE_SOURCE_REWRITTEN_REASON.to_owned() }
+}
+
+pub fn submodule_update_source(repo_path: &str, path: &str) -> Result<Option<String>, Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+    let name = configured_name(&repository, &workdir, &exact, SUBMODULE_UPDATE_OPERATION)?;
+    let submodule = repository
+        .find_submodule(&name)
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    submodule
+        .url()
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_string() })?;
+    require_owned_child_gitdir(&repository, &workdir, &exact)?;
+    match submodule.open() {
+        Ok(child) => {
+            let remote_name = match child.head() {
+                Ok(head) if head.is_branch() => {
+                    let name = head.name().ok_or_else(|| Error::Validation {
+                        reason: SUBMODULE_REMOTE_NAME_INVALID.to_string(),
+                    })?;
+                    match child.branch_upstream_remote(name) {
+                        Ok(remote) => remote
+                            .as_str()
+                            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+                            .to_owned(),
+                        Err(error) if error.code() == ErrorCode::NotFound => {
+                            SUBMODULE_DEFAULT_REMOTE.to_owned()
+                        }
+                        Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+                    }
+                }
+                Ok(_) => SUBMODULE_DEFAULT_REMOTE.to_owned(),
+                Err(error) if error.code() == ErrorCode::UnbornBranch => {
+                    SUBMODULE_DEFAULT_REMOTE.to_owned()
+                }
+                Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            };
+            match child.find_remote(&remote_name) {
+                Ok(remote) => {
+                    let url =
+                        remote.url().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                    Ok(Some(url.to_owned()))
+                }
+                Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+                Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            }
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            let config =
+                repository.config().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            let key = format!("{SUBMODULE_CONFIG_PREFIX}{name}{SUBMODULE_URL_CONFIG_SUFFIX}");
+            match config.get_string(&key) {
+                Ok(url) => Ok(Some(url)),
+                Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+                Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            }
+        }
+        Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    }
 }
 
 fn missing_gitmodules_section(path: &str) -> Error {
@@ -1246,10 +1530,16 @@ fn owned_git_directory(
             Component::Prefix(_) => return Err(SubmoduleRefusal::GitdirEscapesRepository),
         }
     }
+    let modules = common.join(SUBMODULE_MODULES_DIR);
     let root = if normalized.starts_with(child) && normalized != child {
         child
-    } else if normalized.starts_with(common) && normalized != common {
-        common
+    } else if normalized.starts_with(&modules) && normalized != modules {
+        let canonical_modules =
+            modules.canonicalize().map_err(|_| SubmoduleRefusal::GitdirEscapesRepository)?;
+        if canonical_modules != modules {
+            return Err(SubmoduleRefusal::GitdirEscapesRepository);
+        }
+        &modules
     } else {
         return Err(SubmoduleRefusal::GitdirEscapesRepository);
     };
@@ -1273,8 +1563,12 @@ fn child_gitdir_contained(parent: &Repository, child: &Repository, child_workdir
     if gitdir.starts_with(child_workdir) {
         return true;
     }
-    match parent.commondir().canonicalize() {
-        Ok(common) => gitdir.starts_with(&common),
+    let Ok(common) = parent.commondir().canonicalize() else {
+        return false;
+    };
+    let modules = common.join(SUBMODULE_MODULES_DIR);
+    match modules.canonicalize() {
+        Ok(canonical) => canonical == modules && gitdir.starts_with(&canonical),
         Err(_) => false,
     }
 }

@@ -2,19 +2,147 @@ use crate::guarded_mutation_execution::execute_mutation;
 use shared_errors::Error;
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutRequest, CommitRequest,
-    DiffTarget, JobId, JobPhase, Signature,
+    DiffTarget, JobId, JobPhase, Signature, SubtreeAddRequest, SubtreePullRequest,
 };
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::{
+    MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const DEADLINE: Duration = Duration::from_secs(5);
+const SUBTREE_REVOKE_CHECKPOINT: usize = 6;
+const SUBTREE_PREFIX: &str = "vendor/source";
+const SUBTREE_FILE: &str = "source.txt";
+const SUBTREE_AUTHOR: &str = "Runtime Test";
+const SUBTREE_EMAIL: &str = "runtime@example.test";
+
+fn subtree_commit(repo: &git2::Repository, file: &str, body: &str) {
+    let workdir = repo.workdir().unwrap();
+    std::fs::write(workdir.join(file), body).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new(file)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(SUBTREE_AUTHOR, SUBTREE_EMAIL).unwrap();
+    let parents = match repo.head() {
+        Ok(head) => vec![head.peel_to_commit().unwrap()],
+        Err(_) => Vec::new(),
+    };
+    let parents: Vec<_> = parents.iter().collect();
+    repo.commit(Some("HEAD"), &signature, &signature, file, &tree, &parents).unwrap();
+}
+
+#[tokio::test]
+async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
+    use agents::{LeaseService, SystemLeaseClock};
+    use workspace_runtime::lease_gate::LeaseMutationAdmission;
+
+    let source_dir = tempfile::tempdir().unwrap();
+    let source = git2::Repository::init(source_dir.path()).unwrap();
+    subtree_commit(&source, SUBTREE_FILE, "first\n");
+    let source_path = source_dir.path().canonicalize().unwrap();
+    let source_url = source_path.to_str().unwrap().to_owned();
+    let scheduler = GitScheduler::default();
+
+    for pull in [false, true] {
+        let destination_dir = tempfile::tempdir().unwrap();
+        let destination = git2::Repository::init(destination_dir.path()).unwrap();
+        let mut config = destination.config().unwrap();
+        config.set_str("user.name", SUBTREE_AUTHOR).unwrap();
+        config.set_str("user.email", SUBTREE_EMAIL).unwrap();
+        drop(config);
+        subtree_commit(&destination, "root.txt", "root\n");
+        let destination_path = destination_dir.path().canonicalize().unwrap();
+        let destination_url = destination_path.to_str().unwrap();
+        if pull {
+            git_engine::add_subtree(destination_url, SUBTREE_PREFIX, &source_url, "HEAD", true)
+                .unwrap();
+            subtree_commit(&source, SUBTREE_FILE, "second\n");
+        }
+        let original_head = destination.head().unwrap().target();
+        let original_file = if pull {
+            Some(std::fs::read(destination_path.join(SUBTREE_PREFIX).join(SUBTREE_FILE)).unwrap())
+        } else {
+            None
+        };
+        let scope = Arc::new(RepositoryScope::default());
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(&destination_path).unwrap(),
+                &destination_path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+        let admission = Arc::new(scope.admit(&destination_path).unwrap());
+        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+        let gate: Arc<dyn MutationAdmission> =
+            Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
+        let operation = if pull {
+            MutationOperation::PullSubtree {
+                request: SubtreePullRequest {
+                    prefix: SUBTREE_PREFIX.to_owned(),
+                    remote_url: source_url.clone(),
+                    git_ref: "HEAD".to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+            }
+        } else {
+            MutationOperation::AddSubtree {
+                request: SubtreeAddRequest {
+                    prefix: SUBTREE_PREFIX.to_owned(),
+                    remote_url: source_url.clone(),
+                    git_ref: "HEAD".to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+            }
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let checkpoint_calls = Arc::clone(&calls);
+        let rejected_source = source_path.clone();
+        let result = execute_admitted_guarded_mutation(
+            scope,
+            &scheduler,
+            admission,
+            operation,
+            None,
+            gate,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            None,
+            move || {
+                let call = checkpoint_calls.fetch_add(1, Ordering::SeqCst) + 1;
+                if call >= SUBTREE_REVOKE_CHECKPOINT {
+                    Err(Error::RepositoryNotInSession { path: Some(rejected_source.clone()) })
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .await;
+        assert!(
+            matches!(&result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == &source_path),
+            "{result:?}"
+        );
+        assert!(calls.load(Ordering::SeqCst) >= SUBTREE_REVOKE_CHECKPOINT);
+        assert_eq!(destination.head().unwrap().target(), original_head);
+        match original_file {
+            Some(bytes) => assert_eq!(
+                std::fs::read(destination_path.join(SUBTREE_PREFIX).join(SUBTREE_FILE)).unwrap(),
+                bytes
+            ),
+            None => assert!(!destination_path.join(SUBTREE_PREFIX).exists()),
+        }
+    }
+}
 
 #[test]
 fn merge_cleanup_verifies_recovery_contents_after_rename_before_deletion() {

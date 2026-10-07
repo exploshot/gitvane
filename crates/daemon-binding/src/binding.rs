@@ -20,6 +20,7 @@ use shared_types::remote_workers::{
 };
 use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
     RepositoryLeaseHold, RepositoryLeaseState, break_repository_lease, hold_repository_lease,
@@ -51,6 +52,7 @@ use providers_remote::{
 };
 use serde::Serialize;
 use shared_errors::{Error, Result};
+use shared_types::endpoint::{FILE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_catalog::{
     CatalogMethod, GrantedRepository, MAX_GRANTED_REPOSITORIES, RepositoryGrants,
 };
@@ -78,6 +80,8 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOCK_FAILED: &str = "remote session authority is unavailable";
 const SESSION_REFUSED: &str = "remote session is not active";
 const GRANT_REFUSED: &str = "remote repository grant is not active";
+const LOCAL_SOURCE_REFUSED: &str = "local source has no active repository grant";
+const SOURCE_SCHEME_SEPARATOR: &str = "://";
 const REPOSITORY_IDENTITY_ENCODING: &str = "remote repository identity is not representable";
 const CAPACITY: &str = "remote session authority capacity reached";
 const RANDOM_FAILED: &str = "remote authority identifier generation failed";
@@ -939,6 +943,105 @@ impl DaemonReadBinding {
         let bound =
             self.capture_grant(&request.session_id, &request.incarnation, &request.grant_id)?;
         Ok((bound.session, bound.grant))
+    }
+
+    fn mutation_source_grant(
+        &self,
+        session: &Session,
+        destination: &Grant,
+        operation: &mut RepositoryOperation,
+    ) -> Result<Option<(GrantOperation, String)>> {
+        let url = match operation {
+            RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
+                let repository = destination
+                    .admission
+                    .canonical()
+                    .to_str()
+                    .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+                let source = git_engine::subtree_source(repository, &request.remote_url)?;
+                request.remote_url.clone_from(&source.url);
+                request.configured_remote = source.configured_remote;
+                Some(source.url)
+            }
+            RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
+                let repository = destination
+                    .admission
+                    .canonical()
+                    .to_str()
+                    .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+                let source = git_engine::subtree_source(repository, &request.remote_url)?;
+                request.remote_url.clone_from(&source.url);
+                request.configured_remote = source.configured_remote;
+                Some(source.url)
+            }
+            RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
+                submodule_path,
+            }) => {
+                let path = destination.admission.canonical();
+                workspace_runtime::subproject_path::validate_subproject_path(
+                    path,
+                    Path::new(submodule_path),
+                )?;
+                let repository =
+                    path.to_str().ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+                Some(
+                    git_engine::submodule_update_source(repository, submodule_path)?
+                        .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?,
+                )
+            }
+            _ => return Ok(None),
+        };
+        let Some(url) = url else { return Ok(None) };
+        let source = self.local_source_grant(session, &url)?;
+        if matches!(
+            operation,
+            RepositoryOperation::Mutation(
+                MutationOperation::UpdateSubmoduleToRecordedCommit { .. }
+            )
+        ) && source.is_none()
+        {
+            return Err(refusal(LOCAL_SOURCE_REFUSED));
+        }
+        Ok(source)
+    }
+
+    fn local_source_grant(
+        &self,
+        session: &Session,
+        url: &str,
+    ) -> Result<Option<(GrantOperation, String)>> {
+        let path = if Path::new(url).is_absolute() {
+            PathBuf::from(url)
+        } else if url
+            .split_once(SOURCE_SCHEME_SEPARATOR)
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(FILE_SCHEME))
+        {
+            parse_repository_endpoint(url)?
+                .local_path()
+                .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?
+                .to_path_buf()
+        } else if git_engine::remote_credential_identity(url)?.is_some() {
+            return Ok(None);
+        } else {
+            return Err(refusal(LOCAL_SOURCE_REFUSED));
+        };
+        let canonical = path
+            .canonicalize()
+            .map_err(|_| Error::RepositoryPathUnavailable { path: path.clone() })?;
+        let grants = lock(&session.grants)?;
+        let source = grants
+            .values()
+            .find(|grant| {
+                grant.admission.canonical() == canonical.as_path()
+                    && grant.active.load(Ordering::SeqCst)
+            })
+            .cloned()
+            .ok_or_else(|| Error::RepositoryNotInSession { path: Some(path) })?;
+        drop(grants);
+        self.scope.validate_repository_admission(&source.admission)?;
+        let canonical =
+            canonical.to_str().ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?.to_owned();
+        GrantOperation::begin(source).map(|guard| Some((guard, canonical)))
     }
 
     fn host_session(&self, request: &RpcRequest<RepositoryOperation>) -> Result<Arc<Session>> {
@@ -1908,6 +2011,30 @@ impl ReadHandler for DaemonReadBinding {
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
+        let mut request = request;
+        let source_guard = self.mutation_source_grant(&session, &grant, &mut request.params)?;
+        if let Some((_, canonical)) = &source_guard {
+            match &mut request.params {
+                RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
+                    request.remote_url.clone_from(canonical);
+                    request.configured_remote = None;
+                }
+                RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
+                    request.remote_url.clone_from(canonical);
+                    request.configured_remote = None;
+                }
+                RepositoryOperation::Mutation(
+                    MutationOperation::UpdateSubmoduleToRecordedCommit { .. },
+                ) => {}
+                _ => return Err(refusal(LOCAL_SOURCE_REFUSED)),
+            }
+        }
+        let submodule_source = match &request.params {
+            RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
+                ..
+            }) => source_guard.as_ref().map(|(_, source)| source.clone()),
+            _ => None,
+        };
         let stop = RequestStop {
             job: job_id(&session, &request.id.value().to_string()),
             cancellation: cancellation.clone(),
@@ -1945,9 +2072,15 @@ impl ReadHandler for DaemonReadBinding {
         let scope = Arc::clone(&self.scope);
         let admission = Arc::clone(&grant.admission);
         let owner = history_owner(&request.session_id, &request.incarnation, &request.grant_id)?;
+        let source_scope = Arc::clone(&scope);
         let checkpoint = move || {
             ensure_active(&session)?;
-            operation_guard.checkpoint()
+            operation_guard.checkpoint()?;
+            if let Some((source, _)) = &source_guard {
+                source.checkpoint()?;
+                source_scope.validate_repository_admission(&source.grant.admission)?;
+            }
+            Ok(())
         };
         let method = request.params.method();
         let pull = matches!(
@@ -1979,6 +2112,7 @@ impl ReadHandler for DaemonReadBinding {
                     Some(job.clone()),
                     gate,
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    submodule_source,
                     checkpoint,
                 )
                 .await

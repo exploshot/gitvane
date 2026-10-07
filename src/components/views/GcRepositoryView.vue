@@ -253,7 +253,7 @@ const stashStore = useStashStore()
 const { entries: submoduleEntries, issues: submoduleIssues, truncation: submoduleTruncation, listState: submoduleListState,
   listError: submoduleListError, selectedPath: submodulePath, selectedEntry: submoduleEntry,
   inspection: submoduleInspection, inspectState: submoduleInspectState, inspectError: submoduleInspectError,
-  openable: submoduleOpenable, subtrees: submoduleSubtrees, subtreeState: submoduleSubtreeState,
+  openable: submoduleOpenable, subtrees: submoduleSubtrees, subtreeComplete: submoduleSubtreeComplete, subtreeState: submoduleSubtreeState,
   subtreeError: submoduleSubtreeError, actionError: submoduleActionError } = submodules
 const submoduleActionPending = computed(() => submodulePath.value !== null && submodules.isActionPending(submodulePath.value))
 const isSubtreePullPending = (prefix: string): boolean => submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`)
@@ -1045,7 +1045,7 @@ watch(tab, async value => {
       :submodule-entry="submoduleEntry" :submodule-inspection="submoduleInspection" :submodule-inspect-state="submoduleInspectState"
       :submodule-inspect-error="submoduleInspectError" :submodule-issues-for="submodules.issuesFor" :submodule-openable="submoduleOpenable"
       :submodule-action-pending="submoduleActionPending" :submodule-action-error="submoduleActionError"
-      :subtrees="submoduleSubtrees" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
+      :subtrees="submoduleSubtrees" :subtree-complete="submoduleSubtreeComplete" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
       :is-subtree-pull-pending="isSubtreePullPending" :is-add-subtree-pending="isAddSubtreePending"
       @back="settingsOpen = false" @select-submodule="inspectSubmodule" @close-submodule="submodules.clearInspection()"
       @retry-submodule="retrySubmodule" @open-submodule="openSubmodule" @init-submodule="initSubmodule"
@@ -1059,7 +1059,7 @@ watch(tab, async value => {
             :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
             :submodule-issues="submoduleIssues"
             :submodule-truncation="submoduleTruncation" :selected-submodule="submodulePath"
-            :subtrees="submoduleSubtrees" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
+            :subtrees="submoduleSubtrees" :subtree-complete="submoduleSubtreeComplete" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
             :is-subtree-pull-pending="isSubtreePullPending" :subtree-action-error="submoduleActionError" :is-add-subtree-pending="isAddSubtreePending"
             :stashes="stashEntries" :stash-state="stashListState" :stash-error="stashListError"
             :is-stash-action-pending="isStashActionPending" :stash-action-error="stashMutationError" :is-save-stash-pending="isSaveStashPending"
@@ -1106,7 +1106,7 @@ watch(tab, async value => {
           <div v-if="submodulePath !== null" v-show="!rightCollapsed" class="inspector-content" :aria-busy="submoduleInspectState === 'loading'">
             <GcSubmoduleInspector :path="submodulePath" :entry="submoduleEntry" :inspection="submoduleInspection"
               :state="submoduleInspectState" :error="submoduleInspectError" :issues="submodules.issuesFor(submodulePath)" :openable="submoduleOpenable"
-              :subtrees="submoduleSubtrees" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
+              :subtrees="submoduleSubtrees" :subtree-complete="submoduleSubtreeComplete" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
               :repo-path="repoPath"
               :is-subtree-pull-pending="isSubtreePullPending"
               :action-pending="submoduleActionPending" :action-error="submoduleActionError"

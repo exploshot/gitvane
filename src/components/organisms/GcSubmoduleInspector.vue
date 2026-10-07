@@ -35,6 +35,7 @@ const props = defineProps<{
   issues: SubmoduleIssue[]
   openable: boolean
   subtrees: SubtreeEntry[]
+  subtreeComplete?: boolean
   subtreeState: SubmoduleLoadState
   subtreeError: IpcError | null
   repoPath?: string | null
@@ -210,6 +211,7 @@ function confirmRemove(): void {
       <GcSubtreeList
         namespace="submodule-inspector"
         :subtrees="subtrees"
+        :subtree-complete="subtreeComplete"
         :subtree-state="subtreeState"
         :subtree-error="subtreeError"
         :repo-path="repoPath"

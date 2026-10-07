@@ -1410,6 +1410,13 @@ describe('GcWorkspaceSidebar submodules', () => {
 describe('GcWorkspaceSidebar subtrees', () => {
   const subtrees = [subtreeEntry({ prefix: 'vendor/lib', remoteHint: 'https://example.test/lib.git' })]
 
+  it('shows an incomplete note when older subtree history was not scanned', async () => {
+    const { wrapper } = mountSidebar(true, { submodule: { subtrees: [], subtreeComplete: false, subtreeState: 'ready' } })
+    await flushPromises()
+    expect(wrapper.get(ui('explorer-subtrees.incomplete')).text()).toBe(SUBMODULE_COPY.subtreesIncomplete)
+    expect(wrapper.find(ui('explorer-subtrees.empty')).exists()).toBe(false)
+  })
+
   it('forwards subtree props to the subtree dialogs', async () => {
     const { wrapper } = mountSidebar(true, { submodule: { subtrees, subtreeState: 'ready' } })
     await flushPromises()

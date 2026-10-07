@@ -631,6 +631,7 @@ pub async fn execute_guarded_mutation(
         job,
         gate,
         environment,
+        None,
         || Ok(()),
     )
     .await
@@ -645,6 +646,7 @@ pub async fn execute_admitted_guarded_mutation<F>(
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
     environment: GitEnvironmentPolicy,
+    submodule_source: Option<String>,
     external_checkpoint: F,
 ) -> Result<MutationResult, Error>
 where
@@ -691,6 +693,7 @@ where
                         path,
                         operation.clone(),
                         environment,
+                        submodule_source.as_deref(),
                         &checkpoint,
                         &progress,
                         &begin_publication,
@@ -709,6 +712,7 @@ fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
     environment: GitEnvironmentPolicy,
+    submodule_source: Option<&str>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
     progress: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
@@ -1018,33 +1022,58 @@ fn dispatch_mutation(
                 .map(MutationResult::RenameRemote)
         }
         MutationOperation::InitSubmodule { submodule_path } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
             git_engine::init_submodule(path, &submodule_path).map(MutationResult::InitSubmodule)
         }
         MutationOperation::SyncSubmoduleUrl { submodule_path } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
             git_engine::sync_submodule_url(path, &submodule_path)
                 .map(MutationResult::SyncSubmoduleUrl)
         }
         MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path } => {
-            git_engine::update_submodule_to_recorded_commit(path, &submodule_path)
-                .map(MutationResult::UpdateSubmoduleToRecordedCommit)
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
+            git_engine::update_submodule_to_recorded_commit(
+                path,
+                &submodule_path,
+                submodule_source,
+                checkpoint,
+            )
+            .map(MutationResult::UpdateSubmoduleToRecordedCommit)
         }
         MutationOperation::RemoveSubmodule { submodule_path } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
             git_engine::remove_submodule(path, &submodule_path).map(MutationResult::RemoveSubmodule)
         }
-        MutationOperation::AddSubtree { request } => git_engine::add_subtree(
+        MutationOperation::AddSubtree { request } => git_engine::add_subtree_with_remote(
             path,
             &request.prefix,
             &request.remote_url,
             &request.git_ref,
             request.squash,
+            request.configured_remote.as_ref(),
+            checkpoint,
         )
         .map(MutationResult::AddSubtree),
-        MutationOperation::PullSubtree { request } => git_engine::pull_subtree(
+        MutationOperation::PullSubtree { request } => git_engine::pull_subtree_with_remote(
             path,
             &request.prefix,
             &request.remote_url,
             &request.git_ref,
             request.squash,
+            request.configured_remote.as_ref(),
+            checkpoint,
         )
         .map(MutationResult::PullSubtree),
         MutationOperation::SaveStash { request } => {

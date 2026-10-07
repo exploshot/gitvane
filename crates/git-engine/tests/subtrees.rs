@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::{Arc, Barrier, Once};
@@ -11,7 +13,11 @@ const AUTHOR_EMAIL: &str = "author@example.test";
 const HEAD_REF: &str = "HEAD";
 const README_FILE: &str = "README.md";
 const README_BODY: &str = "root\n";
+const DISCOVERY_LIMIT: usize = 5_000;
 const NO_CONFIG_SEARCH_PATH: &str = "";
+const FETCH_REVOCATION_CHECKPOINT: usize = 4;
+const REVOCATION_FILE: &str = "lib.txt";
+const REVOCATION_PREFIX: &str = "vendor/lib";
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -59,6 +65,35 @@ fn configure_identity(repository: &Repository) {
     let mut config = repository.config().unwrap();
     config.set_str("user.name", AUTHOR_NAME).unwrap();
     config.set_str("user.email", AUTHOR_EMAIL).unwrap();
+}
+
+#[test]
+fn older_subtree_outside_discovery_window_is_reported_as_incomplete() {
+    let fixture = Fixture::new();
+    fixture.add_file_under("vendor/old", "lib.txt", "old\n");
+    let split = split_oid(0xAB);
+    fixture.commit_with_message(&format!(
+        "older subtree\n\ngit-subtree-dir: vendor/old\ngit-subtree-split: {split}\n"
+    ));
+    for _ in 0..DISCOVERY_LIMIT {
+        fixture.commit_with_message("later commit");
+    }
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert!(listing.entries.is_empty());
+    assert!(!listing.complete);
+    assert_eq!(listing.malformed_count, 0);
+    let error = git_engine::pull_subtree(
+        &fixture.path_argument(),
+        "vendor/old",
+        "https://example.test/lib.git",
+        "HEAD",
+        true,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::HistoryIncomplete, .. }
+    ));
 }
 
 fn split_oid(seed: u8) -> Oid {
@@ -185,6 +220,20 @@ fn malformed_split_trailer_is_skipped_and_walk_continues() {
         "the malformed trailer commit must be skipped, not fatal to the walk"
     );
     assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
+    assert!(!listing.complete);
+    assert_eq!(listing.malformed_count, 1);
+}
+
+#[test]
+fn malformed_only_subtree_history_is_incomplete() {
+    let fixture = Fixture::new();
+    fixture.commit_with_message(
+        "malformed subtree\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: invalid\n",
+    );
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert!(listing.entries.is_empty());
+    assert!(!listing.complete);
+    assert_eq!(listing.malformed_count, 1);
 }
 
 #[test]
@@ -408,6 +457,93 @@ fn add_subtree_squash_produces_split_trailer_without_mainline() {
 }
 
 #[test]
+fn subtree_mutations_reject_unadmitted_network_url_with_configured_header() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit");
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    main.repository.remote("origin", &remote.path_argument()).unwrap();
+    main.repository
+        .config()
+        .unwrap()
+        .set_str("http.extraHeader", "Authorization: Bearer subtree-secret")
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let hostile = format!("http://{}/hostile.git", listener.local_addr().unwrap());
+    let head_before = main.repository.head().unwrap().target();
+
+    let add = git_engine::add_subtree(&main.path_argument(), "vendor/lib", &hostile, "HEAD", true);
+    assert!(matches!(
+        add,
+        Err(Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. })
+    ));
+    assert_eq!(main.repository.head().unwrap().target(), head_before);
+
+    git_engine::add_subtree(&main.path_argument(), "vendor/lib", "origin", "HEAD", true).unwrap();
+    let head_before_pull = main.repository.head().unwrap().target();
+    let pull =
+        git_engine::pull_subtree(&main.path_argument(), "vendor/lib", &hostile, "HEAD", true);
+    assert!(matches!(
+        pull,
+        Err(Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. })
+    ));
+    assert_eq!(main.repository.head().unwrap().target(), head_before_pull);
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+}
+
+#[test]
+fn pull_subtree_refuses_valid_older_split_after_newer_malformed_trailer() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    let added = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    let head = main.commit_with_message(
+        "malformed newer subtree\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: invalid\n",
+    );
+    remote.add_root_file("lib.txt", "lib v2\n");
+    remote.commit_with_message("remote lib commit v2");
+
+    let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].last_sync_commit, added.last_sync_commit);
+    assert_eq!(listing.malformed_count, 1);
+    let error = git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::HistoryIncomplete, .. }
+    ));
+    assert_eq!(main.repository.head().unwrap().target(), Some(head));
+    assert_eq!(
+        std::fs::read_to_string(main.directory.path().join("vendor/lib/lib.txt")).unwrap(),
+        "lib v1\n"
+    );
+}
+
+#[test]
 fn pull_subtree_advances_last_sync_commit() {
     let remote = Fixture::new();
     remote.add_root_file("lib.txt", "lib v1\n");
@@ -443,6 +579,141 @@ fn pull_subtree_advances_last_sync_commit() {
     let content =
         std::fs::read_to_string(main.directory.path().join("vendor/lib/lib.txt")).unwrap();
     assert_eq!(content, "lib v2\n");
+}
+
+#[test]
+fn subtree_add_and_pull_observe_source_revocation_during_fetch() {
+    let remote = Fixture::new();
+    remote.add_root_file(REVOCATION_FILE, "first\n");
+    remote.commit_with_message("source first");
+    let remote_path = remote.path_argument();
+    for pull in [false, true] {
+        let main = Fixture::new();
+        configure_identity(&main.repository);
+        main.commit_with_message("main root");
+        if pull {
+            git_engine::add_subtree(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+            )
+            .unwrap();
+            remote.add_root_file(REVOCATION_FILE, "second\n");
+            remote.commit_with_message("source second");
+        }
+        let original_head = main.repository.head().unwrap().target();
+        let calls = Cell::new(0);
+        let checkpoint = || {
+            let next = calls.get() + 1;
+            calls.set(next);
+            if next >= FETCH_REVOCATION_CHECKPOINT {
+                Err(Error::RepositoryNotInSession {
+                    path: Some(remote.directory.path().to_path_buf()),
+                })
+            } else {
+                Ok(())
+            }
+        };
+        let result = if pull {
+            git_engine::pull_subtree_with_remote(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+                None,
+                &checkpoint,
+            )
+        } else {
+            git_engine::add_subtree_with_remote(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+                None,
+                &checkpoint,
+            )
+        };
+        assert!(matches!(result, Err(Error::RepositoryNotInSession { .. })), "{result:?}");
+        assert!(calls.get() >= FETCH_REVOCATION_CHECKPOINT);
+        assert_eq!(main.repository.head().unwrap().target(), original_head);
+        if !pull {
+            assert!(!main.directory.path().join(REVOCATION_PREFIX).exists());
+        }
+    }
+}
+
+#[test]
+fn subtree_add_and_pull_rollback_when_source_revoked_before_commit() {
+    let remote = Fixture::new();
+    remote.add_root_file(REVOCATION_FILE, "first\n");
+    remote.commit_with_message("source first");
+    let remote_path = remote.path_argument();
+    for pull in [false, true] {
+        let main = Fixture::new();
+        configure_identity(&main.repository);
+        main.commit_with_message("main root");
+        if pull {
+            git_engine::add_subtree(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+            )
+            .unwrap();
+            remote.add_root_file(REVOCATION_FILE, "second\n");
+            remote.commit_with_message("source second");
+        }
+        let original_head = main.repository.head().unwrap().target();
+        let expected = if pull { Some("first\n") } else { None };
+        let checkpoint = || {
+            let file = main.directory.path().join(REVOCATION_PREFIX).join(REVOCATION_FILE);
+            if std::fs::read_to_string(file).ok().as_deref() != expected {
+                Err(Error::RepositoryNotInSession {
+                    path: Some(remote.directory.path().to_path_buf()),
+                })
+            } else {
+                Ok(())
+            }
+        };
+        let result = if pull {
+            git_engine::pull_subtree_with_remote(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+                None,
+                &checkpoint,
+            )
+        } else {
+            git_engine::add_subtree_with_remote(
+                &main.path_argument(),
+                REVOCATION_PREFIX,
+                &remote_path,
+                HEAD_REF,
+                true,
+                None,
+                &checkpoint,
+            )
+        };
+        assert!(matches!(result, Err(Error::RepositoryNotInSession { .. })), "{result:?}");
+        assert_eq!(main.repository.head().unwrap().target(), original_head);
+        match expected {
+            Some(body) => assert_eq!(
+                std::fs::read_to_string(
+                    main.directory.path().join(REVOCATION_PREFIX).join(REVOCATION_FILE)
+                )
+                .unwrap(),
+                body
+            ),
+            None => assert!(!main.directory.path().join(REVOCATION_PREFIX).exists()),
+        }
+    }
 }
 
 #[test]
@@ -761,6 +1032,39 @@ fn add_subtree_omits_remote_hint_for_a_local_path_remote() {
     let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
     assert_eq!(listing.entries.len(), 1, "expected exactly one discovered subtree prefix");
     assert!(listing.entries[0].remote_hint.is_none());
+}
+
+#[test]
+fn add_subtree_refuses_a_rewritten_local_source_path() {
+    let authorized = Fixture::new();
+    authorized.add_root_file("lib.txt", "authorized\n");
+    authorized.commit_with_message("authorized source");
+    let ungranted = Fixture::new();
+    ungranted.add_root_file("lib.txt", "ungranted\n");
+    ungranted.commit_with_message("ungranted source");
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    let head = main.commit_with_message("main root commit");
+    main.repository
+        .config()
+        .unwrap()
+        .set_str(
+            &format!("url.{}.insteadOf", ungranted.path_argument()),
+            &authorized.path_argument(),
+        )
+        .unwrap();
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &authorized.path_argument(),
+        "HEAD",
+        true,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Validation { reason } if reason.contains("rewritten")));
+    assert_eq!(main.repository.head().unwrap().target(), Some(head));
+    assert!(!main.directory.path().join("vendor/lib").exists());
 }
 
 #[test]

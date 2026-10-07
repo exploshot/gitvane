@@ -4,6 +4,27 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const CLONE_DESTINATION_EXTENSION: &str = "clone";
 const WATCH_CLEANUP_FAILURE: &str = "native watcher cleanup failed";
+const SUBTREE_PREFIX: &str = "vendor/imported";
+const SUBTREE_SOURCE_FILE: &str = "library.txt";
+const SUBTREE_REF: &str = "HEAD";
+const SUBTREE_REMOTE_NAME: &str = "origin";
+const SUBMODULE_PATH: &str = "vendor/library";
+const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
+
+fn commit_subtree_fixture(repository: &git2::Repository, path: &Path, body: &str) {
+    std::fs::write(path.join(SUBTREE_SOURCE_FILE), body).unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new(SUBTREE_SOURCE_FILE)).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parents = match repository.head() {
+        Ok(head) => vec![head.peel_to_commit().unwrap()],
+        Err(_) => Vec::new(),
+    };
+    let parents: Vec<_> = parents.iter().collect();
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parents).unwrap();
+}
 
 struct NoopCloneProgressPublisher;
 
@@ -810,6 +831,527 @@ fn mutation_request(
     request.method = RpcMethod::RepositoryMutation;
     request.params = operation.into();
     request
+}
+
+#[tokio::test]
+async fn subtree_add_and_pull_require_a_separate_session_grant_for_local_source() {
+    use shared_types::{SubtreeAddRequest, SubtreePullRequest};
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+    let (destination, scope, _, binding) = fixture();
+    let source = tempfile::tempdir().unwrap();
+    let destination_repo = git2::Repository::open(destination.path()).unwrap();
+    let source_repo = git2::Repository::init(source.path()).unwrap();
+    commit_subtree_fixture(&destination_repo, destination.path(), "destination\n");
+    commit_subtree_fixture(&source_repo, source.path(), "first\n");
+    destination_repo.config().unwrap().set_str("user.name", "Fixture").unwrap();
+    destination_repo.config().unwrap().set_str("user.email", "fixture@example.test").unwrap();
+    enroll(&scope, source.path());
+    let session = welcome("subtree-source-grants");
+    binding.session_opened(&session).unwrap();
+    let destination_grant =
+        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    let source_url = source.path().to_str().unwrap().to_owned();
+    let add = || MutationOperation::AddSubtree {
+        request: SubtreeAddRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: source_url.clone(),
+            git_ref: SUBTREE_REF.to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+    };
+    let denied = mutation_request(&session, destination_grant.clone(), 1, add());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert!(!destination.path().join(SUBTREE_PREFIX).exists());
+
+    let missing = mutation_request(
+        &session,
+        destination_grant.clone(),
+        6,
+        MutationOperation::AddSubtree {
+            request: SubtreeAddRequest {
+                prefix: SUBTREE_PREFIX.to_owned(),
+                remote_url: source.path().join("missing").to_str().unwrap().to_owned(),
+                git_ref: SUBTREE_REF.to_owned(),
+                squash: true,
+                configured_remote: None,
+            },
+        },
+    );
+    assert!(matches!(
+        binding.execute(missing, Cancellation::default()).await,
+        Err(Error::RepositoryPathUnavailable { .. })
+    ));
+
+    let file_url = format!("file://{source_url}");
+    let denied_file = mutation_request(
+        &session,
+        destination_grant.clone(),
+        5,
+        MutationOperation::AddSubtree {
+            request: SubtreeAddRequest {
+                prefix: SUBTREE_PREFIX.to_owned(),
+                remote_url: file_url,
+                git_ref: SUBTREE_REF.to_owned(),
+                squash: true,
+                configured_remote: None,
+            },
+        },
+    );
+    assert!(matches!(
+        binding.execute(denied_file, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+
+    let source_grant = binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let allowed = mutation_request(&session, destination_grant.clone(), 2, add());
+    assert!(matches!(
+        binding.execute(allowed, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::AddSubtree(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(destination.path().join(SUBTREE_PREFIX).join(SUBTREE_SOURCE_FILE))
+            .unwrap(),
+        "first\n"
+    );
+
+    commit_subtree_fixture(&source_repo, source.path(), "second\n");
+    let pull = || MutationOperation::PullSubtree {
+        request: SubtreePullRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: source_url.clone(),
+            git_ref: SUBTREE_REF.to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+    };
+    assert!(binding.revoke_grant(&session.session_id, &source_grant).await.unwrap());
+    let denied = mutation_request(&session, destination_grant.clone(), 3, pull());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert_eq!(
+        std::fs::read_to_string(destination.path().join(SUBTREE_PREFIX).join(SUBTREE_SOURCE_FILE))
+            .unwrap(),
+        "first\n"
+    );
+    binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let allowed = mutation_request(&session, destination_grant, 4, pull());
+    assert!(matches!(
+        binding.execute(allowed, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::PullSubtree(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(destination.path().join(SUBTREE_PREFIX).join(SUBTREE_SOURCE_FILE))
+            .unwrap(),
+        "second\n"
+    );
+}
+
+#[tokio::test]
+async fn subtree_remote_name_binds_configured_source_for_add_and_pull() {
+    use shared_types::{SubtreeAddRequest, SubtreePullRequest};
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+    let (destination, scope, _, binding) = fixture();
+    let source = tempfile::tempdir().unwrap();
+    let destination_repo = git2::Repository::open(destination.path()).unwrap();
+    let source_repo = git2::Repository::init(source.path()).unwrap();
+    commit_subtree_fixture(&destination_repo, destination.path(), "destination\n");
+    commit_subtree_fixture(&source_repo, source.path(), "first\n");
+    destination_repo.config().unwrap().set_str("user.name", "Fixture").unwrap();
+    destination_repo.config().unwrap().set_str("user.email", "fixture@example.test").unwrap();
+    destination_repo.remote(SUBTREE_REMOTE_NAME, source.path().to_str().unwrap()).unwrap();
+    enroll(&scope, source.path());
+    let session = welcome("subtree-configured-source");
+    binding.session_opened(&session).unwrap();
+    let destination_grant =
+        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    let add = || MutationOperation::AddSubtree {
+        request: SubtreeAddRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: SUBTREE_REMOTE_NAME.to_owned(),
+            git_ref: SUBTREE_REF.to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+    };
+    let denied = mutation_request(&session, destination_grant.clone(), 1, add());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    let source_grant = binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let allowed = mutation_request(&session, destination_grant.clone(), 2, add());
+    assert!(matches!(
+        binding.execute(allowed, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::AddSubtree(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(destination.path().join(SUBTREE_PREFIX).join(SUBTREE_SOURCE_FILE))
+            .unwrap(),
+        "first\n"
+    );
+
+    commit_subtree_fixture(&source_repo, source.path(), "second\n");
+    let pull = || MutationOperation::PullSubtree {
+        request: SubtreePullRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: SUBTREE_REMOTE_NAME.to_owned(),
+            git_ref: SUBTREE_REF.to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+    };
+    assert!(binding.revoke_grant(&session.session_id, &source_grant).await.unwrap());
+    let denied = mutation_request(&session, destination_grant.clone(), 3, pull());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let allowed = mutation_request(&session, destination_grant, 4, pull());
+    assert!(matches!(
+        binding.execute(allowed, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::PullSubtree(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(destination.path().join(SUBTREE_PREFIX).join(SUBTREE_SOURCE_FILE))
+            .unwrap(),
+        "second\n"
+    );
+}
+
+#[tokio::test]
+async fn subtree_remote_name_retains_configured_http_source_for_add_and_pull() {
+    use shared_types::{SubtreeAddRequest, SubtreePullRequest};
+    use workspace_runtime::mutations::MutationOperation;
+
+    const REMOTE_URL: &str = "https://example.invalid/subtree.git";
+    const EXTRA_HEADER: &str = "Authorization: Bearer subtree-secret";
+    let (destination, _, _, binding) = fixture();
+    let repository = git2::Repository::open(destination.path()).unwrap();
+    repository.remote(SUBTREE_REMOTE_NAME, REMOTE_URL).unwrap();
+    repository.config().unwrap().set_str("http.extraHeader", EXTRA_HEADER).unwrap();
+    let welcome = welcome("subtree-configured-http-source");
+    binding.session_opened(&welcome).unwrap();
+    let grant_id = binding.grant_repository(&welcome.session_id, destination.path()).await.unwrap();
+    let bound =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant_id).unwrap();
+    let operations = [
+        MutationOperation::AddSubtree {
+            request: SubtreeAddRequest {
+                prefix: SUBTREE_PREFIX.to_owned(),
+                remote_url: SUBTREE_REMOTE_NAME.to_owned(),
+                git_ref: SUBTREE_REF.to_owned(),
+                squash: true,
+                configured_remote: None,
+            },
+        },
+        MutationOperation::PullSubtree {
+            request: SubtreePullRequest {
+                prefix: SUBTREE_PREFIX.to_owned(),
+                remote_url: SUBTREE_REMOTE_NAME.to_owned(),
+                git_ref: SUBTREE_REF.to_owned(),
+                squash: true,
+                configured_remote: None,
+            },
+        },
+    ];
+    let population = operations.len();
+    assert_eq!(population, 2);
+    for operation in operations {
+        let mut operation = RepositoryOperation::Mutation(operation);
+        let source =
+            binding.mutation_source_grant(&bound.session, &bound.grant, &mut operation).unwrap();
+        assert!(source.is_none());
+        let configured = match operation {
+            RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
+                assert_eq!(request.remote_url, REMOTE_URL);
+                request.configured_remote
+            }
+            RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
+                assert_eq!(request.remote_url, REMOTE_URL);
+                request.configured_remote
+            }
+            _ => panic!("subtree operation expected"),
+        };
+        let configured = configured.unwrap();
+        assert_eq!(configured.name, SUBTREE_REMOTE_NAME);
+        assert_eq!(configured.url, REMOTE_URL);
+    }
+}
+
+#[tokio::test]
+async fn submodule_update_requires_a_separate_session_grant_for_local_source() {
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+    let (destination, scope, _, binding) = fixture();
+    let source = tempfile::tempdir().unwrap();
+    let destination_repo = git2::Repository::open(destination.path()).unwrap();
+    let source_repo = git2::Repository::init(source.path()).unwrap();
+    commit_subtree_fixture(&destination_repo, destination.path(), "destination\n");
+    commit_subtree_fixture(&source_repo, source.path(), "first\n");
+    let recorded = source_repo.head().unwrap().target().unwrap();
+    let source_url = source.path().to_str().unwrap();
+    let mut submodule =
+        destination_repo.submodule(source_url, Path::new(SUBMODULE_PATH), true).unwrap();
+    std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
+    git2::Repository::clone(source_url, destination.path().join(SUBMODULE_PATH)).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    let mut index = destination_repo.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    index.write().unwrap();
+    let tree = destination_repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parent = destination_repo.head().unwrap().peel_to_commit().unwrap();
+    destination_repo
+        .commit(Some("HEAD"), &signature, &signature, "submodule", &tree, &[&parent])
+        .unwrap();
+    commit_subtree_fixture(&source_repo, source.path(), "second\n");
+    std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
+    git2::Repository::clone(source_url, destination.path().join(SUBMODULE_PATH)).unwrap();
+    let child = git2::Repository::open(destination.path().join(SUBMODULE_PATH)).unwrap();
+    let newer = child.head().unwrap().target().unwrap();
+    assert_ne!(newer, recorded);
+
+    enroll(&scope, source.path());
+    let session = welcome("submodule-source-grants");
+    binding.session_opened(&session).unwrap();
+    let destination_grant =
+        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    let update = || MutationOperation::UpdateSubmoduleToRecordedCommit {
+        submodule_path: SUBMODULE_PATH.to_owned(),
+    };
+    let denied = mutation_request(&session, destination_grant.clone(), 1, update());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert_eq!(child.head().unwrap().target(), Some(newer));
+
+    let source_grant = binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let alternate = tempfile::tempdir().unwrap();
+    git2::Repository::init(alternate.path()).unwrap();
+    enroll(&scope, alternate.path());
+    child.remote_set_url("origin", alternate.path().to_str().unwrap()).unwrap();
+    let denied = mutation_request(&session, destination_grant.clone(), 2, update());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert_eq!(child.head().unwrap().target(), Some(newer));
+
+    child.remote_set_url("origin", source_url).unwrap();
+    let allowed = mutation_request(&session, destination_grant.clone(), 3, update());
+    assert!(matches!(
+        binding.execute(allowed, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::UpdateSubmoduleToRecordedCommit(()))
+    ));
+    assert_eq!(child.head().unwrap().target(), Some(recorded));
+
+    child.remote_set_url("origin", SUBMODULE_NETWORK_URL).unwrap();
+    let denied = mutation_request(&session, destination_grant.clone(), 4, update());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::Validation { reason }) if reason == LOCAL_SOURCE_REFUSED
+    ));
+
+    child.remote_delete("origin").unwrap();
+    let denied = mutation_request(&session, destination_grant.clone(), 5, update());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::Validation { reason }) if reason == LOCAL_SOURCE_REFUSED
+    ));
+
+    std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
+    assert!(binding.revoke_grant(&session.session_id, &source_grant).await.unwrap());
+    let denied = mutation_request(&session, destination_grant, 6, update());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert!(!destination.path().join(SUBMODULE_PATH).exists());
+}
+
+#[tokio::test]
+async fn submodule_update_passes_bound_source_to_guarded_mutation_for_clone() {
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+    let (destination, scope, _, binding) = fixture();
+    let source = tempfile::tempdir().unwrap();
+    let destination_repo = git2::Repository::open(destination.path()).unwrap();
+    let source_repo = git2::Repository::init(source.path()).unwrap();
+    commit_subtree_fixture(&destination_repo, destination.path(), "destination\n");
+    commit_subtree_fixture(&source_repo, source.path(), "source\n");
+    let recorded = source_repo.head().unwrap().target().unwrap();
+    let source_url = source.path().to_str().unwrap();
+    let mut submodule =
+        destination_repo.submodule(source_url, Path::new(SUBMODULE_PATH), true).unwrap();
+    std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
+    git2::Repository::clone(source_url, destination.path().join(SUBMODULE_PATH)).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    let mut index = destination_repo.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    index.write().unwrap();
+    let tree = destination_repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parent = destination_repo.head().unwrap().peel_to_commit().unwrap();
+    destination_repo
+        .commit(Some("HEAD"), &signature, &signature, "submodule", &tree, &[&parent])
+        .unwrap();
+    std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
+
+    enroll(&scope, source.path());
+    let session = welcome("bound-submodule-clone");
+    binding.session_opened(&session).unwrap();
+    let destination_grant =
+        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let request = mutation_request(
+        &session,
+        destination_grant,
+        1,
+        MutationOperation::UpdateSubmoduleToRecordedCommit {
+            submodule_path: SUBMODULE_PATH.to_owned(),
+        },
+    );
+
+    assert!(matches!(
+        binding.execute(request, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::UpdateSubmoduleToRecordedCommit(()))
+    ));
+    let child = git2::Repository::open(destination.path().join(SUBMODULE_PATH)).unwrap();
+    assert_eq!(child.head().unwrap().target(), Some(recorded));
+}
+
+#[tokio::test]
+async fn submodule_update_fetches_from_admitted_source_after_alias_is_retargeted() {
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+    let (destination, scope, scheduler, binding) = fixture();
+    let source = tempfile::tempdir().unwrap();
+    let alternate = tempfile::tempdir().unwrap();
+    let alias_root = tempfile::tempdir().unwrap();
+    let alias = alias_root.path().join("source-alias");
+    let destination_repo = git2::Repository::open(destination.path()).unwrap();
+    let source_repo = git2::Repository::init(source.path()).unwrap();
+    let alternate_repo = git2::Repository::init(alternate.path()).unwrap();
+    commit_subtree_fixture(&destination_repo, destination.path(), "destination\n");
+    commit_subtree_fixture(&source_repo, source.path(), "first\n");
+    commit_subtree_fixture(&alternate_repo, alternate.path(), "alternate\n");
+    std::os::unix::fs::symlink(source.path(), &alias).unwrap();
+    let alias_url = alias.to_str().unwrap();
+    let mut submodule =
+        destination_repo.submodule(alias_url, Path::new(SUBMODULE_PATH), true).unwrap();
+    std::fs::remove_dir_all(destination.path().join(SUBMODULE_PATH)).unwrap();
+    git2::Repository::clone(alias_url, destination.path().join(SUBMODULE_PATH)).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    let child = git2::Repository::open(destination.path().join(SUBMODULE_PATH)).unwrap();
+    commit_subtree_fixture(&source_repo, source.path(), "recorded\n");
+    let recorded = source_repo.head().unwrap().target().unwrap();
+    assert!(child.find_commit(recorded).is_err());
+    let mut index = destination_repo.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    let mut entry = index.get_path(Path::new(SUBMODULE_PATH), 0).unwrap();
+    entry.id = recorded;
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+    let tree = destination_repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parent = destination_repo.head().unwrap().peel_to_commit().unwrap();
+    destination_repo
+        .commit(Some("HEAD"), &signature, &signature, "submodule", &tree, &[&parent])
+        .unwrap();
+
+    enroll(&scope, source.path());
+    let session = welcome("submodule-source-swap");
+    binding.session_opened(&session).unwrap();
+    let destination_grant =
+        binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    let common = scope.admit(destination.path()).unwrap().common().to_path_buf();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    let job = job_id(&binding.session(&session.session_id).unwrap(), "1");
+    let request = mutation_request(
+        &session,
+        destination_grant,
+        1,
+        MutationOperation::UpdateSubmoduleToRecordedCommit {
+            submodule_path: SUBMODULE_PATH.to_owned(),
+        },
+    );
+    let executor = binding.clone();
+    let mutation =
+        tokio::spawn(async move { executor.execute(request, Cancellation::default()).await });
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Ok(progress) = scheduler.poll(&job) {
+                assert_eq!(progress.phase, JobPhase::Queued);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(alternate.path(), &alias).unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert!(matches!(
+        mutation.await.unwrap().unwrap(),
+        RepositoryResult::Mutation(MutationResult::UpdateSubmoduleToRecordedCommit(()))
+    ));
+    assert_eq!(child.head().unwrap().target(), Some(recorded));
+    assert!(child.find_commit(alternate_repo.head().unwrap().target().unwrap()).is_err());
+}
+
+#[tokio::test]
+async fn remote_submodule_mutations_reject_symlink_components_on_host() {
+    use workspace_runtime::mutations::MutationOperation;
+
+    let (repository, _, _, binding) = fixture();
+    std::fs::create_dir(repository.path().join("vendor")).unwrap();
+    std::os::unix::fs::symlink("vendor", repository.path().join("alias")).unwrap();
+    let session = welcome("submodule-alias-grant");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, repository.path()).await.unwrap();
+    let alias = "alias/library".to_owned();
+    for (number, operation) in [
+        MutationOperation::InitSubmodule { submodule_path: alias.clone() },
+        MutationOperation::SyncSubmoduleUrl { submodule_path: alias.clone() },
+        MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path: alias },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = mutation_request(&session, grant.clone(), number as u64 + 1, operation);
+        assert!(matches!(
+            binding.execute(request, Cancellation::default()).await,
+            Err(Error::Validation { reason }) if reason == "subproject path contains a symlink component"
+        ));
+    }
 }
 
 #[tokio::test]

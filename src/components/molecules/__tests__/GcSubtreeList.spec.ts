@@ -22,6 +22,18 @@ function mountList(overrides: Partial<InstanceType<typeof GcSubtreeList>['$props
 }
 
 describe('GcSubtreeList', () => {
+  it('shows incomplete history instead of a misleading empty state', () => {
+    const wrapper = mountList({ subtrees: [], subtreeComplete: false })
+    expect(wrapper.get(`[data-ui="${NAMESPACE}.subtrees-incomplete"]`).text()).toBe(SUBMODULE_COPY.subtreesIncomplete)
+    expect(wrapper.find(`[data-ui="${NAMESPACE}.subtrees-empty"]`).exists()).toBe(false)
+  })
+
+  it('shows unreadable subtree metadata as incomplete rather than empty', () => {
+    const wrapper = mountList({ subtrees: [], subtreeComplete: false })
+    expect(wrapper.get(`[data-ui="${NAMESPACE}.subtrees-incomplete"]`).text()).toContain('unreadable metadata')
+    expect(wrapper.find(`[data-ui="${NAMESPACE}.subtrees-empty"]`).exists()).toBe(false)
+  })
+
   it('emits pull exactly once with the row prefix, remote hint and default ref/squash', async () => {
     const wrapper = mountList()
     await wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-action"]`).trigger('click')

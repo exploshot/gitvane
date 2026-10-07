@@ -21,6 +21,8 @@ pub mod stack;
 pub mod stage;
 pub mod stash;
 pub mod status;
+pub mod submodule;
+pub mod subtree;
 pub mod tag;
 pub mod transport;
 pub mod worktree;
@@ -36,6 +38,8 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
+const SUBMODULE_ABOUT: &str = "Inspect and manage submodules";
+const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
 const LOG_ABOUT: &str = "Show commit history";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
@@ -112,6 +116,16 @@ pub enum Command {
     Worktree {
         #[command(subcommand)]
         command: worktree::WorktreeCommand,
+    },
+    #[command(about = SUBMODULE_ABOUT)]
+    Submodule {
+        #[command(subcommand)]
+        command: submodule::SubmoduleCommand,
+    },
+    #[command(about = SUBTREE_ABOUT)]
+    Subtree {
+        #[command(subcommand)]
+        command: subtree::SubtreeCommand,
     },
     #[command(about = LOG_ABOUT)]
     Log {
@@ -356,7 +370,8 @@ pub async fn stream_log_json(
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
-    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None).await
+    run_with_placement(command, global, git_engine::WorktreePlacement::UserChosenPath, None, false)
+        .await
 }
 
 pub(crate) async fn run_with_placement(
@@ -364,6 +379,7 @@ pub(crate) async fn run_with_placement(
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
+    mcp: bool,
 ) -> Result<Output, Failure> {
     if matches!(&command, Command::Mcp) {
         return Err(
@@ -377,7 +393,7 @@ pub(crate) async fn run_with_placement(
         return agent::model(command.clone(), global).await;
     }
     let target = Target::open_leased(global, lease).await?;
-    let output = dispatch(command, &target, global, placement).await;
+    let output = dispatch(command, &target, global, placement, mcp).await;
     let closed = target.close().await;
     Failure::settle(output, closed)
 }
@@ -387,6 +403,7 @@ async fn dispatch(
     target: &Target,
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
+    mcp: bool,
 ) -> Result<Output, Failure> {
     match command {
         Command::Agent { command } => agent::run(command, target).await,
@@ -398,6 +415,8 @@ async fn dispatch(
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target, placement).await,
+        Command::Submodule { command } => submodule::run(command, target, mcp).await,
+        Command::Subtree { command } => subtree::run(command, target, mcp).await,
         Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
             log::run(
                 target,

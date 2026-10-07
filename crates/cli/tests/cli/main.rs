@@ -66,6 +66,8 @@ mod stage_differential;
 mod stash;
 #[path = "../status.rs"]
 mod status;
+#[path = "../subprojects.rs"]
+mod subprojects;
 #[path = "../tag.rs"]
 mod tag;
 #[path = "../transport.rs"]

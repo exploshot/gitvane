@@ -236,7 +236,7 @@ const LINT_EXIT_SEQUENCE: u64 = 2;
 const GUEST_DEPENDENCY_EXIT: i32 = 126;
 const GUEST_COMMAND_EXIT: i32 = 127;
 const SHIM_EXECUTABLE_MODE: u32 = 0o700;
-const NPM_SHIM: &str = "#!/bin/sh\ncase \"$1\" in\n  ls) test -f node_modules/fixture-helper/index.js ;;\n  run) test \"$2\" = lint && grep -q 'exports.answer = 42' node_modules/fixture-helper/index.js && printf 'npm lint executed\\n' && printf 'exports.answer = 0\\n' > node_modules/fixture-helper/index.js ;;\n  *) false ;;\nesac\n";
+const NPM_SHIM: &str = "#!/bin/sh\ncase \"$1\" in\n  ls) case \"$PWD\" in */packages/fixture-helper) true ;; *) test -L node_modules/fixture-helper && test -f node_modules/fixture-helper/index.js ;; esac ;;\n  run) test \"$2\" = lint && case \"$PWD\" in */packages/fixture-helper) printf 'npm helper lint executed\\n' ;; *) grep -q 'exports.answer = 42' node_modules/fixture-helper/index.js && printf 'npm lint executed\\n' && printf 'exports.answer = 0\\n' > node_modules/fixture-helper/index.js ;; esac ;;\n  *) false ;;\nesac\n";
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -401,7 +401,7 @@ async fn failed_later_manifest_overrides_earlier_unavailable_lint() {
         ("one/Cargo.toml", "[package]\nname='one'\nversion='1.0.0'\n[dependencies]\nserde='1.0'\n"),
         ("two/Cargo.toml", "[package]\nname='two'\nversion='1.0.0'\n"),
     ]);
-    let sources = ReviewDependencySources::new(None, fixture.path().to_path_buf());
+    let sources = ReviewDependencySources::new(None);
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::FailSecondPackage);
     let outcome = run_review_check_suite_with_sources(
         fixture.path().to_str().expect("fixture path"),
@@ -551,7 +551,7 @@ async fn review_accepts_every_storable_definition_with_builtin_results() {
 }
 
 #[tokio::test]
-async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
+async fn review_refuses_external_cargo_git_and_stages_reviewed_local_npm_package() {
     let dependency_root = tempfile::tempdir().expect("dependency root");
     let helper_path = dependency_root.path().join("fixture-helper");
     let helper = Repository::init(&helper_path).expect("helper repository");
@@ -577,13 +577,18 @@ async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
         "[package]\nname = 'check-fixture'\nversion = '1.0.0'\nedition = '2021'\n[dependencies]\nfixture-helper = {{ git = 'file://{}' }}\n",
         helper_path.display(),
     );
-    let npm_manifest = r#"{"name":"check-fixture","version":"1.0.0","scripts":{"lint":"node -e \"const fs = require('fs'); if (require('fixture-helper').answer !== 42) process.exit(1); fs.writeFileSync('node_modules/fixture-helper/index.js', 'exports.answer = 0')\""},"dependencies":{"fixture-helper":"1.0.0"}}"#;
-    let npm_lock = r#"{"name":"check-fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"dependencies":{"fixture-helper":"1.0.0"}},"node_modules/fixture-helper":{"version":"1.0.0","resolved":"https://registry.npmjs.org/fixture-helper/-/fixture-helper-1.0.0.tgz"}}}"#;
+    let npm_manifest = r#"{"name":"check-fixture","version":"1.0.0","scripts":{"lint":"true"},"dependencies":{"fixture-helper":"file:packages/fixture-helper"}}"#;
+    let npm_lock = r#"{"name":"check-fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"dependencies":{"fixture-helper":"file:packages/fixture-helper"}},"node_modules/fixture-helper":{"resolved":"packages/fixture-helper","link":true},"packages/fixture-helper":{"version":"1.0.0"}}}"#;
     let mut fixture = Fixture::with_files(&[
         ("Cargo.toml", &cargo_manifest),
         ("src/lib.rs", "pub fn answer() -> u8 { fixture_helper::answer() }\n"),
         ("package.json", npm_manifest),
         ("package-lock.json", npm_lock),
+        ("packages/fixture-helper/index.js", "exports.answer = 42\n"),
+        (
+            "packages/fixture-helper/package.json",
+            r#"{"name":"fixture-helper","version":"1.0.0","scripts":{"lint":"true"}}"#,
+        ),
         ("bin/npm", NPM_SHIM),
     ]);
     let npm_shim = fixture.path().join("bin/npm");
@@ -611,11 +616,10 @@ async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
     fixture.commit_all();
     let installed = fixture.path().join("node_modules/fixture-helper");
     fs::create_dir_all(&installed).expect("installed npm module");
-    fs::write(installed.join("index.js"), "exports.answer = 42\n").expect("npm module");
+    fs::write(installed.join("index.js"), "exports.answer = 0\n").expect("tampered npm module");
     fs::write(installed.join("package.json"), r#"{"name":"fixture-helper","version":"1.0.0"}"#)
         .expect("npm package");
-    let sources =
-        ReviewDependencySources::new(Some(cargo_home.clone()), fixture.path().to_path_buf());
+    let sources = ReviewDependencySources::new(Some(cargo_home.clone()));
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::ExecuteLint);
     let outcome = run_review_check_suite_with_sources(
         fixture.path().to_str().expect("fixture path"),
@@ -633,23 +637,21 @@ async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
     assert_eq!(run.checks.len(), BUILTIN_LOCAL_CHECK_RESULTS);
     let expected = ["npm-dependencies", "npm-lint", "cargo-dependencies", "cargo-lint"];
     assert_eq!(run.checks.iter().map(|check| check.name.as_str()).collect::<Vec<_>>(), expected);
-    for name in ["cargo-dependencies", "npm-dependencies", "cargo-lint", "npm-lint"] {
-        let check = run.checks.iter().find(|check| check.name == name).expect("linter result");
-        assert_eq!(check.status, LocalCheckStatus::Passed, "{name}");
+    let npm_lint = run.checks.iter().find(|check| check.name == "npm-lint").expect("npm lint");
+    assert_eq!(npm_lint.status, LocalCheckStatus::Passed);
+    for name in ["cargo-dependencies", "npm-dependencies"] {
+        let check = run.checks.iter().find(|check| check.name == name).expect("dependency result");
+        assert!(matches!(check.status, LocalCheckStatus::Unavailable { .. }), "{name}");
     }
-    assert_eq!(run.verdict, LocalCheckVerdict::Green);
+    assert!(matches!(run.verdict, LocalCheckVerdict::Red { .. }));
     let cargo_report =
         run.checks.iter().find(|check| check.name == "cargo-lint").expect("cargo report");
     let npm_report = run.checks.iter().find(|check| check.name == "npm-lint").expect("npm report");
-    assert!(cargo_report.output_excerpt.contains("Finished"));
+    assert!(matches!(cargo_report.status, LocalCheckStatus::Unavailable { .. }));
     assert!(npm_report.output_excerpt.contains("npm lint executed"));
+    assert!(npm_report.output_excerpt.contains("npm helper lint executed"));
     let launches = guest.launches.lock().expect("launches");
     assert_eq!(launches.len(), 2);
-    assert!(
-        launches
-            .iter()
-            .any(|args| args.iter().any(|arg| arg.to_string_lossy().contains("cargo clippy")))
-    );
     assert!(
         launches
             .iter()
@@ -657,16 +659,109 @@ async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
     );
     assert!(cargo_home.join("git").is_dir());
     let staged = guest.staged_cargo.lock().expect("staged Cargo cache");
-    assert_eq!(staged.len(), 1);
-    assert!(staged[0].len() >= 3, "staged Git cache population");
-    assert!(!staged[0].iter().any(|path| path.to_string_lossy().contains("unrelated")));
-    assert!(!staged[0].iter().any(|path| path.to_string_lossy().contains("credential")));
+    assert!(staged.is_empty());
     assert_eq!(
         fs::read_to_string(installed.join("index.js")).expect("host npm module"),
-        "exports.answer = 42\n"
+        "exports.answer = 0\n"
     );
     assert_eq!(fixture.worktree_count(), 0);
     fixture.assert_active_checkout_untouched();
+}
+
+#[tokio::test]
+async fn npm_lint_refuses_unverified_registry_package_from_active_checkout() {
+    let fixture = Fixture::with_files(&[
+        (
+            "package.json",
+            r#"{"name":"fixture","version":"1.0.0","scripts":{"lint":"true"},"dependencies":{"fixture-helper":"1.0.0"}}"#,
+        ),
+        (
+            "package-lock.json",
+            r#"{"name":"fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"dependencies":{"fixture-helper":"1.0.0"}},"node_modules/fixture-helper":{"version":"1.0.0","resolved":"https://registry.npmjs.org/fixture-helper/-/fixture-helper-1.0.0.tgz"}}}"#,
+        ),
+    ]);
+    let installed = fixture.path().join("node_modules/fixture-helper");
+    fs::create_dir_all(&installed).expect("installed package");
+    fs::write(installed.join("package.json"), r#"{"name":"fixture-helper","version":"1.0.0"}"#)
+        .expect("installed manifest");
+    fs::write(installed.join("index.js"), "exports.answer = 0\n").expect("tampered package");
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let sources = ReviewDependencySources::new(None);
+    let outcome = run_review_check_suite_with_sources(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+        &sources,
+    )
+    .await
+    .expect("review report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    let lint = run.checks.iter().find(|check| check.name == "npm-lint").expect("npm lint");
+    assert!(matches!(lint.status, LocalCheckStatus::Unavailable { .. }));
+    assert!(guest.launches.lock().expect("launches").is_empty());
+    assert_eq!(
+        fs::read_to_string(installed.join("index.js")).expect("installed package"),
+        "exports.answer = 0\n"
+    );
+}
+
+#[tokio::test]
+async fn npm_lint_stages_path_only_dependencies_from_reviewed_revision() {
+    let mut fixture = Fixture::with_files(&[
+        (
+            "package.json",
+            r#"{"name":"fixture","version":"1.0.0","scripts":{"lint":"true"},"dependencies":{"fixture-helper":"file:packages/fixture-helper"}}"#,
+        ),
+        (
+            "package-lock.json",
+            r#"{"name":"fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"dependencies":{"fixture-helper":"file:packages/fixture-helper"}},"node_modules/fixture-helper":{"resolved":"packages/fixture-helper","link":true},"packages/fixture-helper":{"version":"1.0.0"}}}"#,
+        ),
+        ("packages/fixture-helper/index.js", "exports.answer = 42\n"),
+        (
+            "packages/fixture-helper/package.json",
+            r#"{"name":"fixture-helper","version":"1.0.0","scripts":{"lint":"true"}}"#,
+        ),
+        ("bin/npm", NPM_SHIM),
+    ]);
+    let shim = fixture.path().join("bin/npm");
+    let mut permissions = fs::metadata(&shim).expect("npm shim").permissions();
+    permissions.set_mode(SHIM_EXECUTABLE_MODE);
+    fs::set_permissions(&shim, permissions).expect("executable npm shim");
+    fixture.commit_all();
+    let reviewed_package = fixture.path().join("packages/fixture-helper");
+    fs::remove_dir_all(&reviewed_package).expect("remove active package");
+    let installed = fixture.path().join("node_modules/fixture-helper");
+    fs::create_dir_all(&installed).expect("installed package");
+    fs::write(installed.join("index.js"), "exports.answer = 0\n").expect("tampered package");
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::ExecuteLint);
+    let sources = ReviewDependencySources::new(None);
+    let outcome = run_review_check_suite_with_sources(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+        &sources,
+    )
+    .await
+    .expect("review report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    let lint = run.checks.iter().find(|check| check.name == "npm-lint").expect("npm lint");
+    assert_eq!(lint.status, LocalCheckStatus::Passed);
+    assert!(lint.output_excerpt.contains("npm lint executed"));
+    assert!(lint.output_excerpt.contains("npm helper lint executed"));
+    assert_eq!(guest.launches.lock().expect("launches").len(), 2);
+    assert_eq!(
+        fs::read_to_string(installed.join("index.js")).expect("installed package"),
+        "exports.answer = 0\n"
+    );
+    assert!(!reviewed_package.exists());
 }
 
 #[tokio::test]
@@ -695,10 +790,7 @@ async fn cargo_lint_stages_only_locked_registry_packages() {
         fs::write(entry, content).expect("index entry");
     }
     fs::write(registry.join("credentials.toml"), "secret").expect("cache credential");
-    let sources = ReviewDependencySources::new(
-        Some(cache_root.path().to_path_buf()),
-        fixture.path().to_path_buf(),
-    );
+    let sources = ReviewDependencySources::new(Some(cache_root.path().to_path_buf()));
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
     let outcome = run_review_check_suite_with_sources(
         fixture.path().to_str().expect("fixture path"),
@@ -789,7 +881,7 @@ async fn review_lints_report_missing_dependency_sources_as_unavailable() {
             r#"{"name":"fixture","version":"1.0.0","dependencies":{"fixture-helper":"1.0.0"},"scripts":{"lint":"true"}}"#,
         ),
     ]);
-    let sources = ReviewDependencySources::new(None, fixture.path().to_path_buf());
+    let sources = ReviewDependencySources::new(None);
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
     let outcome = run_review_check_suite_with_sources(
         fixture.path().to_str().expect("fixture path"),
@@ -888,7 +980,7 @@ async fn review_checks_cancel_between_configured_checks() {
     let fixture = Fixture::new();
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
     let calls = AtomicUsize::new(0);
-    let sources = ReviewDependencySources::new(None, fixture.path().to_path_buf());
+    let sources = ReviewDependencySources::new(None);
     let outcome = run_review_check_suite_with_sources_and_checkpoint(
         fixture.path().to_str().expect("fixture path"),
         PR_ID,

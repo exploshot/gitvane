@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -70,6 +70,11 @@ const SHORT_INDEX_NAME_LENGTH: usize = 3;
 const INDEX_PREFIX_LENGTH: usize = 2;
 const SECOND_INDEX_PREFIX_END: usize = 4;
 const NODE_MODULES_DIRECTORY: &str = "node_modules";
+const NPM_LOCK_FILE: &str = "package-lock.json";
+const NPM_SHRINKWRAP_FILE: &str = "npm-shrinkwrap.json";
+const NPM_LOCAL_SOURCE_PREFIX: &str = "file:";
+const NPM_LOCK_VERSION_MIN: u64 = 2;
+const NPM_LOCK_VERSION_MAX: u64 = 3;
 const GUEST_WORKTREE_DIRECTORY: &str = "/worktree";
 const CARGO_HOME_ENVIRONMENT: &str = "CARGO_HOME";
 const HOME_ENVIRONMENT: &str = "HOME";
@@ -93,20 +98,19 @@ const NODE_MODULES_UNAVAILABLE: &str = "installed node_modules are unavailable";
 
 pub struct ReviewDependencySources {
     cargo_home: Option<PathBuf>,
-    checkout: PathBuf,
 }
 
 impl ReviewDependencySources {
-    pub fn new(cargo_home: Option<PathBuf>, checkout: PathBuf) -> Self {
-        Self { cargo_home, checkout }
+    pub fn new(cargo_home: Option<PathBuf>) -> Self {
+        Self { cargo_home }
     }
 
-    fn from_environment(repo_path: &str) -> Self {
+    fn from_environment() -> Self {
         let cargo_home =
             std::env::var_os(CARGO_HOME_ENVIRONMENT).map(PathBuf::from).or_else(|| {
                 std::env::var_os(HOME_ENVIRONMENT).map(|home| PathBuf::from(home).join(".cargo"))
             });
-        Self::new(cargo_home, PathBuf::from(repo_path))
+        Self::new(cargo_home)
     }
 }
 
@@ -133,6 +137,19 @@ struct ReviewCargoPackage {
     name: String,
     version: String,
     source: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ReviewNpmLock {
+    #[serde(rename = "lockfileVersion")]
+    lockfile_version: u64,
+    packages: BTreeMap<String, ReviewNpmPackage>,
+}
+
+#[derive(Deserialize)]
+struct ReviewNpmPackage {
+    link: Option<bool>,
+    resolved: Option<String>,
 }
 
 struct BackendGuest {
@@ -351,7 +368,7 @@ pub async fn run_review_check_suite_contained_with_checkpoint(
     guest: Option<&dyn LocalCheckGuest>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RunLocalChecksOutcome, Error> {
-    let sources = ReviewDependencySources::from_environment(repo_path);
+    let sources = ReviewDependencySources::from_environment();
     run_review_check_suite_with_sources_and_checkpoint(
         repo_path,
         pr_id,
@@ -654,7 +671,7 @@ fn review_dependencies(
             ReviewDependencies::Cargo { registry, git }
         }
         Ecosystem::Npm => {
-            if sources.iter().any(|source| *source != PackageSource::Path) {
+            if !sources.is_empty() {
                 ReviewDependencies::Npm
             } else {
                 ReviewDependencies::None
@@ -836,17 +853,7 @@ fn prepare_review_dependencies(
             }
         }
         ReviewDependencies::Npm => {
-            let source = sources.checkout.join(directory).join(NODE_MODULES_DIRECTORY);
-            let destination = worktree.join(directory).join(NODE_MODULES_DIRECTORY);
-            if destination.exists() {
-                return Err(NODE_MODULES_UNAVAILABLE);
-            }
-            let checkout = sources.checkout.canonicalize().map_err(|_| NODE_MODULES_UNAVAILABLE)?;
-            let resolved = source.canonicalize().map_err(|_| NODE_MODULES_UNAVAILABLE)?;
-            if !resolved.starts_with(checkout) {
-                return Err(NODE_MODULES_UNAVAILABLE);
-            }
-            copy_dependency_directory(&source, &destination, &mut budget)
+            stage_review_npm_dependencies(worktree, directory, &mut budget)
                 .map_err(|_| NODE_MODULES_UNAVAILABLE)?;
         }
         ReviewDependencies::None => {}
@@ -876,7 +883,7 @@ fn stage_review_cargo_dependencies(
             let parsed = url::Url::parse(url).map_err(|_| ())?;
             if parsed.password().is_some()
                 || !matches!(parsed.username(), "" | GIT_USERNAME)
-                || !matches!(parsed.scheme(), "file" | "https" | "ssh" | "git")
+                || !matches!(parsed.scheme(), "https" | "ssh" | "git")
             {
                 return Err(());
             }
@@ -900,6 +907,186 @@ fn stage_review_cargo_dependencies(
         }
     }
     Ok(())
+}
+
+fn stage_review_npm_dependencies(
+    worktree: &Path,
+    directory: &str,
+    budget: &mut CopyBudget,
+) -> Result<(), ()> {
+    let relative = Path::new(directory);
+    if relative.is_absolute()
+        || !relative
+            .components()
+            .all(|component| matches!(component, Component::CurDir | Component::Normal(_)))
+    {
+        return Err(());
+    }
+    let mut lock_root = worktree.join(directory);
+    let lock_path = loop {
+        let shrinkwrap = lock_root.join(NPM_SHRINKWRAP_FILE);
+        let package_lock = lock_root.join(NPM_LOCK_FILE);
+        if shrinkwrap.exists() {
+            break shrinkwrap;
+        }
+        if package_lock.exists() {
+            break package_lock;
+        }
+        if lock_root == worktree {
+            return Err(());
+        }
+        lock_root = lock_root.parent().ok_or(())?.to_path_buf();
+    };
+    let metadata = fs::symlink_metadata(&lock_path).map_err(|_| ())?;
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.len() > revision::MAX_REVISION_BYTES as u64
+    {
+        return Err(());
+    }
+    let lock: ReviewNpmLock =
+        serde_json::from_slice(&fs::read(lock_path).map_err(|_| ())?).map_err(|_| ())?;
+    if !(NPM_LOCK_VERSION_MIN..=NPM_LOCK_VERSION_MAX).contains(&lock.lockfile_version) {
+        return Err(());
+    }
+    let reviewed_root = worktree.canonicalize().map_err(|_| ())?;
+    let lock_root = lock_root.canonicalize().map_err(|_| ())?;
+    if !lock_root.starts_with(&reviewed_root) {
+        return Err(());
+    }
+    let mut staged = 0usize;
+    for (name, package) in lock.packages {
+        if name.is_empty() {
+            continue;
+        }
+        let target = Path::new(&name);
+        if target.is_absolute()
+            || !target.components().all(|component| matches!(component, Component::Normal(_)))
+        {
+            return Err(());
+        }
+        if !target.components().any(|component| component.as_os_str() == NODE_MODULES_DIRECTORY) {
+            continue;
+        }
+        let resolved = package.resolved.ok_or(())?;
+        let linked = package.link == Some(true);
+        let source = match package.link {
+            Some(true) => resolved.as_str(),
+            Some(false) | None => resolved.strip_prefix(NPM_LOCAL_SOURCE_PREFIX).ok_or(())?,
+        };
+        let source = Path::new(source);
+        if source.is_absolute() {
+            return Err(());
+        }
+        let source = lock_root.join(source).canonicalize().map_err(|_| ())?;
+        let relative = source.strip_prefix(&reviewed_root).map_err(|_| ())?;
+        if relative.as_os_str().is_empty()
+            || relative
+                .components()
+                .any(|component| component.as_os_str() == NODE_MODULES_DIRECTORY)
+        {
+            return Err(());
+        }
+        let destination = prepare_npm_destination(&lock_root, target)?;
+        if linked {
+            validate_dependency_directory(&source, budget)?;
+            let link = relative_dependency_link(&reviewed_root, &source, &destination)?;
+            symlink(link, &destination).map_err(|_| ())?;
+        } else {
+            copy_dependency_directory(&source, &destination, budget)?;
+        }
+        staged = staged.checked_add(1).ok_or(())?;
+    }
+    if staged == 0 { Err(()) } else { Ok(()) }
+}
+
+fn relative_dependency_link(root: &Path, source: &Path, destination: &Path) -> Result<PathBuf, ()> {
+    let parent = destination.parent().ok_or(())?.strip_prefix(root).map_err(|_| ())?;
+    let source = source.strip_prefix(root).map_err(|_| ())?;
+    let parents = parent.components().collect::<Vec<_>>();
+    let sources = source.components().collect::<Vec<_>>();
+    let common = parents.iter().zip(&sources).take_while(|(left, right)| left == right).count();
+    let mut link = PathBuf::new();
+    for _ in common..parents.len() {
+        link.push("..");
+    }
+    for component in &sources[common..] {
+        link.push(component.as_os_str());
+    }
+    if link.as_os_str().is_empty() { Err(()) } else { Ok(link) }
+}
+
+fn validate_dependency_directory(source: &Path, budget: &mut CopyBudget) -> Result<(), ()> {
+    let metadata = fs::symlink_metadata(source).map_err(|_| ())?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() || !source.is_absolute() {
+        return Err(());
+    }
+    let root = source.canonicalize().map_err(|_| ())?;
+    validate_dependency_entry(&root, Path::new(""), budget, &mut BTreeSet::new(), 0)
+}
+
+fn validate_dependency_entry(
+    root: &Path,
+    relative: &Path,
+    budget: &mut CopyBudget,
+    ancestors: &mut BTreeSet<PathBuf>,
+    depth: usize,
+) -> Result<(), ()> {
+    budget.entries = budget.entries.checked_add(1).ok_or(())?;
+    if budget.entries > MAX_DEPENDENCY_COPY_ENTRIES || depth > MAX_DEPENDENCY_COPY_DEPTH {
+        return Err(());
+    }
+    let source = root.join(relative).canonicalize().map_err(|_| ())?;
+    if !source.starts_with(root) {
+        return Err(());
+    }
+    let metadata = fs::metadata(&source).map_err(|_| ())?;
+    if metadata.is_dir() {
+        if !ancestors.insert(source.clone()) {
+            return Err(());
+        }
+        for entry in fs::read_dir(&source).map_err(|_| ())? {
+            let entry = entry.map_err(|_| ())?;
+            validate_dependency_entry(
+                root,
+                &relative.join(entry.file_name()),
+                budget,
+                ancestors,
+                depth + 1,
+            )?;
+        }
+        ancestors.remove(&source);
+    } else if metadata.is_file() {
+        budget.bytes = budget.bytes.checked_add(metadata.len()).ok_or(())?;
+        if budget.bytes > MAX_DEPENDENCY_COPY_BYTES {
+            return Err(());
+        }
+    } else {
+        return Err(());
+    }
+    Ok(())
+}
+
+fn prepare_npm_destination(root: &Path, target: &Path) -> Result<PathBuf, ()> {
+    let mut parent = root.to_path_buf();
+    for component in target.parent().ok_or(())?.components() {
+        let Component::Normal(name) = component else {
+            return Err(());
+        };
+        parent.push(name);
+        match fs::symlink_metadata(&parent) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&parent).map_err(|_| ())?;
+            }
+            _ => return Err(()),
+        }
+    }
+    let destination = root.join(target);
+    match fs::symlink_metadata(&destination) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(destination),
+        _ => Err(()),
+    }
 }
 
 fn review_cargo_lock(worktree: &Path, directory: &str) -> Result<ReviewCargoLock, ()> {

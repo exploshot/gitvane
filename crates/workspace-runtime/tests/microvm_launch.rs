@@ -53,7 +53,7 @@ const MODEL_ACCOUNT_TIMESTAMP: i64 = 1;
 fn install_model_account(store: Arc<store::SqlStore>) -> (AccountId, String) {
     let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
-    let revision = store
+    let (_, revision) = store
         .mutate_configured_account_registry(
             revision,
             AccountRegistryMutation::Add(AccountProfile {

@@ -1,0 +1,731 @@
+use crate::GlobalArgs;
+use crate::data_dir;
+use crate::reply::{Failure, Output};
+use crate::target::{Local, Target};
+use crate::views;
+use clap::Subcommand;
+use gitvane_core::model_providers::{self, ModelProviderSnapshot};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use shared_errors::{AgentHistoryRejection, AgentRunError, Error};
+use shared_types::account_registry::{AccountId, AccountProfile};
+use shared_types::agent_history::AgentRunDetail;
+use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunRequest, RunState};
+use shared_types::model_pool_history::ModelPoolObservability;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use store::{AccountRegistryMutation, SqlStore};
+use workspace_runtime::agent_history::AgentHistoryService;
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::jobs::GitScheduler;
+
+const AGENT_MODEL_ONLY: &str = "model accounts do not require a repository target";
+const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
+const AGENT_HOST_UNAVAILABLE: &str = "persistent agent run host";
+const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
+const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
+const REQUEST_INVALID: &str = "agent run request is invalid";
+const PROFILE_INVALID: &str = "model account profile is invalid";
+const ORDER_INVALID: &str = "model account order is invalid";
+const PAGE_LIMIT: u32 = store::AGENT_RUN_PAGE_LIMIT;
+const ARTIFACT_CHUNK_BYTES: u32 = 8 * 1024;
+const MAX_HUMAN_ROWS: usize = PAGE_LIMIT as usize;
+const MAX_HUMAN_FIELD_CHARS: usize = 160;
+const MAX_JSON_RESULT_BYTES: usize = 120 * 1024;
+const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
+const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
+const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
+const JSON_VALUE: &str = "JSON";
+const RUN_ABOUT: &str = "Inspect and control agent runs";
+const MODEL_ABOUT: &str = "Inspect and configure model accounts";
+const START_ABOUT: &str = "Start an agent run from a JSON request";
+const SHOW_ABOUT: &str = "Show one agent run";
+const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
+const LIST_ABOUT: &str = "List agent runs for this repository";
+const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
+const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
+const AUTHOR_ABOUT: &str = "Show the author artifact for a run";
+const SESSION_ABOUT: &str = "Show the recorded microVM session";
+const OWNERS_ABOUT: &str = "List agent worktree ownership";
+const CANCEL_ABOUT: &str = "Cancel an agent run at an expected revision";
+const PAUSE_ABOUT: &str = "Pause an agent run at an expected revision";
+const RESUME_ABOUT: &str = "Resume an agent run at an expected revision";
+const SNAPSHOT_ABOUT: &str = "Show configured model accounts and capacity";
+const POOL_ABOUT: &str = "Show model pool history for a run";
+const ADD_ABOUT: &str = "Add a configured model account from JSON";
+const REMOVE_ABOUT: &str = "Remove a configured model account";
+const REORDER_ABOUT: &str = "Reorder model accounts from a JSON id array";
+const ENABLE_ABOUT: &str = "Enable or disable a model account";
+const CONCURRENCY_ABOUT: &str = "Set model account concurrency";
+const START_COMMAND: &str = "agent.run.start";
+const SHOW_COMMAND: &str = "agent.run.show";
+const DETAIL_COMMAND: &str = "agent.run.detail";
+const LIST_COMMAND: &str = "agent.run.list";
+const REPLAY_COMMAND: &str = "agent.run.replay";
+const ARTIFACT_COMMAND: &str = "agent.run.artifact";
+const AUTHOR_COMMAND: &str = "agent.run.author";
+const SESSION_COMMAND: &str = "agent.run.session";
+const OWNERS_COMMAND: &str = "agent.run.owners";
+const CANCEL_COMMAND: &str = "agent.run.cancel";
+const PAUSE_COMMAND: &str = "agent.run.pause";
+const RESUME_COMMAND: &str = "agent.run.resume";
+const SNAPSHOT_COMMAND: &str = "agent.model.snapshot";
+const POOL_COMMAND: &str = "agent.model.pool";
+const ADD_COMMAND: &str = "agent.model.add";
+const REMOVE_COMMAND: &str = "agent.model.remove";
+const REORDER_COMMAND: &str = "agent.model.reorder";
+const ENABLE_COMMAND: &str = "agent.model.enable";
+const CONCURRENCY_COMMAND: &str = "agent.model.concurrency";
+const POOL_UNAVAILABLE: &str = "unavailable";
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum AgentCommand {
+    #[command(about = RUN_ABOUT)]
+    Run {
+        #[command(subcommand)]
+        command: RunCommand,
+    },
+    #[command(about = MODEL_ABOUT)]
+    Model {
+        #[command(subcommand)]
+        command: ModelCommand,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum RunCommand {
+    #[command(about = START_ABOUT)]
+    Start {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text)]
+        request: String,
+    },
+    #[command(about = SHOW_ABOUT)]
+    Show {
+        #[arg(value_parser = crate::parse_text)]
+        run_id: String,
+    },
+    #[command(about = DETAIL_ABOUT)]
+    Detail {
+        #[arg(value_parser = crate::parse_text)]
+        run_id: String,
+        #[arg(long)]
+        after_step_sequence: Option<u64>,
+        #[arg(long, value_parser = crate::parse_text)]
+        after_artifact_id: Option<String>,
+        #[arg(long, default_value_t = PAGE_LIMIT)]
+        limit: u32,
+    },
+    #[command(about = LIST_ABOUT)]
+    List {
+        #[arg(long, value_parser = crate::parse_text)]
+        cursor: Option<String>,
+        #[arg(long, default_value_t = PAGE_LIMIT)]
+        limit: u32,
+    },
+    #[command(about = REPLAY_ABOUT)]
+    Replay {
+        #[arg(long, default_value_t = 0)]
+        since_sequence: u64,
+    },
+    #[command(about = ARTIFACT_ABOUT)]
+    Artifact {
+        #[arg(value_parser = crate::parse_text)]
+        run_id: String,
+        #[arg(value_parser = crate::parse_text)]
+        artifact_id: String,
+        #[arg(long, default_value_t = 0)]
+        offset: u64,
+        #[arg(long, default_value_t = ARTIFACT_CHUNK_BYTES)]
+        max_bytes: u32,
+    },
+    #[command(about = AUTHOR_ABOUT)]
+    Author {
+        #[arg(value_parser = crate::parse_text)]
+        run_id: String,
+    },
+    #[command(about = SESSION_ABOUT)]
+    Session {
+        #[arg(value_parser = crate::parse_text)]
+        run_id: String,
+    },
+    #[command(about = OWNERS_ABOUT)]
+    Owners,
+    #[command(about = CANCEL_ABOUT)]
+    Cancel {
+        #[arg(value_parser = crate::parse_text)]
+        run_id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    #[command(about = PAUSE_ABOUT)]
+    Pause {
+        #[arg(value_parser = crate::parse_text)]
+        run_id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    #[command(about = RESUME_ABOUT)]
+    Resume {
+        #[arg(value_parser = crate::parse_text)]
+        run_id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum ModelCommand {
+    #[command(about = SNAPSHOT_ABOUT)]
+    Snapshot,
+    #[command(about = POOL_ABOUT)]
+    Pool {
+        #[arg(value_parser = crate::parse_text)]
+        run_id: String,
+    },
+    #[command(about = ADD_ABOUT)]
+    Add {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text)]
+        profile: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        revision: String,
+    },
+    #[command(about = REMOVE_ABOUT)]
+    Remove {
+        #[arg(value_parser = crate::parse_text)]
+        account_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        revision: String,
+    },
+    #[command(about = REORDER_ABOUT)]
+    Reorder {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text)]
+        account_ids: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        revision: String,
+    },
+    #[command(about = ENABLE_ABOUT)]
+    Enable {
+        #[arg(value_parser = crate::parse_text)]
+        account_id: String,
+        #[arg(long, action = clap::ArgAction::Set)]
+        enabled: bool,
+        #[arg(long, value_parser = crate::parse_text)]
+        revision: String,
+    },
+    #[command(about = CONCURRENCY_ABOUT)]
+    Concurrency {
+        #[arg(value_parser = crate::parse_text)]
+        account_id: String,
+        #[arg(long)]
+        cap: usize,
+        #[arg(long, value_parser = crate::parse_text)]
+        revision: String,
+    },
+}
+
+pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failure> {
+    let AgentCommand::Run { command } = command else {
+        return Err(Error::Validation { reason: AGENT_MODEL_ONLY.to_owned() }.into());
+    };
+    let local = match target {
+        Target::Local(local) => local,
+        Target::Remote(_) => return Err(remote_unavailable()),
+    };
+    if matches!(&command, RunCommand::Start { .. }) {
+        return Err(host_unavailable());
+    }
+    let root = data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&root)?);
+    let queued_cancel = match &command {
+        RunCommand::Resume { run_id, .. } => {
+            admit_run(local, store.as_ref(), run_id_value(run_id.clone())?).await?;
+            return Err(host_unavailable());
+        }
+        RunCommand::Cancel { run_id, revision } | RunCommand::Pause { run_id, revision } => {
+            let record = admit_run(local, store.as_ref(), run_id_value(run_id.clone())?).await?;
+            let needs_live_handle = record.run.revision == *revision
+                && matches!(
+                    (&command, record.run.state),
+                    (RunCommand::Pause { .. }, RunState::Running | RunState::Pausing)
+                        | (
+                            RunCommand::Cancel { .. },
+                            RunState::Preparing
+                                | RunState::Running
+                                | RunState::Pausing
+                                | RunState::Cancelling
+                                | RunState::RecoveryBlocked
+                        )
+                );
+            if needs_live_handle
+                || record.run.revision == *revision
+                    && matches!(&command, RunCommand::Cancel { .. })
+                    && record.run.state == RunState::Queued
+                    && record.owner_instance_id.is_some()
+            {
+                return Err(host_unavailable());
+            }
+            if matches!(&command, RunCommand::Cancel { .. }) && record.run.state == RunState::Queued
+            {
+                Some(record)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    let registry = store.load_configured_account_registry()?;
+    let leases = agents::LeaseService::new(
+        DEFAULT_RUN_CAPACITY,
+        Arc::new(agents::SystemLeaseClock::default()),
+    )
+    .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let services = if registry.accounts().is_empty() {
+        RunServices::new_isolated_no_accounts(
+            local.scope(),
+            Arc::clone(&store),
+            GitScheduler::default(),
+            Arc::new(leases),
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::from_host_environment(),
+        )?
+    } else {
+        RunServices::new_isolated(
+            local.scope(),
+            Arc::clone(&store),
+            GitScheduler::default(),
+            Arc::new(leases),
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::from_host_environment(),
+        )?
+    }
+    .with_history_root(root.clone());
+    if let (Some(record), RunCommand::Cancel { revision, .. }) = (queued_cancel, &command) {
+        let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
+        return run_output(CANCEL_COMMAND, &run);
+    }
+    run_with_services(command, local, store, root, &services).await
+}
+
+pub async fn cancel_headless_queued(
+    record: store::AgentRunRecord,
+    store: &SqlStore,
+    services: &RunServices,
+    revision: u64,
+) -> Result<AgentRun, Failure> {
+    if record.run.state != RunState::Queued
+        || record.run.revision == revision && record.owner_instance_id.is_some()
+    {
+        return Err(host_unavailable());
+    }
+    let run_id = record.run.run_id;
+    match services.cancel(run_id, revision).await {
+        Ok(run) => Ok(run),
+        Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
+        | Err(error @ Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+            let current = store.get_agent_run(run_id).await?;
+            if current.owner_instance_id.is_some() {
+                Err(host_unavailable())
+            } else {
+                Err(error.into())
+            }
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub async fn run_with_services(
+    command: RunCommand,
+    local: &Local,
+    store: Arc<SqlStore>,
+    root: PathBuf,
+    services: &RunServices,
+) -> Result<Output, Failure> {
+    let repository = repository_path(local)?;
+    let history = AgentHistoryService::new(Arc::clone(&store), root);
+    match command {
+        RunCommand::Start { request } => {
+            let request: AgentRunRequest = parse_payload(&request, REQUEST_INVALID)?;
+            if request.repository_path != repository {
+                return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());
+            }
+            let run = gitvane_core::agent_run_setup::submit_agent_run(services, request).await?;
+            run_output(START_COMMAND, &run)
+        }
+        RunCommand::Show { run_id } => {
+            let run_id = run_id_value(run_id)?;
+            admit_run(local, store.as_ref(), run_id).await?;
+            let run = services.get(run_id).await?;
+            run_output(SHOW_COMMAND, &run)
+        }
+        RunCommand::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
+            let run_id = run_id_value(run_id)?;
+            admit_run(local, store.as_ref(), run_id).await?;
+            services.get(run_id).await?;
+            let detail =
+                history.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
+            bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
+        }
+        RunCommand::List { cursor, limit } => {
+            let page = services.list(repository, cursor, limit).await?;
+            let text = page
+                .rows()
+                .iter()
+                .take(MAX_HUMAN_ROWS)
+                .map(run_line)
+                .collect::<Vec<_>>()
+                .join("\n");
+            bounded_output(LIST_COMMAND, &page, text)
+        }
+        RunCommand::Replay { since_sequence } => {
+            let replay = services.replay_events_since(repository, since_sequence).await?;
+            let text = replay
+                .events
+                .iter()
+                .take(MAX_HUMAN_ROWS)
+                .map(|event| {
+                    format!(
+                        "{}\t{}\t{:?}\t{}",
+                        event.sequence, event.run_id, event.state, event.revision
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            bounded_output(REPLAY_COMMAND, &replay, text)
+        }
+        RunCommand::Artifact { run_id, artifact_id, offset, max_bytes } => {
+            let run_id = run_id_value(run_id)?;
+            admit_run(local, store.as_ref(), run_id).await?;
+            if max_bytes == 0 || max_bytes > ARTIFACT_CHUNK_BYTES {
+                return Err(
+                    Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest }.into()
+                );
+            }
+            services.get(run_id).await?;
+            if store.agent_artifact_run_id(artifact_id.clone()).await? != run_id {
+                return Err(Error::AgentHistory {
+                    reason: AgentHistoryRejection::ArtifactMissing { artifact_id },
+                }
+                .into());
+            }
+            let chunk = history.artifact_chunk(artifact_id, offset, max_bytes).await?;
+            let text = format!(
+                "{}\t{}\t{} bytes\teof={}",
+                field(&chunk.artifact_id),
+                chunk.offset,
+                chunk.bytes.len(),
+                chunk.eof
+            );
+            bounded_output(ARTIFACT_COMMAND, &chunk, text)
+        }
+        RunCommand::Author { run_id } => {
+            let run_id = run_id_value(run_id)?;
+            let record = store.get_agent_run(run_id).await?;
+            if Path::new(&record.run.repository_id) != local.common_directory() {
+                return Err(Error::RepositoryNotInSession { path: None }.into());
+            }
+            let artifact = services.get_author_artifact(run_id).await?;
+            bounded_output(AUTHOR_COMMAND, &artifact, field(&format!("{artifact:?}")))
+        }
+        RunCommand::Session { run_id } => {
+            let run_id = run_id_value(run_id)?;
+            admit_run(local, store.as_ref(), run_id).await?;
+            let session = services.get_session_description(run_id).await?;
+            let text = format!("{}\t{:?}", session.run_id, session.state);
+            bounded_output(SESSION_COMMAND, &session, text)
+        }
+        RunCommand::Owners => {
+            let owners = services.list_worktree_ownership(repository).await?;
+            let text = match &owners {
+                shared_types::agent_runtime::AgentWorktreeOwnershipSnapshot::Available { rows } => rows
+                    .iter()
+                    .take(MAX_HUMAN_ROWS)
+                    .map(|row| {
+                        format!(
+                            "{}\t{}",
+                            field(&row.worktree.path),
+                            row.owner.as_ref().map_or_else(String::new, |owner| owner.run_id.to_hex())
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                shared_types::agent_runtime::AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path } => {
+                    format!("unavailable\t{}", field(repository_path))
+                }
+            };
+            bounded_output(OWNERS_COMMAND, &owners, text)
+        }
+        RunCommand::Cancel { run_id, revision } => {
+            let run_id = run_id_value(run_id)?;
+            admit_run(local, store.as_ref(), run_id).await?;
+            let run = services.cancel(run_id, revision).await?;
+            run_output(CANCEL_COMMAND, &run)
+        }
+        RunCommand::Pause { run_id, revision } => {
+            let run_id = run_id_value(run_id)?;
+            admit_run(local, store.as_ref(), run_id).await?;
+            let run = services.pause(run_id, revision).await?;
+            run_output(PAUSE_COMMAND, &run)
+        }
+        RunCommand::Resume { run_id, revision } => {
+            let run_id = run_id_value(run_id)?;
+            admit_run(local, store.as_ref(), run_id).await?;
+            let run = services.resume(run_id, revision).await?;
+            run_output(RESUME_COMMAND, &run)
+        }
+    }
+}
+
+pub async fn model(command: ModelCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if global.remote.is_some() {
+        return Err(remote_unavailable());
+    }
+    let target = if matches!(&command, ModelCommand::Pool { .. }) {
+        Some(Target::open(global).await?)
+    } else {
+        None
+    };
+    let local = match target.as_ref() {
+        Some(Target::Local(local)) => Some(local),
+        Some(Target::Remote(_)) => return Err(remote_unavailable()),
+        None => None,
+    };
+    let root = data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&root)?);
+    model_with_store(command, store, &root, local).await
+}
+
+fn host_unavailable() -> Failure {
+    Error::AgentRun {
+        reason: AgentRunError::IsolationUnavailable { required: AGENT_HOST_UNAVAILABLE.to_owned() },
+    }
+    .into()
+}
+
+async fn admit_run(
+    local: &Local,
+    store: &SqlStore,
+    run_id: AgentRunId,
+) -> Result<store::AgentRunRecord, Failure> {
+    let record = store.get_agent_run(run_id).await?;
+    let admission = local.admission()?;
+    if Path::new(&record.run.repository_id) != admission.common() {
+        return Err(Error::RepositoryNotInSession { path: None }.into());
+    }
+    Ok(record)
+}
+
+fn remote_unavailable() -> Failure {
+    Error::AgentRun {
+        reason: AgentRunError::IsolationUnavailable {
+            required: AGENT_REMOTE_UNAVAILABLE.to_owned(),
+        },
+    }
+    .into()
+}
+
+pub async fn model_with_store(
+    command: ModelCommand,
+    store: Arc<SqlStore>,
+    root: &Path,
+    local: Option<&Local>,
+) -> Result<Output, Failure> {
+    let profile_root = root.join(model_providers::MODEL_PROVIDER_PROFILE_DIRECTORY);
+    let (name, snapshot) = match command {
+        ModelCommand::Snapshot => {
+            (SNAPSHOT_COMMAND, model_providers::snapshot_with_probe(store, &profile_root).await?)
+        }
+        ModelCommand::Pool { run_id } => {
+            let run_id = run_id_value(run_id)?;
+            let local = local.ok_or_else(host_unavailable)?;
+            admit_run(local, store.as_ref(), run_id).await?;
+            let pool = model_providers::pool_observability(store, run_id).await?;
+            let text = pool_text(&pool);
+            return bounded_output(POOL_COMMAND, &pool, text);
+        }
+        ModelCommand::Add { profile, revision } => {
+            let profile: AccountProfile = parse_payload(&profile, PROFILE_INVALID)?;
+            (
+                ADD_COMMAND,
+                model_providers::mutate_with_probe(
+                    store,
+                    &profile_root,
+                    revision,
+                    AccountRegistryMutation::Add(profile),
+                )
+                .await?,
+            )
+        }
+        ModelCommand::Remove { account_id, revision } => (
+            REMOVE_COMMAND,
+            model_providers::mutate_with_probe(
+                store,
+                &profile_root,
+                revision,
+                AccountRegistryMutation::Remove(account_id_value(account_id)?),
+            )
+            .await?,
+        ),
+        ModelCommand::Reorder { account_ids, revision } => {
+            let ids: Vec<String> = parse_payload(&account_ids, ORDER_INVALID)?;
+            let ids = ids.into_iter().map(account_id_value).collect::<Result<Vec<_>, _>>()?;
+            (
+                REORDER_COMMAND,
+                model_providers::mutate_with_probe(
+                    store,
+                    &profile_root,
+                    revision,
+                    AccountRegistryMutation::Reorder(ids),
+                )
+                .await?,
+            )
+        }
+        ModelCommand::Enable { account_id, enabled, revision } => (
+            ENABLE_COMMAND,
+            model_providers::mutate_with_probe(
+                store,
+                &profile_root,
+                revision,
+                AccountRegistryMutation::SetEnabled {
+                    account: account_id_value(account_id)?,
+                    enabled,
+                },
+            )
+            .await?,
+        ),
+        ModelCommand::Concurrency { account_id, cap, revision } => (
+            CONCURRENCY_COMMAND,
+            model_providers::mutate_with_probe(
+                store,
+                &profile_root,
+                revision,
+                AccountRegistryMutation::SetConcurrency {
+                    account: account_id_value(account_id)?,
+                    concurrency_cap: cap,
+                },
+            )
+            .await?,
+        ),
+    };
+    bounded_output(name, &snapshot, model_text(&snapshot))
+}
+
+fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Failure> {
+    if payload.len() > MAX_JSON_INPUT_BYTES {
+        return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
+    }
+    let mut deserializer = serde_json::Deserializer::from_str(payload);
+    let value = serde_path_to_error::deserialize(&mut deserializer)
+        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
+    deserializer
+        .end()
+        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
+    Ok(value)
+}
+
+fn repository_path(local: &Local) -> Result<String, Failure> {
+    local
+        .path()
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }.into())
+}
+
+fn run_id_value(value: String) -> Result<AgentRunId, Failure> {
+    AgentRunId::try_from(value).map_err(Failure::from)
+}
+
+fn account_id_value(value: String) -> Result<AccountId, Failure> {
+    AccountId::try_from(value).map_err(|reason| Error::AccountRegistry { reason }.into())
+}
+
+fn field(value: &str) -> String {
+    views::sanitize(&value.chars().take(MAX_HUMAN_FIELD_CHARS).collect::<String>())
+}
+
+fn run_line(run: &AgentRun) -> String {
+    format!(
+        "{}\t{:?}\t{:?}\t{}\t{}",
+        run.run_id,
+        run.kind,
+        run.state,
+        run.revision,
+        run.worktree_path.as_deref().map_or_else(String::new, field)
+    )
+}
+
+fn run_output(name: &'static str, run: &AgentRun) -> Result<Output, Failure> {
+    bounded_output(name, run, run_line(run))
+}
+
+fn bounded_output<T: Serialize>(
+    name: &'static str,
+    value: &T,
+    text: String,
+) -> Result<Output, Failure> {
+    let output = Output::new(name, value, text)?;
+    let encoded = serde_json::to_vec(&output.result)
+        .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    if encoded.len() > MAX_JSON_RESULT_BYTES {
+        return Err(Error::Validation { reason: RESULT_TOO_LARGE.to_owned() }.into());
+    }
+    Ok(output)
+}
+
+fn detail_text(detail: &AgentRunDetail) -> String {
+    let mut lines = vec![run_line(&detail.run)];
+    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(|step| {
+        format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
+    }));
+    lines.extend(detail.artifacts.iter().take(MAX_HUMAN_ROWS).map(|artifact| {
+        format!(
+            "artifact\t{}\t{}\t{}",
+            field(&artifact.id),
+            field(&artifact.kind),
+            artifact.size_bytes
+        )
+    }));
+    lines.join("\n")
+}
+
+fn model_text(snapshot: &ModelProviderSnapshot) -> String {
+    let mut lines = Vec::with_capacity(snapshot.accounts.len() + 1);
+    lines.push(format!(
+        "revision\t{}\tavailable={}\tcooling={}",
+        field(&snapshot.revision),
+        snapshot.available_capacity,
+        snapshot.cooling_capacity
+    ));
+    lines.extend(snapshot.accounts.iter().take(MAX_HUMAN_ROWS).map(|account| {
+        format!(
+            "{}\t{}\t{:?}\t{}\t{}\t{}",
+            field(&account.id),
+            field(&account.label),
+            account.tool,
+            account.enabled,
+            account.concurrency_cap,
+            account.running
+        )
+    }));
+    lines.join("\n")
+}
+
+fn pool_text(pool: &ModelPoolObservability) -> String {
+    let ModelPoolObservability::Available { bindings, accounts, capacity } = pool else {
+        return POOL_UNAVAILABLE.to_owned();
+    };
+    let mut lines = Vec::with_capacity(MAX_HUMAN_ROWS + 1);
+    lines.push(format!(
+        "bindings={}	accounts={}	capacity={}",
+        bindings.len(),
+        accounts.len(),
+        capacity.len()
+    ));
+    lines.extend(accounts.iter().take(MAX_HUMAN_ROWS).map(|account| {
+        format!(
+            "{}	leases={}	rate={}	quota={}",
+            account.account_id, account.lease_count, account.rate_failures, account.quota_failures
+        )
+    }));
+    lines.join("\n")
+}

@@ -68,6 +68,8 @@ const ARTIFACT_ID_HEX_BYTES: usize = 32;
 const WAITING_RESET_AT_MS: i64 = 100;
 const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
+const ARTIFACT_OWNER_RUN_SEED: u8 = 33;
+const ARTIFACT_OTHER_RUN_SEED: u8 = 34;
 
 #[test]
 fn waiting_migration_83_is_additive_and_reversible() {
@@ -341,6 +343,41 @@ fn artifact_digest_mismatch_is_typed() {
     assert!(matches!(
         result,
         Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactDigestMismatch { .. } })
+    ));
+}
+
+#[test]
+fn artifact_run_id_lookup_returns_owner_and_typed_missing() {
+    let directory = scratch();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let first = record(ARTIFACT_OWNER_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let second = record(ARTIFACT_OTHER_RUN_SEED, OTHER_REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    runtime.block_on(store.insert_agent_run(first.clone())).expect("first run");
+    runtime.block_on(store.insert_agent_run(second.clone())).expect("second run");
+    let artifact = runtime
+        .block_on(store.write_agent_artifact(
+            directory.path(),
+            first.run.run_id,
+            None,
+            "log".to_owned(),
+            HISTORY_ARTIFACT_BYTES.to_vec(),
+            FIRST_MIGRATION_CREATED_AT_MS + 1,
+        ))
+        .expect("artifact");
+    let owner =
+        runtime.block_on(store.agent_artifact_run_id(artifact.id.clone())).expect("artifact owner");
+    assert_eq!(owner, first.run.run_id);
+    assert_ne!(owner, second.run.run_id);
+    let missing = runtime.block_on(store.agent_artifact_run_id("f".repeat(ARTIFACT_ID_HEX_BYTES)));
+    assert!(matches!(
+        missing,
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactMissing { .. } })
+    ));
+    let invalid = runtime.block_on(store.agent_artifact_run_id("invalid".to_owned()));
+    assert!(matches!(
+        invalid,
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest })
     ));
 }
 

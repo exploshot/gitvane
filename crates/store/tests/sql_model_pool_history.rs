@@ -404,7 +404,8 @@ fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
                     updated_at_unix_seconds: 1,
                 }),
             )
-            .expect("add account");
+            .expect("add account")
+            .1;
     }
     let mut connection = open_in(directory.path());
     seed_run(&mut connection, run);

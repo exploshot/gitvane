@@ -18,13 +18,13 @@ EXPECTED_MODULES = {
     'crates/providers': ('providers', 49),
     'crates/shared-types': ('shared-types', 56),
     'crates/workspace-runtime': ('workspace-runtime', 53),
-    'crates/cli': ('cli', 37),
+    'crates/cli': ('cli', 38),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
 MIN_PATH_MODULES = 500
-ACCOUNT_POOL_TEST_COUNT = 21
+ACCOUNT_POOL_TEST_COUNT = 22
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')

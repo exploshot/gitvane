@@ -137,6 +137,63 @@ fn durable_pool_samples_only_when_state_changes() {
     assert_eq!(sample_count(directory.path()), REFRESHED_SAMPLE_COUNT);
 }
 
+#[test]
+fn stale_registry_reconciliation_skips_newer_leased_account() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (latest_registry, accounts) = definitions();
+    let first_profile = latest_registry.accounts()[0].clone();
+    let second_profile = latest_registry.accounts()[1].clone();
+    let stale_registry = AccountRegistry::new(vec![first_profile.clone()], Vec::new(), Vec::new())
+        .expect("first registry");
+    let (_, revision) = store.load_configured_account_registry_revision().expect("empty registry");
+    let (_, stale_revision) = store
+        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(first_profile))
+        .expect("first account");
+    let (_, latest_revision) = store
+        .mutate_configured_account_registry(
+            stale_revision.clone(),
+            AccountRegistryMutation::Add(second_profile),
+        )
+        .expect("second account");
+    let pool = AccountPool::new_durable_at_revision(
+        &latest_registry,
+        accounts.clone(),
+        clock.clone(),
+        Arc::clone(&store),
+        latest_revision,
+    )
+    .expect("latest reconciliation")
+    .expect("latest registry");
+    let latest_state = store.load_model_account_pool_state().expect("latest pool state");
+    let stale_unguarded = AccountPool::new_durable(
+        &stale_registry,
+        vec![accounts[0].clone()],
+        clock.clone(),
+        Arc::clone(&store),
+    );
+    assert!(matches!(stale_unguarded, Err(Error::AgentRun { reason: AgentRunError::Persistence })));
+    assert_eq!(store.load_model_account_pool_state().expect("preserved pool"), latest_state);
+
+    let _lease = lease(
+        pool.acquire(&package(SECOND_RUN_ID, Some(SECOND_ACCOUNT), true))
+            .expect("second account lease"),
+    );
+    let latest_state = store.load_model_account_pool_state().expect("latest pool state");
+
+    let stale = AccountPool::new_durable_at_revision(
+        &stale_registry,
+        vec![accounts[0].clone()],
+        clock,
+        Arc::clone(&store),
+        stale_revision,
+    )
+    .expect("stale reconciliation");
+    assert!(stale.is_none());
+    assert_eq!(store.load_model_account_pool_state().expect("preserved pool"), latest_state);
+}
+
 fn account_id(raw: &str) -> AccountId {
     AccountId::try_from(raw.to_owned()).expect("valid account")
 }
@@ -187,7 +244,8 @@ fn persist_registry(store: &SqlStore, registry: &AccountRegistry) {
                 revision,
                 AccountRegistryMutation::Add(profile.clone()),
             )
-            .expect("account persisted");
+            .expect("account persisted")
+            .1;
     }
 }
 

@@ -33,10 +33,16 @@ struct Server {
 
 impl Server {
     fn start(repository: &std::path::Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--repo")
-            .arg(repository)
-            .arg("mcp")
+        Self::start_in(repository, None)
+    }
+
+    fn start_in(repository: &std::path::Path, data_dir: Option<&std::path::Path>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+        command.arg("--repo").arg(repository).arg("mcp");
+        if let Some(data_dir) = data_dir {
+            command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -708,7 +714,14 @@ fn initialize_and_list_match_the_clap_tree() {
     let actual = listed["result"]["tools"].as_array().unwrap();
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
-    let exclusions = ["mcp"];
+    let exclusions = [
+        "mcp",
+        "agent.model.add",
+        "agent.model.remove",
+        "agent.model.reorder",
+        "agent.model.enable",
+        "agent.model.concurrency",
+    ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
         assert!(tree.iter().any(|name| name == excluded), "missing exclusion {excluded}");
@@ -743,6 +756,92 @@ fn initialize_and_list_match_the_clap_tree() {
     let log = actual.iter().find(|tool| tool["name"] == "log").unwrap();
     assert_eq!(log["inputSchema"]["properties"]["limit"]["type"], "integer");
     assert_eq!(log["inputSchema"]["properties"]["refs"]["type"], "array");
+}
+
+#[test]
+fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
+    const EXPECTED_AGENT_TOOLS: usize = 14;
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let names: BTreeSet<_> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    let actual_agent_tools = names.iter().filter(|name| name.starts_with("agent.")).count();
+    assert_eq!(actual_agent_tools, EXPECTED_AGENT_TOOLS);
+    for name in [
+        "agent.run.start",
+        "agent.run.show",
+        "agent.run.detail",
+        "agent.run.list",
+        "agent.run.replay",
+        "agent.run.artifact",
+        "agent.run.author",
+        "agent.run.session",
+        "agent.run.owners",
+        "agent.run.cancel",
+        "agent.run.pause",
+        "agent.run.resume",
+        "agent.model.snapshot",
+        "agent.model.pool",
+    ] {
+        assert!(names.contains(name), "missing tool {name}");
+    }
+    for name in [
+        "agent.model.add",
+        "agent.model.remove",
+        "agent.model.reorder",
+        "agent.model.enable",
+        "agent.model.concurrency",
+    ] {
+        assert!(!names.contains(name), "account mutation advertised as {name}");
+        let response = server.send(&json!({
+            "jsonrpc": "2.0", "id": 121, "method": "tools/call",
+            "params": {"name": name, "arguments": {}}
+        }));
+        assert_eq!(response["error"]["code"], -32602, "{name}: {response}");
+    }
+}
+
+#[test]
+fn agent_run_u64_arguments_are_advertised_and_accepted_as_integers() {
+    const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+    const ARTIFACT_ID: &str = "artifact-1";
+    const WIDE_NUMBER: u64 = u32::MAX as u64 + 1;
+
+    let fixture = common::repository();
+    let mut server = Server::start_in(&fixture.path, Some(fixture.temp.path()));
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    let cases = [
+        (
+            "agent.run.detail",
+            "after_step_sequence",
+            json!({"run_id": RUN_ID, "after_step_sequence": WIDE_NUMBER}),
+        ),
+        ("agent.run.replay", "since_sequence", json!({"since_sequence": WIDE_NUMBER})),
+        (
+            "agent.run.artifact",
+            "offset",
+            json!({"run_id": RUN_ID, "artifact_id": ARTIFACT_ID, "offset": WIDE_NUMBER}),
+        ),
+        ("agent.run.cancel", "revision", json!({"run_id": RUN_ID, "revision": WIDE_NUMBER})),
+        ("agent.run.pause", "revision", json!({"run_id": RUN_ID, "revision": WIDE_NUMBER})),
+        ("agent.run.resume", "revision", json!({"run_id": RUN_ID, "revision": WIDE_NUMBER})),
+    ];
+    for (name, field, arguments) in cases {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["properties"][field]["type"], "integer", "{name}.{field}");
+        assert!(schema_accepts(schema, &arguments), "{name}: {arguments}");
+        let response = server.send(&json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        assert!(response.get("error").is_none(), "{name}: {response}");
+        assert!(response["result"]["structuredContent"].is_object(), "{name}: {response}");
+    }
 }
 
 #[test]

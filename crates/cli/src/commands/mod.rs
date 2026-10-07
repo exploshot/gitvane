@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod branch;
 pub mod checkout;
 pub mod commit;
@@ -82,9 +83,15 @@ const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository comman
 const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
+const AGENT_ABOUT: &str = "Inspect and control agent runs and model accounts";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = AGENT_ABOUT)]
+    Agent {
+        #[command(subcommand)]
+        command: agent::AgentCommand,
+    },
     #[command(about = MCP_ABOUT)]
     Mcp,
     #[command(about = PR_ABOUT)]
@@ -366,6 +373,9 @@ pub(crate) async fn run_with_placement(
     if let Command::Schema = command {
         return schema::run();
     }
+    if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
+        return agent::model(command.clone(), global).await;
+    }
     let target = Target::open_leased(global, lease).await?;
     let output = dispatch(command, &target, global, placement).await;
     let closed = target.close().await;
@@ -379,6 +389,7 @@ async fn dispatch(
     placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Agent { command } => agent::run(command, target).await,
         Command::Mcp => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }

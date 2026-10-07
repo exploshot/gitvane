@@ -62,6 +62,7 @@ pub enum Target {
 
 pub struct Local {
     scope: Arc<RepositoryScope>,
+    common_directory: PathBuf,
     scheduler: GitScheduler,
     services: ReadServices,
     path: PathBuf,
@@ -300,6 +301,7 @@ impl Local {
         let identity = repository_identity_from_directory(&canonical)?;
         let scope = Arc::new(RepositoryScope::default());
         scope.grant_repository_identity(identity, &canonical, GrantSource::HostConfiguration)?;
+        let common_directory = scope.admit(&canonical)?.common().to_path_buf();
         let leases = LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
         let admission = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases));
@@ -322,6 +324,7 @@ impl Local {
         let credential_guard = credential_source.operation_guard();
         Ok(Self {
             scope,
+            common_directory,
             scheduler: GitScheduler::default(),
             services,
             path: canonical,
@@ -335,6 +338,10 @@ impl Local {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn common_directory(&self) -> &Path {
+        &self.common_directory
     }
 
     fn path_argument(&self, value: &str) -> Result<String, Failure> {

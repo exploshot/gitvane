@@ -1,4 +1,5 @@
 pub mod agent_run_egress;
+pub mod agent_run_setup;
 pub mod branch_hygiene;
 pub mod branch_integration;
 pub mod cli_provider;

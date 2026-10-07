@@ -432,7 +432,7 @@ impl SqlStore {
         &self,
         expected_revision: String,
         mutation: AccountRegistryMutation,
-    ) -> Result<String> {
+    ) -> Result<(AccountRegistry, String)> {
         self.call_blocking(move |connection| {
             write_transaction(
                 connection,
@@ -486,7 +486,7 @@ impl SqlStore {
                         .execute(connection)
                         .map_err(|_| persistence())?;
                     }
-                    Ok(revision(&payload))
+                    Ok((next, revision(&payload)))
                 },
             )
         })
@@ -525,11 +525,45 @@ impl SqlStore {
         state_json: String,
         context: Option<PoolTransitionContext>,
     ) -> Result<bool> {
+        self.compare_model_account_pool_state_guarded(expected, state_json, context, None)?
+            .ok_or_else(persistence)
+    }
+
+    pub fn compare_model_account_pool_state_at_registry_revision(
+        &self,
+        expected: Option<String>,
+        state_json: String,
+        registry_revision: String,
+    ) -> Result<Option<bool>> {
+        self.compare_model_account_pool_state_guarded(
+            expected,
+            state_json,
+            None,
+            Some(registry_revision),
+        )
+    }
+
+    fn compare_model_account_pool_state_guarded(
+        &self,
+        expected: Option<String>,
+        state_json: String,
+        context: Option<PoolTransitionContext>,
+        registry_revision: Option<String>,
+    ) -> Result<Option<bool>> {
         if state_json.is_empty() || state_json.len() > MAX_STATE_BYTES {
             return Err(persistence());
         }
         self.call_blocking(move |connection| {
             write_transaction(connection, "model_account_pool_compare", MODEL_ACCOUNT_POOL_TABLE, |connection| {
+                if let Some(expected_revision) = &registry_revision {
+                    let current_revision = match registry_rows(connection)?.into_iter().next() {
+                        Some(row) => revision(&row.payload),
+                        None => revision(&[]),
+                    };
+                    if &current_revision != expected_revision {
+                        return Ok(None);
+                    }
+                }
                 let proposed: PoolStateGuard = serde_json::from_str(&state_json).map_err(|_| persistence())?;
                 let prior = expected.as_ref().map(|value| serde_json::from_str::<PoolStateGuard>(value).map_err(|_| persistence())).transpose()?;
                 let new_accounts: Vec<&AccountId> = proposed.leases.iter()
@@ -570,7 +604,7 @@ impl SqlStore {
                 {
                     record_pool_transition(connection, prior.as_ref(), &proposed, context)?;
                 }
-                Ok(changed == 1)
+                Ok(Some(changed == 1))
             })
         })
     }

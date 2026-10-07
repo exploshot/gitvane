@@ -62,10 +62,10 @@ pub fn claim_pull_request_inbox_poll(
     }
     let key = key(account);
     write_transaction(connection, CLAIM_OPERATION, DURABLE_APP_SETTINGS_TABLE, |connection| {
-        if let Some(next_poll_at) = read(connection, &key)? {
-            if now < next_poll_at {
-                return Ok(PullRequestInboxPollClaim { claimed: false, next_poll_at });
-            }
+        if let Some(next_poll_at) = read(connection, &key)?
+            && now < next_poll_at
+        {
+            return Ok(PullRequestInboxPollClaim { claimed: false, next_poll_at });
         }
         let next_poll_at = now
             .checked_add(i64::from(minimum_delay_seconds))

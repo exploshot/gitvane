@@ -880,6 +880,10 @@ impl AgentRunRepository {
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the transition states its output and admission capacity"
+    )]
     fn transition_with_output_capacity(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,

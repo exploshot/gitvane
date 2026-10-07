@@ -550,13 +550,57 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
     );
 }
 
+#[test]
+fn remove_worktree_stages_beside_checkout_under_a_different_directory_root() {
+    let fixture = build_fixture("remove-outside-root");
+    let checkout_root = tempfile::tempdir().expect("checkout root must be creatable");
+    let checkout = checkout_root.path().join(FEATURE_WORKTREE_PATH);
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        checkout.to_str().expect("checkout path must be UTF-8"),
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::OutsideRepository,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("external worktree must be created");
+    assert_ne!(checkout_root.path(), fixture.repo.commondir().parent().unwrap());
+
+    git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("external worktree must be removed");
+
+    let staging_root = checkout_root.path().join(REMOVAL_STAGING_DIRECTORY);
+    assert!(!checkout.exists());
+    assert!(staging_root.is_dir());
+    assert!(std::fs::read_dir(&staging_root).unwrap().next().is_none());
+    assert!(!fixture.repo.commondir().join(REMOVAL_STAGING_DIRECTORY).exists());
+
+    let staging_dir = staging_root.join(format!("{CHECKOUT_STAGING_PREFIX}recovery"));
+    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::create_dir(&staging_dir).expect("staging directory must be creatable");
+    std::fs::create_dir(&staged).expect("staged checkout must be creatable");
+    let marker = write_recovery_marker(&fixture, &staging_dir);
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).expect("staging must recover");
+    assert_eq!(pruned.recovered_staged_paths, vec![staged.to_string_lossy().into_owned()]);
+    assert!(!marker.exists());
+    assert!(!staging_dir.exists());
+}
+
 fn write_recovery_marker(fixture: &Fixture, staging_dir: &Path) -> PathBuf {
     let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     std::fs::create_dir_all(&recovery).unwrap();
     std::fs::write(staging_dir.join(REMOVAL_PROVENANCE_FILE), REMOVAL_PROVENANCE_TOKEN).unwrap();
     let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
     let marker = recovery.join(staging_dir.file_name().unwrap());
-    std::fs::write(&marker, format!("{}\n{REMOVAL_PROVENANCE_TOKEN}", staged.display())).unwrap();
+    std::fs::write(
+        &marker,
+        format!(
+            "{}\n{REMOVAL_PROVENANCE_TOKEN}\n{}",
+            staged.display(),
+            fixture.repo.commondir().display()
+        ),
+    )
+    .unwrap();
     marker
 }
 
@@ -564,8 +608,7 @@ fn write_recovery_marker(fixture: &Fixture, staging_dir: &Path) -> PathBuf {
 fn prune_recovers_staged_removal_while_files_are_created() {
     let fixture = build_fixture("prune-staged-removal");
     let staging_dir = fixture
-        .repo
-        .commondir()
+        .path
         .join(REMOVAL_STAGING_DIRECTORY)
         .join(format!("{CHECKOUT_STAGING_PREFIX}fixture"));
     let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
@@ -604,7 +647,7 @@ fn prune_recovers_staged_removal_while_files_are_created() {
 }
 
 #[test]
-fn prune_rejects_marker_for_directory_outside_repository_staging() {
+fn prune_rejects_marker_outside_checkout_staging_layout() {
     let fixture = build_fixture("prune-marker-outside-staging");
     let outside = tempfile::tempdir().unwrap();
     let staging_dir = outside.path().join(format!("{CHECKOUT_STAGING_PREFIX}outside"));
@@ -643,8 +686,7 @@ fn prune_preserves_legacy_marker_target_with_matching_basename_outside_repositor
 fn prune_rejects_staged_checkout_without_matching_provenance() {
     let fixture = build_fixture("prune-marker-wrong-provenance");
     let staging_dir = fixture
-        .repo
-        .commondir()
+        .path
         .join(REMOVAL_STAGING_DIRECTORY)
         .join(format!("{CHECKOUT_STAGING_PREFIX}wrong-provenance"));
     let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
@@ -661,13 +703,41 @@ fn prune_rejects_staged_checkout_without_matching_provenance() {
     assert!(marker.exists());
 }
 
+#[test]
+fn prune_rejects_staged_checkout_for_another_repository_identity() {
+    let fixture = build_fixture("prune-marker-wrong-repository");
+    let other = build_fixture("prune-marker-other-repository");
+    let staging_dir = fixture
+        .path
+        .join(REMOVAL_STAGING_DIRECTORY)
+        .join(format!("{CHECKOUT_STAGING_PREFIX}wrong-repository"));
+    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::create_dir_all(&staged).unwrap();
+    std::fs::write(staged.join("keep"), b"unrelated").unwrap();
+    let marker = write_recovery_marker(&fixture, &staging_dir);
+    std::fs::write(
+        &marker,
+        format!(
+            "{}\n{REMOVAL_PROVENANCE_TOKEN}\n{}",
+            staged.display(),
+            other.repo.commondir().display()
+        ),
+    )
+    .unwrap();
+
+    let error = git_engine::prune_worktrees(repo_path(&fixture)).unwrap_err();
+
+    assert!(matches!(error, Error::Worktree { operation: "prune", .. }));
+    assert!(staged.join("keep").exists());
+    assert!(marker.exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn prune_waits_for_repository_lease_and_preserves_marker_without_staged_checkout() {
     let fixture = build_fixture("prune-pending-removal");
     let staging_dir = fixture
-        .repo
-        .commondir()
+        .path
         .join(REMOVAL_STAGING_DIRECTORY)
         .join(format!("{CHECKOUT_STAGING_PREFIX}pending"));
     std::fs::create_dir_all(&staging_dir).unwrap();

@@ -1282,7 +1282,10 @@ fn remove_worktree_internal(
         })?;
         return Ok(state);
     }
-    let staging_root = repo.commondir().join(REMOVAL_STAGING_DIRECTORY);
+    let staging_root = checkout
+        .parent()
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?
+        .join(REMOVAL_STAGING_DIRECTORY);
     std::fs::create_dir_all(&staging_root)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     if !std::fs::symlink_metadata(&staging_root)
@@ -1379,8 +1382,15 @@ fn staged_recovery_marker(
     let token = token.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     std::fs::write(staging.path().join(REMOVAL_PROVENANCE_FILE), &token)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    std::fs::write(&marker, format!("{}\n{token}", path_as_string(staged, REMOVE_OPERATION)?))
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    std::fs::write(
+        &marker,
+        format!(
+            "{}\n{token}\n{}",
+            path_as_string(staged, REMOVE_OPERATION)?,
+            path_as_string(repo.commondir(), REMOVE_OPERATION)?
+        ),
+    )
+    .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     Ok(marker)
 }
 
@@ -1576,7 +1586,6 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
 
 fn prune_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
-    let staging_root = repo.commondir().join(REMOVAL_STAGING_DIRECTORY);
     let mut recovered = Vec::new();
     match std::fs::read_dir(&recovery) {
         Ok(entries) => {
@@ -1593,13 +1602,27 @@ fn prune_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
                 }
                 let marker = std::fs::read_to_string(entry.path())
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let (recorded_path, token) = marker
+                let (recorded_path, provenance) = marker
                     .split_once('\n')
                     .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_PROVENANCE))?;
+                let (token, repository_identity) = provenance
+                    .split_once('\n')
+                    .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_PROVENANCE))?;
+                if repository_identity != path_as_string(repo.commondir(), PRUNE_OPERATION)? {
+                    return Err(invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_PROVENANCE));
+                }
                 let path = Path::new(recorded_path);
-                let staging_dir = staging_root.join(entry.file_name());
+                let staging_dir = path.parent().ok_or_else(|| {
+                    invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY)
+                })?;
+                let staging_root = staging_dir.parent().ok_or_else(|| {
+                    invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_STAGING_DIRECTORY)
+                })?;
                 if !path.is_absolute()
-                    || path != staging_dir.join(STAGED_CHECKOUT_DIRECTORY)
+                    || path.file_name() != Some(std::ffi::OsStr::new(STAGED_CHECKOUT_DIRECTORY))
+                    || staging_dir.file_name() != Some(entry.file_name().as_os_str())
+                    || staging_root.file_name()
+                        != Some(std::ffi::OsStr::new(REMOVAL_STAGING_DIRECTORY))
                     || path.components().any(|component| component == Component::ParentDir)
                 {
                     return Err(invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_TRAVERSAL));

@@ -36,6 +36,7 @@ use crate::provider_commands::{
 const ACCOUNT_TABLE: &str = "provider profiles";
 const ACCOUNT_MISSING: &str = "provider account is not configured";
 const PROFILE_MISSING: &str = "Provider profile does not exist";
+const PROFILE_NOT_OAUTH: &str = "Provider profile no longer uses OAuth";
 const PENDING_ACCOUNT: &str = "pending";
 const PROFILE_TABLE: &str = "provider_profiles_v1";
 const REFRESH_LOCK_TASK_FAILED: &str = "Provider refresh lock task failed";
@@ -115,11 +116,16 @@ impl OAuthMetadataSink for ProfileMetadataSink {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
                 let connection_id = scope.id();
-                let mut profile = store::get_provider_profile(&database, &connection_id)?
-                    .ok_or_else(|| Error::Validation { reason: PROFILE_MISSING.to_owned() })?;
-                profile.oauth = Some(record);
-                store::validate_provider_profile(&profile)?;
-                store::put_provider_profile(&database, &profile)
+                with_account_refresh_lock(&database, &connection_id, || {
+                    let mut profile = store::get_provider_profile(&database, &connection_id)?
+                        .ok_or_else(|| Error::Validation { reason: PROFILE_MISSING.to_owned() })?;
+                    if profile.oauth.is_none() {
+                        return Err(Error::Validation { reason: PROFILE_NOT_OAUTH.to_owned() });
+                    }
+                    profile.oauth = Some(record);
+                    store::validate_provider_profile(&profile)?;
+                    store::put_provider_profile(&database, &profile)
+                })
             })
             .await
             .map_err(|_| Error::Validation {

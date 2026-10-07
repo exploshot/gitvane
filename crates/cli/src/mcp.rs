@@ -1,4 +1,5 @@
 use crate::commands::account::{AccountCommand, ProviderAccountCommand};
+use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -37,6 +38,8 @@ const INVALID_COMMAND: &str = "invalid command arguments";
 const INVALID_FRAME: &str = "invalid JSON-RPC frame";
 const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
+const PROVIDER_TOKEN_ENV_REFUSED: &str = "MCP provider tools use only the saved credential";
+const PROVIDER_TOKEN_ENV: &str = "token_env";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
 const OPERATOR_ONLY_TOOLS: &[&str] = &[
@@ -50,11 +53,10 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.disconnect",
     "issue.tracker.bind",
     "issue.tracker.unbind",
-    "issue.provider.list",
-    "issue.provider.show",
     "feedback.submit",
 ];
-const GRANTED_PROVIDER_TOOLS: &[&str] = &["account.provider.map"];
+const GRANTED_PROVIDER_TOOLS: &[&str] =
+    &["account.provider.map", "issue.provider.list", "issue.provider.show"];
 const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.bindings",
     "issue.tracker.preview",
@@ -189,6 +191,9 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
     let mut required = Vec::new();
     for arg in command.get_arguments() {
         let name = arg.get_id().as_str();
+        if GRANTED_PROVIDER_TOOLS.contains(&tool) && name == PROVIDER_TOKEN_ENV {
+            continue;
+        }
         if required_in_tool(tool, arg) {
             required.push(name.to_owned());
         }
@@ -748,6 +753,9 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     let mut options = Vec::new();
     let mut positionals = BTreeMap::new();
     for (name, value) in object {
+        if GRANTED_PROVIDER_TOOLS.contains(&tool.name.as_str()) && name == PROVIDER_TOKEN_ENV {
+            return Err(argument_error(PROVIDER_TOKEN_ENV_REFUSED));
+        }
         let arg = tool
             .command
             .get_arguments()
@@ -905,6 +913,17 @@ async fn run_contained(
     {
         admit_provider_issue(global, connection_id, full_path).await?;
     }
+    if let Command::Issue {
+        command:
+            IssueCommand::Provider {
+                command:
+                    ProviderIssueCommand::List { connection_id, repository, .. }
+                    | ProviderIssueCommand::Show { connection_id, repository, .. },
+            },
+    } = &command
+    {
+        admit_provider_issue(global, connection_id, repository).await?;
+    }
     commands::run_with_placement(
         command,
         global,
@@ -962,6 +981,26 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
     match Cli::try_parse_from(&argv) {
         Ok(cli) if overrides_global(&cli.global, global) => Err(validation(GLOBAL_OVERRIDE)),
         Ok(mut cli) => {
+            let supplied = match &cli.command {
+                Command::Account {
+                    command:
+                        AccountCommand::Provider {
+                            command: ProviderAccountCommand::Map { token_env, .. },
+                        },
+                } => token_env.is_some(),
+                Command::Issue {
+                    command:
+                        IssueCommand::Provider {
+                            command:
+                                ProviderIssueCommand::List { token_env, .. }
+                                | ProviderIssueCommand::Show { token_env, .. },
+                        },
+                } => token_env.is_some(),
+                _ => false,
+            };
+            if supplied {
+                return Err(validation(PROVIDER_TOKEN_ENV_REFUSED));
+            }
             cli.preserve_diff_path_separator(&argv);
             Ok(cli)
         }

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gitvane_core::provider_accounts::{
     admit_provider_issue_repository, disconnect_profile, persist_oauth_profile_with_credential,
-    persist_pat_profile_with_credential,
+    persist_pat_profile_with_credential, session_dependencies,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::profile_scope;
@@ -510,4 +510,37 @@ async fn oauth_to_token_replacement_waits_for_refresh_lock() {
     assert!(
         store::get_provider_profile(&database, CONNECTION_ID).unwrap().unwrap().oauth.is_none()
     );
+}
+
+#[tokio::test]
+async fn oauth_metadata_repair_waits_for_disconnect_or_replacement_across_store_instances() {
+    for replace in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let disconnect_store = store::open_app_sql_store(directory.path()).unwrap();
+        let repair_store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+        let account = profile(true);
+        let scope = profile_scope(&account).unwrap();
+        let record = account.oauth.clone().unwrap();
+        store::put_provider_profile(&disconnect_store, &account).unwrap();
+        let dependencies =
+            session_dependencies(repair_store, Arc::new(saved_oauth(FUTURE))).unwrap();
+        let held = disconnect_store.provider_refresh_lock().acquire(CONNECTION_ID).unwrap();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let mut repair = tokio::spawn(async move {
+            started.send(()).unwrap();
+            dependencies.metadata.record(scope, record).await
+        });
+        ready.await.unwrap();
+        assert!(tokio::time::timeout(LOCK_WAIT, &mut repair).await.is_err());
+        if replace {
+            store::put_provider_profile(&disconnect_store, &profile(false)).unwrap();
+        } else {
+            store::remove_provider_profile(&disconnect_store, CONNECTION_ID).unwrap();
+        }
+        drop(held);
+        assert!(repair.await.unwrap().is_err());
+        let current = store::get_provider_profile(&disconnect_store, CONNECTION_ID).unwrap();
+        assert_eq!(current.is_some(), replace);
+        assert!(current.is_none_or(|profile| profile.oauth.is_none()));
+    }
 }

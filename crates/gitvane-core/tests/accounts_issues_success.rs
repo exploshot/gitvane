@@ -42,6 +42,7 @@ use shared_types::{
 const PROVIDER_TOKEN: &str = "core-provider-secret-never-print";
 const TRACKER_TOKEN: &str = "core-tracker-secret-never-print";
 const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
+const TRACKER_LOCK_WAIT: Duration = Duration::from_millis(100);
 const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
 const CERTIFICATE_SERIAL: u32 = 1538;
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
@@ -336,6 +337,29 @@ impl TrackerCredentialStore for TrackerCredentials {
     }
 }
 
+struct PausedTrackerCredentials {
+    saved: TrackerCredentials,
+    saved_signal: Mutex<Option<mpsc::Sender<()>>>,
+    resume: Mutex<mpsc::Receiver<()>>,
+}
+
+impl TrackerCredentialStore for PausedTrackerCredentials {
+    fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {
+        self.saved.load(connection)
+    }
+
+    fn save(&self, connection: &ValidatedTrackerConnection, token: &ApiToken) -> Result<()> {
+        self.saved.save(connection, token)?;
+        self.saved_signal.lock().unwrap().take().unwrap().send(()).unwrap();
+        self.resume.lock().unwrap().recv().unwrap();
+        Ok(())
+    }
+
+    fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()> {
+        self.saved.disconnect(connection)
+    }
+}
+
 struct TrackerHttp(Vec<u8>);
 
 impl TrackerHttpClient for TrackerHttp {
@@ -370,6 +394,60 @@ fn tracker_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
         panic!("unexpected tracker path: {path}")
     };
     ("application/json", value.to_string().into_bytes())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tracker_connect_disconnect_across_store_instances_keeps_credentials_in_sync() {
+    unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
+    let fixture = TlsFixture::start(TRACKER_TOKEN, tracker_reply);
+    let root = tempfile::tempdir().unwrap();
+    let connector_store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let remover_store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let (saved_signal, saved) = mpsc::channel();
+    let (resume, resumed) = mpsc::channel();
+    let credentials = Arc::new(PausedTrackerCredentials {
+        saved: TrackerCredentials::default(),
+        saved_signal: Mutex::new(Some(saved_signal)),
+        resume: Mutex::new(resumed),
+    });
+    let connector = TrackerService::with_dependencies(
+        connector_store,
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::new(TrackerHttp(fixture.root.clone())),
+    );
+    let remover = TrackerService::with_dependencies(
+        Arc::clone(&remover_store),
+        Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
+        Arc::new(TrackerHttp(fixture.root.clone())),
+    );
+    let connection = TrackerConnection {
+        connection_id: "racing-tracker".to_owned(),
+        base_url: fixture.origin.clone(),
+        label: "Racing tracker".to_owned(),
+    };
+    let connecting_connection = connection.clone();
+    let connecting = tokio::spawn(async move {
+        connect_impl(&connector, connecting_connection, TRACKER_TOKEN.to_owned()).await
+    });
+    tokio::task::spawn_blocking(move || saved.recv_timeout(SERVER_TIMEOUT)).await.unwrap().unwrap();
+    let disconnecting_connection = connection.clone();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let mut disconnecting = tokio::spawn(async move {
+        started.send(()).unwrap();
+        disconnect_impl(&remover, disconnecting_connection).await
+    });
+    ready.await.unwrap();
+    assert!(tokio::time::timeout(TRACKER_LOCK_WAIT, &mut disconnecting).await.is_err());
+    resume.send(()).unwrap();
+    assert!(matches!(connecting.await.unwrap().unwrap(), TrackerPersistence::Connected(_)));
+    disconnecting.await.unwrap().unwrap();
+    assert!(
+        store::get_tracker_connection(&remover_store, &connection.connection_id).unwrap().is_none()
+    );
+    assert!(
+        credentials.load(&ValidatedTrackerConnection::new(&connection).unwrap()).unwrap().is_none()
+    );
+    fixture.finish();
 }
 
 async fn admitted_bindings(

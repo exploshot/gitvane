@@ -158,16 +158,17 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
 }
 
 #[test]
-fn mcp_grant_without_provider_identity_withholds_provider_issue_reads() {
+fn granted_mcp_advertises_provider_issue_reads_with_repository_admission() {
     let temp = tempfile::tempdir().unwrap();
     let mut server = Server::start_remote(temp.path(), "admitted-repository");
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1540, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(tools.len() >= 2);
     assert!(tools.iter().any(|tool| tool["name"] == "account.provider.map"));
+    for name in ["issue.provider.list", "issue.provider.show"] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
     for name in [
-        "issue.provider.list",
-        "issue.provider.show",
         "issue.tracker.bindings",
         "issue.tracker.preview",
         "issue.tracker.asset",
@@ -183,7 +184,8 @@ fn mcp_grant_without_provider_identity_withholds_provider_issue_reads() {
                 "connection_id": "account", "repository": "team/other"
             }}
         }));
-        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert_failure(&refused["result"]["structuredContent"], "remote_transport", "transport");
     }
     let map = server.send(&json!({
         "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
@@ -193,6 +195,39 @@ fn mcp_grant_without_provider_identity_withholds_provider_issue_reads() {
     }));
     assert_eq!(map["result"]["isError"], true);
     assert_failure(&map["result"]["structuredContent"], "remote_transport", "transport");
+}
+
+#[test]
+fn mcp_provider_reads_refuse_token_env_and_expose_only_saved_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut server = Server::start_remote(temp.path(), "admitted-repository");
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1544, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() >= 3);
+    for (name, mut arguments) in [
+        ("account.provider.map", json!({"connection_id": "account", "full_path": "team/repo"})),
+        ("issue.provider.list", json!({"connection_id": "account", "repository": "team/repo"})),
+        (
+            "issue.provider.show",
+            json!({"connection_id": "account", "repository": "team/repo", "number": 7}),
+        ),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert!(tool["inputSchema"]["properties"]["token_env"].is_null(), "{name}");
+        let saved_only = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1545, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        assert_eq!(saved_only["result"]["isError"], true, "{saved_only}");
+        assert_failure(&saved_only["result"]["structuredContent"], "remote_transport", "transport");
+        arguments["token_env"] = json!("HOME");
+        let refused = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1546, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+        assert!(refused["error"]["message"].as_str().unwrap().contains("saved credential"));
+    }
 }
 
 #[test]

@@ -627,6 +627,9 @@ pub async fn connect_impl(
     )?;
     client.verify_account().await?;
     let _edit = service.edits.lock().await;
+    let lock = service.store.provider_refresh_lock();
+    let connection_id = canonical.connection_id.clone();
+    let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
     let previous = previous_connection_at_origin(service, &canonical).await?;
     service.invalidate_connection(&canonical.connection_id).await?;
     service.credentials.save(&ValidatedTrackerConnection::new(&canonical)?, &token)?;
@@ -647,6 +650,9 @@ pub async fn disconnect_impl(
 ) -> Result<(), Error> {
     let _edit = service.edits.lock().await;
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
+    let lock = service.store.provider_refresh_lock();
+    let connection_id = canonical.connection_id.clone();
+    let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
     let store = Arc::clone(&service.store);
     let connection_id = canonical.connection_id.clone();
     let previous =

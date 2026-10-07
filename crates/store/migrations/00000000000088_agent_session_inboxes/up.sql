@@ -9,9 +9,9 @@ WHERE p.kind = 'agent_run' AND p.retired_at_ms IS NULL
   AND r.state NOT IN ('completed', 'failed', 'cancelled')
 ON CONFLICT(principal_id) DO NOTHING;
 
-INSERT INTO bus_principals (id, kind, run_id, session_id, repository_id, created_at_ms)
+INSERT INTO bus_principals (id, kind, run_id, session_id, repository_id, owner_instance, owner_fence, created_at_ms)
 SELECT 'agent-session-' || lower(hex(randomblob(16))), 'agent_session', run_id,
-       resume_session_id, repository_id, updated_at_ms
+       resume_session_id, repository_id, owner_instance_id, COALESCE(lease_fence, 0), updated_at_ms
 FROM agent_runs
 WHERE resume_session_id IS NOT NULL
   AND state NOT IN ('completed', 'failed', 'cancelled')

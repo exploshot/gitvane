@@ -42,6 +42,79 @@ const NO_LEASED_DELIVERIES: i64 = 0;
 const MCP_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const HELD_SESSION_ID: &str = "held-session";
 const HELD_SESSION_CLI_ID: &str = "session-current";
+const PRE_SESSION_INBOX_MIGRATION_VERSION: &str = "00000000000086";
+const SESSION_INBOX_MIGRATION_VERSION: &str = "00000000000088";
+const MIGRATED_SESSION_ID: &str = "resumed-session";
+const MIGRATED_DELIVERY_ID: &str = "migrated-session-delivery";
+const MIGRATED_MAILBOXES: i64 = 2;
+
+#[derive(QueryableByName)]
+struct SessionOwnerRow {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    id: String,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    owner_instance: Option<String>,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    owner_fence: i64,
+}
+
+#[test]
+fn session_inbox_migration_binds_running_resumed_run_owner_for_listing_and_claiming() {
+    use diesel_migrations::MigrationHarness;
+
+    let directory = scratch();
+    let mut connection = open(&directory);
+    crate::sql_support::revert_after(&mut connection, PRE_SESSION_INBOX_MIGRATION_VERSION);
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner-a', 'active', 1, 1, 'resumed-session'); INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'agent_run', '0123456789abcdef0123456789abcdef', 'owner-a', 1, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('migration-thread', 'note', 1);")
+        .expect("running resumed run before migration");
+    assert_eq!(table_count(&mut connection, "agent_runs"), EXPECTED_ONE);
+    assert_eq!(table_count(&mut connection, "bus_principals"), EXPECTED_ONE);
+
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("session inbox migration");
+    assert_eq!(applied.to_string(), SESSION_INBOX_MIGRATION_VERSION);
+    let principal: SessionOwnerRow = diesel::sql_query("SELECT id, owner_instance, owner_fence FROM bus_principals WHERE kind = 'agent_session' AND run_id = ? AND session_id = ?")
+        .bind::<diesel::sql_types::Text, _>(MCP_RUN_ID)
+        .bind::<diesel::sql_types::Text, _>(MIGRATED_SESSION_ID)
+        .get_result(&mut connection)
+        .expect("backfilled session principal");
+    assert_eq!(principal.owner_instance.as_deref(), Some(OWNER_A));
+    assert_eq!(principal.owner_fence, OWNER_FENCE as i64);
+    assert_eq!(table_count(&mut connection, "bus_mailboxes"), MIGRATED_MAILBOXES);
+
+    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('migrated-session-message', 'migration-thread', ?, 'agent', 'note', 'body', 'digest', 'migrated-session-key', 0, 1)")
+        .bind::<diesel::sql_types::Text, _>(MCP_RUN_ID)
+        .execute(&mut connection)
+        .expect("message for migrated session");
+    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT ?, id, seq, ?, 'pending' FROM bus_messages WHERE id = 'migrated-session-message'")
+        .bind::<diesel::sql_types::Text, _>(MIGRATED_DELIVERY_ID)
+        .bind::<diesel::sql_types::Text, _>(&principal.id)
+        .execute(&mut connection)
+        .expect("delivery for migrated session");
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
+
+    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let runtime = runtime();
+    let page = runtime
+        .block_on(bus.run_bus_page(MCP_RUN_ID.to_owned(), OWNER_A.to_owned(), OWNER_FENCE, 0, 1))
+        .expect("running resumed run inbox page");
+    assert_eq!(page.len(), EXPECTED_ONE as usize);
+    assert_eq!(page[0].delivery_id, MIGRATED_DELIVERY_ID);
+    let recipient = runtime
+        .block_on(bus.run_inbox_delivery_recipient(
+            MCP_RUN_ID.to_owned(),
+            OWNER_A.to_owned(),
+            OWNER_FENCE,
+            MIGRATED_DELIVERY_ID.to_owned(),
+        ))
+        .expect("running resumed run delivery recipient");
+    assert_eq!(recipient, principal.id);
+    let claimed = runtime
+        .block_on(bus.claim_bus_delivery(claim(&recipient, OWNER_A)))
+        .expect("claim migrated session delivery")
+        .expect("migrated session delivery exists");
+    assert_eq!(claimed.delivery_id, MIGRATED_DELIVERY_ID);
+}
 
 #[test]
 fn held_run_page_and_release_require_current_session_in_store_operation() {

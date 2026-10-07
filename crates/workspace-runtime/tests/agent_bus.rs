@@ -33,6 +33,67 @@ const RECENT_PAGE_LIMIT: u32 = 2;
 const RETENTION_ROWS: i64 = 257;
 const SCHEDULER_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 const SCHEDULER_TEST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+const RUN_INBOX_PAGE_LIMIT: u32 = 1;
+const DUAL_INBOX_DELIVERIES: usize = 2;
+const PAGED_INBOX_DELIVERIES: i64 = 3;
+
+#[tokio::test]
+async fn run_inbox_paging_keeps_both_deliveries_of_one_message_together() {
+    let mut fixture = fixture();
+    let run_id = AgentRunId::from_bytes([8; 16]);
+    let run_principal = run_id.to_hex();
+    let session_principal = "paged-session-principal";
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group-one', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner', 'active', 1, 1, 'paged-session')")
+        .bind::<Text, _>(&run_principal)
+        .execute(&mut fixture.connection)
+        .expect("running run with resumed session");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, owner_instance, owner_fence, created_at_ms) VALUES (?, 'agent_run', ?, NULL, 'owner', 1, 1), (?, 'agent_session', ?, 'paged-session', 'owner', 1, 1)")
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(session_principal)
+        .bind::<Text, _>(&run_principal)
+        .execute(&mut fixture.connection)
+        .expect("both run inbox principals");
+    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', 50, 1), (?, 'accept', 50, 1)")
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(session_principal)
+        .execute(&mut fixture.connection)
+        .expect("both run inbox mailboxes");
+
+    let mut first_request = request(&run_principal, "dual-inbox-message");
+    first_request.recipients.push(principal(session_principal));
+    let first_message = fixture
+        .service
+        .send(principal(SENDER), first_request)
+        .await
+        .expect("send one message to both inboxes");
+    let second_message = fixture
+        .service
+        .send(principal(SENDER), request(&run_principal, "later-inbox-message"))
+        .await
+        .expect("send later message");
+    assert_eq!(count(&mut fixture.connection, "bus_deliveries"), PAGED_INBOX_DELIVERIES);
+
+    let first_page = fixture
+        .service
+        .run_inbox_page(run_id, OWNER.to_owned(), FENCE, 0, RUN_INBOX_PAGE_LIMIT)
+        .await
+        .expect("first combined inbox page");
+    assert_eq!(first_page.rows.len(), DUAL_INBOX_DELIVERIES);
+    assert!(first_page.rows.iter().all(|row| row.message_id == first_message.message_id));
+    assert_ne!(first_page.rows[0].id, first_page.rows[1].id);
+    assert!(first_page.has_more);
+    assert_eq!(first_page.next_seq, first_message.seq);
+
+    let second_page = fixture
+        .service
+        .run_inbox_page(run_id, OWNER.to_owned(), FENCE, first_page.next_seq, RUN_INBOX_PAGE_LIMIT)
+        .await
+        .expect("next combined inbox page");
+    assert_eq!(second_page.rows.len(), RUN_INBOX_PAGE_LIMIT as usize);
+    assert_eq!(second_page.rows[0].message_id, second_message.message_id);
+    assert!(!second_page.has_more);
+}
 
 #[derive(QueryableByName)]
 struct CountRow {

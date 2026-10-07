@@ -331,7 +331,7 @@ impl BusService {
             .store
             .run_bus_page(run_id.to_hex(), owner_instance, fence, after_seq, limit + BUS_PAGE_PROBE)
             .await?;
-        page_from_rows(rows, after_seq, limit)
+        run_page_from_rows(rows, after_seq, limit)
     }
 
     pub async fn run_inbox_delivery_recipient(
@@ -823,6 +823,27 @@ fn page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Re
         })
         .collect::<Result<_>>()?;
     Ok(BusPage { rows, next_seq, has_more })
+}
+
+fn run_page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Result<BusPage> {
+    let mut page_len = 0;
+    let mut sequence_count = 0;
+    let mut previous_seq = None;
+    for row in &rows {
+        if previous_seq != Some(row.seq) {
+            if sequence_count == limit {
+                break;
+            }
+            sequence_count += 1;
+            previous_seq = Some(row.seq);
+        }
+        page_len += 1;
+    }
+    let has_more = page_len < rows.len();
+    let page_limit = u32::try_from(page_len).map_err(|_| storage_error())?;
+    let mut page = page_from_rows(rows, after_seq, page_limit)?;
+    page.has_more = has_more;
+    Ok(page)
 }
 
 fn conversation_page_from_rows(

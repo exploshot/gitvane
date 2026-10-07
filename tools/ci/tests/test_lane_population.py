@@ -435,26 +435,35 @@ pub(crate) fn conditional() {}
     def test_gitvane_cli_inventory_matches_the_merged_modules(self):
         root = Path(__file__).resolve().parents[3]
         main = root / 'crates/cli/tests/cli/main.rs'
-        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
-        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)')
-        names = []
-        for relative in modules:
-            source = (main.parent / relative).read_text()
-            for attributes, name in declarations.findall(source):
-                if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
-                    continue
-                if 'target_os = "macos"' not in attributes:
-                    names.append(name)
+        spec = importlib.util.spec_from_file_location('repin_for_cli_inventory', MODULE_PATH.with_name('repin.py'))
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        repin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(repin)
+        names = repin.source_tests(main, repin.dev_features(root / 'crates/cli'))
         self.assertGreaterEqual(len(names), 1)
         self.assertIn(
-            'bind_provider_confirmation_uses_repository_identity_for_a_non_bare_checkout',
+            'stack::bind_provider_confirmation_uses_repository_identity_for_a_non_bare_checkout',
             names,
         )
+        self.assertIn('agent_interaction::conflict::conflict_available_returns_typed_unavailable_lane', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['gitvane-cli'][1])
         self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            repin.digest(names, 'gitvane-cli'),
             module.EXPECTED_NAME_DIGESTS['gitvane-cli'],
         )
+
+    def test_gitvane_cli_inventory_descends_nested_test_modules(self):
+        spec = importlib.util.spec_from_file_location('repin_for_nested_cli_inventory', MODULE_PATH.with_name('repin.py'))
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        repin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(repin)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'main.rs').write_text('#[path = "child.rs"] mod child;')
+            (root / 'child.rs').write_text('mod nested { #[test] fn counted() {} }')
+            self.assertEqual(repin.source_tests(root / 'main.rs'), ['child::nested::counted'])
 
     def test_workspace_runtime_digest_covers_renamed_cleanup_and_new_specs(self):
         root = Path(__file__).resolve().parents[3]

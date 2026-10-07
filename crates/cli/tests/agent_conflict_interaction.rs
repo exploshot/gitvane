@@ -249,6 +249,15 @@ fn conflict_available_returns_typed_unavailable_lane() {
 }
 
 #[test]
+fn conflict_available_reads_shared_provider_snapshot_for_persistent_host() {
+    let source = include_str!("../src/commands/agent_conflict.rs");
+    assert!(source.contains("services.conflict_model_family()?"));
+    assert!(source.contains("model_providers::snapshot_with_probe("));
+    assert!(source.contains("conflict_agent::eligible_conflict_lane(&snapshot, &family)"));
+    assert!(source.contains("Some(services) => available_lane(services).await?"));
+}
+
+#[test]
 fn conflict_dispatch_refuses_without_persistent_host_and_preserves_checkout() {
     let fixture = common::repository();
     let tracked = fixture.path.join(common::TRACKED);

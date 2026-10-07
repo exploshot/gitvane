@@ -86,8 +86,11 @@ Run `gv --help` for the current command surface.
 
 `gv agent bus`, `gv agent tool`, and `gv agent conflict` expose messaging,
 tooling decisions, and conflict proposals through the same shared services as
-the GUI. Conflict dispatch reports a typed unavailable state until a persistent
-headless agent host is available. MCP advertises bus inbox/read/send/ack,
+the GUI. Standalone conflict dispatch reports a typed unavailable state because
+the command process has no persistent run host. An authorized `gv mcp` session
+keeps a shared run host alive for conflict availability and dispatch. Set
+`GITVANE_RESOURCE_DIR` to the VM resource directory to locate isolation resources.
+MCP advertises bus inbox/read/send/ack,
 tooling reads, and conflict reads. Starting `gv mcp` with
 `--authorize-conflict-operations` also advertises conflict dispatch and accept.
 Tool grant approval, approval scope changes, and server activation changes are

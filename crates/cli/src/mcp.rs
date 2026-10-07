@@ -1,3 +1,5 @@
+use crate::commands::agent::AgentCommand;
+use crate::commands::agent_conflict;
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -10,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
+use tokio::sync::OnceCell;
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 pub const MAX_LINE_BYTES: usize = 65_536;
@@ -120,10 +124,11 @@ pub async fn serve(global: &GlobalArgs, authorize_conflict_operations: bool) -> 
     let mut input = stdin.lock();
     let mut output = stdout.lock();
     let tools = tools(authorize_conflict_operations);
+    let conflict_host = OnceCell::new();
     while let Some(frame) = read_frame(&mut input)? {
         let oversized = frame.is_err();
         let response = match frame {
-            Ok(bytes) => process(&bytes, global, &tools).await?,
+            Ok(bytes) => process(&bytes, global, &tools, &conflict_host).await?,
             Err(()) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
         };
         if let Some(response) = response {
@@ -387,6 +392,7 @@ async fn process(
     bytes: &[u8],
     global: &GlobalArgs,
     tools: &[Tool],
+    conflict_host: &OnceCell<Arc<RunServices>>,
 ) -> Result<Option<Value>, Error> {
     let value: Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
@@ -412,7 +418,9 @@ async fn process(
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}
         }),
         "tools/list" => json!({"tools": tools}),
-        "tools/call" => return call(id, request.params, global, tools).await.map(Some),
+        "tools/call" => {
+            return call(id, request.params, global, tools, conflict_host).await.map(Some);
+        }
         _ => return Ok(Some(rpc_error(id, METHOD_NOT_FOUND, UNKNOWN_METHOD))),
     };
     Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
@@ -427,6 +435,7 @@ async fn call(
     params: Option<Value>,
     global: &GlobalArgs,
     tools: &[Tool],
+    conflict_host: &OnceCell<Arc<RunServices>>,
 ) -> Result<Value, Error> {
     let call: ToolCall = match params {
         Some(value) => match serde_json::from_value(value) {
@@ -442,15 +451,16 @@ async fn call(
         Ok(arguments) => arguments,
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
-    let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
-        Ok(mut output) => {
-            if bound_output(&mut output)? {
-                output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
+    let (mut reply, is_error) =
+        match run_tool(&call.name, arguments, global, tools, conflict_host).await {
+            Ok(mut output) => {
+                if bound_output(&mut output)? {
+                    output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
+                }
+                (Reply::from_output(&output), output.is_error())
             }
-            (Reply::from_output(&output), output.is_error())
-        }
-        Err(failure) => (Reply::failure(&failure), true),
-    };
+            Err(failure) => (Reply::failure(&failure), true),
+        };
     bound_failure_reply(&mut reply)?;
     tool_response(id, reply, is_error)
 }
@@ -821,9 +831,25 @@ async fn run_tool(
     arguments: Vec<String>,
     global: &GlobalArgs,
     tools: &[Tool],
+    conflict_host: &OnceCell<Arc<RunServices>>,
 ) -> Result<Output, Failure> {
     let cli = parse_tool(name, arguments, global)?;
     match cli.command {
+        Command::Agent {
+            command:
+                AgentCommand::Conflict {
+                    command:
+                        command @ (agent_conflict::ConflictCommand::Available
+                        | agent_conflict::ConflictCommand::Dispatch { .. }),
+                },
+        } => {
+            let services = conflict_host
+                .get_or_try_init(|| agent_conflict::initialize_host(&cli.global))
+                .await?;
+            let target = Target::open(&cli.global).await?;
+            let local = target.local()?;
+            agent_conflict::run_with_services(command, local, Some(services.as_ref())).await
+        }
         Command::Lease { command: LeaseCommand::Take { owner, task, command } } => {
             let mut nested = parse_nested(command, global, tools)?;
             if let Command::Log { limit, .. } = &mut nested.command {

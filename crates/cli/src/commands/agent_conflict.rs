@@ -1,13 +1,18 @@
+use crate::GlobalArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
 use clap::Subcommand;
+use gitvane_core::agent_tooling::{SharedMcpHost, tooling_service};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
+use gitvane_core::model_providers::{self, MODEL_PROVIDER_PROFILE_DIRECTORY};
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error};
 use shared_types::agent_runtime::AgentRunId;
+use std::path::PathBuf;
 use std::sync::Arc;
 use store::SqlStore;
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
@@ -27,12 +32,14 @@ const MODEL_ID_HELP: &str = "Model identifier";
 const RUN_ID_HELP: &str = "Conflict agent run identifier";
 const ACCEPTED_HELP: &str = "Confirm acceptance of the validated proposal";
 const AVAILABLE_COMMAND: &str = "agent.conflict.available";
+const DISPATCH_COMMAND: &str = "agent.conflict.dispatch";
 const BUNDLE_COMMAND: &str = "agent.conflict.bundle";
 const PROPOSAL_COMMAND: &str = "agent.conflict.proposal";
 const DRAFT_COMMAND: &str = "agent.conflict.draft";
 const DISCARD_COMMAND: &str = "agent.conflict.discard";
 const ACCEPT_COMMAND: &str = "agent.conflict.accept";
 const HEADLESS_HOST: &str = "persistent conflict agent run host";
+const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const UNAVAILABLE_TEXT: &str = "unavailable";
 const DISCARDED_TEXT: &str = "discarded";
 const ACCEPTED_TEXT: &str = "accepted";
@@ -102,24 +109,49 @@ pub enum ConflictCommand {
 
 pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local().map_err(|_| unavailable())?;
+    run_with_services(command, local, None).await
+}
+
+pub async fn run_with_services(
+    command: ConflictCommand,
+    local: &Local,
+    services: Option<&RunServices>,
+) -> Result<Output, Failure> {
     let repository = admit(local)?;
     if matches!(&command, ConflictCommand::Available) {
-        return Output::new(
-            AVAILABLE_COMMAND,
-            &Option::<shared_types::ConflictAgentLane>::None,
-            UNAVAILABLE_TEXT.to_owned(),
-        );
+        let lane = match services {
+            Some(services) => available_lane(services).await?,
+            None => None,
+        };
+        let text = match &lane {
+            Some(lane) => format!("{}\t{}", field(&lane.account_id), field(&lane.model_id)),
+            None => UNAVAILABLE_TEXT.to_owned(),
+        };
+        return Output::new(AVAILABLE_COMMAND, &lane, text);
     }
-    if matches!(&command, ConflictCommand::Dispatch { .. }) {
-        return Err(Error::AgentRun {
-            reason: AgentRunError::IsolationUnavailable { required: HEADLESS_HOST.to_owned() },
-        }
-        .into());
+    if matches!(&command, ConflictCommand::Dispatch { .. }) && services.is_none() {
+        return Err(host_unavailable());
     }
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     match command {
-        ConflictCommand::Available | ConflictCommand::Dispatch { .. } => Err(unavailable()),
+        ConflictCommand::Available => Err(unavailable()),
+        ConflictCommand::Dispatch { operation_id, branch_name, account_id, model_id } => {
+            let services = services.ok_or_else(host_unavailable)?;
+            let run = conflict_agent::dispatch(
+                store.as_ref(),
+                services,
+                PausedNodeTarget {
+                    repository: &repository,
+                    operation_id,
+                    branch_name: &branch_name,
+                },
+                account_id,
+                model_id,
+            )
+            .await?;
+            Output::new(DISPATCH_COMMAND, &run, run.run_id.to_hex())
+        }
         ConflictCommand::Bundle { operation_id, branch_name } => {
             let bundle =
                 conflict_agent::bundle(store.as_ref(), &repository, operation_id, &branch_name)
@@ -213,6 +245,78 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
             Output::new(ACCEPT_COMMAND, &(), format!("{}\t{ACCEPTED_TEXT}", run_id))
         }
     }
+}
+
+async fn available_lane(
+    services: &RunServices,
+) -> Result<Option<shared_types::ConflictAgentLane>, Failure> {
+    let Some(family) = services.conflict_model_family()? else {
+        return Ok(None);
+    };
+    let root = data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&root)?);
+    let snapshot =
+        model_providers::snapshot_with_probe(store, &root.join(MODEL_PROVIDER_PROFILE_DIRECTORY))
+            .await?;
+    Ok(conflict_agent::eligible_conflict_lane(&snapshot, &family))
+}
+
+pub async fn initialize_host(global: &GlobalArgs) -> Result<Arc<RunServices>, Failure> {
+    let target = Target::open(global).await.map_err(|_| unavailable())?;
+    let local = target.local().map_err(|_| unavailable())?;
+    let root = data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&root)?);
+    let repository_id = local.common_directory().to_str().ok_or_else(host_unavailable)?;
+    let mut cursor = None;
+    loop {
+        let page = store.list_agent_runs_for_reconcile(cursor, store::AGENT_RUN_PAGE_LIMIT).await?;
+        if page.rows.iter().any(|record| record.run.repository_id != repository_id) {
+            return Err(host_unavailable());
+        }
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    let scope = local.scope();
+    let scheduler = GitScheduler::default();
+    let leases = Arc::new(
+        agents::LeaseService::new(
+            DEFAULT_RUN_CAPACITY,
+            Arc::new(agents::SystemLeaseClock::default()),
+        )
+        .map_err(|_| host_unavailable())?,
+    );
+    let bus = BusService::new(store.bus()?);
+    let tooling = tooling_service(Arc::clone(&scope), Arc::clone(&store));
+    let host = Arc::new(SharedMcpHost::new(
+        &tooling,
+        Arc::clone(&scope),
+        scheduler.clone(),
+        Arc::clone(&store),
+        bus.clone(),
+    ));
+    let resource_dir = std::env::var_os(RESOURCE_DIRECTORY_ENV).map(PathBuf::from);
+    let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
+        store,
+        &root,
+        resource_dir.as_deref(),
+        scope,
+        scheduler,
+        leases,
+        host,
+        bus,
+    )
+    .map_err(|_| host_unavailable())?;
+    services.reconcile().await.map_err(|_| host_unavailable())?;
+    Ok(services)
+}
+
+fn host_unavailable() -> Failure {
+    Error::AgentRun {
+        reason: AgentRunError::IsolationUnavailable { required: HEADLESS_HOST.to_owned() },
+    }
+    .into()
 }
 
 fn admit(local: &Local) -> Result<ConflictAgentAdmission, Failure> {

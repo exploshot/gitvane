@@ -29,7 +29,7 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 21),
     'shared-types': ('shared_types_integration', 387),
     'workspace-runtime': ('workspace_runtime_integration', 590),
-    'gitvane-cli': ('gitvane_cli_integration', 648),
+    'gitvane-cli': ('gitvane_cli_integration', 651),
 }
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
@@ -42,8 +42,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'daemon_unit', 29),
     ('gitvane-daemon', 'owned_process', 18),
 )
-TOOLS_CI_TEST_COUNT = 217
-TOOLS_CI_TEST_DIGEST = 'c69810384817b7d266de547ca8c935a60bd18e8797e11a178baf6166eb541431'
+TOOLS_CI_TEST_COUNT = 218
+TOOLS_CI_TEST_DIGEST = 'eaafec6a37ccc52d9e6e0c73bf0bfe42dc15ad23ea58c3fe1bf4645f8279aeeb'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -83,7 +83,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': 'e54972cf5ad4d0defcd08d5a5963939e8e76cf4fad7854e49239ae9010d72a63',
     'workspace-runtime': '8fb33a279fd38c6aa98da8cc1658d14c4aa4ccf7c541f315ac7d73df5907e59b',
     'workspace-runtime+lease-test-support': '2643fd905f4f043b4a77717b4fb4bd0f2cc15854aa89b81b62ff9d632c16488a',
-    'gitvane-cli': '20063deb3b2ec1cc6a32a0cdff41dbb56212fdb157418572dbb60210f71c1cdf',
+    'gitvane-cli': '710609e3ba3eed8203a340667d13662a9cd0cad86262023d436d09f6efe02d47',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1981),

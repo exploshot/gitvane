@@ -27,11 +27,16 @@ const SECRET_MARKER: &str = "example-private-token";
 fn production_agent_mcp_host_uses_shared_tooling_and_run_lifetime() {
     let entry = include_str!("../src/main.rs");
     let host = include_str!("../src/agent_tooling_commands.rs");
+    let shared = include_str!("../../crates/gitvane-core/src/agent_tooling.rs");
     let runs = include_str!("../../crates/workspace-runtime/src/agent_runs.rs");
-    assert!(entry.contains("DesktopMcpHost::new"));
+    assert!(
+        entry.contains("let mcp_host = Arc::new(ngg::agent_tooling_commands::initialize_mcp_host(")
+    );
+    assert!(entry.contains("manage_once(app, run_services, AGENT_RUN_SERVICES_ALREADY_MANAGED)?"));
     assert!(entry.contains("app.manage(tooling_service)"));
-    assert!(host.contains("tooling: service.tooling()"));
-    assert!(host.contains("server.serve(channel, grant).await"));
+    assert!(host.contains("SharedMcpHost::new("));
+    assert!(shared.contains("tooling: service.tooling()"));
+    assert!(shared.contains("server.serve(channel, grant).await"));
     assert!(runs.contains("mcp_handle.open_host_mcp_channel(fence)"));
     assert!(runs.contains("host.serve(channel, mcp_grant, effective)"));
     assert!(runs.contains("mcp_handle.terminal_waiter()"));

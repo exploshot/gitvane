@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 const OVERSIZED_FRAME_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const OVERSIZED_FRAME_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const FOREIGN_RUN_SEED: u8 = 91;
+const FOREIGN_RUN_CREATED_AT: i64 = 1;
 
 struct Server {
     child: Child,
@@ -54,11 +56,19 @@ impl Server {
     }
 
     fn start_with_conflict_authorization(repository: &std::path::Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--repo")
-            .arg(repository)
-            .arg("mcp")
-            .arg("--authorize-conflict-operations")
+        Self::start_authorized_in(repository, None)
+    }
+
+    fn start_authorized_in(
+        repository: &std::path::Path,
+        data_dir: Option<&std::path::Path>,
+    ) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+        command.arg("--repo").arg(repository).arg("mcp").arg("--authorize-conflict-operations");
+        if let Some(data_dir) = data_dir {
+            command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -863,6 +873,94 @@ fn conflict_mutation_tools_require_explicit_mcp_operator_authorization() {
     for name in ["agent.tool.grant-approve", "agent.tool.scope", "agent.tool.server"] {
         assert!(!names.contains(name), "privileged tooling mutation advertised: {name}");
     }
+}
+
+#[test]
+fn authorized_conflict_dispatch_reaches_persistent_run_services() {
+    let fixture = common::repository();
+    let mut server =
+        Server::start_authorized_in(&fixture.path, Some(&fixture.temp.path().join("app-data")));
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 123, "method": "tools/call",
+        "params": {
+            "name": "agent.conflict.dispatch",
+            "arguments": {
+                "operation_id": "missing-operation",
+                "branch_name": "missing-branch",
+                "account_id": "missing-account",
+                "model_id": "missing-model"
+            }
+        }
+    }));
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert_failure(&response["result"]["structuredContent"], "conflict_agent_refused", "refused");
+    let available = server.send(&json!({
+        "jsonrpc": "2.0", "id": 124, "method": "tools/call",
+        "params": {"name": "agent.conflict.available", "arguments": {}}
+    }));
+    assert_eq!(available["result"]["isError"], false, "{available}");
+    assert_eq!(available["result"]["structuredContent"]["result"]["data"], Value::Null,);
+}
+
+#[tokio::test]
+async fn conflict_host_refuses_foreign_unfinished_run_without_changing_it() {
+    use shared_types::agent_runtime::{
+        AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
+        WorktreeDisposition,
+    };
+
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("app-data");
+    let store = store::open_app_sql_store(&root).unwrap();
+    let run_id = AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]);
+    let record = store::AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new("foreign-run".to_owned()).unwrap(),
+            repository_id: fixture
+                .temp
+                .path()
+                .join("missing-repository")
+                .to_str()
+                .unwrap()
+                .to_owned(),
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::Conflict,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: FOREIGN_RUN_CREATED_AT,
+            updated_at_ms: FOREIGN_RUN_CREATED_AT,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: "foreign-run".to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    };
+    store.insert_agent_run(record).await.unwrap();
+    let mut server = Server::start_authorized_in(&fixture.path, Some(&root));
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 125, "method": "tools/call",
+        "params": {"name": "agent.conflict.available", "arguments": {}}
+    }));
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert_failure(
+        &response["result"]["structuredContent"],
+        "agent_run_isolation_unavailable",
+        "refused",
+    );
+    assert_eq!(store.get_agent_run(run_id).await.unwrap().run.state, RunState::Queued);
 }
 
 #[test]

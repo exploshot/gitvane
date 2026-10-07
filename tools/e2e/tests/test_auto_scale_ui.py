@@ -75,7 +75,8 @@ class AutoScaleUiTests(unittest.TestCase):
                     with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process) as launch:
                         with patch.object(auto_scale_ui, 'run') as probe:
                             with patch.object(auto_scale_ui.app_runner, 'stop_app'):
-                                auto_scale_ui.run_started(fixture, Path('/tmp/ngg'))
+                                with patch.object(auto_scale_ui.app_runner, 'app_exit_status', return_value=None):
+                                    auto_scale_ui.run_started(fixture, Path('/tmp/ngg'))
             self.assertEqual(launch.call_args.kwargs['env']['GITVANE_E2E_REPOSITORY_PATH'], str(repository.resolve()))
             probe.assert_called_once_with(str(repository.resolve()), 'debug')
 
@@ -89,7 +90,8 @@ class AutoScaleUiTests(unittest.TestCase):
                 with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process) as launch:
                     with patch.object(auto_scale_ui, 'run') as probe:
                         with patch.object(auto_scale_ui.app_runner, 'stop_app') as stop:
-                            auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
+                            with patch.object(auto_scale_ui.app_runner, 'app_exit_status', return_value=None):
+                                auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
         self.assertEqual(launch.call_args.args[0][-1], '/tmp/ngg')
         self.assertEqual(launch.call_args.kwargs['env']['GITVANE_MCP_ENABLED'], '1')
         self.assertEqual(launch.call_args.kwargs['env']['GITVANE_E2E_REPOSITORY_PATH'], REPOSITORY)
@@ -97,6 +99,7 @@ class AutoScaleUiTests(unittest.TestCase):
         probe.assert_called_once_with(REPOSITORY, 'debug')
         stop.assert_called_once()
         self.assertEqual(stop.call_args.args[:2], (process, 42))
+        process.poll.assert_not_called()
 
     def test_qa_mcp_picker_accepts_only_debug_fixture_path(self):
         source = RUST_IPC.read_text(encoding='utf8')
@@ -120,8 +123,9 @@ class AutoScaleUiTests(unittest.TestCase):
                 with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process):
                     with patch.object(auto_scale_ui, 'run') as probe:
                         with patch.object(auto_scale_ui.app_runner, 'stop_app') as stop:
-                            with self.assertRaisesRegex(RuntimeError, 'exited before MCP bridge'):
-                                auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
+                            with patch.object(auto_scale_ui.app_runner, 'app_exit_status', return_value=1):
+                                with self.assertRaisesRegex(RuntimeError, 'exited before MCP bridge'):
+                                    auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
         probe.assert_not_called()
         stop.assert_called_once()
         self.assertEqual(stop.call_args.args[:2], (process, 42))

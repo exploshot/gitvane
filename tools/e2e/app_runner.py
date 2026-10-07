@@ -1,3 +1,4 @@
+import ctypes
 import fcntl
 import hashlib
 import os
@@ -23,6 +24,12 @@ COMMAND_LIMIT_SECONDS = 15
 SHUTDOWN_SECONDS = 5
 POLL_SECONDS = 0.1
 SIGNAL_EXIT_BASE = 128
+PR_SET_CHILD_SUBREAPER = 36
+PR_GET_CHILD_SUBREAPER = 37
+LINUX_PROC_GROUP_FIELD = 2
+LINUX_PROC_PARENT_FIELD = 1
+LINUX_PROC_STATE_FIELD = 0
+DEAD_PROCESS_STATES = ('Z', 'X')
 
 
 @dataclass(frozen=True, order=True)
@@ -109,6 +116,14 @@ def bridge_ownership(bridge):
 def run_ownership():
     previous = os.environ.get(RUN_TOKEN_ENV)
     token = secrets.token_hex(RUN_TOKEN_BYTES)
+    subreaper = None
+    if sys.platform.startswith('linux'):
+        libc = ctypes.CDLL(None, use_errno=True)
+        subreaper = ctypes.c_int()
+        if libc.prctl(PR_GET_CHILD_SUBREAPER, ctypes.byref(subreaper), 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), 'could not read child subreaper state')
+        if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), 'could not enable child subreaper')
     os.environ[RUN_TOKEN_ENV] = token
     try:
         yield token
@@ -117,6 +132,74 @@ def run_ownership():
             os.environ.pop(RUN_TOKEN_ENV, None)
         else:
             os.environ[RUN_TOKEN_ENV] = previous
+        if subreaper is not None:
+            if libc.prctl(PR_SET_CHILD_SUBREAPER, subreaper.value, 0, 0, 0) != 0:
+                raise OSError(ctypes.get_errno(), 'could not restore child subreaper state')
+
+
+def app_exit_status(process):
+    result = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if result is None:
+        return None
+    if result.si_code == os.CLD_EXITED:
+        return result.si_status
+    return -result.si_status
+
+
+def linux_processes():
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            fields = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        yield int(entry.name), fields
+
+
+def group_has_live_members(pgid):
+    if sys.platform.startswith('linux'):
+        return any(int(fields[LINUX_PROC_GROUP_FIELD]) == pgid
+                   and fields[LINUX_PROC_STATE_FIELD].decode() not in DEAD_PROCESS_STATES
+                   for _, fields in linux_processes())
+    result = subprocess.run(['ps', '-ax', '-o', 'pgid=', '-o', 'state='],
+                            capture_output=True, text=True, check=True,
+                            timeout=COMMAND_LIMIT_SECONDS)
+    return any(int(parts[0]) == pgid and parts[1][0] not in DEAD_PROCESS_STATES
+               for line in result.stdout.splitlines()
+               if len(parts := line.split()) == 2)
+
+
+def linux_direct_children(leader_pid):
+    own_pid = os.getpid()
+    return [(pid, fields[LINUX_PROC_STATE_FIELD].decode())
+            for pid, fields in linux_processes()
+            if pid != leader_pid and int(fields[LINUX_PROC_PARENT_FIELD]) == own_pid]
+
+
+def stop_direct_children(leader_pid):
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        deadline = time.monotonic() + SHUTDOWN_SECONDS
+        while True:
+            children = linux_direct_children(leader_pid)
+            if not children:
+                return []
+            for pid, state in children:
+                if state in DEAD_PROCESS_STATES:
+                    try:
+                        os.waitpid(pid, os.WNOHANG)
+                    except ChildProcessError:
+                        pass
+                else:
+                    try:
+                        os.kill(pid, signum)
+                    except ProcessLookupError:
+                        pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(POLL_SECONDS, remaining))
+    return [ProcessIdentity(pid, '') for pid, _ in linux_direct_children(leader_pid)]
 
 
 def scan_runner_processes(token):
@@ -158,12 +241,9 @@ def scan_runner_processes(token):
     raise RuntimeError(f'unsupported host process audit platform: {sys.platform}')
 
 
-def wait_for_process_group(process, pgid, deadline):
+def wait_for_process_group(pgid, deadline):
     while True:
-        process.poll()
-        try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
+        if not group_has_live_members(pgid):
             return False
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -179,18 +259,30 @@ def audit_host_processes(token, remaining_group=None):
 
 
 def stop_app(process, pgid, token):
-    group_remains = False
+    if pgid != process.pid:
+        raise ValueError('E2E app process group is not owned by its leader')
+    app_exit_status(process)
+    group_remains = True
+    children = []
     try:
         try:
             os.killpg(pgid, signal.SIGTERM)
         except ProcessLookupError:
             pass
-        if wait_for_process_group(process, pgid, time.monotonic() + SHUTDOWN_SECONDS):
+        group_remains = wait_for_process_group(pgid, time.monotonic() + SHUTDOWN_SECONDS)
+        if group_remains:
             try:
                 os.killpg(pgid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            group_remains = wait_for_process_group(process, pgid, time.monotonic() + SHUTDOWN_SECONDS)
-        process.wait(timeout=SHUTDOWN_SECONDS)
+            group_remains = wait_for_process_group(pgid, time.monotonic() + SHUTDOWN_SECONDS)
+        if sys.platform.startswith('linux'):
+            children = stop_direct_children(process.pid)
     finally:
-        audit_host_processes(token, pgid if group_remains else None)
+        try:
+            audit_host_processes(token, pgid if group_remains else None)
+            if children:
+                raise HostProcessOrphans(children)
+        finally:
+            if not group_remains:
+                process.wait(timeout=SHUTDOWN_SECONDS)

@@ -65,7 +65,7 @@ def wait_for_app_bridge(bridge, token, process):
     deadline = time.monotonic() + APP_STARTUP_TIMEOUT_SECONDS
     repository = Path(__file__).resolve().parents[2]
     while True:
-        status = process.poll()
+        status = app_runner.app_exit_status(process)
         if status is not None:
             raise RuntimeError(f'QA app exited before MCP bridge readiness: {status}')
         try:

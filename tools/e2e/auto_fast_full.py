@@ -81,7 +81,7 @@ def assert_listing(listing, path, names):
 
 def wait_for_bridge(bridge, token, process, deadline):
     while time.monotonic() < deadline:
-        status = process.poll()
+        status = app_runner.app_exit_status(process)
         if status is not None:
             raise RuntimeError(f'QA app exited before MCP readiness: {status}')
         try:

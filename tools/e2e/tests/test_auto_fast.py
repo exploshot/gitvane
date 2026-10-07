@@ -511,7 +511,8 @@ else:
         self.assertIn('process group 99 survived SIGKILL', str(caught.exception))
         self.assertIn('PID 42: ssh -N example.test', str(caught.exception))
 
-    def test_runner_rejects_detached_child_outside_owned_group(self):
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS has no child subreaper')
+    def test_mac_runner_rejects_detached_child_outside_owned_group(self):
         with tempfile.TemporaryDirectory() as directory:
             environment, fixture, app, state = self.fake_runner(directory)
             child_code = '\n'.join([
@@ -555,6 +556,89 @@ else:
             while not (state / 'detached-exited').exists() and time.monotonic() < deadline:
                 time.sleep(SIGNAL_TEST_POLL_SECONDS)
             self.assertTrue((state / 'detached-exited').exists())
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'requires Linux child subreaper')
+    def test_linux_stop_app_reaps_detached_descendant_before_audit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            child_pid_path = Path(directory) / 'child-pid'
+            child_code = 'import signal\nsignal.pause()\n'
+            parent_code = (f'import subprocess, sys\nfrom pathlib import Path\n'
+                           f'child = subprocess.Popen([sys.executable, "-c", {child_code!r}], '
+                           f'start_new_session=True)\n'
+                           f'Path({str(child_pid_path)!r}).write_text(str(child.pid))\n')
+            with app_runner.run_ownership() as token:
+                environment = dict(os.environ)
+                process = subprocess.Popen([sys.executable, '-c', parent_code], env=environment,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                           start_new_session=True)
+                try:
+                    deadline = time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS
+                    while app_runner.app_exit_status(process) is None and time.monotonic() < deadline:
+                        time.sleep(SIGNAL_TEST_POLL_SECONDS)
+                    self.assertTrue(child_pid_path.exists())
+                    child_pid = int(child_pid_path.read_text())
+                    self.assertIsNone(process.returncode)
+                    app_runner.stop_app(process, process.pid, token)
+                    self.assertIsNotNone(process.returncode)
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child_pid, 0)
+                finally:
+                    if process.returncode is None:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+
+    def test_stop_app_never_signals_group_after_leader_was_reaped(self):
+        process = Mock(pid=42)
+        with patch.object(app_runner, 'app_exit_status', side_effect=ChildProcessError):
+            with patch.object(app_runner.os, 'killpg') as killpg:
+                with self.assertRaises(ChildProcessError):
+                    app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+        killpg.assert_not_called()
+
+    def test_fast_bridge_readiness_keeps_app_leader_unreaped(self):
+        process = Mock(pid=42)
+        bridge = Mock()
+        with patch.object(app_runner, 'app_exit_status', return_value=None) as status:
+            auto_fast_full.wait_for_bridge(bridge, TEST_RUN_TOKEN, process,
+                                           time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS)
+        status.assert_called_once_with(process)
+        process.poll.assert_not_called()
+
+    def test_stop_app_reaps_leader_only_after_group_and_child_cleanup(self):
+        process = Mock(pid=42)
+        events = []
+        process.wait.side_effect = lambda **_: events.append('reap')
+        with patch.object(app_runner, 'SHUTDOWN_SECONDS', 0):
+            with patch.object(app_runner, 'app_exit_status', side_effect=lambda _: events.append('owned')):
+                with patch.object(app_runner.os, 'killpg', side_effect=lambda _, signum: events.append(signum)):
+                    with patch.object(app_runner, 'group_has_live_members',
+                                      side_effect=lambda _: events.append('group') or False):
+                        with patch.object(app_runner, 'stop_direct_children',
+                                          side_effect=lambda _: events.append('children') or []):
+                            with patch.object(app_runner, 'audit_host_processes',
+                                              side_effect=lambda *_: events.append('audit')):
+                                with patch.object(app_runner.sys, 'platform', 'linux'):
+                                    app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+        self.assertEqual(events, ['owned', signal.SIGTERM, 'group', 'children', 'audit', 'reap'])
+
+    def test_linux_group_scan_ignores_unreaped_leader_but_sees_live_member(self):
+        leader = [b'Z', b'1', b'42']
+        member = [b'S', b'1', b'42']
+        with patch.object(app_runner.sys, 'platform', 'linux'):
+            with patch.object(app_runner, 'linux_processes', return_value=iter([(42, leader), (43, member)])):
+                self.assertTrue(app_runner.group_has_live_members(42))
+            with patch.object(app_runner, 'linux_processes', return_value=iter([(42, leader)])):
+                self.assertFalse(app_runner.group_has_live_members(42))
+
+    def test_detached_direct_child_is_signalled_and_reaped(self):
+        with patch.object(app_runner, 'linux_direct_children',
+                          side_effect=[[(43, 'S')], [(43, 'Z')], []]):
+            with patch.object(app_runner.os, 'kill') as kill:
+                with patch.object(app_runner.os, 'waitpid') as waitpid:
+                    with patch.object(app_runner.time, 'sleep'):
+                        self.assertEqual(app_runner.stop_direct_children(42), [])
+        kill.assert_called_once_with(43, signal.SIGTERM)
+        waitpid.assert_called_once_with(43, os.WNOHANG)
 
     def test_make_fast_target_quotes_app_binary_from_environment(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -922,7 +1006,10 @@ else:
                             with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
                                 with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process):
                                     with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
-                                        with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
+                                        with (patch.object(app_runner, 'group_has_live_members', return_value=False),
+                                              patch.object(app_runner, 'stop_direct_children', return_value=[]),
+                                              patch.object(app_runner, 'scan_runner_processes', return_value=[]),
+                                              patch.object(app_runner, 'app_exit_status', return_value=None)):
                                             with self.assertRaises(SystemExit) as exited:
                                                 with app_runner.termination_cleanup() as termination:
                                                     try:
@@ -933,7 +1020,7 @@ else:
                                                         auto_fast_full.audit_container(name, 100)
                                                         calls.append('audit finished')
         self.assertEqual(exited.exception.code, app_runner.SIGNAL_EXIT_BASE + signal.SIGTERM)
-        self.assertEqual(calls, [signal.SIGTERM, 0, 'wait entered', 'audit finished'])
+        self.assertEqual(calls, [signal.SIGTERM, 'wait entered', 'audit finished'])
         self.assertEqual([call.args[0][:2] for call in command.call_args_list],
                          [['docker', 'rm'], ['docker', 'ps']])
         connection.close.assert_called_once()
@@ -963,25 +1050,28 @@ else:
     def test_stop_app_accepts_group_exit_before_final_kill(self):
         process = Mock(pid=42)
         with patch.object(auto_fast_full.sys, 'platform', 'linux'):
-            with patch.object(auto_fast_full.os, 'killpg', side_effect=[None, ProcessLookupError]) as killpg:
-                with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
-                    app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+            with patch.object(auto_fast_full.os, 'killpg') as killpg:
+                with patch.object(app_runner, 'group_has_live_members', return_value=False):
+                    with patch.object(app_runner, 'stop_direct_children', return_value=[]):
+                        with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
+                            with patch.object(app_runner, 'app_exit_status', return_value=None):
+                                app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
         process.wait.assert_called_once_with(timeout=app_runner.SHUTDOWN_SECONDS)
         self.assertEqual([call.args[1] for call in killpg.call_args_list],
-                         [signal.SIGTERM, 0])
+                         [signal.SIGTERM])
 
     def test_mac_stop_app_kills_owned_group_after_parent_exits(self):
         process = Mock(pid=42)
-        process.poll.return_value = 0
         with patch.object(auto_fast_full.sys, 'platform', 'darwin'):
             with patch.object(app_runner, 'SHUTDOWN_SECONDS', 0):
-                with patch.object(auto_fast_full.os, 'killpg',
-                                  side_effect=[None, None, None, ProcessLookupError]) as killpg:
+                with patch.object(auto_fast_full.os, 'killpg') as killpg:
                     with patch.object(auto_fast_full.os, 'kill') as kill:
-                        with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
-                            app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+                        with patch.object(app_runner, 'group_has_live_members', side_effect=[True, False]):
+                            with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
+                                with patch.object(app_runner, 'app_exit_status', return_value=0):
+                                    app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
         self.assertEqual([call.args for call in killpg.call_args_list],
-                         [(42, signal.SIGTERM), (42, 0), (42, signal.SIGKILL), (42, 0)])
+                         [(42, signal.SIGTERM), (42, signal.SIGKILL)])
         process.terminate.assert_not_called()
         process.kill.assert_not_called()
         process.wait.assert_called_once_with(timeout=0)
@@ -991,29 +1081,36 @@ else:
         process = Mock(pid=42)
         with patch.object(app_runner, 'SHUTDOWN_SECONDS', 0):
             with patch.object(app_runner.os, 'killpg') as killpg:
-                with patch.object(app_runner, 'scan_runner_processes', return_value=[]) as scan:
-                    with self.assertRaises(app_runner.HostProcessOrphans) as caught:
-                        app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+                with patch.object(app_runner, 'group_has_live_members', return_value=True):
+                    with patch.object(app_runner, 'stop_direct_children', return_value=[]):
+                        with patch.object(app_runner, 'scan_runner_processes', return_value=[]) as scan:
+                            with self.assertRaises(app_runner.HostProcessOrphans) as caught:
+                                with patch.object(app_runner, 'app_exit_status', return_value=None):
+                                    app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
         self.assertEqual([call.args for call in killpg.call_args_list],
-                         [(42, signal.SIGTERM), (42, 0), (42, signal.SIGKILL), (42, 0)])
+                         [(42, signal.SIGTERM), (42, signal.SIGKILL)])
         scan.assert_called_once_with(TEST_RUN_TOKEN)
         self.assertEqual(caught.exception.group, 42)
         self.assertEqual(caught.exception.processes, ())
+        process.wait.assert_not_called()
 
-    def test_stop_app_uses_recorded_group_not_reused_process_pid(self):
+    def test_stop_app_rejects_group_not_owned_by_app_leader(self):
         process = Mock(pid=99)
-        with patch.object(auto_fast_full.os, 'killpg', side_effect=[None, ProcessLookupError]) as killpg:
-            with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
+        with patch.object(auto_fast_full.os, 'killpg') as killpg:
+            with self.assertRaises(ValueError):
                 app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
-        self.assertEqual([call.args[0] for call in killpg.call_args_list], [42, 42])
+        killpg.assert_not_called()
 
     def test_stop_app_audits_descendants_if_parent_wait_fails(self):
         process = Mock(pid=42)
         process.wait.side_effect = subprocess.TimeoutExpired('app', app_runner.SHUTDOWN_SECONDS)
-        with patch.object(app_runner.os, 'killpg', side_effect=[None, ProcessLookupError]):
-            with patch.object(app_runner, 'audit_host_processes') as audit:
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+        with patch.object(app_runner.os, 'killpg'):
+            with patch.object(app_runner, 'group_has_live_members', return_value=False):
+                with patch.object(app_runner, 'stop_direct_children', return_value=[]):
+                    with patch.object(app_runner, 'audit_host_processes') as audit:
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            with patch.object(app_runner, 'app_exit_status', return_value=None):
+                                app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
         audit.assert_called_once_with(TEST_RUN_TOKEN, None)
 
     def test_stop_app_terminates_owned_child_after_parent_exits(self):
@@ -1036,12 +1133,17 @@ else:
                                        start_new_session=True)
             pgid = process.pid
             try:
-                process.wait(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+                deadline = time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS
+                while app_runner.app_exit_status(process) is None and time.monotonic() < deadline:
+                    time.sleep(SIGNAL_TEST_POLL_SECONDS)
                 self.assertTrue(ready.exists())
+                self.assertIsNone(process.returncode)
                 with patch.object(app_runner, 'SHUTDOWN_SECONDS', CHILD_SHUTDOWN_TEST_SECONDS):
-                    with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
-                        app_runner.stop_app(process, pgid, token)
+                    with patch.object(app_runner, 'group_has_live_members', side_effect=lambda _: not exited.exists()):
+                        with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
+                            app_runner.stop_app(process, pgid, token)
                 self.assertTrue(exited.exists())
+                self.assertIsNotNone(process.returncode)
             finally:
                 try:
                     os.killpg(pgid, signal.SIGKILL)

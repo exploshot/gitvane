@@ -50,6 +50,9 @@ const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const ARTIFACT_ID: &str = "artifact-1";
 const ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
 const REVISION: &str = "1";
+const OWNERS_CURSOR: &str = "v2:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const OWNERS_FIELD_REVISION: &str =
+    "v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const REQUEST: &str = "{}";
 const PROFILE: &str = "{}";
 const ACCOUNT_IDS: &str = "[]";
@@ -89,6 +92,9 @@ const LONG_WORKTREE_PATH_BYTES: usize = 1800;
 const MCP_OWNERSHIP_ROWS: usize = 20;
 const MCP_OWNERSHIP_BRANCH_BYTES: usize = 5 * 1024;
 const UNAVAILABLE_LOCK_REASON_BYTES: usize = 24 * 1024;
+const MCP_SINGLE_ROW_PATH_BYTES: usize = 16 * 1024;
+const MCP_SINGLE_ROW_FIELD_BYTES: usize = 8 * 1024;
+const LONG_FIELD_CURSOR_PATH_BYTES: usize = MAX_JSON_RESULT_BYTES;
 const OVERSIZED_RUN_TEMPLATE_SEED: u8 = 151;
 const RUN_WORKTREE_UPDATE: &str = "UPDATE agent_runs SET worktree_id = ?, worktree_path = ?, worktree_admin_identity = ? WHERE run_id = ?";
 const RECORDED_RUN_SEED: u8 = 49;
@@ -408,6 +414,97 @@ fn mcp_ownership_pages_resume_after_the_last_delivered_row() {
 }
 
 #[test]
+fn mcp_single_ownership_row_keeps_typed_truncation_and_field_cursor() {
+    let path = format!("/{}", "\n".repeat(MCP_SINGLE_ROW_PATH_BYTES));
+    let snapshot = AgentWorktreeOwnershipSnapshot::Available {
+        rows: vec![AgentWorktreeOwnership {
+            worktree: Worktree {
+                path: path.clone(),
+                branch_name: Some("\n".repeat(MCP_SINGLE_ROW_FIELD_BYTES)),
+                head_oid: Some("\n".repeat(MCP_SINGLE_ROW_FIELD_BYTES)),
+                locked: true,
+                lock_reason: Some("\n".repeat(MCP_SINGLE_ROW_FIELD_BYTES)),
+                prunable: false,
+                unavailable_reason: None,
+            },
+            owner: None,
+            availability: AgentWorktreeAvailability::Available,
+        }],
+    };
+    let output = owners_output(snapshot.clone(), None).unwrap();
+    assert!(serde_json::to_vec(&output.result).unwrap().len() <= MAX_JSON_RESULT_BYTES);
+    let response = tool_response(json!(1), Reply::from_output(&output), false).unwrap();
+    assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+    let page: OwnershipPage =
+        serde_json::from_value(response["result"]["structuredContent"]["result"].clone()).unwrap();
+    let OwnershipPage::AvailablePage { rows, next_cursor: None } = page else {
+        panic!("available ownership page reported unavailable");
+    };
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert!(!row.truncated_fields.is_empty());
+    for field in &row.truncated_fields {
+        let full = match field {
+            OwnershipField::Path => path.as_str(),
+            OwnershipField::BranchName | OwnershipField::HeadOid | OwnershipField::LockReason => {
+                "\n"
+            }
+            _ => panic!("unexpected truncated field"),
+        };
+        let result: OwnershipFieldResult = serde_json::from_value(
+            owner_field_output(snapshot.clone(), row.path_cursor.clone(), *field, 0, None)
+                .unwrap()
+                .result,
+        )
+        .unwrap();
+        assert!(
+            matches!(result, OwnershipFieldResult::Available { chunk, .. } if chunk.starts_with(full))
+        );
+    }
+    assert!(row.path_cursor.len() < MCP_SINGLE_ROW_FIELD_BYTES);
+}
+
+#[test]
+fn long_ownership_path_uses_a_bounded_resumable_cursor() {
+    let path = format!("/{}", "p".repeat(LONG_FIELD_CURSOR_PATH_BYTES));
+    let snapshot = AgentWorktreeOwnershipSnapshot::Available {
+        rows: vec![AgentWorktreeOwnership {
+            worktree: Worktree {
+                path: path.clone(),
+                branch_name: None,
+                head_oid: None,
+                locked: false,
+                lock_reason: None,
+                prunable: false,
+                unavailable_reason: None,
+            },
+            owner: None,
+            availability: AgentWorktreeAvailability::Available,
+        }],
+    };
+    let output = owners_output(snapshot.clone(), None).unwrap();
+    let response = tool_response(json!(2), Reply::from_output(&output), false).unwrap();
+    assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+    let page: OwnershipPage =
+        serde_json::from_value(response["result"]["structuredContent"]["result"].clone()).unwrap();
+    let OwnershipPage::AvailablePage { rows, next_cursor: None } = page else {
+        panic!("available ownership page reported unavailable");
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].truncated_fields, vec![OwnershipField::Path]);
+    assert!(rows[0].path_cursor.len() < MCP_SINGLE_ROW_FIELD_BYTES);
+    let field: OwnershipFieldResult = serde_json::from_value(
+        owner_field_output(snapshot, rows[0].path_cursor.clone(), OwnershipField::Path, 0, None)
+            .unwrap()
+            .result,
+    )
+    .unwrap();
+    assert!(
+        matches!(field, OwnershipFieldResult::Available { chunk, next_offset: Some(_), .. } if path.starts_with(chunk.as_str()))
+    );
+}
+
+#[test]
 fn ownership_cursor_round_trips_control_characters_across_pages() {
     let paths = (0..CONTROL_CURSOR_ROWS)
         .map(|index| format!("/worktree-{index:03}\n\t\r"))
@@ -492,6 +589,7 @@ fn oversized_ownership_reason_exposes_typed_incompleteness_and_full_field_chunks
     assert!(reason.len() < original_reason.len());
     assert!(original_reason.starts_with(reason));
     let mut offset = 0;
+    let mut revision = None;
     let mut full = String::new();
     loop {
         let output = owner_field_output(
@@ -499,13 +597,16 @@ fn oversized_ownership_reason_exposes_typed_incompleteness_and_full_field_chunks
             rows[0].path_cursor.clone(),
             OwnershipField::LockReason,
             offset,
+            revision.clone(),
         )
         .unwrap();
         assert_bounded(&output);
         let result: OwnershipFieldResult = serde_json::from_value(output.result).unwrap();
-        let OwnershipFieldResult::Available { chunk, next_offset } = result else {
+        let OwnershipFieldResult::Available { chunk, next_offset, revision: current } = result
+        else {
             panic!("existing lock reason reported unavailable");
         };
+        revision = Some(current);
         full.push_str(&chunk);
         match next_offset {
             Some(next) => offset = next,
@@ -543,18 +644,22 @@ fn unavailable_worktree_lock_reason_remains_readable_after_truncation() {
     let cursor = rows[0].path_cursor.clone();
     let mut full = String::new();
     let mut offset = 0;
+    let mut revision = None;
     loop {
         let output = owner_field_output(
             snapshot.clone(),
             cursor.clone(),
             OwnershipField::LockReason,
             offset,
+            revision.clone(),
         )
         .unwrap();
         let result: OwnershipFieldResult = serde_json::from_value(output.result).unwrap();
-        let OwnershipFieldResult::Available { chunk, next_offset } = result else {
+        let OwnershipFieldResult::Available { chunk, next_offset, revision: current } = result
+        else {
             panic!("present lock reason reported unavailable");
         };
+        revision = Some(current);
         full.push_str(&chunk);
         match next_offset {
             Some(next) => offset = next,
@@ -562,7 +667,7 @@ fn unavailable_worktree_lock_reason_remains_readable_after_truncation() {
         }
     }
     assert_eq!(full, original_reason);
-    let absent = owner_field_output(snapshot, cursor, OwnershipField::HeadOid, 0).unwrap();
+    let absent = owner_field_output(snapshot, cursor, OwnershipField::HeadOid, 0, None).unwrap();
     assert!(matches!(
         serde_json::from_value::<OwnershipFieldResult>(absent.result).unwrap(),
         OwnershipFieldResult::FieldUnavailable { field: OwnershipField::HeadOid }
@@ -596,6 +701,7 @@ fn oversized_worktree_path_retains_a_field_cursor_and_round_trips_in_chunks() {
     assert_eq!(rows[0].truncated_fields, vec![OwnershipField::Path]);
     assert!(rows[0].ownership.worktree.path.len() < path.len());
     let mut offset = 0;
+    let mut revision = None;
     let mut full = String::new();
     loop {
         let output = owner_field_output(
@@ -603,12 +709,15 @@ fn oversized_worktree_path_retains_a_field_cursor_and_round_trips_in_chunks() {
             rows[0].path_cursor.clone(),
             OwnershipField::Path,
             offset,
+            revision.clone(),
         )
         .unwrap();
         let result: OwnershipFieldResult = serde_json::from_value(output.result).unwrap();
-        let OwnershipFieldResult::Available { chunk, next_offset } = result else {
+        let OwnershipFieldResult::Available { chunk, next_offset, revision: current } = result
+        else {
             panic!("existing worktree path reported unavailable");
         };
+        revision = Some(current);
         full.push_str(&chunk);
         match next_offset {
             Some(next) => offset = next,
@@ -643,29 +752,53 @@ fn owner_field_reports_unavailable_states_and_rejects_invalid_offsets() {
     let cursor = rows[0].path_cursor.clone();
     assert!(matches!(
         serde_json::from_value::<OwnershipFieldResult>(
-            owner_field_output(snapshot.clone(), cursor.clone(), OwnershipField::HeadOid, 0)
+            owner_field_output(snapshot.clone(), cursor.clone(), OwnershipField::HeadOid, 0, None)
                 .unwrap()
                 .result
         )
         .unwrap(),
         OwnershipFieldResult::FieldUnavailable { field: OwnershipField::HeadOid }
     ));
+    let first: OwnershipFieldResult = serde_json::from_value(
+        owner_field_output(snapshot.clone(), cursor.clone(), OwnershipField::BranchName, 0, None)
+            .unwrap()
+            .result,
+    )
+    .unwrap();
+    let OwnershipFieldResult::Available { revision, .. } = first else {
+        panic!("present branch reported unavailable");
+    };
     assert_eq!(
-        owner_field_output(snapshot.clone(), cursor.clone(), OwnershipField::BranchName, 1)
-            .unwrap_err()
-            .code(),
+        owner_field_output(
+            snapshot.clone(),
+            cursor.clone(),
+            OwnershipField::BranchName,
+            1,
+            Some(revision),
+        )
+        .unwrap_err()
+        .code(),
         "validation"
     );
     assert_eq!(
-        owner_field_output(snapshot.clone(), "v1:!!!".to_owned(), OwnershipField::Path, 0)
+        owner_field_output(snapshot.clone(), "v2:!!!".to_owned(), OwnershipField::Path, 0, None)
             .unwrap_err()
             .code(),
         "validation"
     );
     let missing = AgentWorktreeOwnershipSnapshot::Available { rows: Vec::new() };
     assert!(matches!(
+        serde_json::from_value::<OwnershipPage>(
+            owners_output(missing.clone(), Some(cursor.clone())).unwrap().result
+        )
+        .unwrap(),
+        OwnershipPage::CursorChanged
+    ));
+    assert!(matches!(
         serde_json::from_value::<OwnershipFieldResult>(
-            owner_field_output(missing, cursor.clone(), OwnershipField::Path, 0).unwrap().result
+            owner_field_output(missing, cursor.clone(), OwnershipField::Path, 0, None)
+                .unwrap()
+                .result
         )
         .unwrap(),
         OwnershipFieldResult::WorktreeUnavailable
@@ -677,12 +810,12 @@ fn owner_field_reports_unavailable_states_and_rejects_invalid_offsets() {
     rows[0].availability = AgentWorktreeAvailability::Unavailable;
     assert!(matches!(
         serde_json::from_value::<OwnershipFieldResult>(
-            owner_field_output(unavailable_row, cursor.clone(), OwnershipField::Path, 0)
+            owner_field_output(unavailable_row, cursor.clone(), OwnershipField::Path, 0, None)
                 .unwrap()
                 .result
         )
         .unwrap(),
-        OwnershipFieldResult::Available { chunk, next_offset: None }
+        OwnershipFieldResult::Available { chunk, next_offset: None, .. }
             if chunk == "/worktree\n"
     ));
     let unavailable = AgentWorktreeOwnershipSnapshot::RepositoryUnavailable {
@@ -690,12 +823,97 @@ fn owner_field_reports_unavailable_states_and_rejects_invalid_offsets() {
     };
     assert!(matches!(
         serde_json::from_value::<OwnershipFieldResult>(
-            owner_field_output(unavailable, cursor, OwnershipField::Path, 0)
+            owner_field_output(unavailable, cursor, OwnershipField::Path, 0, None)
                 .unwrap().result
         ).unwrap(),
         OwnershipFieldResult::RepositoryUnavailable { repository_path }
             if repository_path == "/missing"
     ));
+}
+
+#[test]
+fn owner_field_continuation_reports_changed_values_before_using_an_old_offset() {
+    let original = "a".repeat(LONG_OWNERSHIP_PATH_BYTES);
+    let mut snapshot = AgentWorktreeOwnershipSnapshot::Available {
+        rows: vec![AgentWorktreeOwnership {
+            worktree: Worktree {
+                path: "/mutable-worktree".to_owned(),
+                branch_name: Some(original.clone()),
+                head_oid: None,
+                locked: true,
+                lock_reason: Some(original),
+                prunable: false,
+                unavailable_reason: None,
+            },
+            owner: None,
+            availability: AgentWorktreeAvailability::Available,
+        }],
+    };
+    let output = owners_output(snapshot.clone(), None).unwrap();
+    let page: OwnershipPage = serde_json::from_value(output.result).unwrap();
+    let OwnershipPage::AvailablePage { rows, .. } = page else {
+        panic!("available ownership page reported unavailable");
+    };
+    let cursor = rows[0].path_cursor.clone();
+    for field in [OwnershipField::BranchName, OwnershipField::LockReason] {
+        let first: OwnershipFieldResult = serde_json::from_value(
+            owner_field_output(snapshot.clone(), cursor.clone(), field, 0, None).unwrap().result,
+        )
+        .unwrap();
+        let OwnershipFieldResult::Available { next_offset: Some(offset), revision, .. } = first
+        else {
+            panic!("first field chunk was not resumable");
+        };
+        let without_revision: OwnershipFieldResult = serde_json::from_value(
+            owner_field_output(snapshot.clone(), cursor.clone(), field, offset, None)
+                .unwrap()
+                .result,
+        )
+        .unwrap();
+        assert!(
+            matches!(without_revision, OwnershipFieldResult::Changed { field: changed } if changed == field)
+        );
+        let AgentWorktreeOwnershipSnapshot::Available { rows } = &mut snapshot else {
+            panic!("available ownership snapshot reported unavailable");
+        };
+        match field {
+            OwnershipField::BranchName => rows[0].worktree.branch_name = Some("short".to_owned()),
+            OwnershipField::LockReason => {
+                rows[0].worktree.lock_reason = Some("b".repeat(LONG_OWNERSHIP_PATH_BYTES))
+            }
+            _ => panic!("unexpected field"),
+        }
+        let changed: OwnershipFieldResult = serde_json::from_value(
+            owner_field_output(
+                snapshot.clone(),
+                cursor.clone(),
+                field,
+                offset,
+                Some(revision.clone()),
+            )
+            .unwrap()
+            .result,
+        )
+        .unwrap();
+        assert!(
+            matches!(changed, OwnershipFieldResult::Changed { field: changed } if changed == field)
+        );
+        if field == OwnershipField::BranchName {
+            let AgentWorktreeOwnershipSnapshot::Available { rows } = &mut snapshot else {
+                panic!("available ownership snapshot reported unavailable");
+            };
+            rows[0].worktree.branch_name = None;
+            let absent: OwnershipFieldResult = serde_json::from_value(
+                owner_field_output(snapshot.clone(), cursor.clone(), field, offset, Some(revision))
+                    .unwrap()
+                    .result,
+            )
+            .unwrap();
+            assert!(
+                matches!(absent, OwnershipFieldResult::Changed { field: changed } if changed == field)
+            );
+        }
+    }
 }
 
 #[test]
@@ -709,8 +927,20 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "run", "artifact", RUN_ID, ARTIFACT_ID],
         &["agent", "run", "author", RUN_ID],
         &["agent", "run", "session", RUN_ID],
-        &["agent", "run", "owners", "--cursor", "v1:L2V4YW1wbGU"],
-        &["agent", "run", "owner-field", "--cursor", "v1:L2V4YW1wbGU", "--field", "lock-reason"],
+        &["agent", "run", "owners", "--cursor", OWNERS_CURSOR],
+        &[
+            "agent",
+            "run",
+            "owner-field",
+            "--cursor",
+            OWNERS_CURSOR,
+            "--field",
+            "lock-reason",
+            "--offset",
+            REVISION,
+            "--revision",
+            OWNERS_FIELD_REVISION,
+        ],
         &["agent", "run", "cancel", RUN_ID, "--revision", REVISION],
         &["agent", "run", "pause", RUN_ID, "--revision", REVISION],
         &["agent", "run", "resume", RUN_ID, "--revision", REVISION],
@@ -884,11 +1114,12 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
             cursor: owned.path_cursor.clone(),
             field: OwnershipField::Path,
             offset: 0,
+            revision: None,
         },
     )
     .await;
     let field: OwnershipFieldResult = serde_json::from_value(field.result).unwrap();
-    assert!(matches!(field, OwnershipFieldResult::Available { chunk, next_offset: None }
+    assert!(matches!(field, OwnershipFieldResult::Available { chunk, next_offset: None, .. }
         if chunk == owned.ownership.worktree.path));
     let pool = model_with_store(
         ModelCommand::Pool { run_id: run.run_id.to_hex() },

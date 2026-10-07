@@ -27,7 +27,8 @@ use shared_errors::{Error, Result};
 use shared_types::remote_codec::{ProtocolBinding, decode_welcome, encode_hello};
 use shared_types::remote_protocol::{
     CancelMethod, CancelNotification, ClientHello, JsonRpcVersion, ProtocolText,
-    REMOTE_PROTOCOL_VERSION, RemoteGrantId, RequestId, RpcErrorResponse, RpcFailure,
+    REMOTE_PROTOCOL_VERSION, REQUEST_CHUNK_CONTINUATION, REQUEST_CHUNK_FINAL,
+    REQUEST_CHUNK_MARKER_BYTES, RemoteGrantId, RequestId, RpcErrorResponse, RpcFailure,
     RpcFailureCode, RpcMethod, RpcOperation, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
 use tokio::net::UnixStream;
@@ -40,8 +41,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 use crate::connection::{
-    self, AuthSecret, CLIENT_URL, Cancellation, HANDSHAKE_TIMEOUT, Heartbeat, Socket, TICK,
-    TransportLimits, send, transport,
+    self, AuthSecret, CLIENT_URL, Cancellation, HANDSHAKE_TIMEOUT, Heartbeat,
+    REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
 
 const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
@@ -218,6 +219,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let slot = Arc::clone(&self.slots)
             .try_acquire_owned()
             .map_err(|_| transport("client request capacity exhausted"))?;
+        let mut budget = self.admit_bytes(self.reservation).await?;
         let request = RpcRequest {
             jsonrpc: JsonRpcVersion::V2,
             protocol_version: REMOTE_PROTOCOL_VERSION,
@@ -228,12 +230,11 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             method: params.method(),
             params,
         };
-        let frame = self.binding.encode_transfer_request(&request)?;
+        let frame_len = self.binding.transfer_request_len(&request)?;
         let reservation = self.reservation.max(
             u32::try_from(
-                frame
-                    .len()
-                    .checked_mul(2)
+                frame_len
+                    .checked_mul(REQUEST_BUFFER_COPIES)
                     .and_then(|bytes| bytes.checked_add(self.welcome.response_bytes))
                     .ok_or_else(|| transport("client byte reservation overflows"))?,
             )
@@ -242,7 +243,14 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         if reservation as usize > self.buffered_bytes {
             return Err(transport("client request byte capacity exhausted"));
         }
-        let budget = self.admit_bytes(reservation).await?;
+        if reservation > self.reservation {
+            budget.merge(self.admit_bytes(reservation - self.reservation).await?);
+        }
+        let frame = self.binding.encode_transfer_request(&request)?;
+        if frame.len() != frame_len {
+            return Err(transport("request encoding changed during admission"));
+        }
+        drop(frame);
         let (reply, result) = oneshot::channel();
         let cancellation = Cancellation::default();
         let _cancel = CancelOnDrop(cancellation.clone());
@@ -370,7 +378,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             sequence = sequence.checked_add(1).ok_or_else(|| transport("request identifiers exhausted"))?;
                             entry.request.id = RequestId::new(sequence)?;
                             let frame = binding.encode_transfer_request(&entry.request)?;
-                            if frame.len() * 2 + limits.response_bytes > entry.bytes {
+                            if frame.len() * REQUEST_BUFFER_COPIES + limits.response_bytes > entry.bytes {
                                 return Err(transport("request identifier growth exceeds reservation"));
                             }
                             if entry.bytes > limits.buffered_bytes - bytes { return Err(transport("client request byte capacity exhausted")); }
@@ -381,11 +389,11 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             if frame.len() <= limits.request_bytes {
                                 send(&mut socket, connection::message(frame)?).await?;
                             } else {
-                                let chunk_bytes = limits.request_bytes - 1;
+                                let chunk_bytes = limits.request_bytes - REQUEST_CHUNK_MARKER_BYTES;
                                 let chunk_count = frame.chunks(chunk_bytes).count();
                                 for (index, chunk) in frame.chunks(chunk_bytes).enumerate() {
-                                    let mut payload = Vec::with_capacity(chunk.len() + 1);
-                                    payload.push(u8::from(index + 1 == chunk_count));
+                                    let mut payload = Vec::with_capacity(chunk.len() + REQUEST_CHUNK_MARKER_BYTES);
+                                    payload.push(if index + 1 == chunk_count { REQUEST_CHUNK_FINAL } else { REQUEST_CHUNK_CONTINUATION });
                                     payload.extend_from_slice(chunk);
                                     send(&mut socket, Message::Binary(payload.into())).await?;
                                 }
@@ -438,7 +446,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
 fn frame_reservation(limits: &TransportLimits) -> Result<u32> {
     let reservation = limits
         .request_bytes
-        .checked_mul(2)
+        .checked_mul(REQUEST_BUFFER_COPIES)
         .and_then(|frames| frames.checked_add(limits.response_bytes))
         .ok_or_else(|| transport("client byte reservation overflows"))?;
     u32::try_from(reservation).map_err(|_| transport("client byte reservation exceeds permits"))

@@ -1,4 +1,7 @@
-use shared_types::remote_protocol::{MAX_CHUNKED_REQUEST_WIRE_BYTES, RpcMethod, RpcOperation};
+use shared_types::remote_protocol::{
+    MAX_CHUNKED_REQUEST_WIRE_BYTES, REQUEST_CHUNK_CONTINUATION, REQUEST_CHUNK_FINAL, RpcMethod,
+    RpcOperation,
+};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -40,22 +43,25 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use crate::connection::{
-    self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, Heartbeat, Socket, TICK,
-    TransportLimits, send, transport,
+    self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, Heartbeat, REQUEST_BUFFER_COPIES,
+    Socket, TICK, TransportLimits, send, transport,
 };
 
 const READ_CANCELLATION_GRACE: Duration = Duration::from_millis(250);
-const CONTINUATION_CHUNK: u8 = 0;
-const FINAL_CHUNK: u8 = 1;
-
 #[derive(Default)]
 struct RequestChunks {
     bytes: Vec<u8>,
+    permits: Vec<OwnedSemaphorePermit>,
     started: Option<Instant>,
 }
 
 impl RequestChunks {
-    fn accept(&mut self, frame: &[u8], limit: usize) -> Result<Option<Vec<u8>>> {
+    fn accept(
+        &mut self,
+        frame: &[u8],
+        limit: usize,
+        budget: &Arc<Semaphore>,
+    ) -> Result<Option<(Vec<u8>, Vec<OwnedSemaphorePermit>)>> {
         let Some((&kind, payload)) = frame.split_first() else {
             return Err(transport("empty request chunk"));
         };
@@ -66,17 +72,29 @@ impl RequestChunks {
             return Err(transport("request chunk exceeds limit"));
         }
         if self.started.is_none() {
-            if kind != CONTINUATION_CHUNK {
+            if kind != REQUEST_CHUNK_CONTINUATION {
                 return Err(transport("request chunk has no start"));
             }
             self.started = Some(Instant::now());
         }
+        if kind != REQUEST_CHUNK_CONTINUATION && kind != REQUEST_CHUNK_FINAL {
+            return Err(transport("invalid request chunk marker"));
+        }
+        let reservation = payload
+            .len()
+            .checked_mul(REQUEST_BUFFER_COPIES)
+            .and_then(|bytes| u32::try_from(bytes).ok())
+            .ok_or_else(|| transport("request chunk byte reservation overflows"))?;
+        let permit = Arc::clone(budget)
+            .try_acquire_many_owned(reservation)
+            .map_err(|_| transport("request chunk byte capacity exhausted"))?;
+        self.permits.push(permit);
         self.bytes.extend_from_slice(payload);
         match kind {
-            CONTINUATION_CHUNK => Ok(None),
-            FINAL_CHUNK => {
+            REQUEST_CHUNK_CONTINUATION => Ok(None),
+            REQUEST_CHUNK_FINAL => {
                 self.started = None;
-                Ok(Some(std::mem::take(&mut self.bytes)))
+                Ok(Some((std::mem::take(&mut self.bytes), std::mem::take(&mut self.permits))))
             }
             _ => Err(transport("invalid request chunk marker")),
         }
@@ -178,7 +196,7 @@ struct Completion {
     id: RequestId,
     response: Result<Vec<u8>>,
     _slot: OwnedSemaphorePermit,
-    _bytes: OwnedSemaphorePermit,
+    _bytes: Vec<OwnedSemaphorePermit>,
 }
 
 #[derive(Default)]
@@ -429,13 +447,13 @@ impl<H: ReadHandler> RemoteServer<H> {
                                 if chunks.started.is_some() { return Err(transport("request chunks interrupted")); }
                                 if text.len() > self.limits.request_bytes { return Err(transport("request frame exceeds limit")); }
                                 let message: ClientMessage<H::Operation> = serde_json::from_str(&text).map_err(|_| transport("invalid client message"))?;
-                                Some((message, text.len()))
+                                Some((message, text.len(), Vec::new()))
                             }
                             Some(Ok(Message::Binary(frame))) => {
-                                match chunks.accept(&frame, self.limits.request_bytes)? {
-                                    Some(bytes) => {
+                                match chunks.accept(&frame, self.limits.request_bytes, &self.bytes)? {
+                                    Some((bytes, permits)) => {
                                         let request = binding.decode_transfer_request(&bytes)?;
-                                        Some((ClientMessage::Request(request), bytes.len()))
+                                        Some((ClientMessage::Request(request), bytes.len(), permits))
                                     }
                                     None => None,
                                 }
@@ -445,7 +463,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                             Some(Ok(Message::Close(_))) | None => return Ok(()),
                             _ => return Err(transport("unsupported or failed WebSocket frame")),
                         };
-                        if let Some((message, request_size)) = message {
+                        if let Some((message, request_size, chunk_permits)) = message {
                                 match message {
                                     ClientMessage::Cancel(cancel) => {
                                         binding.validate_cancel(&cancel)?;
@@ -460,15 +478,20 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         }
                                         let grant = self.handler.resolve_grant(&request)?;
                                         replay.accept(&request, &grant)?;
-                                        let reservation = request_size * 2 + self.limits.response_bytes;
+                                        let reservation = if chunk_permits.is_empty() {
+                                            request_size * REQUEST_BUFFER_COPIES + self.limits.response_bytes
+                                        } else {
+                                            self.limits.response_bytes
+                                        };
                                         let capacity = (|| {
                                             let slot = Arc::clone(&self.slots).try_acquire_owned().map_err(|_| transport("remote read capacity exhausted"))?;
                                             let bytes = Arc::clone(&self.bytes).try_acquire_many_owned(reservation as u32).map_err(|_| transport("remote read byte capacity exhausted"))?;
                                             Ok::<_, shared_errors::Error>((slot, bytes))
                                         })();
-                                        let (slot, bytes) = match capacity {
+                                        let (slot, byte_permit) = match capacity {
                                             Ok(permits) => permits,
                                             Err(_) => {
+                                                drop(chunk_permits);
                                                 let response: RpcResponse<H::Output> = RpcResponse::Failure(RpcErrorResponse {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
@@ -479,6 +502,8 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                 continue;
                                             }
                                         };
+                                        let mut bytes = chunk_permits;
+                                        bytes.push(byte_permit);
                                         let cancellation = Cancellation::default();
                                         let active_cancellation = cancellation.clone();
                                         let request_id = request.id;

@@ -10,7 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use providers_remote::{
     AuthSecret, Cancellation, ReadHandler, RemoteClient, RemoteServer, TransportLimits,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 use shared_types::remote_codec::{decode_welcome, encode_hello};
 use shared_types::remote_events::InvalidationKind;
@@ -26,6 +26,7 @@ const COUNT_POLL: Duration = Duration::from_millis(1);
 const REAP_GRACE_EXCEEDED: Duration = Duration::from_secs(1);
 const MUTATION_REAP_TEST_TIMEOUT: Duration = Duration::from_millis(250);
 const STUCK_READ_BURST: usize = 32;
+const PARTIAL_CHUNKS_FOR_BUDGET: usize = 2;
 const SESSION_CLOSE_LIMIT: Duration = Duration::from_millis(750);
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
 const CONNECTION_CLOSED: &str = "remote connection closed";
@@ -54,6 +55,26 @@ enum Operation {
     UncertainTransport { value: u32 },
     Padded { value: u32, padding: String },
     PaddedMutation { padding: String },
+    Counted { value: CountedValue },
+}
+
+#[derive(Clone, Debug)]
+struct CountedValue {
+    value: u32,
+    encoded: Arc<AtomicUsize>,
+}
+
+impl Serialize for CountedValue {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        self.encoded.fetch_add(1, Ordering::SeqCst);
+        self.value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for CountedValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        Ok(Self { value: u32::deserialize(deserializer)?, encoded: Arc::default() })
+    }
 }
 
 impl RpcOperation for Operation {
@@ -69,7 +90,8 @@ impl RpcOperation for Operation {
             Self::Immediate { .. }
             | Self::Held { .. }
             | Self::Stuck { .. }
-            | Self::Padded { .. } => RpcMethod::RepositoryRead,
+            | Self::Padded { .. }
+            | Self::Counted { .. } => RpcMethod::RepositoryRead,
         }
     }
 }
@@ -114,6 +136,7 @@ impl ReadHandler for Handler {
             | Operation::UncertainTransport { value }
             | Operation::Padded { value, .. } => value == result,
             Operation::PaddedMutation { padding } => padding.len() == *result as usize,
+            Operation::Counted { value } => value.value == *result,
         }
     }
     async fn execute(
@@ -146,6 +169,7 @@ impl ReadHandler for Handler {
                     reason: "fixture payload exceeds u32".to_owned(),
                 })?
             }
+            Operation::Counted { value } => value.value,
             Operation::Held { value } | Operation::HeldMutation { value } => {
                 let release = self.0.release.notified();
                 tokio::pin!(release);
@@ -653,6 +677,40 @@ async fn unfinished_request_chunks_time_out_without_execution() -> TestResult {
 }
 
 #[tokio::test]
+async fn partial_request_chunks_hold_shared_bytes_until_disconnect() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded);
+    let server = server(Arc::clone(&state), bounded.clone())?;
+    let (mut socket, _, chunk_task) = raw(Arc::clone(&server)).await?;
+    let mut chunk = vec![b'x'; bounded.request_bytes];
+    chunk[0] = REQUEST_CHUNK_CONTINUATION;
+    for _ in 0..PARTIAL_CHUNKS_FOR_BUDGET {
+        socket.send(Message::Binary(chunk.clone().into())).await?;
+    }
+    socket.send(Message::Ping(Vec::new().into())).await?;
+    let acknowledged =
+        timeout(WAIT, socket.next()).await?.ok_or("missing chunk acknowledgement")??;
+    assert!(acknowledged.is_pong());
+    let (bystander, bystander_task) = connect(server).await?;
+    let refused =
+        timeout(WAIT, bystander.request(grant()?, Operation::Immediate { value: 1 })).await??;
+    assert!(matches!(
+        refused,
+        RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed
+    ));
+    assert_eq!(state.started.load(Ordering::SeqCst), 0);
+    socket.send(Message::Close(None)).await?;
+    timeout(WAIT, chunk_task).await???;
+    let response =
+        timeout(WAIT, bystander.request(grant()?, Operation::Immediate { value: 2 })).await??;
+    assert_eq!(value(response)?, 2);
+    bystander.close().await?;
+    timeout(WAIT, bystander_task).await???;
+    Ok(())
+}
+
+#[tokio::test]
 async fn replayed_read_and_mutation_are_rejected_before_second_execution() -> TestResult {
     for mutation in [false, true] {
         let state = Arc::new(State::default());
@@ -821,6 +879,33 @@ async fn burst_beyond_active_byte_capacity_within_pending_completes_without_refu
 #[tokio::test]
 async fn minimum_valid_byte_budget_admits_one_request_and_queues_the_next() -> TestResult {
     held_burst_queues_beyond_active_bytes_and_completes(1, 2).await
+}
+
+#[tokio::test]
+async fn queued_client_request_waits_for_bytes_before_encoding() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded);
+    bounded.pending = 2;
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let client = Arc::new(client);
+    let held = spawn_request(&client, Operation::Held { value: 1 }).await;
+    count(&state.started, 1).await?;
+    let encoded = Arc::new(AtomicUsize::new(0));
+    let queued = spawn_request(
+        &client,
+        Operation::Counted { value: CountedValue { value: 2, encoded: Arc::clone(&encoded) } },
+    )
+    .await;
+    tokio::task::yield_now().await;
+    assert_eq!(encoded.load(Ordering::SeqCst), 0);
+    state.release.notify_waiters();
+    assert_eq!(value(timeout(WAIT, held).await???)?, 1);
+    assert_eq!(value(timeout(WAIT, queued).await???)?, 2);
+    assert!(encoded.load(Ordering::SeqCst) > 0);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
 }
 
 #[tokio::test]

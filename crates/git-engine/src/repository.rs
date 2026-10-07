@@ -307,7 +307,7 @@ static REPOSITORY_SELECTION: OnceLock<RepositorySelection> = OnceLock::new();
 #[derive(Clone)]
 struct RepositoryBinding {
     workdir: PathBuf,
-    #[cfg(unix)]
+    resolved_workdir: PathBuf,
     workdir_identity: RepositoryFileIdentity,
     metadata: RepositoryMetadata,
 }
@@ -416,6 +416,7 @@ pub struct RepositoryMetadata {
     common: PathBuf,
     gitdir_identity: RepositoryFileIdentity,
     common_identity: RepositoryFileIdentity,
+    workdir_identity: Option<RepositoryFileIdentity>,
 }
 
 impl RepositoryMetadata {
@@ -455,10 +456,16 @@ pub fn with_repository_binding<T>(
             });
         }
     }
+    let resolved_workdir =
+        workdir.canonicalize().map_err(|error| repository_directory_error(workdir, error))?;
+    let workdir_identity = directory_identity(workdir)?;
+    if metadata.workdir_identity != Some(workdir_identity) {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
     let current = RepositoryBinding {
         workdir: workdir.to_path_buf(),
-        #[cfg(unix)]
-        workdir_identity: directory_identity(workdir)?,
+        resolved_workdir,
+        workdir_identity,
         metadata: metadata.clone(),
     };
     let restore = Restore(REPOSITORY_BINDING.with(|binding| binding.replace(Some(current))));
@@ -470,13 +477,47 @@ pub fn with_repository_binding<T>(
 fn validate_bound_repository(
     repository: &Repository,
     binding: &RepositoryBinding,
+    requested_path: &Path,
 ) -> Result<(), Error> {
+    validate_bound_workdir(binding)?;
     let metadata = repository_directories(repository)?;
     if metadata.common != binding.metadata.common
         || metadata.common_identity != binding.metadata.common_identity
         || (metadata.gitdir == binding.metadata.gitdir
             && metadata.gitdir_identity != binding.metadata.gitdir_identity)
     {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    let requested_checkout = requested_path
+        .canonicalize()
+        .map_err(|_| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?
+        == binding.resolved_workdir;
+    if requested_checkout || metadata.workdir_identity == Some(binding.workdir_identity) {
+        let opened_workdir = repository
+            .workdir()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?
+            .canonicalize()
+            .map_err(|_| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?;
+        if opened_workdir != binding.resolved_workdir
+            || metadata.workdir_identity != Some(binding.workdir_identity)
+            || metadata.gitdir != binding.metadata.gitdir
+            || metadata.gitdir_identity != binding.metadata.gitdir_identity
+        {
+            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        }
+    }
+    Ok(())
+}
+
+fn validate_bound_workdir(binding: &RepositoryBinding) -> Result<(), Error> {
+    let resolved = binding
+        .workdir
+        .canonicalize()
+        .map_err(|error| repository_directory_error(&binding.workdir, error))?;
+    if resolved != binding.resolved_workdir {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    if directory_identity(&binding.workdir)? != binding.workdir_identity {
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     }
     Ok(())
@@ -513,6 +554,7 @@ fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata,
         Ok(RepositoryMetadata {
             gitdir_identity: directory_identity(&gitdir)?,
             common_identity: directory_identity(&common)?,
+            workdir_identity: repository.workdir().map(directory_identity).transpose()?,
             gitdir,
             common,
         })
@@ -545,6 +587,7 @@ fn repository_directories_with_common_pin(
     let metadata = RepositoryMetadata {
         gitdir_identity: file_identity(&gitdir_file)?,
         common_identity: file_identity(&common_file)?,
+        workdir_identity: repository.workdir().map(directory_identity).transpose()?,
         gitdir,
         common,
     };
@@ -558,7 +601,6 @@ fn directory_identity(path: &Path) -> Result<RepositoryFileIdentity, Error> {
     file_identity(&file)
 }
 
-#[cfg(unix)]
 fn repository_directory_error(path: &Path, error: std::io::Error) -> Error {
     if error.kind() == std::io::ErrorKind::NotFound {
         return Error::RepositoryPathUnavailable { path: path.to_path_buf() };
@@ -711,7 +753,7 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
 
 fn open_repository_at(path: &Path) -> Result<Repository, Error> {
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
-        if binding.borrow().as_ref().is_some_and(|bound| bound.workdir.as_path() != path) {
+        if binding.borrow().as_ref().is_some_and(|bound| bound.resolved_workdir != path) {
             return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
         }
         Ok(())
@@ -726,24 +768,16 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
         path: Some(open_path.to_path_buf()),
         detail: err.message().to_string(),
     })?;
-    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
-        let binding = binding.borrow();
-        if let Some(binding) = binding.as_ref() {
-            if binding.workdir.as_path() != path
-                || repository_directories(&repository)? != binding.metadata
-            {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
-            }
-            #[cfg(unix)]
-            if directory_identity(path)? != binding.workdir_identity {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
-            }
-        }
-        Ok(())
-    })?;
     if selection.is_some_and(|selection| selection.git_dir.is_some()) {
         repository.set_workdir(path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;
     }
+    REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
+        let binding = binding.borrow();
+        if let Some(binding) = binding.as_ref() {
+            validate_bound_repository(&repository, binding, &path)?;
+        }
+        Ok(())
+    })?;
     if let Some(index_file) = selection.and_then(|selection| selection.index_file.as_ref()) {
         let mut index = git2::Index::open(index_file).map_err(|error| Error::Repo {
             operation: INDEX_OPERATION,
@@ -773,7 +807,7 @@ pub(crate) fn open_repository_directory(
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
-            validate_bound_repository(&repository, binding)?;
+            validate_bound_repository(&repository, binding, path)?;
         }
         Ok(())
     })?;
@@ -970,15 +1004,15 @@ pub(crate) fn with_admitted_worktree<T>(
     let Some(outer) = outer else {
         return action();
     };
-    let requested = path.canonicalize().map_err(|error| Error::Repo {
-        operation,
-        path: Some(path.to_path_buf()),
-        detail: error.to_string(),
-    })?;
+    let requested = path.canonicalize().map_err(|error| repository_directory_error(path, error))?;
     #[cfg(unix)]
     let requested_identity = directory_identity(&requested)?;
-    if requested == outer.workdir {
-        if path != outer.workdir.as_path() {
+    if requested == outer.resolved_workdir {
+        let path_metadata =
+            path.symlink_metadata().map_err(|error| repository_directory_error(path, error))?;
+        if (path != outer.workdir.as_path() && path != outer.resolved_workdir.as_path())
+            || path_metadata.file_type().is_symlink()
+        {
             return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
         }
         return action();
@@ -1060,26 +1094,15 @@ fn verify_worktree_binding(path: &Path, repository: &Repository) -> Result<(), E
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
-            let requested = path.canonicalize().map_err(|error| Error::Repo {
-                operation: REPOSITORY_METADATA_OPERATION,
-                path: Some(path.to_path_buf()),
-                detail: error.to_string(),
-            })?;
-            if requested != binding.workdir
-                || {
-                    #[cfg(unix)]
-                    {
-                        directory_identity(path)? != binding.workdir_identity
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        false
-                    }
-                }
+            let requested =
+                path.canonicalize().map_err(|error| repository_directory_error(path, error))?;
+            if requested != binding.resolved_workdir
+                || directory_identity(path)? != binding.workdir_identity
                 || repository_directories(repository)? != binding.metadata
             {
                 return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
             }
+            validate_bound_repository(repository, binding, path)?;
         }
         Ok(())
     })
@@ -1104,15 +1127,28 @@ pub(crate) fn apply_subprocess_repository_selection(command: &mut Command) {
 }
 
 pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBuf, Error> {
-    let bound = REPOSITORY_BINDING.with(|binding| {
+    let bound = REPOSITORY_BINDING.with(|binding| -> Result<_, Error> {
         let binding = binding.borrow();
-        binding.as_ref().and_then(|binding| {
-            repository
-                .workdir()
-                .filter(|workdir| *workdir == binding.workdir.as_path())
-                .map(|_| binding.metadata.clone())
-        })
-    });
+        match binding.as_ref() {
+            Some(binding) => {
+                validate_bound_workdir(binding)?;
+                let workdir = repository
+                    .workdir()
+                    .map(|workdir| {
+                        workdir
+                            .canonicalize()
+                            .map_err(|error| repository_directory_error(workdir, error))
+                    })
+                    .transpose()?;
+                if workdir.as_deref() == Some(binding.resolved_workdir.as_path()) {
+                    Ok(Some(binding.metadata.clone()))
+                } else {
+                    Ok(None)
+                }
+            }
+            None => Ok(None),
+        }
+    })?;
     match bound {
         Some(metadata) => {
             if repository_directories(repository)? != metadata {

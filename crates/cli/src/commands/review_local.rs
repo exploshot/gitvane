@@ -21,7 +21,7 @@ use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
 };
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
-use workspace_runtime::local_agent_review::{self, LocalReviewer};
+use workspace_runtime::local_agent_review::{self, LocalReviewer, PreparedLocalAgentReview};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::repository_scope::RepositoryAdmission;
@@ -143,6 +143,34 @@ fn output<T: Serialize>(
     Output::new(command, &OperationResult { operation, data: value }, text)
 }
 
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "camelCase")]
+enum UnavailableOutcome {
+    Unavailable(LocalAgentReviewAvailability),
+}
+
+fn output_unavailable(command: &'static str, operation: &'static str) -> Result<Output, Failure> {
+    output(
+        command,
+        operation,
+        &UnavailableOutcome::Unavailable(LocalAgentReviewAvailability::RepositoryUnavailable),
+    )
+}
+
+pub fn output_admitted<T: Serialize>(
+    local: &Local,
+    admission: &RepositoryAdmission,
+    command: &'static str,
+    operation: &'static str,
+    result: Result<T, Failure>,
+) -> Result<Output, Failure> {
+    if let Err(error) = local.scope().validate_repository_admission(admission) {
+        unavailable_repository_admission(error)?;
+        return output_unavailable(command, operation);
+    }
+    output(command, operation, &result?)
+}
+
 fn parse<T: DeserializeOwned>(value: &str) -> Result<T, Error> {
     let mut deserializer = serde_json::Deserializer::from_str(value);
     let request = serde_path_to_error::deserialize(&mut deserializer)
@@ -229,26 +257,22 @@ fn services(
     Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }
 
-fn unavailable_review_admission(error: Error) -> Result<LocalAgentReviewOutcome, Failure> {
+fn review_admission_unavailability(error: Error) -> Result<LocalAgentReviewAvailability, Failure> {
     match error {
-        Error::Validation { .. } => Ok(LocalAgentReviewOutcome::Unavailable(
-            LocalAgentReviewAvailability::RepositoryUnavailable,
-        )),
+        Error::Validation { .. } => Ok(LocalAgentReviewAvailability::RepositoryUnavailable),
         other => match local_agent_review::admission_unavailability(&other) {
-            Some(reason) => Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+            Some(reason) => Ok(reason),
             None => Err(other.into()),
         },
     }
 }
 
+fn unavailable_review_admission(error: Error) -> Result<LocalAgentReviewOutcome, Failure> {
+    Ok(LocalAgentReviewOutcome::Unavailable(review_admission_unavailability(error)?))
+}
+
 fn unavailable_repository_admission(error: Error) -> Result<(), Failure> {
-    match error {
-        Error::Validation { .. } => Ok(()),
-        other => match local_agent_review::admission_unavailability(&other) {
-            Some(_) => Ok(()),
-            None => Err(other.into()),
-        },
-    }
+    review_admission_unavailability(error).map(|_| ())
 }
 
 fn admitted_review_repository(
@@ -256,8 +280,10 @@ fn admitted_review_repository(
     requested: &str,
 ) -> Result<Option<RepositoryAdmission>, Failure> {
     if let Err(error) = check_repository(local, requested) {
-        unavailable_repository_admission(error)?;
-        return Ok(None);
+        return match error {
+            Error::RepositoryPathUnavailable { .. } => Ok(None),
+            other => Err(other.into()),
+        };
     }
     let scope = local.scope();
     let admission = match scope.admit(local.path()) {
@@ -303,6 +329,26 @@ pub async fn latest_admitted_local_check(
     }
 }
 
+fn prepare_bound_review(
+    admission: &RepositoryAdmission,
+    request: StartLocalAgentReviewRequest,
+) -> Result<Result<PreparedLocalAgentReview, LocalAgentReviewAvailability>, Failure> {
+    match admission.with_binding(|| Ok(local_agent_review::prepare_local_agent_review(request))) {
+        Ok(prepared) => Ok(prepared?),
+        Err(error) => Ok(Err(review_admission_unavailability(error)?)),
+    }
+}
+
+fn complete_bound_review(
+    admission: &RepositoryAdmission,
+    operation: impl FnOnce() -> Result<LocalAgentReviewOutcome, Error>,
+) -> Result<LocalAgentReviewOutcome, Failure> {
+    match admission.with_binding(|| Ok(operation())) {
+        Ok(outcome) => Ok(outcome?),
+        Err(error) => unavailable_review_admission(error),
+    }
+}
+
 pub async fn start_admitted_local_agent_review(
     local: &Local,
     reviewer: &dyn LocalReviewer,
@@ -310,7 +356,10 @@ pub async fn start_admitted_local_agent_review(
     mut request: StartLocalAgentReviewRequest,
 ) -> Result<LocalAgentReviewOutcome, Failure> {
     if let Err(error) = check_repository(local, &request.repository_path) {
-        return unavailable_review_admission(error);
+        return match error {
+            Error::RepositoryPathUnavailable { .. } => unavailable_review_admission(error),
+            other => Err(other.into()),
+        };
     }
     request.repository_path = repository(local)?.to_owned();
     let scope = local.scope();
@@ -321,27 +370,30 @@ pub async fn start_admitted_local_agent_review(
     if let Err(error) = scope.validate_repository_admission(&admission) {
         return unavailable_review_admission(error);
     }
-    let prepared =
-        match admission.with_binding(|| local_agent_review::prepare_local_agent_review(request))? {
-            Ok(prepared) => prepared,
-            Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
-        };
+    let prepared = match prepare_bound_review(&admission, request)? {
+        Ok(prepared) => prepared,
+        Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+    };
     let reviewed = reviewer.review(prepared.run_request()).await;
     tokio::task::spawn_blocking(move || {
         if let Err(error) = scope.validate_repository_admission(&admission) {
             return unavailable_review_admission(error);
         }
-        Ok(admission.with_binding(|| {
+        complete_bound_review(&admission, || {
             gitvane_core::stack_journal::block_on(local_agent_review::complete_local_agent_review(
                 store.as_ref(),
                 prepared,
                 reviewed,
             ))
-        })?)
+        })
     })
     .await
     .map_err(|error| Error::Ipc { detail: error.to_string() })?
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../tests/unit/review_local.rs"]
+mod tests;
 
 pub async fn settle_admitted_local_agent_suggestion_with<F>(
     local: &Local,
@@ -390,7 +442,10 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
     match command {
         LocalCommand::Advance { request } => {
             let request: AdvanceLocalPullRequestHeadRequest = parse(&request)?;
-            check_repository(local, &request.repository_path)?;
+            let admission = match admitted_review_repository(local, &request.repository_path)? {
+                Some(admission) => admission,
+                None => return output_unavailable(ADVANCE_COMMAND, "advance"),
+            };
             let sql = sql()?;
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
@@ -402,12 +457,15 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                         git_engine::GitEnvironmentPolicy::HonourCaller,
                     ))
                 })
-                .await?;
-            output(ADVANCE_COMMAND, "advance", &result)
+                .await;
+            output_admitted(local, &admission, ADVANCE_COMMAND, "advance", result)
         }
         LocalCommand::Merge { request } => {
             let request: MergeLocalPullRequestRequest = parse(&request)?;
-            check_repository(local, &request.repository_path)?;
+            let admission = match admitted_review_repository(local, &request.repository_path)? {
+                Some(admission) => admission,
+                None => return output_unavailable(MERGE_COMMAND, "merge"),
+            };
             let sql = sql()?;
             let common = local.common_directory().to_path_buf();
             let result = local
@@ -421,18 +479,26 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                         git_engine::GitEnvironmentPolicy::HonourCaller,
                     ))
                 })
-                .await?;
-            output(MERGE_COMMAND, "merge", &result)
+                .await;
+            output_admitted(local, &admission, MERGE_COMMAND, "merge", result)
         }
         LocalCommand::Diff { request } => {
             let request: ReadLocalPullRequestDiffRequest = parse(&request)?;
-            check_repository(local, &request.repository_path)?;
-            let result = local_review_quality::diff(local.path(), request)?;
-            output(DIFF_COMMAND, "diff", &result)
+            let admission = match admitted_review_repository(local, &request.repository_path)? {
+                Some(admission) => admission,
+                None => return output_unavailable(DIFF_COMMAND, "diff"),
+            };
+            let result = admission
+                .with_binding(|| local_review_quality::diff(local.path(), request))
+                .map_err(Failure::from);
+            output_admitted(local, &admission, DIFF_COMMAND, "diff", result)
         }
         LocalCommand::ThreadResolve { request } => {
             let request: ResolveLocalReviewThreadRequest = parse(&request)?;
-            check_repository(local, &request.repository_path)?;
+            let admission = match admitted_review_repository(local, &request.repository_path)? {
+                Some(admission) => admission,
+                None => return output_unavailable(THREAD_RESOLVE_COMMAND, "threadResolve"),
+            };
             let sql = sql()?;
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
@@ -444,12 +510,15 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                         git_engine::GitEnvironmentPolicy::HonourCaller,
                     ))
                 })
-                .await?;
-            output(THREAD_RESOLVE_COMMAND, "threadResolve", &result)
+                .await;
+            output_admitted(local, &admission, THREAD_RESOLVE_COMMAND, "threadResolve", result)
         }
         LocalCommand::Check { command: CheckCommand::Run { request, resource_dir } } => {
             let request: RunLocalChecksRequest = parse(&request)?;
-            check_repository(local, &request.repository_path)?;
+            let admission = match admitted_review_repository(local, &request.repository_path)? {
+                Some(admission) => admission,
+                None => return output_unavailable(CHECK_RUN_COMMAND, "checkRun"),
+            };
             let sql = sql()?;
             let common = local.common_directory().to_path_buf();
             let data_dir = data_dir::app_data_dir()?;
@@ -476,8 +545,8 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                         guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest),
                     ))
                 })
-                .await?;
-            output(CHECK_RUN_COMMAND, "checkRun", &result)
+                .await;
+            output_admitted(local, &admission, CHECK_RUN_COMMAND, "checkRun", result)
         }
         LocalCommand::Check { command: CheckCommand::Latest { request } } => {
             let request: GetLatestLocalCheckRunRequest = parse(&request)?;
@@ -500,7 +569,10 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
         LocalCommand::Agent { command: AgentReviewCommand::Start { request, resource_dir } } => {
             let request: StartLocalAgentReviewRequest = parse(&request)?;
             let result = if let Err(error) = check_repository(local, &request.repository_path) {
-                unavailable_review_admission(error)?
+                match error {
+                    Error::RepositoryPathUnavailable { .. } => unavailable_review_admission(error)?,
+                    other => return Err(other.into()),
+                }
             } else {
                 let sql = sql()?;
                 let services = services(local, Arc::clone(&sql), resource_dir)?;

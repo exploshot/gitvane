@@ -133,6 +133,165 @@ fn replace_git_directory(fixture: &common::Fixture) {
 }
 
 #[cfg(unix)]
+fn review_commands_for_repository(
+    path: &Path,
+    head: git2::Oid,
+) -> Vec<(gitvane_cli::commands::review_local::LocalCommand, &'static str, &'static str)> {
+    use gitvane_cli::commands::review_local::{CheckCommand, LocalCommand};
+
+    let path = path.to_str().expect("repository path");
+    let head = head.to_string();
+    vec![
+        (
+            LocalCommand::Advance {
+                request: request(json!({
+                    "repository_path": path,
+                    "id": REVIEW_ID,
+                    "expected_revision_oid": head,
+                    "head": {"kind": "Commit", "data": {"oid": head}},
+                })),
+            },
+            "review.local.advance",
+            "advance",
+        ),
+        (
+            LocalCommand::Merge {
+                request: request(json!({
+                    "repository_path": path,
+                    "id": REVIEW_ID,
+                    "strategy": "merge",
+                    "expected_head_oid": head,
+                    "expected_base_oid": head,
+                    "target_branch": "main",
+                    "squash_message": null,
+                })),
+            },
+            "review.local.merge",
+            "merge",
+        ),
+        (
+            LocalCommand::Diff {
+                request: request(json!({
+                    "repository_path": path,
+                    "id": REVIEW_ID,
+                    "expected_revision_oid": head,
+                })),
+            },
+            "review.local.diff",
+            "diff",
+        ),
+        (
+            LocalCommand::ThreadResolve {
+                request: request(json!({
+                    "repositoryPath": path,
+                    "localPullRequestId": REVIEW_ID,
+                    "expectedRevisionOid": head,
+                    "threadId": THREAD_ID,
+                    "resolved": true,
+                })),
+            },
+            "review.local.thread-resolve",
+            "threadResolve",
+        ),
+        (
+            LocalCommand::Check {
+                command: CheckCommand::Run {
+                    request: request(json!({
+                        "repository_path": path,
+                        "id": REVIEW_ID,
+                        "expected_head_oid": head,
+                    })),
+                    resource_dir: None,
+                },
+            },
+            "review.local.check.run",
+            "checkRun",
+        ),
+    ]
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_review_commands_report_unavailable_after_open_repository_disappears() {
+    let fixture = common::repository();
+    let local = local_target(&fixture);
+    let commands = review_commands_for_repository(&fixture.path, fixture.head);
+    std::fs::rename(&fixture.path, fixture.temp.path().join("parked-repository"))
+        .expect("park repository");
+    let target = gitvane_cli::target::Target::Local(local);
+    for (command, expected_command, expected_operation) in commands {
+        let output = gitvane_cli::commands::review_local::run(command, &target)
+            .await
+            .expect("typed unavailable outcome");
+        assert_eq!(output.command, expected_command);
+        assert_eq!(output.result["operation"], expected_operation);
+        assert_eq!(output.result["data"]["kind"], "unavailable");
+        assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn local_review_discards_result_when_repository_disappears_after_admission() {
+    let fixture = common::repository();
+    let local = local_target(&fixture);
+    let admission = local.admission().expect("review admission");
+    std::fs::rename(&fixture.path, fixture.temp.path().join("parked-repository"))
+        .expect("park repository");
+    let output = gitvane_cli::commands::review_local::output_admitted(
+        &local,
+        admission.as_ref(),
+        "review.local.diff",
+        "diff",
+        Ok(json!({"stale": true})),
+    )
+    .expect("typed unavailable outcome");
+    assert_eq!(output.result["data"]["kind"], "unavailable");
+    assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+    assert!(output.result["data"].get("stale").is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_review_rejects_a_different_existing_repository_as_invalid_input() {
+    use gitvane_cli::commands::review_local::{AgentReviewCommand, CheckCommand, LocalCommand};
+
+    let fixture = common::repository();
+    let other = common::repository();
+    let local = local_target(&fixture);
+    let path = other.path.to_str().expect("other repository path");
+    let head = fixture.head.to_string();
+    let commands = [
+        LocalCommand::Check {
+            command: CheckCommand::Latest {
+                request: request(json!({
+                    "repository_path": path,
+                    "id": REVIEW_ID,
+                    "head_oid": head,
+                })),
+            },
+        },
+        LocalCommand::Agent {
+            command: AgentReviewCommand::Start {
+                request: request(json!({
+                    "repositoryPath": path,
+                    "localPullRequestId": REVIEW_ID,
+                    "expectedRevisionOid": head,
+                })),
+                resource_dir: None,
+            },
+        },
+    ];
+    let target = gitvane_cli::target::Target::Local(local);
+    for command in commands {
+        let error = gitvane_cli::commands::review_local::run(command, &target)
+            .await
+            .expect_err("different repository must be invalid input");
+        assert_eq!(error.code(), "validation");
+    }
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn local_agent_review_saves_report_with_valid_admission() {
     let fixture = common::repository();

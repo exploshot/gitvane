@@ -168,6 +168,8 @@ struct RemovalQuarantine {
     stage_token_identity: Option<(u64, u64)>,
     #[serde(default)]
     sidecar_identity: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    holder: Option<crate::staged_directory_removal::StagedQuarantineHolder>,
 }
 
 struct ValidatedRemovalProvenance {
@@ -1477,6 +1479,7 @@ fn record_removal_quarantine(
         quarantine_inode: identity.quarantine.1,
         stage_token_identity: identity.stage_token,
         sidecar_identity: identity.sidecar,
+        holder: identity.holder,
     });
     let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
     if bytes.len() as u64 > MAX_REMOVAL_PROVENANCE_BYTES {
@@ -1490,6 +1493,50 @@ fn record_removal_quarantine(
     replacement.as_file().sync_all()?;
     replacement.persist(marker).map_err(|error| error.error)?;
     std::fs::File::open(recovery)?.sync_all()
+}
+
+#[cfg(unix)]
+fn reconcile_recorded_removal_quarantine(
+    marker: &Path,
+    provenance: &RemovalProvenance,
+    quarantine: &RemovalQuarantine,
+) -> std::io::Result<crate::staged_directory_removal::QuarantineReconciliation> {
+    let identity = crate::staged_directory_removal::StagedQuarantineIdentity {
+        staged: (quarantine.staging_device, quarantine.staging_inode),
+        quarantine: (quarantine.quarantine_device, quarantine.quarantine_inode),
+        stage_token: quarantine.stage_token_identity,
+        sidecar: quarantine.sidecar_identity,
+        holder: quarantine.holder.clone(),
+    };
+    crate::staged_directory_removal::reconcile_staged_directory_quarantine(
+        &provenance.staging_directory,
+        &quarantine.path,
+        identity.clone(),
+        REMOVAL_PROVENANCE_FILE,
+        MACOS_FINDER_FILE,
+        |holder| {
+            let mut recorded = identity;
+            recorded.holder = Some(holder);
+            record_removal_quarantine(marker, provenance, &quarantine.path, recorded)
+        },
+    )
+}
+
+#[cfg(unix)]
+fn append_existing_quarantine_paths(
+    quarantine: &RemovalQuarantine,
+    unrecovered_markers: &mut Vec<String>,
+) -> Result<(), Error> {
+    let paths = std::iter::once(quarantine.path.as_path())
+        .chain(quarantine.holder.as_ref().map(|holder| holder.path.as_path()));
+    for path in paths {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => unrecovered_markers.push(path_as_string(path, PRUNE_OPERATION)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        }
+    }
+    Ok(())
 }
 
 fn remove_removal_marker(marker: &Path) -> Result<(), Error> {
@@ -1737,23 +1784,12 @@ fn recover_staged_removals(
             if quarantine_present && !quarantine_provenance_is_verifiable(&provenance, quarantine)?
             {
                 unrecovered_markers.push(path_as_string(&marker, PRUNE_OPERATION)?);
-                unrecovered_markers.push(path_as_string(&quarantine.path, PRUNE_OPERATION)?);
+                append_existing_quarantine_paths(quarantine, &mut unrecovered_markers)?;
                 continue;
             }
             let reconciliation =
-                crate::staged_directory_removal::reconcile_staged_directory_quarantine(
-                    &provenance.staging_directory,
-                    &quarantine.path,
-                    crate::staged_directory_removal::StagedQuarantineIdentity {
-                        staged: (quarantine.staging_device, quarantine.staging_inode),
-                        quarantine: (quarantine.quarantine_device, quarantine.quarantine_inode),
-                        stage_token: quarantine.stage_token_identity,
-                        sidecar: quarantine.sidecar_identity,
-                    },
-                    REMOVAL_PROVENANCE_FILE,
-                    MACOS_FINDER_FILE,
-                )
-                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                reconcile_recorded_removal_quarantine(&marker, &provenance, quarantine)
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
             match reconciliation {
                 crate::staged_directory_removal::QuarantineReconciliation::Staged => {}
                 crate::staged_directory_removal::QuarantineReconciliation::Removed => {
@@ -1762,7 +1798,7 @@ fn recover_staged_removals(
                 }
                 crate::staged_directory_removal::QuarantineReconciliation::Unrecovered => {
                     unrecovered_markers.push(path_as_string(&marker, PRUNE_OPERATION)?);
-                    unrecovered_markers.push(path_as_string(&quarantine.path, PRUNE_OPERATION)?);
+                    append_existing_quarantine_paths(quarantine, &mut unrecovered_markers)?;
                     continue;
                 }
             }
@@ -1817,25 +1853,14 @@ fn recover_staged_removals(
             #[cfg(unix)]
             if let Some(quarantine) = &recorded.quarantine {
                 let reconciliation =
-                    crate::staged_directory_removal::reconcile_staged_directory_quarantine(
-                        &recorded.staging_directory,
-                        &quarantine.path,
-                        crate::staged_directory_removal::StagedQuarantineIdentity {
-                            staged: (quarantine.staging_device, quarantine.staging_inode),
-                            quarantine: (quarantine.quarantine_device, quarantine.quarantine_inode),
-                            stage_token: quarantine.stage_token_identity,
-                            sidecar: quarantine.sidecar_identity,
-                        },
-                        REMOVAL_PROVENANCE_FILE,
-                        MACOS_FINDER_FILE,
-                    )
-                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                    reconcile_recorded_removal_quarantine(&marker, &recorded, quarantine)
+                        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
                 if !matches!(
                     reconciliation,
                     crate::staged_directory_removal::QuarantineReconciliation::Removed
                 ) {
                     unrecovered_markers.push(path_as_string(&marker, PRUNE_OPERATION)?);
-                    unrecovered_markers.push(path_as_string(&quarantine.path, PRUNE_OPERATION)?);
+                    append_existing_quarantine_paths(quarantine, &mut unrecovered_markers)?;
                     continue;
                 }
             }
@@ -1939,6 +1964,19 @@ fn read_removal_provenance(
                 || quarantine
                     .sidecar_identity
                     .is_some_and(|(device, inode)| device == 0 || inode == 0)
+                || quarantine.holder.as_ref().is_some_and(|holder| {
+                    holder.path.parent() != provenance.staging_directory.parent()
+                        || !holder.path.file_name().and_then(|name| name.to_str()).is_some_and(
+                            |name| {
+                                name.starts_with(
+                                    crate::staged_directory_removal::QUARANTINE_CLEANUP_PREFIX,
+                                )
+                            },
+                        )
+                        || !absolute_normal_path(&holder.path)
+                        || holder.identity.0 == 0
+                        || holder.identity.1 == 0
+                })
         })
     {
         return Ok(None);

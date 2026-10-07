@@ -422,6 +422,10 @@ pub(crate) async fn run_with_placement(
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
+        Command::Pr { command } if command.detached() => return pr::run_global(command).await,
+        Command::Pr { command: pr::PrCommand::Link { command: pr::LinkCommand::Resolve } } => {
+            return pr::run_resolve(global).await;
+        }
         other => other,
     };
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {

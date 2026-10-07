@@ -28,6 +28,7 @@ mod error_tests;
 mod job_sequence_ledger;
 mod provider_profiles;
 mod provider_refresh_lock;
+mod pull_request_inbox_lock;
 mod recovery;
 mod redb_sqlite_migration;
 #[cfg(test)]
@@ -101,6 +102,7 @@ pub use durable::{
     get_workspace_session, put_app_settings, put_workspace_session, store_identity,
 };
 pub use provider_refresh_lock::ProviderRefreshLock;
+pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
 pub use recovery::{
     CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,
 };
@@ -231,14 +233,15 @@ pub use sql::{
     PullRequestCacheRegistration, PullRequestCacheSnapshot, PullRequestCacheTarget,
     PullRequestCacheTargetCursor, PullRequestCacheTargets, PullRequestFacts,
     PullRequestInboxBucket, PullRequestInboxListing, PullRequestInboxObservation,
-    PullRequestInboxPageOutcome, PullRequestInboxRow, PullRequestInboxState,
-    PullRequestInboxStatus, PullRequestInboxSweep, PullRequestInboxSweepFinish,
-    PullRequestInboxSweepOutcome, PullRequestObservation, PullRequestPage, PullRequestPageOutcome,
-    PullRequestProviderFailure, PullRequestRecord, PullRequestReviewDecision, PullRequestReviewer,
-    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncFailure,
-    PullRequestSyncScope, PullRequestSyncState, PullRequestSyncStatus, RECORD_ID_BYTES,
-    RECORD_ID_LENGTH, REJECTED_VALUE_PREFIX_CHARS, REPOSITORY_LIST_LIMIT,
-    REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+    PullRequestInboxPageOutcome, PullRequestInboxPollClaim, PullRequestInboxRow,
+    PullRequestInboxState, PullRequestInboxStatus, PullRequestInboxSweep,
+    PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome, PullRequestObservation,
+    PullRequestPage, PullRequestPageOutcome, PullRequestProviderFailure, PullRequestRecord,
+    PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+    PullRequestReviewerState, PullRequestState, PullRequestSyncFailure, PullRequestSyncScope,
+    PullRequestSyncState, PullRequestSyncStatus, RECORD_ID_BYTES, RECORD_ID_LENGTH,
+    REJECTED_VALUE_PREFIX_CHARS, REPOSITORY_LIST_LIMIT, REPOSITORY_PROVIDER_LINK_TABLE,
+    REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
     REVIEW_DRAFT_LIST_LIMIT, REVIEW_DRAFT_TABLE, RecordId, RegisteredPullRequestCache,
     RepoRelativePath, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,

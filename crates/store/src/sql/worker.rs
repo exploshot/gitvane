@@ -58,6 +58,7 @@ use crate::sql::pull_request_inbox::{
 use crate::sql::pull_request_inbox_filters::{
     self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
 };
+use crate::sql::pull_request_inbox_poll::{self, PullRequestInboxPollClaim};
 use crate::sql::pull_request_sync::{
     PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
@@ -671,6 +672,10 @@ impl GuiBusStore {
 impl SqlStore {
     pub fn provider_refresh_lock(&self) -> crate::ProviderRefreshLock {
         crate::ProviderRefreshLock::new(self.path.clone())
+    }
+
+    pub fn pull_request_inbox_lock(&self) -> crate::PullRequestInboxLock {
+        crate::PullRequestInboxLock::new(self.path.clone())
     }
 
     pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
@@ -1971,6 +1976,38 @@ impl SqlStore {
 
     pub async fn close(&self) -> Result<()> {
         self.with_state(WorkerState::close).await
+    }
+
+    pub async fn claim_pull_request_inbox_poll(
+        &self,
+        account: RecordId,
+        now: i64,
+        minimum_delay_seconds: u32,
+    ) -> Result<PullRequestInboxPollClaim> {
+        self.call(move |connection| {
+            pull_request_inbox_poll::claim_pull_request_inbox_poll(
+                connection,
+                &account,
+                now,
+                minimum_delay_seconds,
+            )
+        })
+        .await
+    }
+
+    pub async fn extend_pull_request_inbox_poll(
+        &self,
+        account: RecordId,
+        next_poll_at: i64,
+    ) -> Result<i64> {
+        self.call(move |connection| {
+            pull_request_inbox_poll::extend_pull_request_inbox_poll(
+                connection,
+                &account,
+                next_poll_at,
+            )
+        })
+        .await
     }
 
     pub async fn begin_pull_request_inbox_sweep(

@@ -22,6 +22,10 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "review", "list"],
         &["gv", "review", "show"],
         &["gv", "review", "comment"],
+        &["gv", "pr", "inbox"],
+        &["gv", "pr", "view"],
+        &["gv", "pr", "link"],
+        &["gv", "pr", "start-check"],
     ];
     let tree = Cli::command();
     let mut requested = BTreeSet::new();

@@ -41,6 +41,8 @@ const OLDER_TITLE: &str = "older title";
 const NEWER_UPDATED_AT: i64 = 2_000;
 const OLDER_UPDATED_AT: i64 = 1_000;
 const TITLE_NEEDLE: &str = "needle";
+const MIN_POLL_SECONDS: u32 = 60;
+const EXTENDED_POLL_SECONDS: i64 = 300;
 
 fn second_account() -> ProviderAccountRecord {
     ProviderAccountRecord {
@@ -154,6 +156,64 @@ fn sync_state_rows(connection: &mut SqliteConnection) -> i64 {
     use store::sql_schema::pull_request_sync_state::dsl as sync;
 
     sync::pull_request_sync_state.count().get_result(connection).expect("sync state count")
+}
+
+#[tokio::test]
+async fn account_poll_claims_persist_and_serialize_across_store_handles() {
+    let directory = scratch();
+    drop(open_with_accounts(directory.path()));
+    let first = store::open_app_sql_store(directory.path()).expect("app store");
+    let peer = store::open_peer_sql_store(directory.path()).expect("peer store");
+    let first_account = first_account_id();
+    let second_account = second_account_id();
+    let first_claim = first
+        .claim_pull_request_inbox_poll(first_account.clone(), BASE_TIMESTAMP, MIN_POLL_SECONDS)
+        .await
+        .expect("first claim");
+    assert!(first_claim.claimed);
+    assert_eq!(first_claim.next_poll_at, BASE_TIMESTAMP + i64::from(MIN_POLL_SECONDS));
+    let duplicate = peer
+        .claim_pull_request_inbox_poll(first_account.clone(), BASE_TIMESTAMP, MIN_POLL_SECONDS)
+        .await
+        .expect("duplicate claim");
+    assert!(!duplicate.claimed);
+    assert_eq!(duplicate.next_poll_at, first_claim.next_poll_at);
+    let independent = peer
+        .claim_pull_request_inbox_poll(second_account, BASE_TIMESTAMP, MIN_POLL_SECONDS)
+        .await
+        .expect("second account claim");
+    assert!(independent.claimed);
+    let extended = first
+        .extend_pull_request_inbox_poll(
+            first_account.clone(),
+            BASE_TIMESTAMP + EXTENDED_POLL_SECONDS,
+        )
+        .await
+        .expect("extended schedule");
+    assert_eq!(extended, BASE_TIMESTAMP + EXTENDED_POLL_SECONDS);
+    drop(peer);
+    drop(first);
+
+    let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
+    let delayed = reopened
+        .claim_pull_request_inbox_poll(
+            first_account.clone(),
+            BASE_TIMESTAMP + i64::from(MIN_POLL_SECONDS),
+            MIN_POLL_SECONDS,
+        )
+        .await
+        .expect("delayed claim");
+    assert!(!delayed.claimed);
+    assert_eq!(delayed.next_poll_at, BASE_TIMESTAMP + EXTENDED_POLL_SECONDS);
+    let due = reopened
+        .claim_pull_request_inbox_poll(
+            first_account,
+            BASE_TIMESTAMP + EXTENDED_POLL_SECONDS,
+            MIN_POLL_SECONDS,
+        )
+        .await
+        .expect("due claim");
+    assert!(due.claimed);
 }
 
 #[test]

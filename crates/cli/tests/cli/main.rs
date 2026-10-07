@@ -50,6 +50,8 @@ mod log;
 mod mcp;
 #[path = "../merge.rs"]
 mod merge;
+#[path = "../pr_inbox.rs"]
+mod pr_inbox;
 #[path = "../provider_commands.rs"]
 mod provider_commands;
 #[path = "../rebase.rs"]

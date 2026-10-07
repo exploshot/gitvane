@@ -1,4 +1,11 @@
+use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
+use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxPage, SavedPrInboxFilterPage};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrReviewDecision};
+use shared_types::saved_pr_view_ipc::{SavedPrViewPage, SavedPrViewResults};
+use shared_types::{
+    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution,
+    ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution,
+};
 
 use crate::views::{render_table, sanitize};
 
@@ -20,6 +27,139 @@ const SHOW_FIELDS: [&str; 13] = [
     "Fetched at",
     "Updated at",
 ];
+const INBOX_TITLE: &str = "Pull request inbox";
+const INBOX_HEADERS: [&str; 5] = ["NUMBER", "TITLE", "REPOSITORY", "ACCOUNT", "STATE"];
+const FILTER_TITLE: &str = "Saved inbox filters";
+const FILTER_HEADERS: [&str; 3] = ["ORDER", "NAME", "ID"];
+const VIEW_TITLE: &str = "Saved pull request views";
+const VIEW_HEADERS: [&str; 4] = ["ORDER", "NAME", "ID", "ORIGIN"];
+const MATCH_TITLE: &str = "Saved view matches";
+const MATCH_HEADERS: [&str; 3] = ["NUMBER", "TITLE", "REPOSITORY"];
+
+pub fn inbox(page: &PrInboxPage) -> String {
+    let total = match page.bucket {
+        PrInboxBucket::Authored => page.authored_count,
+        PrInboxBucket::ReviewRequested => page.review_requested_count,
+    };
+    let title = format!("{INBOX_TITLE} ({} of {total})", page.items.len());
+    let rows = page
+        .items
+        .iter()
+        .map(|row| {
+            [
+                row.pull_request.number.to_string(),
+                sanitize(&row.pull_request.title),
+                sanitize(&row.repository_full_path),
+                sanitize(&row.connection_id),
+                state(&row.pull_request.state),
+            ]
+        })
+        .collect();
+    render_table(&title, INBOX_HEADERS, rows)
+}
+
+pub fn inbox_filters(page: &SavedPrInboxFilterPage) -> String {
+    let rows = page
+        .filters
+        .iter()
+        .map(|filter| [filter.sort_order.to_string(), sanitize(&filter.name), sanitize(&filter.id)])
+        .collect();
+    render_table(FILTER_TITLE, FILTER_HEADERS, rows)
+}
+
+pub fn saved_views(page: &SavedPrViewPage) -> String {
+    let rows = page
+        .views
+        .iter()
+        .map(|view| {
+            [
+                view.sort_order.to_string(),
+                sanitize(&view.name),
+                sanitize(&view.id),
+                format!("{:?}", view.origin),
+            ]
+        })
+        .collect();
+    render_table(VIEW_TITLE, VIEW_HEADERS, rows)
+}
+
+pub fn saved_view_matches(matches: &SavedPrViewResults) -> String {
+    let rows = matches
+        .rows
+        .iter()
+        .map(|row| {
+            [
+                row.pull_request.number.to_string(),
+                sanitize(&row.pull_request.title),
+                sanitize(&row.repository_full_path),
+            ]
+        })
+        .collect();
+    render_table(MATCH_TITLE, MATCH_HEADERS, rows)
+}
+
+pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
+    let verdict = match &outcome.resolution {
+        ForwardRepositoryLinkResolution::Unavailable => "repository unavailable".to_owned(),
+        ForwardRepositoryLinkResolution::NoRemote => "no remotes".to_owned(),
+        ForwardRepositoryLinkResolution::UnrecognizedRemotes => "remotes unrecognized".to_owned(),
+        ForwardRepositoryLinkResolution::UnconnectedHost => "provider host unconnected".to_owned(),
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
+            format!("ambiguous: {} candidates", candidates.len())
+        }
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            format!("linked: {}", sanitize(&repository.full_path))
+        }
+        ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { repository } => {
+            format!("linked elsewhere: {}", sanitize(&repository.full_path))
+        }
+        ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { repository } => {
+            format!("provider repository linked elsewhere: {}", sanitize(&repository.full_path))
+        }
+        ForwardRepositoryLinkResolution::Unverified { repository } => {
+            format!("unverified: {}", sanitize(&repository.full_path))
+        }
+    };
+    format!("{verdict}\n")
+}
+
+pub fn reverse_link(resolution: &ReverseRepositoryLinkResolution) -> String {
+    let verdict = match resolution {
+        ReverseRepositoryLinkResolution::UnconnectedHost { host } => {
+            format!("provider host unconnected: {}", sanitize(host))
+        }
+        ReverseRepositoryLinkResolution::Ambiguous { candidates } => {
+            format!("ambiguous: {} candidates", candidates.len())
+        }
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            format!("local repository: {}", sanitize(local_repository_id))
+        }
+        ReverseRepositoryLinkResolution::NotLocal => "no local repository".to_owned(),
+    };
+    format!("{verdict}\n")
+}
+
+pub fn local_repository(resolution: &LocalRepositoryIdResolution) -> String {
+    match resolution {
+        LocalRepositoryIdResolution::Resolved { repo_path } => {
+            format!("local repository: {}\n", sanitize(repo_path))
+        }
+        LocalRepositoryIdResolution::Unavailable { reason } => {
+            format!("repository unavailable: {}\n", sanitize(reason))
+        }
+    }
+}
+
+pub fn branch_review(resolution: &ResolveRemoteBranchReviewResolution) -> String {
+    match resolution {
+        ResolveRemoteBranchReviewResolution::Resolved { review } => {
+            format!("pull request #{}: {}\n", review.number, sanitize(&review.full_path))
+        }
+        ResolveRemoteBranchReviewResolution::Unavailable { reason } => {
+            format!("review unavailable: {reason:?}\n")
+        }
+    }
+}
 
 pub fn pull_request_list(result: &PrPageResponse) -> String {
     let rows = result

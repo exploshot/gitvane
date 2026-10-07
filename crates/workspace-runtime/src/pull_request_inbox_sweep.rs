@@ -15,6 +15,24 @@ pub const PR_INBOX_BUCKETS: [PrInboxBucket; 2] =
     [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested];
 const MISSING_POLL_SCHEDULE: &str = "inbox account poll schedule is missing";
 const POLL_DELAY_UNREPRESENTABLE: &str = "inbox account poll delay is unrepresentable";
+const INBOX_LOCK_TASK_FAILED: &str = "inbox account lock task failed";
+const INBOX_LOCK_OPERATION: &str = "pull_request_inbox_lock";
+const INBOX_LOCK_TABLE: &str = "pull_request_inbox_state";
+
+pub async fn acquire_account_inbox_lock(
+    store: &SqlStore,
+    account: &RecordId,
+) -> Result<store::PullRequestInboxLockGuard, Error> {
+    let lock = store.pull_request_inbox_lock();
+    let account = account.clone();
+    tokio::task::spawn_blocking(move || lock.acquire(&account)).await.map_err(|error| {
+        Error::Store {
+            operation: INBOX_LOCK_OPERATION,
+            table: INBOX_LOCK_TABLE.to_owned(),
+            detail: format!("{INBOX_LOCK_TASK_FAILED}: {error}"),
+        }
+    })?
+}
 
 pub struct InboxPage<C> {
     pub observations: Vec<PullRequestInboxObservation>,
@@ -67,7 +85,7 @@ pub struct InboxSweepResult {
 #[derive(Default)]
 pub struct PullRequestInboxGate {
     accounts: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    next_polls: Mutex<HashMap<String, (i64, u32)>>,
+    next_polls: Mutex<HashMap<String, (i64, Option<u32>)>>,
 }
 
 impl PullRequestInboxGate {
@@ -117,7 +135,13 @@ impl PullRequestInboxGate {
     }
 
     pub async fn schedule_account_poll(&self, connection_id: &str, next_poll: i64, interval: u32) {
-        self.next_polls.lock().await.insert(connection_id.to_owned(), (next_poll, interval));
+        self.next_polls.lock().await.insert(connection_id.to_owned(), (next_poll, Some(interval)));
+    }
+
+    pub async fn reschedule_account_poll(&self, connection_id: &str, next_poll: i64) {
+        let mut next_polls = self.next_polls.lock().await;
+        let interval = next_polls.get(connection_id).and_then(|(_, interval)| *interval);
+        next_polls.insert(connection_id.to_owned(), (next_poll, interval));
     }
 
     pub async fn account_poll_intervals(&self, connection_ids: &[String]) -> Vec<(String, u32)> {
@@ -125,9 +149,9 @@ impl PullRequestInboxGate {
         connection_ids
             .iter()
             .filter_map(|connection_id| {
-                next_polls
-                    .get(connection_id)
-                    .map(|(_, interval)| (connection_id.clone(), *interval))
+                next_polls.get(connection_id).and_then(|(_, interval)| {
+                    interval.map(|interval| (connection_id.clone(), interval))
+                })
             })
             .collect()
     }
@@ -291,6 +315,7 @@ pub async fn sweep_connected_accounts<S: InboxPageSource>(
     for account in accounts {
         let lock = gate.account_lock(account.connection_id).await;
         let _held = lock.lock().await;
+        let _account_lock = acquire_account_inbox_lock(store, account.provider_account_id).await?;
         match &account.source {
             Ok(source) => {
                 let membership =

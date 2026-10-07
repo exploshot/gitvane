@@ -1,6 +1,7 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::{future::Future, pin::Pin};
+use tokio::sync::Notify;
 
 use shared_errors::Error;
 use shared_types::{MIN_PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrTeamMembershipStatus};
@@ -10,8 +11,8 @@ use store::{
     open_app_sql_store,
 };
 use workspace_runtime::pull_request_inbox_sweep::{
-    InboxFetch, InboxFetchFuture, InboxPage, InboxPageSource, PR_INBOX_BUCKETS,
-    PullRequestInboxGate, sweep_account,
+    InboxFetch, InboxFetchFuture, InboxPage, InboxPageSource, InboxSweepAccount, PR_INBOX_BUCKETS,
+    PullRequestInboxGate, sweep_account, sweep_connected_accounts,
 };
 
 const RETIRED_ACCOUNTS: usize = 64;
@@ -26,6 +27,130 @@ const FETCH_FAILURE_REASON: &str = "inbox page failed";
 const COMPLETE_MODE: u8 = 0;
 const OFFLINE_MODE: u8 = 1;
 const RATE_LIMITED_MODE: u8 = 2;
+const CROSS_PROCESS_WAIT_MS: u64 = 50;
+
+struct ConcurrentSource {
+    entered: Arc<AtomicUsize>,
+    started: Arc<Notify>,
+    release: Option<Arc<Notify>>,
+}
+
+impl InboxPageSource for ConcurrentSource {
+    type Cursor = ();
+
+    fn first_cursor(&self, _bucket: PrInboxBucket) -> Self::Cursor {}
+
+    fn fetch_page(
+        &self,
+        _bucket: PrInboxBucket,
+        _cursor: Self::Cursor,
+    ) -> InboxFetchFuture<'_, Self::Cursor> {
+        Box::pin(async { Ok(InboxFetch::Page(InboxPage { observations: Vec::new(), next: None })) })
+    }
+
+    fn verify_next(&self, _next: &Self::Cursor, _bucket: PrInboxBucket) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn classify_failure(&self, _error: &Error) -> PullRequestSyncFailure {
+        PullRequestSyncFailure::Offline
+    }
+
+    fn refresh_membership<'a>(
+        &'a self,
+        _store: &'a SqlStore,
+        _account: &'a RecordId,
+        _now: &'a (dyn Fn() -> Result<i64, Error> + Send + Sync),
+    ) -> Pin<Box<dyn Future<Output = Result<PrTeamMembershipStatus, Error>> + Send + 'a>> {
+        Box::pin(async move {
+            self.entered.fetch_add(1, Ordering::SeqCst);
+            self.started.notify_one();
+            if let Some(release) = &self.release {
+                release.notified().await;
+            }
+            Ok(PrTeamMembershipStatus::Refreshed { teams: 0 })
+        })
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn peer_sweep_waits_for_active_gui_account_sweep() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let gui = open_app_sql_store(directory.path()).expect("gui store");
+    let peer = store::open_peer_sql_store(directory.path()).expect("peer store");
+    let account = RecordId::generate().expect("account id");
+    gui.upsert_provider_account(ProviderAccountRecord {
+        id: account.clone(),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: ProviderHost::parse(ACCOUNT_HOST).expect("account host"),
+        origin: ACCOUNT_ORIGIN.to_owned(),
+        remote_account_id: ACCOUNT_REMOTE_ID.to_owned(),
+        credential_reference: CredentialReference::parse(ACCOUNT_CREDENTIAL)
+            .expect("account credential"),
+        login: None,
+    })
+    .await
+    .expect("account persisted");
+    let first_entered = Arc::new(AtomicUsize::new(0));
+    let second_entered = Arc::new(AtomicUsize::new(0));
+    let first_started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let first_source = ConcurrentSource {
+        entered: Arc::clone(&first_entered),
+        started: Arc::clone(&first_started),
+        release: Some(Arc::clone(&release)),
+    };
+    let second_source = ConcurrentSource {
+        entered: Arc::clone(&second_entered),
+        started: Arc::new(Notify::new()),
+        release: None,
+    };
+    let first_account = account.clone();
+    let first = tokio::spawn(async move {
+        let accounts = [InboxSweepAccount {
+            connection_id: "gui",
+            provider_account_id: &first_account,
+            source: Ok(first_source),
+        }];
+        sweep_connected_accounts(
+            &gui,
+            &PullRequestInboxGate::default(),
+            &accounts,
+            &|| Ok(BASE_TIMESTAMP),
+            |_| PullRequestSyncFailure::Offline,
+        )
+        .await
+    });
+    first_started.notified().await;
+    assert_eq!(first_entered.load(Ordering::SeqCst), 1);
+    let second_started = Arc::new(Notify::new());
+    let second_start = Arc::clone(&second_started);
+    let second = tokio::spawn(async move {
+        second_start.notify_one();
+        let accounts = [InboxSweepAccount {
+            connection_id: "cli",
+            provider_account_id: &account,
+            source: Ok(second_source),
+        }];
+        sweep_connected_accounts(
+            &peer,
+            &PullRequestInboxGate::default(),
+            &accounts,
+            &|| Ok(BASE_TIMESTAMP),
+            |_| PullRequestSyncFailure::Offline,
+        )
+        .await
+    });
+    second_started.notified().await;
+    tokio::time::sleep(std::time::Duration::from_millis(CROSS_PROCESS_WAIT_MS)).await;
+    assert_eq!(second_entered.load(Ordering::SeqCst), 0);
+    release.notify_one();
+    first.await.expect("gui task").expect("gui sweep");
+    second.await.expect("peer task").expect("peer sweep");
+    assert_eq!(second_entered.load(Ordering::SeqCst), 1);
+}
 
 struct StatusSource(AtomicU8);
 
@@ -193,4 +318,25 @@ async fn retiring_account_clears_its_poll_schedule() {
     gate.retire_account(connection_id).await;
 
     assert!(gate.account_poll_due(connection_id, 0).await);
+}
+
+#[tokio::test]
+async fn peer_reschedule_preserves_known_interval_and_omits_unknown_interval() {
+    let gate = PullRequestInboxGate::default();
+    let connection_id = "peer-account";
+    let connection_ids = vec![connection_id.to_owned()];
+    let next_poll = BASE_TIMESTAMP + i64::from(TEST_POLL_INTERVAL_SECONDS);
+
+    gate.reschedule_account_poll(connection_id, next_poll).await;
+    assert!(gate.account_poll_intervals(&connection_ids).await.is_empty());
+    assert!(!gate.account_poll_due(connection_id, BASE_TIMESTAMP).await);
+
+    gate.schedule_account_poll(connection_id, next_poll, TEST_POLL_INTERVAL_SECONDS).await;
+    gate.reschedule_account_poll(connection_id, next_poll + i64::from(TEST_POLL_INTERVAL_SECONDS))
+        .await;
+    assert_eq!(
+        gate.account_poll_intervals(&connection_ids).await,
+        vec![(connection_id.to_owned(), TEST_POLL_INTERVAL_SECONDS)]
+    );
+    assert!(!gate.account_poll_due(connection_id, next_poll).await);
 }

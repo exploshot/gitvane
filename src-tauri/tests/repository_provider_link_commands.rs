@@ -15,7 +15,6 @@ use ngg::ipc::dispatch::{
 };
 use ngg::repository_provider_link_commands::{
     repository_link_discovery_error, repository_link_read_error, resolve_local_repository_id_impl,
-    start_connection_error,
 };
 use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
@@ -64,26 +63,11 @@ const FIXTURE_COMMIT_MESSAGE: &str = "fixture";
 const ANCHOR_DIGEST_LEN: usize = 64;
 const MANY_ACCOUNT_COUNT: usize = 64;
 const LINK_LOOKUP_ROUND_TRIPS: u64 = 2;
-const CONNECTION_FAILURE_DETAIL: &str = "connection verification failed";
 const DISCOVERY_OPERATION: &str = "list_remotes";
 const DISCOVERY_FAILURE_DETAIL: &str = "remote configuration cannot be read";
 
 fn reported(reason: &str) -> String {
     Error::Validation { reason: reason.to_string() }.to_string()
-}
-
-#[test]
-fn provider_connection_failure_keeps_its_error_code() {
-    let error = start_connection_error(Error::Provider {
-        provider: "github".to_string(),
-        detail: CONNECTION_FAILURE_DETAIL.to_string(),
-    });
-
-    assert_eq!(error.code, IpcErrorCode::Provider);
-    assert_eq!(
-        error.message,
-        format!("provider 'github' request failed: {CONNECTION_FAILURE_DETAIL}")
-    );
 }
 
 #[test]

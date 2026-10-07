@@ -13,6 +13,7 @@ pub mod provider_accounts;
 pub mod provider_adapter;
 pub mod provider_commands;
 pub mod provider_service;
+pub mod pull_request_inbox;
 pub mod pull_request_sync;
 pub mod pull_request_teams;
 pub mod pull_requests;

@@ -762,7 +762,7 @@ async fn publish_captured_review(
     }
     publication
         .store
-        .complete_review_analysis_publication(scope.clone(), generation, completed_comparison)
+        .complete_review_analysis_publication(scope.clone(), generation, completed_comparison, None)
         .await
         .map_err(IpcError::from)?;
     if let Some(cancellation) = cancellation {

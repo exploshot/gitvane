@@ -1055,21 +1055,37 @@ pub async fn resolve_review_tab_repository_impl(
                     detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
                 });
             }
-            let removed = store
-                .remove_repository_provider_link(
-                    provider_repository.id.clone(),
-                    link.id,
-                    link.local_repository_id,
-                )
-                .await?;
-            if removed == 0 {
-                return Err(Error::Store {
-                    operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                    table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
-                    detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
-                });
+            let (valid, missing_grant) = review_tab_link_validity(
+                store,
+                &admission,
+                &link,
+                account.host.as_str(),
+                origin_port,
+                &provider_repository.full_path,
+            )
+            .await?;
+            if valid {
+                Some(link)
+            } else if missing_grant {
+                ungranted_link = Some(link);
+                None
+            } else {
+                let removed = store
+                    .remove_repository_provider_link(
+                        provider_repository.id.clone(),
+                        link.id,
+                        link.local_repository_id,
+                    )
+                    .await?;
+                if removed == 0 {
+                    return Err(Error::Store {
+                        operation: REVIEW_TAB_RESOLUTION_OPERATION,
+                        table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
+                        detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
+                    });
+                }
+                None
             }
-            None
         }
     } else {
         None

@@ -391,6 +391,7 @@ fn staged_stack_publication_exposes_chunks_only_after_completion() {
         &scope(),
         &manifest.generation,
         &capture("main"),
+        None,
     )
     .expect("complete publication");
     assert_eq!(
@@ -402,6 +403,87 @@ fn staged_stack_publication_exposes_chunks_only_after_completion() {
         get_review_analysis_manifest(&mut connection, &scope())
             .expect("complete manifest readable")
             .expect("complete manifest exists")
+            .complete
+    );
+}
+
+#[test]
+fn completion_refuses_a_relinked_repository_after_staging() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let link = store::persist_repository_provider_link(
+        &mut connection,
+        &crate::sql_support::repository(),
+        &crate::sql_support::provider_repository(),
+        BASE_TIMESTAMP,
+    )
+    .expect("original link stored");
+    let store::RepositoryProviderLinkOutcome::Linked(expected_link) = link else {
+        panic!("original repository must be linked");
+    };
+    let analysis = analysis();
+    let baseline = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("publication baseline");
+    let manifest = begin_review_analysis_publication(
+        &mut connection,
+        &baseline,
+        &analysis,
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("begin publication");
+    for page in analysis.pages(&manifest.generation) {
+        publish_review_analysis_stack(&mut connection, &scope(), &page.expect("analysis page"))
+            .expect("page staged");
+    }
+    let mut replacement = crate::sql_support::repository();
+    replacement.id = store::RecordId::generate().expect("replacement id");
+    replacement.canonical_git_dir =
+        store::LocalDirectoryPath::parse("/workspace/replacement/.git").expect("replacement path");
+    let relinked = store::relink_repository_provider_link(
+        &mut connection,
+        &replacement,
+        &crate::sql_support::provider_repository(),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("replacement link stored");
+    let store::RepositoryProviderLinkOutcome::Linked(current_link) = relinked else {
+        panic!("replacement repository must be linked");
+    };
+
+    let refused = complete_review_analysis_publication(
+        &mut connection,
+        &scope(),
+        &manifest.generation,
+        &capture("main"),
+        Some(&expected_link),
+    );
+
+    assert!(matches!(
+        refused,
+        Err(shared_errors::Error::ReviewRepository {
+            reason: shared_errors::ReviewRepositoryRejection::IdentityMismatch
+        })
+    ));
+    assert!(
+        get_review_analysis_manifest(&mut connection, &scope())
+            .expect("unpublished manifest lookup")
+            .is_none()
+    );
+    complete_review_analysis_publication(
+        &mut connection,
+        &scope(),
+        &manifest.generation,
+        &capture("main"),
+        Some(&current_link),
+    )
+    .expect("current link completes publication");
+    assert!(
+        get_review_analysis_manifest(&mut connection, &scope())
+            .expect("published manifest lookup")
+            .expect("published manifest")
             .complete
     );
 }
@@ -509,6 +591,7 @@ fn streamed_section_page_populates_the_section_index() {
         &scope(),
         &manifest.generation,
         &capture("main"),
+        None,
     )
     .expect("section publication complete");
     set_review_node_expanded(

@@ -602,19 +602,14 @@ async fn publish(
     {
         return Err(rejected(ReviewCaptureRejection::HeadMoved));
     }
-    if let Some(expected_link) = expected_link {
-        let current_link = store
-            .find_repository_provider_link_by_provider_repository(target.repository.id.clone())
-            .await?;
-        if current_link.as_ref() != Some(&expected_link) {
-            return Err(Error::ReviewRepository {
-                reason: ReviewRepositoryRejection::IdentityMismatch,
-            });
-        }
-    }
     completed_comparison.reconciliation_digest = reconciliation_digest;
     store
-        .complete_review_analysis_publication(scope.clone(), generation, completed_comparison)
+        .complete_review_analysis_publication(
+            scope.clone(),
+            generation,
+            completed_comparison,
+            expected_link,
+        )
         .await?;
     checkpoint(cancellation)?;
     Ok(scope)

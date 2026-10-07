@@ -1074,9 +1074,16 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         generation: String,
         capture: crate::sql::repositories::review_analysis::ReviewComparisonCapture,
+        expected_link: Option<RepositoryProviderLinkRecord>,
     ) -> Result<()> {
         self.call(move |connection| {
-            store::complete_review_analysis_publication(connection, &scope, &generation, &capture)
+            store::complete_review_analysis_publication(
+                connection,
+                &scope,
+                &generation,
+                &capture,
+                expected_link.as_ref(),
+            )
         })
         .await
     }

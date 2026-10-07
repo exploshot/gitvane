@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use diesel::prelude::*;
-use shared_errors::{Error, Result, SavedPrViewRejection};
+use shared_errors::{Error, Result, ReviewRepositoryRejection, SavedPrViewRejection};
 use shared_types::{
     LocalPullRequestId, LocalRepositoryIdentity, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest,
@@ -266,12 +266,27 @@ pub fn complete_review_analysis_publication(
     scope: &ReviewAnalysisScope,
     generation: &str,
     capture: &ReviewComparisonCapture,
+    expected_link: Option<&RepositoryProviderLinkRecord>,
 ) -> Result<()> {
     write_transaction(
         connection,
         PUBLISH_REVIEW_ANALYSIS_OPERATION,
         REVIEW_ANALYSIS_TABLE,
         |connection| {
+            if let Some(expected_link) = expected_link {
+                let current = RepositoryProviderLinkRepository::find_by_provider_repository(
+                    connection,
+                    &expected_link.provider_repository_id,
+                )?;
+                if expected_link.provider_repository_id.as_str()
+                    != scope.provider_repository_id.as_str()
+                    || current.as_ref() != Some(expected_link)
+                {
+                    return Err(Error::ReviewRepository {
+                        reason: ReviewRepositoryRejection::IdentityMismatch,
+                    });
+                }
+            }
             review_analysis::complete_review_analysis_publication(
                 connection, scope, generation, capture,
             )

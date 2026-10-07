@@ -2,7 +2,10 @@
 
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask};
+use base64::Engine;
 use git2::{IndexAddOption, Repository, Signature, WorktreePruneOptions};
+use sha1::Sha1;
+use sha2::{Digest, Sha256, Sha512};
 use shared_errors::{
     Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, WorkerError, WorkerProcessWaitError,
     WorkerResult,
@@ -27,11 +30,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use workspace_runtime::local_checks::{
-    LocalCheckGuest, ReviewDependencySources, WorktreeDirectoryIdentity, classify_wait,
-    finish_check, resolve_local_check_programs, run_local_check_suite,
-    run_local_check_suite_contained, run_local_check_suite_with_backend,
-    run_review_check_suite_contained, run_review_check_suite_with_sources,
-    run_review_check_suite_with_sources_and_checkpoint, unavailable_review_check_suite,
+    LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate, ReviewDependencySources,
+    WorktreeDirectoryIdentity, classify_wait, finish_check, resolve_local_check_programs,
+    run_local_check_suite, run_local_check_suite_contained, run_local_check_suite_with_backend,
+    run_review_check_suite_contained, run_review_check_suite_contained_with_gate,
+    run_review_check_suite_with_sources, run_review_check_suite_with_sources_and_checkpoint,
+    unavailable_review_check_suite,
 };
 
 const PR_ID: &str = "fixture-pr";
@@ -63,6 +67,27 @@ const GUEST_WORKTREE_PREFIX: &str = "/worktree/";
 const TEST_REGISTRY_ID: &str = "index.crates.io-fixture";
 const TEST_CRATE: &str = "serde-1.0.0";
 const UNRELATED_CRATE: &str = "other-1.0.0";
+
+struct CleanupUnavailableGate {
+    path: PathBuf,
+}
+
+impl LocalCheckMutationGate for CleanupUnavailableGate {
+    fn create<'a>(
+        &'a self,
+        repo_path: &'a str,
+        head_oid: &'a str,
+    ) -> LocalCheckMutationFuture<'a, git_engine::LocalCheckWorktree> {
+        Box::pin(async move { git_engine::create_local_check_worktree(repo_path, head_oid) })
+    }
+
+    fn remove(&self, worktree: git_engine::LocalCheckWorktree) -> LocalCheckMutationFuture<'_, ()> {
+        Box::pin(async move {
+            worktree.remove()?;
+            Err(Error::RepositoryPathUnavailable { path: self.path.clone() })
+        })
+    }
+}
 
 fn guest_frame(payload: &[u8]) -> Vec<u8> {
     let mut frame = u32::try_from(payload.len()).expect("frame length").to_be_bytes().to_vec();
@@ -237,6 +262,7 @@ const GUEST_DEPENDENCY_EXIT: i32 = 126;
 const GUEST_COMMAND_EXIT: i32 = 127;
 const SHIM_EXECUTABLE_MODE: u32 = 0o700;
 const NPM_SHIM: &str = "#!/bin/sh\ncase \"$1\" in\n  ls) case \"$PWD\" in */packages/fixture-helper) true ;; *) test -L node_modules/fixture-helper && test -f node_modules/fixture-helper/index.js ;; esac ;;\n  run) test \"$2\" = lint && case \"$PWD\" in */packages/fixture-helper) printf 'npm helper lint executed\\n' ;; *) grep -q 'exports.answer = 42' node_modules/fixture-helper/index.js && printf 'npm lint executed\\n' && printf 'exports.answer = 0\\n' > node_modules/fixture-helper/index.js ;; esac ;;\n  *) false ;;\nesac\n";
+const NPM_REGISTRY_SHIM: &str = "#!/bin/sh\ncase \"$1\" in\n  ci) test \"$2\" = --offline && test \"$3\" = --ignore-scripts && test \"$4\" = --cache && test -d \"$5/_cacache/content-v2\" ;;\n  ls) test \"$2\" = --offline ;;\n  run) test \"$2\" = lint && printf 'registry lint executed\\n' ;;\n  *) false ;;\nesac\n";
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -342,8 +368,14 @@ async fn review_start_schedules_every_manifest_and_propagates_failure() {
     let fixture = Fixture::with_files(&[
         ("one/Cargo.toml", "[package]\nname = 'one'\nversion = '1.0.0'\n"),
         ("two/Cargo.toml", "[package]\nname = 'two'\nversion = '1.0.0'\n"),
-        ("one/package.json", "{\"name\":\"one\",\"version\":\"1.0.0\"}"),
-        ("two/package.json", "{\"name\":\"two\",\"version\":\"1.0.0\"}"),
+        (
+            "one/package.json",
+            "{\"name\":\"one\",\"version\":\"1.0.0\",\"scripts\":{\"lint\":\"true\"}}",
+        ),
+        (
+            "two/package.json",
+            "{\"name\":\"two\",\"version\":\"1.0.0\",\"scripts\":{\"lint\":\"true\"}}",
+        ),
     ]);
     let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::FailSecondPackage);
     let outcome = run_review_check_suite_contained(
@@ -472,6 +504,30 @@ async fn local_check_worktree_creation_failure_is_unavailable() {
     assert_eq!(run.checks.len(), 1);
     assert!(matches!(run.checks[0].status, LocalCheckStatus::Unavailable { .. }));
     assert!(guest.launches.lock().expect("launches").is_empty());
+}
+
+#[tokio::test]
+async fn local_check_cleanup_path_loss_is_unavailable() {
+    let fixture = Fixture::new();
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let gate = CleanupUnavailableGate { path: fixture.path().to_path_buf() };
+    let outcome = run_review_check_suite_contained_with_gate(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.script_definition("custom", "true", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+        &|| Ok(()),
+        &gate,
+    )
+    .await
+    .expect("typed check report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    assert_eq!(run.checks.len(), BUILTIN_LOCAL_CHECK_RESULTS + 1);
+    assert!(matches!(run.checks[4].status, LocalCheckStatus::Unavailable { .. }));
+    assert_eq!(fixture.worktree_count(), 0);
 }
 
 #[tokio::test]
@@ -701,12 +757,159 @@ async fn npm_lint_refuses_unverified_registry_package_from_active_checkout() {
         panic!("expected review report");
     };
     let lint = run.checks.iter().find(|check| check.name == "npm-lint").expect("npm lint");
-    assert!(matches!(lint.status, LocalCheckStatus::Unavailable { .. }));
+    assert!(matches!(
+        &lint.status,
+        LocalCheckStatus::Unavailable { reason }
+            if reason.contains("fixture-helper") && reason.contains("integrity")
+    ));
     assert!(guest.launches.lock().expect("launches").is_empty());
     assert_eq!(
         fs::read_to_string(installed.join("index.js")).expect("installed package"),
         "exports.answer = 0\n"
     );
+}
+
+#[tokio::test]
+async fn npm_lint_uses_only_integrity_verified_offline_cache_tarballs() {
+    const TARBALL: &[u8] = b"verified fixture tarball";
+    const CORRUPTED_TARBALL: &[u8] = b"corrupted fixture tarball";
+    const PACKAGE: &str = "fixture-helper";
+    const RESOLVED: &str = "https://registry.npmjs.org/fixture-helper/-/fixture-helper-1.0.0.tgz";
+    for (algorithm, digest) in
+        [("sha512", Sha512::digest(TARBALL).to_vec()), ("sha1", Sha1::digest(TARBALL).to_vec())]
+    {
+        let integrity =
+            format!("{algorithm}-{}", base64::engine::general_purpose::STANDARD.encode(&digest));
+        let digest_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let lock = serde_json::json!({
+            "name": "fixture",
+            "version": "1.0.0",
+            "lockfileVersion": 3,
+            "packages": {
+                "": {"dependencies": {"fixture-helper": "1.0.0"}},
+                "node_modules/fixture-helper": {
+                    "version": "1.0.0",
+                    "resolved": RESOLVED,
+                    "integrity": integrity
+                }
+            }
+        })
+        .to_string();
+        for (cache_case, tarball) in
+            [("matching", Some(TARBALL)), ("corrupted", Some(CORRUPTED_TARBALL)), ("missing", None)]
+        {
+            let mut fixture = Fixture::with_files(&[
+                (
+                    "package.json",
+                    r#"{"name":"fixture","version":"1.0.0","scripts":{"lint":"true"},"dependencies":{"fixture-helper":"1.0.0"}}"#,
+                ),
+                ("package-lock.json", &lock),
+                ("bin/npm", NPM_REGISTRY_SHIM),
+            ]);
+            let shim = fixture.path().join("bin/npm");
+            let mut permissions = fs::metadata(&shim).expect("npm shim").permissions();
+            permissions.set_mode(SHIM_EXECUTABLE_MODE);
+            fs::set_permissions(&shim, permissions).expect("executable npm shim");
+            fixture.commit_all();
+            let cache = tempfile::tempdir().expect("npm cache root");
+            let content = cache
+                .path()
+                .join("_cacache/content-v2")
+                .join(algorithm)
+                .join(&digest_hex[..2])
+                .join(&digest_hex[2..4])
+                .join(&digest_hex[4..]);
+            if let Some(tarball) = tarball {
+                fs::create_dir_all(content.parent().expect("cache parent"))
+                    .expect("cache directory");
+                fs::write(&content, tarball).expect("cache tarball");
+            }
+            let installed = fixture.path().join("node_modules/fixture-helper/index.js");
+            fs::create_dir_all(installed.parent().expect("installed parent"))
+                .expect("installed directory");
+            fs::write(&installed, "tampered host copy").expect("installed host copy");
+            let sources =
+                ReviewDependencySources::new(None).with_npm_cache(cache.path().to_path_buf());
+            let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::ExecuteLint);
+            let outcome = run_review_check_suite_with_sources(
+                fixture.path().to_str().expect("fixture path"),
+                PR_ID,
+                &fixture.head_oid,
+                Vec::new(),
+                Some(&guest),
+                &sources,
+            )
+            .await
+            .expect("npm cache review");
+            let RunLocalChecksOutcome::Started { run } = outcome else {
+                panic!("expected review report");
+            };
+            let lint = run.checks.iter().find(|check| check.name == "npm-lint").expect("npm lint");
+            if cache_case != "matching" {
+                assert!(matches!(
+                    &lint.status,
+                    LocalCheckStatus::Unavailable { reason } if reason.contains(PACKAGE)
+                ));
+                assert!(guest.launches.lock().expect("launches").is_empty());
+            } else {
+                assert_eq!(lint.status, LocalCheckStatus::Passed);
+                assert!(lint.output_excerpt.contains("registry lint executed"));
+                let launches = guest.launches.lock().expect("launches");
+                assert_eq!(launches.len(), 1);
+                assert!(
+                    launches[0][1].to_string_lossy().contains("npm ci --offline --ignore-scripts")
+                );
+                let staged = guest.staged_npm.lock().expect("staged npm cache");
+                assert_eq!(staged.len(), 1);
+                assert!(staged[0].contains(&PathBuf::from(format!(
+                    "_cacache/content-v2/{algorithm}/{}/{}/{}",
+                    &digest_hex[..2],
+                    &digest_hex[2..4],
+                    &digest_hex[4..]
+                ))));
+                let cache_key = format!("make-fetch-happen:request-cache:{RESOLVED}");
+                let key_hash = Sha256::digest(cache_key.as_bytes())
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                assert!(staged[0].contains(&PathBuf::from(format!(
+                    "_cacache/index-v5/{}/{}/{}",
+                    &key_hash[..2],
+                    &key_hash[2..4],
+                    &key_hash[4..]
+                ))));
+            }
+            assert_eq!(fs::read_to_string(&installed).expect("host copy"), "tampered host copy");
+            assert_eq!(fixture.worktree_count(), 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn npm_manifest_without_lint_script_is_unavailable_without_guest_launch() {
+    let fixture = Fixture::with_files(&[(
+        "package.json",
+        r#"{"name":"fixture","version":"1.0.0","scripts":{"test":"true"}}"#,
+    )]);
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let outcome = run_review_check_suite_contained(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+    )
+    .await
+    .expect("review report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    let lint = run.checks.iter().find(|check| check.name == "npm-lint").expect("npm lint");
+    assert!(matches!(
+        &lint.status,
+        LocalCheckStatus::Unavailable { reason } if reason.contains("no lint script")
+    ));
+    assert!(guest.launches.lock().expect("launches").is_empty());
 }
 
 #[tokio::test]
@@ -1029,6 +1232,7 @@ struct FakeGuest {
     stop_gate: Arc<Notify>,
     attempted: Arc<AtomicBool>,
     staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
+    staged_npm: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
 
 impl FakeGuest {
@@ -1041,6 +1245,7 @@ impl FakeGuest {
             stop_gate: Arc::new(Notify::new()),
             attempted: Arc::new(AtomicBool::new(false)),
             staged_cargo: Arc::new(Mutex::new(Vec::new())),
+            staged_npm: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -1062,6 +1267,7 @@ impl LocalCheckGuest for FakeGuest {
             stop_gate: Arc::clone(&self.stop_gate),
             attempted: Arc::clone(&self.attempted),
             staged_cargo: Arc::clone(&self.staged_cargo),
+            staged_npm: Arc::clone(&self.staged_npm),
         }))
     }
 }
@@ -1073,6 +1279,7 @@ struct FakeBackend {
     stop_gate: Arc<Notify>,
     attempted: Arc<AtomicBool>,
     staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
+    staged_npm: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
 
 impl ContainedWorkerBackend for FakeBackend {
@@ -1104,6 +1311,13 @@ impl ContainedWorkerBackend for FakeBackend {
             let mut entries = BTreeSet::new();
             collect_cache_paths(&cargo, &cargo, &mut entries);
             self.staged_cargo.lock().expect("staged Cargo cache").push(entries);
+        }
+        let npm = launch.worktree().join(".gitvane-check-deps/npm-cache");
+        if npm.is_dir() {
+            assert!(!launch.worktree().join("node_modules").exists());
+            let mut entries = BTreeSet::new();
+            collect_cache_paths(&npm, &npm, &mut entries);
+            self.staged_npm.lock().expect("staged npm cache").push(entries);
         }
         let session = FakeSession {
             mode: self.mode,

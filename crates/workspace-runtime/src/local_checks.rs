@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::future::Future;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -12,8 +14,12 @@ use agents::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, start_owned_contained_worker,
 };
+use base64::Engine;
 use dependency_insights::revision;
 use serde::Deserialize;
+use sha1::Sha1;
+use sha2::digest::DynDigest;
+use sha2::{Digest, Sha256, Sha512};
 use shared_errors::{Error, MicroVmStage, WorkerError};
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
@@ -48,6 +54,7 @@ const CARGO_LINT_CHECK: &str = "cargo-lint";
 const NPM_LINT_CHECK: &str = "npm-lint";
 const CARGO_LINT_SCRIPT: &str = "cd \"$3\" || exit \"$2\"; CARGO_HOME=\"$1\" cargo metadata --locked --offline --format-version 1 >/dev/null 2>&1 || exit \"$2\"; exec 2>&1; printf '%s\\n' \"$4\"; CARGO_HOME=\"$1\" cargo clippy --locked --offline -- -D warnings";
 const NPM_LINT_SCRIPT: &str = "cd \"$2\" || exit \"$1\"; npm ls --offline --all >/dev/null 2>&1 || exit \"$1\"; exec 2>&1; printf '%s\\n' \"$3\"; npm run lint";
+const NPM_REGISTRY_LINT_SCRIPT: &str = "cd \"$3\" || exit \"$2\"; npm ci --offline --ignore-scripts --cache \"$1\" >/dev/null 2>&1 || exit \"$2\"; exec 2>&1; printf '%s\\n' \"$4\"; npm run lint";
 const DEPENDENCY_COPY_DIRECTORY: &str = ".gitvane-check-deps";
 const CARGO_HOME_DIRECTORY: &str = "cargo";
 const CARGO_REGISTRY_DIRECTORY: &str = "registry";
@@ -73,6 +80,21 @@ const NODE_MODULES_DIRECTORY: &str = "node_modules";
 const NPM_LOCK_FILE: &str = "package-lock.json";
 const NPM_SHRINKWRAP_FILE: &str = "npm-shrinkwrap.json";
 const NPM_LOCAL_SOURCE_PREFIX: &str = "file:";
+const NPM_REGISTRY_SOURCE_PREFIX: &str = "https://registry.npmjs.org/";
+const NPM_CACHE_ENVIRONMENT: &str = "NPM_CONFIG_CACHE";
+const NPM_CACHE_DIRECTORY: &str = "npm-cache";
+const NPM_CONTENT_DIRECTORY: &str = "_cacache/content-v2";
+const NPM_INDEX_DIRECTORY: &str = "_cacache/index-v5";
+const NPM_CACHE_KEY_PREFIX: &str = "make-fetch-happen:request-cache:";
+const NPM_SHA512_PREFIX: &str = "sha512-";
+const NPM_SHA1_PREFIX: &str = "sha1-";
+const NPM_SHA512_ALGORITHM: &str = "sha512";
+const NPM_SHA1_ALGORITHM: &str = "sha1";
+const NPM_INTEGRITY_BYTES: usize = 64;
+const NPM_SHA1_INTEGRITY_BYTES: usize = 20;
+const NPM_CACHE_INDEX_PREFIX_BYTES: usize = 2;
+const NPM_CACHE_INDEX_SECOND_BYTES: usize = 4;
+const NPM_CACHE_COPY_CHUNK_BYTES: usize = 8192;
 const NPM_LOCK_VERSION_MIN: u64 = 2;
 const NPM_LOCK_VERSION_MAX: u64 = 3;
 const GUEST_WORKTREE_DIRECTORY: &str = "/worktree";
@@ -94,15 +116,22 @@ const DEPENDENCY_UNAVAILABLE: &str = "dependency resolution is unavailable";
 const LINTER_UNAVAILABLE: &str = "linter is unavailable in the contained guest";
 const VM_UNAVAILABLE: &str = "contained guest is unavailable";
 const CARGO_CACHE_UNAVAILABLE: &str = "Cargo dependency cache is unavailable";
-const NODE_MODULES_UNAVAILABLE: &str = "installed node_modules are unavailable";
+const NODE_MODULES_UNAVAILABLE: &str = "npm dependencies are unavailable";
+const NPM_LINT_SCRIPT_MISSING: &str = "reviewed package has no lint script";
 
 pub struct ReviewDependencySources {
     cargo_home: Option<PathBuf>,
+    npm_cache: Option<PathBuf>,
 }
 
 impl ReviewDependencySources {
     pub fn new(cargo_home: Option<PathBuf>) -> Self {
-        Self { cargo_home }
+        Self { cargo_home, npm_cache: None }
+    }
+
+    pub fn with_npm_cache(mut self, npm_cache: PathBuf) -> Self {
+        self.npm_cache = Some(npm_cache);
+        self
     }
 
     fn from_environment() -> Self {
@@ -110,7 +139,10 @@ impl ReviewDependencySources {
             std::env::var_os(CARGO_HOME_ENVIRONMENT).map(PathBuf::from).or_else(|| {
                 std::env::var_os(HOME_ENVIRONMENT).map(|home| PathBuf::from(home).join(".cargo"))
             });
-        Self::new(cargo_home)
+        let npm_cache = std::env::var_os(NPM_CACHE_ENVIRONMENT).map(PathBuf::from).or_else(|| {
+            std::env::var_os(HOME_ENVIRONMENT).map(|home| PathBuf::from(home).join(".npm"))
+        });
+        Self { cargo_home, npm_cache }
     }
 }
 
@@ -118,7 +150,7 @@ impl ReviewDependencySources {
 enum ReviewDependencies {
     None,
     Cargo { registry: bool, git: bool },
-    Npm,
+    Npm { registry: bool },
     Unknown,
 }
 
@@ -150,6 +182,12 @@ struct ReviewNpmLock {
 struct ReviewNpmPackage {
     link: Option<bool>,
     resolved: Option<String>,
+    integrity: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ReviewNpmManifest {
+    scripts: Option<BTreeMap<String, String>>,
 }
 
 struct BackendGuest {
@@ -175,6 +213,18 @@ pub trait LocalCheckGuest: Send + Sync {
         &self,
         worktree_directory: Arc<File>,
     ) -> Result<Arc<dyn ContainedWorkerBackend>, Error>;
+}
+
+pub type LocalCheckMutationFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
+
+pub trait LocalCheckMutationGate: Send + Sync {
+    fn create<'a>(
+        &'a self,
+        repo_path: &'a str,
+        head_oid: &'a str,
+    ) -> LocalCheckMutationFuture<'a, git_engine::LocalCheckWorktree>;
+    fn remove(&self, worktree: git_engine::LocalCheckWorktree) -> LocalCheckMutationFuture<'_, ()>;
 }
 
 pub struct ResolvedLocalCheck {
@@ -335,7 +385,7 @@ pub async fn run_local_check_suite_contained(
     let mut results = Vec::with_capacity(checks.len());
     for check in checks {
         results.push(
-            run_one(repo_path, head_oid, check.definition, check.program, guest, None, None)
+            run_one(repo_path, head_oid, check.definition, check.program, guest, None, None, None)
                 .await?,
         );
     }
@@ -369,7 +419,7 @@ pub async fn run_review_check_suite_contained_with_checkpoint(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RunLocalChecksOutcome, Error> {
     let sources = ReviewDependencySources::from_environment();
-    run_review_check_suite_with_sources_and_checkpoint(
+    run_review_check_suite_with_sources_and_gate(
         repo_path,
         pr_id,
         head_oid,
@@ -377,6 +427,30 @@ pub async fn run_review_check_suite_contained_with_checkpoint(
         guest,
         &sources,
         checkpoint,
+        None,
+    )
+    .await
+}
+
+pub async fn run_review_check_suite_contained_with_gate(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Option<&dyn LocalCheckGuest>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    gate: &dyn LocalCheckMutationGate,
+) -> Result<RunLocalChecksOutcome, Error> {
+    let sources = ReviewDependencySources::from_environment();
+    run_review_check_suite_with_sources_and_gate(
+        repo_path,
+        pr_id,
+        head_oid,
+        definitions,
+        guest,
+        &sources,
+        checkpoint,
+        Some(gate),
     )
     .await
 }
@@ -429,6 +503,29 @@ pub async fn run_review_check_suite_with_sources_and_checkpoint(
     sources: &ReviewDependencySources,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RunLocalChecksOutcome, Error> {
+    run_review_check_suite_with_sources_and_gate(
+        repo_path,
+        pr_id,
+        head_oid,
+        definitions,
+        guest,
+        sources,
+        checkpoint,
+        None,
+    )
+    .await
+}
+
+async fn run_review_check_suite_with_sources_and_gate(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Option<&dyn LocalCheckGuest>,
+    sources: &ReviewDependencySources,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    gate: Option<&dyn LocalCheckMutationGate>,
+) -> Result<RunLocalChecksOutcome, Error> {
     validate_review_definitions(pr_id, head_oid, &definitions)?;
     let started_at = timestamp()?;
     let mut results = Vec::with_capacity(BUILTIN_LOCAL_CHECK_RESULTS + definitions.len());
@@ -450,7 +547,7 @@ pub async fn run_review_check_suite_with_sources_and_checkpoint(
                     .iter()
                     .map(|manifest| {
                         let source = match &insights {
-                            Ok(rows) => review_dependencies(ecosystem, manifest, rows),
+                            Ok(rows) => review_dependencies(ecosystem, manifest, rows, &documents),
                             Err(_) => ReviewDependencies::Unknown,
                         };
                         (manifest.to_string(), source)
@@ -469,12 +566,35 @@ pub async fn run_review_check_suite_with_sources_and_checkpoint(
                 };
                 for manifest in manifests {
                     checkpoint()?;
+                    if ecosystem == Ecosystem::Npm {
+                        let document = documents.get(manifest).ok_or_else(|| {
+                            Error::Validation { reason: REVIEW_DOCUMENT_MISSING.to_owned() }
+                        })?;
+                        let has_lint_script = serde_json::from_slice::<ReviewNpmManifest>(document)
+                            .ok()
+                            .and_then(|manifest| manifest.scripts)
+                            .is_some_and(|scripts| {
+                                scripts.get("lint").is_some_and(|script| !script.trim().is_empty())
+                            });
+                        if !has_lint_script {
+                            let result = unavailable(lint_name, NPM_LINT_SCRIPT_MISSING);
+                            append_excerpt(
+                                &mut lint.output_excerpt,
+                                &format!("{}: {:?}\n", manifest, result.status),
+                            );
+                            if matches!(lint.status, LocalCheckStatus::Passed) {
+                                lint.status = result.status;
+                            }
+                            continue;
+                        }
+                    }
                     let directory = manifest.rsplit_once('/').map_or(".", |(parent, _)| parent);
                     let source = needs.get(manifest).copied().ok_or_else(|| Error::Validation {
                         reason: INVALID_DEFINITIONS.to_owned(),
                     })?;
                     let result = run_review_linter(
                         repo_path, head_oid, lint_name, script, directory, guest, sources, source,
+                        gate,
                     )
                     .await?;
                     append_excerpt(
@@ -520,7 +640,9 @@ pub async fn run_review_check_suite_with_sources_and_checkpoint(
             results.push(unavailable(&name, LINTER_UNAVAILABLE));
             continue;
         }
-        results.push(run_one(repo_path, head_oid, definition, program, guest, None, None).await?);
+        results.push(
+            run_one(repo_path, head_oid, definition, program, guest, None, None, gate).await?,
+        );
     }
     Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
 }
@@ -652,6 +774,7 @@ fn review_dependencies(
     ecosystem: Ecosystem,
     manifest: &str,
     insights: &[DependencyInsight],
+    documents: &BTreeMap<String, Vec<u8>>,
 ) -> ReviewDependencies {
     let sources = insights
         .iter()
@@ -672,11 +795,41 @@ fn review_dependencies(
         }
         Ecosystem::Npm => {
             if !sources.is_empty() {
-                ReviewDependencies::Npm
+                ReviewDependencies::Npm {
+                    registry: sources.contains(&PackageSource::Registry)
+                        || reviewed_npm_registry_package(manifest, documents),
+                }
             } else {
                 ReviewDependencies::None
             }
         }
+    }
+}
+
+fn reviewed_npm_registry_package(manifest: &str, documents: &BTreeMap<String, Vec<u8>>) -> bool {
+    let mut directory = manifest.rsplit_once('/').map_or("", |(directory, _)| directory);
+    loop {
+        for file in [NPM_SHRINKWRAP_FILE, NPM_LOCK_FILE] {
+            let path =
+                if directory.is_empty() { file.to_owned() } else { format!("{directory}/{file}") };
+            if let Some(bytes) = documents.get(&path) {
+                return serde_json::from_slice::<ReviewNpmLock>(bytes).is_ok_and(|lock| {
+                    lock.packages.values().any(|package| {
+                        package.resolved.as_deref().is_some_and(|resolved| {
+                            resolved.starts_with(NPM_REGISTRY_SOURCE_PREFIX)
+                        })
+                    })
+                });
+            }
+        }
+        let Some((parent, _)) = directory.rsplit_once('/') else {
+            if directory.is_empty() {
+                return false;
+            }
+            directory = "";
+            continue;
+        };
+        directory = parent;
     }
 }
 
@@ -689,6 +842,7 @@ async fn run_review_linter(
     guest: Option<&dyn LocalCheckGuest>,
     sources: &ReviewDependencySources,
     dependencies: ReviewDependencies,
+    gate: Option<&dyn LocalCheckMutationGate>,
 ) -> Result<LocalCheckResult, Error> {
     if matches!(dependencies, ReviewDependencies::Unknown) {
         return Ok(unavailable(name, DEPENDENCY_UNAVAILABLE));
@@ -702,11 +856,20 @@ async fn run_review_linter(
     if !valid_guest_program(&program) {
         return Ok(unavailable(name, LINTER_UNAVAILABLE));
     }
+    let script = if matches!(dependencies, ReviewDependencies::Npm { registry: true }) {
+        NPM_REGISTRY_LINT_SCRIPT
+    } else {
+        script
+    };
     let mut args =
         vec![GUEST_SCRIPT_OPTION.to_owned(), script.to_owned(), GUEST_SHELL_NAME.to_owned()];
     if matches!(dependencies, ReviewDependencies::Cargo { .. }) {
         args.push(format!(
             "{GUEST_WORKTREE_DIRECTORY}/{DEPENDENCY_COPY_DIRECTORY}/{CARGO_HOME_DIRECTORY}"
+        ));
+    } else if matches!(dependencies, ReviewDependencies::Npm { registry: true }) {
+        args.push(format!(
+            "{GUEST_WORKTREE_DIRECTORY}/{DEPENDENCY_COPY_DIRECTORY}/{NPM_CACHE_DIRECTORY}"
         ));
     }
     args.push(GUEST_DEPENDENCY_UNAVAILABLE_EXIT_CODE.to_string());
@@ -727,6 +890,7 @@ async fn run_review_linter(
         guest,
         Some(sources),
         Some((directory, dependencies)),
+        gate,
     )
     .await?;
     let marker = format!("{LINTER_STARTED_MARKER}\n");
@@ -737,7 +901,7 @@ async fn run_review_linter(
     {
         let reason = match dependencies {
             ReviewDependencies::Cargo { .. } => CARGO_CACHE_UNAVAILABLE,
-            ReviewDependencies::Npm => NODE_MODULES_UNAVAILABLE,
+            ReviewDependencies::Npm { .. } => NODE_MODULES_UNAVAILABLE,
             ReviewDependencies::None | ReviewDependencies::Unknown => DEPENDENCY_UNAVAILABLE,
         };
         result.status = LocalCheckStatus::Unavailable { reason: reason.to_owned() };
@@ -798,8 +962,13 @@ async fn run_one(
     guest: &dyn LocalCheckGuest,
     sources: Option<&ReviewDependencySources>,
     dependencies: Option<(&str, ReviewDependencies)>,
+    gate: Option<&dyn LocalCheckMutationGate>,
 ) -> Result<LocalCheckResult, Error> {
-    let worktree = match git_engine::create_local_check_worktree(repo_path, head_oid) {
+    let creation = match gate {
+        Some(gate) => gate.create(repo_path, head_oid).await,
+        None => git_engine::create_local_check_worktree(repo_path, head_oid),
+    };
+    let worktree = match creation {
         Ok(worktree) => worktree,
         Err(_) => return Ok(unavailable(&definition.name, CHECK_WORKTREE_UNAVAILABLE)),
     };
@@ -807,18 +976,19 @@ async fn run_one(
         && let Err(reason) =
             prepare_review_dependencies(worktree.path(), sources, directory, dependencies)
     {
-        return finish_check(Ok(unavailable(&definition.name, reason)), worktree.remove());
+        return finish_local_check(
+            &definition.name,
+            Ok(unavailable(&definition.name, &reason)),
+            remove_local_check(gate, worktree).await,
+        );
     }
     let identity = match WorktreeDirectoryIdentity::capture(worktree.path()) {
         Ok(identity) => identity,
-        Err(error) => {
-            return finish_check(
-                Err(Error::Repo {
-                    operation: TASK,
-                    path: Some(worktree.path().to_path_buf()),
-                    detail: error.to_string(),
-                }),
-                worktree.remove(),
+        Err(_) => {
+            return finish_local_check(
+                &definition.name,
+                Ok(unavailable(&definition.name, CHECK_WORKTREE_UNAVAILABLE)),
+                remove_local_check(gate, worktree).await,
             );
         }
     };
@@ -829,8 +999,33 @@ async fn run_one(
         return result;
     }
     let executed = result?;
-    let cleanup = worktree.remove();
-    finish_check(Ok(executed), cleanup)
+    let cleanup = remove_local_check(gate, worktree).await;
+    finish_local_check(&definition.name, Ok(executed), cleanup)
+}
+
+fn finish_local_check(
+    name: &str,
+    result: Result<LocalCheckResult, Error>,
+    cleanup: Result<(), Error>,
+) -> Result<LocalCheckResult, Error> {
+    match cleanup {
+        Err(
+            Error::RepositoryPathUnavailable { .. }
+            | Error::RepositoryNotInSession { .. }
+            | Error::Repo { .. },
+        ) => Ok(unavailable(name, CHECK_WORKTREE_UNAVAILABLE)),
+        other => finish_check(result, other),
+    }
+}
+
+async fn remove_local_check(
+    gate: Option<&dyn LocalCheckMutationGate>,
+    worktree: git_engine::LocalCheckWorktree,
+) -> Result<(), Error> {
+    match gate {
+        Some(gate) => gate.remove(worktree).await,
+        None => worktree.remove(),
+    }
 }
 
 fn prepare_review_dependencies(
@@ -838,26 +1033,34 @@ fn prepare_review_dependencies(
     sources: &ReviewDependencySources,
     directory: &str,
     dependencies: ReviewDependencies,
-) -> Result<(), &'static str> {
+) -> Result<(), String> {
     let mut budget = CopyBudget { bytes: 0, entries: 0 };
     match dependencies {
         ReviewDependencies::Cargo { registry, git } => {
             let destination = worktree.join(DEPENDENCY_COPY_DIRECTORY);
-            fs::create_dir(&destination).map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
+            fs::create_dir(&destination).map_err(|_| CARGO_CACHE_UNAVAILABLE.to_owned())?;
             let cargo = destination.join(CARGO_HOME_DIRECTORY);
-            fs::create_dir(&cargo).map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
+            fs::create_dir(&cargo).map_err(|_| CARGO_CACHE_UNAVAILABLE.to_owned())?;
             if registry || git {
-                let home = sources.cargo_home.as_ref().ok_or(CARGO_CACHE_UNAVAILABLE)?;
+                let home = sources.cargo_home.as_ref().ok_or(CARGO_CACHE_UNAVAILABLE.to_owned())?;
                 stage_review_cargo_dependencies(worktree, directory, home, &cargo, &mut budget)
-                    .map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
+                    .map_err(|_| CARGO_CACHE_UNAVAILABLE.to_owned())?;
             }
         }
-        ReviewDependencies::Npm => {
-            stage_review_npm_dependencies(worktree, directory, &mut budget)
-                .map_err(|_| NODE_MODULES_UNAVAILABLE)?;
+        ReviewDependencies::Npm { registry } => {
+            let mut reason = NODE_MODULES_UNAVAILABLE.to_owned();
+            stage_review_npm_dependencies(
+                worktree,
+                directory,
+                sources,
+                registry,
+                &mut budget,
+                &mut reason,
+            )
+            .map_err(|_| reason)?;
         }
         ReviewDependencies::None => {}
-        ReviewDependencies::Unknown => return Err(DEPENDENCY_UNAVAILABLE),
+        ReviewDependencies::Unknown => return Err(DEPENDENCY_UNAVAILABLE.to_owned()),
     }
     Ok(())
 }
@@ -912,8 +1115,16 @@ fn stage_review_cargo_dependencies(
 fn stage_review_npm_dependencies(
     worktree: &Path,
     directory: &str,
+    sources: &ReviewDependencySources,
+    registry: bool,
     budget: &mut CopyBudget,
+    reason: &mut String,
 ) -> Result<(), ()> {
+    if registry {
+        let destination = worktree.join(DEPENDENCY_COPY_DIRECTORY);
+        fs::create_dir(&destination).map_err(|_| ())?;
+        fs::create_dir(destination.join(NPM_CACHE_DIRECTORY)).map_err(|_| ())?;
+    }
     let relative = Path::new(directory);
     if relative.is_absolute()
         || !relative
@@ -968,11 +1179,36 @@ fn stage_review_npm_dependencies(
         if !target.components().any(|component| component.as_os_str() == NODE_MODULES_DIRECTORY) {
             continue;
         }
-        let resolved = package.resolved.ok_or(())?;
+        let Some(resolved) = package.resolved else {
+            *reason = format!("npm package {name} has no lockfile resolution");
+            return Err(());
+        };
         let linked = package.link == Some(true);
+        if resolved.starts_with(NPM_REGISTRY_SOURCE_PREFIX) && !linked {
+            let Some(integrity) = package.integrity else {
+                *reason = format!("npm package {name} has no lockfile integrity");
+                return Err(());
+            };
+            let Some(cache) = sources.npm_cache.as_deref() else {
+                *reason = format!("npm package {name} is missing from the local cache");
+                return Err(());
+            };
+            if stage_npm_registry_package(cache, worktree, &resolved, &integrity, budget).is_err() {
+                *reason = format!("npm package {name} has no verified local cache tarball");
+                return Err(());
+            }
+            staged = staged.checked_add(1).ok_or(())?;
+            continue;
+        }
         let source = match package.link {
             Some(true) => resolved.as_str(),
-            Some(false) | None => resolved.strip_prefix(NPM_LOCAL_SOURCE_PREFIX).ok_or(())?,
+            Some(false) | None => {
+                let Some(source) = resolved.strip_prefix(NPM_LOCAL_SOURCE_PREFIX) else {
+                    *reason = format!("npm package {name} has an unavailable source");
+                    return Err(());
+                };
+                source
+            }
         };
         let source = Path::new(source);
         if source.is_absolute() {
@@ -987,6 +1223,10 @@ fn stage_review_npm_dependencies(
         {
             return Err(());
         }
+        if registry {
+            staged = staged.checked_add(1).ok_or(())?;
+            continue;
+        }
         let destination = prepare_npm_destination(&lock_root, target)?;
         if linked {
             validate_dependency_directory(&source, budget)?;
@@ -998,6 +1238,94 @@ fn stage_review_npm_dependencies(
         staged = staged.checked_add(1).ok_or(())?;
     }
     if staged == 0 { Err(()) } else { Ok(()) }
+}
+
+fn stage_npm_registry_package(
+    cache: &Path,
+    worktree: &Path,
+    resolved: &str,
+    integrity: &str,
+    budget: &mut CopyBudget,
+) -> Result<(), ()> {
+    let integrity = integrity
+        .split_ascii_whitespace()
+        .find(|entry| entry.starts_with(NPM_SHA512_PREFIX))
+        .or_else(|| {
+            integrity.split_ascii_whitespace().find(|entry| entry.starts_with(NPM_SHA1_PREFIX))
+        })
+        .ok_or(())?;
+    let (algorithm, encoded, expected_bytes) =
+        if let Some(encoded) = integrity.strip_prefix(NPM_SHA512_PREFIX) {
+            (NPM_SHA512_ALGORITHM, encoded, NPM_INTEGRITY_BYTES)
+        } else if let Some(encoded) = integrity.strip_prefix(NPM_SHA1_PREFIX) {
+            (NPM_SHA1_ALGORITHM, encoded, NPM_SHA1_INTEGRITY_BYTES)
+        } else {
+            return Err(());
+        };
+    let digest = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_| ())?;
+    if digest.len() != expected_bytes {
+        return Err(());
+    }
+    let digest_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let relative = Path::new(NPM_CONTENT_DIRECTORY)
+        .join(algorithm)
+        .join(&digest_hex[..NPM_CACHE_INDEX_PREFIX_BYTES])
+        .join(&digest_hex[NPM_CACHE_INDEX_PREFIX_BYTES..NPM_CACHE_INDEX_SECOND_BYTES])
+        .join(&digest_hex[NPM_CACHE_INDEX_SECOND_BYTES..]);
+    let staged_cache = worktree.join(DEPENDENCY_COPY_DIRECTORY).join(NPM_CACHE_DIRECTORY);
+    let destination = staged_cache.join(&relative);
+    if !destination.exists() {
+        fs::create_dir_all(destination.parent().ok_or(())?).map_err(|_| ())?;
+        copy_dependency_file(&cache.join(&relative), &destination, budget)?;
+    }
+    let mut file = File::open(&destination).map_err(|_| ())?;
+    let mut hasher: Box<dyn DynDigest> = if algorithm == NPM_SHA512_ALGORITHM {
+        Box::new(Sha512::new())
+    } else {
+        Box::new(Sha1::new())
+    };
+    let mut buffer = [0_u8; NPM_CACHE_COPY_CHUNK_BYTES];
+    loop {
+        let read = file.read(&mut buffer).map_err(|_| ())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let observed = hasher.finalize();
+    if observed.as_ref() != digest.as_slice() {
+        return Err(());
+    }
+    let key = format!("{NPM_CACHE_KEY_PREFIX}{resolved}");
+    let key_hash =
+        Sha256::digest(key.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let index_path = staged_cache
+        .join(NPM_INDEX_DIRECTORY)
+        .join(&key_hash[..NPM_CACHE_INDEX_PREFIX_BYTES])
+        .join(&key_hash[NPM_CACHE_INDEX_PREFIX_BYTES..NPM_CACHE_INDEX_SECOND_BYTES])
+        .join(&key_hash[NPM_CACHE_INDEX_SECOND_BYTES..]);
+    fs::create_dir_all(index_path.parent().ok_or(())?).map_err(|_| ())?;
+    let size = fs::metadata(&destination).map_err(|_| ())?.len();
+    let time =
+        u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_millis())
+            .map_err(|_| ())?;
+    let entry = serde_json::json!({
+        "key": key,
+        "integrity": integrity,
+        "time": time,
+        "size": size,
+        "metadata": {
+            "time": time,
+            "url": resolved,
+            "reqHeaders": {},
+            "options": {"compress": true},
+            "resHeaders": {"content-type": "application/octet-stream"}
+        }
+    });
+    let entry = serde_json::to_string(&entry).map_err(|_| ())?;
+    let checksum =
+        Sha1::digest(entry.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    fs::write(index_path, format!("{checksum}\t{entry}\n")).map_err(|_| ())
 }
 
 fn relative_dependency_link(root: &Path, source: &Path, destination: &Path) -> Result<PathBuf, ()> {

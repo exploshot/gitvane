@@ -19,6 +19,7 @@ use crate::ipc::dispatch::{
 };
 use gitvane_core::stack_journal::block_on;
 use workspace_runtime::local_checks::LocalCheckGuest;
+use workspace_runtime::local_checks::{LocalCheckMutationFuture, LocalCheckMutationGate};
 
 const INVALID_REPOSITORY_PATH: &str = "local check repository path is not UTF-8";
 const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
@@ -27,6 +28,72 @@ const GUEST_SHELL_NAME: &str = "sh";
 const GUEST_SHELL_PATH: &str = "/bin/sh";
 
 struct CancelOnDrop(Arc<AtomicBool>);
+
+struct LocalCheckRepositoryGate {
+    cancellation: Arc<AtomicBool>,
+    path: PathBuf,
+}
+
+impl LocalCheckMutationGate for LocalCheckRepositoryGate {
+    fn create<'a>(
+        &'a self,
+        repo_path: &'a str,
+        head_oid: &'a str,
+    ) -> LocalCheckMutationFuture<'a, git_engine::LocalCheckWorktree> {
+        Box::pin(async move {
+            if self.cancellation.load(Ordering::Acquire) {
+                return Err(Error::ReviewAnalysisCancelled);
+            }
+            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+            let head_oid = head_oid.to_owned();
+            let cancellation = Arc::clone(&self.cancellation);
+            let result =
+                run_custom_repository_mutation(repo_path.to_owned(), move |path, checkpoint| {
+                    checkpoint()?;
+                    if cancellation.load(Ordering::Acquire) {
+                        return Err(Error::ReviewAnalysisCancelled);
+                    }
+                    let path = path.to_str().ok_or_else(|| Error::Validation {
+                        reason: INVALID_REPOSITORY_PATH.to_owned(),
+                    })?;
+                    let worktree = git_engine::create_local_check_worktree(path, &head_oid)?;
+                    sender
+                        .send(worktree)
+                        .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+                    Ok(())
+                })
+                .await
+                .map_err(IpcError::into_shared_error);
+            match (result, receiver.try_recv()) {
+                (Ok(()), Ok(worktree)) => Ok(worktree),
+                (Err(primary), Ok(worktree)) => match self.remove(worktree).await {
+                    Ok(()) => Err(primary),
+                    Err(cleanup) => Err(Error::LocalCheckCleanupFailed {
+                        check: Box::new(primary),
+                        cleanup: Box::new(cleanup),
+                    }),
+                },
+                (Err(error), Err(_)) => Err(error),
+                (Ok(()), Err(error)) => Err(Error::Ipc { detail: error.to_string() }),
+            }
+        })
+    }
+
+    fn remove(&self, worktree: git_engine::LocalCheckWorktree) -> LocalCheckMutationFuture<'_, ()> {
+        Box::pin(async move {
+            let path = self
+                .path
+                .to_str()
+                .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;
+            run_custom_repository_mutation(path.to_owned(), move |_, checkpoint| {
+                checkpoint()?;
+                worktree.remove()
+            })
+            .await
+            .map_err(IpcError::into_shared_error)
+        })
+    }
+}
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
@@ -106,7 +173,7 @@ pub fn run_local_checks_impl(
     request: RunLocalChecksRequest,
     guest: Option<&dyn LocalCheckGuest>,
 ) -> Result<RunLocalChecksOutcome, Error> {
-    run_local_checks_impl_with_checkpoint(path, store, request, guest, &|| Ok(()))
+    run_local_checks_impl_with_checkpoint(path, store, request, guest, &|| Ok(()), None)
 }
 
 fn run_local_checks_impl_with_checkpoint(
@@ -115,6 +182,7 @@ fn run_local_checks_impl_with_checkpoint(
     request: RunLocalChecksRequest,
     guest: Option<&dyn LocalCheckGuest>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
+    gate: Option<&dyn LocalCheckMutationGate>,
 ) -> Result<RunLocalChecksOutcome, Error> {
     checkpoint()?;
     let repository_identity = identity(path)?;
@@ -140,16 +208,29 @@ fn run_local_checks_impl_with_checkpoint(
         }
     }
     let definitions = block_on(store.list_local_check_definitions(repository_identity.clone()))?;
-    let outcome = block_on(
-        workspace_runtime::local_checks::run_review_check_suite_contained_with_checkpoint(
-            path,
-            request.id.as_str(),
-            request.expected_head_oid.as_str(),
-            definitions,
-            guest,
-            checkpoint,
-        ),
-    )?;
+    let outcome = match gate {
+        Some(gate) => {
+            block_on(workspace_runtime::local_checks::run_review_check_suite_contained_with_gate(
+                path,
+                request.id.as_str(),
+                request.expected_head_oid.as_str(),
+                definitions,
+                guest,
+                checkpoint,
+                gate,
+            ))?
+        }
+        None => block_on(
+            workspace_runtime::local_checks::run_review_check_suite_contained_with_checkpoint(
+                path,
+                request.id.as_str(),
+                request.expected_head_oid.as_str(),
+                definitions,
+                guest,
+                checkpoint,
+            ),
+        )?,
+    };
     checkpoint()?;
     if let RunLocalChecksOutcome::Started { run } = &outcome
         && recordable_local_check_run(run)
@@ -220,6 +301,10 @@ pub async fn run_admitted_local_checks(
                     ) => return Err(Error::RepositoryPathUnavailable { path }),
                     Err(error) => return Err(error),
                 };
+                let gate = LocalCheckRepositoryGate {
+                    cancellation: Arc::clone(&cancellation),
+                    path: path.clone(),
+                };
                 let result = admission.with_binding(|| {
                     run_local_checks_impl_with_checkpoint(
                         &path,
@@ -241,6 +326,7 @@ pub async fn run_admitted_local_checks(
                                 Err(error) => Err(error),
                             }
                         },
+                        Some(&gate),
                     )
                 });
                 match repository_scope().validate_repository_admission(&admission) {

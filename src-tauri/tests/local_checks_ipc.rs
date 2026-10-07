@@ -27,6 +27,8 @@ const SLOT_ISOLATED_TEST: &str =
     "local_checks_ipc::local_check_guest_wait_does_not_hold_repository_mutation_slot";
 const CANCELLATION_ISOLATED_TEST: &str =
     "local_checks_ipc::cancelling_local_check_command_stops_before_next_check";
+const WORKTREE_GATE_ISOLATED_TEST: &str =
+    "local_checks_ipc::local_check_worktree_ref_writes_wait_for_repository_mutations";
 
 struct UnsupportedGuest;
 
@@ -39,6 +41,40 @@ struct BlockingGuest {
     release: Arc<(Mutex<bool>, Condvar)>,
     finished: Arc<Notify>,
     lookups: Arc<AtomicUsize>,
+}
+
+struct PhasedGuest {
+    program_reached: Arc<Notify>,
+    backend_reached: Arc<Notify>,
+    backend_release: Arc<(Mutex<bool>, Condvar)>,
+    backend_finished: Arc<Notify>,
+}
+
+impl LocalCheckGuest for PhasedGuest {
+    fn program_path(&self, _program: &str) -> Option<PathBuf> {
+        self.program_reached.notify_one();
+        Some(PathBuf::from(GUEST_SHELL_PATH))
+    }
+
+    fn backend(
+        &self,
+        worktree_directory: Arc<File>,
+    ) -> Result<Arc<dyn ContainedWorkerBackend>, shared_errors::Error> {
+        self.backend_reached.notify_one();
+        let (lock, wake) = &*self.backend_release;
+        let mut released = lock.lock().expect("backend release lock");
+        while !*released {
+            let (next, timeout) = wake
+                .wait_timeout(released, Duration::from_secs(GUEST_WAIT_SECS))
+                .expect("backend release wait");
+            if timeout.timed_out() {
+                return UnsupportedGuest.backend(worktree_directory);
+            }
+            released = next;
+        }
+        self.backend_finished.notify_one();
+        UnsupportedGuest.backend(worktree_directory)
+    }
 }
 
 impl Drop for BlockingGuest {
@@ -588,6 +624,172 @@ async fn local_check_guest_wait_does_not_hold_repository_mutation_slot() {
     let outcome = running.await.expect("check task").expect("check report");
     assert!(matches!(outcome, RunLocalChecksOutcome::Started { .. }));
     assert_eq!(lookups.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_check_worktree_ref_writes_wait_for_repository_mutations() {
+    if common::delegated_to_isolated_process(WORKTREE_GATE_ISOLATED_TEST) {
+        return;
+    }
+    let (_root, store, mut request) = fixture();
+    let canonical = Path::new(&request.repository_path).canonicalize().expect("canonical path");
+    request.repository_path = canonical.to_str().expect("repository UTF-8").to_owned();
+    ngg::ipc::dispatch::grant_repository_to_scope(
+        ngg::ipc::dispatch::repository_identity_from_directory(&canonical).expect("identity"),
+        &canonical,
+        ngg::ipc::dispatch::GrantSource::UserDialog,
+    )
+    .expect("repository grant");
+    ngg::desktop_workers::initialize().expect("worker authority");
+    store
+        .put_local_check_definition(
+            LocalRepositoryIdentity::new(&request.repository_path),
+            LocalCheckDefinition {
+                name: CHECK_NAME.to_owned(),
+                program: CHECK_PROGRAM.to_owned(),
+                args: Vec::new(),
+                timeout_secs: CHECK_TIMEOUT_SECS,
+            },
+        )
+        .await
+        .expect("definition");
+    let first_reached = Arc::new(Notify::new());
+    let first_release = Arc::new((Mutex::new(false), Condvar::new()));
+    let first_reached_for_mutation = Arc::clone(&first_reached);
+    let first_release_for_mutation = Arc::clone(&first_release);
+    let first_path = request.repository_path.clone();
+    let first = tokio::spawn(async move {
+        ngg::ipc::dispatch::run_custom_repository_mutation(first_path, move |_, checkpoint| {
+            checkpoint()?;
+            first_reached_for_mutation.notify_one();
+            let (lock, wake) = &*first_release_for_mutation;
+            let mut released = lock.lock().expect("first release lock");
+            while !*released {
+                let (next, timeout) = wake
+                    .wait_timeout(released, Duration::from_secs(GUEST_WAIT_SECS))
+                    .expect("first release wait");
+                if timeout.timed_out() {
+                    return Err(shared_errors::Error::ReviewAnalysisCancelled);
+                }
+                released = next;
+            }
+            Ok(())
+        })
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(COMMAND_WAIT_SECS), first_reached.notified())
+        .await
+        .expect("first mutation entered");
+    let program_reached = Arc::new(Notify::new());
+    let backend_reached = Arc::new(Notify::new());
+    let backend_release = Arc::new((Mutex::new(false), Condvar::new()));
+    let backend_finished = Arc::new(Notify::new());
+    let guest: Arc<dyn LocalCheckGuest> = Arc::new(PhasedGuest {
+        program_reached: Arc::clone(&program_reached),
+        backend_reached: Arc::clone(&backend_reached),
+        backend_release: Arc::clone(&backend_release),
+        backend_finished: Arc::clone(&backend_finished),
+    });
+    let run_store = Arc::clone(&store);
+    let run_request = request.clone();
+    let run_path = canonical.clone();
+    let mut running = tokio::spawn(async move {
+        ngg::local_check_commands::run_admitted_local_checks(
+            run_request,
+            run_store,
+            Some(guest),
+            Ok(run_path),
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(COMMAND_WAIT_SECS), program_reached.notified())
+        .await
+        .expect("guest preflight reached");
+    assert_eq!(
+        git2::Repository::open(&canonical)
+            .expect("repository")
+            .worktrees()
+            .expect("worktrees")
+            .len(),
+        0
+    );
+    {
+        let (lock, wake) = &*first_release;
+        *lock.lock().expect("first release lock") = true;
+        wake.notify_one();
+    }
+    first.await.expect("first task").expect("first mutation");
+    tokio::time::timeout(Duration::from_secs(COMMAND_WAIT_SECS), backend_reached.notified())
+        .await
+        .expect("worktree guest reached");
+    assert_eq!(
+        git2::Repository::open(&canonical)
+            .expect("repository")
+            .worktrees()
+            .expect("worktrees")
+            .len(),
+        1
+    );
+    let second_reached = Arc::new(Notify::new());
+    let second_release = Arc::new((Mutex::new(false), Condvar::new()));
+    let second_reached_for_mutation = Arc::clone(&second_reached);
+    let second_release_for_mutation = Arc::clone(&second_release);
+    let second_path = request.repository_path.clone();
+    let second = tokio::spawn(async move {
+        ngg::ipc::dispatch::run_custom_repository_mutation(second_path, move |_, checkpoint| {
+            checkpoint()?;
+            second_reached_for_mutation.notify_one();
+            let (lock, wake) = &*second_release_for_mutation;
+            let mut released = lock.lock().expect("second release lock");
+            while !*released {
+                let (next, timeout) = wake
+                    .wait_timeout(released, Duration::from_secs(GUEST_WAIT_SECS))
+                    .expect("second release wait");
+                if timeout.timed_out() {
+                    return Err(shared_errors::Error::ReviewAnalysisCancelled);
+                }
+                released = next;
+            }
+            Ok(())
+        })
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(COMMAND_WAIT_SECS), second_reached.notified())
+        .await
+        .expect("second mutation entered");
+    {
+        let (lock, wake) = &*backend_release;
+        *lock.lock().expect("backend release lock") = true;
+        wake.notify_one();
+    }
+    tokio::time::timeout(Duration::from_secs(COMMAND_WAIT_SECS), backend_finished.notified())
+        .await
+        .expect("guest wait ended");
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut running).await.is_err());
+    assert_eq!(
+        git2::Repository::open(&canonical)
+            .expect("repository")
+            .worktrees()
+            .expect("worktrees")
+            .len(),
+        1
+    );
+    {
+        let (lock, wake) = &*second_release;
+        *lock.lock().expect("second release lock") = true;
+        wake.notify_one();
+    }
+    second.await.expect("second task").expect("second mutation");
+    let outcome = running.await.expect("check task").expect("check report");
+    assert!(matches!(outcome, RunLocalChecksOutcome::Started { .. }));
+    assert_eq!(
+        git2::Repository::open(&canonical)
+            .expect("repository")
+            .worktrees()
+            .expect("worktrees")
+            .len(),
+        0
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

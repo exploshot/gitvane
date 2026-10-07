@@ -24,7 +24,7 @@ use tempfile::TempDir;
 pub const REPOSITORY_ID_SEED: &str = "a1";
 pub const EMBEDDED_MIGRATION_COUNT: usize = 87;
 const CONTIGUOUS_MIGRATION_COUNT: usize = 86;
-const PROCESS_IDENTITY_MIGRATION_VERSION: &str = "00000000000090";
+const PROCESS_IDENTITY_MIGRATION_VERSION: &str = "00000000000091";
 
 pub fn expected_migration_versions() -> Vec<String> {
     let mut versions: Vec<String> =

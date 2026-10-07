@@ -6,7 +6,7 @@ use agents::{
     MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunnerControlFrame,
     RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport, SystemLeaseClock,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority,
+    WorktreeAuthority, process_identity_json_for_test,
 };
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
@@ -20,6 +20,7 @@ use shared_types::microvm::{
     EventBytes, GuestExit, MAX_SESSION_EVENT_BYTES, SessionEvent, TeardownReport,
 };
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{AgentRunRecord, SqlStore, open_app_sql_store, open_peer_sql_store, sql_database_path};
@@ -55,6 +56,10 @@ const FIRST_TIME: i64 = 1;
 const NEXT_TIME: i64 = 2;
 const CLEAR_OBSERVED_EXIT: &str = "UPDATE agent_run_process_identity SET observed_exit = 0 WHERE run_id = ? AND attempt = ? AND fence = ?";
 const RECOVERY_WAIT: Duration = Duration::from_secs(10);
+const REUSED_PID_SCRIPT: &str = "/bin/cat >/dev/null; /bin/sleep 30";
+const UNRELATED_SLEEP_SECONDS: &str = "30";
+const STALE_PROCESS_START_TIME: u64 = 1;
+const REPLACE_PROCESS_IDENTITY: &str = "UPDATE agent_run_process_identity SET identity_json = ? WHERE run_id = ? AND attempt = ? AND fence = ?";
 
 async fn prepare_direct_run(store: &SqlStore, context: &RunContext) {
     let run_id = context.run_id;
@@ -494,6 +499,98 @@ async fn direct_process_identity_proves_a_dead_attempt_after_runner_restart() {
                 .expect("different attempt lookup")
                 .is_none()
         );
+    })
+    .await
+    .expect("recovery deadline");
+}
+
+#[tokio::test]
+async fn direct_runner_reused_pid_with_different_start_time_proves_old_attempt_stopped() {
+    tokio::time::timeout(RECOVERY_WAIT, async {
+        let directory = tempfile::tempdir().expect("worktree");
+        let path = directory.path().canonicalize().expect("canonical worktree");
+        let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+        let service = Arc::new(
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        );
+        let mut context = context(&path, FIRST_INPUT, 8);
+        context.worktree_handle =
+            service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
+        context.required_isolation = IsolationClass::DirectProcess;
+        context.launch.profile = Arc::new(
+            WorkerProcessProfile::new(
+                PathBuf::from(EXECUTABLE),
+                vec![SHELL_COMMAND.into(), REUSED_PID_SCRIPT.into()],
+                Vec::new(),
+            )
+            .expect("profile"),
+        );
+        prepare_direct_run(&store, &context).await;
+        let run_id = context.run_id;
+        let attempt = context.attempt;
+        let fence = context.lease_fence;
+        let runner = DirectProcessRunner::new(service, Arc::clone(&store));
+        let handle = runner.start(context).await.expect("direct run");
+        let recorded = store
+            .get_agent_run_process_identity(run_id, attempt, fence.get())
+            .await
+            .expect("persisted identity")
+            .expect("identity row");
+        assert!(!recorded.observed_exit);
+        assert!(recorded.identity_json.is_some());
+        let mut unrelated = Command::new("/bin/sleep")
+            .arg(UNRELATED_SLEEP_SECONDS)
+            .spawn()
+            .expect("unrelated live process");
+        let mut identity: serde_json::Value = serde_json::from_str(
+            &process_identity_json_for_test(unrelated.id()).expect("live identity"),
+        )
+        .expect("live process identity");
+        let mut connection = store::open_migrated(&sql_database_path(directory.path()))
+            .expect("test database connection");
+        let changed = diesel::sql_query(REPLACE_PROCESS_IDENTITY)
+            .bind::<Text, _>(identity.to_string())
+            .bind::<Text, _>(run_id.to_hex())
+            .bind::<BigInt, _>(RUN_ATTEMPT as i64)
+            .bind::<BigInt, _>(RUN_FENCE as i64)
+            .execute(&mut connection)
+            .expect("simulate live PID with matching start time");
+        assert_eq!(changed, 1);
+        let fresh = DirectProcessRunner::new(
+            Arc::new(
+                LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                    .expect("probe leases"),
+            ),
+            Arc::clone(&store),
+        );
+        assert!(
+            fresh
+                .recover_lost(run_id, attempt, fence)
+                .await
+                .expect("matching start time probe")
+                .is_none()
+        );
+        identity["start_time"] = serde_json::Value::from(STALE_PROCESS_START_TIME);
+        let changed = diesel::sql_query(REPLACE_PROCESS_IDENTITY)
+            .bind::<Text, _>(identity.to_string())
+            .bind::<Text, _>(run_id.to_hex())
+            .bind::<BigInt, _>(RUN_ATTEMPT as i64)
+            .bind::<BigInt, _>(RUN_FENCE as i64)
+            .execute(&mut connection)
+            .expect("simulate reused PID with different start time");
+        assert_eq!(changed, 1);
+        drop(connection);
+        let proof = fresh
+            .recover_lost(run_id, attempt, fence)
+            .await
+            .expect("reused PID probe")
+            .expect("old attempt stopped despite live reused PID");
+        assert!(proof.matches_attempt(run_id, attempt, fence));
+        assert!(unrelated.try_wait().expect("unrelated status").is_none());
+        unrelated.kill().expect("stop unrelated process");
+        unrelated.wait().expect("reap unrelated process");
+        runner.stop(&handle).await.expect("stop direct run");
     })
     .await
     .expect("recovery deadline");

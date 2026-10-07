@@ -18,9 +18,10 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000090";
+const LATEST_VERSION: &str = "00000000000091";
 const PROCESS_IDENTITY_PREVIOUS_VERSION: &str = "00000000000086";
-const PROCESS_IDENTITY_VERSION: &str = "00000000000090";
+const PROCESS_IDENTITY_VERSION: &str = "00000000000091";
+const RESERVED_MIGRATION_VERSION: &str = "00000000000090";
 const WAITING_PREVIOUS_VERSION: &str = "00000000000082";
 const WAITING_VERSION: &str = "00000000000083";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
@@ -72,9 +73,12 @@ const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 
 #[test]
-fn process_identity_migration_is_additive_and_reversible() {
+fn process_identity_migration_91_is_additive_and_reversible() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let versions = applied_migration_versions(&mut connection);
+    assert_eq!(versions.len(), MIGRATION_COUNT);
+    assert!(!versions.iter().any(|version| version == RESERVED_MIGRATION_VERSION));
     revert_after(&mut connection, PROCESS_IDENTITY_PREVIOUS_VERSION);
     let before_tables = user_table_names(&mut connection);
     assert!(!before_tables.is_empty());

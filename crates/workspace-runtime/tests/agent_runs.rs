@@ -5179,6 +5179,65 @@ async fn completed_direct_process_runs_retire_exit_proofs() {
 }
 
 #[tokio::test]
+async fn restart_retires_terminal_direct_process_identity() {
+    let (fixture, runner) = direct_runner_fixture(SHORT_PROCESS_ARGUMENT).await;
+    let submitted = fixture.services.submit(request(&fixture.path)).await.expect("submit run");
+    let completed = wait_for_removed_completion(&fixture.services, submitted.run_id).await;
+    assert_eq!(completed.state, RunState::Completed);
+    let record = fixture.store.get_agent_run(submitted.run_id).await.expect("completed record");
+    let fence = record.lease_fence.expect("lease fence");
+    fixture
+        .store
+        .record_agent_run_process_exit(submitted.run_id, record.run.attempt, fence)
+        .await
+        .expect("simulate committed terminal with unretired proof");
+    let Fixture { _scratch: scratch, path, scope, services, scheduler, store } = fixture;
+    drop(services);
+    drop(runner);
+    drop(store);
+    std::fs::remove_dir_all(path).expect("remove unavailable repository");
+    let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
+    let pending = reopened
+        .list_terminal_direct_process_identities(None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("pending direct proofs");
+    assert_eq!(pending.len(), EXPECTED_RESTART_RETIREMENTS);
+    assert_eq!(pending[0].0, submitted.run_id);
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("restart lease service"),
+    );
+    let microvm: Arc<dyn AgentRunner> = Arc::new(PersistedRetirementRunner {
+        store: Arc::clone(&reopened),
+        fail_retirement: false,
+        retirements: Arc::new(AtomicUsize::new(0)),
+    });
+    let restarted = RunServices::new(
+        scope,
+        Arc::clone(&reopened),
+        scheduler,
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        process_config(SHORT_PROCESS_ARGUMENT),
+    )
+    .expect("restarted services")
+    .with_runner_for_test(microvm);
+    let report = restarted.reconcile().await.expect("restart reconciliation");
+    assert_eq!(report.examined, 0);
+    assert!(
+        reopened
+            .list_terminal_direct_process_identities(None, store::AGENT_RUN_PAGE_LIMIT)
+            .await
+            .expect("retired direct proofs")
+            .is_empty()
+    );
+    assert_eq!(
+        reopened.get_agent_run(submitted.run_id).await.expect("terminal run").run.state,
+        RunState::Completed
+    );
+}
+
+#[tokio::test]
 async fn cancelled_direct_process_runs_retire_exit_proofs() {
     let (fixture, runner) = direct_runner_fixture(PROCESS_ARGUMENT).await;
     let submitted = fixture.services.submit(request(&fixture.path)).await.expect("submit run");

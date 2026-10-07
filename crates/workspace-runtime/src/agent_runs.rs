@@ -640,6 +640,52 @@ impl RunServices {
         }
     }
 
+    async fn retry_terminal_direct_recoveries(&self) -> Result<bool> {
+        let direct =
+            agents::DirectProcessRunner::new(Arc::clone(&self.leases), Arc::clone(&self.store));
+        let runner: &dyn AgentRunner = if self.runner.isolation() == IsolationClass::DirectProcess {
+            self.runner.as_ref()
+        } else {
+            &direct
+        };
+        let mut cursor = None;
+        let mut pending = false;
+        loop {
+            let rows = self
+                .store
+                .list_terminal_direct_process_identities(cursor, AGENT_RUN_PAGE_LIMIT)
+                .await?;
+            let has_more = rows.len() == AGENT_RUN_PAGE_LIMIT as usize;
+            for (run_id, attempt, value) in rows {
+                cursor = Some(run_id);
+                let fence = match RepositoryLeaseFence::new(value) {
+                    Ok(fence) => fence,
+                    Err(error) => {
+                        eprintln!("agent run direct recovery fence invalid: {error}");
+                        pending = true;
+                        continue;
+                    }
+                };
+                match runner.recover_lost(run_id, attempt, fence).await {
+                    Ok(Some(proof)) if proof.matches_attempt(run_id, attempt, fence) => {
+                        if let Err(error) = runner.complete_recovery(proof).await {
+                            eprintln!("agent run direct recovery completion unavailable: {error}");
+                            pending = true;
+                        }
+                    }
+                    Ok(_) => pending = true,
+                    Err(error) => {
+                        eprintln!("agent run direct recovery proof unavailable: {error}");
+                        pending = true;
+                    }
+                }
+            }
+            if !has_more {
+                return Ok(pending);
+            }
+        }
+    }
+
     async fn retry_unsettled_microvm_recoveries(&self) -> Result<bool> {
         if self.runner.isolation() != IsolationClass::MicroVm {
             return Ok(false);
@@ -2925,6 +2971,7 @@ impl RunServices {
 
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
         let recovery_pending = self.retry_unsettled_microvm_recoveries().await?;
+        let direct_recovery_pending = self.retry_terminal_direct_recoveries().await?;
         if self.reconciled.load(Ordering::Acquire) {
             self.reconcile_terminal_recovery().await;
             self.retry_pending_recovery_proofs().await;
@@ -3173,6 +3220,7 @@ impl RunServices {
                     if queued
                         || waiting
                         || recovery_pending
+                        || direct_recovery_pending
                         || !self.pending_recovery_proofs.lock().await.is_empty()
                     {
                         self.start_queue_worker();
@@ -3198,6 +3246,9 @@ impl RunServices {
                 services.retry_pending_recovery_proofs().await;
                 if let Err(error) = services.retry_unsettled_microvm_recoveries().await {
                     eprintln!("agent run microVM retirement retry failed: {error}");
+                }
+                if let Err(error) = services.retry_terminal_direct_recoveries().await {
+                    eprintln!("agent run direct retirement retry failed: {error}");
                 }
                 let interval = match services.drain_queue().await {
                     Ok(true) => QUEUE_RETRY_INTERVAL,

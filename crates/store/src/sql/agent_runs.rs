@@ -596,6 +596,44 @@ impl AgentRunRepository {
         ))
     }
 
+    pub fn list_terminal_direct_process_identities(
+        connection: &mut SqliteConnection,
+        after: Option<AgentRunId>,
+        limit: u32,
+    ) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
+        let mut query = agent_run_process_identity::table
+            .inner_join(agent_runs::table)
+            .filter(agent_runs::required_isolation.eq(encode(&IsolationClass::DirectProcess)?))
+            .filter(agent_runs::state.eq_any([
+                encode(&RunState::Completed)?,
+                encode(&RunState::Failed)?,
+                encode(&RunState::Cancelled)?,
+            ]))
+            .into_boxed();
+        if let Some(after) = after {
+            query = query.filter(agent_run_process_identity::run_id.gt(after.to_hex()));
+        }
+        let rows: Vec<(String, i64, i64)> = query
+            .select((
+                agent_run_process_identity::run_id,
+                agent_run_process_identity::attempt,
+                agent_run_process_identity::fence,
+            ))
+            .order(agent_run_process_identity::run_id.asc())
+            .limit(page_limit(limit)? - i64::from(PAGE_PROBE))
+            .load(connection)
+            .map_err(|_| persistence())?;
+        rows.into_iter()
+            .map(|(run_id, attempt, fence)| {
+                Ok((
+                    AgentRunId::try_from(run_id).map_err(|_| persistence())?,
+                    RunAttempt::new(positive_u64(attempt)?),
+                    positive_u64(fence)?,
+                ))
+            })
+            .collect()
+    }
+
     pub fn clear_process_identity(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
@@ -1113,6 +1151,18 @@ impl AgentRunRepository {
 }
 
 impl SqlStore {
+    pub async fn list_terminal_direct_process_identities(
+        &self,
+        after: Option<AgentRunId>,
+        limit: u32,
+    ) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
+        self.call(move |connection| {
+            AgentRunRepository::list_terminal_direct_process_identities(connection, after, limit)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
     pub async fn record_agent_run_process_identity(
         &self,
         run_id: AgentRunId,

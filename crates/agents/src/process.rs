@@ -186,6 +186,12 @@ fn process_identity(pid: u32) -> WorkerResult<ProcessIdentity> {
     Ok(ProcessIdentity { pid, start_time, boot_id })
 }
 
+#[cfg(feature = "test-support")]
+pub fn process_identity_json_for_test(pid: u32) -> WorkerResult<String> {
+    serde_json::to_string(&process_identity(pid)?)
+        .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))
+}
+
 pub(crate) fn process_identity_stopped(identity: &ProcessIdentity) -> WorkerResult<bool> {
     if identity.pid == 0 || identity.start_time == 0 || identity.boot_id.is_empty() {
         return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));

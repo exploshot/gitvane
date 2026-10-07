@@ -609,10 +609,55 @@ fn worktree_prune_lists_unrecovered_staging_without_deleting_it() {
     let output = gv_in(&fixture.path, ["worktree", "prune"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let human = String::from_utf8(output.stdout).unwrap();
-    assert!(human.contains(&format!("Unrecovered staged directory {}", legacy.display())));
-    assert!(human.contains(&format!("Unrecovered staged directory {}", staging_dir.display())));
+    assert!(human.contains(&format!("Unrecovered staged path {}", legacy.display())));
+    assert!(human.contains(&format!("Unrecovered staged path {}", staging_dir.display())));
     assert!(legacy.join(STAGED_FILE).exists());
     assert!(staging_dir.join(STAGED_FILE).exists());
+}
+
+#[test]
+fn worktree_prune_reports_untrusted_marker_outside_known_checkout_parents() {
+    const RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+    const STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
+    const MARKER_NAME: &str = "gitvane-worktree-removal-foreign";
+    const PROVENANCE_FILE: &str = "provenance";
+
+    let fixture = common::repository();
+    let outside = tempfile::tempdir().unwrap();
+    let stage = outside.path().join(STAGING_DIRECTORY).join(MARKER_NAME);
+    std::fs::create_dir_all(&stage).unwrap();
+    std::fs::write(stage.join(PROVENANCE_FILE), MARKER_NAME).unwrap();
+    let recovery = fixture.repo.commondir().join(RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(MARKER_NAME);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": outside.path(),
+            "original_checkout": outside.path().join("checkout"),
+            "admin": fixture.repo.commondir().join("worktrees").join("missing"),
+            "staging_directory": stage,
+            "token": MARKER_NAME,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    assert_eq!(reply["result"]["data"]["unrecoveredStagedPaths"], serde_json::json!([marker]));
+    assert!(stage.is_dir());
+    assert!(marker.is_file());
+
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains(&format!("Unrecovered staged path {}", marker.display()))
+    );
 }
 
 #[test]

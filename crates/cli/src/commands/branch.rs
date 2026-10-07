@@ -25,6 +25,7 @@ const WORKTREE_REMOVE_IGNORED_CODE: &str = "worktree_remove_ignored";
 const WORKTREE_REMOVE_DIRTY_CODE: &str = "worktree_remove_dirty";
 const WORKTREE_REMOVE_LOCKED_CODE: &str = "worktree_remove_locked";
 const PARTIAL_CREATE_ACTIONS: &str = "created branch; checkout did not complete";
+const LOGICAL_BYTES_UNAVAILABLE: &str = "logical bytes unavailable";
 
 const LIST_COMMAND: &str = "branch.list";
 const CREATE_COMMAND: &str = "branch.create";
@@ -151,7 +152,10 @@ impl CleanupChange {
                 )
             }
             Self::Worktree { worktree_path, logical_bytes_estimate: None } => {
-                format!("{verb} worktree {}", views::sanitize(worktree_path))
+                format!(
+                    "{verb} worktree {} ({LOGICAL_BYTES_UNAVAILABLE})",
+                    views::sanitize(worktree_path)
+                )
             }
             Self::Branch { branch_name } => {
                 format!("{verb} branch {}", views::sanitize(branch_name))

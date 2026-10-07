@@ -20,7 +20,7 @@ const LIST_COMMAND: &str = "worktree.list";
 const ADD_COMMAND: &str = "worktree.add";
 const REMOVE_COMMAND: &str = "worktree.remove";
 const PRUNE_COMMAND: &str = "worktree.prune";
-const UNRECOVERED_STAGED_DIRECTORY: &str = "Unrecovered staged directory";
+const UNRECOVERED_STAGED_PATH: &str = "Unrecovered staged path";
 const LOCK_COMMAND: &str = "worktree.lock";
 const UNLOCK_COMMAND: &str = "worktree.unlock";
 
@@ -257,7 +257,7 @@ async fn prune(target: &Target) -> Result<Output, Failure> {
     };
     let mut human = views::worktrees(&pruned.pruned_registrations);
     for path in &pruned.unrecovered_staged_paths {
-        human.push_str(&format!("{UNRECOVERED_STAGED_DIRECTORY} {}\n", views::sanitize(path)));
+        human.push_str(&format!("{UNRECOVERED_STAGED_PATH} {}\n", views::sanitize(path)));
     }
     Output::new(PRUNE_COMMAND, &result, human)
 }

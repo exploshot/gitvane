@@ -151,6 +151,11 @@ struct RemovalProvenance {
     token: String,
 }
 
+struct ValidatedRemovalProvenance {
+    provenance: RemovalProvenance,
+    staged_checkout_present: bool,
+}
+
 struct AddRollback<'a> {
     name: &'a str,
     branch_name: &'a str,
@@ -1611,40 +1616,65 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         }
     }
 
-    recover_staged_removals(&repo)?;
-    let unrecovered_staged_paths = list_unrecovered_staged_removals(&checkout_parents)?;
+    let unrecovered_markers = recover_staged_removals(&repo)?;
+    let unrecovered_staged_paths =
+        list_unrecovered_staged_removals(&checkout_parents, unrecovered_markers)?;
     Ok(WorktreePruneResult { pruned_registrations: pruned, unrecovered_staged_paths })
 }
 
-fn recover_staged_removals(repo: &Repository) -> Result<(), Error> {
+fn recover_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     match std::fs::symlink_metadata(&recovery) {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => return Err(invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_PROVENANCE)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     }
     let entries = match std::fs::read_dir(&recovery) {
         Ok(entries) => entries,
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
+    let mut unrecovered_markers = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
         let marker = entry.path();
-        let Some(provenance) = validated_removal_provenance(repo, &marker)? else {
+        let Some(name) = marker.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        remove_staged_directory(&provenance.staging_directory)
-            .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-        remove_removal_marker(&marker)?;
+        if !name.starts_with(REMOVAL_STAGING_PREFIX) {
+            continue;
+        }
+        let recovered = match validated_removal_provenance(repo, &marker)? {
+            Some(validated) if validated.staged_checkout_present => {
+                remove_staged_directory(&validated.provenance.staging_directory)
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                true
+            }
+            Some(validated) => {
+                crate::staged_directory_removal::remove_staged_directory_without_checkout_with(
+                    &validated.provenance.staging_directory,
+                    REMOVAL_PROVENANCE_FILE,
+                    MACOS_FINDER_FILE,
+                    std::fs::remove_file,
+                    std::fs::remove_dir,
+                )
+                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+            }
+            None => false,
+        };
+        if recovered {
+            remove_removal_marker(&marker)?;
+        } else {
+            unrecovered_markers.push(path_as_string(&marker, PRUNE_OPERATION)?);
+        }
     }
-    Ok(())
+    Ok(unrecovered_markers)
 }
 
 fn validated_removal_provenance(
     repo: &Repository,
     marker: &Path,
-) -> Result<Option<RemovalProvenance>, Error> {
+) -> Result<Option<ValidatedRemovalProvenance>, Error> {
     let marker_metadata = std::fs::symlink_metadata(marker)
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     if !marker_metadata.is_file() {
@@ -1752,7 +1782,7 @@ fn validated_removal_provenance(
         return Ok(None);
     }
     let staged_checkout = provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY);
-    match std::fs::symlink_metadata(&staged_checkout) {
+    let staged_checkout_present = match std::fs::symlink_metadata(&staged_checkout) {
         Ok(metadata) if metadata.is_dir() => {
             if !staged_checkout_gitlink_matches(
                 &staged_checkout.join(GITLINK_FILE),
@@ -1760,6 +1790,7 @@ fn validated_removal_provenance(
             )? {
                 return Ok(None);
             }
+            true
         }
         Ok(_) => return Ok(None),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1775,10 +1806,11 @@ fn validated_removal_provenance(
                     return Ok(None);
                 }
             }
+            false
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
-    }
-    Ok(Some(provenance))
+    };
+    Ok(Some(ValidatedRemovalProvenance { provenance, staged_checkout_present }))
 }
 
 fn staged_checkout_gitlink_matches(gitlink_path: &Path, admin: &Path) -> Result<bool, Error> {
@@ -1834,8 +1866,9 @@ fn absolute_normal_path(path: &Path) -> bool {
 
 fn list_unrecovered_staged_removals(
     checkout_parents: &HashSet<PathBuf>,
+    unrecovered_markers: Vec<String>,
 ) -> Result<Vec<String>, Error> {
-    let mut paths = HashSet::new();
+    let mut paths: HashSet<String> = unrecovered_markers.into_iter().collect();
     for parent in checkout_parents {
         let staging_root = parent.join(REMOVAL_STAGING_DIRECTORY);
         for root in [parent.as_path(), staging_root.as_path()] {

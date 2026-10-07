@@ -770,6 +770,7 @@ export class Ci {
   async daemonLifecycleTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', DAEMON_PACKAGE, '--bin', 'gitvane-daemon', '--test', 'daemon_unit', '--test', 'owned_process', '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary', '--test', 'verify_daemon_bundle', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'workspace-runtime', '--test', 'daemon_run_fencing'])
       .stdout()
   }
 

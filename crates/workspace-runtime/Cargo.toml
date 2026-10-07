@@ -39,3 +39,7 @@ tempfile = { workspace = true }
 [[test]]
 name = "workspace_runtime_integration"
 path = "tests/workspace-runtime/main.rs"
+
+[[test]]
+name = "daemon_run_fencing"
+path = "tests/daemon_run_fencing.rs"

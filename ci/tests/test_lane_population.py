@@ -296,6 +296,15 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn("'--test', MUSL_GATED_TEST", native.group(1))
         self.assertIn("'--test', MUSL_GATED_TEST", bundle.group(1))
 
+    def test_daemon_lifecycle_runs_the_unignored_fencing_fixture(self):
+        native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(native)
+        self.assertIn("'-p', 'workspace-runtime', '--test', 'daemon_run_fencing'", native.group(1))
+        source = (ROOT / 'crates/daemon/tests/process.rs').read_text()
+        self.assertNotIn('#[ignore', source)
+        fixture = (ROOT / 'crates/workspace-runtime/tests/daemon_run_fencing.rs').read_text()
+        self.assertIn('async fn remote_run_start_pause_resume_cancel_rejects_stale_fences()', fixture)
+
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
         lane = re.search(r'async storeSqlTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(lane)

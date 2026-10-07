@@ -7,13 +7,12 @@ import { PR_INBOX_COPY, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import type { PrInboxChangedRepository } from '@/types/generated/bindings'
 
 function pollDelayMs(nextPollAfterSeconds: number): number {
   return Math.max(nextPollAfterSeconds * PR_INBOX_POLL.millisecondsPerSecond, PR_INBOX_POLL.floorMs)
 }
 
-// see NGG-336: one poll at a time across mounts; the store's nextPollAt
-// carries the backend interval so remounts and resumes never poll early.
 export function usePullRequestInboxAutoRefresh(): void {
   const store = usePullRequestInboxStore()
   const dashboard = usePullRequestDashboardStore()
@@ -23,10 +22,19 @@ export function usePullRequestInboxAutoRefresh(): void {
   let unlisten: (() => void) | undefined
   let reloadPromise: Promise<void> | undefined
   let reloadAgain = false
+  const pendingRepositories = new Set<string>()
+  const pollEventKeys = new Set<string>()
+  let pendingOutcomeKey: string | undefined
 
   function visible(): boolean { return document.visibilityState !== 'hidden' }
   function clearTimer(): void { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
-  function reloadChangedCache(): Promise<void> {
+  function changeKey(repositories: PrInboxChangedRepository[]): string {
+    return JSON.stringify(repositories.map(repository => JSON.stringify([repository.connectionId, repository.remoteId])).sort())
+  }
+  function reloadChangedCache(changedRepositories: PrInboxChangedRepository[]): Promise<void> {
+    for (const repository of changedRepositories) {
+      pendingRepositories.add(JSON.stringify([repository.connectionId, repository.remoteId]))
+    }
     if (reloadPromise !== undefined) {
       reloadAgain = true
       return reloadPromise
@@ -34,12 +42,23 @@ export function usePullRequestInboxAutoRefresh(): void {
     const reload = (async (): Promise<void> => {
       do {
         reloadAgain = false
+        const repository = dashboard.activeView === null ? dashboard.repository : null
+        const changed = repository !== null
+          && pendingRepositories.has(JSON.stringify([repository.connectionId, repository.remoteId]))
+        pendingRepositories.clear()
         const updates = [store.load()]
         if (views.providerAccountId !== null) updates.push(views.refreshMatchCounts())
         if (dashboard.activeView !== null || dashboard.repository !== null) updates.push(dashboard.reload())
         const settled = await Promise.allSettled(updates)
         const failed = settled.find((result) => result.status === 'rejected')
         if (failed?.status === 'rejected' && (!reloadAgain || !alive)) throw failed.reason
+        const currentRepository = dashboard.repository
+        if (repository !== null && currentRepository !== null
+          && currentRepository.connectionId === repository.connectionId
+          && currentRepository.remoteId === repository.remoteId && dashboard.activeView === null
+          && dashboard.loadState === 'ready' && changed) {
+          void dashboard.triggerRefresh()
+        }
       } while (reloadAgain && alive)
     })()
     reloadPromise = reload
@@ -56,15 +75,29 @@ export function usePullRequestInboxAutoRefresh(): void {
   }
 
   async function poll(): Promise<void> {
+    // see NGG-336
     timer = undefined
     if (!alive || !visible() || store.polling) return
     store.polling = true
+    pollEventKeys.clear()
+    pendingOutcomeKey = undefined
     const startedAt = Date.now()
     let delayMs: number = PR_INBOX_POLL.backoffMs
     try {
       const outcome = await pollPullRequestInbox()
       delayMs = pollDelayMs(outcome.nextPollAfterSeconds)
-      if (alive && outcome.changed) await reloadChangedCache()
+      store.pollIntervalMs = delayMs
+      for (const interval of outcome.accountPollIntervals) {
+        dashboard.setProviderPollIntervalMs(interval.connectionId, pollDelayMs(interval.seconds))
+      }
+      if (alive && outcome.changed) {
+        const key = changeKey(outcome.changedRepositories)
+        if (!pollEventKeys.has(key)) {
+          pollEventKeys.add(key)
+          pendingOutcomeKey = key
+          await reloadChangedCache(outcome.changedRepositories)
+        }
+      }
       else if (alive && !outcome.changed) await store.load()
     } catch {
       if (alive) store.error = PR_INBOX_COPY.pollFailed
@@ -87,7 +120,18 @@ export function usePullRequestInboxAutoRefresh(): void {
       void listen<unknown>(PR_INBOX_CHANGED_EVENT, (event) => {
         if (!alive) return
         if (!isPrInboxChangedEvent(event.payload)) { store.error = PR_INBOX_COPY.invalidPayload; return }
-        void reloadChangedCache().catch(() => {
+        const key = changeKey(event.payload.repositories)
+        if (store.polling) {
+          if (pollEventKeys.has(key)) {
+            if (pendingOutcomeKey === key) pendingOutcomeKey = undefined
+            return
+          }
+          pollEventKeys.add(key)
+        } else if (pendingOutcomeKey === key) {
+          pendingOutcomeKey = undefined
+          return
+        }
+        void reloadChangedCache(event.payload.repositories).catch(() => {
           if (alive) store.error = PR_INBOX_COPY.pollFailed
         })
       }).then((stop) => {

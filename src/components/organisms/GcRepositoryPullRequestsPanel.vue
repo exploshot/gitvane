@@ -49,7 +49,7 @@ watch(() => props.repoPath, path => { void load(path) }, { immediate: true })
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col" :data-pr-panel-state="state.kind">
-    <GcPullRequestDashboard v-if="state.kind === 'resolved'" :repository="state.repository" />
+    <GcPullRequestDashboard v-if="state.kind === 'resolved'" :repository="state.repository" :repo-path="repoPath" />
     <GcEmptyState v-else-if="state.kind === 'loading'" icon="pullRequests" :line="COPY.loading" />
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" :detail="COPY.notLinkedReason[state.reason]" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />

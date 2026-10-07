@@ -78,7 +78,6 @@ export const PR_DASHBOARD_COPY = {
   sortLabel: 'Sort pull requests',
   filterLabel: 'Filter pull requests by state',
   sync: 'Sync',
-  syncing: 'Syncing…',
   loading: 'Loading pull requests…',
   noOpenPrs: 'No pull requests match this filter.',
   noOpenPrsDetail: 'Sync this repository or choose another state.',

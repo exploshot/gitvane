@@ -59,6 +59,7 @@ interface PullRequestInboxState {
   syncing: boolean
   polling: boolean
   nextPollAt: number
+  pollIntervalMs: number
   error: string | null
   syncError: string | null
   unfilteredCounts: Record<PrInboxBucket, number> | null
@@ -115,6 +116,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     syncing: false,
     polling: false,
     nextPollAt: PR_INBOX_POLL.immediateAt,
+    pollIntervalMs: PR_INBOX_POLL.floorMs,
     error: null,
     syncError: null,
     unfilteredCounts: null,

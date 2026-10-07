@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
+import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -80,7 +81,7 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
 function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
   return {
     items: [], page: 0, limit: 50, returned: 0, truncated: false,
-    freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: 'account-1',
+    freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }, providerAccountId: 'account-1',
     needsFactRefresh: false, ...overrides,
   }
 }

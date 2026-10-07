@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -19,8 +20,9 @@ use providers::contract::{
 use providers::transport::conditional::{InboxSignalPoll, ValidatorCapture};
 use shared_errors::Error;
 use shared_types::pull_request_inbox::{
-    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_CHANGED_EVENT, PrInboxAccountState, PrInboxAccountStatus,
-    PrInboxBucket, PrInboxChangedEvent, PrInboxFilter, PrInboxLastUsedFilter, PrInboxListRequest,
+    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_CHANGED_EVENT, PrInboxAccountPollInterval,
+    PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxChangedEvent,
+    PrInboxChangedRepository, PrInboxFilter, PrInboxLastUsedFilter, PrInboxListRequest,
     PrInboxPage, PrInboxPollOutcome, PrInboxProviderFailure, PrInboxRow, PrInboxStaleReason,
     PrInboxSyncSummary, SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
 };
@@ -135,6 +137,7 @@ impl PrInboxChangeSink for AppHandle {
 struct AccountPoll {
     changed: bool,
     poll_interval: Option<Duration>,
+    changed_remote_ids: Vec<String>,
 }
 
 fn settled(status: store::PullRequestInboxStatus) -> bool {
@@ -482,7 +485,11 @@ async fn poll_account<S: PullRequestInboxSource>(
         Ok(polled) => polled,
         Err(error) => {
             record_account_failure(store, account, &error, clock).await?;
-            return Ok(AccountPoll { changed: false, poll_interval: None });
+            return Ok(AccountPoll {
+                changed: false,
+                poll_interval: None,
+                changed_remote_ids: Vec::new(),
+            });
         }
     };
     let now = clock.unix_seconds()?;
@@ -492,7 +499,7 @@ async fn poll_account<S: PullRequestInboxSource>(
         InboxSignal::Unsupported => (fallback_sweep_due(&states, account, now), None),
     };
     if all_buckets_settled(&states, account) && !triggered {
-        return Ok(AccountPoll { changed: false, poll_interval });
+        return Ok(AccountPoll { changed: false, poll_interval, changed_remote_ids: Vec::new() });
     }
     let sweeps = sweep_account(store, account, source, clock).await?;
     let changed = sweeps.iter().any(|sweep| sweep.changed);
@@ -500,7 +507,9 @@ async fn poll_account<S: PullRequestInboxSource>(
         source.commit_signal(&polled.pending)?;
         persist_validators(store, &polled.pending).await?;
     }
-    Ok(AccountPoll { changed, poll_interval })
+    let changed_remote_ids =
+        sweeps.into_iter().flat_map(|sweep| sweep.changed_remote_ids).collect();
+    Ok(AccountPoll { changed, poll_interval, changed_remote_ids })
 }
 
 fn poll_seconds(poll_interval: Option<Duration>) -> Result<u32, Error> {
@@ -520,6 +529,7 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
     clock: &dyn Clock,
 ) -> Result<PrInboxPollOutcome, Error> {
     let mut changed_connection_ids = Vec::new();
+    let mut changed_repositories = BTreeSet::new();
     let connection_ids: Vec<String> =
         accounts.iter().map(|account| account.id.connection_id.clone()).collect();
     gate.retain_account_polls(&connection_ids).await;
@@ -536,6 +546,9 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
                 if polled.changed {
                     changed_connection_ids.push(account.id.connection_id.clone());
                 }
+                for remote_id in polled.changed_remote_ids {
+                    changed_repositories.insert((account.id.connection_id.clone(), remote_id));
+                }
                 poll_seconds(polled.poll_interval)?
             }
             Err(error) => {
@@ -547,7 +560,7 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
         let next_poll = scheduled_at.checked_add(i64::from(poll_interval)).ok_or_else(|| {
             Error::Validation { reason: POLL_SCHEDULE_UNREPRESENTABLE.to_owned() }
         })?;
-        gate.schedule_account_poll(&account.id.connection_id, next_poll).await;
+        gate.schedule_account_poll(&account.id.connection_id, next_poll, poll_interval).await;
     }
     let now = clock.unix_seconds()?;
     let next_poll_after_seconds = match gate.next_poll_delay_seconds(&connection_ids, now).await? {
@@ -555,10 +568,28 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
         None => MIN_PR_INBOX_POLL_SECONDS,
     };
     let changed = !changed_connection_ids.is_empty();
+    let changed_repositories: Vec<PrInboxChangedRepository> = changed_repositories
+        .into_iter()
+        .map(|(connection_id, remote_id)| PrInboxChangedRepository { connection_id, remote_id })
+        .collect();
     if changed {
-        sink.inbox_changed(PrInboxChangedEvent { connection_ids: changed_connection_ids })?;
+        sink.inbox_changed(PrInboxChangedEvent {
+            connection_ids: changed_connection_ids,
+            repositories: changed_repositories.clone(),
+        })?;
     }
-    Ok(PrInboxPollOutcome { changed, next_poll_after_seconds })
+    let account_poll_intervals = gate
+        .account_poll_intervals(&connection_ids)
+        .await
+        .into_iter()
+        .map(|(connection_id, seconds)| PrInboxAccountPollInterval { connection_id, seconds })
+        .collect();
+    Ok(PrInboxPollOutcome {
+        changed,
+        next_poll_after_seconds,
+        account_poll_intervals,
+        changed_repositories,
+    })
 }
 
 pub async fn list_pull_request_inbox_with(

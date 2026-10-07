@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -9,6 +9,7 @@ import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { useDebouncedFn } from '@/composables/useDebouncedFn'
+import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import {
   PR_DASHBOARD_COPY,
   PR_FILTER_PILLS,
@@ -21,7 +22,7 @@ import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { PrFilterPillId } from '@/constants/pullRequestDashboard'
 import type { PrCacheFreshness, ProviderRepository } from '@/types/generated/bindings'
 
-const props = defineProps<{ repository: ProviderRepository }>()
+const props = defineProps<{ repository: ProviderRepository; repoPath?: string | null }>()
 
 const store = usePullRequestDashboardStore()
 const { filter, activeView, sort, syncState, syncError, freshness, syncUnsupported, syncStatus } = storeToRefs(store)
@@ -29,9 +30,38 @@ const { filter, activeView, sort, syncState, syncError, freshness, syncUnsupport
 const searchDraft = ref('')
 const debouncedSearch = useDebouncedFn((value: string) => { store.setSearchQuery(value) }, PR_SEARCH_DEBOUNCE_MS)
 
-watch(() => props.repository, (repository) => { store.setRepository(repository) }, { immediate: true })
+watch(() => [props.repository, props.repoPath] as const, ([repository, repoPath]) => {
+  store.setRepository(repository, repoPath ?? null)
+}, { immediate: true })
 
-onMounted(() => { searchDraft.value = store.searchQuery })
+let syncTimer: ReturnType<typeof setTimeout> | undefined
+function scheduleAutomaticSync(): void {
+  if (syncTimer !== undefined) clearTimeout(syncTimer)
+  syncTimer = undefined
+  if (document.visibilityState === 'hidden') return
+  const due = store.nextAutomaticSyncAt()
+  if (due === null) return
+  const delay = Math.min(Math.max(due - Date.now(), PR_AUTO_SYNC.initialDelayMs), PR_AUTO_SYNC.maximumTimerDelayMs)
+  syncTimer = setTimeout(() => { syncTimer = undefined; void store.autoRefresh(); scheduleAutomaticSync() }, delay)
+}
+
+watch(() => [store.repository, store.loadState, store.syncState, store.syncSchedules, store.providerPollIntervalsMs], scheduleAutomaticSync, { deep: true, flush: 'sync' })
+
+function onFocus(): void { if (document.visibilityState !== 'hidden') void store.autoRefresh() }
+function onVisibility(): void { scheduleAutomaticSync(); onFocus() }
+
+onMounted(() => {
+  searchDraft.value = store.searchQuery
+  window.addEventListener('focus', onFocus)
+  document.addEventListener('visibilitychange', onVisibility)
+  scheduleAutomaticSync()
+})
+onBeforeUnmount(() => {
+  if (syncTimer !== undefined) clearTimeout(syncTimer)
+  window.removeEventListener('focus', onFocus)
+  document.removeEventListener('visibilitychange', onVisibility)
+  store.clearRepository()
+})
 watch(activeView, (view) => {
   if (view === null) return
   debouncedSearch.cancel()
@@ -101,8 +131,7 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
         </select>
       </label>
       <GcButton :disabled="syncState === 'syncing'" @click="store.refresh()">
-        <GcIcon name="spinner" size="control" :class="syncState === 'syncing' ? 'pr-spin' : ''" />
-        {{ syncState === 'syncing' ? PR_DASHBOARD_COPY.syncing : PR_DASHBOARD_COPY.sync }}
+        {{ PR_DASHBOARD_COPY.sync }}
       </GcButton>
     </GcWorkspaceToolbar>
     <div class="pr-content">
@@ -132,7 +161,5 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
 .pr-sort select { border: 1px solid var(--gc-bd); border-radius: 7px; background: var(--gc-panel); color: var(--gc-tx); padding: 5px 8px; font-size: 12px; }
 .pr-sync-error { padding: 0 var(--gc-size-12); color: var(--gc-tx2); font-size: 13px; }
 .pr-freshness { padding: 0 var(--gc-size-12); color: var(--gc-tx3); font-size: 12px; }
-.pr-spin { animation: pr-spin 1s linear infinite; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-@keyframes pr-spin { to { transform: rotate(360deg); } }
 </style>

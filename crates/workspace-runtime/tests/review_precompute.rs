@@ -9,8 +9,8 @@ use std::time::Duration;
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 use shared_types::team_membership::PrTeamMembershipStatus;
 use shared_types::{
-    ReviewAnalysisManifest, ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress,
-    provider::ProviderKind,
+    JobId, ReviewAnalysisManifest, ReviewAnalysisScope, ReviewRepositoryPhase,
+    ReviewRepositoryProgress, provider::ProviderKind,
 };
 use tokio::sync::{Notify, Semaphore, mpsc};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
@@ -27,6 +27,7 @@ const REPLACEMENT_DIGEST: &str = "replacement-order-rules";
 const REVIEW_TEST_ADMISSION_CAPACITY: usize = 1;
 const REVIEW_TEST_RECORD_CAPACITY: usize = 4;
 const REVIEW_TEST_RESULT_BYTES: usize = 1024;
+const REVIEW_TEST_JOB_SEQUENCE: u64 = 1;
 
 #[tokio::test]
 async fn cooperative_review_reads_do_not_take_interactive_admission() {
@@ -68,6 +69,78 @@ async fn cooperative_review_reads_do_not_take_interactive_admission() {
     release.send(()).unwrap();
     queue.shutdown_and_drain().await.unwrap();
     assert!(queue.failure("review", "head").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn mixed_review_jobs_share_background_bound_and_preserve_interactive_reads() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: REVIEW_TEST_ADMISSION_CAPACITY,
+        records: REVIEW_TEST_RECORD_CAPACITY,
+        result_bytes: REVIEW_TEST_RESULT_BYTES,
+    })
+    .unwrap();
+    let queue = ReviewPrecomputeQueue::default();
+    let (first_started, first_entered) = tokio::sync::oneshot::channel();
+    let (first_release, first_wait) = tokio::sync::oneshot::channel();
+    let first_scheduler = scheduler.clone();
+    queue
+        .enqueue("first-account".into(), "first-review".into(), "head".into(), async move {
+            first_scheduler
+                .run_read_async(
+                    JobId { query_key: "first-review".into(), sequence: REVIEW_TEST_JOB_SEQUENCE },
+                    move |_| async move {
+                        first_started.send(()).expect("first start receiver");
+                        first_wait.await.expect("first release");
+                        Ok(())
+                    },
+                )
+                .await
+        })
+        .expect("enqueue first");
+    tokio::time::timeout(TEST_DEADLINE, first_entered).await.unwrap().unwrap();
+
+    let (second_started, second_entered) = tokio::sync::oneshot::channel();
+    let (second_release, second_wait) = tokio::sync::oneshot::channel();
+    queue
+        .enqueue_with_progress(
+            "second-account".into(),
+            "second-review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                second_started.send(()).expect("second start receiver");
+                second_wait.await.expect("second release");
+                Ok(())
+            },
+        )
+        .expect("enqueue second");
+    tokio::time::timeout(TEST_DEADLINE, second_entered).await.unwrap().unwrap();
+
+    let (third_started, mut third_entered) = tokio::sync::oneshot::channel();
+    queue
+        .enqueue("third-account".into(), "third-review".into(), "head".into(), async move {
+            third_started.send(()).expect("third start receiver");
+            Ok(())
+        })
+        .expect("enqueue third");
+    tokio::task::yield_now().await;
+    assert!(matches!(
+        third_entered.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+
+    tokio::time::timeout(
+        TEST_DEADLINE,
+        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())),
+    )
+    .await
+    .expect("interactive read admitted while background jobs are held")
+    .unwrap();
+
+    second_release.send(()).expect("release second");
+    tokio::time::timeout(TEST_DEADLINE, third_entered).await.unwrap().unwrap();
+    first_release.send(()).expect("release first");
+    queue.shutdown_and_drain().await.unwrap();
 }
 
 #[test]

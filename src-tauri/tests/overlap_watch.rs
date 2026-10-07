@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use shared_errors::Error;
@@ -76,40 +76,50 @@ async fn terminal_watch_event_supersedes_in_flight_evaluation_before_publish() {
             .unwrap()
     );
     assert!(published.load(Ordering::SeqCst));
+}
 
+#[tokio::test]
+async fn normal_watch_events_cancel_assessment_before_coalesced_replacement() {
     tokio::time::pause();
     let epochs = Arc::new(OverlapWatchEpochs::default());
-    let coordinator = Arc::new(OverlapCoordinator::default());
+    let coordinator = OverlapCoordinator::default();
     let sequence = coordinator.begin(REPOSITORY).unwrap();
     let request = coordinator.request(REPOSITORY, PathBuf::from(REPOSITORY), sequence).unwrap();
     let _assessment = request.enter().await.unwrap();
-    let cancellations = Arc::new(AtomicUsize::new(0));
+    let (cancelled, mut cancellation) = tokio::sync::mpsc::unbounded_channel();
+    let event = RepositoryWatchEvent {
+        subscription: WATCH_EVENT_ID,
+        repo_path: REPOSITORY.to_owned(),
+        generation: WATCH_EVENT_ID,
+        sequence: WATCH_EVENT_ID,
+        error: None,
+        unavailable_reason: None,
+        ref_changes: None,
+    };
     let mut pending = Vec::new();
-
     for _ in 0..BURST_EVENTS {
-        let epoch = epochs.advance(REPOSITORY).unwrap();
-        let task_epochs = Arc::clone(&epochs);
-        let task_coordinator = Arc::clone(&coordinator);
-        let task_cancellations = Arc::clone(&cancellations);
+        let epoch = epochs
+            .advance_event(&event, || {
+                coordinator.invalidate(REPOSITORY)?;
+                assert!(cancelled.send(()).is_ok());
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+        assert!(cancellation.try_recv().is_ok());
+        assert!(matches!(request.checkpoint(), Err(Error::JobCancelled { .. })));
+
         let (ready, started) = tokio::sync::oneshot::channel();
+        let task_epochs = Arc::clone(&epochs);
         pending.push(tokio::spawn(async move {
             ready.send(()).unwrap();
-            task_epochs
-                .begin_replacement(REPOSITORY, epoch, DEBOUNCE, || {
-                    task_coordinator.invalidate(REPOSITORY)?;
-                    task_cancellations.fetch_add(1, Ordering::SeqCst);
-                    Ok(())
-                })
-                .await
+            task_epochs.begin_replacement(REPOSITORY, epoch, DEBOUNCE).await
         }));
         started.await.unwrap();
         tokio::task::yield_now().await;
         tokio::time::advance(BURST_GAP).await;
-        assert!(request.checkpoint().is_ok());
     }
-    tokio::time::advance(DEBOUNCE - BURST_GAP - BURST_GAP).await;
-    assert!(request.checkpoint().is_ok());
-    tokio::time::advance(BURST_GAP).await;
+    tokio::time::advance(DEBOUNCE - BURST_GAP).await;
 
     let mut replacements = 0;
     for task in pending {
@@ -118,6 +128,4 @@ async fn terminal_watch_event_supersedes_in_flight_evaluation_before_publish() {
         }
     }
     assert_eq!(replacements, 1);
-    assert_eq!(cancellations.load(Ordering::SeqCst), 1);
-    assert!(matches!(request.checkpoint(), Err(Error::JobCancelled { .. })));
 }

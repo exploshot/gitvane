@@ -396,23 +396,25 @@ impl ReviewPrecomputeQueue {
             let execution = Arc::clone(&self.execution);
             let work = tokio::spawn(async move {
                 let mut cancelled = job.cancelled;
-                if job.cooperative {
-                    let cancellation =
-                        ReviewPrecomputeCancellation { cancelled: cancelled.clone() };
-                    match cancellation.race(execution.acquire_owned()).await {
-                        Ok(Ok(_permit)) => Some(BACKGROUND_LANE.scope((), job.work).await),
-                        Ok(Err(_)) => Some(Err(Error::ReviewPrecomputeRuntimeUnavailable)),
-                        Err(_) => None,
+                let cancellation = ReviewPrecomputeCancellation { cancelled: cancelled.clone() };
+                match cancellation.race(execution.acquire_owned()).await {
+                    Ok(Ok(_permit)) => {
+                        let work = BACKGROUND_LANE.scope((), job.work);
+                        if job.cooperative {
+                            Some(work.await)
+                        } else {
+                            tokio::select! {
+                                biased;
+                                changed = cancelled.changed() => match changed {
+                                    Ok(()) => None,
+                                    Err(error) => Some(Err(Error::Ipc { detail: error.to_string() })),
+                                },
+                                result = work => Some(result),
+                            }
+                        }
                     }
-                } else {
-                    tokio::select! {
-                        biased;
-                        changed = cancelled.changed() => match changed {
-                            Ok(()) => None,
-                            Err(error) => Some(Err(Error::Ipc { detail: error.to_string() })),
-                        },
-                        result = job.work => Some(result),
-                    }
+                    Ok(Err(_)) => Some(Err(Error::ReviewPrecomputeRuntimeUnavailable)),
+                    Err(_) => None,
                 }
             });
             runtime.spawn(async move {

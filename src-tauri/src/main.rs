@@ -338,12 +338,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         let task_generations = Arc::clone(&overlap_generations);
         tauri::async_runtime::spawn(async move {
             let result: Result<(), shared_errors::Error> = async {
-                if !task_epochs
-                    .begin_replacement(&repo_path, epoch, OVERLAP_DEBOUNCE, || {
-                        ngg::stack_commands::cancel_worktree_overlaps(&repo_path)
-                    })
-                    .await?
-                {
+                if !task_epochs.begin_replacement(&repo_path, epoch, OVERLAP_DEBOUNCE).await? {
                     return Ok(());
                 }
                 let report =

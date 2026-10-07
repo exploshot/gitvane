@@ -22,9 +22,9 @@ impl OverlapWatchEpochs {
         event: &RepositoryWatchEvent,
         cancel_active: impl FnOnce() -> Result<(), Error>,
     ) -> Result<Option<u64>, Error> {
+        cancel_active()?;
         let epoch = self.advance(&event.repo_path)?;
         if event.error.is_some() || event.unavailable_reason.is_some() {
-            self.publish_if_latest(&event.repo_path, epoch, cancel_active)?;
             Ok(None)
         } else {
             Ok(Some(epoch))
@@ -46,10 +46,9 @@ impl OverlapWatchEpochs {
         repo_path: &str,
         epoch: u64,
         delay: Duration,
-        cancel_active: impl FnOnce() -> Result<(), Error>,
     ) -> Result<bool, Error> {
         tokio::time::sleep(delay).await;
-        self.publish_if_latest(repo_path, epoch, cancel_active)
+        self.publish_if_latest(repo_path, epoch, || Ok(()))
     }
 
     pub fn publish_if_latest(

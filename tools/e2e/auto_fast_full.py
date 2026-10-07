@@ -172,19 +172,32 @@ def remove_container(name, deadline):
 
 
 def cleanup_container(name, deadline):
-    if remove_container(name, deadline):
-        return audit_container(name, deadline)
+    try:
+        if remove_container(name, deadline):
+            remaining = audit_container(name, deadline)
+            if not remaining:
+                return remaining
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        pass
     while time.monotonic() < deadline:
-        if audit_container(name, deadline):
-            remove_container(name, deadline)
+        try:
+            if audit_container(name, deadline):
+                remove_container(name, deadline)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            pass
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(POLL_SECONDS, remaining))
     final_deadline = time.monotonic() + COMMAND_LIMIT_SECONDS
     remaining = audit_container(name, final_deadline)
     if remaining:
-        remove_container(name, final_deadline)
-        return audit_container(name, final_deadline)
+        try:
+            remove_container(name, final_deadline)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            pass
+        remaining = audit_container(name, final_deadline)
+    if remaining:
+        raise RuntimeError(f'E2E container remains after cleanup: {remaining}')
     return remaining
 
 

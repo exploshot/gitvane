@@ -326,11 +326,13 @@ test-e2e-auto-fast: gate-lock-acquire
 			wait "$$runner" || :; \
 		fi; \
 		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
-	trap cleanup EXIT; trap 'forward_signal=INT; exit 130' INT; \
-	trap 'forward_signal=TERM; exit 143' TERM; trap 'forward_signal=HUP; exit 129' HUP; \
+	trap cleanup EXIT; trap 'forward_signal=INT; signal_status=130; [ -z "$$runner" ] || exit "$$signal_status"' INT; \
+	trap 'forward_signal=TERM; signal_status=143; [ -z "$$runner" ] || exit "$$signal_status"' TERM; \
+	trap 'forward_signal=HUP; signal_status=129; [ -z "$$runner" ] || exit "$$signal_status"' HUP; \
 	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
 	test -n "$${E2E_APP_BINARY:-}" && test -x "$$E2E_APP_BINARY" || { echo 'Set E2E_APP_BINARY to a Dagger-built debug QA MCP executable' >&2; exit 1; }; \
 	env -u DOCKER_HOST DOCKER_CONTEXT=default python3 -m unittest discover -s tools/e2e -p auto_fast_acceptance.py & runner=$$!; \
+	if [ -n "$$forward_signal" ]; then exit "$$signal_status"; fi; \
 	status=0; wait "$$runner" || status=$$?; runner=; exit "$$status"
 
 .PHONY: test-e2e-auto-scale-ui

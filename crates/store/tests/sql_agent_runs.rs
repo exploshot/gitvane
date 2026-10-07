@@ -18,8 +18,9 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000088";
+const LATEST_VERSION: &str = "00000000000089";
 const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000087";
+const SESSION_INBOX_VERSION: &str = "00000000000088";
 const WAITING_PREVIOUS_VERSION: &str = "00000000000082";
 const WAITING_VERSION: &str = "00000000000083";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
@@ -412,6 +413,7 @@ fn agent_session_inbox_migration_88_backfills_without_resetting_modes() {
         .execute(&mut connection)
         .expect("pre-migration run principal");
     let applied = connection.run_pending_migrations(MIGRATIONS).expect("session inbox migrations");
+    assert!(applied.iter().any(|migration| migration.to_string() == SESSION_INBOX_VERSION));
     assert!(applied.iter().any(|migration| migration.to_string() == LATEST_VERSION));
     let active: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.session_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'accept'")
         .bind::<Text, _>(&run_id)
@@ -430,9 +432,10 @@ fn agent_session_inbox_migration_88_backfills_without_resetting_modes() {
         .bind::<Text, _>(&run_id)
         .execute(&mut connection)
         .expect("change persisted mode");
-    connection.revert_last_migration(MIGRATIONS).expect("revert session index");
+    revert_after(&mut connection, SESSION_INBOX_PREVIOUS_VERSION);
     let reapplied =
         connection.run_pending_migrations(MIGRATIONS).expect("reapply session migration");
+    assert!(reapplied.iter().any(|migration| migration.to_string() == SESSION_INBOX_VERSION));
     assert!(reapplied.iter().any(|migration| migration.to_string() == LATEST_VERSION));
     let persisted: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'refuse'")
         .bind::<Text, _>(&run_id)

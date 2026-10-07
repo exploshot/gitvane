@@ -5,7 +5,9 @@ use agents::microvm::session::MicroVmRunner;
 use gitvane_core::model_providers::{MODEL_PROVIDER_PROFILE_DIRECTORY, ModelProviderSnapshot};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountProfile};
-use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
+use shared_types::agent_history::{
+    AgentArtifactChunk, AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeOwnershipSnapshot,
@@ -147,6 +149,34 @@ pub async fn get_model_pool_observability(
     gitvane_core::model_providers::pool_observability(Arc::clone(store.inner()), run_id)
         .await
         .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_pool_history_retention(
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<PoolHistoryRetentionOutcome, IpcError> {
+    store.load_pool_history_retention_outcome().map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_pool_history_retention(
+    settings: PoolHistoryRetentionSettings,
+    app: AppHandle,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<PoolHistoryRetentionOutcome, IpcError> {
+    let settings = store::validate_pool_history_retention(settings).map_err(IpcError::from)?;
+    let root = app.path().app_data_dir().map_err(|_| Error::AgentHistory {
+        reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
+    });
+    workspace_runtime::agent_history::configure_pool_history_retention(
+        Arc::clone(store.inner()),
+        root,
+        settings,
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

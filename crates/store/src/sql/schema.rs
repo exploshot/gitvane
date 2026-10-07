@@ -139,6 +139,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    pool_history_retention_settings (singleton) {
+        singleton -> Integer,
+        terminal_run_age_ms -> BigInt,
+        max_terminal_runs -> BigInt,
+        binding_age_ms -> Nullable<BigInt>,
+        max_bindings -> Nullable<BigInt>,
+        capacity_sample_limit -> BigInt,
+    }
+}
+
+diesel::table! {
     agent_runs (run_id) {
         run_id -> Text,
         run_group_id -> Text,
@@ -1085,6 +1096,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     model_account_pool_state,
     model_pool_bindings,
     model_pool_capacity_samples,
+    pool_history_retention_settings,
     agent_run_steps,
     agent_artifacts,
     agent_run_provenance,

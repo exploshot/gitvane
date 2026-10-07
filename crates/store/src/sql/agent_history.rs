@@ -21,9 +21,8 @@ use shared_types::agent_runtime::{AgentRun, AgentRunId, WorktreeDisposition};
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRepository};
 use crate::sql::error::{sql_err, write_transaction};
-use crate::sql::schema::{
-    agent_artifacts, agent_runs, bus_principals, microvm_sessions, model_pool_bindings,
-};
+use crate::sql::pool_history_retention;
+use crate::sql::schema::{agent_artifacts, agent_runs, bus_principals, microvm_sessions};
 use crate::sql::worker::SqlStore;
 
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -62,6 +61,20 @@ struct ArtifactRow {
 struct RetainedRun {
     #[diesel(sql_type = Text)]
     run_id: String,
+}
+
+#[derive(QueryableByName)]
+struct RetainedBinding {
+    #[diesel(sql_type = Text)]
+    run_id: String,
+    #[diesel(sql_type = BigInt)]
+    generation: i64,
+}
+
+#[derive(QueryableByName)]
+struct RetainedSample {
+    #[diesel(sql_type = BigInt)]
+    id: i64,
 }
 
 #[cfg(unix)]
@@ -486,8 +499,27 @@ impl SqlStore {
         now_ms: i64,
         batch_limit: u32,
     ) -> Result<AgentRetentionSweep> {
-        if policy.terminal_run_age_ms <= 0
-            || policy.max_terminal_runs == 0
+        self.sweep_agent_retention_inner(app_data_dir, Some(policy), now_ms, batch_limit).await
+    }
+
+    pub async fn sweep_configured_agent_retention(
+        &self,
+        app_data_dir: &Path,
+        now_ms: i64,
+        batch_limit: u32,
+    ) -> Result<AgentRetentionSweep> {
+        self.sweep_agent_retention_inner(app_data_dir, None, now_ms, batch_limit).await
+    }
+
+    async fn sweep_agent_retention_inner(
+        &self,
+        app_data_dir: &Path,
+        policy: Option<AgentRetentionPolicy>,
+        now_ms: i64,
+        batch_limit: u32,
+    ) -> Result<AgentRetentionSweep> {
+        if policy
+            .is_some_and(|policy| policy.terminal_run_age_ms <= 0 || policy.max_terminal_runs == 0)
             || now_ms < 0
             || batch_limit == 0
             || batch_limit > AGENT_RETENTION_BATCH_MAX
@@ -495,11 +527,16 @@ impl SqlStore {
             return Err(invalid());
         }
         let root = artifact_root(app_data_dir)?;
-        let (removed, paths, more) = self.call(move |connection| {
+        let (removed, paths, more, binding_more, sample_more) = self.call(move |connection| {
             write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
+                let settings = pool_history_retention::load_on_connection(connection)?;
+                let policy = match policy {
+                    Some(policy) => policy,
+                    None => settings.run_policy(),
+                };
                 let cutoff = now_ms.checked_sub(policy.terminal_run_age_ms).ok_or_else(invalid)?;
                 let candidates: Vec<String> = diesel::sql_query(
-                    "SELECT run_id FROM (SELECT run_id, updated_at_ms, ROW_NUMBER() OVER (ORDER BY updated_at_ms DESC, run_id DESC) AS rank FROM agent_runs WHERE state IN (?, ?, ?)) AS candidates WHERE (updated_at_ms < ? OR rank > ?) AND NOT EXISTS (SELECT 1 FROM microvm_sessions WHERE microvm_sessions.run_id = candidates.run_id AND (microvm_sessions.state NOT IN (?, ?) OR EXISTS (SELECT 1 FROM microvm_residue WHERE microvm_residue.session_id = microvm_sessions.session_id))) ORDER BY updated_at_ms ASC, run_id ASC LIMIT ?"
+                    "SELECT run_id FROM (SELECT r.run_id, r.updated_at_ms, ROW_NUMBER() OVER (ORDER BY r.updated_at_ms DESC, r.run_id DESC) AS rank FROM agent_runs r WHERE r.state IN (?, ?, ?) AND NOT EXISTS (SELECT 1 FROM model_account_pool_state pool, json_each(pool.state_json, '$.leases') lease WHERE lease.key = r.run_id)) AS candidates WHERE (updated_at_ms < ? OR rank > ?) AND NOT EXISTS (SELECT 1 FROM microvm_sessions WHERE microvm_sessions.run_id = candidates.run_id AND (microvm_sessions.state NOT IN (?, ?) OR EXISTS (SELECT 1 FROM microvm_residue WHERE microvm_residue.session_id = microvm_sessions.session_id))) ORDER BY updated_at_ms ASC, run_id ASC LIMIT ?"
                 )
                     .bind::<Text, _>(TERMINAL_COMPLETED)
                     .bind::<Text, _>(TERMINAL_FAILED)
@@ -512,8 +549,32 @@ impl SqlStore {
                     .load::<RetainedRun>(connection)
                     .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
                     .into_iter().map(|row| row.run_id).collect();
-                let more = candidates.len() > batch_limit as usize;
-                let selected: Vec<String> = candidates.into_iter().take(batch_limit as usize).collect();
+                let mut more = candidates.len() > batch_limit as usize;
+                let mut binding_budget = batch_limit as usize;
+                let mut selected = Vec::new();
+                for candidate in candidates.into_iter().take(batch_limit as usize) {
+                    let bindings: Vec<RetainedBinding> = diesel::sql_query(
+                        "SELECT run_id, generation FROM model_pool_bindings WHERE run_id = ? ORDER BY generation ASC LIMIT ?",
+                    )
+                    .bind::<Text, _>(candidate.clone())
+                    .bind::<BigInt, _>(i64::try_from(binding_budget + 1).map_err(|_| unavailable())?)
+                    .load(connection)
+                    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                    let incomplete = bindings.len() > binding_budget;
+                    for binding in bindings.into_iter().take(binding_budget) {
+                        diesel::sql_query("DELETE FROM model_pool_bindings WHERE run_id = ? AND generation = ?")
+                            .bind::<Text, _>(binding.run_id)
+                            .bind::<BigInt, _>(binding.generation)
+                            .execute(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                        binding_budget -= 1;
+                    }
+                    if incomplete {
+                        more = true;
+                        break;
+                    }
+                    selected.push(candidate);
+                }
                 let paths: Vec<String> = agent_artifacts::table
                     .filter(agent_artifacts::run_id.eq_any(&selected))
                     .select(agent_artifacts::relative_path)
@@ -526,11 +587,53 @@ impl SqlStore {
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                 diesel::delete(microvm_sessions::table.filter(microvm_sessions::run_id.eq_any(&selected)))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                diesel::delete(model_pool_bindings::table.filter(model_pool_bindings::run_id.eq_any(&selected)))
-                    .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                 let removed = diesel::delete(agent_runs::table.filter(agent_runs::run_id.eq_any(&selected)))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                Ok((removed, paths, more))
+                let binding_more = {
+                    let binding_cutoff = match settings.binding_age_ms {
+                        Some(age) => now_ms.checked_sub(age).ok_or_else(invalid)?,
+                        None => 0,
+                    };
+                    let max_bindings = match settings.max_bindings {
+                        Some(count) => i64::from(count),
+                        None => i64::MAX,
+                    };
+                    let bindings: Vec<RetainedBinding> = diesel::sql_query(
+                        "SELECT run_id, generation FROM (SELECT b.run_id, b.generation, b.released_at_ms, COALESCE(b.released_at_ms, r.updated_at_ms) AS observed_at_ms, ROW_NUMBER() OVER (PARTITION BY b.released_at_ms IS NULL ORDER BY b.released_at_ms DESC, b.run_id DESC, b.generation DESC) AS rank FROM model_pool_bindings b LEFT JOIN agent_runs r ON r.run_id = b.run_id WHERE (b.released_at_ms IS NOT NULL OR r.run_id IS NULL OR r.state IN (?, ?, ?)) AND NOT EXISTS (SELECT 1 FROM model_account_pool_state pool, json_each(pool.state_json, '$.leases') lease WHERE lease.key = b.run_id AND json_extract(lease.value, '$.generation') = b.generation)) AS candidates WHERE released_at_ms IS NULL OR released_at_ms < ? OR rank > ? ORDER BY observed_at_ms ASC, run_id ASC, generation ASC LIMIT ?",
+                    )
+                    .bind::<Text, _>(TERMINAL_COMPLETED)
+                    .bind::<Text, _>(TERMINAL_FAILED)
+                    .bind::<Text, _>(TERMINAL_CANCELLED)
+                    .bind::<BigInt, _>(binding_cutoff)
+                    .bind::<BigInt, _>(max_bindings)
+                    .bind::<BigInt, _>(i64::try_from(binding_budget + 1).map_err(|_| unavailable())?)
+                    .load(connection)
+                    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                    let more = bindings.len() > binding_budget;
+                    for binding in bindings.into_iter().take(binding_budget) {
+                        diesel::sql_query("DELETE FROM model_pool_bindings WHERE run_id = ? AND generation = ?")
+                            .bind::<Text, _>(binding.run_id)
+                            .bind::<BigInt, _>(binding.generation)
+                            .execute(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                    }
+                    more
+                };
+                let samples: Vec<RetainedSample> = diesel::sql_query(
+                    "SELECT id FROM model_pool_capacity_samples WHERE id NOT IN (SELECT id FROM model_pool_capacity_samples ORDER BY id DESC LIMIT ?) ORDER BY id ASC LIMIT ?",
+                )
+                .bind::<BigInt, _>(i64::from(settings.capacity_sample_limit))
+                .bind::<BigInt, _>(i64::from(batch_limit) + 1)
+                .load(connection)
+                .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                let sample_more = samples.len() > batch_limit as usize;
+                for sample in samples.into_iter().take(batch_limit as usize) {
+                    diesel::sql_query("DELETE FROM model_pool_capacity_samples WHERE id = ?")
+                        .bind::<BigInt, _>(sample.id)
+                        .execute(connection)
+                        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                }
+                Ok((removed, paths, more, binding_more, sample_more))
             })
         }).await?;
         for path in paths {
@@ -546,7 +649,7 @@ impl SqlStore {
         let orphan_more = self.prune_orphan_artifacts(&root, now_ms, batch_limit).await?;
         Ok(AgentRetentionSweep {
             removed_runs: u32::try_from(removed).map_err(|_| unavailable())?,
-            has_more: more || orphan_more,
+            has_more: more || binding_more || sample_more || orphan_more,
         })
     }
 }

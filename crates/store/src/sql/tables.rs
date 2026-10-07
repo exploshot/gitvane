@@ -92,7 +92,8 @@ pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_prov
 pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
 pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
-pub const SQL_TABLE_NAMES: [&str; 91] = [
+pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
+pub const SQL_TABLE_NAMES: [&str; 92] = [
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,
@@ -102,6 +103,7 @@ pub const SQL_TABLE_NAMES: [&str; 91] = [
     MODEL_ACCOUNT_POOL_TABLE,
     MODEL_POOL_BINDINGS_TABLE,
     MODEL_POOL_CAPACITY_SAMPLES_TABLE,
+    POOL_HISTORY_RETENTION_SETTINGS_TABLE,
     AGENT_RUN_STEPS_TABLE,
     AGENT_RUN_PROVENANCE_TABLE,
     AGENT_TOOL_CALLS_TABLE,

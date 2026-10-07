@@ -2,6 +2,8 @@
 mod agent_bus_commands;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
+#[path = "../agent_run_retention.rs"]
+mod agent_run_retention;
 #[path = "../agent_run_subscription.rs"]
 mod agent_run_subscription;
 #[path = "../agent_tooling_ipc.rs"]

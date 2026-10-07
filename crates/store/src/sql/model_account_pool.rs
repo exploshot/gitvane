@@ -12,7 +12,9 @@ use shared_types::agent_tooling::ModelLane;
 use shared_types::agent_tooling::{LimitKind, LimitSignal, ModelField, ResetTime};
 
 use crate::account_registry;
+use crate::sql::agent_history::AGENT_RETENTION_BATCH_MAX;
 use crate::sql::error::write_transaction;
+use crate::sql::pool_history_retention;
 use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
 use crate::sql::worker::SqlStore;
 
@@ -353,9 +355,10 @@ fn record_pool_transition(
     .execute(connection)
     .map_err(|_| persistence())?;
     diesel::sql_query(
-        "DELETE FROM model_pool_capacity_samples WHERE id NOT IN (SELECT id FROM model_pool_capacity_samples ORDER BY id DESC LIMIT ?)",
+        "DELETE FROM model_pool_capacity_samples WHERE id IN (SELECT id FROM model_pool_capacity_samples WHERE id NOT IN (SELECT id FROM model_pool_capacity_samples ORDER BY id DESC LIMIT ?) ORDER BY id ASC LIMIT ?)",
     )
     .bind::<BigInt, _>(i64::from(context.max_capacity_samples))
+    .bind::<BigInt, _>(i64::from(AGENT_RETENTION_BATCH_MAX))
     .execute(connection)
     .map_err(|_| persistence())?;
     Ok(())
@@ -602,7 +605,17 @@ impl SqlStore {
                 if changed == 1
                     && let Some(context) = &context
                 {
-                    record_pool_transition(connection, prior.as_ref(), &proposed, context)?;
+                    let configured_limit = match pool_history_retention::load_optional_on_connection(connection)? {
+                        Some(settings) => settings.capacity_sample_limit,
+                        None => context.max_capacity_samples,
+                    };
+                    let configured = PoolTransitionContext {
+                        observed_at_ms: context.observed_at_ms,
+                        model: context.model.clone(),
+                        signal: context.signal.clone(),
+                        max_capacity_samples: configured_limit,
+                    };
+                    record_pool_transition(connection, prior.as_ref(), &proposed, &configured)?;
                 }
                 Ok(Some(changed == 1))
             })

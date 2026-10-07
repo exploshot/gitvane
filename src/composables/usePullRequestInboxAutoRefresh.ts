@@ -33,7 +33,7 @@ export function usePullRequestInboxAutoRefresh(): void {
       do {
         reloadAgain = false
         const repository = dashboard.activeView === null && dashboard.loadState === 'ready' ? dashboard.repository : null
-        const previousItems = repository === null ? null : JSON.stringify(dashboard.items)
+        const previousSignal = repository === null ? null : dashboard.repositoryCacheSignal()
         const updates = [store.load()]
         if (views.providerAccountId !== null) updates.push(views.refreshMatchCounts())
         if (dashboard.activeView !== null || dashboard.repository !== null) updates.push(dashboard.reload())
@@ -44,8 +44,8 @@ export function usePullRequestInboxAutoRefresh(): void {
         if (repository !== null && currentRepository !== null
           && currentRepository.connectionId === repository.connectionId
           && currentRepository.remoteId === repository.remoteId && dashboard.activeView === null
-          && dashboard.loadState === 'ready' && previousItems !== JSON.stringify(dashboard.items)) {
-          void dashboard.autoRefresh(true)
+          && dashboard.loadState === 'ready' && previousSignal !== dashboard.repositoryCacheSignal()) {
+          void dashboard.autoRefresh()
         }
       } while (reloadAgain && alive)
     })()
@@ -63,6 +63,7 @@ export function usePullRequestInboxAutoRefresh(): void {
   }
 
   async function poll(): Promise<void> {
+    // see NGG-336
     timer = undefined
     if (!alive || !visible() || store.polling) return
     store.polling = true
@@ -72,7 +73,7 @@ export function usePullRequestInboxAutoRefresh(): void {
       const outcome = await pollPullRequestInbox()
       delayMs = pollDelayMs(outcome.nextPollAfterSeconds)
       store.pollIntervalMs = delayMs
-      dashboard.providerPollIntervalMs = delayMs
+      dashboard.setProviderPollIntervalMs(delayMs)
       if (alive && outcome.changed) {
         await reloadChangedCache()
       }

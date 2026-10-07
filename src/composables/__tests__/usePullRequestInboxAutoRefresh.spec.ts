@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
@@ -82,6 +83,11 @@ function emitChanged(payload: unknown): void {
 }
 
 describe('pull request inbox auto refresh', () => {
+  it('retains the NGG-336 polling ticket pointer', () => {
+    const source = readFileSync(new URL('../usePullRequestInboxAutoRefresh.ts', import.meta.url), 'utf8')
+    expect(source).toMatch(/\/\/ see NGG-336/)
+  })
+
   it('polls once on first mount and then waits the sixty second floor', async () => {
     await setup()
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
@@ -289,6 +295,29 @@ describe('pull request inbox auto refresh', () => {
     })
     emitChanged({ connectionIds: ['github|account-1'] })
     await flushPromises()
+    expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
+  })
+
+  it('syncs when a repository cache timestamp changes outside the displayed page', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { pinia } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    const fetchedAt = Math.floor(Date.now() / PR_INBOX_POLL.millisecondsPerSecond)
+    const cachePage = {
+      items: [], page: 0, limit: 50, returned: 0, truncated: false,
+      freshness: { kind: 'fresh', fetchedAt: fetchedAt - PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond },
+      providerAccountId: 'account-1', needsFactRefresh: false,
+    }
+    dashboardApi.listCachedPullRequests.mockResolvedValue(cachePage)
+    dashboard.setRepository({ connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true })
+    await flushPromises()
+    expect(dashboard.loadState).toBe('ready')
+    dashboardApi.listCachedPullRequests.mockResolvedValue({ ...cachePage, freshness: { kind: 'fresh', fetchedAt } })
+
+    emitChanged({ connectionIds: ['github|account-1'] })
+    await flushPromises()
+
+    expect(dashboard.items).toEqual([])
     expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
   })
 

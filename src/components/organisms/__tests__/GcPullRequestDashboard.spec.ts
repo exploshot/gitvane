@@ -231,7 +231,7 @@ describe('GcPullRequestDashboard', () => {
     expect(wrapper.find('[data-pr-id]').exists()).toBe(true)
   })
 
-  it('syncs a stale repository once without repeating full syncs at the poll interval', async () => {
+  it('syncs a stale repository again when its next provider interval is due', async () => {
     vi.useFakeTimers()
     const now = new Date('2026-10-07T10:00:00Z')
     vi.setSystemTime(now)
@@ -248,16 +248,17 @@ describe('GcPullRequestDashboard', () => {
     await vi.advanceTimersByTimeAsync(interval - 1)
     expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
-    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 
-  it('does not start a full sync on focus when a fresh cache has no repository change', async () => {
+  it('starts a due sync on focus after a fresh cache ages past the provider interval', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
     let visibility: 'visible' | 'hidden' = 'visible'
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
     api.listCachedPullRequests.mockResolvedValue(page())
+    api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
     const { wrapper } = mountDashboard()
     await flushPromises()
     window.dispatchEvent(new Event('focus'))
@@ -268,9 +269,9 @@ describe('GcPullRequestDashboard', () => {
     visibility = 'visible'
     window.dispatchEvent(new Event('focus'))
     await flushPromises()
-    expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
     window.dispatchEvent(new Event('focus'))
-    expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
@@ -311,7 +312,7 @@ describe('GcPullRequestDashboard', () => {
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
     wrapper.unmount()
-    await store.autoRefresh(true)
+    await store.autoRefresh()
     store.onRemoteTransport('/repo', 'git@github.com:group/project.git')
 
     expect(store.repository).toBeNull()

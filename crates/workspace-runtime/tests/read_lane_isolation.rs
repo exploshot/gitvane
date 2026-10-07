@@ -8,8 +8,10 @@ use shared_errors::Error;
 use shared_types::DiffTarget;
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
 use workspace_runtime::graph_cache::GraphCacheService;
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
-use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, JobLane, SchedulerLimits};
+use workspace_runtime::reads::{
+    ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -67,6 +69,125 @@ async fn assert_pending<T>(future: std::pin::Pin<&mut impl Future<Output = T>>) 
         Poll::Ready(())
     })
     .await;
+}
+
+async fn interactive_read_during_background_submission(
+    background_kind: GitOperationKind,
+    interactive: impl FnOnce(&Path) -> ReadOperation,
+) -> ReadResult {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: ISOLATED_ADMISSION_CAPACITY,
+        records: ISOLATED_RECORD_CAPACITY,
+        result_bytes: ISOLATED_RESULT_BYTES,
+    })
+    .unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let background_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        background_scheduler
+            .run_read_in_lane(background_kind, JobLane::Background, Some(common), None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE * 3).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let read = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            scope,
+            &scheduler,
+            ReadServices::default(),
+            path.clone(),
+            interactive(&path),
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await;
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    read.expect("interactive read completes while background read is held").unwrap()
+}
+
+#[tokio::test]
+async fn background_bulk_worktree_states_does_not_delay_selected_worktree_state() {
+    let result = interactive_read_during_background_submission(GitOperationKind::Read, |path| {
+        ReadOperation::WorktreeState { worktree_path: path.to_str().unwrap().to_owned() }
+    })
+    .await;
+    assert!(result.into_get_worktree_state().is_ok());
+}
+
+#[tokio::test]
+async fn background_commit_graph_does_not_delay_interactive_diff_files() {
+    let result = interactive_read_during_background_submission(GitOperationKind::HeavyRead, |_| {
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false }
+    })
+    .await;
+    assert!(result.into_diff_files().is_ok());
+}
+
+#[tokio::test]
+async fn explicit_background_lane_admits_bulk_and_graph_reads_while_interactive_slots_are_held() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
+    let services = ReadServices {
+        graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
+        graph_pages: None,
+        history_index: None,
+    };
+    for kind in [GitOperationKind::Read, GitOperationKind::HeavyRead] {
+        let scheduler = GitScheduler::new(SchedulerLimits {
+            admitted: ISOLATED_ADMISSION_CAPACITY,
+            records: ISOLATED_RECORD_CAPACITY,
+            result_bytes: ISOLATED_RESULT_BYTES,
+        })
+        .unwrap();
+        let (held, release) = hold_started(&scheduler, kind, Some(common.to_str().unwrap())).await;
+        let operation = if kind == GitOperationKind::Read {
+            ReadOperation::WorktreeStates { paths: vec![path.to_str().unwrap().to_owned()] }
+        } else {
+            ReadOperation::CommitGraph { seed_filter: None }
+        };
+        let background = tokio::time::timeout(
+            DEADLINE,
+            execute_read_in_lane(
+                Arc::clone(&scope),
+                &scheduler,
+                services.clone(),
+                path.clone(),
+                operation,
+                None,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                JobLane::Background,
+            ),
+        )
+        .await;
+        release.send(()).unwrap();
+        held.await.unwrap().unwrap();
+        let result = background.expect("background read bypasses interactive admission").unwrap();
+        if kind == GitOperationKind::Read {
+            assert!(result.into_get_worktree_states().is_ok());
+        } else {
+            assert!(result.into_commit_graph().is_ok());
+        }
+    }
 }
 
 fn fixture_repository(path: &Path) -> git2::Oid {

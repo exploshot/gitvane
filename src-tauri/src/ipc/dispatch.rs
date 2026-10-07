@@ -372,6 +372,25 @@ pub async fn run_repository_read(
     services: workspace_runtime::reads::ReadServices,
     job: Option<JobId>,
 ) -> Result<workspace_runtime::reads::ReadResult, IpcError> {
+    run_repository_read_in_lane(
+        route,
+        repo_path,
+        operation,
+        services,
+        job,
+        workspace_runtime::jobs::JobLane::Interactive,
+    )
+    .await
+}
+
+pub async fn run_repository_read_in_lane(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    operation: workspace_runtime::reads::ReadOperation,
+    services: workspace_runtime::reads::ReadServices,
+    job: Option<JobId>,
+    lane: workspace_runtime::jobs::JobLane,
+) -> Result<workspace_runtime::reads::ReadResult, IpcError> {
     let path = match parse_repository_endpoint(&repo_path)? {
         RepositoryEndpoint::Local { path } => path,
         RepositoryEndpoint::Remote { .. } => {
@@ -379,7 +398,9 @@ pub async fn run_repository_read(
         }
     };
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
-    scheduler().run_read(repository_scope_handle(), path, operation, services, job).await
+    scheduler()
+        .run_read_in_lane(repository_scope_handle(), path, operation, services, job, lane)
+        .await
 }
 
 pub async fn run_repository_mutation(

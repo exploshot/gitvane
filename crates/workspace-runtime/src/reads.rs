@@ -21,7 +21,7 @@ use shared_types::{
 
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
-use crate::jobs::{GitOperationKind, GitScheduler};
+use crate::jobs::{GitOperationKind, GitScheduler, JobLane};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
@@ -498,10 +498,24 @@ pub async fn execute_read(
     job: Option<JobId>,
     environment: GitEnvironmentPolicy,
 ) -> Result<ReadResult, Error> {
+    let lane = operation.kind().lane();
+    execute_read_in_lane(scope, scheduler, services, path, operation, job, environment, lane).await
+}
+
+pub async fn execute_read_in_lane(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    services: ReadServices,
+    path: PathBuf,
+    operation: ReadOperation,
+    job: Option<JobId>,
+    environment: GitEnvironmentPolicy,
+    lane: JobLane,
+) -> Result<ReadResult, Error> {
     operation.validate_indexed_history()?;
     let admission_scope = Arc::clone(&scope);
     let admitted = scheduler
-        .run(admission_kind(operation.kind()), None, None, move |_| {
+        .run_read_in_lane(admission_kind(operation.kind()), lane, None, None, move |_| {
             let admission = admission_scope.admit(&path)?;
             Ok(AdmittedRepository {
                 canonical: admission.canonical().to_path_buf(),
@@ -513,7 +527,7 @@ pub async fn execute_read(
     let authority =
         ReadAuthority::new(scope, Arc::clone(&admitted.admission), HistoryOwner::in_process());
     scheduler
-        .run(operation.kind(), Some(common), job, move |context| {
+        .run_read_in_lane(operation.kind(), lane, Some(common), job, move |context| {
             authority.scope.validate_repository_admission(&authority.admission)?;
             context.checkpoint()?;
             let path = authority.canonical_path()?;

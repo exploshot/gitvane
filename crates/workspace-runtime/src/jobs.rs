@@ -26,7 +26,8 @@ pub enum GitOperationKind {
     BackgroundTransportMutation,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub enum JobLane {
     Interactive,
     Background,
@@ -147,6 +148,7 @@ struct RecordState {
 struct Record {
     state: Mutex<RecordState>,
     kind: GitOperationKind,
+    lane: JobLane,
     interruption: MutationInterruption,
     notify: Notify,
 }
@@ -444,7 +446,38 @@ impl GitScheduler {
         } else {
             kind
         };
-        self.submit(kind, MutationInterruption::Unsupported, repository, job, operation).await
+        self.submit(
+            kind,
+            kind.lane(),
+            MutationInterruption::Unsupported,
+            repository,
+            job,
+            operation,
+        )
+        .await
+    }
+
+    pub async fn run_read_in_lane<T, F>(
+        &self,
+        kind: GitOperationKind,
+        lane: JobLane,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
+    {
+        if kind.is_mutation() {
+            return Err(invalid("read submission cannot run a mutation"));
+        }
+        let lane = if crate::review_precompute::background_lane_active() {
+            JobLane::Background
+        } else {
+            lane
+        };
+        self.submit(kind, lane, MutationInterruption::Unsupported, repository, job, operation).await
     }
 
     pub async fn run_read_async<T, F, Fut>(&self, job: JobId, operation: F) -> Result<T, Error>
@@ -459,7 +492,7 @@ impl GitScheduler {
             GitOperationKind::Read
         };
         let RegisteredJob { record, .. } =
-            self.register(kind, MutationInterruption::Unsupported, None, Some(job))?;
+            self.register(kind, kind.lane(), MutationInterruption::Unsupported, None, Some(job))?;
         let _guard = AsyncReadGuard(Arc::clone(&record));
         let slot = if kind.lane() == JobLane::Background {
             &self.inner.background
@@ -506,12 +539,21 @@ impl GitScheduler {
         T: Serialize + Send + 'static,
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
-        self.submit(GitOperationKind::Mutation, interruption, repository, job, operation).await
+        self.submit(
+            GitOperationKind::Mutation,
+            JobLane::Interactive,
+            interruption,
+            repository,
+            job,
+            operation,
+        )
+        .await
     }
 
     async fn submit<T, F>(
         &self,
         kind: GitOperationKind,
+        lane: JobLane,
         interruption: MutationInterruption,
         repository: Option<PathBuf>,
         job: Option<JobId>,
@@ -524,7 +566,7 @@ impl GitScheduler {
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
         let RegisteredJob { record, mutation_slot, repository_slot, read_slot } =
-            self.register(kind, interruption, repository, job)?;
+            self.register(kind, lane, interruption, repository, job)?;
         let mut guard = QueuedGuard { record: Arc::clone(&record), started: false };
         if let Some(slot) = mutation_slot {
             acquire(slot, &record).await?;
@@ -535,15 +577,19 @@ impl GitScheduler {
         if let Some(slot) = read_slot {
             acquire(slot, &record).await?;
         }
-        let slots = match kind {
-            GitOperationKind::Read => &self.inner.reads,
-            GitOperationKind::Refresh => &self.inner.refresh,
-            GitOperationKind::IndexedRead => &self.inner.indexed,
-            GitOperationKind::HeavyRead => &self.inner.heavy,
-            GitOperationKind::BackgroundRead => &self.inner.background,
-            GitOperationKind::Mutation
-            | GitOperationKind::TransportMutation
-            | GitOperationKind::BackgroundTransportMutation => &self.inner.mutations,
+        let slots = match (lane, kind) {
+            (
+                _,
+                GitOperationKind::Mutation
+                | GitOperationKind::TransportMutation
+                | GitOperationKind::BackgroundTransportMutation,
+            ) => &self.inner.mutations,
+            (JobLane::Background, _) => &self.inner.background,
+            (_, GitOperationKind::Read) => &self.inner.reads,
+            (_, GitOperationKind::Refresh) => &self.inner.refresh,
+            (_, GitOperationKind::IndexedRead) => &self.inner.indexed,
+            (_, GitOperationKind::HeavyRead) => &self.inner.heavy,
+            (_, GitOperationKind::BackgroundRead) => &self.inner.background,
         };
         acquire(Arc::clone(slots), &record).await?;
         let permits = {
@@ -590,6 +636,7 @@ impl GitScheduler {
     fn register(
         &self,
         kind: GitOperationKind,
+        lane: JobLane,
         interruption: MutationInterruption,
         repository: Option<PathBuf>,
         job: Option<JobId>,
@@ -633,15 +680,13 @@ impl GitScheduler {
                 return Err(invalid("job sequence must increase"));
             }
         }
-        let lane = kind.lane();
-        let lane_records =
-            state.records.values().filter(|record| record.kind.lane() == lane).count();
+        let lane_records = state.records.values().filter(|record| record.lane == lane).count();
         let removable = if lane_records >= self.inner.limits.records {
             let mut removable = None;
             for (index, id) in state.order.iter().enumerate() {
                 let old =
                     state.records.get(id).ok_or_else(|| invalid("job registry is inconsistent"))?;
-                if old.kind.lane() != lane {
+                if old.lane != lane {
                     continue;
                 }
                 let old_state = lock(&old.state)?;
@@ -725,6 +770,7 @@ impl GitScheduler {
         }
         let record = Arc::new(Record {
             kind,
+            lane,
             interruption,
             notify: Notify::new(),
             state: Mutex::new(RecordState {
@@ -747,10 +793,10 @@ impl GitScheduler {
         }
         state.records.insert(job, Arc::clone(&record));
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
-        let read_class = match kind {
-            GitOperationKind::Read => Some(ReadClass::Ordinary),
-            GitOperationKind::Refresh => Some(ReadClass::Refresh),
-            GitOperationKind::HeavyRead => Some(ReadClass::Heavy),
+        let read_class = match (lane, kind) {
+            (JobLane::Interactive, GitOperationKind::Read) => Some(ReadClass::Ordinary),
+            (JobLane::Interactive, GitOperationKind::Refresh) => Some(ReadClass::Refresh),
+            (JobLane::Interactive, GitOperationKind::HeavyRead) => Some(ReadClass::Heavy),
             _ => None,
         };
         let read_slot = match (repository.as_ref(), read_class) {
@@ -787,7 +833,7 @@ impl GitScheduler {
         } else {
             None
         };
-        let repository_slot = if kind == GitOperationKind::BackgroundRead {
+        let repository_slot = if lane == JobLane::Background && !kind.is_mutation() {
             match repository {
                 None => None,
                 Some(path) => {

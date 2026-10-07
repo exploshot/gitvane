@@ -424,7 +424,7 @@ it('shares one startup branch read between branch state and the pinned graph req
   await load
   expect(commands.listBranches).toHaveBeenCalledTimes(1)
   expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
-  expect(commands.getCommitGraph).toHaveBeenCalledWith('/pinned-repo', null, childCommit.sha)
+  expect(commands.getCommitGraph).toHaveBeenCalledWith('/pinned-repo', null, childCommit.sha, 'interactive')
   expect(store.branches).toEqual(branches)
   expect(store.loadState).toBe('ready')
   expect(store.error).toBeNull()

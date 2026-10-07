@@ -67,7 +67,7 @@ describe('branch checkout store action', () => {
     expect(commands.checkoutBranch).toHaveBeenCalledTimes(1)
     expect(commands.checkoutBranch).toHaveBeenCalledWith(repoPath, { target: topic.fullName })
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null, 'interactive')
     expect(commands.listBranches).toHaveBeenCalledTimes(1)
     expect(commands.listBranches).toHaveBeenCalledWith(repoPath)
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1)
@@ -111,7 +111,7 @@ describe('branch checkout store action', () => {
     commands.checkoutBranch.mockResolvedValue({ status: 'error', error: hookError })
 
     expect(await store.checkoutBranch(topic.fullName)).toBe(false)
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null, 'interactive')
     expect(store.currentBranch?.name).toBe('topic')
     expect(store.status?.headSha).toBe(childCommit.sha)
     expect(store.branchCheckoutError).toEqual(hookError)
@@ -241,7 +241,7 @@ describe('branch checkout store action', () => {
     expect(store.selectedSha).toBe(childCommit.sha)
     expect(store.selectedPath).toBe('new-file.ts')
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
-    expect(commands.getCommitGraph).toHaveBeenCalledWith('/new-repo', null, null)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith('/new-repo', null, null, 'interactive')
   })
 
   it('does not report success when a newer load of the same repository supersedes its reload', async () => {

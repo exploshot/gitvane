@@ -1646,6 +1646,7 @@ impl RunLifecycle {
             RunState::Running | RunState::Cancelling | RunState::RecoveryBlocked
         ) || current.run.state == RunState::Preparing
             && current.run.worktree_id.is_some();
+        let attempt = current.run.attempt;
         let intent = if current.run.state == RunState::Cancelling {
             current
         } else {
@@ -1700,7 +1701,7 @@ impl RunLifecycle {
                 .runner
                 .complete_recovery(RunnerStopProof::owned_process_exited(
                     run_id,
-                    current.run.attempt,
+                    attempt,
                     permit.grant().record().fence(),
                 ))
                 .await
@@ -1815,6 +1816,7 @@ impl RunLifecycle {
             Some(PublicationState::Fenced) => return Err(fenced(&current.run)),
             Some(PublicationState::Inactive) | None => self.validate_permit(&current, permit)?,
         }
+        let attempt = current.run.attempt;
         let intent = if current.run.state == RunState::Pausing {
             current
         } else {
@@ -1871,7 +1873,7 @@ impl RunLifecycle {
                 .runner
                 .complete_recovery(RunnerStopProof::owned_process_exited(
                     run_id,
-                    current.run.attempt,
+                    attempt,
                     permit.grant().record().fence(),
                 ))
                 .await
@@ -2374,6 +2376,7 @@ impl RunLifecycle {
                     .await;
             }
         }
+        let attempt = current.run.attempt;
         let settled = match liveness {
             Ok(RunnerLiveness::Alive) => {
                 let publication_state = *handle.publication.borrow();
@@ -2447,7 +2450,7 @@ impl RunLifecycle {
             self.runner
                 .complete_recovery(RunnerStopProof::owned_process_exited(
                     run_id,
-                    current.run.attempt,
+                    attempt,
                     permit.grant().record().fence(),
                 ))
                 .await?;

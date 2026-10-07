@@ -155,8 +155,8 @@ fn session_inbox_migration_binds_running_resumed_run_owner_for_listing_and_claim
         .expect("migrated session delivery exists");
     assert_eq!(claimed.delivery_id, MIGRATED_DELIVERY_ID);
     diesel::sql_query("UPDATE bus_retention_cursor SET receipt_message_id = ?, receipt_phase = ? WHERE singleton = ?")
-        .bind::<Text, _>(MIGRATED_MESSAGE_ID)
-        .bind::<Text, _>(RETENTION_DELETE_PHASE)
+        .bind::<diesel::sql_types::Text, _>(MIGRATED_MESSAGE_ID)
+        .bind::<diesel::sql_types::Text, _>(RETENTION_DELETE_PHASE)
         .bind::<diesel::sql_types::Integer, _>(RETENTION_CURSOR_SINGLETON)
         .execute(&mut connection)
         .expect("mark session message for retention");
@@ -214,7 +214,7 @@ fn gui_release_cannot_release_agent_delivery_and_run_release_requires_current_se
     assert_eq!(held_before_session_change, EXPECTED_ONE);
 
     diesel::sql_query("UPDATE agent_runs SET resume_session_id = 'session-next' WHERE run_id = ?")
-        .bind::<Text, _>(MCP_RUN_ID)
+        .bind::<diesel::sql_types::Text, _>(MCP_RUN_ID)
         .execute(&mut connection)
         .expect("change current session");
     for result in [
@@ -240,12 +240,12 @@ fn gui_release_cannot_release_agent_delivery_and_run_release_requires_current_se
     }
 
     diesel::sql_query("UPDATE agent_runs SET resume_session_id = ? WHERE run_id = ?")
-        .bind::<Text, _>(HELD_SESSION_CLI_ID)
-        .bind::<Text, _>(MCP_RUN_ID)
+        .bind::<diesel::sql_types::Text, _>(HELD_SESSION_CLI_ID)
+        .bind::<diesel::sql_types::Text, _>(MCP_RUN_ID)
         .execute(&mut connection)
         .expect("restore session binding");
     diesel::sql_query("UPDATE bus_principals SET retired_at_ms = 2 WHERE id = ?")
-        .bind::<Text, _>(HELD_SESSION_ID)
+        .bind::<diesel::sql_types::Text, _>(HELD_SESSION_ID)
         .execute(&mut connection)
         .expect("retire session");
     for result in [
@@ -557,7 +557,7 @@ fn idempotent_resend_preserves_recipient_retired_refusal() {
     assert!(first.refusals.is_empty());
     let mut connection = open(&directory);
     let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'refused', refusal_reason = 'recipient_retired' WHERE message_id = ?")
-        .bind::<Text, _>(&first.message_id.0)
+        .bind::<diesel::sql_types::Text, _>(&first.message_id.0)
         .execute(&mut connection)
         .expect("retire delivery");
     assert_eq!(changed, EXPECTED_ONE as usize);

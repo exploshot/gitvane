@@ -171,10 +171,9 @@ pub use repositories::review_analysis::{
 pub use stack::{
     APPLY_STACK_IMPORT_OPERATION, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION,
     REPLACE_STACK_IF_UNCHANGED_OPERATION, StackImportApplication, StackImportWrite,
-    WRITE_STACK_AT_REVISION_OPERATION, WRITE_STACK_OPERATION, apply_stack_import, create_stack,
-    delete_stack, import_stack, list_stacks_for_repository, load_stack, load_stack_with_import,
-    record_submission_binding, replace_stack_if_unchanged, stack_revision, write_stack,
-    write_stack_at_revision,
+    WRITE_STACK_OPERATION, apply_stack_import, create_stack, delete_stack, import_stack,
+    list_stacks_for_repository, load_stack, load_stack_with_import, record_submission_binding,
+    replace_stack_if_unchanged, stack_revision, write_stack, write_stack_at_revision,
 };
 pub use stack_operation::{
     APPEND_STACK_OPERATION_STEPS, BEGIN_STACK_OPERATION, COMPLETE_STACK_RESTACK,
@@ -263,6 +262,6 @@ pub use types::{
     WorktreePresence,
 };
 pub use worker::{
-    CONNECTION_CLOSED, GuiBusStore, ProviderRepositoryGuard, SQL_WORKER_QUEUE_CAPACITY, SqlStore,
-    contain_job_panic, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
+    CONNECTION_CLOSED, GuiBusStore, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic,
+    open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
 };

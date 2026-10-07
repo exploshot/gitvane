@@ -443,7 +443,12 @@ fn resolved_remote_url(
     remote_url: &str,
 ) -> Result<(String, bool), Error> {
     let names = repo.remotes().map_err(|error| git_err(operation, error))?;
-    let configured = names.iter().flatten().any(|name| name == remote_url);
+    let mut configured = false;
+    for name in names.iter() {
+        if name.map_err(|error| git_err(operation, error))? == Some(remote_url) {
+            configured = true;
+        }
+    }
     let source = if configured {
         let remote = repo.find_remote(remote_url).map_err(|error| git_err(operation, error))?;
         remote.url().map_err(|error| git_err(operation, error))?.to_owned()

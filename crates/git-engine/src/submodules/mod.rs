@@ -558,7 +558,7 @@ pub fn submodule_update_source(repo_path: &str, path: &str) -> Result<Option<Str
         Ok(child) => {
             let remote_name = match child.head() {
                 Ok(head) if head.is_branch() => {
-                    let name = head.name().ok_or_else(|| Error::Validation {
+                    let name = head.name().map_err(|_| Error::Validation {
                         reason: SUBMODULE_REMOTE_NAME_INVALID.to_string(),
                     })?;
                     match child.branch_upstream_remote(name) {

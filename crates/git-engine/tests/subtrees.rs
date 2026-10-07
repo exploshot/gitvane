@@ -18,6 +18,7 @@ const NO_CONFIG_SEARCH_PATH: &str = "";
 const FETCH_REVOCATION_CHECKPOINT: usize = 4;
 const REVOCATION_FILE: &str = "lib.txt";
 const REVOCATION_PREFIX: &str = "vendor/lib";
+const CONFIGURED_REMOTE_NAME: &str = "origin";
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -65,6 +66,21 @@ fn configure_identity(repository: &Repository) {
     let mut config = repository.config().unwrap();
     config.set_str("user.name", AUTHOR_NAME).unwrap();
     config.set_str("user.email", AUTHOR_EMAIL).unwrap();
+}
+
+#[test]
+fn subtree_source_resolves_configured_remote_and_preserves_its_identity() {
+    let remote = Fixture::new();
+    let main = Fixture::new();
+    let remote_url = remote.path_argument();
+    main.repository.remote(CONFIGURED_REMOTE_NAME, &remote_url).unwrap();
+
+    let source = git_engine::subtree_source(&main.path_argument(), CONFIGURED_REMOTE_NAME).unwrap();
+
+    assert_eq!(source.url, remote_url);
+    let configured = source.configured_remote.expect("configured remote identity");
+    assert_eq!(configured.name, CONFIGURED_REMOTE_NAME);
+    assert_eq!(configured.url, remote_url);
 }
 
 #[test]

@@ -1453,6 +1453,19 @@ fn submodule_update_refuses_external_gitfile_without_changing_external_gitdir() 
 }
 
 #[test]
+fn submodule_source_preflight_returns_owned_checkout_remote_url() {
+    let fixture = Fixture::new();
+    init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    let source = fixture.root().join(ORIGIN_PATH).canonicalize().unwrap();
+    let source_url = source.to_str().unwrap();
+    setup_bound_submodule(&fixture, source_url);
+
+    let result = git_engine::submodule_update_source(&fixture.parent_argument(), UPDATED_PATH);
+
+    assert_eq!(result.unwrap().as_deref(), Some(source_url));
+}
+
+#[test]
 fn submodule_source_preflight_refuses_external_gitfile_before_reading_remote() {
     let fixture = Fixture::new();
     init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);

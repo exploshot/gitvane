@@ -1469,7 +1469,11 @@ fn remove_worktree_internal(
 }
 
 fn remove_staged_directory(path: &Path) -> std::io::Result<()> {
-    crate::staged_directory_removal::remove_staged_directory_with(path, std::fs::remove_dir_all)
+    crate::staged_directory_removal::remove_staged_directory_with(path, remove_directory_tree)
+}
+
+fn remove_directory_tree(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_dir_all(path)
 }
 
 #[cfg(unix)]

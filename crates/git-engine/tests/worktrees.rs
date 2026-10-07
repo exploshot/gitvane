@@ -723,6 +723,28 @@ fn prune_staging_refuses_replacement_with_allowed_names_but_wrong_provenance() {
 
 #[cfg(unix)]
 #[test]
+fn prune_recorded_staging_removes_matching_directory_identity() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = build_fixture("prune-recorded-staging-matching-identity");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}recorded"));
+    std::fs::create_dir(&staged).unwrap();
+    let metadata = std::fs::symlink_metadata(&staged).unwrap();
+
+    let recovered = git_engine::staged_directory_removal::remove_staged_directory_without_checkout(
+        &staged,
+        None,
+        MACOS_FINDER_FILE,
+        (metadata.dev(), metadata.ino()),
+    )
+    .unwrap();
+
+    assert!(recovered);
+    assert!(!staged.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn prune_recorded_staging_refuses_same_name_directory_replacement() {
     use std::os::unix::fs::MetadataExt;
 

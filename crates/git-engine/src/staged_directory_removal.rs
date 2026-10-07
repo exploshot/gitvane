@@ -56,16 +56,25 @@ struct SnapshotMetadata {
 }
 
 #[cfg(unix)]
-impl From<&Stat> for SnapshotMetadata {
-    fn from(metadata: &Stat) -> Self {
-        Self {
-            device: metadata.st_dev as u64,
-            inode: metadata.st_ino as u64,
+impl TryFrom<&Stat> for SnapshotMetadata {
+    type Error = io::Error;
+
+    fn try_from(metadata: &Stat) -> io::Result<Self> {
+        let (device, inode) = stat_identity(metadata)?;
+        Ok(Self {
+            device,
+            inode,
             size: metadata.st_size as i128,
             modified_seconds: metadata.st_mtime as i128,
             modified_nanoseconds: metadata.st_mtime_nsec as i128,
-        }
+        })
     }
+}
+
+#[cfg(unix)]
+fn stat_identity(metadata: &Stat) -> io::Result<(u64, u64)> {
+    let device = u64::try_from(metadata.st_dev).map_err(|_| io::ErrorKind::InvalidData)?;
+    Ok((device, metadata.st_ino))
 }
 
 #[cfg(not(unix))]
@@ -108,8 +117,8 @@ impl SnapshotEntry {
             let (parent, name) = snapshot_parent(&root_directory, &self.relative)?;
             let metadata = snapshot_stat(&parent, name)?;
             validate_snapshot_kind(self.kind, FileType::from_raw_mode(metadata.st_mode))?;
-            self.metadata = Some(SnapshotMetadata::from(&metadata));
-            self.root_identity = Some((root_metadata.st_dev as u64, root_metadata.st_ino as u64));
+            self.metadata = Some(SnapshotMetadata::try_from(&metadata)?);
+            self.root_identity = Some(stat_identity(&root_metadata)?);
         }
         #[cfg(not(unix))]
         {
@@ -201,10 +210,12 @@ pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::
     .map_err(io::Error::from)?;
     #[cfg(unix)]
     let root_identity = fstat(&root_directory).map_err(io::Error::from)?;
+    #[cfg(unix)]
+    let root_identity_value = stat_identity(&root_identity)?;
     for entry in entries {
         validate_snapshot_relative(&entry.relative)?;
         #[cfg(unix)]
-        if entry.root_identity != Some((root_identity.st_dev as u64, root_identity.st_ino as u64)) {
+        if entry.root_identity != Some(root_identity_value) {
             return Err(io::ErrorKind::InvalidData.into());
         }
     }
@@ -225,7 +236,7 @@ pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::
         let (entry_parent, entry_name) = snapshot_parent(&root_directory, &entry.relative)?;
         let metadata = snapshot_stat(&entry_parent, entry_name)?;
         validate_snapshot_kind(entry.kind, FileType::from_raw_mode(metadata.st_mode))?;
-        if recorded_metadata.get(&entry.relative) != Some(&SnapshotMetadata::from(&metadata)) {
+        if recorded_metadata.get(&entry.relative) != Some(&SnapshotMetadata::try_from(&metadata)?) {
             return Err(io::ErrorKind::InvalidData.into());
         }
     }
@@ -244,7 +255,7 @@ pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::
             let (parent, name) = snapshot_parent(&root_directory, &entry.relative)?;
             let metadata = snapshot_stat(&parent, name)?;
             validate_snapshot_kind(entry.kind, FileType::from_raw_mode(metadata.st_mode))?;
-            if SnapshotMetadata::from(&metadata) != *recorded {
+            if SnapshotMetadata::try_from(&metadata)? != *recorded {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             let flags = match entry.kind {
@@ -259,7 +270,7 @@ pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::
                     let parent_metadata = snapshot_stat(&grandparent, parent_name)?;
                     recorded_metadata.insert(
                         parent_relative.to_path_buf(),
-                        SnapshotMetadata::from(&parent_metadata),
+                        SnapshotMetadata::try_from(&parent_metadata)?,
                     );
                 }
             }
@@ -403,7 +414,7 @@ fn remove_staged_directory_without_checkout_bound_with(
     };
     if let Some((device, inode)) = expected_identity {
         let metadata = fstat(&directory).map_err(io::Error::from)?;
-        if metadata.st_dev != device || metadata.st_ino != inode {
+        if stat_identity(&metadata)? != (device, inode) {
             return Ok(false);
         }
     }

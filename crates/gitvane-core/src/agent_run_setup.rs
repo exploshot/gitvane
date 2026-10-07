@@ -66,7 +66,7 @@ pub fn packaged_cli_resource_directory(
             .filter(|root| root.is_absolute())
             .map(|root| root.join("usr/lib").join(LINUX_RESOURCE_DIRECTORY));
         let installed = Path::new("/usr/lib").join(LINUX_RESOURCE_DIRECTORY);
-        return [
+        [
             Some(adjacent),
             app_image,
             gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
@@ -74,7 +74,7 @@ pub fn packaged_cli_resource_directory(
         ]
         .into_iter()
         .flatten()
-        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file());
+        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file())
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {

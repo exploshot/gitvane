@@ -6,6 +6,7 @@ use shared_types::remote_workers::{
     WorkerControlOperation, WorkerControlResult, WorkerProfileId, WorkerTaskId, WorkerTaskInput,
 };
 use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobProgress, RepositoryEndpoint};
+use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -95,8 +96,19 @@ pub(crate) async fn read_job(
     operation: ReadOperation,
     job: Option<JobId>,
 ) -> Result<ReadResult, IpcError> {
+    read_job_in_lane(route, repo_path, operation, job, JobLane::Interactive).await
+}
+
+pub(crate) async fn read_job_in_lane(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: &str,
+    operation: ReadOperation,
+    job: Option<JobId>,
+    lane: JobLane,
+) -> Result<ReadResult, IpcError> {
     let route = route.ok_or_else(unsupported)?;
-    match route.request(repo_path, RepositoryOperation::Read(operation), job).await? {
+    let request = RepositoryOperation::ReadInLane { operation, lane };
+    match route.request(repo_path, request, job).await? {
         RepositoryResult::Read(result) => Ok(result),
         _ => Err(transport(RESULT_MISMATCH).into()),
     }

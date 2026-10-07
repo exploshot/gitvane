@@ -394,7 +394,7 @@ pub async fn run_repository_read_in_lane(
     let path = match parse_repository_endpoint(&repo_path)? {
         RepositoryEndpoint::Local { path } => path,
         RepositoryEndpoint::Remote { .. } => {
-            return remote_routing::read_job(route, &repo_path, operation, job).await;
+            return remote_routing::read_job_in_lane(route, &repo_path, operation, job, lane).await;
         }
     };
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
@@ -497,8 +497,13 @@ where
         + Send
         + 'static,
 {
+    let admission_kind = if kind == GitOperationKind::BackgroundTransportMutation {
+        GitOperationKind::BackgroundRead
+    } else {
+        GitOperationKind::Read
+    };
     let AdmissionIdentity { common, admission, .. } =
-        identity_on(scheduler, repo_path, GitOperationKind::Read).await?;
+        identity_on(scheduler, repo_path, admission_kind).await?;
     admitted();
     let owner = crate::desktop_workers::current()?;
     let gate = owner.gate();

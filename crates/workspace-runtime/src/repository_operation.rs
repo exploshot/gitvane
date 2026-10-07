@@ -1,6 +1,7 @@
 use crate::agent_run_remote::{AgentRunOperation, AgentRunResult};
 #[cfg(unix)]
 use crate::clone_operation::{CloneOperation, CloneResult};
+use crate::jobs::JobLane;
 use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 use crate::transport::{TransportOperation, TransportResult};
@@ -13,6 +14,10 @@ use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RepositoryOperation {
     Read(ReadOperation),
+    ReadInLane {
+        operation: ReadOperation,
+        lane: JobLane,
+    },
     Mutation(MutationOperation),
     Transport(TransportOperation),
     #[cfg(unix)]
@@ -37,6 +42,7 @@ impl RpcOperation for RepositoryOperation {
     fn method(&self) -> RpcMethod {
         match self {
             Self::Read(operation) => operation.method(),
+            Self::ReadInLane { operation, .. } => operation.method(),
             Self::Mutation(operation) => operation.method(),
             Self::Transport(operation) => operation.method(),
             #[cfg(unix)]
@@ -108,6 +114,9 @@ impl RepositoryResult {
     pub fn matches(&self, operation: &RepositoryOperation) -> bool {
         match (self, operation) {
             (Self::Read(result), RepositoryOperation::Read(operation)) => result.matches(operation),
+            (Self::Read(result), RepositoryOperation::ReadInLane { operation, .. }) => {
+                result.matches(operation)
+            }
             (Self::Transport(result), RepositoryOperation::Transport(operation)) => {
                 result.matches(operation)
             }

@@ -9,7 +9,8 @@ use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
 use super::tests::{Handler, ServiceFixture, service_connector_with, service_window};
 use super::*;
 use crate::ipc::dispatch::{
-    run_repository_mutation, run_repository_read, run_repository_transport,
+    run_repository_mutation, run_repository_read, run_repository_read_in_lane,
+    run_repository_transport,
 };
 use providers_remote::{InvalidationReceiver, ReadHandler, TransportLimits};
 use shared_errors::Result as BackendResult;
@@ -29,6 +30,7 @@ use shared_types::{
     RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
+use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 
@@ -66,6 +68,8 @@ const STASHES_COMMAND: &str = "list_stashes";
 const BRANCHES_COMMAND: &str = "list_branches";
 const STAGE_COMMAND: &str = "stage_file";
 const GRAPH_COMMAND: &str = "get_commit_graph";
+const WORKTREE_STATE_COMMAND: &str = "get_worktree_state";
+const BACKGROUND_REMOTE_READ_COUNT: usize = 2;
 const OPEN_PATH: [&str; 12] = [
     "get_commit_index_status",
     "get_repository_change_token",
@@ -74,7 +78,7 @@ const OPEN_PATH: [&str; 12] = [
     "get_repository_status",
     "list_remotes",
     "list_worktrees",
-    "get_worktree_state",
+    WORKTREE_STATE_COMMAND,
     "list_diff_files",
     "resolve_merge_base",
     "get_diff",
@@ -139,6 +143,7 @@ const SWAPPED_KEY: &str = "ngg-243:routing:swapped";
 struct Script {
     inner: Handler,
     observed: Mutex<Vec<&'static str>>,
+    lanes: Mutex<Vec<JobLane>>,
     blocked: Notify,
     gate: Notify,
     cancelled: AtomicUsize,
@@ -151,6 +156,9 @@ impl Script {
     fn observed(&self) -> Vec<&'static str> {
         self.observed.lock().unwrap().clone()
     }
+    fn lanes(&self) -> Vec<JobLane> {
+        self.lanes.lock().unwrap().clone()
+    }
     async fn execute(
         &self,
         operation: RepositoryOperation,
@@ -158,6 +166,11 @@ impl Script {
     ) -> BackendResult<RepositoryResult> {
         match operation {
             RepositoryOperation::Read(operation) => {
+                self.record(operation.command_name());
+                self.read(operation, cancellation).await.map(RepositoryResult::Read)
+            }
+            RepositoryOperation::ReadInLane { operation, lane } => {
+                self.lanes.lock().unwrap().push(lane);
                 self.record(operation.command_name());
                 self.read(operation, cancellation).await.map(RepositoryResult::Read)
             }
@@ -725,6 +738,38 @@ async fn registered_window_completes_the_initial_remote_open_path() {
     let progress = poll_job(route, &job).unwrap();
     assert!(matches!(progress.phase, JobPhase::Failed { .. }), "{:?}", progress.phase);
     assert_eq!(harness.observed(0).len(), OPEN_PATH.len() + 2);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn background_graph_and_worktree_reads_carry_their_lane_to_the_remote_host() {
+    let harness = Harness::new(1).await;
+    let route = harness.route(MAIN);
+    let endpoint = harness.endpoint.clone();
+    let graph = run_repository_read_in_lane(
+        route,
+        endpoint.clone(),
+        ReadOperation::CommitGraph { seed_filter: None },
+        ReadServices::default(),
+        None,
+        JobLane::Background,
+    )
+    .await
+    .unwrap();
+    assert_eq!(graph.into_commit_graph().unwrap().len(), 1);
+    let state = run_repository_read_in_lane(
+        route,
+        endpoint,
+        ReadOperation::WorktreeState { worktree_path: WORKTREE_PATH.to_owned() },
+        ReadServices::default(),
+        None,
+        JobLane::Background,
+    )
+    .await
+    .unwrap();
+    assert!(state.into_get_worktree_state().unwrap().is_current);
+    assert_eq!(harness.scripts[0].0.lanes(), [JobLane::Background; BACKGROUND_REMOTE_READ_COUNT]);
+    assert_eq!(harness.observed(0), [GRAPH_COMMAND, WORKTREE_STATE_COMMAND]);
     harness.finish().await;
 }
 

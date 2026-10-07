@@ -410,7 +410,10 @@ impl RemoteConnections {
         operation: RepositoryOperation,
     ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
         remote_only(endpoint)?;
-        if !matches!(operation, RepositoryOperation::Read(_)) {
+        if !matches!(
+            operation,
+            RepositoryOperation::Read(_) | RepositoryOperation::ReadInLane { .. }
+        ) {
             return Err(Error::Validation { reason: READ_JOB_ONLY.to_owned() });
         }
         let (binding, stop, registration) = {
@@ -971,6 +974,7 @@ fn fenced(operation: &RepositoryOperation) -> bool {
     matches!(
         operation,
         RepositoryOperation::Read(_)
+            | RepositoryOperation::ReadInLane { .. }
             | RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {})
             | RepositoryOperation::LeaseControl(LeaseControlOperation::List {})
     )

@@ -1,15 +1,22 @@
 use crate::common;
+use gitvane_cli::commands::agent_conflict::wait_for_run_settlement;
+use gitvane_cli::target::Local;
 use serde_json::Value;
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunGroupId,
-    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use shared_types::{
     ConflictAgentBundle, ConflictAgentProposal, ConflictResolution, ConflictResolutionChoice,
 };
 use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::Arc;
+use std::time::Duration;
 use store::AgentRunRecord;
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::jobs::GitScheduler;
 
 const OPERATION_ID: &str = "missing-operation";
 const BRANCH_NAME: &str = "feature/conflict";
@@ -29,6 +36,10 @@ const RUN_FIRST_STEP: u64 = 1;
 const DISCARD_SEED: u8 = 81;
 const UNTRUSTED_SEED: u8 = 82;
 const ACCEPT_SEED: u8 = 83;
+const FOREIGN_RUN_SEED: u8 = 84;
+const SETTLEMENT_RUN_SEED: u8 = 85;
+const SETTLEMENT_CHECK_INTERVAL: Duration = Duration::from_millis(250);
+const SETTLEMENT_DEADLINE: Duration = Duration::from_secs(3);
 
 fn command(fixture: &common::Fixture, arguments: &[&str], json: bool) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
@@ -236,8 +247,41 @@ async fn recorded_proposal(
     run_id
 }
 
+fn queued_record(fixture: &common::Fixture, seed: u8) -> AgentRunRecord {
+    let identity = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    AgentRunRecord {
+        run: AgentRun {
+            run_id: AgentRunId::from_bytes([seed; 16]),
+            run_group_id: RunGroupId::new(RUN_GROUP.to_owned()).unwrap(),
+            repository_id: identity.to_str().unwrap().to_owned(),
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::Conflict,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: RUN_CREATED_AT,
+            updated_at_ms: RUN_CREATED_AT,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: RUN_TASK.to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    }
+}
+
 #[test]
-fn conflict_available_returns_typed_unavailable_lane() {
+fn conflict_available_uses_bus_enabled_store_and_returns_typed_unavailable_lane() {
     let fixture = common::repository();
     let output = command(&fixture, &["available"], true);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -257,7 +301,7 @@ fn conflict_available_reads_shared_provider_snapshot_for_persistent_host() {
 }
 
 #[test]
-fn conflict_dispatch_uses_persistent_host_and_preserves_checkout() {
+fn conflict_dispatch_reaches_shared_service_without_bus_failure_and_preserves_checkout() {
     let fixture = common::repository();
     let tracked = fixture.path.join(common::TRACKED);
     let original = std::fs::read(&tracked).unwrap();
@@ -272,6 +316,92 @@ fn conflict_dispatch_uses_persistent_host_and_preserves_checkout() {
     assert!(String::from_utf8_lossy(&human.stderr).contains("conflict agent"));
     assert_eq!(std::fs::read(&tracked).unwrap(), original);
     assert!(fixture.temp.path().join("app-data").exists());
+}
+
+#[tokio::test]
+async fn conflict_host_ignores_unfinished_run_from_another_repository() {
+    let fixture = common::repository();
+    let foreign = common::repository();
+    let store = store::open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap();
+    let record = queued_record(&foreign, FOREIGN_RUN_SEED);
+    let run_id = record.run.run_id;
+    store.insert_agent_run(record).await.unwrap();
+
+    let available = command(&fixture, &["available"], true);
+    assert!(available.status.success(), "{}", reply(&available));
+    assert_eq!(reply(&available)["result"]["status"], "unavailable");
+    let dispatch =
+        command(&fixture, &["dispatch", OPERATION_ID, BRANCH_NAME, "account", "model"], true);
+    assert!(!dispatch.status.success());
+    assert_eq!(reply(&dispatch)["code"], CONFLICT_REFUSED_CODE);
+    assert_eq!(store.get_agent_run(run_id).await.unwrap().run.state, RunState::Queued);
+}
+
+#[tokio::test]
+async fn standalone_dispatch_waits_for_final_failure_and_keeps_host_alive() {
+    let source = include_str!("../src/commands/agent_conflict.rs");
+    assert!(
+        source.contains("run_with_services_inner(command, local, Some(services.as_ref()), true)")
+    );
+    assert!(source.contains("wait_for_run_settlement(services, run.run_id).await"));
+    let fixture = common::repository();
+    let path = fixture.path.clone();
+    let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
+    let store = Arc::new(store::open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap());
+    let record = queued_record(&fixture, SETTLEMENT_RUN_SEED);
+    let run_id = record.run.run_id;
+    store.insert_agent_run(record.clone()).await.unwrap();
+    let leases = Arc::new(
+        agents::LeaseService::new(
+            DEFAULT_RUN_CAPACITY,
+            Arc::new(agents::SystemLeaseClock::default()),
+        )
+        .unwrap(),
+    );
+    let services = Arc::new(
+        RunServices::new_isolated_no_accounts(
+            local.scope(),
+            Arc::clone(&store),
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::default(),
+        )
+        .unwrap(),
+    );
+    let weak = Arc::downgrade(&services);
+    let mut waiter =
+        tokio::spawn(
+            async move { wait_for_run_settlement(services.as_ref(), run_id).await.unwrap() },
+        );
+    assert!(tokio::time::timeout(SETTLEMENT_CHECK_INTERVAL, &mut waiter).await.is_err());
+    assert!(weak.upgrade().is_some());
+
+    let mut failed = record;
+    failed.run.state = RunState::Failed;
+    failed.run.failure = Some(RunFailure::RunnerFailed);
+    failed.run.revision += 1;
+    failed.run.updated_at_ms += 1;
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    let step = shared_types::agent_runtime::AgentRunStep {
+        run_id,
+        sequence: RUN_FIRST_STEP + failed.run.revision,
+        event_sequence: 0,
+        attempt: failed.run.attempt,
+        revision: failed.run.revision,
+        run_state: RunState::Failed,
+        kind: RunStepKind::Reconcile,
+        state: RunStepState::Failed,
+        started_at_ms: failed.run.updated_at_ms,
+        finished_at_ms: Some(failed.run.updated_at_ms),
+        failure: Some(RunFailure::RunnerFailed),
+    };
+    store.transition_agent_run(run_id, 0, failed, step).await.unwrap();
+    let output = tokio::time::timeout(SETTLEMENT_DEADLINE, waiter).await.unwrap().unwrap();
+    assert_eq!(output.result["state"], "failed");
+    assert!(output.text.contains("Failed"));
+    assert_ne!(output.exit_code(), 0);
+    assert!(weak.upgrade().is_none());
 }
 
 #[test]

@@ -282,6 +282,7 @@ impl WorktreeAuthority for RunWorktreeAuthority {
 #[derive(Clone)]
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
+    reconciliation_repository: Option<String>,
     store: Arc<SqlStore>,
     scheduler: GitScheduler,
     leases: Arc<LeaseService>,
@@ -430,6 +431,7 @@ impl RunServices {
         let lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&store), Arc::clone(&runner)));
         Ok(Self {
             scope,
+            reconciliation_repository: None,
             store,
             scheduler,
             leases,
@@ -844,6 +846,11 @@ impl RunServices {
 
     pub fn with_history_root(mut self, root: PathBuf) -> Self {
         self.history_root = Some(root);
+        self
+    }
+
+    pub fn with_reconciliation_repository(mut self, repository_id: String) -> Self {
+        self.reconciliation_repository = Some(repository_id);
         self
     }
 
@@ -2850,6 +2857,14 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for mut record in page.rows {
+                if self
+                    .reconciliation_repository
+                    .as_deref()
+                    .is_some_and(|repository_id| record.run.repository_id != repository_id)
+                {
+                    live_agents.insert(record.run.run_id);
+                    continue;
+                }
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
                 let mut unavailable =
                     self.admit_record(&record).is_err() || self.worktree_changed(&record);
@@ -3075,6 +3090,13 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for record in page.rows {
+                if self
+                    .reconciliation_repository
+                    .as_deref()
+                    .is_some_and(|repository_id| record.run.repository_id != repository_id)
+                {
+                    continue;
+                }
                 if record.run.state == RunState::Queued {
                     queued.push(record);
                 } else if record.run.state == RunState::WaitingForAccount {

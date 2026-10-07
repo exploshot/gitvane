@@ -8,11 +8,12 @@ use gitvane_core::agent_tooling::{SharedMcpHost, tooling_service};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use gitvane_core::model_providers::{self, MODEL_PROVIDER_PROFILE_DIRECTORY};
 use serde::Serialize;
-use shared_errors::{AgentRunError, ConflictAgentRefusal, Error};
+use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass};
 use shared_types::ConflictAgentLane;
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::{AgentRunId, RunState};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use store::SqlStore;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
@@ -48,6 +49,7 @@ const ACCEPTED_TEXT: &str = "accepted";
 const PENDING_TEXT: &str = "pending";
 const READY_TEXT: &str = "ready";
 const MAX_HUMAN_FIELD_CHARS: usize = 160;
+const RUN_SETTLEMENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Serialize)]
 #[serde(tag = "status", content = "lane", rename_all = "camelCase")]
@@ -120,7 +122,7 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
     let local = target.local().map_err(|_| unavailable())?;
     if matches!(&command, ConflictCommand::Available | ConflictCommand::Dispatch { .. }) {
         let services = initialize_host_for_local(local).await?;
-        return run_with_services(command, local, Some(services.as_ref())).await;
+        return run_with_services_inner(command, local, Some(services.as_ref()), true).await;
     }
     run_with_services(command, local, None).await
 }
@@ -129,6 +131,15 @@ pub async fn run_with_services(
     command: ConflictCommand,
     local: &Local,
     services: Option<&RunServices>,
+) -> Result<Output, Failure> {
+    run_with_services_inner(command, local, services, false).await
+}
+
+async fn run_with_services_inner(
+    command: ConflictCommand,
+    local: &Local,
+    services: Option<&RunServices>,
+    wait_for_completion: bool,
 ) -> Result<Output, Failure> {
     let repository = admit(local)?;
     if matches!(&command, ConflictCommand::Available) {
@@ -166,7 +177,11 @@ pub async fn run_with_services(
                 model_id,
             )
             .await?;
-            Output::new(DISPATCH_COMMAND, &run, run.run_id.to_hex())
+            if wait_for_completion {
+                wait_for_run_settlement(services, run.run_id).await
+            } else {
+                Output::new(DISPATCH_COMMAND, &run, run.run_id.to_hex())
+            }
         }
         ConflictCommand::Bundle { operation_id, branch_name } => {
             let bundle =
@@ -263,6 +278,25 @@ pub async fn run_with_services(
     }
 }
 
+pub async fn wait_for_run_settlement(
+    services: &RunServices,
+    run_id: AgentRunId,
+) -> Result<Output, Failure> {
+    loop {
+        let run = services.get(run_id).await?;
+        if matches!(run.state, RunState::Completed | RunState::Failed | RunState::Cancelled) {
+            let output =
+                Output::new(DISPATCH_COMMAND, &run, format!("{}\t{:?}", run.run_id, run.state))?;
+            return Ok(if run.state == RunState::Completed {
+                output
+            } else {
+                output.with_exit_class(ErrorClass::Refused)
+            });
+        }
+        tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
+    }
+}
+
 async fn available_lane(
     services: &RunServices,
 ) -> Result<Option<shared_types::ConflictAgentLane>, Failure> {
@@ -285,19 +319,8 @@ pub async fn initialize_host(global: &GlobalArgs) -> Result<Arc<RunServices>, Fa
 
 async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Failure> {
     let root = data_dir::app_data_dir()?;
-    let store = Arc::new(store::open_peer_sql_store(&root)?);
+    let store = Arc::new(store::open_cli_bus_sql_store(&root)?);
     let repository_id = local.common_directory().to_str().ok_or_else(host_unavailable)?;
-    let mut cursor = None;
-    loop {
-        let page = store.list_agent_runs_for_reconcile(cursor, store::AGENT_RUN_PAGE_LIMIT).await?;
-        if page.rows.iter().any(|record| record.run.repository_id != repository_id) {
-            return Err(host_unavailable());
-        }
-        match page.next_cursor {
-            Some(next) => cursor = Some(next),
-            None => break,
-        }
-    }
     let scope = local.scope();
     let scheduler = GitScheduler::default();
     let leases = Arc::new(
@@ -328,6 +351,9 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         bus,
     )
     .map_err(|_| host_unavailable())?;
+    let services = Arc::new(
+        services.as_ref().clone().with_reconciliation_repository(repository_id.to_owned()),
+    );
     services.reconcile().await.map_err(|_| host_unavailable())?;
     Ok(services)
 }

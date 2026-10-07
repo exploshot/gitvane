@@ -950,7 +950,7 @@ fn authorized_conflict_dispatch_reaches_persistent_run_services() {
 }
 
 #[tokio::test]
-async fn conflict_host_refuses_foreign_unfinished_run_without_changing_it() {
+async fn conflict_host_skips_foreign_unfinished_run_without_changing_it() {
     let fixture = common::repository();
     let root = fixture.temp.path().join("app-data");
     let store = store::open_app_sql_store(&root).unwrap();
@@ -961,11 +961,10 @@ async fn conflict_host_refuses_foreign_unfinished_run_without_changing_it() {
         "jsonrpc": "2.0", "id": 125, "method": "tools/call",
         "params": {"name": "agent.conflict.available", "arguments": {}}
     }));
-    assert_eq!(response["result"]["isError"], true, "{response}");
-    assert_failure(
-        &response["result"]["structuredContent"],
-        "agent_run_isolation_unavailable",
-        "refused",
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    assert_eq!(
+        response["result"]["structuredContent"]["result"]["data"],
+        json!({"status": "unavailable"}),
     );
     assert_eq!(store.get_agent_run(run_id).await.unwrap().run.state, RunState::Queued);
 }

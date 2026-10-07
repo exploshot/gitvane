@@ -36,10 +36,8 @@ pub struct ReviewRepositoryService {
     opener: Option<Arc<PreparationDriver>>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ReviewLinkIdentity {
-    link_id: store::RecordId,
-    local_repository_id: store::RecordId,
+    link: store::RepositoryProviderLinkRecord,
     canonical_git_dir: String,
 }
 
@@ -116,8 +114,7 @@ pub(crate) async fn linked_repository(
     Ok(Some(ResolvedReviewRepository::Linked {
         admission,
         link_identity: ReviewLinkIdentity {
-            link_id: link.id,
-            local_repository_id: local.id,
+            link,
             canonical_git_dir: local.canonical_git_dir.as_str().to_owned(),
         },
     }))
@@ -279,6 +276,13 @@ impl ReviewRepositoryService {
 }
 
 impl ResolvedReviewRepository {
+    pub(crate) fn expected_link(&self) -> Option<store::RepositoryProviderLinkRecord> {
+        match self {
+            Self::Linked { link_identity, .. } => Some(link_identity.link.clone()),
+            Self::Managed { .. } => None,
+        }
+    }
+
     pub(crate) fn path_string(&self) -> shared_errors::Result<String> {
         self.path()
             .to_str()
@@ -299,7 +303,9 @@ impl ResolvedReviewRepository {
                 Self::Linked { admission: left, link_identity: left_link },
                 Self::Linked { admission: right, link_identity: right_link },
             ) => {
-                left_link == right_link
+                left_link.link.id == right_link.link.id
+                    && left_link.link.local_repository_id == right_link.link.local_repository_id
+                    && left_link.canonical_git_dir == right_link.canonical_git_dir
                     && left.local() == right.local()
                     && left.common() == right.common()
             }

@@ -586,6 +586,19 @@ struct CapturedReviewPublication<'a> {
     cancellation: Option<&'a ReviewPrecomputeCancellation>,
 }
 
+async fn complete_captured_review_publication(
+    store: &store::SqlStore,
+    access: &ResolvedReviewRepository,
+    scope: ReviewAnalysisScope,
+    generation: String,
+    comparison: store::ReviewComparisonCapture,
+) -> Result<(), IpcError> {
+    store
+        .complete_review_analysis_publication(scope, generation, comparison, access.expected_link())
+        .await
+        .map_err(IpcError::from)
+}
+
 async fn publish_captured_review(
     request: CapturedReviewPublication<'_>,
 ) -> Result<ReviewAnalysisScope, IpcError> {
@@ -760,11 +773,14 @@ async fn publish_captured_review(
     if let Some(cancellation) = cancellation {
         cancellation.checkpoint().map_err(IpcError::from)?;
     }
-    publication
-        .store
-        .complete_review_analysis_publication(scope.clone(), generation, completed_comparison, None)
-        .await
-        .map_err(IpcError::from)?;
+    complete_captured_review_publication(
+        publication.store,
+        access,
+        scope.clone(),
+        generation,
+        completed_comparison,
+    )
+    .await?;
     if let Some(cancellation) = cancellation {
         cancellation.checkpoint().map_err(IpcError::from)?;
     }

@@ -27,7 +27,8 @@ use serde_json::{Value, json};
 use shared_errors::{Error, ReviewCaptureRejection};
 use shared_types::{
     AppSettings, DEFAULT_MAX_SYMBOL_FANOUT, InboxSignalValue, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
-    ReviewAnalysisScope, ReviewDensity, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleOverride,
+    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity, ReviewInventoryCompleteness,
+    ReviewInventoryFile, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleOverride,
     ReviewOrderRuleTable, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
     provider::{ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind},
 };
@@ -63,6 +64,9 @@ const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 const STARTUP_REPOSITORY_COUNT: usize = 2;
 const HEAD_FILE: &str = "HEAD";
+const RELINK_TIMESTAMP_INCREMENT: i64 = 1;
+const RELINK_RECONCILIATION_DIGEST: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 async fn analyze_pull_request_manifest_impl(
     review: WorkspaceReview,
@@ -703,6 +707,146 @@ async fn link_admitted_repository(
     };
     store.persist_repository_provider_link(local, repository, 1).await.unwrap();
     FixtureRepositoryGrant { identity: identity.as_str().to_owned() }
+}
+
+#[tokio::test]
+async fn relink_after_final_revalidation_does_not_publish_linked_checkout_analysis() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).expect("worktree directory");
+    let (base, head) = committed_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("store"));
+    let target = target_with_head(head.clone());
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, 1)),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(json!([github_changed_file()])),
+        response(github_pull_for_capture(&head, 1)),
+    ]);
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&scope(), transport),
+    )
+    .await;
+    let review = workspace_review();
+    let published = analyze_pull_request_manifest_impl(
+        review.clone(),
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .expect("initial publication");
+    let analysis = load_analysis(&store, published.scope.clone())
+        .await
+        .expect("analysis lookup")
+        .expect("published analysis");
+    let inventory = ReviewAnalysisInventory {
+        scope: analysis.scope.clone(),
+        completeness: ReviewInventoryCompleteness::Complete,
+        files: analysis
+            .files
+            .iter()
+            .map(|file| ReviewInventoryFile {
+                id: file.id.clone(),
+                path: file.path.clone(),
+                previous_path: file.previous_path.clone(),
+                line_coverage: file.line_coverage.clone(),
+            })
+            .collect(),
+    };
+    assert!(!inventory.files.is_empty());
+    let comparison = store::ReviewComparisonCapture {
+        target_provider_repository_id: analysis.scope.provider_repository_id.clone(),
+        target_ref: "main".to_owned(),
+        target_tip_oid: TARGET_TIP_OID.to_owned(),
+        head_oid: analysis.scope.head_oid.clone(),
+        effective_base_oid: analysis.scope.base_oid.clone(),
+        reconciliation_digest: RELINK_RECONCILIATION_DIGEST.to_owned(),
+        candidate_metadata: "{}".to_owned(),
+        captured_at: RELINK_TIMESTAMP_INCREMENT,
+    };
+    let baseline =
+        store.snapshot_review_publication(selector(&target)).await.expect("publication baseline");
+    let staged = store
+        .begin_review_analysis_publication(
+            baseline,
+            analysis.clone(),
+            inventory,
+            comparison.clone(),
+            RELINK_TIMESTAMP_INCREMENT,
+        )
+        .await
+        .expect("staged publication");
+    assert!(!staged.stack_ids.is_empty());
+    for page in analysis.pages(&staged.generation) {
+        store
+            .publish_review_analysis_stack(analysis.scope.clone(), page.expect("analysis page"))
+            .await
+            .expect("staged page");
+    }
+    let resolved =
+        resolve_review_target(&review, &store, &provider).await.expect("original linked target");
+    let access = repository_access(&resolved).expect("original checkout");
+    let original_link = access.expected_link().expect("linked checkout record");
+    revalidate_repository(&review, &resolved, &store, &provider).await.expect("final revalidation");
+    let replacement_path = directory.path().join("replacement");
+    git2::Repository::init(&replacement_path).expect("replacement repository");
+    let mut replacement = store
+        .find_repository(original_link.local_repository_id.clone())
+        .await
+        .expect("original repository lookup")
+        .expect("original repository");
+    replacement.id = RecordId::generate().expect("replacement repository id");
+    replacement.canonical_git_dir = LocalDirectoryPath::parse(
+        replacement_path.join(".git").to_str().expect("replacement git directory"),
+    )
+    .expect("replacement directory path");
+    let relinked = store
+        .relink_repository_provider_link(
+            replacement,
+            resolved.repository.clone(),
+            original_link.updated_at + RELINK_TIMESTAMP_INCREMENT,
+        )
+        .await
+        .expect("repository relink");
+    assert!(matches!(
+        relinked,
+        store::RepositoryProviderLinkOutcome::Linked(current)
+            if current.local_repository_id != original_link.local_repository_id
+    ));
+
+    let completion = complete_captured_review_publication(
+        &store,
+        access,
+        analysis.scope.clone(),
+        staged.generation.clone(),
+        comparison,
+    )
+    .await
+    .map_err(IpcError::into_shared_error);
+
+    assert!(matches!(
+        completion,
+        Err(Error::ReviewRepository {
+            reason: shared_errors::ReviewRepositoryRejection::IdentityMismatch
+        })
+    ));
+    let visible = store
+        .get_review_analysis_manifest(analysis.scope.clone())
+        .await
+        .expect("visible manifest")
+        .expect("previous publication");
+    assert_eq!(visible.generation, published.generation);
+    assert_ne!(visible.generation, staged.generation);
 }
 
 fn github_pull_for_capture(head: &str, changed_files: u64) -> Value {

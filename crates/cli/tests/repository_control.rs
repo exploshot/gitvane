@@ -133,14 +133,14 @@ fn identity_worktree_state_and_human_output_are_available() {
     assert_eq!(unavailable["status"], "success", "{unavailable}");
     assert!(unavailable["result"][0]["state"].is_null());
     assert!(unavailable["result"][0]["error"].as_str().is_some());
-    assert_eq!(unavailable["result"][0]["unavailableReason"], "missing");
+    assert!(unavailable["result"][0]["unavailableReason"].is_null());
     let human = gv(data.path(), &["--repo", path, "repo", "state"]);
     assert!(human.status.success());
     assert!(String::from_utf8_lossy(&human.stdout).contains("available"));
 }
 
 #[test]
-fn unknown_worktree_paths_report_distinct_typed_unavailable_reasons() {
+fn unknown_worktree_paths_share_a_registered_worktree_refusal() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let path = fixture.path.to_str().expect("path");
@@ -153,16 +153,17 @@ fn unknown_worktree_paths_report_distinct_typed_unavailable_reasons() {
     assert_eq!(result["status"], "success", "{result}");
     let reads = result["result"].as_array().expect("state reads");
     assert_eq!(reads.len(), paths.len());
-    for (read, expected) in reads.iter().zip(["missing", "invalidRepository"]) {
+    for read in reads {
         assert!(read["state"].is_null());
-        assert!(read["error"].as_str().is_some());
-        assert_eq!(read["unavailableReason"], expected);
+        assert!(read["error"].as_str().expect("typed error").contains("no worktree matches"));
+        assert!(read["unavailableReason"].is_null());
     }
+    assert_eq!(reads[0]["error"], reads[1]["error"]);
 }
 
 #[cfg(unix)]
 #[test]
-fn inaccessible_worktree_path_reports_typed_permission_denied_reason() {
+fn inaccessible_unregistered_worktree_path_does_not_disclose_permission_state() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let parent = data.path().join("inaccessible");
@@ -171,10 +172,6 @@ fn inaccessible_worktree_path_reports_typed_permission_denied_reason() {
     let permissions = std::fs::metadata(&parent).expect("parent metadata").permissions();
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(UNREADABLE_DIRECTORY_MODE))
         .expect("restrict directory");
-    let denied = matches!(
-        std::fs::metadata(&path),
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied
-    );
     let result = json(
         data.path(),
         &[
@@ -189,10 +186,10 @@ fn inaccessible_worktree_path_reports_typed_permission_denied_reason() {
     std::fs::set_permissions(&parent, permissions).expect("restore directory");
     assert_eq!(result["status"], "success", "{result}");
     assert!(result["result"][0]["state"].is_null());
-    assert_eq!(
-        result["result"][0]["unavailableReason"],
-        if denied { "permissionDenied" } else { "missing" }
+    assert!(
+        result["result"][0]["error"].as_str().expect("typed error").contains("no worktree matches")
     );
+    assert!(result["result"][0]["unavailableReason"].is_null());
 }
 
 #[test]

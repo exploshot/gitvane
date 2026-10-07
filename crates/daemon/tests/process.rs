@@ -218,6 +218,31 @@ async fn remote_repository_identity_names_its_path_separately() {
 }
 
 #[tokio::test]
+async fn remote_repository_state_resolves_relative_path_on_daemon() {
+    let root = setup();
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+
+    let state = gv_remote(root.path(), &["repo", "state", "."]).await;
+    assert_eq!(state["status"], "success", "{state}");
+    let reads = state["result"].as_array().expect("worktree state reads");
+    assert_eq!(reads.len(), 1);
+    let repository = root.path().join("repository").canonicalize().expect("repository path");
+    assert_eq!(reads[0]["path"], repository.to_str().expect("UTF-8 path"));
+    assert!(reads[0]["state"].is_object(), "{state}");
+    assert!(reads[0]["error"].is_null());
+}
+
+#[tokio::test]
 async fn remote_job_controls_name_the_daemon_as_the_unavailable_registry_owner() {
     let root = setup();
     let mut daemon = spawn(root.path());

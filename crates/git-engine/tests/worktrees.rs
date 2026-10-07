@@ -972,6 +972,29 @@ fn batch_states_include_multiple_linked_worktrees_once_each() {
 }
 
 #[test]
+fn batch_states_refuse_unregistered_paths_without_filesystem_reasons() {
+    let fixture = build_fixture("batch-unregistered-paths");
+    let parent = fixture.path.parent().expect("fixture parent");
+    let missing = parent.join("missing-unregistered-worktree");
+    let present = parent.join("present-unregistered-worktree");
+    std::fs::create_dir(&present).expect("present unrelated directory");
+    let paths = vec![
+        missing.to_str().expect("missing path").to_owned(),
+        present.to_str().expect("present path").to_owned(),
+    ];
+    assert_eq!(paths.len(), 2);
+    let reads = git_engine::get_worktree_states(repo_path(&fixture), &paths)
+        .expect("unknown paths have typed read results");
+    assert_eq!(reads.len(), paths.len());
+    for read in &reads {
+        assert!(read.state.is_none());
+        assert!(read.unavailable_reason.is_none());
+        assert!(read.error.as_deref().is_some_and(|error| error.contains("no worktree matches")));
+    }
+    assert_eq!(reads[0].error, reads[1].error);
+}
+
+#[test]
 fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
     let fixture = build_fixture("deleted-not-pruned");
     let added = git_engine::add_worktree(

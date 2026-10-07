@@ -223,17 +223,7 @@ impl Target {
                     Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
                 })
             }
-            Self::Remote(remote) => {
-                let supplied = Path::new(value);
-                let path = if supplied.is_absolute() {
-                    supplied.to_path_buf()
-                } else {
-                    Path::new(&remote.repository_path).join(supplied)
-                };
-                path.to_str().map(str::to_owned).ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
-                })
-            }
+            Self::Remote(_) => Ok(value.to_owned()),
         }
     }
 

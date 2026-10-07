@@ -54,14 +54,29 @@ pub fn record_repository_grant(
         grant_lock().lock().map_err(|_| Error::Ipc { detail: LOCK_POISONED.to_owned() })?;
     let text =
         canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
-    git_engine::repository_metadata(text)?;
-    store::record_authorized_repository(
-        store,
-        store::DurableGrantee::Gui,
-        identity.as_str(),
-        text,
-    )?;
-    scope.grant_repository_identity(identity, canonical, GrantSource::UserDialog)
+    let previous = scope.lookup(&identity)?;
+    scope.grant_repository_identity(identity.clone(), canonical, GrantSource::UserDialog)?;
+    let result = scope.admit(canonical).and_then(|admission| {
+        scope.validate_repository_admission(&admission)?;
+        store::record_authorized_repository(
+            store,
+            store::DurableGrantee::Gui,
+            identity.as_str(),
+            text,
+        )
+    });
+    if let Err(error) = result {
+        match previous {
+            Some(entry) => {
+                scope.grant_repository_identity(identity, &entry.canonical, entry.granted)?;
+            }
+            None => {
+                scope.remove_repository_grant(identity.as_str())?;
+            }
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub fn list_repository_grants(

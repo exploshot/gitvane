@@ -1,5 +1,7 @@
-use workspace_runtime::operational_repository::{list_repository_grants, open_repository};
-use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::operational_repository::{
+    list_repository_grants, open_repository, record_repository_grant,
+};
+use workspace_runtime::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
 #[test]
 fn failed_open_does_not_persist_a_grant_for_a_directory_that_later_becomes_a_repository() {
@@ -27,4 +29,42 @@ fn failed_open_does_not_persist_a_grant_for_a_directory_that_later_becomes_a_rep
     assert_eq!(canonical, directory);
     let grants = list_repository_grants(&reopened, &restored_scope).expect("valid grants");
     assert_eq!(grants.grants.len(), 1);
+}
+
+#[test]
+fn rejected_scope_admission_does_not_persist_a_gui_grant() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository");
+    let unrelated = root.path().join("unrelated");
+    git2::Repository::init(&repository).expect("repository");
+    std::fs::create_dir(&unrelated).expect("unrelated directory");
+    let identity = repository_identity_from_directory(&unrelated).expect("unrelated identity");
+    let store = store::open_app_sql_store(root.path()).expect("store");
+    let scope = RepositoryScope::default();
+
+    let failure = record_repository_grant(&store, &scope, identity.clone(), &repository)
+        .expect_err("mismatched directory identity");
+    assert!(matches!(failure, shared_errors::Error::RepositoryNotInSession { .. }));
+    assert!(scope.lookup(&identity).expect("scope lookup").is_none());
+    let grants = list_repository_grants(&store, &scope).expect("grants");
+    assert_eq!(grants.grants.len(), 0);
+    assert_eq!(grants.unreadable_count, 0);
+}
+
+#[test]
+fn failed_durable_write_removes_the_new_scope_grant() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository\ninvalid");
+    git2::Repository::init(&repository).expect("repository");
+    let identity = repository_identity_from_directory(&repository).expect("repository identity");
+    let store = store::open_app_sql_store(root.path()).expect("store");
+    let scope = RepositoryScope::default();
+
+    let failure = record_repository_grant(&store, &scope, identity.clone(), &repository)
+        .expect_err("durable paths reject control characters");
+    assert!(matches!(failure, shared_errors::Error::Store { .. }));
+    assert!(scope.lookup(&identity).expect("scope lookup").is_none());
+    let grants = list_repository_grants(&store, &scope).expect("grants");
+    assert_eq!(grants.grants.len(), 0);
+    assert_eq!(grants.unreadable_count, 0);
 }

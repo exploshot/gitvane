@@ -2,22 +2,17 @@ use super::{
     ConnectResult, Emit, OwnedConnection, RemoteConnections, RemotePublication, RemoteWindow, lock,
     merge, recover, refused,
 };
-use providers_remote::{
-    Cancellation, DaemonDeploymentConsent, SshConnectConfig, TransportLimits,
-    VerifiedDaemonArtifact,
-};
+pub use gitvane_core::remote_connections::RemoteTransportConfig;
+pub(crate) use gitvane_core::remote_connections::discover_ssh_binary;
+use providers_remote::Cancellation;
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
     RemoteRepositoryEventKind,
 };
-use shared_types::remote_protocol::ProtocolText;
 use shared_types::{JobCancelRequest, JobId, JobProgress};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ffi::CString;
 use std::future::Future;
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,10 +25,6 @@ use workspace_runtime::transport::TransportOperation;
 
 const MAX_WINDOWS: usize = 16;
 const MAX_PENDING: usize = 16;
-const SSH_BINARY_NAME: &str = "ssh";
-const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh binary";
-const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
-const SSH_CANDIDATE_INSPECTION_OPERATION: &str = "inspect ssh candidate";
 const AUTHORITY_REFUSED: &str = "remote window authority refused";
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 const RECONNECT_ATTEMPTS: usize = 3;
@@ -213,92 +204,6 @@ impl Drop for CancelOnDrop {
     }
 }
 
-pub struct RemoteTransportConfig {
-    pub known_hosts: PathBuf,
-    pub resource_dir: PathBuf,
-    pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
-    pub client_version: ProtocolText,
-    pub limits: TransportLimits,
-    pub consent: Arc<dyn DaemonDeploymentConsent>,
-}
-impl RemoteTransportConfig {
-    fn resolve(&self) -> ConnectResult<SshConnectConfig> {
-        if self.artifacts.is_empty() {
-            return Err(shared_errors::Error::RemoteDaemonArtifactUnavailable.into());
-        }
-        Ok(SshConnectConfig {
-            ssh_binary: discover_ssh_binary()?,
-            known_hosts: self.known_hosts.clone(),
-            artifacts: self.artifacts.clone(),
-            client_version: self.client_version.clone(),
-            limits: self.limits.clone(),
-            consent: Arc::clone(&self.consent),
-        })
-    }
-}
-
-pub(crate) fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
-    let search_path = std::env::var_os("PATH").ok_or_else(|| shared_errors::Error::Validation {
-        reason: SSH_SEARCH_PATH_UNSET.to_owned(),
-    })?;
-    discover_ssh_binary_in(&search_path)
-}
-
-fn discover_ssh_binary_in(search_path: &std::ffi::OsStr) -> shared_errors::Result<PathBuf> {
-    discover_ssh_binary_from_candidates(
-        std::env::split_paths(search_path).map(|directory| directory.join(SSH_BINARY_NAME)),
-        is_executable_file,
-    )
-}
-
-fn discover_ssh_binary_from_candidates(
-    candidates: impl IntoIterator<Item = PathBuf>,
-    mut is_executable: impl FnMut(&Path) -> std::io::Result<bool>,
-) -> shared_errors::Result<PathBuf> {
-    for candidate in candidates {
-        match is_executable(&candidate) {
-            Ok(true) => return Ok(candidate),
-            Ok(false) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(shared_errors::Error::Repo {
-                    operation: SSH_CANDIDATE_INSPECTION_OPERATION,
-                    path: Some(candidate),
-                    detail: error.to_string(),
-                });
-            }
-        }
-    }
-    Err(shared_errors::Error::Validation { reason: SSH_BINARY_MISSING.to_owned() })
-}
-
-fn is_executable_file(candidate: &Path) -> std::io::Result<bool> {
-    let metadata = match candidate.metadata() {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    if !metadata.is_file() {
-        return Ok(false);
-    }
-    let candidate = CString::new(candidate.as_os_str().as_bytes())
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-    let access_result = unsafe {
-        libc::faccessat(libc::AT_FDCWD, candidate.as_ptr(), libc::X_OK, libc::AT_EACCESS)
-    };
-    if access_result == 0 {
-        return Ok(true);
-    }
-    executable_access_failure(std::io::Error::last_os_error())
-}
-
-fn executable_access_failure(error: std::io::Error) -> std::io::Result<bool> {
-    match error.raw_os_error() {
-        Some(code) if code == libc::EACCES || code == libc::ENOENT => Ok(false),
-        _ => Err(error),
-    }
-}
-
 impl RemoteConnectionService {
     pub fn new(
         runtime: Handle,
@@ -313,12 +218,12 @@ impl RemoteConnectionService {
             let registry = Arc::clone(&owned_registry);
             let runtime = owned_runtime.clone();
             Box::pin(async move {
-                let owned =
-                    providers_remote::connect_owned_remote_with_resources::<
-                        RepositoryOperation,
-                        RepositoryResult,
-                    >(config.resolve()?, intent, config.resource_dir.clone())
-                    .await?;
+                let owned = gitvane_core::remote_connections::connect_headless(
+                    config.resolve()?,
+                    intent,
+                    Some(config.resource_dir.clone()),
+                )
+                .await?;
                 let parts = owned.into_parts()?;
                 registry
                     .prepare(

@@ -1,0 +1,263 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use providers_remote::{
+    DaemonDeploymentConsent, VerifiedDaemonArtifact, VerifiedResourceBundle,
+    daemon_deployment_consent_request, discover_ssh_host_for_consent,
+    resolve_ssh_deployment_target,
+};
+use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::remote_consent::{
+    RemoteDeploymentConsentGrant, RemoteDeploymentConsentList, RemoteDeploymentConsentRequest,
+    RemoteDeploymentTarget,
+};
+use tokio::sync::Semaphore;
+use tokio::time::Instant;
+
+const PREVIEW_TTL: Duration = Duration::from_secs(300);
+const MAX_PENDING_PREVIEWS: usize = 16;
+const PREVIEW_UNAVAILABLE: &str = "remote deployment consent preview unavailable";
+const PREVIEW_MISMATCH: &str = "remote deployment consent preview mismatch";
+const PREVIEW_STATE_UNAVAILABLE: &str = "remote deployment consent preview state unavailable";
+const CONSENT_MUTATION_STATE_UNAVAILABLE: &str =
+    "remote deployment consent mutation state unavailable";
+const PREVIEW_TASK_FAILED: &str = "remote deployment consent task failed";
+
+#[derive(Debug)]
+pub enum ConsentPreviewFailure {
+    Operation(Error),
+    Discovery(RemoteConnectError),
+}
+
+impl From<Error> for ConsentPreviewFailure {
+    fn from(error: Error) -> Self {
+        Self::Operation(error)
+    }
+}
+
+struct PendingPreview {
+    request: RemoteDeploymentConsentRequest,
+    created_at: Instant,
+}
+
+pub struct DeploymentConsentService {
+    database: Arc<store::SqlStore>,
+    artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    resource_dir: Option<PathBuf>,
+    grantee: store::DurableGrantee,
+    previews: Mutex<HashMap<String, PendingPreview>>,
+    consent_mutations: Mutex<()>,
+    preview_capacity: Arc<Semaphore>,
+}
+
+impl DeploymentConsentService {
+    pub fn new(
+        database: Arc<store::SqlStore>,
+        artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+        resource_dir: Option<PathBuf>,
+        grantee: store::DurableGrantee,
+    ) -> Self {
+        Self {
+            database,
+            artifacts,
+            resource_dir,
+            grantee,
+            previews: Mutex::new(HashMap::new()),
+            consent_mutations: Mutex::new(()),
+            preview_capacity: Arc::new(Semaphore::new(MAX_PENDING_PREVIEWS)),
+        }
+    }
+
+    pub fn request(
+        &self,
+        target: RemoteDeploymentTarget,
+        ssh_binary: &Path,
+    ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
+        Self::resolved_request(&self.artifacts, ssh_binary, target).map(|(_, request)| request)
+    }
+
+    fn resolved_request(
+        artifacts: &[Arc<VerifiedDaemonArtifact>],
+        ssh_binary: &Path,
+        target: RemoteDeploymentTarget,
+    ) -> std::result::Result<
+        (RemoteDeploymentTarget, RemoteDeploymentConsentRequest),
+        ConsentPreviewFailure,
+    > {
+        if artifacts.is_empty() {
+            return Err(Error::RemoteDaemonArtifactUnavailable.into());
+        }
+        let target = resolve_ssh_deployment_target(ssh_binary, &target)
+            .map_err(ConsentPreviewFailure::Discovery)?;
+        let request = daemon_deployment_consent_request(target.clone(), artifacts)
+            .map_err(ConsentPreviewFailure::Discovery)?;
+        Ok((target, request))
+    }
+
+    pub async fn preview(
+        &self,
+        target: RemoteDeploymentTarget,
+        ssh_binary: PathBuf,
+        known_hosts: PathBuf,
+    ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
+        let request = self.discover_request(target, ssh_binary, known_hosts).await?;
+        self.remember_preview(request.clone())?;
+        Ok(request)
+    }
+
+    async fn discover_request(
+        &self,
+        target: RemoteDeploymentTarget,
+        ssh_binary: PathBuf,
+        known_hosts: PathBuf,
+    ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
+        let permit = Arc::clone(&self.preview_capacity)
+            .try_acquire_owned()
+            .map_err(|_| Error::Validation { reason: PREVIEW_UNAVAILABLE.to_owned() })?;
+        let artifacts = self.artifacts.clone();
+        let resolution_binary = ssh_binary.clone();
+        let resolution_target = target.clone();
+        let (resolved, request, _permit) = tokio::task::spawn_blocking(move || {
+            let (resolved, request) =
+                Self::resolved_request(&artifacts, &resolution_binary, resolution_target)?;
+            Ok::<_, ConsentPreviewFailure>((resolved, request, permit))
+        })
+        .await
+        .map_err(|_| Error::Ipc { detail: PREVIEW_TASK_FAILED.to_owned() })??;
+        let host = discover_ssh_host_for_consent(&target, &resolved, ssh_binary, known_hosts)
+            .await
+            .map_err(ConsentPreviewFailure::Discovery)?;
+        let mut request = request
+            .for_discovered_host(host.target(), host.uid(), host.runtime_base())
+            .map_err(ConsentPreviewFailure::Discovery)?;
+        if let Some(directory) = &self.resource_dir {
+            let directory = directory.clone();
+            let target = host.target();
+            let resources = tokio::task::spawn_blocking(move || {
+                VerifiedResourceBundle::open(&directory, target)
+                    .map(|bundle| bundle.consent_resources())
+            })
+            .await
+            .map_err(|_| Error::Ipc { detail: PREVIEW_UNAVAILABLE.to_owned() })?
+            .map_err(ConsentPreviewFailure::Discovery)?;
+            request =
+                request.with_resources(resources).map_err(ConsentPreviewFailure::Discovery)?;
+        }
+        Ok(request)
+    }
+
+    pub async fn grant_revalidated(
+        &self,
+        approved_request: RemoteDeploymentConsentRequest,
+        ssh_binary: PathBuf,
+        known_hosts: PathBuf,
+    ) -> std::result::Result<RemoteDeploymentConsentGrant, ConsentPreviewFailure> {
+        let target = RemoteDeploymentTarget::new(
+            approved_request.host().to_owned(),
+            approved_request.user().map(str::to_owned),
+            approved_request.port(),
+        )
+        .and_then(|target| {
+            target.with_proxy_command(approved_request.proxy_command().map(str::to_owned))
+        })
+        .and_then(|target| target.with_proxy_jump(approved_request.proxy_jump().map(str::to_owned)))
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        let fresh_request = self.discover_request(target, ssh_binary, known_hosts).await?;
+        if fresh_request != approved_request {
+            return Err(Error::Validation { reason: PREVIEW_MISMATCH.to_owned() }.into());
+        }
+        let _mutation = self
+            .consent_mutations
+            .lock()
+            .map_err(|_| Error::Ipc { detail: CONSENT_MUTATION_STATE_UNAVAILABLE.to_owned() })?;
+        store::record_remote_deployment_consent(
+            self.database.as_ref(),
+            self.grantee,
+            &approved_request,
+        )
+        .map_err(ConsentPreviewFailure::Operation)
+    }
+
+    fn remember_preview(&self, request: RemoteDeploymentConsentRequest) -> Result<()> {
+        let mut previews = self
+            .previews
+            .lock()
+            .map_err(|_| Error::Ipc { detail: PREVIEW_STATE_UNAVAILABLE.to_owned() })?;
+        let now = Instant::now();
+        previews.retain(|_, preview| now.duration_since(preview.created_at) < PREVIEW_TTL);
+        let key = request.consent_key();
+        if !previews.contains_key(&key) && previews.len() >= MAX_PENDING_PREVIEWS {
+            return Err(Error::Validation { reason: PREVIEW_UNAVAILABLE.to_owned() });
+        }
+        previews.insert(key, PendingPreview { request, created_at: now });
+        Ok(())
+    }
+
+    pub fn grant(
+        &self,
+        approved_request: RemoteDeploymentConsentRequest,
+    ) -> Result<RemoteDeploymentConsentGrant> {
+        let _mutation = self
+            .consent_mutations
+            .lock()
+            .map_err(|_| Error::Ipc { detail: CONSENT_MUTATION_STATE_UNAVAILABLE.to_owned() })?;
+        let request = {
+            let mut previews = self
+                .previews
+                .lock()
+                .map_err(|_| Error::Ipc { detail: PREVIEW_STATE_UNAVAILABLE.to_owned() })?;
+            let now = Instant::now();
+            previews.retain(|_, preview| now.duration_since(preview.created_at) < PREVIEW_TTL);
+            let key = approved_request.consent_key();
+            let preview = previews
+                .get(&key)
+                .ok_or_else(|| Error::Validation { reason: PREVIEW_UNAVAILABLE.to_owned() })?;
+            if preview.request != approved_request {
+                return Err(Error::Validation { reason: PREVIEW_MISMATCH.to_owned() });
+            }
+            previews
+                .remove(&key)
+                .ok_or_else(|| Error::Ipc { detail: PREVIEW_STATE_UNAVAILABLE.to_owned() })?
+                .request
+        };
+        store::record_remote_deployment_consent(self.database.as_ref(), self.grantee, &request)
+    }
+
+    pub fn revoke(&self, target: &RemoteDeploymentTarget) -> Result<bool> {
+        let _mutation = self
+            .consent_mutations
+            .lock()
+            .map_err(|_| Error::Ipc { detail: CONSENT_MUTATION_STATE_UNAVAILABLE.to_owned() })?;
+        store::remove_remote_deployment_consent(
+            self.database.as_ref(),
+            self.grantee,
+            &target.consent_key(),
+        )
+    }
+
+    pub fn list(&self) -> Result<RemoteDeploymentConsentList> {
+        let load = store::list_remote_deployment_consent(self.database.as_ref(), self.grantee)?;
+        Ok(RemoteDeploymentConsentList::new(load.grants, load.recoveries.len()))
+    }
+}
+
+impl DaemonDeploymentConsent for DeploymentConsentService {
+    fn evaluate(
+        &self,
+        request: &RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        let grant = store::get_remote_deployment_consent(
+            self.database.as_ref(),
+            self.grantee,
+            &request.consent_key(),
+        )
+        .map_err(|_| RemoteConnectError::ConsentUnreadable)?
+        .ok_or(RemoteConnectError::ConsentMissing)?;
+        if !grant.authorizes(request) {
+            return Err(RemoteConnectError::ConsentArtifactUnapproved);
+        }
+        Ok(())
+    }
+}

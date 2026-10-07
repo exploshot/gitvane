@@ -43,3 +43,5 @@ pub mod hunk_id;
 
 #[cfg(unix)]
 pub mod clone_operation;
+#[cfg(unix)]
+pub mod local_clone;

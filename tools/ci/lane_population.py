@@ -28,8 +28,8 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 785),
     'shared-errors': ('shared_errors_integration', 21),
     'shared-types': ('shared_types_integration', 387),
-    'workspace-runtime': ('workspace_runtime_integration', 596),
-    'gitvane-cli': ('gitvane_cli_integration', 630),
+    'workspace-runtime': ('workspace_runtime_integration', 602),
+    'gitvane-cli': ('gitvane_cli_integration', 642),
 }
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
@@ -61,7 +61,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 614)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 620)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': 'f8338b2d5dccdffdca234c48eb4c52f63e360eb8aa1df6ae70024b056f7f0301',
     'git-engine': '7a4c776ae208a675429edf6ecf7a5e8ac8a3fc53fd3aa13326599a938a14b920',
@@ -81,9 +81,9 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '91725f6c1586e240597b1726f244bacc4ce4ce0765b933342fe6cd31278c094f',
     'shared-errors': '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093',
     'shared-types': 'e54972cf5ad4d0defcd08d5a5963939e8e76cf4fad7854e49239ae9010d72a63',
-    'workspace-runtime': '49b458d3a6f20a1351d17f79b629c4a5cb9c472bdb4a79f7cd048be2fd2be617',
-    'workspace-runtime+lease-test-support': '3ff9a738a0a835afff23f32eea0e33cb0eedfa979994c7c623cf8bca2231b96f',
-    'gitvane-cli': '450625000bb520e7f1a455e964c6dfb72c0f6a3ae97cdea53dd97b902a009e63',
+    'workspace-runtime': 'b5c1eec949c66d06589a6ace3b9d00a1913a3bdb08bae378f0b9204e95011eb9',
+    'workspace-runtime+lease-test-support': 'd3a1c414fdf5d9a7057f2a4773bd445c2f2467458ed7503c9a460a8339b24961',
+    'gitvane-cli': '4cd1151c805dceb76e1c0284b38dcfc6b11ab8ae0a62aea7e0a6c55355f3f9e9',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1982),

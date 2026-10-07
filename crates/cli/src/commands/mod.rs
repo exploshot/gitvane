@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod branch;
 pub mod checkout;
+pub mod clone;
 pub mod commit;
 pub mod conflicts;
 pub mod diff;
@@ -13,6 +14,7 @@ pub mod merge;
 pub mod pr;
 pub mod rebase;
 pub mod remote;
+pub mod remote_host;
 pub mod repo;
 pub mod reset;
 pub mod review;
@@ -61,6 +63,8 @@ const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
 const DIFF_PATH_HELP: &str = "Limit the diff to this path relative to the current directory";
 const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
 const REMOTE_ABOUT: &str = "Inspect configured remotes";
+const REMOTE_HOST_ABOUT: &str = "Inspect and operate SSH hosts";
+const CLONE_ABOUT: &str = "Clone a repository";
 const BRANCH_ABOUT: &str = "Inspect and manage branches";
 const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
 const TAG_ABOUT: &str = "Inspect and manage tags";
@@ -211,6 +215,16 @@ pub enum Command {
     Remote {
         #[command(subcommand)]
         command: remote::RemoteCommand,
+    },
+    #[command(about = REMOTE_HOST_ABOUT)]
+    RemoteHost {
+        #[command(subcommand)]
+        command: remote_host::RemoteHostCommand,
+    },
+    #[command(about = CLONE_ABOUT)]
+    Clone {
+        #[command(subcommand)]
+        command: clone::CloneCommand,
     },
     #[command(about = BRANCH_ABOUT)]
     Branch {
@@ -392,6 +406,12 @@ pub(crate) async fn run_with_placement(
         return schema::run();
     }
     let command = match command {
+        Command::RemoteHost { command } => {
+            return remote_host::run(command).await;
+        }
+        Command::Clone { command } => {
+            return clone::run(command).await;
+        }
         Command::Repo { command } if repo::global(&command) => {
             return repo::run_global(command, global);
         }
@@ -462,6 +482,8 @@ async fn dispatch(
                 .await
         }
         Command::Remote { command } => remote::run(command, target).await,
+        Command::RemoteHost { command } => remote_host::run(command).await,
+        Command::Clone { command } => clone::run(command).await,
         Command::Branch { command } => branch::run(command, target).await,
         Command::Checkout { revision } => checkout::run(target, revision).await,
         Command::Tag { command } => tag::run(command, target).await,

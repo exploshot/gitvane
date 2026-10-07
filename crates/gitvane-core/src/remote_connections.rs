@@ -1,22 +1,331 @@
+use std::ffi::CString;
 use std::future::Future;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use providers_remote::{
-    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, SshDirectoryConfig,
-    SshHostSpecsConfig,
+    ClientCloneProgress, ClientWorkerOutput, DaemonDeploymentConsent, OwnedRemoteConnection,
+    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, SshConnectConfig,
+    SshDirectoryConfig, SshHostSpecsConfig, TransportLimits, VerifiedDaemonArtifact,
 };
-use shared_errors::{Error, SshConfigError, SshDirectoryError, SshHostSpecsError};
+use shared_errors::{
+    Error, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
+};
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
-    RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHosts,
+    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing, RemoteDirectoryRequest,
+    SshConfigHosts,
 };
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
-use shared_types::remote_protocol::{RemoteCloneJobId, RpcErrorResponse, RpcResponse};
+use shared_types::remote_protocol::{
+    ProtocolText, RemoteCloneJobId, RpcErrorResponse, RpcResponse,
+};
+use shared_types::remote_workers::{
+    WorkerControlOperation, WorkerControlResult, WorkerProfileId, WorkerTaskId, WorkerTaskInput,
+};
 use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
+use crate::remote_workers::{RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile};
+
 const RESOLVE_KNOWN_HOSTS: &str = "resolve_known_hosts";
 const REMOTE_CLONE_RESULT_MISMATCH: &str = "remote clone result mismatch";
+const SSH_BINARY_NAME: &str = "ssh";
+const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh binary";
+const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
+pub const SSH_CANDIDATE_INSPECTION_OPERATION: &str = "inspect ssh candidate";
+const REMOTE_ENDPOINT_NOT_GRANTED: &str = "remote endpoint not granted by connected host";
+const REMOTE_SESSION_UNAVAILABLE: &str = "remote session unavailable";
+const REMOTE_WORKER_RESULT_MISMATCH: &str = "remote worker result mismatch";
+const REMOTE_RESULT_MISMATCH: &str = "remote result mismatch";
+
+pub struct RemoteTransportConfig {
+    pub known_hosts: PathBuf,
+    pub resource_dir: PathBuf,
+    pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub client_version: ProtocolText,
+    pub limits: TransportLimits,
+    pub consent: Arc<dyn DaemonDeploymentConsent>,
+}
+
+impl RemoteTransportConfig {
+    pub fn resolve(&self) -> Result<SshConnectConfig, RemoteConnectError> {
+        if self.artifacts.is_empty() {
+            return Err(Error::RemoteDaemonArtifactUnavailable.into());
+        }
+        Ok(SshConnectConfig {
+            ssh_binary: discover_ssh_binary()?,
+            known_hosts: self.known_hosts.clone(),
+            artifacts: self.artifacts.clone(),
+            client_version: self.client_version.clone(),
+            limits: self.limits.clone(),
+            consent: Arc::clone(&self.consent),
+        })
+    }
+}
+
+pub struct HeadlessRemoteConnection {
+    owned: OwnedRemoteConnection<RepositoryOperation, RepositoryResult>,
+}
+
+impl HeadlessRemoteConnection {
+    pub fn catalog(&self) -> &RemoteConnectionCatalog {
+        self.owned.catalog()
+    }
+
+    pub fn into_parts(
+        self,
+    ) -> Result<
+        providers_remote::RemoteConnectionParts<RepositoryOperation, RepositoryResult>,
+        RemoteConnectError,
+    > {
+        self.owned.into_parts()
+    }
+
+    pub fn take_worker_output(&mut self) -> Result<ClientWorkerOutput, RemoteConnectError> {
+        self.owned.client_mut()?.take_worker_output().ok_or(RemoteConnectError::InvalidCatalog)
+    }
+
+    pub fn take_clone_progress(&mut self) -> Result<ClientCloneProgress, RemoteConnectError> {
+        self.owned.client_mut()?.take_clone_progress().ok_or(RemoteConnectError::InvalidCatalog)
+    }
+
+    pub async fn request_repository(
+        &self,
+        endpoint: &str,
+        operation: RepositoryOperation,
+    ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+        let grant = self
+            .catalog()
+            .repositories()
+            .iter()
+            .find(|repository| repository.endpoint() == endpoint)
+            .ok_or(Error::RemoteTransport { reason: REMOTE_ENDPOINT_NOT_GRANTED })?
+            .grant_id()
+            .clone();
+        let response = self
+            .owned
+            .client()
+            .map_err(|_| Error::RemoteTransport { reason: REMOTE_SESSION_UNAVAILABLE })?
+            .request(grant, operation.clone())
+            .await?;
+        matched(response, &operation)
+    }
+
+    pub async fn request_host(
+        &self,
+        operation: RepositoryOperation,
+    ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+        let client = self
+            .owned
+            .client()
+            .map_err(|_| Error::RemoteTransport { reason: REMOTE_SESSION_UNAVAILABLE })?;
+        let response = client.request(client.host_grant().clone(), operation.clone()).await?;
+        matched(response, &operation)
+    }
+
+    pub fn worker_origin(&self, endpoint: &str) -> shared_errors::Result<RemoteWorkerOrigin> {
+        let repository = self
+            .catalog()
+            .repositories()
+            .iter()
+            .find(|repository| repository.endpoint() == endpoint)
+            .ok_or(Error::RemoteTransport { reason: REMOTE_ENDPOINT_NOT_GRANTED })?;
+        Ok(RemoteWorkerOrigin::bound(self.catalog(), endpoint, repository.grant_id()))
+    }
+
+    pub async fn list_worker_profiles(
+        &self,
+        endpoint: &str,
+    ) -> Result<Vec<RemoteWorkerProfile>, RemoteWorkerFailure> {
+        list_worker_profiles_impl(|operation| self.request_repository(endpoint, operation)).await
+    }
+
+    pub async fn launch_worker(
+        &self,
+        endpoint: &str,
+        profile_id: String,
+        task_id: String,
+        input: String,
+    ) -> Result<RemoteWorkerLaunch, RemoteWorkerFailure> {
+        let origin = self.worker_origin(endpoint).map_err(RemoteWorkerFailure::Operation)?;
+        launch_worker_impl(profile_id, task_id, input, |operation| async move {
+            Ok((self.request_repository(endpoint, operation).await?, origin))
+        })
+        .await
+    }
+
+    pub async fn shutdown(self) -> Result<(), RemoteConnectError> {
+        self.owned.shutdown().await
+    }
+}
+
+pub enum RemoteWorkerFailure {
+    Operation(Error),
+    Rpc(Box<RpcErrorResponse>),
+}
+
+pub async fn list_worker_profiles_impl<F, Fut>(
+    request_repository: F,
+) -> Result<Vec<RemoteWorkerProfile>, RemoteWorkerFailure>
+where
+    F: FnOnce(RepositoryOperation) -> Fut,
+    Fut: Future<Output = shared_errors::Result<RpcResponse<RepositoryResult>>>,
+{
+    let operation = RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {});
+    let response =
+        request_repository(operation.clone()).await.map_err(RemoteWorkerFailure::Operation)?;
+    let response = matched(response, &operation).map_err(RemoteWorkerFailure::Operation)?;
+    match response {
+        RpcResponse::Success(success) => match success.result {
+            RepositoryResult::WorkerControl(WorkerControlResult::ProfilesListed { profiles }) => {
+                Ok(profiles.profiles().iter().map(RemoteWorkerProfile::from).collect())
+            }
+            _ => Err(RemoteWorkerFailure::Operation(Error::RemoteTransport {
+                reason: REMOTE_WORKER_RESULT_MISMATCH,
+            })),
+        },
+        RpcResponse::Failure(failure) => Err(RemoteWorkerFailure::Rpc(Box::new(failure))),
+    }
+}
+
+pub async fn launch_worker_impl<F, Fut>(
+    profile_id: String,
+    task_id: String,
+    input: String,
+    request_repository: F,
+) -> Result<RemoteWorkerLaunch, RemoteWorkerFailure>
+where
+    F: FnOnce(RepositoryOperation) -> Fut,
+    Fut:
+        Future<Output = shared_errors::Result<(RpcResponse<RepositoryResult>, RemoteWorkerOrigin)>>,
+{
+    let operation = RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
+        profile_id: WorkerProfileId::try_from(profile_id)
+            .map_err(RemoteWorkerFailure::Operation)?,
+        task_id: WorkerTaskId::try_from(task_id).map_err(RemoteWorkerFailure::Operation)?,
+        input: WorkerTaskInput::try_from(input).map_err(RemoteWorkerFailure::Operation)?,
+    });
+    let (response, origin) =
+        request_repository(operation.clone()).await.map_err(RemoteWorkerFailure::Operation)?;
+    let response = matched(response, &operation).map_err(RemoteWorkerFailure::Operation)?;
+    match response {
+        RpcResponse::Success(success) => match success.result {
+            RepositoryResult::WorkerControl(WorkerControlResult::Launched {
+                profile_id,
+                task_id,
+                lease_id,
+            }) => Ok(RemoteWorkerLaunch {
+                origin,
+                profile_id: String::from(profile_id),
+                task_id: String::from(task_id),
+                lease_id: lease_id.as_str().to_owned(),
+            }),
+            _ => Err(RemoteWorkerFailure::Operation(Error::RemoteTransport {
+                reason: REMOTE_WORKER_RESULT_MISMATCH,
+            })),
+        },
+        RpcResponse::Failure(failure) => Err(RemoteWorkerFailure::Rpc(Box::new(failure))),
+    }
+}
+
+fn matched(
+    response: RpcResponse<RepositoryResult>,
+    operation: &RepositoryOperation,
+) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+    if let RpcResponse::Success(success) = &response
+        && !success.result.matches(operation)
+    {
+        return Err(Error::RemoteTransport { reason: REMOTE_RESULT_MISMATCH });
+    }
+    Ok(response)
+}
+
+pub async fn connect_headless(
+    config: SshConnectConfig,
+    intent: RemoteConnectIntent,
+    resource_dir: Option<PathBuf>,
+) -> Result<HeadlessRemoteConnection, RemoteConnectError> {
+    let owned = match resource_dir {
+        Some(resource_dir) => {
+            providers_remote::connect_owned_remote_with_resources::<
+                RepositoryOperation,
+                RepositoryResult,
+            >(config, intent, resource_dir)
+            .await?
+        }
+        None => {
+            providers_remote::connect_owned_remote::<RepositoryOperation, RepositoryResult>(
+                config, intent,
+            )
+            .await?
+        }
+    };
+    Ok(HeadlessRemoteConnection { owned })
+}
+
+pub fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
+    let search_path = std::env::var_os("PATH")
+        .ok_or_else(|| Error::Validation { reason: SSH_SEARCH_PATH_UNSET.to_owned() })?;
+    discover_ssh_binary_in(&search_path)
+}
+
+pub fn discover_ssh_binary_in(search_path: &std::ffi::OsStr) -> shared_errors::Result<PathBuf> {
+    discover_ssh_binary_from_candidates(
+        std::env::split_paths(search_path).map(|directory| directory.join(SSH_BINARY_NAME)),
+        is_executable_file,
+    )
+}
+
+pub fn discover_ssh_binary_from_candidates(
+    candidates: impl IntoIterator<Item = PathBuf>,
+    mut is_executable: impl FnMut(&Path) -> std::io::Result<bool>,
+) -> shared_errors::Result<PathBuf> {
+    for candidate in candidates {
+        match is_executable(&candidate) {
+            Ok(true) => return Ok(candidate),
+            Ok(false) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: SSH_CANDIDATE_INSPECTION_OPERATION,
+                    path: Some(candidate),
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    Err(Error::Validation { reason: SSH_BINARY_MISSING.to_owned() })
+}
+
+fn is_executable_file(candidate: &Path) -> std::io::Result<bool> {
+    let metadata = match candidate.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    let candidate = CString::new(candidate.as_os_str().as_bytes())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    let access_result = unsafe {
+        libc::faccessat(libc::AT_FDCWD, candidate.as_ptr(), libc::X_OK, libc::AT_EACCESS)
+    };
+    if access_result == 0 {
+        return Ok(true);
+    }
+    executable_access_failure(std::io::Error::last_os_error())
+}
+
+pub fn executable_access_failure(error: std::io::Error) -> std::io::Result<bool> {
+    match error.raw_os_error() {
+        Some(code) if code == libc::EACCES || code == libc::ENOENT => Ok(false),
+        _ => Err(error),
+    }
+}
 
 pub enum SshConfigListingFailure {
     Task,

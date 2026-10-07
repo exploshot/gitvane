@@ -1,10 +1,10 @@
+use gitvane_core::remote_connections::{
+    RemoteWorkerFailure, launch_worker_impl, list_worker_profiles_impl,
+};
 use shared_errors::Error;
 use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::RpcResponse;
-use shared_types::remote_workers::{
-    WorkerControlOperation, WorkerControlResult, WorkerProfileId, WorkerTaskId, WorkerTaskInput,
-};
 use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobProgress, RepositoryEndpoint};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -12,7 +12,7 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
-use super::workers::{RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile};
+use super::workers::{RemoteWorkerLaunch, RemoteWorkerProfile};
 use super::{
     LocalJobReservation, RemoteWindowRegistry, TransportReply, outcome_unknown_ipc_error,
     rpc_failure_ipc_error, transport,
@@ -58,15 +58,6 @@ impl<'a> RemoteRoute<'a> {
             None => self.service.request(&window, endpoint, operation).await?,
         };
         settled(response)
-    }
-    async fn request_bound(
-        &self,
-        endpoint: &str,
-        operation: RepositoryOperation,
-    ) -> Result<(RepositoryResult, RemoteWorkerOrigin), IpcError> {
-        let window = self.window()?;
-        let (response, origin) = self.service.request_bound(&window, endpoint, operation).await?;
-        Ok((settled(response)?, origin))
     }
 }
 
@@ -168,13 +159,10 @@ pub(crate) async fn list_worker_profiles(
     repo_path: &str,
 ) -> Result<Vec<RemoteWorkerProfile>, IpcError> {
     let route = route.ok_or_else(unsupported)?;
-    let operation = RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {});
-    match route.request(repo_path, operation, None).await? {
-        RepositoryResult::WorkerControl(WorkerControlResult::ProfilesListed { profiles }) => {
-            Ok(profiles.profiles().iter().map(RemoteWorkerProfile::from).collect())
-        }
-        _ => Err(transport(RESULT_MISMATCH).into()),
-    }
+    let window = route.window()?;
+    list_worker_profiles_impl(|operation| route.service.request(&window, repo_path, operation))
+        .await
+        .map_err(worker_failure)
 }
 
 pub(crate) async fn launch_worker(
@@ -185,26 +173,18 @@ pub(crate) async fn launch_worker(
     input: String,
 ) -> Result<RemoteWorkerLaunch, IpcError> {
     let route = route.ok_or_else(unsupported)?;
-    let operation = RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
-        profile_id: WorkerProfileId::try_from(profile_id)?,
-        task_id: WorkerTaskId::try_from(task_id)?,
-        input: WorkerTaskInput::try_from(input)?,
-    });
-    match route.request_bound(repo_path, operation).await? {
-        (
-            RepositoryResult::WorkerControl(WorkerControlResult::Launched {
-                profile_id,
-                task_id,
-                lease_id,
-            }),
-            origin,
-        ) => Ok(RemoteWorkerLaunch {
-            origin,
-            profile_id: String::from(profile_id),
-            task_id: String::from(task_id),
-            lease_id: lease_id.as_str().to_owned(),
-        }),
-        _ => Err(transport(RESULT_MISMATCH).into()),
+    let window = route.window()?;
+    launch_worker_impl(profile_id, task_id, input, |operation| {
+        route.service.request_bound(&window, repo_path, operation)
+    })
+    .await
+    .map_err(worker_failure)
+}
+
+fn worker_failure(failure: RemoteWorkerFailure) -> IpcError {
+    match failure {
+        RemoteWorkerFailure::Operation(error) => IpcError::from(error),
+        RemoteWorkerFailure::Rpc(failure) => rpc_failure_ipc_error(*failure),
     }
 }
 

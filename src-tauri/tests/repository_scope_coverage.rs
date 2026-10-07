@@ -480,7 +480,7 @@ const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
 const START_LOCAL_CLONE_COMMAND: &str = "start_local_clone";
 const LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS: [&str; 1] = [START_LOCAL_CLONE_COMMAND];
 const LOCAL_CLONE_DESTINATION_PAYLOAD_COMMAND_FLOOR: usize = 1;
-const LOCAL_CLONE_SOURCE: &str = "src/local_clone.rs";
+const LOCAL_CLONE_RUNTIME_SOURCE: &str = "../crates/workspace-runtime/src/local_clone.rs";
 const LOCAL_CLONE_REGISTRY_TYPE: &str = "LocalCloneRegistry";
 const LOCAL_CLONE_START_METHOD: &str = "start_with_store";
 const LOCAL_CLONE_GATE_METHOD: &str = "start_inner";
@@ -3531,7 +3531,7 @@ fn find_impl_fn<'a>(source: &'a File, self_type: &str, method: &str) -> &'a syn:
     assert_eq!(
         methods.len(),
         1,
-        "expected exactly one impl {self_type} {{ fn {method} }} in {LOCAL_CLONE_SOURCE}"
+        "expected exactly one impl {self_type} {{ fn {method} }} in {LOCAL_CLONE_RUNTIME_SOURCE}"
     );
     methods[0]
 }
@@ -3539,7 +3539,7 @@ fn find_impl_fn<'a>(source: &'a File, self_type: &str, method: &str) -> &'a syn:
 #[test]
 fn start_local_clone_routes_through_the_consent_and_overlap_gate() {
     let universe = universe();
-    let source = parse(LOCAL_CLONE_SOURCE);
+    let source = parse(LOCAL_CLONE_RUNTIME_SOURCE);
 
     let (_, command_block) = &universe.commands[START_LOCAL_CLONE_COMMAND];
     let command_calls = history_call_names(command_block);

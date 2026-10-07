@@ -717,6 +717,15 @@ fn initialize_and_list_match_the_clap_tree() {
         "repo.grant.revoke",
         "repo.settings.show",
         "repo.settings.set",
+        "remote-host.connect",
+        "remote-host.launch",
+        "remote-host.output",
+        "remote-host.ack",
+        "clone.local",
+        "clone.remote",
+        "clone.cancel",
+        "remote-host.consent.grant",
+        "remote-host.consent.revoke",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
@@ -744,10 +753,27 @@ fn initialize_and_list_match_the_clap_tree() {
         "job.cancel",
         "agent.lease.list",
         "agent.lease.break",
+        "remote-host.hosts",
+        "remote-host.directory",
+        "remote-host.specs",
+        "remote-host.worker-profiles",
     ] {
         assert!(actual.iter().any(|tool| tool["name"] == advertised), "{advertised}");
     }
-    for omitted in ["repo.grant.revoke", "repo.settings.show", "repo.settings.set"] {
+    for omitted in [
+        "repo.grant.revoke",
+        "repo.settings.show",
+        "repo.settings.set",
+        "remote-host.connect",
+        "remote-host.launch",
+        "remote-host.output",
+        "remote-host.ack",
+        "clone.local",
+        "clone.remote",
+        "clone.cancel",
+        "remote-host.consent.grant",
+        "remote-host.consent.revoke",
+    ] {
         assert!(!actual.iter().any(|tool| tool["name"] == omitted), "{omitted}");
     }
     assert!(actual.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false));

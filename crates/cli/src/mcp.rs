@@ -46,6 +46,15 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
+const EXCLUDED_OPERATOR_TOOLS: [&str; 7] = [
+    "remote-host.connect",
+    "remote-host.launch",
+    "remote-host.output",
+    "remote-host.ack",
+    "remote-host.consent.grant",
+    "remote-host.consent.revoke",
+    "clone",
+];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
@@ -138,7 +147,9 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
         let name = path.join(".");
-        let excluded = name == EXCLUDED_TOOL || EXCLUDED_REPOSITORY_TOOLS.contains(&name.as_str());
+        let excluded = name == EXCLUDED_TOOL
+            || EXCLUDED_REPOSITORY_TOOLS.contains(&name.as_str())
+            || EXCLUDED_OPERATOR_TOOLS.contains(&name.as_str());
         if !excluded {
             let has_subcommands = child.get_subcommands().next().is_some();
             if !has_subcommands || name == EXECUTABLE_PARENT_TOOL {

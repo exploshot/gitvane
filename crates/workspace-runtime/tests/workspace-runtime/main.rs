@@ -50,6 +50,8 @@ mod lease_gate;
 mod local_agent_review;
 #[path = "../local_checks.rs"]
 mod local_checks;
+#[path = "../local_clone.rs"]
+mod local_clone;
 #[path = "../microvm_launch.rs"]
 mod microvm_launch;
 #[path = "../mutations.rs"]

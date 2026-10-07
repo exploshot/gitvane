@@ -58,6 +58,9 @@ where
     pub fn client(&self) -> Result<&RemoteClient<P, R>> {
         Ok(&self.parts.as_ref().ok_or(Error::SupervisorStopped)?.client)
     }
+    pub fn client_mut(&mut self) -> Result<&mut RemoteClient<P, R>> {
+        Ok(&mut self.parts.as_mut().ok_or(Error::SupervisorStopped)?.client)
+    }
     pub fn into_parts(mut self) -> Result<RemoteConnectionParts<P, R>> {
         self.parts.take().ok_or(Error::SupervisorStopped)
     }

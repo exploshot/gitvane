@@ -50,6 +50,22 @@ pub fn record_repository_grant(
     identity: shared_types::RepositoryIdentity,
     canonical: &Path,
 ) -> Result<()> {
+    record_repository_grant_for_grantee(
+        store,
+        scope,
+        identity,
+        canonical,
+        store::DurableGrantee::Gui,
+    )
+}
+
+pub fn record_repository_grant_for_grantee(
+    store: &store::SqlStore,
+    scope: &RepositoryScope,
+    identity: shared_types::RepositoryIdentity,
+    canonical: &Path,
+    grantee: store::DurableGrantee,
+) -> Result<()> {
     let _guard =
         grant_lock().lock().map_err(|_| Error::Ipc { detail: LOCK_POISONED.to_owned() })?;
     let text =
@@ -58,12 +74,7 @@ pub fn record_repository_grant(
     scope.grant_repository_identity(identity.clone(), canonical, GrantSource::UserDialog)?;
     let result = scope.admit(canonical).and_then(|admission| {
         scope.validate_repository_admission(&admission)?;
-        store::record_authorized_repository(
-            store,
-            store::DurableGrantee::Gui,
-            identity.as_str(),
-            text,
-        )
+        store::record_authorized_repository(store, grantee, identity.as_str(), text)
     });
     if let Err(error) = result {
         match previous {

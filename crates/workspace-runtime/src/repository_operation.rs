@@ -11,11 +11,14 @@ use shared_types::agent_runtime::AgentRun;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
+use shared_types::{JobCancelRequest, JobId, JobProgress};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RepositoryOperation {
     Read(ReadOperation),
+    JobProgress(JobId),
+    JobCancel(JobCancelRequest),
     ReadInLane {
         operation: ReadOperation,
         lane: JobLane,
@@ -40,6 +43,8 @@ pub enum RepositoryOperation {
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RepositoryResult {
     Read(ReadResult),
+    JobProgress(JobProgress),
+    JobCancel(JobProgress),
     Mutation(MutationResult),
     Transport(TransportResult),
     #[cfg(unix)]
@@ -54,6 +59,8 @@ impl RpcOperation for RepositoryOperation {
     fn method(&self) -> RpcMethod {
         match self {
             Self::Read(operation) => operation.method(),
+            Self::JobProgress(_) => RpcMethod::RepositoryJobProgress,
+            Self::JobCancel(_) => RpcMethod::RepositoryJobCancel,
             Self::ReadInLane { operation, .. } => operation.method(),
             Self::Mutation(operation) => operation.method(),
             Self::Transport(operation) => operation.method(),
@@ -128,6 +135,12 @@ impl RepositoryResult {
     pub fn matches(&self, operation: &RepositoryOperation) -> bool {
         match (self, operation) {
             (Self::Read(result), RepositoryOperation::Read(operation)) => result.matches(operation),
+            (Self::JobProgress(result), RepositoryOperation::JobProgress(job)) => {
+                &result.job == job
+            }
+            (Self::JobCancel(result), RepositoryOperation::JobCancel(request)) => {
+                result.job == request.job
+            }
             (Self::Read(result), RepositoryOperation::ReadInLane { operation, .. }) => {
                 result.matches(operation)
             }

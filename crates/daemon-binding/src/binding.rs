@@ -2102,6 +2102,20 @@ impl ReadHandler for DaemonReadBinding {
             cancellation: cancellation.clone(),
         };
         let request = match request.params {
+            RepositoryOperation::JobProgress(job) => {
+                stop.checkpoint()?;
+                return self
+                    .scheduler
+                    .poll_for_repository(&job, grant.admission.common())
+                    .map(RepositoryResult::JobProgress);
+            }
+            RepositoryOperation::JobCancel(request) => {
+                stop.checkpoint()?;
+                return self
+                    .scheduler
+                    .cancel_for_repository(&request, grant.admission.common())
+                    .map(RepositoryResult::JobCancel);
+            }
             RepositoryOperation::LeaseControl(operation) => {
                 stop.checkpoint()?;
                 let bound = BoundRepository { session, grant };
@@ -2261,6 +2275,8 @@ impl ReadHandler for DaemonReadBinding {
                 }
                 RepositoryOperation::HostClone(_)
                 | RepositoryOperation::LiveControl(_)
+                | RepositoryOperation::JobProgress(_)
+                | RepositoryOperation::JobCancel(_)
                 | RepositoryOperation::LeaseControl(_)
                 | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
                 RepositoryOperation::AgentRun(_) => Err(refusal(SESSION_REFUSED)),
@@ -2317,6 +2333,8 @@ async fn cancellable<T>(
                 RpcMethod::RepositoryTransport => scheduler.cancel_queued_mutation(job).map(|_| ()),
                 RpcMethod::HostClone
                 | RpcMethod::HostLiveControl
+                | RpcMethod::RepositoryJobProgress
+                | RpcMethod::RepositoryJobCancel
                 | RpcMethod::RepositoryLeaseControl
                 | RpcMethod::RepositoryWorkerControl
                 | RpcMethod::RepositoryAgentRun

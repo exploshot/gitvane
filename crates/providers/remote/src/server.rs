@@ -693,6 +693,7 @@ fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<Rpc
     if matches!(
         method,
         RpcMethod::RepositoryMutation
+            | RpcMethod::RepositoryJobCancel
             | RpcMethod::RepositoryTransport
             | RpcMethod::RepositoryConflictDispatch
     ) && matches!(error.class(), ErrorClass::Transport | ErrorClass::Internal)

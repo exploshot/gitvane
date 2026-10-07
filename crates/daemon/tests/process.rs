@@ -4,8 +4,8 @@ use daemon_binding::{RepositoryOperation, RepositoryResult};
 use gitvane_cli::{Cli, commands, reply::Reply};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
-    RunState,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
+    IsolationClass, RunKind, RunState,
 };
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
@@ -37,11 +37,13 @@ const AGENT_RUNNER_PROFILES_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
 const TASK_REF: &str = "daemon-fixture";
 const SHELL_PROGRAM: &str = "/bin/sh";
-const SHELL_SCRIPT: &str = "read -r task || :; printf '%s' \"$task\" > guest-started; trap 'exit 0' TERM; while :; do /bin/sleep 1; done";
+const SHELL_SCRIPT: &str = "read -r task || :; printf '%s' \"$task\" > guest-started; printf '%s' \"$task\"; trap 'exit 0' TERM; while :; do /bin/sleep 1; done";
 const GUEST_MARKER_FILE: &str = "guest-started";
 const TASK_INPUT: &str = "Wait for cancellation";
 const LIFECYCLE_DEADLINE: Duration = Duration::from_secs(60);
 const APP_DATA_DIRECTORY_ENVIRONMENT: &str = "GITVANE_DATA_DIR";
+const FIXTURE_AUTHOR_NAME: &str = "Fixture";
+const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -57,8 +59,11 @@ fn setup() -> tempfile::TempDir {
     let git = git2::Repository::init(&repo).unwrap();
     let tree = git.index().unwrap().write_tree().unwrap();
     let tree = git.find_tree(tree).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let signature = git2::Signature::now(FIXTURE_AUTHOR_NAME, FIXTURE_AUTHOR_EMAIL).unwrap();
     git.commit(Some("HEAD"), &signature, &signature, "Fixture commit", &tree, &[]).unwrap();
+    let mut git_config = git.config().unwrap();
+    git_config.set_str("user.name", FIXTURE_AUTHOR_NAME).unwrap();
+    git_config.set_str("user.email", FIXTURE_AUTHOR_EMAIL).unwrap();
     let config = serde_json::json!({"version":1,"repositories":[{"label":"Fixture repository","path":repo}]});
     std::fs::write(root_path.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
     std::fs::write(root_path.join("token"), TOKEN).unwrap();
@@ -265,7 +270,13 @@ async fn gv_run(root: &Path, command: &[&str]) -> AgentRun {
     serde_json::from_value(reply["result"].clone()).unwrap()
 }
 
-async fn stale_run_control(
+async fn gv_output(root: &Path, run_id: AgentRunId) -> AgentRunOutput {
+    let reply = gv_remote(root, &["agent", "run", "output", &run_id.to_hex()]).await;
+    assert_eq!(reply["status"], "success", "{reply}");
+    serde_json::from_value(reply["result"].clone()).unwrap()
+}
+
+async fn remote_run_failure(
     root: &Path,
     operation: AgentRunOperation,
 ) -> gitvane_cli::reply::Failure {
@@ -363,6 +374,17 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
             )
             .await;
             assert_eq!(paused.state, RunState::Paused);
+            let unread_resume = remote_run_failure(
+                root.path(),
+                AgentRunOperation::Resume {
+                    run_id,
+                    revision: paused.revision,
+                    expected_fence: None,
+                },
+            )
+            .await;
+            assert_eq!(unread_resume.code(), "agent_run_output_unread");
+            assert_eq!(gv_output(root.path(), run_id).await.text().as_str(), TASK_INPUT);
             let resumed = gv_run(
                 root.path(),
                 &["resume", &run_id.to_hex(), "--revision", &paused.revision.to_string()],
@@ -372,7 +394,7 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
             let second_fence = store.get_agent_run(run_id).await.unwrap().lease_fence.unwrap();
             assert_ne!(second_fence, first_fence);
 
-            let stale_pause = stale_run_control(
+            let stale_pause = remote_run_failure(
                 root.path(),
                 AgentRunOperation::Pause {
                     run_id,
@@ -382,7 +404,7 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
             )
             .await;
             assert_eq!(stale_pause.code(), FENCED_CODE);
-            let stale_cancel = stale_run_control(
+            let stale_cancel = remote_run_failure(
                 root.path(),
                 AgentRunOperation::Cancel {
                     run_id,
@@ -402,7 +424,7 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
             )
             .await;
             assert_eq!(paused_again.state, RunState::Paused);
-            let stale_resume = stale_run_control(
+            let stale_resume = remote_run_failure(
                 root.path(),
                 AgentRunOperation::Resume {
                     run_id,
@@ -412,6 +434,7 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
             )
             .await;
             assert_eq!(stale_resume.code(), FENCED_CODE);
+            assert_eq!(gv_output(root.path(), run_id).await.text().as_str(), TASK_INPUT);
             let resumed_again = gv_run(
                 root.path(),
                 &["resume", &run_id.to_hex(), "--revision", &paused_again.revision.to_string()],

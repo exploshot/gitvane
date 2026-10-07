@@ -1256,6 +1256,9 @@ impl RunServices {
         self.launch
             .resolve(LOCAL_TASK_PROFILE)
             .map_err(|_| launch_unavailable(request.required_isolation))?;
+        if self.require_account_pool && request.required_isolation == IsolationClass::MicroVm {
+            return Err(run_error(AgentRunError::PoolNoAccounts));
+        }
         let _dispatch = self.dispatch_lock.lock().await;
         self.start_queue_worker();
         let run = self.admit_queued(request).await?;
@@ -1390,9 +1393,6 @@ impl RunServices {
             RunProvenance::ThirdParty
         };
         let required = require_isolation(request.kind, provenance)?;
-        if self.require_account_pool && required == IsolationClass::MicroVm {
-            return Err(run_error(AgentRunError::PoolNoAccounts));
-        }
         if request.required_isolation == IsolationClass::DirectProcess
             && required == IsolationClass::MicroVm
         {

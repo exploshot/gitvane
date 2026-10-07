@@ -3,7 +3,7 @@ use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest,
 };
 use std::path::Path;
 
@@ -14,6 +14,7 @@ pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
 pub enum AgentRunOperation {
     Start(Box<AgentRunRequest>),
     Show { run_id: AgentRunId },
+    ReadOutput { run_id: AgentRunId },
     List { cursor: Option<String>, limit: u32 },
     Replay { since_sequence: u64 },
     Pause { run_id: AgentRunId, revision: u64, expected_fence: Option<u64> },
@@ -25,6 +26,7 @@ pub enum AgentRunOperation {
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentRunResult {
     Run(AgentRun),
+    Output(AgentRunOutput),
     List(AgentRunPage),
     Replay(AgentRunReplay),
 }
@@ -38,6 +40,7 @@ impl AgentRunResult {
                 | (Self::Run(_), AgentRunOperation::Pause { .. })
                 | (Self::Run(_), AgentRunOperation::Resume { .. })
                 | (Self::Run(_), AgentRunOperation::Cancel { .. })
+                | (Self::Output(_), AgentRunOperation::ReadOutput { .. })
                 | (Self::List(_), AgentRunOperation::List { .. })
                 | (Self::Replay(_), AgentRunOperation::Replay { .. })
         )
@@ -82,6 +85,10 @@ pub async fn execute(
         }
         AgentRunOperation::Show { run_id } => {
             admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::ReadOutput { run_id } => {
+            admitted_run(services, admission, run_id).await?;
+            services.read_validated_output(run_id).await.map(AgentRunResult::Output)
         }
         AgentRunOperation::List { cursor, limit } => services
             .list(repository_path(admission)?, cursor, limit)

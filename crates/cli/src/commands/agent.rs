@@ -13,7 +13,7 @@ use shared_errors::{AgentHistoryRejection, AgentRunError, Error};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::AgentRunDetail;
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunPage, AgentRunRequest, AgentWorktreeOwnership,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentWorktreeOwnership,
     AgentWorktreeOwnershipSnapshot, RunState,
 };
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -60,6 +60,7 @@ const TOOL_ABOUT: &str = "Inspect and configure agent tools";
 const CONFLICT_ABOUT: &str = "Inspect and resolve agent conflict proposals";
 const START_ABOUT: &str = "Start an agent run from a JSON request";
 const SHOW_ABOUT: &str = "Show one agent run";
+const OUTPUT_ABOUT: &str = "Read and acknowledge validated run output";
 const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
 const LIST_ABOUT: &str = "List agent runs for this repository";
 const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
@@ -80,6 +81,7 @@ const ENABLE_ABOUT: &str = "Enable or disable a model account";
 const CONCURRENCY_ABOUT: &str = "Set model account concurrency";
 const START_COMMAND: &str = "agent.run.start";
 const SHOW_COMMAND: &str = "agent.run.show";
+const OUTPUT_COMMAND: &str = "agent.run.output";
 const DETAIL_COMMAND: &str = "agent.run.detail";
 const LIST_COMMAND: &str = "agent.run.list";
 const REPLAY_COMMAND: &str = "agent.run.replay";
@@ -145,6 +147,11 @@ pub enum RunCommand {
     },
     #[command(about = SHOW_ABOUT)]
     Show {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+    },
+    #[command(about = OUTPUT_ABOUT)]
+    Output {
         #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
     },
@@ -299,6 +306,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         &command,
         RunCommand::Start { .. }
             | RunCommand::Show { .. }
+            | RunCommand::Output { .. }
             | RunCommand::List { .. }
             | RunCommand::Replay { .. }
             | RunCommand::Pause { .. }
@@ -311,6 +319,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
                 &command,
                 RunCommand::Start { .. }
                     | RunCommand::Show { .. }
+                    | RunCommand::Output { .. }
                     | RunCommand::List { .. }
                     | RunCommand::Replay { .. }
             ) =>
@@ -401,6 +410,9 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         RunCommand::Show { run_id } => {
             (SHOW_COMMAND, AgentRunOperation::Show { run_id: run_id_value(run_id)? })
         }
+        RunCommand::Output { run_id } => {
+            (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
+        }
         RunCommand::List { cursor, limit } => {
             (LIST_COMMAND, AgentRunOperation::List { cursor, limit })
         }
@@ -440,6 +452,7 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
     };
     match target.agent_run(operation).await? {
         AgentRunResult::Run(run) => run_output(name, &run),
+        AgentRunResult::Output(output) => validated_output(&output),
         AgentRunResult::List(page) => list_output(page),
         AgentRunResult::Replay(replay) => replay_output(&replay),
     }
@@ -449,6 +462,10 @@ fn list_output(page: AgentRunPage) -> Result<Output, Failure> {
     let page = bounded_run_page(page)?;
     let text = page.rows().iter().take(MAX_HUMAN_ROWS).map(run_line).collect::<Vec<_>>().join("\n");
     bounded_output(LIST_COMMAND, &page, paged_text(text, page.next_cursor()))
+}
+
+fn validated_output(output: &AgentRunOutput) -> Result<Output, Failure> {
+    Output::new(OUTPUT_COMMAND, output, output.text().as_str().to_owned())
 }
 
 fn replay_output(replay: &shared_types::agent_runtime::AgentRunReplay) -> Result<Output, Failure> {
@@ -515,6 +532,12 @@ pub async fn run_with_services(
             admit_run(local, store.as_ref(), run_id).await?;
             let run = services.get(run_id).await?;
             run_output(SHOW_COMMAND, &run)
+        }
+        RunCommand::Output { run_id } => {
+            let run_id = run_id_value(run_id)?;
+            admit_run(local, store.as_ref(), run_id).await?;
+            let output = services.read_validated_output(run_id).await?;
+            validated_output(&output)
         }
         RunCommand::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
             let run_id = run_id_value(run_id)?;

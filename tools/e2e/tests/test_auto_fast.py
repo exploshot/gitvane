@@ -274,6 +274,12 @@ state = Path('state')
 (state / 'context').write_text(os.environ['DOCKER_CONTEXT'])
 (state / 'docker_host').write_text(str('DOCKER_HOST' in os.environ))
 
+if os.environ.get('RECIPE_RUNNER_MODE') == 'before_handler':
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    (state / 'runner_pid').write_text(str(os.getpid()))
+    (state / 'before_handler').touch()
+    signal.pause()
+
 def stop(signum, frame):
     (state / 'received').write_text(str(signum))
     time.sleep(0.2)
@@ -291,7 +297,10 @@ else:
 ''')
         binary.chmod(0o700)
         release = root / 'bin' / 'release'
-        release.write_text('#!/bin/sh\ntest -e state/cleaned || touch state/released_early\ntouch state/released\n')
+        release.write_text('#!/bin/sh\nif [ -e state/runner_pid ]; then\n'
+                           '    kill -0 "$(cat state/runner_pid)" 2>/dev/null && touch state/released_early\n'
+                           'else\n    test -e state/cleaned || touch state/released_early\nfi\n'
+                           'touch state/released\n')
         release.chmod(0o700)
         return state, release, binary.parent
 
@@ -797,7 +806,8 @@ else:
                     process.send_signal(signum)
                     process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
                     self.assertEqual(process.returncode, app_runner.SIGNAL_EXIT_BASE + signum)
-                    self.assertEqual((state / 'received').read_text(), str(signum))
+                    expected_runner_signal = signal.SIGTERM if signum == signal.SIGINT else signum
+                    self.assertEqual((state / 'received').read_text(), str(expected_runner_signal))
                     self.assertTrue((state / 'cleaned').exists())
                     self.assertTrue((state / 'released').exists())
                     self.assertFalse((state / 'released_early').exists())
@@ -805,6 +815,67 @@ else:
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+
+    def test_make_fast_target_defers_signal_before_runner_pid_is_recorded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, release, bin_directory = self.fake_fast_recipe(directory)
+            app = root / 'app'
+            app.write_text('')
+            app.chmod(0o700)
+            environment = dict(os.environ, PATH=f'{bin_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
+                               E2E_APP_BINARY=str(app))
+            intercept = '''trap 'if [ "$BASH_COMMAND" = "runner=\\$!" ]; then trap - DEBUG; while [ ! -e state/ready ]; do sleep 0.005; done; kill -s TERM "$$"; fi' DEBUG
+'''
+            process = subprocess.Popen(
+                ['bash', '-eu', '-o', 'pipefail', '-c', intercept + self.fast_recipe(release)],
+                cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, start_new_session=True,
+            )
+            try:
+                process.wait(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+                self.assertEqual(process.returncode, app_runner.SIGNAL_EXIT_BASE + signal.SIGTERM)
+                self.assertEqual((state / 'received').read_text(), str(signal.SIGTERM))
+                self.assertTrue((state / 'cleaned').exists())
+                self.assertTrue((state / 'released').exists())
+                self.assertFalse((state / 'released_early').exists())
+            finally:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+
+    def test_make_fast_target_interrupts_before_runner_handler_is_installed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, release, bin_directory = self.fake_fast_recipe(directory)
+            app = root / 'app'
+            app.write_text('')
+            app.chmod(0o700)
+            environment = dict(os.environ, PATH=f'{bin_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
+                               E2E_APP_BINARY=str(app), RECIPE_RUNNER_MODE='before_handler')
+            process = subprocess.Popen(
+                ['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe(release)],
+                cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, start_new_session=True,
+            )
+            try:
+                deadline = time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS
+                while not (state / 'before_handler').exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(SIGNAL_TEST_POLL_SECONDS)
+                self.assertTrue((state / 'before_handler').exists())
+                process.send_signal(signal.SIGINT)
+                process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+                self.assertEqual(process.returncode, app_runner.SIGNAL_EXIT_BASE + signal.SIGINT)
+                self.assertTrue((state / 'released').exists())
+                self.assertFalse((state / 'released_early').exists())
+            finally:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
 
     def test_cleanup_classifies_missing_container_and_removal_failure(self):
         name = 'gitvane-e2e-012345abcdef'
@@ -816,6 +887,66 @@ else:
         with patch.object(auto_fast_full, 'command', return_value=failed):
             with self.assertRaisesRegex(RuntimeError, 'Docker daemon unavailable'):
                 auto_fast_full.remove_container(name, 100)
+
+    def test_container_cleanup_retries_transient_removal_and_audit_errors(self):
+        name = 'gitvane-e2e-012345abcdef'
+        deadline = time.monotonic() + LATE_CONTAINER_TEST_SECONDS
+        present = True
+        attempts = 0
+        audits = 0
+
+        def remove(container, budget):
+            nonlocal present, attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError('transient removal failure')
+            present = False
+            return True
+
+        def audit(container, budget):
+            nonlocal audits
+            audits += 1
+            if audits == 1:
+                raise RuntimeError('transient audit failure')
+            return [name] if present else []
+
+        with patch.object(auto_fast_full, 'remove_container', side_effect=remove):
+            with patch.object(auto_fast_full, 'audit_container', side_effect=audit):
+                with patch.object(auto_fast_full, 'POLL_SECONDS', LATE_CONTAINER_POLL_SECONDS):
+                    self.assertEqual(auto_fast_full.cleanup_container(name, deadline), [])
+        self.assertGreaterEqual(attempts, 2)
+        self.assertGreaterEqual(audits, 2)
+        self.assertFalse(present)
+
+    def test_container_cleanup_retries_audit_error_after_successful_removal(self):
+        name = 'gitvane-e2e-012345abcdef'
+        deadline = time.monotonic() + LATE_CONTAINER_TEST_SECONDS
+        audits = 0
+
+        def audit(container, budget):
+            nonlocal audits
+            audits += 1
+            if audits == 1:
+                raise RuntimeError('transient audit failure')
+            return []
+
+        with patch.object(auto_fast_full, 'remove_container', return_value=True) as remove:
+            with patch.object(auto_fast_full, 'audit_container', side_effect=audit):
+                with patch.object(auto_fast_full, 'POLL_SECONDS', LATE_CONTAINER_POLL_SECONDS):
+                    self.assertEqual(auto_fast_full.cleanup_container(name, deadline), [])
+        remove.assert_called_once_with(name, deadline)
+        self.assertGreaterEqual(audits, 2)
+
+    def test_container_cleanup_reports_container_after_persistent_removal_failure(self):
+        name = 'gitvane-e2e-012345abcdef'
+        deadline = time.monotonic() + LATE_CONTAINER_TEST_SECONDS
+        with patch.object(auto_fast_full, 'remove_container', side_effect=RuntimeError('removal failed')) as remove:
+            with patch.object(auto_fast_full, 'audit_container', return_value=[name]) as audit:
+                with patch.object(auto_fast_full, 'POLL_SECONDS', LATE_CONTAINER_POLL_SECONDS):
+                    with self.assertRaisesRegex(RuntimeError, name):
+                        auto_fast_full.cleanup_container(name, deadline)
+        self.assertGreaterEqual(remove.call_count, 2)
+        self.assertGreaterEqual(audit.call_count, 2)
 
     def test_container_cleanup_removes_name_created_after_missing_remove(self):
         name = 'gitvane-e2e-012345abcdef'

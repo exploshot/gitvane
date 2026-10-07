@@ -117,6 +117,7 @@ pub fn with_repository_binding<T>(
 fn validate_bound_repository(
     repository: &Repository,
     binding: &RepositoryBinding,
+    requested_path: &Path,
 ) -> Result<(), Error> {
     validate_bound_workdir(binding)?;
     let metadata = repository_directories(repository)?;
@@ -126,6 +127,24 @@ fn validate_bound_repository(
             && metadata.gitdir_identity != binding.metadata.gitdir_identity)
     {
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    let requested_checkout = requested_path
+        .canonicalize()
+        .map_err(|_| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?
+        == binding.resolved_workdir;
+    if requested_checkout || metadata.workdir_identity == Some(binding.workdir_identity) {
+        let opened_workdir = repository
+            .workdir()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?
+            .canonicalize()
+            .map_err(|_| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?;
+        if opened_workdir != binding.resolved_workdir
+            || metadata.workdir_identity != Some(binding.workdir_identity)
+            || metadata.gitdir != binding.metadata.gitdir
+            || metadata.gitdir_identity != binding.metadata.gitdir_identity
+        {
+            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        }
     }
     Ok(())
 }
@@ -370,7 +389,7 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
-            validate_bound_repository(&repository, binding)?;
+            validate_bound_repository(&repository, binding, &path)?;
         }
         Ok(())
     })?;
@@ -406,7 +425,7 @@ pub(crate) fn open_repository_directory(
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
-            validate_bound_repository(&repository, binding)?;
+            validate_bound_repository(&repository, binding, path)?;
         }
         Ok(())
     })?;
@@ -425,7 +444,7 @@ pub(crate) fn open_repository_worktree(
     operation: &'static str,
 ) -> Result<Repository, Error> {
     let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
-    verify_worktree_binding(&repository)?;
+    verify_worktree_binding(&repository, path)?;
     Ok(repository)
 }
 
@@ -435,15 +454,15 @@ pub(crate) fn open_repository_from_worktree(
 ) -> Result<Repository, Error> {
     let repository =
         Repository::open_from_worktree(worktree).map_err(|error| git_err(operation, error))?;
-    verify_worktree_binding(&repository)?;
+    verify_worktree_binding(&repository, worktree.path())?;
     Ok(repository)
 }
 
-fn verify_worktree_binding(repository: &Repository) -> Result<(), Error> {
+fn verify_worktree_binding(repository: &Repository, path: &Path) -> Result<(), Error> {
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
-            validate_bound_repository(repository, binding)?;
+            validate_bound_repository(repository, binding, path)?;
         }
         Ok(())
     })

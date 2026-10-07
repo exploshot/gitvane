@@ -21,7 +21,7 @@ use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
 };
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
-use workspace_runtime::local_agent_review::{self, LocalReviewer};
+use workspace_runtime::local_agent_review::{self, LocalReviewer, PreparedLocalAgentReview};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::repository_scope::RepositoryAdmission;
@@ -257,26 +257,22 @@ fn services(
     Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }
 
-fn unavailable_review_admission(error: Error) -> Result<LocalAgentReviewOutcome, Failure> {
+fn review_admission_unavailability(error: Error) -> Result<LocalAgentReviewAvailability, Failure> {
     match error {
-        Error::Validation { .. } => Ok(LocalAgentReviewOutcome::Unavailable(
-            LocalAgentReviewAvailability::RepositoryUnavailable,
-        )),
+        Error::Validation { .. } => Ok(LocalAgentReviewAvailability::RepositoryUnavailable),
         other => match local_agent_review::admission_unavailability(&other) {
-            Some(reason) => Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+            Some(reason) => Ok(reason),
             None => Err(other.into()),
         },
     }
 }
 
+fn unavailable_review_admission(error: Error) -> Result<LocalAgentReviewOutcome, Failure> {
+    Ok(LocalAgentReviewOutcome::Unavailable(review_admission_unavailability(error)?))
+}
+
 fn unavailable_repository_admission(error: Error) -> Result<(), Failure> {
-    match error {
-        Error::Validation { .. } => Ok(()),
-        other => match local_agent_review::admission_unavailability(&other) {
-            Some(_) => Ok(()),
-            None => Err(other.into()),
-        },
-    }
+    review_admission_unavailability(error).map(|_| ())
 }
 
 fn admitted_review_repository(
@@ -333,6 +329,26 @@ pub async fn latest_admitted_local_check(
     }
 }
 
+fn prepare_bound_review(
+    admission: &RepositoryAdmission,
+    request: StartLocalAgentReviewRequest,
+) -> Result<Result<PreparedLocalAgentReview, LocalAgentReviewAvailability>, Failure> {
+    match admission.with_binding(|| Ok(local_agent_review::prepare_local_agent_review(request))) {
+        Ok(prepared) => Ok(prepared?),
+        Err(error) => Ok(Err(review_admission_unavailability(error)?)),
+    }
+}
+
+fn complete_bound_review(
+    admission: &RepositoryAdmission,
+    operation: impl FnOnce() -> Result<LocalAgentReviewOutcome, Error>,
+) -> Result<LocalAgentReviewOutcome, Failure> {
+    match admission.with_binding(|| Ok(operation())) {
+        Ok(outcome) => Ok(outcome?),
+        Err(error) => unavailable_review_admission(error),
+    }
+}
+
 pub async fn start_admitted_local_agent_review(
     local: &Local,
     reviewer: &dyn LocalReviewer,
@@ -354,27 +370,30 @@ pub async fn start_admitted_local_agent_review(
     if let Err(error) = scope.validate_repository_admission(&admission) {
         return unavailable_review_admission(error);
     }
-    let prepared =
-        match admission.with_binding(|| local_agent_review::prepare_local_agent_review(request))? {
-            Ok(prepared) => prepared,
-            Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
-        };
+    let prepared = match prepare_bound_review(&admission, request)? {
+        Ok(prepared) => prepared,
+        Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+    };
     let reviewed = reviewer.review(prepared.run_request()).await;
     tokio::task::spawn_blocking(move || {
         if let Err(error) = scope.validate_repository_admission(&admission) {
             return unavailable_review_admission(error);
         }
-        Ok(admission.with_binding(|| {
+        complete_bound_review(&admission, || {
             gitvane_core::stack_journal::block_on(local_agent_review::complete_local_agent_review(
                 store.as_ref(),
                 prepared,
                 reviewed,
             ))
-        })?)
+        })
     })
     .await
     .map_err(|error| Error::Ipc { detail: error.to_string() })?
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../tests/unit/review_local.rs"]
+mod tests;
 
 pub async fn settle_admitted_local_agent_suggestion_with<F>(
     local: &Local,

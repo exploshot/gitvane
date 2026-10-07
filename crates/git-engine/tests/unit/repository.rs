@@ -129,6 +129,51 @@ fn bound_open_rejects_checkout_redirected_to_sibling_worktree() {
 
 #[cfg(unix)]
 #[test]
+fn bound_checkout_open_rejects_git_pointer_redirected_to_sibling_worktree() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let main = git2::Repository::init(root.path().join("main")).expect("main repository");
+    let tree_id = main.treebuilder(None).expect("tree builder").write().expect("empty tree");
+    let tree = main.find_tree(tree_id).expect("tree");
+    let signature = git2::Signature::now("Test", "test@example.com").expect("signature");
+    main.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .expect("initial commit");
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    main.worktree("first", &first, None).expect("first worktree");
+    main.worktree("second", &second, None).expect("second worktree");
+    let admitted = repository_directories(&git2::Repository::open(&first).expect("first open"))
+        .expect("admitted metadata");
+    let second_pointer = std::fs::read(second.join(".git")).expect("second Git pointer");
+    std::fs::write(first.join(".git"), second_pointer).expect("redirect first Git pointer");
+    let redirected = git2::Repository::open(&first).expect("redirected repository opens");
+    let redirected_metadata = repository_directories(&redirected).expect("redirected metadata");
+    assert_eq!(redirected_metadata.common(), admitted.common());
+    assert_ne!(redirected_metadata.gitdir(), admitted.gitdir());
+    assert_eq!(
+        redirected.workdir().expect("redirected workdir").canonicalize().expect("workdir path"),
+        first.canonicalize().expect("first path")
+    );
+
+    with_repository_binding(&first, &admitted, || {
+        assert!(matches!(
+            open_repository(first.to_str().expect("first path")),
+            Err(Error::Validation { .. })
+        ));
+        assert!(matches!(
+            open_repository_worktree(&first, OPERATION),
+            Err(Error::Validation { .. })
+        ));
+        assert!(matches!(
+            open_repository_directory(&first, OPERATION),
+            Err(Error::Validation { .. })
+        ));
+        Ok(())
+    })
+    .expect("bound pointer checks");
+}
+
+#[cfg(unix)]
+#[test]
 fn binding_rejects_checkout_redirected_to_sibling_worktree_after_admission() {
     let root = tempfile::tempdir().expect("temporary directory");
     let main = git2::Repository::init(root.path().join("main")).expect("main repository");

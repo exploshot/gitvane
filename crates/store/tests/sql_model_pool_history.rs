@@ -30,8 +30,6 @@ const MODEL: &str = "claude-sonnet";
 const VERSION: &str = "2.1";
 const SECRET: &str = "keychain:private-profile-secret";
 const PROFILE_CONTENT: &str = "private-profile-directory-content";
-const PROFILE_ROOT: &str = "profiles";
-const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
 const SUBSCRIPTION_GENERATION: u64 = 1;
 const API_KEY_GENERATION: u64 = 2;
 const CREDENTIAL_BINDINGS: usize = 2;
@@ -362,29 +360,19 @@ fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
 }
 
 #[test]
-fn pool_history_persisted_shape_excludes_api_key_and_subscription_profile_content() {
+fn pool_history_persisted_shape_excludes_credentials() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let subscription = AccountProfile {
         id: account(ACCOUNT_IDS[0]),
         tool: AccountToolKind::ClaudeCode,
-        label: "subscription account".to_owned(),
+        label: PROFILE_CONTENT.to_owned(),
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: 1,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,
     };
-    let profile_directory = directory.path().join(PROFILE_ROOT).join(subscription.directory_name());
-    std::fs::create_dir_all(&profile_directory).expect("profile directory");
-    let profile_file = profile_directory.join(CLAUDE_CREDENTIAL_FILE);
-    std::fs::write(&profile_file, format!(r#"{{"session":"{PROFILE_CONTENT}"}}"#))
-        .expect("subscription profile content");
-    assert!(
-        std::fs::read_to_string(&profile_file)
-            .expect("seeded subscription profile content")
-            .contains(PROFILE_CONTENT)
-    );
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
     let revision = store
         .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(subscription))

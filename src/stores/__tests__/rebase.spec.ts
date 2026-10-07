@@ -294,7 +294,7 @@ describe('rebase store', () => {
     expect(session.execution?.pause).toBeNull()
     expect(repository.loadState).toBe('ready')
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(path, null, null)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(path, null, null, 'interactive')
     expect(repository.status?.headSha).toBe('new-head')
   })
 

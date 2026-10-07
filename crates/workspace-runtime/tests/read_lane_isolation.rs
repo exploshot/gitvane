@@ -5,10 +5,13 @@ use std::task::Poll;
 use std::time::Duration;
 
 use shared_errors::Error;
+use shared_types::DiffTarget;
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
 use workspace_runtime::graph_cache::GraphCacheService;
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
-use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, JobLane, SchedulerLimits};
+use workspace_runtime::reads::{
+    ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -16,6 +19,10 @@ use workspace_runtime::repository_scope::{
 const DEADLINE: Duration = Duration::from_secs(10);
 const ORDINARY_POOL_CAPACITY: usize = 2;
 const CHANGE_TOKEN_HEX_LEN: usize = 40;
+const ISOLATED_ADMISSION_CAPACITY: usize = 1;
+const ISOLATED_RECORD_CAPACITY: usize = 1;
+const ISOLATED_RESULT_BYTES: usize = 32 * 1024 * 1024;
+const CONCURRENT_ADMISSION_CAPACITY: usize = 2;
 
 type Held = (
     tokio::task::JoinHandle<Result<(), Error>>,
@@ -33,9 +40,11 @@ fn hold(scheduler: GitScheduler, kind: GitOperationKind, repository: Option<&str
     let (release, wait) = mpsc::channel();
     let handle = tokio::spawn(async move {
         scheduler
-            .run(kind, repository, None, move |_| {
+            .run(kind, repository, None, move |context| {
+                context.checkpoint()?;
                 entered.send(()).unwrap();
                 wait.recv_timeout(DEADLINE * 3).unwrap();
+                context.checkpoint()?;
                 Ok(())
             })
             .await
@@ -62,6 +71,125 @@ async fn assert_pending<T>(future: std::pin::Pin<&mut impl Future<Output = T>>) 
     .await;
 }
 
+async fn interactive_read_during_background_submission(
+    background_kind: GitOperationKind,
+    interactive: impl FnOnce(&Path) -> ReadOperation,
+) -> ReadResult {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: ISOLATED_ADMISSION_CAPACITY,
+        records: ISOLATED_RECORD_CAPACITY,
+        result_bytes: ISOLATED_RESULT_BYTES,
+    })
+    .unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let background_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        background_scheduler
+            .run_read_in_lane(background_kind, JobLane::Background, Some(common), None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE * 3).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let read = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            scope,
+            &scheduler,
+            ReadServices::default(),
+            path.clone(),
+            interactive(&path),
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await;
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    read.expect("interactive read completes while background read is held").unwrap()
+}
+
+#[tokio::test]
+async fn background_bulk_worktree_states_does_not_delay_selected_worktree_state() {
+    let result = interactive_read_during_background_submission(GitOperationKind::Read, |path| {
+        ReadOperation::WorktreeState { worktree_path: path.to_str().unwrap().to_owned() }
+    })
+    .await;
+    assert!(result.into_get_worktree_state().is_ok());
+}
+
+#[tokio::test]
+async fn background_commit_graph_does_not_delay_interactive_diff_files() {
+    let result = interactive_read_during_background_submission(GitOperationKind::HeavyRead, |_| {
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false }
+    })
+    .await;
+    assert!(result.into_diff_files().is_ok());
+}
+
+#[tokio::test]
+async fn explicit_background_lane_admits_bulk_and_graph_reads_while_interactive_slots_are_held() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
+    let services = ReadServices {
+        graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
+        graph_pages: None,
+        history_index: None,
+    };
+    for kind in [GitOperationKind::Read, GitOperationKind::HeavyRead] {
+        let scheduler = GitScheduler::new(SchedulerLimits {
+            admitted: ISOLATED_ADMISSION_CAPACITY,
+            records: ISOLATED_RECORD_CAPACITY,
+            result_bytes: ISOLATED_RESULT_BYTES,
+        })
+        .unwrap();
+        let (held, release) = hold_started(&scheduler, kind, Some(common.to_str().unwrap())).await;
+        let operation = if kind == GitOperationKind::Read {
+            ReadOperation::WorktreeStates { paths: vec![path.to_str().unwrap().to_owned()] }
+        } else {
+            ReadOperation::CommitGraph { seed_filter: None }
+        };
+        let background = tokio::time::timeout(
+            DEADLINE,
+            execute_read_in_lane(
+                Arc::clone(&scope),
+                &scheduler,
+                services.clone(),
+                path.clone(),
+                operation,
+                None,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                JobLane::Background,
+            ),
+        )
+        .await;
+        release.send(()).unwrap();
+        held.await.unwrap().unwrap();
+        let result = background.expect("background read bypasses interactive admission").unwrap();
+        if kind == GitOperationKind::Read {
+            assert!(result.into_get_worktree_states().is_ok());
+        } else {
+            assert!(result.into_commit_graph().is_ok());
+        }
+    }
+}
+
 fn fixture_repository(path: &Path) -> git2::Oid {
     let repo = git2::Repository::init(path).unwrap();
     std::fs::write(path.join("sample.txt"), "line\n").unwrap();
@@ -75,6 +203,203 @@ fn fixture_repository(path: &Path) -> git2::Oid {
         .unwrap();
     repo.set_head("refs/heads/main").unwrap();
     oid
+}
+
+#[tokio::test]
+async fn background_overlap_does_not_hold_worktree_state_diff_list_or_refresh_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: ISOLATED_ADMISSION_CAPACITY,
+        records: ISOLATED_RECORD_CAPACITY,
+        result_bytes: ISOLATED_RESULT_BYTES,
+    })
+    .unwrap();
+    let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
+    let services = ReadServices {
+        graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
+        graph_pages: None,
+        history_index: None,
+    };
+    let (overlap, release) =
+        hold_started(&scheduler, GitOperationKind::BackgroundRead, Some(common.to_str().unwrap()))
+            .await;
+    let background = scheduler
+        .run(GitOperationKind::BackgroundRead, None, Some(job("next-background")), |_| Ok(()))
+        .await;
+    assert!(matches!(background, Err(Error::SchedulerSaturated { queued: 1, capacity: 1 })));
+
+    let state = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::WorktreeState { worktree_path: path.to_str().unwrap().to_owned() },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("worktree state read completes while overlap is held")
+    .unwrap()
+    .into_get_worktree_state()
+    .unwrap();
+    assert_eq!(state.worktree.path, path.to_str().unwrap());
+
+    let files = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("diff list read completes while overlap is held")
+    .unwrap()
+    .into_diff_files()
+    .unwrap();
+    assert!(files.is_empty());
+
+    let token = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::ChangeToken {},
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("refresh read completes while overlap is held")
+    .unwrap()
+    .into_change_token()
+    .unwrap();
+    assert_eq!(token.len(), CHANGE_TOKEN_HEX_LEN);
+
+    let graph = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            scope,
+            &scheduler,
+            services,
+            path,
+            ReadOperation::CommitGraph { seed_filter: None },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("graph refresh completes while overlap is held")
+    .unwrap()
+    .into_commit_graph()
+    .unwrap();
+    assert_eq!(graph.len(), 1);
+
+    release.send(()).unwrap();
+    overlap.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn background_review_fetch_allows_repository_reads_and_excludes_other_mutations() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: CONCURRENT_ADMISSION_CAPACITY,
+        records: CONCURRENT_ADMISSION_CAPACITY,
+        result_bytes: ISOLATED_RESULT_BYTES,
+    })
+    .unwrap();
+    let services = ReadServices { graph_cache: None, graph_pages: None, history_index: None };
+    let (fetch, release) = hold_started(
+        &scheduler,
+        GitOperationKind::BackgroundTransportMutation,
+        Some(common.to_str().unwrap()),
+    )
+    .await;
+    let mut mutation =
+        Box::pin(scheduler.run(GitOperationKind::Mutation, Some(common.clone()), None, |_| Ok(())));
+    assert_pending(mutation.as_mut()).await;
+
+    let state = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::WorktreeState { worktree_path: path.to_str().unwrap().to_owned() },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("worktree state completes during background review fetch")
+    .unwrap()
+    .into_get_worktree_state()
+    .unwrap();
+    assert_eq!(state.worktree.path, path.to_str().unwrap());
+
+    let files = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("diff list completes during background review fetch")
+    .unwrap()
+    .into_diff_files()
+    .unwrap();
+    assert!(files.is_empty());
+
+    let token = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            scope,
+            &scheduler,
+            services,
+            path,
+            ReadOperation::ChangeToken {},
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("refresh completes during background review fetch")
+    .unwrap()
+    .into_change_token()
+    .unwrap();
+    assert_eq!(token.len(), CHANGE_TOKEN_HEX_LEN);
+
+    release.send(()).unwrap();
+    fetch.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, mutation).await.unwrap().unwrap();
 }
 
 #[tokio::test]

@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use shared_errors::Error;
+
+use crate::repository_watch::RepositoryWatchEvent;
 
 const INITIAL_EPOCH: u64 = 0;
 const EPOCH_STEP: u64 = 1;
@@ -14,6 +17,20 @@ pub struct OverlapWatchEpochs {
 }
 
 impl OverlapWatchEpochs {
+    pub fn advance_event(
+        &self,
+        event: &RepositoryWatchEvent,
+        cancel_active: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<Option<u64>, Error> {
+        cancel_active()?;
+        let epoch = self.advance(&event.repo_path)?;
+        if event.error.is_some() || event.unavailable_reason.is_some() {
+            Ok(None)
+        } else {
+            Ok(Some(epoch))
+        }
+    }
+
     pub fn advance(&self, repo_path: &str) -> Result<u64, Error> {
         let mut epochs =
             self.epochs.lock().map_err(|_| Error::Ipc { detail: STATE_UNAVAILABLE.to_owned() })?;
@@ -24,10 +41,14 @@ impl OverlapWatchEpochs {
         Ok(*current)
     }
 
-    pub fn is_latest(&self, repo_path: &str, epoch: u64) -> Result<bool, Error> {
-        let epochs =
-            self.epochs.lock().map_err(|_| Error::Ipc { detail: STATE_UNAVAILABLE.to_owned() })?;
-        Ok(epochs.get(repo_path) == Some(&epoch))
+    pub async fn begin_replacement(
+        &self,
+        repo_path: &str,
+        epoch: u64,
+        delay: Duration,
+    ) -> Result<bool, Error> {
+        tokio::time::sleep(delay).await;
+        self.publish_if_latest(repo_path, epoch, || Ok(()))
     }
 
     pub fn publish_if_latest(

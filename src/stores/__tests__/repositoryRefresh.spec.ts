@@ -8,6 +8,7 @@ import { effectScope, markRaw } from 'vue'
 import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
+import { READ_LANE } from '@/constants/repositoryRefresh'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { workingListScope } from '@/composables/useDiffTarget'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -71,6 +72,17 @@ function ready() {
 }
 
 describe('repository refresh reconciliation', () => {
+  it('submits automatic graph and bulk worktree reads in the background lane', async () => {
+    const store = ready()
+    expect(await store.refreshRepository()).toBe(true)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null, READ_LANE.background)
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(repoPath, [linked.path], READ_LANE.background)
+    await store.loadWorktrees()
+    expect(commands.getWorktreeStates).toHaveBeenLastCalledWith(repoPath, [current.path, linked.path], READ_LANE.interactive)
+    await store.selectCommit(childCommit.sha)
+    expect(commands.listDiffFiles).toHaveBeenCalled()
+  })
+
   it('skips a graph read when the token matches while reconciling working-tree status', async () => {
     const store = ready()
     store.branches = [makeBranch('main', childCommit.sha)]
@@ -163,7 +175,7 @@ describe('repository refresh reconciliation', () => {
     seedGraphPin(repoPath, branch.fullName)
     commands.listBranches.mockResolvedValue({ status: 'ok', data: [branch] })
     expect(await store.refreshRepository()).toBe(true)
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, rootCommit.sha)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, rootCommit.sha, READ_LANE.background)
   })
 
   it('coalesces refreshes, retains the view during reads, and adopts externally committed clean state', async () => {
@@ -190,7 +202,7 @@ describe('repository refresh reconciliation', () => {
     expect(store.status).toEqual(clean)
     expect(store.worktreeRows).toHaveLength(2)
     expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
-    expect(commands.getWorktreeStates).toHaveBeenCalledWith(repoPath, [linked.path])
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(repoPath, [linked.path], READ_LANE.background)
     expect(store.worktreeRows.every(row => row.state?.status.entries.length === 0)).toBe(true)
     expect(store.selectedSha).toBe(rootCommit.sha)
     expect(store.selectedPath).toBe('after.ts')

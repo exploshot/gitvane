@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, graphSeedFilterFor, seedGraphFilter, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
+import { READ_LANE } from '@/constants/repositoryRefresh'
 import { fetchCommitGraph, fetchRepositoryChangeTokenSeed } from '@/composables/useRepository'
 
 const { getCommitGraph, getRepositoryChangeToken } = vi.hoisted(() => ({ getCommitGraph: vi.fn(), getRepositoryChangeToken: vi.fn() }))
@@ -22,7 +23,7 @@ it('retains hidden refs while solo is active and restores them when solo is clea
 it('does not return an unfiltered refresh result after a filter changes while it is in flight', async () => {
   let finish!: (value: unknown) => void
   getCommitGraph.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-  const request = fetchCommitGraph('/repo', null)
+  const request = fetchCommitGraph('/repo', null, READ_LANE.background)
   const filtered = { status: 'ok', data: { nodes: [], layout: [] } }
   getCommitGraph.mockResolvedValueOnce(filtered)
   const filter = { hiddenRefs: ['refs/heads/topic'], soloRef: null }
@@ -30,8 +31,8 @@ it('does not return an unfiltered refresh result after a filter changes while it
   finish({ status: 'error', error: { code: 'git', message: 'stale unfiltered error' } })
   expect(await request).toEqual(filtered)
   expect(getCommitGraph).toHaveBeenCalledTimes(2)
-  expect(getCommitGraph).toHaveBeenNthCalledWith(1, '/repo', null, null)
-  expect(getCommitGraph).toHaveBeenNthCalledWith(2, '/repo', filter, null)
+  expect(getCommitGraph).toHaveBeenNthCalledWith(1, '/repo', null, null, READ_LANE.background)
+  expect(getCommitGraph).toHaveBeenNthCalledWith(2, '/repo', filter, null, READ_LANE.background)
 })
 
 it('returns a typed error when the seed filter changes during every graph request', async () => {
@@ -53,7 +54,7 @@ it('passes the selected pin to the graph request', async () => {
   const pinnedSha = 'a'.repeat(40)
   getCommitGraph.mockResolvedValue({ status: 'ok', data: { nodes: [], layout: [] } })
   await fetchCommitGraph('/repo', pinnedSha)
-  expect(getCommitGraph).toHaveBeenCalledWith('/repo', null, pinnedSha)
+  expect(getCommitGraph).toHaveBeenCalledWith('/repo', null, pinnedSha, READ_LANE.interactive)
 })
 
 it('propagates a rejected change token request', async () => {

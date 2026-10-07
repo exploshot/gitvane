@@ -30,6 +30,8 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { READ_LANE } from '@/constants/repositoryRefresh'
+import type { ReadLane } from '@/constants/repositoryRefresh'
 
 import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
 import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
@@ -39,11 +41,11 @@ import { repositoryDisplay } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX } from '@/constants/repositoryView'
 import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, GraphLayoutRow, IpcError, RemoteEntry, RepositoryStatus, Result, Worktree, WorkingFileVersion } from '@/types/generated/bindings'
 
-async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[]): Promise<WorktreeRow[]> {
+async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: ReadLane = READ_LANE.interactive): Promise<WorktreeRow[]> {
   if (worktrees.length === 0) return []
   const requested = new Map(worktrees.map(worktree => [worktree.path, worktree]))
   try {
-    const response = await commands.getWorktreeStates(repoPath, worktrees.map(worktree => worktree.path))
+    const response = await commands.getWorktreeStates(repoPath, worktrees.map(worktree => worktree.path), lane)
     if (response.status === 'error') {
       return worktrees.map(worktree => ({ worktree, state: null, error: response.error }))
     }
@@ -756,7 +758,7 @@ export const useRepositoryStore = defineStore('repository', {
           }
           const readGraph = !skipGraph || received.state.graphLoadError !== null
             || !sameMetadata(received.state.branches, branches.data)
-          const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data)) : null
+          const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), READ_LANE.background) : null
           const graphTarget = current()
           if (graphTarget === null) return false
           if (graph?.status === 'error') { graphTarget.state.refreshError = graph.error; graphTarget.state.refreshState = 'error'; return false }
@@ -769,7 +771,7 @@ export const useRepositoryStore = defineStore('repository', {
             .filter(row => row.state !== null).map(row => row.worktree.path))
           const refreshTargets = worktrees.data.filter(worktree => worktree.path !== repoPath
             && existingPaths.has(worktree.path))
-          const refreshedRows = await fetchWorktreeRows(repoPath, refreshTargets)
+          const refreshedRows = await fetchWorktreeRows(repoPath, refreshTargets, READ_LANE.background)
           const refreshed = new Map(refreshedRows.map(row => [row.worktree.path, row]))
           const rows = worktrees.data.map((worktree): WorktreeRow => {
             if (worktree.path === repoPath) {

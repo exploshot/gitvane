@@ -20,6 +20,7 @@ const SHARED_LEFT: &str = "shared\ntwo\nchanged\nfour\n";
 const SHARED_RIGHT: &str = "shared\ntwo\nthree\nchanged\n";
 const RENAMED: &str = "renamed.txt";
 const BRANCHES: [&str; 3] = ["left", "right", "join"];
+const CANCELLATION_CHECKPOINT: usize = 4;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -126,6 +127,29 @@ fn sibling_overlap_is_once_per_pair_and_generation() {
     assert_eq!(first, second);
     assert_eq!(first.overlaps[0].path, FILE);
     assert_eq!(first.overlaps[0].relation, OverlapRelation::Sibling);
+}
+
+#[test]
+fn overlap_assessment_stops_between_worktrees_when_superseded() {
+    let fixture = Fixture::new();
+    let worktrees = fixture.worktrees();
+    assert_eq!(worktrees.len(), BRANCHES.len());
+    let mut checkpoints = 0;
+    let result = OverlapIndex::default().assess_overlaps_with_checkpoint(
+        fixture.main.to_str().unwrap(),
+        &worktrees,
+        &[],
+        || {
+            checkpoints += 1;
+            if checkpoints >= CANCELLATION_CHECKPOINT {
+                Err(Error::ReviewAnalysisCancelled)
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(matches!(result, Err(Error::ReviewAnalysisCancelled)));
+    assert_eq!(checkpoints, CANCELLATION_CHECKPOINT);
 }
 
 #[test]

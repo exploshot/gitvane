@@ -13,13 +13,22 @@ use shared_types::{
 use store::{
     PullRequestState, PullRequestSyncScope, RecordId, ReviewPublicationSelector, SqlStore,
 };
-use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
+use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore, watch};
 
 pub const REVIEW_PRECOMPUTE_CAPACITY: usize = 128;
 pub const REVIEW_PRECOMPUTE_TOTAL_CAPACITY: usize = 256;
 pub const REVIEW_PRECOMPUTE_FAILURE_CAPACITY: usize = REVIEW_PRECOMPUTE_TOTAL_CAPACITY;
+pub const REVIEW_PRECOMPUTE_RUNNING_CAPACITY: usize = 2;
 const QUEUE_LOCK_FAILED: &str = "review precompute queue lock poisoned";
 const QUEUE_CLOSED: &str = "review precompute queue is closed";
+
+tokio::task_local! {
+    static BACKGROUND_LANE: ();
+}
+
+pub(crate) fn background_lane_active() -> bool {
+    BACKGROUND_LANE.try_with(|_| true).is_ok()
+}
 
 type ReviewJobFuture = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
 
@@ -79,11 +88,23 @@ struct QueueState {
     shutdown: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ReviewPrecomputeQueue {
     state: Arc<Mutex<QueueState>>,
     admission: Arc<AsyncMutex<()>>,
+    execution: Arc<Semaphore>,
     changed: Arc<Notify>,
+}
+
+impl Default for ReviewPrecomputeQueue {
+    fn default() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(QueueState::default())),
+            admission: Arc::new(AsyncMutex::new(())),
+            execution: Arc::new(Semaphore::new(REVIEW_PRECOMPUTE_RUNNING_CAPACITY)),
+            changed: Arc::new(Notify::new()),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -372,19 +393,28 @@ impl ReviewPrecomputeQueue {
             let key = job.key.clone();
             let head_oid = job.head_oid.clone();
             let sequence = job.sequence;
+            let execution = Arc::clone(&self.execution);
             let work = tokio::spawn(async move {
                 let mut cancelled = job.cancelled;
-                if job.cooperative {
-                    Some(job.work.await)
-                } else {
-                    tokio::select! {
-                        biased;
-                        changed = cancelled.changed() => match changed {
-                            Ok(()) => None,
-                            Err(error) => Some(Err(Error::Ipc { detail: error.to_string() })),
-                        },
-                        result = job.work => Some(result),
+                let cancellation = ReviewPrecomputeCancellation { cancelled: cancelled.clone() };
+                match cancellation.race(execution.acquire_owned()).await {
+                    Ok(Ok(_permit)) => {
+                        let work = BACKGROUND_LANE.scope((), job.work);
+                        if job.cooperative {
+                            Some(work.await)
+                        } else {
+                            tokio::select! {
+                                biased;
+                                changed = cancelled.changed() => match changed {
+                                    Ok(()) => None,
+                                    Err(error) => Some(Err(Error::Ipc { detail: error.to_string() })),
+                                },
+                                result = work => Some(result),
+                            }
+                        }
                     }
+                    Ok(Err(_)) => Some(Err(Error::ReviewPrecomputeRuntimeUnavailable)),
+                    Err(_) => None,
                 }
             });
             runtime.spawn(async move {

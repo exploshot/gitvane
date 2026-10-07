@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 use workspace_runtime::transport::TransportOperation;
 
@@ -9,7 +10,8 @@ pub mod history_purge;
 
 use dispatch::{
     GitOperationKind, GrantSource, run_git_operation, run_repository_mutation,
-    run_repository_operation, run_repository_read, run_repository_transport,
+    run_repository_operation, run_repository_read, run_repository_read_in_lane,
+    run_repository_transport,
 };
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
@@ -117,10 +119,12 @@ pub(crate) fn route<'a>(
 
 #[tauri::command]
 #[specta::specta]
+#[expect(clippy::too_many_arguments, reason = "Tauri injects native window and services")]
 pub async fn get_commit_graph(
     repo_path: String,
     seed_filter: Option<GraphSeedFilter>,
     pinned_sha: Option<String>,
+    lane: JobLane,
     graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -135,7 +139,7 @@ pub async fn get_commit_graph(
         }
         .into());
     }
-    run_repository_read(
+    run_repository_read_in_lane(
         route(&window, &remote, &windows),
         repo_path,
         ReadOperation::CommitGraph { seed_filter },
@@ -145,6 +149,7 @@ pub async fn get_commit_graph(
             history_index: None,
         },
         None,
+        lane,
     )
     .await?
     .into_commit_graph()
@@ -993,17 +998,19 @@ pub async fn get_worktree_state(
 pub async fn get_worktree_states(
     repo_path: String,
     paths: Vec<String>,
+    lane: JobLane,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Vec<WorktreeStateRead>, IpcError> {
     validate_worktree_states_request(&paths)?;
-    run_repository_read(
+    run_repository_read_in_lane(
         route(&window, &remote, &windows),
         repo_path,
         ReadOperation::WorktreeStates { paths },
         ReadServices::default(),
         None,
+        lane,
     )
     .await?
     .into_get_worktree_states()

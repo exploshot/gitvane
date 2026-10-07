@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gitvane_core::stack_commands::{STACK_SERVICES, StackExecutionScope};
@@ -35,8 +35,8 @@ use crate::remote_connections::service::RemoteConnectionService;
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
 const STACK_BRANCH_SUMMARY_STALE: &str = "stack changed; refresh before reading branch details";
 const OVERLAP_PATH_NOT_UTF8: &str = "worktree path is not valid UTF-8";
-const OVERLAP_INDEX_UNAVAILABLE: &str = "overlap index is unavailable";
-static OVERLAP_INDEX: OnceLock<Mutex<workspace_runtime::overlap::OverlapIndex>> = OnceLock::new();
+static OVERLAP_COORDINATOR: OnceLock<workspace_runtime::overlap::OverlapCoordinator> =
+    OnceLock::new();
 const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
 impl StackImportProviderSource for ProviderService {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
@@ -110,19 +110,30 @@ pub async fn list_stacks_for_repository_impl(
     store: &store::SqlStore,
     repo_path: String,
 ) -> Result<Vec<Stack>, IpcError> {
+    list_stacks_with_identity(store, repo_path, GitOperationKind::Read)
+        .await
+        .map(|(_, stacks)| stacks)
+}
+
+async fn list_stacks_with_identity(
+    store: &store::SqlStore,
+    repo_path: String,
+    kind: GitOperationKind,
+) -> Result<(PathBuf, Vec<Stack>), IpcError> {
     let identity_path = dispatch::run_repository_identity_operation(
         repo_path,
-        GitOperationKind::Read,
+        kind,
         move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
     )
     .await?;
-    gitvane_core::stack_commands::list_stacks_for_repository_impl(
+    let stacks = gitvane_core::stack_commands::list_stacks_for_repository_impl(
         &STACK_SERVICES,
         store,
-        identity_path,
+        identity_path.clone(),
     )
     .await
-    .map_err(stack_read_error)
+    .map_err(stack_read_error)?;
+    Ok((identity_path, stacks))
 }
 
 pub async fn stack_revision_impl(
@@ -705,7 +716,19 @@ pub async fn list_stacks_for_repository(
     repo_path: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<Stack>, IpcError> {
-    list_stacks_for_repository_impl(store.inner(), repo_path).await
+    let identity = dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
+    )
+    .await?;
+    gitvane_core::stack_commands::list_stacks_for_repository_impl(
+        &STACK_SERVICES,
+        store.inner(),
+        identity,
+    )
+    .await
+    .map_err(stack_read_error)
 }
 
 #[tauri::command]
@@ -714,11 +737,20 @@ pub async fn get_worktree_overlaps(
     repo_path: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<WorktreeOverlapReport, IpcError> {
-    let stacks = list_stacks_for_repository_impl(store.inner(), repo_path.clone()).await?;
+    let sequence = overlap_coordinator().begin(&repo_path).map_err(IpcError::from)?;
+    let (identity, stacks) = list_stacks_with_identity(
+        store.inner(),
+        repo_path.clone(),
+        GitOperationKind::BackgroundRead,
+    )
+    .await?;
+    let request =
+        overlap_coordinator().request(&repo_path, identity, sequence).map_err(IpcError::from)?;
+    let _assessment = request.enter().await.map_err(IpcError::from)?;
     let path = repo_path.clone();
-    dispatch::run_repository_operation(repo_path, GitOperationKind::HeavyRead, move || {
+    dispatch::run_repository_operation(repo_path, GitOperationKind::BackgroundRead, move || {
         let worktrees = git_engine::list_worktrees(&path)?;
-        overlap_with_worktrees(&path, &worktrees, &stacks)
+        request.assess(&path, &worktrees, &stacks)
     })
     .await
 }
@@ -727,31 +759,36 @@ pub async fn evaluate_worktree_overlaps(
     repo_path: String,
     store: Arc<store::SqlStore>,
 ) -> Result<WorktreeOverlapReport, IpcError> {
-    let stacks = list_stacks_for_repository_impl(store.as_ref(), repo_path.clone()).await?;
+    let sequence = overlap_coordinator().begin(&repo_path).map_err(IpcError::from)?;
+    let (identity, stacks) = list_stacks_with_identity(
+        store.as_ref(),
+        repo_path.clone(),
+        GitOperationKind::BackgroundRead,
+    )
+    .await?;
+    let request =
+        overlap_coordinator().request(&repo_path, identity, sequence).map_err(IpcError::from)?;
+    let _assessment = request.enter().await.map_err(IpcError::from)?;
     dispatch::run_repository_workdir_operation(
         repo_path,
-        GitOperationKind::HeavyRead,
+        GitOperationKind::BackgroundRead,
         move |path| {
             let path = path
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: OVERLAP_PATH_NOT_UTF8.to_owned() })?;
             let worktrees = git_engine::list_worktrees(path)?;
-            overlap_with_worktrees(path, &worktrees, &stacks)
+            request.assess(path, &worktrees, &stacks)
         },
     )
     .await
 }
 
-fn overlap_with_worktrees(
-    path: &str,
-    worktrees: &[shared_types::Worktree],
-    stacks: &[Stack],
-) -> shared_errors::Result<WorktreeOverlapReport> {
-    let mut index = OVERLAP_INDEX
-        .get_or_init(|| Mutex::new(workspace_runtime::overlap::OverlapIndex::default()))
-        .lock()
-        .map_err(|_| Error::Ipc { detail: OVERLAP_INDEX_UNAVAILABLE.to_owned() })?;
-    index.assess_overlaps(path, worktrees, stacks)
+pub fn cancel_worktree_overlaps(repo_path: &str) -> shared_errors::Result<()> {
+    overlap_coordinator().invalidate(repo_path)
+}
+
+fn overlap_coordinator() -> &'static workspace_runtime::overlap::OverlapCoordinator {
+    OVERLAP_COORDINATOR.get_or_init(workspace_runtime::overlap::OverlapCoordinator::default)
 }
 
 #[tauri::command]

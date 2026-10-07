@@ -17,6 +17,7 @@ pub mod local_agent_review;
 pub mod local_checks;
 pub mod mutations;
 pub mod overlap;
+pub mod overlap_watch;
 pub mod path_probe;
 pub mod pull_request_inbox_sweep;
 pub mod reads;

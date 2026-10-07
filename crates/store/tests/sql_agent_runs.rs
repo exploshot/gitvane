@@ -69,6 +69,85 @@ const ARTIFACT_ID_HEX_BYTES: usize = 32;
 const WAITING_RESET_AT_MS: i64 = 100;
 const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
+const ADMISSION_CAPACITY: usize = 1;
+const ADMISSION_CONTENDERS: usize = 2;
+const ADMISSION_OWNER: &str = "test-owner";
+const ADMISSION_LEASE: &str = "0123456789abcdef0123456789abcdef";
+const ADMISSION_FENCE: u64 = 1;
+
+#[test]
+fn concurrent_run_admission_reserves_global_and_repository_capacity() {
+    for (second_repository, capacity) in
+        [(OTHER_REPOSITORY, ADMISSION_CAPACITY), (REPOSITORY, ADMISSION_CONTENDERS)]
+    {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+        let second =
+            record(SECOND_MIGRATION_RUN_SEED, second_repository, SECOND_MIGRATION_CREATED_AT_MS);
+        AgentRunRepository::insert(&mut connection, &first).expect("first queued run");
+        AgentRunRepository::insert(&mut connection, &second).expect("second queued run");
+        drop(connection);
+        let path = sql_database_path(directory.path());
+        let barrier = Arc::new(Barrier::new(ADMISSION_CONTENDERS));
+        let writers = [first, second]
+            .into_iter()
+            .map(|record| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let mut connection = open_migrated(&path).expect("writer opened");
+                    let (mut preparing, mut step) = advance(
+                        &record,
+                        RunState::Preparing,
+                        RunStepKind::Admission,
+                        FIRST_TRANSITION_SEQUENCE,
+                    );
+                    preparing.run.attempt = RunAttempt::new(record.run.attempt.value() + 1);
+                    preparing.lease_id = Some(ADMISSION_LEASE.to_owned());
+                    preparing.lease_fence = Some(ADMISSION_FENCE);
+                    preparing.owner_instance_id = Some(ADMISSION_OWNER.to_owned());
+                    step.attempt = preparing.run.attempt;
+                    barrier.wait();
+                    AgentRunRepository::transition_admitting(
+                        &mut connection,
+                        record.run.run_id,
+                        record.run.revision,
+                        &preparing,
+                        &step,
+                        capacity,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(writers.len(), ADMISSION_CONTENDERS);
+        let results = writers
+            .into_iter()
+            .map(|writer| writer.join().expect("writer completed"))
+            .collect::<Vec<_>>();
+        assert_eq!(results.len(), ADMISSION_CONTENDERS);
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), ADMISSION_CAPACITY);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(
+                    result,
+                    Err(Error::AgentRun { reason: AgentRunError::Capacity })
+                ))
+                .count(),
+            ADMISSION_CAPACITY
+        );
+        let mut connection = open_migrated(&path).expect("reopened store");
+        let states = [FIRST_MIGRATION_RUN_SEED, SECOND_MIGRATION_RUN_SEED].map(|seed| {
+            AgentRunRepository::get(&mut connection, AgentRunId::from_bytes([seed; 16]))
+                .expect("persisted run")
+                .run
+                .state
+        });
+        assert_eq!(states.iter().filter(|state| **state == RunState::Preparing).count(), 1);
+        assert_eq!(states.iter().filter(|state| **state == RunState::Queued).count(), 1);
+    }
+}
 
 #[test]
 fn waiting_migration_83_is_additive_and_reversible() {

@@ -32,6 +32,13 @@ const TRANSITION_OPERATION: &str = "agent_run_transition";
 const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
 const OUTPUT_PENDING: &str = "pending";
 const OUTPUT_UNREAD: &str = "unread";
+const OCCUPIED_STATES: [RunState; 5] = [
+    RunState::Preparing,
+    RunState::Running,
+    RunState::Pausing,
+    RunState::Cancelling,
+    RunState::RecoveryBlocked,
+];
 const PENDING_INBOX_WAKE: &str = "SELECT d.id AS delivery_id FROM bus_deliveries d LEFT JOIN agent_run_inbox_wakes w ON w.run_id = ? AND w.delivery_id = d.id WHERE d.recipient_id = ? AND d.state = 'pending' AND (w.delivery_id IS NULL OR w.wake_revision = ?) ORDER BY d.message_seq DESC LIMIT 1";
 const RECORD_INBOX_WAKE: &str = "INSERT INTO agent_run_inbox_wakes (run_id, delivery_id, wake_revision) VALUES (?, ?, ?) ON CONFLICT (run_id, delivery_id) DO UPDATE SET wake_revision = excluded.wake_revision";
 const ACTIVE_INBOX_WAKE: &str = "SELECT EXISTS(SELECT 1 FROM agent_run_steps idle JOIN agent_run_steps resumed ON resumed.run_id = idle.run_id AND resumed.revision = idle.revision + 1 AND resumed.run_state = 'queued' WHERE idle.run_id = ? AND idle.run_state = 'idle' AND idle.revision = (SELECT MAX(revision) FROM agent_run_steps WHERE run_id = ? AND run_state = 'idle')) AS active";
@@ -650,7 +657,29 @@ impl AgentRunRepository {
         next: &AgentRunRecord,
         step: &AgentRunStep,
     ) -> Result<AgentRun> {
-        Self::transition_with_output_capacity(connection, run_id, revision, next, step, None, false)
+        Self::transition_with_output_capacity(
+            connection, run_id, revision, next, step, None, false, None,
+        )
+    }
+
+    pub fn transition_admitting(
+        connection: &mut SqliteConnection,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+        capacity: usize,
+    ) -> Result<AgentRun> {
+        Self::transition_with_output_capacity(
+            connection,
+            run_id,
+            revision,
+            next,
+            step,
+            None,
+            false,
+            Some(capacity),
+        )
     }
 
     pub fn transition_reserving_output(
@@ -670,6 +699,7 @@ impl AgentRunRepository {
             step,
             Some(capacity),
             retain_unread,
+            None,
         )
     }
 
@@ -681,6 +711,7 @@ impl AgentRunRepository {
         step: &AgentRunStep,
         capacity: Option<usize>,
         retain_unread: bool,
+        admission_capacity: Option<usize>,
     ) -> Result<AgentRun> {
         let row = DbAgentRun::from_record(next)?;
         if next.run.run_id != run_id
@@ -769,6 +800,37 @@ impl AgentRunRepository {
                     from: encode(&current.run.state)?,
                     to: encode(&next.run.state)?,
                 }));
+            }
+            if let Some(capacity) = admission_capacity {
+                if current.run.state != RunState::Queued
+                    || next.run.state != RunState::Preparing
+                    || step.kind != RunStepKind::Admission
+                    || next.owner_instance_id.is_none()
+                {
+                    return Err(invalid_request());
+                }
+                let occupied = OCCUPIED_STATES
+                    .into_iter()
+                    .map(|state| encode(&state))
+                    .collect::<Result<Vec<_>>>()?;
+                let active: i64 = agent_runs::table
+                    .filter(agent_runs::state.eq_any(&occupied))
+                    .filter(agent_runs::owner_instance_id.is_not_null())
+                    .count()
+                    .get_result(connection)
+                    .map_err(|_| persistence())?;
+                let repository_active: i64 = agent_runs::table
+                    .filter(agent_runs::state.eq_any(&occupied))
+                    .filter(agent_runs::owner_instance_id.is_not_null())
+                    .filter(agent_runs::repository_id.eq(&next.run.repository_id))
+                    .count()
+                    .get_result(connection)
+                    .map_err(|_| persistence())?;
+                if active >= i64::try_from(capacity).map_err(|_| invalid_request())?
+                    || repository_active > 0
+                {
+                    return Err(run_error(AgentRunError::Capacity));
+                }
             }
             if current.run.state == RunState::Running
                 && matches!(next.run.state, RunState::Queued | RunState::WaitingForAccount)
@@ -1090,6 +1152,23 @@ impl SqlStore {
     ) -> Result<AgentRun> {
         self.call(move |connection| {
             AgentRunRepository::transition(connection, run_id, revision, &next, &step)
+        })
+        .await
+        .map_err(typed_store_error)
+    }
+
+    pub async fn transition_agent_run_admitting(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        next: AgentRunRecord,
+        step: AgentRunStep,
+        capacity: usize,
+    ) -> Result<AgentRun> {
+        self.call(move |connection| {
+            AgentRunRepository::transition_admitting(
+                connection, run_id, revision, &next, &step, capacity,
+            )
         })
         .await
         .map_err(typed_store_error)

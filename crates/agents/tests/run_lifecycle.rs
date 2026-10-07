@@ -410,8 +410,10 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
         let lease_path = common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id().to_hex());
         let lease = Arc::new(permit(&common, &lease_path, FIRST_FENCE));
         let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FencedRunner(isolation)));
-        let prepared =
-            lifecycle.prepare(run_id(), 0, lease.as_ref(), NEXT_TIME).await.expect("prepare");
+        let prepared = lifecycle
+            .prepare(run_id(), 0, lease.as_ref(), NEXT_TIME, WORKER_CAPACITY)
+            .await
+            .expect("prepare");
         let created = lifecycle
             .create_worktree(
                 run_id(),
@@ -1133,10 +1135,13 @@ async fn prepare_requires_a_live_publication_before_cas() {
     let granted = permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), FIRST_FENCE);
     let stale = TestPermit(granted.0.clone(), false);
     assert!(matches!(
-        lifecycle.prepare(run_id(), 0, &stale, NEXT_TIME).await,
+        lifecycle.prepare(run_id(), 0, &stale, NEXT_TIME, WORKER_CAPACITY).await,
         Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
     ));
-    let prepared = lifecycle.prepare(run_id(), 0, &granted, NEXT_TIME).await.expect("prepare");
+    let prepared = lifecycle
+        .prepare(run_id(), 0, &granted, NEXT_TIME, WORKER_CAPACITY)
+        .await
+        .expect("prepare");
     assert_eq!(prepared.run.state, RunState::Preparing);
     assert_eq!(prepared.lease_fence, Some(FIRST_FENCE));
     assert_eq!(prepared.run.attempt.value(), 1);

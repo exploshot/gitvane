@@ -1143,6 +1143,7 @@ impl RunLifecycle {
         revision: u64,
         permit: &P,
         now_ms: i64,
+        capacity: usize,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.revision != revision {
@@ -1157,17 +1158,19 @@ impl RunLifecycle {
         if holder.task_id() != current.task_ref {
             return Err(fenced(&current.run));
         }
-        self.transition(
-            run_id,
-            revision,
-            RunTransition::Prepare {
+        let (next, step) = apply_run_transition(
+            &current,
+            &RunTransition::Prepare {
                 lease_id: holder.lease_id().to_hex(),
                 fence: permit.grant().record().fence(),
                 owner_instance_id: holder.owner().to_owned(),
             },
             now_ms,
-        )
-        .await
+        )?;
+        self.store
+            .transition_agent_run_admitting(run_id, revision, next.clone(), step, capacity)
+            .await?;
+        Ok(next)
     }
 
     pub async fn create_worktree<P: RepositoryLeasePermit + Sync + 'static>(

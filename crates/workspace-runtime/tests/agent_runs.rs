@@ -3829,8 +3829,9 @@ async fn rate_limit_fallback_switch_reuses_run_and_input() {
 }
 
 #[tokio::test]
-async fn durable_pool_reload_preserves_leased_fallback_account_for_resume() {
+async fn leased_fallback_remains_queued_when_another_repository_takes_capacity() {
     let mut fixture = microvm_fixture().await;
+    let competing_path = add_repository(&fixture, "fallback-competing-repository");
     let ids = [MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID];
     assert_eq!(ids.len(), EXPECTED_SWITCH_DISPATCHES);
     let profiles = ids
@@ -3895,7 +3896,7 @@ async fn durable_pool_reload_preserves_leased_fallback_account_for_resume() {
             LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
                 .expect("leases"),
         ),
-        DEFAULT_RUN_CAPACITY,
+        SINGLE_RUN_CAPACITY,
         microvm_config(),
     )
     .expect("durable services")
@@ -3903,6 +3904,19 @@ async fn durable_pool_reload_preserves_leased_fallback_account_for_resume() {
     .with_lane_dispatcher(dispatcher)
     .with_fallback_after_account_acquire_for_test(Arc::clone(&gate));
     fixture.services.reconcile().await.expect("durable reconciliation");
+    let competing = RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                .expect("competing leases"),
+        ),
+        SINGLE_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("competing services");
+    competing.reconcile().await.expect("competing reconciliation");
     let mut submitted = request(&fixture.path);
     submitted.required_isolation = IsolationClass::MicroVm;
     submitted.input = submitted
@@ -3923,7 +3937,54 @@ async fn durable_pool_reload_preserves_leased_fallback_account_for_resume() {
     assert!(snapshot.iter().any(|account| {
         account.id == fallback && account.running == EXPECTED_LEASED_FALLBACK_ACCOUNTS
     }));
+    let incumbent =
+        competing.admit_queued_for_test(request(&competing_path)).await.expect("competing run");
+    let incumbent_record = fixture.store.get_agent_run(incumbent.run_id).await.expect("queued row");
+    let (occupied, step) = apply_run_transition(
+        &incumbent_record,
+        &RunTransition::Prepare {
+            lease_id: LEASE_ID.to_owned(),
+            fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+            owner_instance_id: OWNER.to_owned(),
+        },
+        incumbent_record.run.updated_at_ms,
+    )
+    .expect("prepare competing run");
+    fixture
+        .store
+        .transition_agent_run_admitting(
+            incumbent.run_id,
+            incumbent.revision,
+            occupied.clone(),
+            step,
+            SINGLE_RUN_CAPACITY,
+        )
+        .await
+        .expect("reserve competing slot");
+    let settled = fixture.services.state_notifications_for_test();
+    let notified = settled.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
     gate.release.notify_one();
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, notified)
+        .await
+        .expect("fallback admission deadline");
+    assert_eq!(
+        fixture.services.get(started.run_id).await.expect("fallback row").state,
+        RunState::Queued
+    );
+    assert_eq!(dispatches.lock().expect("dispatch records").len(), EXPECTED_LANE_DISPATCHES);
+    let (failed, step) = apply_run_transition(
+        &occupied,
+        &RunTransition::Failed(RunFailure::Admission),
+        occupied.run.updated_at_ms,
+    )
+    .expect("settle competing run");
+    fixture
+        .store
+        .transition_agent_run(incumbent.run_id, occupied.run.revision, failed, step)
+        .await
+        .expect("release competing slot");
     let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
     assert_eq!(completed.state, RunState::Completed);
     let calls = dispatches.lock().expect("dispatch records");
@@ -5020,6 +5081,71 @@ async fn admission_cap_queues_excess_runs() {
         let fourth = wait_for_state(&services, fourth.run_id, RunState::Running).await;
         services.cancel(third.run_id, third.revision).await.expect("cancel third run");
         services.cancel(fourth.run_id, fourth.revision).await.expect("cancel fourth run");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn separate_run_services_reserve_one_global_slot_atomically() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = live_fixture().await;
+        let second_path = add_repository(&fixture, "competing-repository");
+        let first_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+        let second_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+        let services = [Arc::clone(&first_gate), Arc::clone(&second_gate)].map(|gate| {
+            RunServices::new(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&fixture.store),
+                fixture.scheduler.clone(),
+                Arc::new(
+                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                        .expect("worker leases"),
+                ),
+                SINGLE_RUN_CAPACITY,
+                process_config(PROCESS_ARGUMENT),
+            )
+            .expect("bounded services")
+            .with_before_store_admission_for_test(gate)
+        });
+        for service in &services {
+            service.reconcile().await.expect("startup reconciliation");
+        }
+        let [first_service, second_service] = services;
+        let first_request = request(&fixture.path);
+        let second_request = request(&second_path);
+        first_service
+            .admit_queued_for_test(first_request.clone())
+            .await
+            .expect("first queued admission");
+        second_service
+            .admit_queued_for_test(second_request.clone())
+            .await
+            .expect("second queued admission");
+        let first_task = tokio::spawn({
+            let service = first_service.clone();
+            async move { service.submit(first_request).await }
+        });
+        let second_task = tokio::spawn({
+            let service = second_service.clone();
+            async move { service.submit(second_request).await }
+        });
+        first_gate.reached.notified().await;
+        second_gate.reached.notified().await;
+        first_gate.release.notify_one();
+        second_gate.release.notify_one();
+        let first = first_task.await.expect("first task").expect("first admission");
+        let second = second_task.await.expect("second task").expect("second admission");
+        let runs = [first, second];
+        assert_eq!(runs.iter().filter(|run| run.state == RunState::Running).count(), 1);
+        assert_eq!(runs.iter().filter(|run| run.state == RunState::Queued).count(), 1);
+        let running = runs.iter().find(|run| run.state == RunState::Running).expect("running run");
+        let queued = runs.iter().find(|run| run.state == RunState::Queued).expect("queued run");
+        let queued_owner =
+            if queued.run_id == runs[0].run_id { &first_service } else { &second_service };
+        queued_owner.cancel(queued.run_id, queued.revision).await.expect("cancel queued run");
+        let owner = if running.run_id == runs[0].run_id { &first_service } else { &second_service };
+        owner.cancel(running.run_id, running.revision).await.expect("release slot");
     })
     .await
     .expect("test operation deadline");

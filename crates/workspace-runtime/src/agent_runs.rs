@@ -335,6 +335,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     fallback_after_account_acquire: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    before_store_admission: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
 }
 
@@ -483,6 +485,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             fallback_after_account_acquire: None,
             #[cfg(feature = "test-support")]
+            before_store_admission: None,
+            #[cfg(feature = "test-support")]
             state_notify: Arc::new(Notify::new()),
         })
     }
@@ -516,6 +520,12 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_fallback_after_account_acquire_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.fallback_after_account_acquire = Some(gate);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_before_store_admission_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.before_store_admission = Some(gate);
         self
     }
 
@@ -980,41 +990,15 @@ impl RunServices {
         if record.run.state != RunState::Queued {
             return Ok(());
         }
-        let package = self.account_package(&record)?.ok_or_else(persistence)?;
-        let (account_lease, mut lane_launch) =
-            self.prepare_account_dispatch(&record, &package, lease)?;
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.fallback_after_account_acquire {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
-        if let Some(session) = session.or(record.resume_session_id.clone()) {
-            let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
-                return Err(run_error(AgentRunError::InvalidRequest));
-            };
-            let model = command
-                .input
-                .provider_model()
-                .cloned()
-                .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
-            let input = if self.store.agent_run_has_active_inbox_wake(run_id).await? {
-                inbox_wake_input(model.clone())?
-            } else {
-                command.input.clone()
-            };
-            let request =
-                AgentLaunchRequest::new(input, vec![model.clone()], command.environment.clone())?;
-            let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
-            let driver: Box<dyn AgentCliDriver> = match tool {
-                AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
-                AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
-            };
-            let resumed =
-                driver.resume_session(&session, &AgentResumeRequest::new(request)).await?;
-            lane_launch = Some(LaneLaunch::Subscription(resumed));
-        }
         let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
-        self.dispatch(record.run, launch, account_lease, lane_launch).await?;
+        self.try_dispatch_locked(record.run, launch, Some((lease, session))).await?;
+        #[cfg(feature = "test-support")]
+        self.state_notify.notify_waiters();
         Ok(())
     }
 
@@ -1220,6 +1204,7 @@ impl RunServices {
         &self,
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
+        fallback: Option<(AccountLeaseGuard, Option<CliSessionId>)>,
     ) -> Result<AgentRun> {
         let mut record = self.store.get_agent_run(run.run_id).await?;
         if record.run.state != RunState::Queued || record.run.revision != run.revision {
@@ -1228,6 +1213,10 @@ impl RunServices {
         if record.owner_instance_id.is_some() {
             transition_record_async(self.store.as_ref(), &record, RunTransition::Requeued).await?;
             record = self.store.get_agent_run(run.run_id).await?;
+        }
+        if self.admit_record(&record).is_err() || self.worktree_changed(&record) {
+            self.fail_queued(run.run_id, RunFailure::WorktreeChanged).await?;
+            return Ok(self.store.get_agent_run(run.run_id).await?.run);
         }
         let run = record.run.clone();
         let awaiting_approval = match self.awaiting_tool_approval(&run).await {
@@ -1263,7 +1252,18 @@ impl RunServices {
         if self.store.agent_run_has_unread_output(run.run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run.run_id.to_hex() }));
         }
-        let account = match self.acquire_account(&record) {
+        let session = fallback
+            .as_ref()
+            .and_then(|(_, session)| session.clone())
+            .or(record.resume_session_id.clone());
+        let account = match fallback {
+            Some((lease, _)) => {
+                let package = self.account_package(&record)?.ok_or_else(persistence)?;
+                self.prepare_account_dispatch(&record, &package, lease).map(Some)
+            }
+            None => self.acquire_account(&record),
+        };
+        let account = match account {
             Ok(account) => account,
             Err(error @ Error::AgentTooling { .. })
             | Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
@@ -1272,20 +1272,38 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        let Some((account_lease, lane_launch)) = account else {
+        let Some((account_lease, mut lane_launch)) = account else {
             return Ok(run);
         };
-        if let Some(session) = record.resume_session_id.clone() {
-            self.dispatch_fallback_inner(
-                run.run_id,
-                account_lease.ok_or_else(persistence)?,
-                Some(session),
-            )
-            .await?;
-            return Ok(self.store.get_agent_run(run.run_id).await?.run);
+        if let Some(session) = session {
+            let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
+                return Err(run_error(AgentRunError::InvalidRequest));
+            };
+            let model = command
+                .input
+                .provider_model()
+                .cloned()
+                .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
+            let input = if self.store.agent_run_has_active_inbox_wake(run.run_id).await? {
+                inbox_wake_input(model.clone())?
+            } else {
+                command.input.clone()
+            };
+            let request =
+                AgentLaunchRequest::new(input, vec![model.clone()], command.environment.clone())?;
+            let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
+            let driver: Box<dyn AgentCliDriver> = match tool {
+                AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
+                AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
+            };
+            lane_launch = Some(LaneLaunch::Subscription(
+                driver.resume_session(&session, &AgentResumeRequest::new(request)).await?,
+            ));
         }
         match self.dispatch(run.clone(), launch, account_lease, lane_launch).await {
-            Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
+            Err(Error::AgentRun {
+                reason: AgentRunError::LeaseOccupied { .. } | AgentRunError::Capacity,
+            }) => Ok(run),
             Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 Err(error)
@@ -1405,10 +1423,23 @@ impl RunServices {
         #[cfg(feature = "test-support")]
         let observe_cli_limits = observe_cli_limits
             || run.required_isolation == IsolationClass::DirectProcess && account_lease.is_some();
-        let account_package = self.account_package(&self.store.get_agent_run(run_id).await?)?;
+        let record = self.store.get_agent_run(run_id).await?;
+        let account_package = self.account_package(&record)?;
+        let capacity = self.dispatch_capacity(&record)?;
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.before_store_admission {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
         let prepared = self
             .lifecycle
-            .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
+            .prepare(
+                run_id,
+                run.revision,
+                permit.as_ref(),
+                now_ms()?.max(run.updated_at_ms),
+                if capacity > 0 { capacity } else { self.capacity.min(self.leases.capacity()) },
+            )
             .await?;
         let started = self
             .start_prepared(
@@ -3081,15 +3112,11 @@ impl RunServices {
     async fn drain_queue_locked(&self, submitted_run: Option<AgentRunId>) -> Result<bool> {
         let mut cursor = None;
         let mut pending = false;
-        let mut queued_population = 0usize;
         loop {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for record in page.rows {
-                if record.run.state == RunState::Queued {
-                    queued_population = queued_population.checked_add(1).ok_or_else(persistence)?;
-                } else if submitted_run.is_none() && record.run.state == RunState::WaitingForAccount
-                {
+                if submitted_run.is_none() && record.run.state == RunState::WaitingForAccount {
                     let now = now_ms()?;
                     if self.admit_record(&record).is_err() || self.worktree_changed(&record) {
                         self.fail_waiting(&record, RunFailure::WorktreeChanged).await?;
@@ -3115,8 +3142,6 @@ impl RunServices {
                                     RunTransition::CooldownElapsed,
                                 )
                                 .await?;
-                                queued_population =
-                                    queued_population.checked_add(1).ok_or_else(persistence)?;
                             }
                             Ok(false) => {}
                             Err(_) => self.fail_waiting(&record, RunFailure::Admission).await?,
@@ -3130,9 +3155,6 @@ impl RunServices {
             }
         }
         let queued = self.store.list_queued_agent_runs_in_admission_order().await?;
-        if queued.len() != queued_population {
-            return Err(persistence());
-        }
         for record in queued {
             if record.input.is_none() {
                 self.fail_queued(record.run.run_id, RunFailure::Admission).await?;
@@ -3158,7 +3180,7 @@ impl RunServices {
                 continue;
             }
             let run_id = record.run.run_id;
-            match self.try_dispatch_locked(record.run, launch).await {
+            match self.try_dispatch_locked(record.run, launch, None).await {
                 Ok(run) => pending |= run.state == RunState::Queued,
                 Err(
                     error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },

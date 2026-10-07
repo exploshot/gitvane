@@ -16,8 +16,8 @@ use tokio::sync::{Notify, Semaphore, mpsc};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
 use workspace_runtime::review_precompute::{
     REVIEW_PRECOMPUTE_CAPACITY, REVIEW_PRECOMPUTE_FAILURE_CAPACITY,
-    REVIEW_PRECOMPUTE_TOTAL_CAPACITY, ReviewPrecomputeQueue, ReviewPrecomputeStatus,
-    complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
+    REVIEW_PRECOMPUTE_RUNNING_CAPACITY, REVIEW_PRECOMPUTE_TOTAL_CAPACITY, ReviewPrecomputeQueue,
+    ReviewPrecomputeStatus, complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
     precompute_manifest_current,
 };
 
@@ -843,18 +843,14 @@ async fn total_capacity_rejects_distinct_jobs_beyond_backlog_and_running_limit()
                 "head".into(),
                 async move {
                     sender.send(number).expect("start receiver");
-                    tokio::time::timeout(TEST_DEADLINE, permit.acquire())
-                        .await
-                        .expect("bounded job release")
-                        .expect("semaphore remains open")
-                        .forget();
+                    permit.acquire().await.expect("semaphore remains open").forget();
                     Ok(())
                 },
             )
             .expect("enqueue within total capacity");
     }
-    let mut running = Vec::with_capacity(REVIEW_PRECOMPUTE_CAPACITY);
-    for _ in 0..REVIEW_PRECOMPUTE_CAPACITY {
+    let mut running = Vec::with_capacity(REVIEW_PRECOMPUTE_RUNNING_CAPACITY);
+    for _ in 0..REVIEW_PRECOMPUTE_RUNNING_CAPACITY {
         running.push(
             tokio::time::timeout(TEST_DEADLINE, received.recv())
                 .await
@@ -863,8 +859,17 @@ async fn total_capacity_rejects_distinct_jobs_beyond_backlog_and_running_limit()
         );
     }
     running.sort_unstable();
-    assert_eq!(running, (0..REVIEW_PRECOMPUTE_CAPACITY).collect::<Vec<_>>());
+    assert_eq!(running, (0..REVIEW_PRECOMPUTE_RUNNING_CAPACITY).collect::<Vec<_>>());
     assert!(received.try_recv().is_err());
+    let admitted = (0..REVIEW_PRECOMPUTE_TOTAL_CAPACITY)
+        .filter(|number| {
+            queue
+                .progress(&format!("review-{number}"), "head")
+                .expect("admitted job progress")
+                .is_some()
+        })
+        .count();
+    assert_eq!(admitted, REVIEW_PRECOMPUTE_TOTAL_CAPACITY);
     let error = queue
         .enqueue("account".into(), "overflow".into(), "head".into(), std::future::pending())
         .expect_err("reject beyond total capacity");

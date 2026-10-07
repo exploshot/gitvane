@@ -716,7 +716,19 @@ pub async fn list_stacks_for_repository(
     repo_path: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<Stack>, IpcError> {
-    list_stacks_for_repository_impl(store.inner(), repo_path).await
+    let path = repo_path.clone();
+    let identity =
+        dispatch::run_repository_operation(repo_path, GitOperationKind::Read, move || {
+            git_engine::repository_identity(&path)
+        })
+        .await?;
+    gitvane_core::stack_commands::list_stacks_for_repository_impl(
+        &STACK_SERVICES,
+        store.inner(),
+        identity,
+    )
+    .await
+    .map_err(stack_read_error)
 }
 
 #[tauri::command]

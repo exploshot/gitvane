@@ -511,7 +511,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 112] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
-    ("../crates/workspace-runtime/src/overlap.rs", "OverlapIndex::assess_overlaps"),
+    ("../crates/workspace-runtime/src/overlap.rs", "OverlapIndex::assess_overlaps_with_checkpoint"),
     ("../crates/workspace-runtime/src/overlap.rs", "load_changed_ranges"),
     // see NGG-974
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "use"),
@@ -4049,6 +4049,36 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
         ambiguous.is_empty(),
         "these engine-reaching helpers are ambiguous or absent by module path: {ambiguous:?}"
     );
+}
+
+#[test]
+fn overlap_assessment_runs_inside_the_repository_grant() {
+    let universe = universe();
+    assert!(universe.commands.contains_key("get_worktree_overlaps"));
+    let source = parse(STACK_COMMANDS_MODULE);
+    let functions = free_functions(&source);
+    for (name, grant) in [
+        ("get_worktree_overlaps", "run_repository_operation"),
+        ("evaluate_worktree_overlaps", "run_repository_workdir_operation"),
+    ] {
+        let function = functions.get(name).expect("overlap entry point is defined");
+        let Some(syn::Stmt::Expr(Expr::Await(awaited), None)) = function.block.stmts.last() else {
+            panic!("{name} must finish with an admitted operation");
+        };
+        let Expr::Call(operation) = awaited.base.as_ref() else {
+            panic!("{name} must call the repository grant");
+        };
+        assert_eq!(called_name(&operation.func).as_deref(), Some(grant));
+        let Some(Expr::Closure(closure)) = operation.args.last() else {
+            panic!("repository grant must own the overlap assessment");
+        };
+        let Expr::Block(body) = closure.body.as_ref() else {
+            panic!("overlap assessment must execute inside the grant closure");
+        };
+        let scan = EngineScan::of_block(&body.block);
+        assert!(scan.calls.contains("list_worktrees"));
+        assert!(scan.calls.contains("assess"));
+    }
 }
 
 // see NGG-367

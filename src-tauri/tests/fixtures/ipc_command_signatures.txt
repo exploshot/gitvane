@@ -131,7 +131,7 @@ async cancelProviderSignIn(attemptId: string) : Promise<Result<ProviderSignInSta
 async openProviderSignInVerification(attemptId: string) : Promise<Result<null, IpcError>> {
 async getFeedbackKinds() : Promise<Result<FeedbackKind[], IpcError>> {
 async submitFeedback(draft: FeedbackDraft) : Promise<Result<FeedbackReceipt, IpcError>> {
-async getCommitGraph(repoPath: string, seedFilter: GraphSeedFilter | null, pinnedSha: string | null) : Promise<Result<CommitGraph, IpcError>> {
+async getCommitGraph(repoPath: string, seedFilter: GraphSeedFilter | null, pinnedSha: string | null, lane: JobLane) : Promise<Result<CommitGraph, IpcError>> {
 async getCommitIndexStatus(repoPath: string, seedFilter: GraphSeedFilter | null, retryFailed: boolean) : Promise<Result<HistoryIndexStatus, IpcError>> {
 async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Result<HistoryIndexStatus, IpcError>> {
 async getCommitRange(repoPath: string, snapshot: string, start: number, count: number, pinnedSha: string | null) : Promise<Result<CommitRange, IpcError>> {

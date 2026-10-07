@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::time::Duration;
@@ -207,7 +208,8 @@ pub async fn run_scheduler_with<F, Fut, E, P>(
 }
 
 const INSTALL_WORKER: &str = "advisory installation worker failed";
-const SYNC_BUSY: &str = "an advisory corpus sync is already running";
+const SYNC_LOCK_FILE: &str = "advisory-corpus-sync.lock";
+const SYNC_LOCK_OPERATION: &str = "advisory_corpus_sync_lock";
 const EMPTY_SYNC: &str = "advisory sync requires a bounded ecosystem selection";
 const INVALID_INSTALL: &str = "advisory sync has no valid revision or timestamp";
 const SYNC_FAILURE_MESSAGE: &str = "advisory corpus sync failed";
@@ -224,6 +226,44 @@ fn bounded_failure_message(message: &str) -> String {
         bounded.push(safe);
     }
     if bounded.trim().is_empty() { SYNC_FAILURE_MESSAGE.to_owned() } else { bounded }
+}
+
+fn sync_lock_error(path: &Path, error: std::io::Error) -> Error {
+    Error::Repo {
+        operation: SYNC_LOCK_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: error.to_string(),
+    }
+}
+
+fn sync_lock_file(directory: &Path) -> shared_errors::Result<File> {
+    fs::create_dir_all(directory).map_err(|error| sync_lock_error(directory, error))?;
+    let path = directory.join(SYNC_LOCK_FILE);
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|error| sync_lock_error(&path, error))
+}
+
+fn try_sync_lock(directory: &Path) -> shared_errors::Result<Arc<File>> {
+    let file = sync_lock_file(directory)?;
+    file.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => Error::AdvisoryCorpusSyncBusy,
+        fs::TryLockError::Error(error) => sync_lock_error(directory, error),
+    })?;
+    Ok(Arc::new(file))
+}
+
+async fn wait_sync_lock(directory: PathBuf) -> shared_errors::Result<Arc<File>> {
+    read(move || {
+        let file = sync_lock_file(&directory)?;
+        file.lock().map_err(|error| sync_lock_error(&directory, error))?;
+        Ok(Arc::new(file))
+    })
+    .await
 }
 
 struct SyncState {
@@ -251,8 +291,10 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
     ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
-        let session = Arc::clone(&self.state).try_lock_owned().map_err(|_| invalid(SYNC_BUSY))?;
-        self.sync_locked(directory, request, transport, session).await
+        let session =
+            Arc::clone(&self.state).try_lock_owned().map_err(|_| Error::AdvisoryCorpusSyncBusy)?;
+        let lock = try_sync_lock(&directory)?;
+        self.sync_locked(directory, request, transport, session, lock).await
     }
 
     pub async fn sync_if_due(
@@ -263,6 +305,7 @@ impl AdvisoryCorpusSync {
         transport: &dyn AdvisoryTransport,
     ) -> shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>> {
         let session = Arc::clone(&self.state).lock_owned().await;
+        let lock = wait_sync_lock(directory.clone()).await?;
         let ecosystems = request.ecosystems.clone();
         let budget = request.budget_bytes;
         let root = directory.clone();
@@ -278,7 +321,7 @@ impl AdvisoryCorpusSync {
         if !advisory_corpus_sync_due(&provenance, now()?, cadence_hours) {
             return Ok(None);
         }
-        self.sync_locked(directory, request, transport, session).await.map(Some)
+        self.sync_locked(directory, request, transport, session, lock).await.map(Some)
     }
 
     async fn sync_locked(
@@ -287,6 +330,7 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
         mut session: OwnedMutexGuard<SyncState>,
+        lock: Arc<File>,
     ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
         if request.ecosystems.is_empty() || request.ecosystems.len() > DEPENDENCY_ECOSYSTEMS.len() {
             return Err(invalid(EMPTY_SYNC));
@@ -345,6 +389,7 @@ impl AdvisoryCorpusSync {
                 }
             };
             let root = directory.clone();
+            let install_lock = Arc::clone(&lock);
             let installed = tokio::task::spawn_blocking(move || {
                 let result = (|| -> shared_errors::Result<()> {
                     let mut corpus =
@@ -399,6 +444,7 @@ impl AdvisoryCorpusSync {
                     session.revisions.insert(ecosystem, revision);
                     Ok(())
                 })();
+                drop(install_lock);
                 (session, result)
             })
             .await;

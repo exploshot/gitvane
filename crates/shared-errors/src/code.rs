@@ -252,6 +252,7 @@ define_error_codes! {
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,
     Error::RepositoryScopeBusy => "repository_scope_busy", Busy,
+    Error::AdvisoryCorpusSyncBusy => "advisory_corpus_sync_busy", Busy,
     Error::RepositoryLeaseStateUnavailable => "repository_lease_state_unavailable", Internal,
     Error::RepositoryLeaseClosed { .. } => "repository_lease_closed", Refused,
     Error::RepositoryLeasePending { .. } => "repository_lease_pending", Conflict,

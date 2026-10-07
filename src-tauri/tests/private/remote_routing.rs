@@ -1788,6 +1788,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("stash_mutation_refused", IpcErrorCode::StashMutationRefused),
         ("subtree_rollback_failed", IpcErrorCode::SubtreeRollbackFailed),
         ("repository_scope_busy", IpcErrorCode::RepositoryScopeBusy),
+        ("advisory_corpus_sync_busy", IpcErrorCode::AdvisoryCorpusSyncBusy),
         ("repository_lease_state_unavailable", IpcErrorCode::RepositoryLeaseStateUnavailable),
         ("repository_lease_closed", IpcErrorCode::RepositoryLeaseClosed),
         ("repository_lease_pending", IpcErrorCode::RepositoryLeasePending),

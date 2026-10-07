@@ -7,6 +7,7 @@ describe('worktree IPC error codes', () => {
     'agent_history_artifact_missing',
     'agent_history_artifact_digest_mismatch',
     'agent_history_storage_unavailable',
+    'advisory_corpus_sync_busy',
   ])('recognizes %s as a typed IPC error', code => {
     expect(isIpcErrorCode(code)).toBe(true)
   })

@@ -130,7 +130,7 @@ fn now() -> i64 {
 }
 
 #[tokio::test]
-async fn due_sync_rechecks_after_manual_sync_releases_the_lock() {
+async fn due_sync_from_another_instance_rechecks_after_manual_sync_releases_the_lock() {
     let directory = TempDir::new().expect("directory");
     let sync = Arc::new(AdvisoryCorpusSync::new().expect("sync"));
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
@@ -153,7 +153,7 @@ async fn due_sync_rechecks_after_manual_sync_releases_the_lock() {
         manual_sync.sync(path, manual_request, manual_transport.as_ref()).await
     });
     started_rx.await.expect("manual request started");
-    let due_sync = Arc::clone(&sync);
+    let due_sync = Arc::new(AdvisoryCorpusSync::new().expect("separate sync"));
     let due_transport = Arc::clone(&transport);
     let path = directory.path().to_owned();
     let due = tokio::spawn(async move {

@@ -21,6 +21,7 @@ export const IPC_ERROR_CODES = [
   'repo', 'cli_output_closed', 'repository_not_found', 'git', 'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase',
   'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_conflict', 'conflict', 'worktree', 'worktree_rollback_failed',
   'repository_path_unavailable', 'repository_not_in_session', 'repository_scope_busy',
+  'advisory_corpus_sync_busy',
   'repository_lease_state_unavailable', 'repository_lease_closed', 'repository_lease_pending',
   'repository_lease_fenced', 'repository_lease_malformed_control_record', 'repository_lease_not_found',
   'repository_lease_foreign_owner', 'repository_lease_capacity', 'repository_lease_invalid_input',

@@ -277,6 +277,17 @@ pub async fn scan(
 ) -> Result<DependencyInsightReport> {
     require_online_with_host(settings, host_network_allowed)?;
     let (_, head) = analyze_pair(repo_path, &scope, directory, settings)?;
+    scan_prepared(scope, head, visible, settings, state, host_network_allowed).await
+}
+
+pub async fn scan_prepared(
+    scope: DependencyAnalysisScope,
+    head: Vec<DependencyInsight>,
+    visible: &[DependencyInsightSelector],
+    settings: &DependencyInsightSettings,
+    state: &store::SqlStore,
+    host_network_allowed: bool,
+) -> Result<DependencyInsightReport> {
     let transport = providers::release::RegistryReleaseTransport::new(
         providers::release::ReqwestReleaseHttp::new()?,
     );

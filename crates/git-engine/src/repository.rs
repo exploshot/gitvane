@@ -467,6 +467,21 @@ pub fn with_repository_binding<T>(
     result
 }
 
+fn validate_bound_repository(
+    repository: &Repository,
+    binding: &RepositoryBinding,
+) -> Result<(), Error> {
+    let metadata = repository_directories(repository)?;
+    if metadata.common != binding.metadata.common
+        || metadata.common_identity != binding.metadata.common_identity
+        || (metadata.gitdir == binding.metadata.gitdir
+            && metadata.gitdir_identity != binding.metadata.gitdir_identity)
+    {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    Ok(())
+}
+
 pub fn repository_metadata(repo_path: &str) -> Result<RepositoryMetadata, Error> {
     let repository = open_repository(repo_path)?;
     repository_directories(&repository)
@@ -714,11 +729,13 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
-            if binding.workdir.as_path() != path {
+            if binding.workdir.as_path() != path
+                || repository_directories(&repository)? != binding.metadata
+            {
                 return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
             }
-            let metadata = repository_directories(&repository)?;
-            if metadata != binding.metadata {
+            #[cfg(unix)]
+            if directory_identity(path)? != binding.workdir_identity {
                 return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
             }
         }
@@ -755,18 +772,8 @@ pub(crate) fn open_repository_directory(
     let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
-        if let Some(binding) = binding.as_ref()
-            && (path == binding.metadata.gitdir || path == binding.metadata.common)
-        {
-            let actual = directory_identity(path)?;
-            let expected = if path == binding.metadata.gitdir {
-                binding.metadata.gitdir_identity
-            } else {
-                binding.metadata.common_identity
-            };
-            if actual != expected {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
-            }
+        if let Some(binding) = binding.as_ref() {
+            validate_bound_repository(&repository, binding)?;
         }
         Ok(())
     })?;

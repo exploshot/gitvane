@@ -6,7 +6,7 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 269;
+const EXPECTED_ERROR_CODE_COUNT: usize = 273;
 const EXPECTED_CLASS_COUNT: usize = 9;
 const HELPER_MISSING: &str = "missing";
 
@@ -85,6 +85,7 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Transport,
         ),
         (Error::RepositoryScopeBusy, "repository_scope_busy", ErrorClass::Busy),
+        (Error::AdvisoryCorpusSyncBusy, "advisory_corpus_sync_busy", ErrorClass::Busy),
         (
             Error::Authentication { host: "h".into(), username: None },
             "authentication",

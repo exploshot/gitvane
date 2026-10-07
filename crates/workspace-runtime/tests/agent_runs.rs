@@ -2064,7 +2064,7 @@ async fn subscription_inbox_wake_reaches_driver(
             human.clone(),
             SendBusMessageRequest {
                 thread_id: BusThreadId(INBOX_TEST_THREAD.to_owned()),
-                recipients: vec![recipient],
+                recipients: vec![recipient.clone()],
                 kind: BusMessageKind::Note,
                 body: HOSTILE_WAKE_BODY.to_owned(),
                 idempotency_key: SECOND_WAKE_MESSAGE_KEY.to_owned(),
@@ -2076,8 +2076,9 @@ async fn subscription_inbox_wake_reaches_driver(
         wait_for_state(&fixture.services, running.run_id, RunState::Running).await;
         second_release.expect("second turn release").notify_one();
         wait_for_state(&fixture.services, running.run_id, RunState::Idle).await;
+        bus.register_gui_human().await.expect("GUI human for held run delivery");
         assert!(
-            bus.release_held_by_human(human, held.rows[0].id.clone())
+            bus.release_held_run_delivery(running.run_id, recipient, held.rows[0].id.clone())
                 .await
                 .expect("release older delivery")
         );

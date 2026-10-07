@@ -117,7 +117,7 @@ fn session_inbox_migration_binds_running_resumed_run_owner_for_listing_and_claim
 }
 
 #[test]
-fn held_run_page_and_release_require_current_session_in_store_operation() {
+fn gui_release_cannot_release_agent_delivery_and_run_release_requires_current_session() {
     let directory = scratch();
     let mut connection = open(&directory);
     connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session-current'); INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES ('held-session', 'agent_session', '0123456789abcdef0123456789abcdef', 'session-current', 1); INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES ('held-session', 'hold', 50, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('held-session-thread', 'note', 1); INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('held-session-message', 'held-session-thread', 'held-session', 'agent', 'note', 'body', 'digest', 'held-session-key', 0, 1); INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'held-session-delivery', id, seq, 'held-session', 'held' FROM bus_messages WHERE id = 'held-session-message'")
@@ -135,6 +135,20 @@ fn held_run_page_and_release_require_current_session_in_store_operation() {
         ))
         .expect("current session held page");
     assert_eq!(page.len(), EXPECTED_ONE as usize);
+    let gui_release = runtime
+        .block_on(bus.release_held_bus_delivery(
+            human.clone(),
+            "held-session-delivery".to_owned(),
+            None,
+            None,
+        ))
+        .expect("GUI release of agent delivery");
+    assert_eq!(gui_release, None);
+    let held_before_session_change: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE id = 'held-session-delivery' AND state = 'held'")
+        .get_result::<CountRow>(&mut connection)
+        .expect("agent delivery remains held")
+        .count;
+    assert_eq!(held_before_session_change, EXPECTED_ONE);
 
     diesel::sql_query("UPDATE agent_runs SET resume_session_id = 'session-next' WHERE run_id = ?")
         .bind::<Text, _>(MCP_RUN_ID)

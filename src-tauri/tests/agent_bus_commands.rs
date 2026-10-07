@@ -5,8 +5,10 @@ use ngg::agent_bus_commands;
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::AgentRunId;
-use shared_types::agent_bus::BusPrincipalId;
-use shared_types::agent_bus::{BusMessageKind, BusPageRequest, MailboxMode, SendBusMessageRequest};
+use shared_types::agent_bus::{
+    BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, MailboxMode,
+    SendBusMessageRequest,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
@@ -23,6 +25,7 @@ const CONVERSATION_PAGE_LIMIT: u32 = 10;
 const EXPECTED_CONVERSATION_ROWS: usize = 2;
 const AGENT_WORKERS: usize = 4;
 const UNADMITTED_RUN_SEED: u8 = 7;
+const UNADMITTED_HELD_DELIVERY_ID: &str = "unadmitted-held-delivery";
 const HELD_RUN_SEED: u8 = 8;
 const EXPECTED_RUN_MAILBOXES: usize = 1;
 
@@ -274,7 +277,7 @@ async fn gui_cannot_change_unowned_or_retired_mailbox() {
 }
 
 #[tokio::test]
-async fn gui_cannot_read_or_change_mailboxes_from_unadmitted_repository() {
+async fn gui_cannot_read_change_or_release_from_unadmitted_repository() {
     let app = tauri::test::mock_app();
     let directory = tempfile::TempDir::new().expect("bus test directory");
     let admitted = directory.path().join("admitted");
@@ -317,7 +320,18 @@ async fn gui_cannot_read_or_change_mailboxes_from_unadmitted_repository() {
         .expect("foreign mailbox population");
     let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
     let service = BusService::new(sql_store.bus().expect("bus"));
-    service.register_gui_human().await.expect("GUI human");
+    let human = service.register_gui_human().await.expect("GUI human");
+    connection.batch_execute("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('foreign-held-thread', 'note', 1)")
+        .expect("foreign held thread population");
+    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('foreign-held-message', 'foreign-held-thread', ?, 'human', 'note', 'body', 'digest', 'foreign-held-key', 0, 1)")
+        .bind::<Text, _>(&human.0)
+        .execute(&mut connection)
+        .expect("foreign held message population");
+    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT ?, id, seq, ?, 'held' FROM bus_messages WHERE id = 'foreign-held-message'")
+        .bind::<Text, _>(UNADMITTED_HELD_DELIVERY_ID)
+        .bind::<Text, _>(&principal_id.0)
+        .execute(&mut connection)
+        .expect("foreign held delivery population");
     assert!(app.manage(service));
     assert!(app.manage(run_services(scope, sql_store)));
     let state = app.state::<BusService>();
@@ -332,11 +346,27 @@ async fn gui_cannot_read_or_change_mailboxes_from_unadmitted_repository() {
         run_id,
         principal_id.clone(),
         MailboxMode::Refuse,
-        state,
+        state.clone(),
         runs,
     )
     .await;
     assert!(matches!(change, Err(IpcError { code: IpcErrorCode::RepositoryNotInSession, .. })));
+    let held = diesel::sql_query("SELECT state AS mode FROM bus_deliveries WHERE id = ?")
+        .bind::<Text, _>(UNADMITTED_HELD_DELIVERY_ID)
+        .get_result::<StoredMode>(&mut connection)
+        .expect("foreign held delivery exists");
+    assert_eq!(held.mode, "held");
+    let release = agent_bus_commands::release_held_bus_delivery(
+        BusDeliveryId(UNADMITTED_HELD_DELIVERY_ID.to_owned()),
+        state,
+    )
+    .await;
+    assert!(matches!(release, Err(IpcError { code: IpcErrorCode::AgentBusInvalidReference, .. })));
+    let held = diesel::sql_query("SELECT state AS mode FROM bus_deliveries WHERE id = ?")
+        .bind::<Text, _>(UNADMITTED_HELD_DELIVERY_ID)
+        .get_result::<StoredMode>(&mut connection)
+        .expect("foreign delivery after denied GUI release");
+    assert_eq!(held.mode, "held");
     let stored = diesel::sql_query("SELECT mode FROM bus_mailboxes WHERE principal_id = ?")
         .bind::<Text, _>(&principal_id.0)
         .get_result::<StoredMode>(&mut connection)

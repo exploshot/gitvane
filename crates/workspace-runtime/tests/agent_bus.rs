@@ -580,7 +580,7 @@ async fn inbox_page_refuses_another_recipient_and_advances_cursor() {
 }
 
 #[tokio::test]
-async fn hold_requires_explicit_human_release() {
+async fn human_release_cannot_release_agent_inbox_delivery() {
     let mut fixture = fixture();
     fixture.service.send(principal(HUMAN), request(OTHER, "key")).await.expect("send");
     assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
@@ -622,29 +622,29 @@ async fn hold_requires_explicit_human_release() {
         fixture.service.release_held_by_human(principal(SENDER), page.rows[0].id.clone()).await;
     assert!(matches!(denied, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
     assert!(
-        fixture
+        !fixture
             .service
             .release_held_by_human(principal(HUMAN), page.rows[0].id.clone())
             .await
-            .expect("human release")
+            .expect("human cannot release agent delivery")
     );
-    assert_eq!(state_count(&mut fixture.connection, "pending"), EXPECTED_ONE);
+    assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn release_signals_only_delivery_recipient() {
     let fixture = fixture();
     let (target, mut target_changes, _) =
-        fixture.service.subscribe_recipient(principal(OTHER), 0).expect("target");
+        fixture.service.subscribe_recipient(principal(HUMAN), 0).expect("target");
     let (unrelated, unrelated_changes, _) =
         fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("unrelated");
-    fixture.service.send(principal(HUMAN), request(OTHER, "release-signal")).await.expect("send");
+    fixture.service.send(principal(SENDER), request(HUMAN, "release-signal")).await.expect("send");
     target_changes.changed().await.expect("send signal");
     let page = fixture
         .service
         .held_page_by_human(
             principal(HUMAN),
-            BusPageRequest { recipient: principal(OTHER), after_seq: 0, limit: 1 },
+            BusPageRequest { recipient: principal(HUMAN), after_seq: 0, limit: 1 },
         )
         .await
         .expect("held page");

@@ -215,6 +215,23 @@ describe('GcAgentsView', () => {
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
+  it.each([
+    ['the selected run is removed', 'agent_run_not_found'],
+    ['the selected run session disappears', 'agent_run_session_unavailable'],
+  ])('shows unavailable and hides selected inboxes when %s', async (_situation, code) => {
+    const runId = agentRun().runId
+    busMocks.getAgentBusMailboxes.mockResolvedValue([{ principalId: runId, kind: 'agentRun', mode: 'accept' }])
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    busMocks.setAgentBusMailboxMode.mockRejectedValueOnce(new AgentBusApiError({ code, message: 'run unavailable' }))
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
+  })
+
   it('refreshes selected run inboxes when a session is created or retired', async () => {
     const runId = agentRun().runId
     const runMailbox = { principalId: runId, kind: 'agentRun', mode: 'accept' }

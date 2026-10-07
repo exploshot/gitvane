@@ -1445,17 +1445,19 @@ pub(crate) fn release_held_bus_delivery(
 ) -> Result<Option<String>> {
     write_transaction(connection, RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
         require_human(connection, human_id)?;
-        if let Some(run_id) = run_id {
-            let principal = recipient_id
-                .ok_or(Error::AgentBus { reason: AgentBusRejection::InvalidReference })?;
-            require_run_mailbox(connection, run_id, principal)?;
-        }
+        let recipient_id = match (run_id, recipient_id) {
+            (Some(run_id), Some(recipient_id)) => {
+                require_run_mailbox(connection, run_id, recipient_id)?;
+                recipient_id
+            }
+            (None, None) => human_id,
+            _ => return Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference }),
+        };
         let recipient = diesel::sql_query(
-            "SELECT recipient_id FROM bus_deliveries WHERE id = ? AND state = 'held' AND (? IS NULL OR recipient_id = ?)",
+            "SELECT recipient_id FROM bus_deliveries WHERE id = ? AND state = 'held' AND recipient_id = ?",
         )
         .bind::<Text, _>(delivery_id)
-        .bind::<Nullable<Text>, _>(recipient_id)
-        .bind::<Nullable<Text>, _>(recipient_id)
+        .bind::<Text, _>(recipient_id)
         .get_result::<RecipientIdRow>(connection)
         .optional()
         .map_err(sql_err(RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -1463,11 +1465,10 @@ pub(crate) fn release_held_bus_delivery(
             return Ok(None);
         }
         let changed = diesel::sql_query(
-            "UPDATE bus_deliveries SET state = 'pending' WHERE id = ? AND state = 'held' AND (? IS NULL OR recipient_id = ?)",
+            "UPDATE bus_deliveries SET state = 'pending' WHERE id = ? AND state = 'held' AND recipient_id = ?",
         )
         .bind::<Text, _>(delivery_id)
-        .bind::<Nullable<Text>, _>(recipient_id)
-        .bind::<Nullable<Text>, _>(recipient_id)
+        .bind::<Text, _>(recipient_id)
         .execute(connection)
         .map_err(sql_err(RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT))?;
         if changed == 1 {

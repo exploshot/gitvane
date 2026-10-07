@@ -225,6 +225,8 @@ diesel::table! {
         singleton -> Integer,
         sent_at_ms -> BigInt,
         seq -> BigInt,
+        high_water_sent_at_ms -> Nullable<BigInt>,
+        high_water_seq -> Nullable<BigInt>,
     }
 }
 

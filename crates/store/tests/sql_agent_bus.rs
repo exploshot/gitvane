@@ -51,6 +51,17 @@ const RETENTION_DELIVERY_PREFIX: &str = "retention-delivery-";
 const EXPECTED_RETENTION_INDEX: &str = "bus_messages_retention_scan";
 const RETENTION_START_SENT_AT_MS: i64 = i64::MIN;
 const RETENTION_START_SEQ: i64 = 0;
+const RETENTION_CYCLE_VERSION: &str = "00000000000088";
+const RETENTION_CYCLE_PREVIOUS_VERSION: &str = "00000000000087";
+const RETENTION_INITIAL_PREFIX: &str = "retention-initial-";
+const RETENTION_STALLED_PREFIX: &str = "retention-stalled-";
+const RETENTION_STREAM_PREFIX: &str = "retention-stream-";
+const RETENTION_STALLED_SENT_AT_MS: i64 = BASE_TIME - 2;
+const RETENTION_STREAM_SENT_AT_MS: i64 = BASE_TIME;
+const RETENTION_INITIAL_BATCHES: i64 = 2;
+const RETENTION_INITIAL_ACKED_COUNT: i64 =
+    RETENTION_INITIAL_BATCHES * BUS_RETENTION_BATCH_SIZE as i64 - EXPECTED_ONE;
+const RETENTION_STREAM_BATCHES: i64 = 3;
 const PAGE_OPERATION: &str = "store_bus_page";
 
 #[test]
@@ -189,6 +200,33 @@ fn insert_retention_receipts(connection: &mut diesel::SqliteConnection) {
         table_count(connection, "bus_deliveries"),
         i64::from(BUS_RETENTION_BATCH_SIZE) + EXPECTED_ONE
     );
+}
+
+fn insert_retention_batch(
+    connection: &mut diesel::SqliteConnection,
+    prefix: &str,
+    count: i64,
+    sent_at_ms: i64,
+) {
+    assert!(count > 0);
+    let messages = diesel::sql_query("WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter WHERE value < ?) INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) SELECT ? || value, ?, ?, 'agent', 'note', 'body', 'digest', ? || value, 0, ? FROM counter")
+        .bind::<diesel::sql_types::BigInt, _>(count)
+        .bind::<diesel::sql_types::Text, _>(prefix)
+        .bind::<diesel::sql_types::Text, _>(THREAD_ID)
+        .bind::<diesel::sql_types::Text, _>(SENDER_ID)
+        .bind::<diesel::sql_types::Text, _>(prefix)
+        .bind::<diesel::sql_types::BigInt, _>(sent_at_ms)
+        .execute(connection)
+        .expect("insert retention batch messages");
+    assert_eq!(messages, count as usize);
+    let deliveries = diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT ? || seq, id, seq, ?, 'acked', ? FROM bus_messages WHERE id LIKE ? || '%'")
+        .bind::<diesel::sql_types::Text, _>(prefix)
+        .bind::<diesel::sql_types::Text, _>(RECIPIENT_ID)
+        .bind::<diesel::sql_types::BigInt, _>(sent_at_ms)
+        .bind::<diesel::sql_types::Text, _>(prefix)
+        .execute(connection)
+        .expect("insert retention batch deliveries");
+    assert_eq!(deliveries, messages);
 }
 
 fn insert_expired_backlog(connection: &mut diesel::SqliteConnection) {
@@ -522,9 +560,11 @@ fn retention_rejects_missing_ack_timestamp_after_reopen_without_deleting_receipt
 
     let mut connection = open(&directory);
     insert_retention_receipts(&mut connection);
-    let plan = diesel::sql_query("EXPLAIN QUERY PLAN SELECT sent_at_ms, seq FROM bus_messages WHERE (sent_at_ms, seq) > (?, ?) AND sent_at_ms < ? ORDER BY sent_at_ms, seq LIMIT ?")
+    let plan = diesel::sql_query("EXPLAIN QUERY PLAN SELECT sent_at_ms, seq FROM bus_messages WHERE (sent_at_ms, seq) > (?, ?) AND (sent_at_ms, seq) <= (?, ?) AND sent_at_ms < ? ORDER BY sent_at_ms, seq LIMIT ?")
         .bind::<diesel::sql_types::BigInt, _>(RETENTION_START_SENT_AT_MS)
         .bind::<diesel::sql_types::BigInt, _>(RETENTION_START_SEQ)
+        .bind::<diesel::sql_types::BigInt, _>(RETENTION_EARLIER_SENT_AT_MS)
+        .bind::<diesel::sql_types::BigInt, _>(i64::from(BUS_RETENTION_BATCH_SIZE))
         .bind::<diesel::sql_types::BigInt, _>(RETENTION_CUTOFF_MS)
         .bind::<diesel::sql_types::BigInt, _>(i64::from(BUS_RETENTION_BATCH_SIZE))
         .load::<QueryPlanRow>(&mut connection)
@@ -546,6 +586,112 @@ fn retention_rejects_missing_ack_timestamp_after_reopen_without_deleting_receipt
     let mut connection = open(&directory);
     assert_eq!(table_count(&mut connection, "bus_messages"), EXPECTED_ONE);
     assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
+}
+
+#[test]
+fn retention_wraps_to_eligible_earlier_message_while_new_batches_arrive() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    seed(&mut connection);
+    insert_retention_batch(
+        &mut connection,
+        RETENTION_STALLED_PREFIX,
+        EXPECTED_ONE,
+        RETENTION_STALLED_SENT_AT_MS,
+    );
+    insert_retention_batch(
+        &mut connection,
+        RETENTION_INITIAL_PREFIX,
+        RETENTION_INITIAL_ACKED_COUNT,
+        RETENTION_EARLIER_SENT_AT_MS,
+    );
+    let stalled_id = format!("{RETENTION_STALLED_PREFIX}{EXPECTED_ONE}");
+    let blocked = diesel::sql_query(
+        "UPDATE bus_deliveries SET state = 'pending', acked_at_ms = NULL WHERE message_id = ?",
+    )
+    .bind::<diesel::sql_types::Text, _>(&stalled_id)
+    .execute(&mut connection)
+    .expect("block earlier receipt");
+    assert_eq!(blocked, EXPECTED_ONE as usize);
+    assert_eq!(
+        table_count(&mut connection, "bus_messages"),
+        RETENTION_INITIAL_BATCHES * i64::from(BUS_RETENTION_BATCH_SIZE)
+    );
+
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let worker = worker(&directory, &clock);
+    let runtime = runtime();
+    let first = runtime
+        .block_on(worker.sweep_bus_retention(RETENTION_CUTOFF_MS))
+        .expect("scan initial retention batch");
+    assert_eq!(first.deleted, BUS_RETENTION_BATCH_SIZE - EXPECTED_ONE as u32);
+    assert_eq!(
+        table_count(&mut connection, "bus_messages"),
+        EXPECTED_ONE + i64::from(BUS_RETENTION_BATCH_SIZE)
+    );
+    runtime.block_on(worker.close()).expect("close SQL worker during retention cycle");
+    drop(worker);
+
+    let eligible = diesel::sql_query(
+        "UPDATE bus_deliveries SET state = 'acked', acked_at_ms = ? WHERE message_id = ?",
+    )
+    .bind::<diesel::sql_types::BigInt, _>(RETENTION_STALLED_SENT_AT_MS)
+    .bind::<diesel::sql_types::Text, _>(&stalled_id)
+    .execute(&mut connection)
+    .expect("acknowledge earlier receipt");
+    assert_eq!(eligible, EXPECTED_ONE as usize);
+
+    let worker = self::worker(&directory, &clock);
+    for batch in 0..RETENTION_STREAM_BATCHES {
+        let prefix = format!("{RETENTION_STREAM_PREFIX}{batch}-");
+        insert_retention_batch(
+            &mut connection,
+            &prefix,
+            i64::from(BUS_RETENTION_BATCH_SIZE),
+            RETENTION_STREAM_SENT_AT_MS,
+        );
+        assert!(table_count(&mut connection, "bus_messages") > i64::from(BUS_RETENTION_BATCH_SIZE));
+        let swept = runtime
+            .block_on(worker.sweep_bus_retention(RETENTION_CUTOFF_MS))
+            .expect("scan while newer receipts arrive");
+        if batch == 0 {
+            assert_eq!(swept.deleted, BUS_RETENTION_BATCH_SIZE);
+        }
+    }
+    let remaining = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_messages WHERE id = ?")
+        .bind::<diesel::sql_types::Text, _>(&stalled_id)
+        .get_result::<CountRow>(&mut connection)
+        .expect("earlier message population")
+        .count;
+    assert_eq!(remaining, 0);
+    runtime.block_on(worker.close()).expect("close SQL worker");
+}
+
+#[test]
+fn retention_cycle_migration_resets_legacy_cursor() {
+    use diesel_migrations::MigrationHarness;
+    use store::sql_schema::bus_retention_cursor::dsl;
+
+    let directory = scratch();
+    let mut connection = open(&directory);
+    crate::sql_support::revert_after(&mut connection, RETENTION_CYCLE_PREVIOUS_VERSION);
+    let changed = diesel::sql_query("UPDATE bus_retention_cursor SET sent_at_ms = ?, seq = ?")
+        .bind::<diesel::sql_types::BigInt, _>(BASE_TIME)
+        .bind::<diesel::sql_types::BigInt, _>(EXPECTED_ONE)
+        .execute(&mut connection)
+        .expect("set legacy retention cursor");
+    assert_eq!(changed, EXPECTED_ONE as usize);
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("migrate retention cycle");
+    assert_eq!(applied.to_string(), RETENTION_CYCLE_VERSION);
+    let state: (i64, i64, Option<i64>, Option<i64>) = dsl::bus_retention_cursor
+        .select((dsl::sent_at_ms, dsl::seq, dsl::high_water_sent_at_ms, dsl::high_water_seq))
+        .first(&mut connection)
+        .expect("migrated retention cursor");
+    assert_eq!(state, (RETENTION_START_SENT_AT_MS, RETENTION_START_SEQ, None, None));
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert retention cycle");
+    assert_eq!(reverted.to_string(), RETENTION_CYCLE_VERSION);
 }
 
 #[test]

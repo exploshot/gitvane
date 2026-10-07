@@ -44,8 +44,10 @@ const originSurface = originTabId === null ? null : shell.activeTabId === origin
 const hadRepository = originTabId !== null || repository.repoPath !== null
 const returnAvailable = computed(() => {
   const tab = originTabId === null ? null : workspace.tabFor(originTabId)
-  return tab !== null && tab.kind === 'repository' && tab.available
-    && repository.resolveTab(tab.id)?.state.repoPath === tab.repoPath && originSurface !== null
+  if (tab === null || tab.kind !== 'repository' || !tab.available || originSurface === null) return false
+  const state = repository.resolveTab(tab.id)?.state
+  return state !== undefined && state.repoPath === tab.repoPath
+    && state.loadState !== 'error' && state.refreshState !== 'error'
 })
 const returnUnavailable = computed(() => hadRepository && !returnAvailable.value)
 const viewElement = ref<HTMLElement | null>(null)

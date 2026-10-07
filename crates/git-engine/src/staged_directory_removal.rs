@@ -1381,7 +1381,7 @@ pub fn reconcile_staged_directory_quarantine_with(
                                     provenance_name,
                                     &directory,
                                     holder_name,
-                                    expected,
+                                    &expected,
                                 );
                             }
                             Ok(_) => {}
@@ -1406,7 +1406,7 @@ pub fn reconcile_staged_directory_quarantine_with(
                             provenance_name,
                             &directory,
                             holder_name,
-                            expected,
+                            &expected,
                         );
                     }
                     Err(Errno::NOTDIR | Errno::LOOP) => {
@@ -1662,7 +1662,7 @@ fn reconcile_quarantine_in_holder(
     provenance_name: &str,
     holder: &OwnedFd,
     holder_name: &OsStr,
-    expected: StagedQuarantineIdentity,
+    expected: &StagedQuarantineIdentity,
 ) -> io::Result<QuarantineReconciliation> {
     let Some(token_identity) = expected.stage_token else {
         return Ok(QuarantineReconciliation::Unrecovered);

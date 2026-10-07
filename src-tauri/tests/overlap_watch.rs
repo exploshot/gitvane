@@ -24,8 +24,8 @@ async fn failed_and_unavailable_watch_events_cancel_active_assessments() {
     for (error, unavailable_reason) in events {
         let epochs = OverlapWatchEpochs::default();
         let coordinator = OverlapCoordinator::default();
-        let sequence = coordinator.begin(REPOSITORY).unwrap();
-        let request = coordinator.request(REPOSITORY, PathBuf::from(REPOSITORY), sequence).unwrap();
+        let pending = coordinator.begin(REPOSITORY).unwrap();
+        let request = pending.request(REPOSITORY, PathBuf::from(REPOSITORY)).unwrap();
         let _assessment = request.enter().await.unwrap();
         let event = RepositoryWatchEvent {
             subscription: WATCH_EVENT_ID,
@@ -83,8 +83,8 @@ async fn normal_watch_events_cancel_assessment_before_coalesced_replacement() {
     tokio::time::pause();
     let epochs = Arc::new(OverlapWatchEpochs::default());
     let coordinator = OverlapCoordinator::default();
-    let sequence = coordinator.begin(REPOSITORY).unwrap();
-    let request = coordinator.request(REPOSITORY, PathBuf::from(REPOSITORY), sequence).unwrap();
+    let pending = coordinator.begin(REPOSITORY).unwrap();
+    let request = pending.request(REPOSITORY, PathBuf::from(REPOSITORY)).unwrap();
     let _assessment = request.enter().await.unwrap();
     let (cancelled, mut cancellation) = tokio::sync::mpsc::unbounded_channel();
     let event = RepositoryWatchEvent {

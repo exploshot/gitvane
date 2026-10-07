@@ -8,11 +8,12 @@ use workspace_runtime::overlap::{OverlapCoordinator, OverlapRequest};
 const REPOSITORY: &str = "coalescing-repository";
 const LINKED_ALIAS: &str = "linked-worktree";
 const REQUEST_COUNT: usize = 16;
+const CLOSED_REPOSITORY_COUNT: usize = 32;
 const MAX_ASSESSMENTS: usize = 2;
 
 fn request(coordinator: &OverlapCoordinator, alias: &str) -> OverlapRequest {
-    let sequence = coordinator.begin(alias).unwrap();
-    coordinator.request(alias, PathBuf::from(REPOSITORY), sequence).unwrap()
+    let pending = coordinator.begin(alias).unwrap();
+    pending.request(alias, PathBuf::from(REPOSITORY)).unwrap()
 }
 
 #[tokio::test]
@@ -68,8 +69,12 @@ async fn linked_worktree_aliases_share_one_repository_assessment() {
     assert!(matches!(first.checkpoint(), Err(Error::JobCancelled { .. })));
     drop(assessment);
     let _linked_assessment = linked.enter().await.unwrap();
+    assert_eq!(coordinator.retained_counts().unwrap(), (1, 2));
     coordinator.invalidate(REPOSITORY).unwrap();
     assert!(matches!(linked.checkpoint(), Err(Error::JobCancelled { .. })));
+    drop(first);
+    drop(linked);
+    assert_eq!(coordinator.retained_counts().unwrap(), (0, 0));
 }
 
 #[tokio::test]
@@ -77,12 +82,28 @@ async fn slower_identity_lookup_cannot_supersede_a_newer_request() {
     let coordinator = OverlapCoordinator::default();
     let stale = coordinator.begin(REPOSITORY).unwrap();
     let newest = coordinator.begin(LINKED_ALIAS).unwrap();
-    let current = coordinator.request(LINKED_ALIAS, PathBuf::from(REPOSITORY), newest).unwrap();
+    let current = newest.request(LINKED_ALIAS, PathBuf::from(REPOSITORY)).unwrap();
     let assessment = current.enter().await.unwrap();
     drop(assessment);
     drop(current);
     assert!(matches!(
-        coordinator.request(REPOSITORY, PathBuf::from(REPOSITORY), stale),
+        stale.request(REPOSITORY, PathBuf::from(REPOSITORY)),
         Err(Error::JobCancelled { .. })
     ));
+}
+
+#[test]
+fn closed_repositories_release_coordinator_entries_and_aliases() {
+    let coordinator = OverlapCoordinator::default();
+    let active = request(&coordinator, REPOSITORY);
+    for index in 0..CLOSED_REPOSITORY_COUNT {
+        let path = format!("closed-repository-{index}");
+        let pending = coordinator.begin(&path).unwrap();
+        let closed = pending.request(&path, PathBuf::from(path.as_str())).unwrap();
+        drop(closed);
+    }
+    assert_eq!(coordinator.retained_counts().unwrap(), (1, 1));
+    active.checkpoint().unwrap();
+    drop(active);
+    assert_eq!(coordinator.retained_counts().unwrap(), (0, 0));
 }

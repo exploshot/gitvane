@@ -22,7 +22,7 @@ const OVERLAP_QUERY: &str = "gitvane:overlap";
 
 #[derive(Default)]
 pub struct OverlapCoordinator {
-    state: Mutex<OverlapCoordinatorState>,
+    state: Arc<Mutex<OverlapCoordinatorState>>,
     next_sequence: AtomicU32,
 }
 
@@ -30,6 +30,7 @@ pub struct OverlapCoordinator {
 struct OverlapCoordinatorState {
     repositories: HashMap<PathBuf, Arc<OverlapRepository>>,
     aliases: HashMap<String, PathBuf>,
+    pending: usize,
 }
 
 #[derive(Default)]
@@ -41,35 +42,22 @@ struct OverlapRepository {
 
 pub struct OverlapRequest {
     repository: Arc<OverlapRepository>,
+    state: Arc<Mutex<OverlapCoordinatorState>>,
+    sequence: u32,
+}
+
+pub struct OverlapBegin {
+    state: Arc<Mutex<OverlapCoordinatorState>>,
     sequence: u32,
 }
 
 impl OverlapCoordinator {
-    pub fn begin(&self, repo_path: &str) -> Result<u32, Error> {
+    pub fn begin(&self, repo_path: &str) -> Result<OverlapBegin, Error> {
         let sequence = self.next_sequence()?;
-        self.cancel_alias(repo_path, sequence)?;
-        Ok(sequence)
-    }
-
-    pub fn request(
-        &self,
-        repo_path: &str,
-        common: PathBuf,
-        sequence: u32,
-    ) -> Result<OverlapRequest, Error> {
         let mut state = self.state.lock().map_err(|_| coordinator_error())?;
-        let OverlapCoordinatorState { repositories, aliases } = &mut *state;
-        let repository = Arc::clone(
-            repositories
-                .entry(common.clone())
-                .or_insert_with(|| Arc::new(OverlapRepository::default())),
-        );
-        let previous = repository.sequence.fetch_max(sequence, Ordering::AcqRel);
-        if previous > sequence {
-            return Err(superseded(sequence));
-        }
-        aliases.insert(repo_path.to_owned(), common);
-        Ok(OverlapRequest { repository, sequence })
+        cancel_alias(&state, repo_path, sequence);
+        state.pending += 1;
+        Ok(OverlapBegin { state: Arc::clone(&self.state), sequence })
     }
 
     pub fn invalidate(&self, repo_path: &str) -> Result<(), Error> {
@@ -85,14 +73,75 @@ impl OverlapCoordinator {
     }
 
     fn cancel_alias(&self, repo_path: &str, sequence: u32) -> Result<(), Error> {
-        let state = self.state.lock().map_err(|_| coordinator_error())?;
-        if let Some(repository) =
-            state.aliases.get(repo_path).and_then(|identity| state.repositories.get(identity))
-        {
-            repository.sequence.fetch_max(sequence, Ordering::AcqRel);
-        }
+        let mut state = self.state.lock().map_err(|_| coordinator_error())?;
+        cancel_alias(&state, repo_path, sequence);
+        prune_idle(&mut state, None);
         Ok(())
     }
+
+    pub fn retained_counts(&self) -> Result<(usize, usize), Error> {
+        let state = self.state.lock().map_err(|_| coordinator_error())?;
+        Ok((state.repositories.len(), state.aliases.len()))
+    }
+}
+
+impl OverlapBegin {
+    pub fn request(self, repo_path: &str, common: PathBuf) -> Result<OverlapRequest, Error> {
+        let mut state = self.state.lock().map_err(|_| coordinator_error())?;
+        let repository = state
+            .repositories
+            .entry(common.clone())
+            .or_insert_with(|| Arc::new(OverlapRepository::default()));
+        let previous = repository.sequence.fetch_max(self.sequence, Ordering::AcqRel);
+        if previous > self.sequence {
+            return Err(superseded(self.sequence));
+        }
+        let repository = Arc::clone(repository);
+        state.aliases.insert(repo_path.to_owned(), common);
+        Ok(OverlapRequest { repository, state: Arc::clone(&self.state), sequence: self.sequence })
+    }
+}
+
+impl Drop for OverlapBegin {
+    fn drop(&mut self) {
+        let result = self.state.lock().map_err(|_| coordinator_error()).map(|mut state| {
+            state.pending -= 1;
+            prune_idle(&mut state, None);
+        });
+        if let Err(error) = result {
+            eprintln!("{error}");
+        }
+    }
+}
+
+impl Drop for OverlapRequest {
+    fn drop(&mut self) {
+        let result = self.state.lock().map_err(|_| coordinator_error()).map(|mut state| {
+            prune_idle(&mut state, Some(&self.repository));
+        });
+        if let Err(error) = result {
+            eprintln!("{error}");
+        }
+    }
+}
+
+fn cancel_alias(state: &OverlapCoordinatorState, repo_path: &str, sequence: u32) {
+    if let Some(repository) =
+        state.aliases.get(repo_path).and_then(|identity| state.repositories.get(identity))
+    {
+        repository.sequence.fetch_max(sequence, Ordering::AcqRel);
+    }
+}
+
+fn prune_idle(state: &mut OverlapCoordinatorState, releasing: Option<&Arc<OverlapRepository>>) {
+    if state.pending != 0 {
+        return;
+    }
+    state.repositories.retain(|_, repository| {
+        let retained = usize::from(releasing.is_some_and(|value| Arc::ptr_eq(value, repository)));
+        Arc::strong_count(repository) > 1 + retained
+    });
+    state.aliases.retain(|_, identity| state.repositories.contains_key(identity));
 }
 
 impl OverlapRequest {

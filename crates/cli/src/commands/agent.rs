@@ -3,10 +3,11 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
-use clap::Subcommand;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use clap::{Subcommand, ValueEnum};
 use gitvane_core::model_providers::{self, ModelProviderSnapshot};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use shared_errors::{AgentHistoryRejection, AgentRunError, Error};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::AgentRunDetail;
@@ -41,6 +42,8 @@ const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
 const MORE_CURSOR_PREFIX: &str = "more: --cursor ";
 const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 const OWNERS_CURSOR_INVALID: &str = "agent worktree ownership cursor is invalid";
+const OWNERS_FIELD_OFFSET_INVALID: &str = "agent worktree ownership field offset is invalid";
+const OWNERS_CURSOR_PREFIX: &str = "v1:";
 const RUN_CURSOR_SEPARATOR: char = ':';
 const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
 const JSON_VALUE: &str = "JSON";
@@ -55,6 +58,7 @@ const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
 const AUTHOR_ABOUT: &str = "Show the author artifact for a run";
 const SESSION_ABOUT: &str = "Show the recorded microVM session";
 const OWNERS_ABOUT: &str = "List agent worktree ownership";
+const OWNER_FIELD_ABOUT: &str = "Read a bounded agent worktree ownership field chunk";
 const CANCEL_ABOUT: &str = "Cancel an agent run at an expected revision";
 const PAUSE_ABOUT: &str = "Pause an agent run at an expected revision";
 const RESUME_ABOUT: &str = "Resume an agent run at an expected revision";
@@ -74,6 +78,9 @@ const ARTIFACT_COMMAND: &str = "agent.run.artifact";
 const AUTHOR_COMMAND: &str = "agent.run.author";
 const SESSION_COMMAND: &str = "agent.run.session";
 const OWNERS_COMMAND: &str = "agent.run.owners";
+const OWNER_FIELD_COMMAND: &str = "agent.run.owner-field";
+const OWNER_FIELD_UNAVAILABLE: &str = "unavailable";
+const OWNER_FIELD_ABSENT: &str = "field unavailable";
 const CANCEL_COMMAND: &str = "agent.run.cancel";
 const PAUSE_COMMAND: &str = "agent.run.pause";
 const RESUME_COMMAND: &str = "agent.run.resume";
@@ -160,6 +167,15 @@ pub enum RunCommand {
     Owners {
         #[arg(long, value_parser = crate::parse_text)]
         cursor: Option<String>,
+    },
+    #[command(about = OWNER_FIELD_ABOUT)]
+    OwnerField {
+        #[arg(long, value_parser = crate::parse_text)]
+        cursor: String,
+        #[arg(long)]
+        field: OwnershipField,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
     },
     #[command(about = CANCEL_ABOUT)]
     Cancel {
@@ -449,6 +465,10 @@ pub async fn run_with_services(
             let owners = services.list_worktree_ownership(repository).await?;
             owners_output(owners, cursor)
         }
+        RunCommand::OwnerField { cursor, field, offset } => {
+            let owners = services.list_worktree_ownership(repository).await?;
+            owner_field_output(owners, cursor, field, offset)
+        }
         RunCommand::Cancel { run_id, revision } => {
             let run_id = run_id_value(run_id)?;
             admit_run(local, store.as_ref(), run_id).await?;
@@ -667,26 +687,72 @@ fn bounded_run_page(page: AgentRunPage) -> Result<AgentRunPage, Failure> {
     }
 }
 
-#[derive(Serialize)]
-struct OwnershipRow {
-    #[serde(flatten)]
-    ownership: AgentWorktreeOwnership,
-    truncated: bool,
-    #[serde(skip)]
-    cursor: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnershipField {
+    Path,
+    BranchName,
+    HeadOid,
+    LockReason,
+    OwnerRepositoryId,
+    OwnerWorktreePath,
 }
 
-#[derive(Serialize)]
+impl OwnershipField {
+    fn value(self, ownership: &AgentWorktreeOwnership) -> Option<&str> {
+        match self {
+            Self::Path => Some(&ownership.worktree.path),
+            Self::BranchName => ownership.worktree.branch_name.as_deref(),
+            Self::HeadOid => ownership.worktree.head_oid.as_deref(),
+            Self::LockReason => ownership.worktree.lock_reason.as_deref(),
+            Self::OwnerRepositoryId => {
+                ownership.owner.as_ref().map(|owner| owner.repository_id.as_str())
+            }
+            Self::OwnerWorktreePath => {
+                ownership.owner.as_ref().map(|owner| owner.worktree_path.as_str())
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnershipRow {
+    #[serde(flatten)]
+    pub ownership: AgentWorktreeOwnership,
+    pub truncated_fields: Vec<OwnershipField>,
+    pub path_cursor: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "state", content = "value")]
-enum OwnershipPage<'a> {
-    Available {
-        rows: &'a [OwnershipRow],
+pub enum OwnershipPage {
+    AvailablePage {
+        rows: Vec<OwnershipRow>,
         #[serde(rename = "nextCursor")]
         next_cursor: Option<String>,
     },
     RepositoryUnavailable {
         #[serde(rename = "repositoryPath")]
-        repository_path: &'a str,
+        repository_path: String,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "state", content = "value")]
+pub enum OwnershipFieldResult {
+    Available {
+        chunk: String,
+        #[serde(rename = "nextOffset")]
+        next_offset: Option<usize>,
+    },
+    RepositoryUnavailable {
+        #[serde(rename = "repositoryPath")]
+        repository_path: String,
+    },
+    WorktreeUnavailable,
+    FieldUnavailable {
+        field: OwnershipField,
     },
 }
 
@@ -700,18 +766,15 @@ pub fn owners_output(
             let text = format!("unavailable\t{}", field(&repository_path));
             return bounded_output(
                 OWNERS_COMMAND,
-                &OwnershipPage::RepositoryUnavailable { repository_path: &repository_path },
+                &OwnershipPage::RepositoryUnavailable { repository_path },
                 text,
             );
         }
     };
-    if let Some(value) = cursor.as_deref() {
-        validate_agent_run_repository_path(value)
-            .map_err(|_| Error::Validation { reason: OWNERS_CURSOR_INVALID.to_owned() })?;
-    }
+    let path = cursor.as_deref().map(decode_ownership_cursor).transpose()?;
     rows.sort_by(|left, right| left.worktree.path.cmp(&right.worktree.path));
     let total = rows.len();
-    let start = cursor
+    let start = path
         .as_deref()
         .map_or(0, |value| rows.partition_point(|row| row.worktree.path.as_str() <= value));
     let mut rows = rows
@@ -723,11 +786,12 @@ pub fn owners_output(
     loop {
         let end = start + rows.len();
         let next_cursor = if end < total {
-            Some(rows.last().ok_or_else(result_too_large)?.cursor.clone())
+            Some(rows.last().ok_or_else(result_too_large)?.path_cursor.clone())
         } else {
             None
         };
-        let page = OwnershipPage::Available { rows: &rows, next_cursor: next_cursor.clone() };
+        let page =
+            OwnershipPage::AvailablePage { rows: rows.clone(), next_cursor: next_cursor.clone() };
         if serialized_result_size(&page)? <= MAX_JSON_RESULT_BYTES {
             let text = rows
                 .iter()
@@ -753,34 +817,126 @@ pub fn owners_output(
 }
 
 fn bounded_ownership_row(mut ownership: AgentWorktreeOwnership) -> OwnershipRow {
-    let cursor = ownership.worktree.path.clone();
-    let mut truncated = truncate_ownership_field(&mut ownership.worktree.path);
-    for field in [
-        &mut ownership.worktree.branch_name,
-        &mut ownership.worktree.head_oid,
-        &mut ownership.worktree.lock_reason,
+    let path_cursor = encode_ownership_cursor(&ownership.worktree.path);
+    let mut truncated_fields = Vec::new();
+    truncate_ownership_field(
+        &mut ownership.worktree.path,
+        OwnershipField::Path,
+        &mut truncated_fields,
+    );
+    for (field, value) in [
+        (OwnershipField::BranchName, &mut ownership.worktree.branch_name),
+        (OwnershipField::HeadOid, &mut ownership.worktree.head_oid),
+        (OwnershipField::LockReason, &mut ownership.worktree.lock_reason),
     ] {
-        if let Some(value) = field {
-            truncated |= truncate_ownership_field(value);
+        if let Some(value) = value {
+            truncate_ownership_field(value, field, &mut truncated_fields);
         }
     }
     if let Some(owner) = &mut ownership.owner {
-        truncated |= truncate_ownership_field(&mut owner.repository_id);
-        truncated |= truncate_ownership_field(&mut owner.worktree_path);
+        truncate_ownership_field(
+            &mut owner.repository_id,
+            OwnershipField::OwnerRepositoryId,
+            &mut truncated_fields,
+        );
+        truncate_ownership_field(
+            &mut owner.worktree_path,
+            OwnershipField::OwnerWorktreePath,
+            &mut truncated_fields,
+        );
     }
-    OwnershipRow { ownership, truncated, cursor }
+    OwnershipRow { ownership, truncated_fields, path_cursor }
 }
 
-fn truncate_ownership_field(value: &mut String) -> bool {
+fn truncate_ownership_field(
+    value: &mut String,
+    field: OwnershipField,
+    truncated_fields: &mut Vec<OwnershipField>,
+) {
     if value.len() <= MAX_OWNERSHIP_FIELD_BYTES {
-        return false;
+        return;
     }
     let mut end = MAX_OWNERSHIP_FIELD_BYTES;
     while !value.is_char_boundary(end) {
         end -= 1;
     }
     value.truncate(end);
-    true
+    truncated_fields.push(field);
+}
+
+fn encode_ownership_cursor(path: &str) -> String {
+    format!("{OWNERS_CURSOR_PREFIX}{}", URL_SAFE_NO_PAD.encode(path.as_bytes()))
+}
+
+fn decode_ownership_cursor(cursor: &str) -> Result<String, Failure> {
+    let invalid = || Error::Validation { reason: OWNERS_CURSOR_INVALID.to_owned() };
+    let encoded = cursor.strip_prefix(OWNERS_CURSOR_PREFIX).ok_or_else(invalid)?;
+    if cursor.len() > MAX_JSON_RESULT_BYTES || encoded.is_empty() {
+        return Err(invalid().into());
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(encoded).map_err(|_| invalid())?;
+    let path = String::from_utf8(bytes).map_err(|_| invalid())?;
+    if !Path::new(&path).is_absolute() || path.contains('\0') {
+        return Err(invalid().into());
+    }
+    Ok(path)
+}
+
+pub fn owner_field_output(
+    snapshot: AgentWorktreeOwnershipSnapshot,
+    cursor: String,
+    selected_field: OwnershipField,
+    offset: usize,
+) -> Result<Output, Failure> {
+    let rows = match snapshot {
+        AgentWorktreeOwnershipSnapshot::Available { rows } => rows,
+        AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path } => {
+            let text = format!("{OWNER_FIELD_UNAVAILABLE}\t{}", field(&repository_path));
+            return bounded_output(
+                OWNER_FIELD_COMMAND,
+                &OwnershipFieldResult::RepositoryUnavailable { repository_path },
+                text,
+            );
+        }
+    };
+    let path = decode_ownership_cursor(&cursor)?;
+    let row = match rows.into_iter().find(|row| row.worktree.path == path) {
+        Some(row)
+            if row.availability
+                == shared_types::agent_runtime::AgentWorktreeAvailability::Available =>
+        {
+            row
+        }
+        _ => {
+            return bounded_output(
+                OWNER_FIELD_COMMAND,
+                &OwnershipFieldResult::WorktreeUnavailable,
+                OWNER_FIELD_UNAVAILABLE.to_owned(),
+            );
+        }
+    };
+    let Some(value) = selected_field.value(&row) else {
+        return bounded_output(
+            OWNER_FIELD_COMMAND,
+            &OwnershipFieldResult::FieldUnavailable { field: selected_field },
+            OWNER_FIELD_ABSENT.to_owned(),
+        );
+    };
+    if offset > value.len() || !value.is_char_boundary(offset) {
+        return Err(Error::Validation { reason: OWNERS_FIELD_OFFSET_INVALID.to_owned() }.into());
+    }
+    let mut end = value.len().min(offset.saturating_add(MAX_OWNERSHIP_FIELD_BYTES));
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    let chunk = value
+        .get(offset..end)
+        .ok_or_else(|| Error::Validation { reason: OWNERS_FIELD_OFFSET_INVALID.to_owned() })?;
+    let result = OwnershipFieldResult::Available {
+        chunk: chunk.to_owned(),
+        next_offset: (end < value.len()).then_some(end),
+    };
+    bounded_output(OWNER_FIELD_COMMAND, &result, field(chunk))
 }
 
 fn paged_text(text: String, next_cursor: Option<&str>) -> String {

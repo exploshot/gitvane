@@ -1733,7 +1733,8 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         }
     }
 
-    let (recovered_staged_paths, mut unrecovered_staged_paths) = recover_staged_removals(&repo)?;
+    let (recovered_staged_paths, mut unrecovered_staged_paths) =
+        recover_staged_removals(&repo, &mut checkout_parents)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut pruned = Vec::new();
     for name in names.iter() {
@@ -1758,7 +1759,10 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     })
 }
 
-fn recover_staged_removals(repo: &Repository) -> Result<(Vec<String>, Vec<String>), Error> {
+fn recover_staged_removals(
+    repo: &Repository,
+    checkout_parents: &mut HashSet<PathBuf>,
+) -> Result<(Vec<String>, Vec<String>), Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
     match std::fs::symlink_metadata(&recovery) {
         Ok(metadata) if metadata.is_dir() => {}
@@ -1787,11 +1791,19 @@ fn recover_staged_removals(repo: &Repository) -> Result<(Vec<String>, Vec<String
             RemovalRecordRead::Checkout(record)
                 if removal_record_matches(repo, &marker, &record) =>
             {
+                let parent = record.checkout.parent().ok_or_else(|| {
+                    invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
+                })?;
+                checkout_parents.insert(parent.to_path_buf());
                 recover_staged_removal(&record, &marker)?
             }
             RemovalRecordRead::Admin(record)
                 if admin_removal_record_matches(repo, &marker, &record) =>
             {
+                let parent = record.checkout.parent().ok_or_else(|| {
+                    invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
+                })?;
+                checkout_parents.insert(parent.to_path_buf());
                 recover_staged_admin(&record, &marker)?
             }
             _ => None,
@@ -1889,6 +1901,7 @@ fn admin_removal_record_matches(
     };
     record.version == REMOVAL_RECORD_VERSION
         && record.checkout.is_absolute()
+        && record.checkout.parent().is_some()
         && record.admin.is_absolute()
         && record.staged_admin.is_absolute()
         && ![&record.checkout, &record.admin, &record.staged_admin]

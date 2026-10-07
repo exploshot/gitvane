@@ -49,6 +49,8 @@ impl Drop for RemoveDirectory {
 }
 
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
+#[cfg(unix)]
+const EXPECTED_WORKTREE_COUNT_WITH_STAGED_ADMIN: usize = 0;
 
 #[test]
 fn metadata_directory_resolves_the_linked_worktree_inside_its_common_git_directory() {
@@ -939,7 +941,7 @@ fn prune_reports_unreadable_record_and_continues_recovery() {
 
 #[cfg(unix)]
 #[test]
-fn prune_recovers_record_outside_remaining_worktree_parents() {
+fn prune_recovers_record_and_reports_sibling_staging_outside_remaining_worktree_parents() {
     let fixture = build_fixture("recorded-removal-outside-parent");
     let outside = tempfile::tempdir().expect("outside parent must be created");
     let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
@@ -947,11 +949,22 @@ fn prune_recovers_record_outside_remaining_worktree_parents() {
     let staged = removal.staging.join(STAGED_CHECKOUT_DIRECTORY);
     std::fs::rename(&removal.checkout, &staged).expect("checkout must be staged");
     std::fs::rename(&removal.admin, &removal.staged_admin).expect("admin must be staged");
+    assert_eq!(
+        fixture.repo.worktrees().expect("worktree names must load").len(),
+        EXPECTED_WORKTREE_COUNT_WITH_STAGED_ADMIN
+    );
+    let sibling_file = outside.path().join(format!("{CHECKOUT_STAGING_PREFIX}sibling-file"));
+    let sibling_link = outside.path().join(format!("{CHECKOUT_STAGING_PREFIX}sibling-link"));
+    std::fs::write(&sibling_file, b"unrelated").expect("sibling file must be written");
+    std::os::unix::fs::symlink(&sibling_file, &sibling_link).expect("sibling link must be created");
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
 
     assert_eq!(result.recovered_staged_paths, vec![removal.staging.to_str().unwrap().to_owned()]);
-    assert!(result.unrecovered_staged_paths.is_empty());
+    assert_eq!(
+        result.unrecovered_staged_paths,
+        vec![sibling_file.to_str().unwrap().to_owned(), sibling_link.to_str().unwrap().to_owned()]
+    );
     assert!(!removal.marker.exists());
     assert!(!staged.exists());
     assert!(!removal.staged_admin.exists());
@@ -959,7 +972,7 @@ fn prune_recovers_record_outside_remaining_worktree_parents() {
 
 #[cfg(unix)]
 #[test]
-fn prune_recovers_admin_record_outside_remaining_worktree_parents() {
+fn prune_recovers_admin_record_and_reports_sibling_staging_outside_remaining_worktree_parents() {
     let fixture = build_fixture("recorded-admin-outside-parent");
     let outside = tempfile::tempdir().expect("outside parent must be created");
     let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
@@ -978,6 +991,14 @@ fn prune_recovers_admin_record_outside_remaining_worktree_parents() {
     std::fs::write(&marker, serde_json::to_vec(&record).unwrap())
         .expect("admin record must be written");
     std::fs::rename(&removal.admin, &removal.staged_admin).expect("admin must be staged");
+    assert_eq!(
+        fixture.repo.worktrees().expect("worktree names must load").len(),
+        EXPECTED_WORKTREE_COUNT_WITH_STAGED_ADMIN
+    );
+    let sibling_file = outside.path().join(format!("{CHECKOUT_STAGING_PREFIX}sibling-file"));
+    let sibling_link = outside.path().join(format!("{CHECKOUT_STAGING_PREFIX}sibling-link"));
+    std::fs::write(&sibling_file, b"unrelated").expect("sibling file must be written");
+    std::os::unix::fs::symlink(&sibling_file, &sibling_link).expect("sibling link must be created");
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
 
@@ -985,7 +1006,10 @@ fn prune_recovers_admin_record_outside_remaining_worktree_parents() {
         result.recovered_staged_paths,
         vec![removal.staged_admin.to_str().unwrap().to_owned()]
     );
-    assert!(result.unrecovered_staged_paths.is_empty());
+    assert_eq!(
+        result.unrecovered_staged_paths,
+        vec![sibling_file.to_str().unwrap().to_owned(), sibling_link.to_str().unwrap().to_owned()]
+    );
     assert!(!marker.exists());
     assert!(!removal.staged_admin.exists());
 }

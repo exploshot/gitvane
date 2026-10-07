@@ -1,7 +1,13 @@
+#[path = "../agent_bus_interaction.rs"]
+mod agent_bus_interaction;
+#[path = "../agent_conflict_interaction.rs"]
+mod agent_conflict_interaction;
 #[path = "../agent_interaction.rs"]
 mod agent_interaction;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
+#[path = "../agent_tool_interaction.rs"]
+mod agent_tool_interaction;
 #[path = "../branch.rs"]
 mod branch;
 #[path = "../checkout.rs"]

@@ -3,23 +3,32 @@ use gitvane_cli::commands::agent_conflict::{
     DispatchResponse, respond_to_dispatch, wait_for_run_settlement,
 };
 use gitvane_cli::target::Local;
+use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
     RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::CliSessionId;
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+use shared_types::remote_protocol::{
+    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+    RemoteSessionId, RpcRequest, ServerWelcome,
+};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentProposal, ConflictResolution, ConflictResolutionChoice,
 };
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
 use std::time::Duration;
 use store::AgentRunRecord;
+use tokio::net::UnixListener;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 const OPERATION_ID: &str = "missing-operation";
 const BRANCH_NAME: &str = "feature/conflict";
@@ -46,6 +55,94 @@ const PAUSED_RUN_SEED: u8 = 86;
 const BLOCKED_RUN_SEED: u8 = 87;
 const SETTLEMENT_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const SETTLEMENT_DEADLINE: Duration = Duration::from_secs(3);
+const DAEMON_TOKEN: [u8; 32] = [71; 32];
+const DAEMON_GRANT: &str = "conflict-grant-001";
+const DAEMON_HOST_GRANT: &str = "conflict-host-0001";
+const DAEMON_LABEL: &str = "Conflict fixture";
+const DAEMON_INSTANCE: &str = "conflict-instance-0001";
+const DAEMON_VERSION: &str = "fixture-version";
+const DAEMON_RUNTIME_MODE: u32 = 0o700;
+const DAEMON_RUN_SEED: u8 = 88;
+const HOST_ISOLATION_REQUEST: &str = "unavailable";
+const HOST_ISOLATION_REQUIRED: &str = "micro VM resources";
+
+struct ConflictHost {
+    repository: PathBuf,
+    run: AgentRun,
+}
+
+impl ReadHandler for ConflictHost {
+    type Operation = RepositoryOperation;
+    type Output = RepositoryResult;
+
+    fn session_opened(&self, _: &ServerWelcome) -> shared_errors::Result<()> {
+        Ok(())
+    }
+
+    fn repository_grants(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> shared_errors::Result<Option<RepositoryGrants>> {
+        Ok(Some(RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            host_grant_id: RemoteGrantId::try_from(DAEMON_HOST_GRANT.to_owned())?,
+            repositories: vec![GrantedRepository {
+                grant_id: RemoteGrantId::try_from(DAEMON_GRANT.to_owned())?,
+                label: ProtocolText::try_from(DAEMON_LABEL.to_owned())?,
+                repository_path: self.repository.to_str().unwrap().to_owned(),
+            }],
+        }))
+    }
+
+    fn session_closed(&self, _: &RemoteSessionId) {}
+
+    fn resolve_grant(
+        &self,
+        request: &RpcRequest<Self::Operation>,
+    ) -> shared_errors::Result<RemoteGrantId> {
+        assert_eq!(request.grant_id.as_str(), DAEMON_GRANT);
+        Ok(request.grant_id.clone())
+    }
+
+    fn matches_result(&self, operation: &Self::Operation, result: &Self::Output) -> bool {
+        result.matches(operation)
+    }
+
+    async fn execute(
+        &self,
+        request: RpcRequest<Self::Operation>,
+        _: Cancellation,
+    ) -> shared_errors::Result<Self::Output> {
+        match request.params {
+            RepositoryOperation::ConflictDispatch {
+                operation_id,
+                branch_name,
+                account_id,
+                model_id,
+            } => {
+                assert_eq!(operation_id, OPERATION_ID);
+                assert_eq!(branch_name, BRANCH_NAME);
+                assert_eq!(account_id, "account");
+                if model_id == HOST_ISOLATION_REQUEST {
+                    return Err(shared_errors::Error::AgentRun {
+                        reason: shared_errors::AgentRunError::IsolationUnavailable {
+                            required: HOST_ISOLATION_REQUIRED.to_owned(),
+                        },
+                    });
+                }
+                assert_eq!(model_id, "model");
+                Ok(RepositoryResult::ConflictDispatch(self.run.clone()))
+            }
+            _ => Err(shared_errors::Error::ConflictAgentRefused {
+                reason: shared_errors::ConflictAgentRefusal::Unavailable,
+            }),
+        }
+    }
+}
 
 fn command(fixture: &common::Fixture, arguments: &[&str], json: bool) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
@@ -57,6 +154,8 @@ fn command(fixture: &common::Fixture, arguments: &[&str], json: bool) -> Output 
         .args(["agent", "conflict"])
         .args(arguments)
         .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .env("GITVANE_DAEMON_RUNTIME_BASE", fixture.temp.path().join("missing-runtime-base"))
+        .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
         .output()
         .unwrap()
 }
@@ -319,8 +418,8 @@ fn conflict_available_reads_shared_provider_snapshot_for_persistent_host() {
     assert!(source.contains("initialize_host_for_local(local).await?"));
 }
 
-#[test]
-fn standalone_conflict_dispatch_requires_persistent_host_and_preserves_checkout() {
+#[tokio::test(flavor = "multi_thread")]
+async fn standalone_conflict_dispatch_requires_persistent_host_and_preserves_checkout() {
     let fixture = common::repository();
     let tracked = fixture.path.join(common::TRACKED);
     let original = std::fs::read(&tracked).unwrap();
@@ -328,11 +427,75 @@ fn standalone_conflict_dispatch_requires_persistent_host_and_preserves_checkout(
     let json = command(&fixture, &arguments, true);
     assert!(!json.status.success());
     let body = reply(&json);
-    assert_eq!(body["code"], "agent_run_isolation_unavailable");
-    assert_eq!(body["class"], "refused");
+    assert_eq!(body["code"], "remote_transport");
+    assert_eq!(body["class"], "transport");
     let human = command(&fixture, &arguments, false);
     assert!(!human.status.success());
-    assert!(String::from_utf8_lossy(&human.stderr).contains("persistent conflict agent run host"));
+    assert!(
+        String::from_utf8_lossy(&human.stderr).contains("no running daemon grants this repository")
+    );
+    assert_eq!(std::fs::read(&tracked).unwrap(), original);
+    assert!(!fixture.temp.path().join("app-data").exists());
+
+    let runtime = fixture.temp.path().join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(DAEMON_RUNTIME_MODE))
+        .unwrap();
+    std::fs::write(runtime.join("token"), DAEMON_TOKEN).unwrap();
+    let listener = UnixListener::bind(runtime.join("gitvane.sock")).unwrap();
+    let expected = queued_record(&fixture, DAEMON_RUN_SEED).run;
+    let server = Arc::new(
+        RemoteServer::new(
+            ConflictHost { repository: fixture.path.clone(), run: expected.clone() },
+            AuthSecret::from_bytes(DAEMON_TOKEN),
+            RemoteIncarnationId::try_from(DAEMON_INSTANCE.to_owned()).unwrap(),
+            ProtocolText::try_from(DAEMON_VERSION.to_owned()).unwrap(),
+            TransportLimits::default(),
+        )
+        .unwrap(),
+    );
+    let serving = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let server = Arc::clone(&server);
+            tokio::spawn(async move {
+                let _ = server.serve_private_stream(stream).await;
+            });
+        }
+    });
+    let dispatched = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["agent", "conflict"])
+        .args(arguments)
+        .env("GITVANE_DAEMON_RUNTIME_DIR", &runtime)
+        .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .output()
+        .unwrap();
+    assert!(dispatched.status.success(), "{}", String::from_utf8_lossy(&dispatched.stderr));
+    let result: AgentRun = serde_json::from_value(reply(&dispatched)["result"].clone()).unwrap();
+    assert_eq!(result.run_id, expected.run_id);
+    assert_eq!(result.state, expected.state);
+    let host_refusal = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args([
+            "agent",
+            "conflict",
+            "dispatch",
+            OPERATION_ID,
+            BRANCH_NAME,
+            "account",
+            HOST_ISOLATION_REQUEST,
+        ])
+        .env("GITVANE_DAEMON_RUNTIME_DIR", &runtime)
+        .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .output()
+        .unwrap();
+    assert!(!host_refusal.status.success());
+    assert_eq!(reply(&host_refusal)["code"], "agent_run_isolation_unavailable");
+    serving.abort();
     assert_eq!(std::fs::read(&tracked).unwrap(), original);
     assert!(!fixture.temp.path().join("app-data").exists());
 }
@@ -352,7 +515,7 @@ async fn conflict_host_ignores_unfinished_run_from_another_repository() {
     let dispatch =
         command(&fixture, &["dispatch", OPERATION_ID, BRANCH_NAME, "account", "model"], true);
     assert!(!dispatch.status.success());
-    assert_eq!(reply(&dispatch)["code"], "agent_run_isolation_unavailable");
+    assert_eq!(reply(&dispatch)["code"], "remote_transport");
     assert_eq!(store.get_agent_run(run_id).await.unwrap().run.state, RunState::Queued);
 }
 

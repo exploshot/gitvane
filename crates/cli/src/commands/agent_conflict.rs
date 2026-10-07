@@ -1,7 +1,7 @@
 use crate::GlobalArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::{Local, Target};
+use crate::target::{Local, Remote, Target};
 use crate::views;
 use clap::Subcommand;
 use gitvane_core::agent_tooling::{SharedMcpHost, tooling_service};
@@ -41,6 +41,7 @@ const DRAFT_COMMAND: &str = "agent.conflict.draft";
 const DISCARD_COMMAND: &str = "agent.conflict.discard";
 const ACCEPT_COMMAND: &str = "agent.conflict.accept";
 const HEADLESS_HOST: &str = "persistent conflict agent run host";
+const DAEMON_HOST_MISSING: &str = "no running daemon grants this repository";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 #[cfg(target_os = "macos")]
 const HOME_ENV: &str = "HOME";
@@ -128,10 +129,28 @@ pub enum ConflictCommand {
 }
 
 pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Failure> {
+    let command = match command {
+        ConflictCommand::Dispatch { operation_id, branch_name, account_id, model_id } => {
+            let run = match target {
+                Target::Remote(_) => {
+                    target
+                        .conflict_dispatch(operation_id, branch_name, account_id, model_id)
+                        .await?
+                }
+                Target::Local(local) => {
+                    let remote = Remote::discover_for_repository(local.path())
+                        .await?
+                        .ok_or_else(|| Error::RemoteTransport { reason: DAEMON_HOST_MISSING })?;
+                    Target::Remote(Box::new(remote))
+                        .conflict_dispatch(operation_id, branch_name, account_id, model_id)
+                        .await?
+                }
+            };
+            return Output::new(DISPATCH_COMMAND, &run, format!("{}\t{:?}", run.run_id, run.state));
+        }
+        command => command,
+    };
     let local = target.local().map_err(|_| unavailable())?;
-    if matches!(&command, ConflictCommand::Dispatch { .. }) {
-        return Err(host_unavailable());
-    }
     if matches!(&command, ConflictCommand::Available) {
         let services = initialize_host_for_local(local).await?;
         return run_with_services(

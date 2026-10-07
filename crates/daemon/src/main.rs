@@ -21,6 +21,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
+use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
 use workspace_runtime::jobs::GitScheduler;
@@ -262,6 +264,16 @@ async fn serve_claimed(
     })()
     .map_err(owned_runtime::lifecycle)?;
     let (scope, scheduler, services, leases, repositories, graph_cache, history_index) = setup;
+    let conflict_host =
+        match initialize_conflict_host(Arc::clone(&scope), scheduler.clone(), Arc::clone(&leases))
+            .await
+        {
+            Ok(host) => Some(host),
+            Err(error) => {
+                eprintln!("agent run host unavailable: {error}");
+                None
+            }
+        };
     let binding = match DaemonReadBinding::with_repositories_and_watches(
         scope,
         scheduler,
@@ -269,7 +281,13 @@ async fn serve_claimed(
         leases,
         repositories,
     ) {
-        Ok(binding) => binding.with_worker_host(workers).with_transport_credentials(credentials),
+        Ok(binding) => {
+            let binding = binding.with_worker_host(workers).with_transport_credentials(credentials);
+            match conflict_host {
+                Some((services, store)) => binding.with_conflict_host(services, store),
+                None => binding,
+            }
+        }
         Err(primary) => {
             let stopped = join_history_index(&history_index).await;
             return owned_runtime::combine(
@@ -305,6 +323,39 @@ async fn serve_claimed(
             ),
         ),
     )
+}
+
+async fn initialize_conflict_host(
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    leases: Arc<agents::LeaseService>,
+) -> Result<(Arc<RunServices>, Arc<store::SqlStore>)> {
+    let root = workspace_runtime::app_data::app_data_dir()?;
+    let store = Arc::new(store::open_cli_bus_sql_store(&root)?);
+    let bus = BusService::new(store.bus()?);
+    let tooling =
+        gitvane_core::agent_tooling::tooling_service(Arc::clone(&scope), Arc::clone(&store));
+    let host = Arc::new(gitvane_core::agent_tooling::SharedMcpHost::new(
+        &tooling,
+        Arc::clone(&scope),
+        scheduler.clone(),
+        Arc::clone(&store),
+        bus.clone(),
+    ));
+    let resource_dir = std::env::var_os(RESOURCE_DIRECTORY_ENV).map(PathBuf::from);
+    let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
+        Arc::clone(&store),
+        &root,
+        resource_dir.as_deref(),
+        scope,
+        scheduler,
+        leases,
+        host,
+        bus,
+    )?;
+    let services = Arc::new(services.as_ref().clone().with_granted_scope());
+    services.reconcile().await?;
+    Ok((services, store))
 }
 
 // see NGG-241

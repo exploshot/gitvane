@@ -7,7 +7,7 @@ use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
-use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
+use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
@@ -311,6 +311,7 @@ pub struct RunServices {
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     history_root: Option<PathBuf>,
+    granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
     #[cfg(feature = "test-support")]
     resume_before_transition: Option<Arc<RunGate>>,
@@ -460,6 +461,7 @@ impl RunServices {
             retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
             history_root: None,
+            granted_only: false,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             #[cfg(feature = "test-support")]
             resume_before_transition: None,
@@ -849,9 +851,25 @@ impl RunServices {
         self
     }
 
+    pub fn with_granted_scope(mut self) -> Self {
+        self.granted_only = true;
+        self
+    }
+
     pub fn with_reconciliation_repository(mut self, repository_id: String) -> Self {
         self.reconciliation_repository = Some(repository_id);
         self
+    }
+
+    fn in_granted_scope(&self, record: &AgentRunRecord) -> bool {
+        self.reconciliation_repository
+            .as_deref()
+            .is_none_or(|repository_id| record.run.repository_id == repository_id)
+            && (!self.granted_only
+                || self
+                    .scope
+                    .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))
+                    .is_ok())
     }
 
     pub fn with_account_pool(mut self, account_pool: Arc<agents::AccountPool>) -> Self {
@@ -2857,33 +2875,38 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for mut record in page.rows {
-                if self
-                    .reconciliation_repository
-                    .as_deref()
-                    .is_some_and(|repository_id| record.run.repository_id != repository_id)
-                {
-                    live_agents.insert(record.run.run_id);
+                if !self.in_granted_scope(&record) {
+                    if self.reconciliation_repository.is_some() {
+                        live_agents.insert(record.run.run_id);
+                    }
                     continue;
                 }
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
-                let mut unavailable =
-                    self.admit_record(&record).is_err() || self.worktree_changed(&record);
-                let owner_live = if unavailable
-                    || matches!(
-                        record.run.state,
-                        RunState::Queued
-                            | RunState::Idle
-                            | RunState::Paused
-                            | RunState::WaitingForAccount
-                    ) {
+                let owner_live = if matches!(
+                    record.run.state,
+                    RunState::Queued
+                        | RunState::Idle
+                        | RunState::Paused
+                        | RunState::WaitingForAccount
+                ) {
                     false
                 } else {
-                    self.owner_live(&record)?
+                    match self.owner_live(&record) {
+                        Ok(live) => live,
+                        Err(Error::RepositoryNotInSession { .. })
+                        | Err(Error::RepositoryPathUnavailable { .. })
+                        | Err(Error::RepositoryNotFound { .. })
+                        | Err(Error::Repo { .. }) => false,
+                        Err(error) => return Err(error),
+                    }
                 };
+                let mut unavailable =
+                    self.admit_record(&record).is_err() || self.worktree_changed(&record);
                 if owner_live {
                     live_agents.insert(record.run.run_id);
                 }
-                let lost_local_handle = self.reconciled.load(Ordering::Acquire)
+                let lost_local_handle = !unavailable
+                    && self.reconciled.load(Ordering::Acquire)
                     && owner_live
                     && record.run.state == RunState::Running
                     && !self.live.lock().await.contains_key(&record.run.run_id);
@@ -2930,7 +2953,9 @@ impl RunServices {
                         Err(error) => return Err(error),
                     }
                 };
-                let transition = if unavailable {
+                let transition = if owner_live && unavailable {
+                    None
+                } else if unavailable {
                     match record.run.state {
                         RunState::RecoveryBlocked
                             if record.run.failure == Some(RunFailure::WorktreeChanged) =>
@@ -3031,15 +3056,17 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
-                    match self.current_account_pool() {
-                        Ok(Some(pool)) => {
-                            if let Err(error) = pool.reconcile(&live_agents) {
-                                eprintln!("agent run account reconciliation failed: {error}");
+                    if !self.granted_only {
+                        match self.current_account_pool() {
+                            Ok(Some(pool)) => {
+                                if let Err(error) = pool.reconcile(&live_agents) {
+                                    eprintln!("agent run account reconciliation failed: {error}");
+                                }
                             }
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            eprintln!("agent run account pool unavailable: {error}");
+                            Ok(None) => {}
+                            Err(error) => {
+                                eprintln!("agent run account pool unavailable: {error}");
+                            }
                         }
                     }
                     self.reconciled.store(true, Ordering::Release);
@@ -3090,11 +3117,7 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for record in page.rows {
-                if self
-                    .reconciliation_repository
-                    .as_deref()
-                    .is_some_and(|repository_id| record.run.repository_id != repository_id)
-                {
+                if !self.in_granted_scope(&record) {
                     continue;
                 }
                 if record.run.state == RunState::Queued {
@@ -3298,14 +3321,30 @@ impl RunServices {
         else {
             return Ok(false);
         };
-        let path = self
-            .scope
-            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
-        let admission = Arc::new(self.scope.admit(&path)?);
+        let common = Path::new(&record.run.repository_id);
+        let (scope, path) = match self.scope.admitted_worktree_for_common_directory(common) {
+            Ok(path) => (Arc::clone(&self.scope), path),
+            Err(Error::RepositoryNotInSession { .. }) if !self.granted_only => {
+                let root = git_engine::discover_repository_root(common, false)
+                    .map_err(|_| Error::RepositoryPathUnavailable { path: common.to_path_buf() })?;
+                let scope = Arc::new(RepositoryScope::default());
+                scope.grant_repository_identity(
+                    repository_identity_from_directory(&root)?,
+                    &root,
+                    GrantSource::HostConfiguration,
+                )?;
+                (scope, root)
+            }
+            Err(error) => return Err(error),
+        };
+        let admission = Arc::new(scope.admit(&path)?);
+        if admission.common() != common {
+            return Ok(false);
+        }
         let repository_path = path.to_str().ok_or_else(persistence)?;
         let worktree_path = agent_worktree_path(repository_path, record.run.run_id)?;
         let backend = RepositoryLocalLeaseBackend::for_run_worktree(
-            Arc::clone(&self.scope),
+            scope,
             Arc::clone(&admission),
             &worktree_path,
         )?;

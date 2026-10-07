@@ -477,7 +477,10 @@ fn unavailable_response<P: RpcOperation, R>(
 ) -> Result<RpcResponse<R>> {
     let indeterminate = matches!(
         request.method,
-        RpcMethod::RepositoryMutation | RpcMethod::HostClone | RpcMethod::RepositoryTransport
+        RpcMethod::RepositoryMutation
+            | RpcMethod::HostClone
+            | RpcMethod::RepositoryTransport
+            | RpcMethod::RepositoryConflictDispatch
     ) || launch(request).is_some()
         || lease_break(request);
     if !attempted || !indeterminate {

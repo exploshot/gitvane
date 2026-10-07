@@ -141,6 +141,8 @@ pub enum RpcMethod {
     RepositoryLeaseControl,
     #[serde(rename = "repository.workerControl")]
     RepositoryWorkerControl,
+    #[serde(rename = "repository.conflictDispatch")]
+    RepositoryConflictDispatch,
 }
 
 // Generic transports register launches by projection, never by output; NGG-243.

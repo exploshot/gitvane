@@ -435,6 +435,10 @@ pub(crate) fn conditional() {}
     def test_gitvane_cli_inventory_matches_the_merged_modules(self):
         root = Path(__file__).resolve().parents[3]
         main = root / 'crates/cli/tests/cli/main.rs'
+        self.assertIn(
+            '#[path = "../agent_conflict_interaction.rs"]\nmod agent_conflict_interaction;',
+            main.read_text(),
+        )
         spec = importlib.util.spec_from_file_location('repin_for_cli_inventory', MODULE_PATH.with_name('repin.py'))
         self.assertIsNotNone(spec)
         self.assertIsNotNone(spec.loader)
@@ -447,7 +451,7 @@ pub(crate) fn conditional() {}
             names,
         )
         self.assertIn(
-            'agent_interaction::conflict::conflict_available_uses_bus_enabled_store_and_returns_typed_unavailable_lane',
+            'agent_conflict_interaction::conflict_available_uses_bus_enabled_store_and_returns_typed_unavailable_lane',
             names,
         )
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['gitvane-cli'][1])

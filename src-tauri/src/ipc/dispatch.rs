@@ -447,7 +447,7 @@ pub async fn run_repository_review_commit_fetch(
     custom_repository_mutation_on(
         scheduler(),
         repo_path,
-        GitOperationKind::TransportMutation,
+        GitOperationKind::BackgroundTransportMutation,
         || {},
         move |path, _, checkpoint| {
             checkpoint()?;
@@ -675,7 +675,9 @@ fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
         | GitOperationKind::Refresh
         | GitOperationKind::HeavyRead
         | GitOperationKind::BackgroundRead => Ok(()),
-        GitOperationKind::Mutation | GitOperationKind::TransportMutation => {
+        GitOperationKind::Mutation
+        | GitOperationKind::TransportMutation
+        | GitOperationKind::BackgroundTransportMutation => {
             Err(shared_errors::Error::Validation { reason: LEGACY_READ_ONLY.to_owned() })
         }
     }

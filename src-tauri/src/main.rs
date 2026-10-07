@@ -324,13 +324,14 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let overlap_generations = Arc::new(Mutex::new(HashMap::<String, String>::new()));
     app.manage(Arc::new(ngg::repository_watch::RepositoryWatchService::new(move |event| {
         let repo_path = event.repo_path.clone();
-        let epoch = overlap_epochs.advance(&repo_path)?;
+        let epoch = overlap_epochs
+            .advance_event(&event, || ngg::stack_commands::cancel_worktree_overlaps(&repo_path))?;
         event_app
             .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, &event)
             .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })?;
-        if event.error.is_some() || event.unavailable_reason.is_some() {
+        let Some(epoch) = epoch else {
             return Ok(());
-        }
+        };
         let task_app = event_app.clone();
         let task_store = Arc::clone(&overlap_store);
         let task_epochs = Arc::clone(&overlap_epochs);

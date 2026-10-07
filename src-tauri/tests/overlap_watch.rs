@@ -6,11 +6,41 @@ use std::time::Duration;
 use shared_errors::Error;
 use workspace_runtime::overlap::OverlapCoordinator;
 use workspace_runtime::overlap_watch::OverlapWatchEpochs;
+use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 const REPOSITORY: &str = "watch-test-repository";
 const DEBOUNCE: Duration = Duration::from_millis(250);
 const BURST_GAP: Duration = Duration::from_millis(100);
 const BURST_EVENTS: usize = 3;
+const WATCH_EVENT_ID: u32 = 1;
+
+#[tokio::test]
+async fn failed_and_unavailable_watch_events_cancel_active_assessments() {
+    let events = [
+        (Some("watch failed".to_owned()), None),
+        (None, Some(shared_types::RepositoryUnavailableReason::Missing)),
+    ];
+    assert_eq!(events.len(), 2);
+    for (error, unavailable_reason) in events {
+        let epochs = OverlapWatchEpochs::default();
+        let coordinator = OverlapCoordinator::default();
+        let sequence = coordinator.begin(REPOSITORY).unwrap();
+        let request = coordinator.request(REPOSITORY, PathBuf::from(REPOSITORY), sequence).unwrap();
+        let _assessment = request.enter().await.unwrap();
+        let event = RepositoryWatchEvent {
+            subscription: WATCH_EVENT_ID,
+            repo_path: REPOSITORY.to_owned(),
+            generation: WATCH_EVENT_ID,
+            sequence: WATCH_EVENT_ID,
+            error,
+            unavailable_reason,
+            ref_changes: None,
+        };
+        let epoch = epochs.advance_event(&event, || coordinator.invalidate(REPOSITORY)).unwrap();
+        assert_eq!(epoch, None);
+        assert!(matches!(request.checkpoint(), Err(Error::JobCancelled { .. })));
+    }
+}
 
 #[tokio::test]
 async fn terminal_watch_event_supersedes_in_flight_evaluation_before_publish() {

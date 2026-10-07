@@ -484,7 +484,8 @@ fn admission_kind(kind: GitOperationKind) -> GitOperationKind {
         GitOperationKind::BackgroundRead => GitOperationKind::BackgroundRead,
         GitOperationKind::Read
         | GitOperationKind::Mutation
-        | GitOperationKind::TransportMutation => GitOperationKind::Read,
+        | GitOperationKind::TransportMutation
+        | GitOperationKind::BackgroundTransportMutation => GitOperationKind::Read,
     }
 }
 

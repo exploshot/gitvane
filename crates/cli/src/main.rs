@@ -21,6 +21,10 @@ async fn main() -> Result<ExitCode, Error> {
 
 async fn run() -> Result<ExitCode, Error> {
     let arguments: Vec<_> = std::env::args_os().collect();
+    if gitvane_cli::oauth_session::is_service_argument(&arguments) {
+        gitvane_cli::oauth_session::serve().await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut cli = match Cli::try_parse_from(&arguments) {
         Ok(cli) => cli,
         Err(error) => return usage(&arguments, &error),

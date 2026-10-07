@@ -5,8 +5,12 @@ use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
     identity,
 };
-use providers::oauth::secret::OAuthCredentialStore;
-use providers::oauth::session::{MetadataFuture, OAuthMetadataSink};
+use providers::oauth::attempt::{SignInCommitGuard, SignInCompletion, SignInPublication};
+use providers::oauth::config::{OAuthClientConfig, api_origin, scopes_for, web_origin};
+use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
+use providers::oauth::session::{
+    MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
+};
 use providers::transport::pagination::PageCursor;
 use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig, origin::InstanceOrigin,
@@ -29,6 +33,8 @@ const PROFILE_MISSING: &str = "Provider profile does not exist";
 const REPOSITORY_PATH_CHANGED: &str = "provider returned a different repository";
 const PENDING_ACCOUNT: &str = "pending";
 const PROFILE_TABLE: &str = "provider_profiles_v1";
+const CREDENTIAL_TASK_FAILED: &str =
+    "Provider credential task failed; reconnect to inspect saved state";
 
 struct ProfileMetadataSink {
     database: Arc<store::SqlStore>,
@@ -75,6 +81,111 @@ pub struct PreparedConnection {
     pub account: ProviderAccount,
     pub profile: ProviderProfile,
     pub adapter: Adapter,
+}
+
+pub struct PreparedOAuthConnection {
+    pub account: ProviderAccount,
+    pub profile: ProviderProfile,
+    pub adapter: Adapter,
+    pub session: Arc<OAuthSession>,
+    pub envelope: OAuthCredentialEnvelope,
+    pub scope: identity::AccountScope,
+    pub publication: SignInPublication,
+}
+
+pub async fn prepare_oauth_connection(
+    completion: SignInCompletion,
+    transport: Arc<dyn HttpTransport>,
+    sessions: &SessionDependencies,
+) -> Result<PreparedOAuthConnection> {
+    let kind = completion.kind;
+    let api = InstanceOrigin::parse(api_origin(kind))?;
+    let web = InstanceOrigin::parse(web_origin(kind))?;
+    let instance =
+        identity::ProviderInstance::new(kind, identity::Deployment::Cloud, api.clone(), web);
+    let pending = identity::AccountScope::new(instance, identity::AccountId::new(PENDING_ACCOUNT)?);
+    let token = completion.token.access.to_api_token()?;
+    let credential = BoundCredential::new(pending, api, AuthScheme::Bearer, token)?;
+    let (client, login) =
+        ApiClient::new(credential, Arc::clone(&transport))?.authenticate().await?;
+    let scope = client.scope().clone();
+    let prepared = OAuthSession::prepare(
+        OAuthSessionParts {
+            scope: scope.clone(),
+            config: OAuthClientConfig::new(kind, &completion.client_id)?,
+            grant: completion.grant,
+            scopes: scopes_for(kind, completion.scope_profile),
+            credentials: Arc::clone(&sessions.oauth_credentials),
+            metadata: Arc::clone(&sessions.metadata),
+            transport: Arc::clone(&transport),
+            clock: Arc::clone(&sessions.clock),
+            refresh_limiter: Arc::clone(&sessions.refresh_limiter),
+        },
+        completion.token,
+    )?;
+    let adapter = Adapter::for_kind(kind, client)?;
+    let version = adapter.verify_connection().await?;
+    let account = ProviderAccount {
+        connection_id: scope.id(),
+        kind,
+        deployment: shared_types::provider::ProviderDeployment::Cloud,
+        account_id: scope.account().as_str().to_owned(),
+        login,
+        api_origin: scope.instance().origin().canonical(),
+        web_origin: scope.instance().web_origin().canonical(),
+        server_version: version.release().map(str::to_owned),
+    };
+    let session = Arc::new(prepared.session);
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        prepared.token,
+    )?;
+    let client = ApiClient::new(credential, transport)?.with_session(Arc::clone(&session))?;
+    let adapter = Adapter::for_kind(kind, client)?;
+    let profile = ProviderProfile {
+        account: account.clone(),
+        token_kind: ProviderTokenKind::OAuth,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: Some(prepared.record),
+    };
+    store::validate_provider_profile(&profile)?;
+    Ok(PreparedOAuthConnection {
+        account,
+        profile,
+        adapter,
+        session,
+        envelope: prepared.envelope,
+        scope,
+        publication: completion.publication,
+    })
+}
+
+pub async fn begin_oauth_publication(
+    database: &store::SqlStore,
+    profile: &ProviderProfile,
+    publication: SignInPublication,
+) -> Result<SignInCommitGuard> {
+    store::preflight_provider_profile(database, profile)?;
+    publication.acquire().await
+}
+
+pub async fn publish_oauth_connection(
+    database: Arc<store::SqlStore>,
+    credentials: Arc<dyn OAuthCredentialStore>,
+    profile: ProviderProfile,
+    scope: identity::AccountScope,
+    envelope: OAuthCredentialEnvelope,
+    guard: SignInCommitGuard,
+) -> Result<SignInCommitGuard> {
+    tokio::task::spawn_blocking(move || {
+        persist_profile_with_credential(&database, &profile, || credentials.save(&scope, &envelope))
+    })
+    .await
+    .map_err(|_| Error::Validation { reason: CREDENTIAL_TASK_FAILED.to_owned() })??;
+    Ok(guard)
 }
 
 pub fn connect_transport(request: &ProviderConnectRequest) -> Result<Arc<dyn HttpTransport>> {

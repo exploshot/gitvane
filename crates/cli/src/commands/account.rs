@@ -1,7 +1,8 @@
 use clap::Subcommand;
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderTokenKind,
+    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
+    ProviderSignInRequest, ProviderSignInStatus, ProviderTokenKind,
 };
 
 use crate::data_dir;
@@ -99,6 +100,52 @@ pub enum ProviderAccountCommand {
 pub enum OAuthCommand {
     #[command(about = "Show provider OAuth availability and verification setup")]
     Availability,
+    #[command(about = "Begin provider sign-in and show the verification code")]
+    Begin {
+        #[arg(long)]
+        kind: KindArg,
+        #[arg(long, default_value = "full")]
+        scope: ScopeArg,
+    },
+    #[command(about = "Show the state of a provider sign-in")]
+    Poll {
+        #[arg(long, value_parser = crate::parse_text)]
+        attempt_id: String,
+    },
+    #[command(about = "Cancel a provider sign-in")]
+    Cancel {
+        #[arg(long, value_parser = crate::parse_text)]
+        attempt_id: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ScopeArg {
+    Full,
+    ReadOnly,
+}
+
+impl From<ScopeArg> for ProviderScopeProfile {
+    fn from(value: ScopeArg) -> Self {
+        match value {
+            ScopeArg::Full => Self::Full,
+            ScopeArg::ReadOnly => Self::ReadOnly,
+        }
+    }
+}
+
+fn sign_in_text(status: &ProviderSignInStatus) -> String {
+    let mut text = format!("{}  {:?}  {:?}\n", status.attempt_id, status.kind, status.state);
+    if let (Some(url), Some(code)) = (&status.verification_url, &status.user_code) {
+        text.push_str(&format!("Open {url} and enter code {code}\n"));
+    }
+    if let Some(account) = &status.account {
+        text.push_str(&format!("Connected {} as {}\n", account.kind, account.login));
+    }
+    if let Some(failure) = &status.failure {
+        text.push_str(&format!("{}\n", failure.message));
+    }
+    text
 }
 
 pub(crate) fn token(name: &str, host: &str) -> Result<String, Error> {
@@ -144,7 +191,9 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 .providers
                 .iter()
                 .map(|provider| {
-                    if provider.configured {
+                    if provider.kind == ProviderKind::GitLab {
+                        format!("{}  browser callback required; use GitVane GUI\n", provider.kind)
+                    } else if provider.configured {
                         format!("{}  available  {}\n", provider.kind, provider.client_id_variable)
                     } else {
                         format!(
@@ -156,6 +205,22 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 .collect::<Vec<_>>()
                 .join("");
             Output::new("account.provider.oauth.availability", &availability, text)
+        }
+        ProviderAccountCommand::Oauth { command: OAuthCommand::Begin { kind, scope } } => {
+            let status = crate::oauth_session::begin(ProviderSignInRequest {
+                kind: kind.into(),
+                scope_profile: scope.into(),
+            })
+            .await?;
+            Output::new("account.provider.oauth.begin", &status, sign_in_text(&status))
+        }
+        ProviderAccountCommand::Oauth { command: OAuthCommand::Poll { attempt_id } } => {
+            let status = crate::oauth_session::poll(attempt_id).await?;
+            Output::new("account.provider.oauth.poll", &status, sign_in_text(&status))
+        }
+        ProviderAccountCommand::Oauth { command: OAuthCommand::Cancel { attempt_id } } => {
+            let status = crate::oauth_session::cancel(attempt_id).await?;
+            Output::new("account.provider.oauth.cancel", &status, sign_in_text(&status))
         }
         ProviderAccountCommand::List => {
             let store = provider_store()?;

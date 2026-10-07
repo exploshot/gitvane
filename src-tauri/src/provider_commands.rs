@@ -7,9 +7,7 @@ use gitvane_core::pr_fact_refresh::{FactRefreshConnection, FactRefreshQueue};
 pub(crate) use gitvane_core::pr_fact_refresh::{
     FactRefreshEmitter, PrFactRefreshEvent, PrFactRefreshOutcome,
 };
-use gitvane_core::provider_accounts::{
-    persist_pat_profile_with_credential, persist_profile_with_credential,
-};
+use gitvane_core::provider_accounts::persist_pat_profile_with_credential;
 use gitvane_core::provider_adapter::{
     Adapter, AdapterCredential, RestoredAdapter, ReviewSubmission, SessionDependencies,
     account_registration, restore_adapter, review_permitted, scope_identity, submit_review,
@@ -19,17 +17,16 @@ use gitvane_core::provider_commands::{
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::contract::{
-    auth::{ApiCredentialStore, AuthScheme, BoundCredential, OsApiCredentialStore},
+    auth::{ApiCredentialStore, OsApiCredentialStore},
     capability::CapabilityOutcome,
     dto as domain, identity,
 };
 use providers::oauth::attempt::SignInCompletion;
-use providers::oauth::config::{OAuthClientConfig, api_origin, scopes_for, web_origin};
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
-use providers::oauth::session::{OAuthSession, OAuthSessionParts};
+use providers::oauth::session::OAuthSession;
 use providers::transport::{
-    ApiClient, HttpTransport, REPEATED_PROVIDER_PAGE, ReqwestTransport, TransportConfig,
-    conditional::ValidatorCapture, origin::InstanceOrigin, pagination::PageCursor,
+    HttpTransport, REPEATED_PROVIDER_PAGE, ReqwestTransport, TransportConfig,
+    conditional::ValidatorCapture, pagination::PageCursor,
 };
 use shared_errors::Error;
 use shared_types::provider::*;
@@ -43,7 +40,6 @@ use crate::error::IpcError;
 use crate::pull_request_inbox_commands::ReconnectAccount;
 
 const MAX_CONNECTIONS: usize = 16;
-const CONNECT_PENDING_ACCOUNT: &str = "pending";
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
 pub(crate) const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not connected";
 pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
@@ -855,6 +851,12 @@ impl ProviderService {
             {
                 return Err(invalid("Provider account limit reached"));
             }
+            let publication = gitvane_core::provider_accounts::begin_oauth_publication(
+                &self.database,
+                &profile,
+                publication,
+            )
+            .await?;
             let retired_previous = retire_previous_session(&state, &account.connection_id).await?;
             let persist = Arc::clone(&connection);
             let database = Arc::clone(&self.database);
@@ -904,69 +906,23 @@ impl ProviderService {
         completion: SignInCompletion,
         transport: Arc<dyn HttpTransport>,
     ) -> Result<ProviderAccountView, Error> {
-        let kind = completion.kind;
-        let api = InstanceOrigin::parse(api_origin(kind))?;
-        let web = InstanceOrigin::parse(web_origin(kind))?;
-        let instance =
-            identity::ProviderInstance::new(kind, identity::Deployment::Cloud, api.clone(), web);
-        let pending = identity::AccountScope::new(
-            instance,
-            identity::AccountId::new(CONNECT_PENDING_ACCOUNT)?,
-        );
-        let token = completion.token.access.to_api_token()?;
-        let credential = BoundCredential::new(pending, api, AuthScheme::Bearer, token)?;
-        let (client, login) =
-            ApiClient::new(credential, Arc::clone(&transport))?.authenticate().await?;
-        let scope = client.scope().clone();
-        let prepared = OAuthSession::prepare(
-            OAuthSessionParts {
-                scope: scope.clone(),
-                config: OAuthClientConfig::new(kind, &completion.client_id)?,
-                grant: completion.grant,
-                scopes: scopes_for(kind, completion.scope_profile),
-                credentials: Arc::clone(&self.sessions.oauth_credentials),
-                metadata: Arc::clone(&self.sessions.metadata),
-                transport: Arc::clone(&transport),
-                clock: Arc::clone(&self.sessions.clock),
-                refresh_limiter: Arc::clone(&self.sessions.refresh_limiter),
-            },
-            completion.token,
-        )?;
-        let adapter = Adapter::for_kind(kind, client)?;
-        let version = adapter.verify_connection().await?;
-        let account = ProviderAccount {
-            connection_id: scope.id(),
-            kind,
-            deployment: ProviderDeployment::Cloud,
-            account_id: scope.account().as_str().to_owned(),
-            login,
-            api_origin: scope.instance().origin().canonical(),
-            web_origin: scope.instance().web_origin().canonical(),
-            server_version: version.release().map(str::to_string),
-        };
-        let session = Arc::new(prepared.session);
-        let credential = BoundCredential::new(
-            scope.clone(),
-            scope.instance().origin().clone(),
-            AuthScheme::Bearer,
-            prepared.token,
-        )?;
-        let client = ApiClient::new(credential, transport)?.with_session(session.clone())?;
-        let adapter = Adapter::for_kind(kind, client)?;
-        let profile = ProviderProfile {
-            account: account.clone(),
-            token_kind: ProviderTokenKind::OAuth,
-            proxy: None,
-            trusted_root_pem: None,
-            oauth: Some(prepared.record),
-        };
-        store::validate_provider_profile(&profile)?;
+        let prepared = gitvane_core::provider_accounts::prepare_oauth_connection(
+            completion,
+            transport,
+            &self.sessions,
+        )
+        .await?;
+        let account = prepared.account;
+        let profile = prepared.profile;
+        let scope = prepared.scope;
+        let envelope = prepared.envelope;
+        let publication = prepared.publication;
         let connection = Arc::new(Connection {
             account: account.clone(),
-            adapter,
+            adapter: prepared.adapter,
             verified: tokio::sync::Mutex::new(true),
             validators_seeded: tokio::sync::OnceCell::new(),
-            session: Some(session),
+            session: Some(prepared.session),
         });
         seed_validators(&self.sql, &connection).await?;
         let publication = {
@@ -976,26 +932,28 @@ impl ProviderService {
             {
                 return Err(invalid("Provider account limit reached"));
             }
-            store::preflight_provider_profile(&self.database, &profile)?;
-            let publication = completion.publication.acquire().await?;
             let retired_previous = retire_previous_session(&state, &account.connection_id).await?;
-            let database = Arc::clone(&self.database);
-            let credentials = Arc::clone(&self.sessions.oauth_credentials);
-            let envelope = prepared.envelope;
-            let saved = tokio::task::spawn_blocking(move || {
-                persist_profile_with_credential(&database, &profile, || {
-                    credentials.save(&scope, &envelope)
-                })
-            })
-            .await
-            .map_err(|_| {
-                invalid("Provider credential task failed; reconnect to inspect saved state")
-            })
-            .and_then(|saved| saved);
-            if let Err(error) = saved {
-                record_failed_save(&mut state, &account.connection_id, retired_previous, &error);
-                return Err(error);
-            }
+            let saved = gitvane_core::provider_accounts::publish_oauth_connection(
+                Arc::clone(&self.database),
+                Arc::clone(&self.sessions.oauth_credentials),
+                profile,
+                scope,
+                envelope,
+                publication,
+            )
+            .await;
+            let publication = match saved {
+                Ok(publication) => publication,
+                Err(error) => {
+                    record_failed_save(
+                        &mut state,
+                        &account.connection_id,
+                        retired_previous,
+                        &error,
+                    );
+                    return Err(error);
+                }
+            };
             install_connection(&mut state, Arc::clone(&connection));
             publication
         };

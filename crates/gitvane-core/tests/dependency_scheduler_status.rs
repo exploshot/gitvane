@@ -1,5 +1,6 @@
 use gitvane_core::dependency_corpus::{
-    AdvisorySchedulerStatus, ScheduledCorpusError, read_scheduled_snapshot,
+    AdvisorySchedulerStatus, ScheduledCorpusError, SchedulerRestoreState,
+    SchedulerUnavailableReason, read_scheduled_snapshot,
 };
 use serde_json::json;
 
@@ -40,4 +41,26 @@ fn scheduler_status_rejects_a_malformed_persisted_snapshot() {
     let malformed = json!({"generation":0,"outcome":null,"error":{"code":"not_found","message":"invalid","refusal":null}});
     store::put_scheduled_advisory_corpus_snapshot(&sql, &malformed).expect("persist snapshot");
     assert!(read_scheduled_snapshot::<SchedulerError>(&sql).is_err());
+}
+
+#[test]
+fn scheduler_restore_returns_typed_unavailable_for_missing_and_invalid_snapshots() {
+    let directory = tempfile::tempdir().expect("scheduler directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("shared store");
+    let missing = AdvisorySchedulerStatus::<SchedulerError>::restore_or_unavailable(&sql);
+    assert!(matches!(
+        missing.state,
+        SchedulerRestoreState::Unavailable(SchedulerUnavailableReason::MissingSnapshot)
+    ));
+    assert!(missing.status.latest().expect("missing status").is_none());
+
+    let malformed = json!({"generation":0,"outcome":null,"error":{"code":"not_found","message":"invalid","refusal":null}});
+    store::put_scheduled_advisory_corpus_snapshot(&sql, &malformed).expect("persist snapshot");
+    let invalid = AdvisorySchedulerStatus::<SchedulerError>::restore_or_unavailable(&sql);
+    assert!(matches!(
+        invalid.state,
+        SchedulerRestoreState::Unavailable(SchedulerUnavailableReason::RestoreFailed(detail))
+            if detail.contains("snapshot")
+    ));
+    assert!(invalid.status.latest().expect("invalid status").is_none());
 }

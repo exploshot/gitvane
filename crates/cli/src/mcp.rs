@@ -35,6 +35,10 @@ const INVALID_COMMAND: &str = "invalid command arguments";
 const INVALID_FRAME: &str = "invalid JSON-RPC frame";
 const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
 const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
+const RESOURCE_DIR_OVERRIDE: &str = "MCP tools cannot override the host resource directory";
+const RESOURCE_DIR_ARG: &str = "resource_dir";
+const RESOURCE_DIR_TOOLS: [&str; 3] =
+    ["review.local.check.run", "review.local.agent.capability", "review.local.agent.start"];
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
 const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [
@@ -160,6 +164,9 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
     let mut required = Vec::new();
     for arg in command.get_arguments() {
         let name = arg.get_id().as_str();
+        if RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG {
+            continue;
+        }
         if required_in_tool(tool, arg) {
             required.push(name.to_owned());
         }
@@ -704,6 +711,9 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     let mut options = Vec::new();
     let mut positionals = BTreeMap::new();
     for (name, value) in object {
+        if RESOURCE_DIR_TOOLS.contains(&tool.name.as_str()) && name == RESOURCE_DIR_ARG {
+            return Err(argument_error(RESOURCE_DIR_OVERRIDE));
+        }
         let arg = tool
             .command
             .get_arguments()
@@ -885,6 +895,32 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
     match Cli::try_parse_from(&argv) {
         Ok(cli) if overrides_global(&cli.global, global) => Err(validation(GLOBAL_OVERRIDE)),
         Ok(mut cli) => {
+            if RESOURCE_DIR_TOOLS.contains(&name) {
+                let overridden = match &cli.command {
+                    Command::Review { command: commands::ReviewCommand::Local { command } } => {
+                        matches!(
+                            command,
+                            commands::review_local::LocalCommand::Check {
+                                command: commands::review_local::CheckCommand::Run {
+                                    resource_dir: Some(_),
+                                    ..
+                                }
+                            } | commands::review_local::LocalCommand::Agent {
+                                command: commands::review_local::AgentReviewCommand::Capability {
+                                    resource_dir: Some(_)
+                                } | commands::review_local::AgentReviewCommand::Start {
+                                    resource_dir: Some(_),
+                                    ..
+                                }
+                            }
+                        )
+                    }
+                    _ => false,
+                };
+                if overridden {
+                    return Err(validation(RESOURCE_DIR_OVERRIDE));
+                }
+            }
             cli.preserve_diff_path_separator(&argv);
             Ok(cli)
         }

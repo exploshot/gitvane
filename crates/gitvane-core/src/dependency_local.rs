@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -104,17 +105,34 @@ pub fn analyze_pair(
     directory: &Path,
     settings: &DependencyInsightSettings,
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
+    validate_analysis_settings(scope, settings)?;
+    let (base, head) = read_at(repo_path, scope)?;
+    match_read_pair(directory, settings, &base, &head)
+}
+
+pub fn validate_analysis_settings(
+    scope: &DependencyAnalysisScope,
+    settings: &DependencyInsightSettings,
+) -> Result<()> {
     scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
     settings.validated()?;
     for ecosystem in &scope.ecosystems {
         settings.ecosystem_enabled(*ecosystem)?;
     }
-    let (base, head) = read_at(repo_path, scope)?;
+    Ok(())
+}
+
+pub fn match_read_pair(
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
     let mut corpus =
         store::advisory::AdvisoryStore::open_with_budget(directory, settings.corpus_budget_bytes)?;
     let mut state =
         store::advisory::StateConnection::open(&directory.join(store::SQL_DATABASE_FILE_NAME))?;
-    dependency_insights::matcher::match_pair(&mut corpus, &mut state, &base, &head, now_millis()?)
+    dependency_insights::matcher::match_pair(&mut corpus, &mut state, base, head, now_millis()?)
 }
 
 pub fn report(
@@ -151,6 +169,14 @@ pub fn insight(
 ) -> Result<DependencyInsight> {
     selector.validated()?;
     let (_, head) = analyze_pair(repo_path, scope, directory, settings)?;
+    select_insight(head, selector)
+}
+
+pub fn select_insight(
+    head: Vec<DependencyInsight>,
+    selector: &DependencyInsightSelector,
+) -> Result<DependencyInsight> {
+    selector.validated()?;
     dependency_insights::selection::select(head, selector)
 }
 
@@ -164,7 +190,14 @@ pub fn compare(
         return Err(invalid(BASE_REQUIRED));
     }
     let (base, head) = analyze_pair(repo_path, scope, directory, settings)?;
-    dependency_insights::compare::compare_dependencies(&base, &head)
+    compare_pair(&base, &head)
+}
+
+pub fn compare_pair(
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> Result<DependencyComparison> {
+    dependency_insights::compare::compare_dependencies(base, head)
 }
 
 pub fn corpus_status(
@@ -243,17 +276,49 @@ pub async fn scan(
     host_network_allowed: bool,
 ) -> Result<DependencyInsightReport> {
     require_online_with_host(settings, host_network_allowed)?;
-    let (_, mut head) = analyze_pair(repo_path, &scope, directory, settings)?;
-    let selected = visible_online_rows(&head, visible)?;
+    let (_, head) = analyze_pair(repo_path, &scope, directory, settings)?;
     let transport = providers::release::RegistryReleaseTransport::new(
         providers::release::ReqwestReleaseHttp::new()?,
     );
+    scan_rows(
+        scope,
+        head,
+        visible,
+        settings,
+        host_network_allowed,
+        &transport,
+        || async { configured_settings(state) },
+        || Ok(()),
+    )
+    .await
+}
+
+pub async fn scan_rows<F, Fut, C, E>(
+    scope: DependencyAnalysisScope,
+    mut head: Vec<DependencyInsight>,
+    visible: &[DependencyInsightSelector],
+    settings: &DependencyInsightSettings,
+    host_network_allowed: bool,
+    transport: &dyn providers::release::ReleaseTransport,
+    load_settings: F,
+    checkpoint: C,
+) -> std::result::Result<DependencyInsightReport, E>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = std::result::Result<DependencyInsightSettings, E>>,
+    C: Fn() -> std::result::Result<(), E>,
+    E: From<Error>,
+{
+    require_online_with_host(settings, host_network_allowed)?;
+    checkpoint()?;
+    let selected = visible_online_rows(&head, visible)?;
     let mut releases = BTreeMap::new();
     for (index, row) in head.iter_mut().enumerate() {
         if !selected.contains(&index) || row.identity.source != PackageSource::Registry {
             continue;
         }
-        let mut current = configured_settings(state)?;
+        checkpoint()?;
+        let mut current = load_settings().await?;
         require_online_with_host(&current, host_network_allowed)?;
         if host_network_allowed {
             current.offline_only = false;
@@ -268,15 +333,17 @@ pub async fn scan(
                     &row.identity,
                     &row.declared.raw,
                     row.resolved.as_ref().map(|resolved| resolved.version.as_str()),
-                    &transport,
+                    transport,
                 )
                 .await?;
+                checkpoint()?;
                 releases.insert(key, release.clone());
                 release
             }
         };
         row.releases = release;
     }
-    require_online_with_host(&configured_settings(state)?, host_network_allowed)?;
-    report(scope, head)
+    require_online_with_host(&load_settings().await?, host_network_allowed)?;
+    checkpoint()?;
+    Ok(report(scope, head)?)
 }

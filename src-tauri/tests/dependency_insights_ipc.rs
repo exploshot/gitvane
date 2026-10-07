@@ -495,7 +495,7 @@ async fn configured_private_names_never_reach_release_transport_and_report_stays
 
 #[test]
 fn release_result_cache_is_keyed_by_constraint_and_installed_version() {
-    use ngg::dependency_insights_commands::implementation::release_cache_key;
+    use gitvane_core::dependency_local::release_cache_key;
     use shared_types::{Ecosystem, ResolvedVersion};
     let documents = BTreeMap::from([(
         "package.json".to_owned(),

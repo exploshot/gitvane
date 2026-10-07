@@ -1,6 +1,6 @@
 pub use gitvane_core::dependency_corpus::AdvisoryCorpusSync;
+pub use gitvane_core::dependency_corpus::{SchedulerRestoreState, SchedulerUnavailableReason};
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -47,16 +47,31 @@ impl From<gitvane_core::dependency_corpus::ScheduledCorpusSnapshot<ScheduledCorp
     }
 }
 
-#[derive(Default)]
 pub struct AdvisorySchedulerStatus {
     inner: gitvane_core::dependency_corpus::AdvisorySchedulerStatus<ScheduledCorpusError>,
+    restore_state: SchedulerRestoreState,
+}
+
+impl Default for AdvisorySchedulerStatus {
+    fn default() -> Self {
+        Self {
+            inner: gitvane_core::dependency_corpus::AdvisorySchedulerStatus::default(),
+            restore_state: SchedulerRestoreState::Unavailable(
+                SchedulerUnavailableReason::MissingSnapshot,
+            ),
+        }
+    }
 }
 
 impl AdvisorySchedulerStatus {
-    pub fn from_store(store: &store::SqlStore) -> shared_errors::Result<Self> {
-        Ok(Self {
-            inner: gitvane_core::dependency_corpus::AdvisorySchedulerStatus::from_store(store)?,
-        })
+    pub fn from_store(store: &store::SqlStore) -> Self {
+        let restored =
+            gitvane_core::dependency_corpus::AdvisorySchedulerStatus::restore_or_unavailable(store);
+        Self { inner: restored.status, restore_state: restored.state }
+    }
+
+    pub fn restore_state(&self) -> &SchedulerRestoreState {
+        &self.restore_state
     }
 
     pub fn latest(&self) -> shared_errors::Result<Option<ScheduledCorpusSnapshot>> {
@@ -127,12 +142,7 @@ pub fn require_online(settings: &DependencyInsightSettings) -> shared_errors::Re
 async fn settings() -> Result<DependencyInsightSettings, IpcError> {
     let store = Arc::clone(&service()?.settings);
     dispatch::run_git_operation(GitOperationKind::Read, move || {
-        let settings = match store::get_app_settings(&store)? {
-            Some(settings) => settings.dependency_insights,
-            None => DependencyInsightSettings::default(),
-        };
-        settings.validated()?;
-        Ok(settings)
+        gitvane_core::dependency_local::configured_settings(&store)
     })
     .await
 }
@@ -149,12 +159,9 @@ async fn analyze_pair(
     scope: DependencyAnalysisScope,
     request: &RequestGeneration,
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>), IpcError> {
-    scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
     let settings = settings().await?;
+    gitvane_core::dependency_local::validate_analysis_settings(&scope, &settings)?;
     requests().checkpoint(request)?;
-    for ecosystem in &scope.ecosystems {
-        settings.ecosystem_enabled(*ecosystem)?;
-    }
     let read_scope = scope.clone();
     let (base, head) = match repository {
         DependencyRepositoryAccess::Local(repo_path) => {
@@ -169,13 +176,7 @@ async fn analyze_pair(
     requests().checkpoint(request)?;
     let directory = service()?.directory.clone();
     let result = dispatch::run_git_operation(GitOperationKind::Read, move || {
-        let mut corpus = store::advisory::AdvisoryStore::open_with_budget(
-            &directory,
-            settings.corpus_budget_bytes,
-        )?;
-        let mut state =
-            store::advisory::StateConnection::open(&directory.join(store::SQL_DATABASE_FILE_NAME))?;
-        ::dependency_insights::matcher::match_pair(&mut corpus, &mut state, &base, &head, now()?)
+        gitvane_core::dependency_local::match_read_pair(&directory, &settings, &base, &head)
     })
     .await?;
     requests().checkpoint(request)?;
@@ -207,7 +208,7 @@ pub(crate) async fn get_dependency_insight_impl(
 ) -> Result<DependencyInsight, IpcError> {
     selector.validated()?;
     let (_, head) = analyze_pair(repository, scope, &request).await?;
-    let row = ::dependency_insights::selection::select(head, &selector)?;
+    let row = gitvane_core::dependency_local::select_insight(head, &selector)?;
     requests().checkpoint(&request)?;
     Ok(row)
 }
@@ -221,7 +222,7 @@ pub(crate) async fn compare_dependencies_impl(
         return Err(invalid(BASE_REQUIRED).into());
     }
     let (base, head) = analyze_pair(repository, scope, &request).await?;
-    let result = ::dependency_insights::compare::compare_dependencies(&base, &head)?;
+    let result = gitvane_core::dependency_local::compare_pair(&base, &head)?;
     requests().checkpoint(&request)?;
     Ok(result)
 }
@@ -235,49 +236,21 @@ pub(crate) async fn scan_dependencies_online_impl(
     let configured = settings().await?;
     require_online(&configured)?;
     requests().checkpoint(&request)?;
-    let (_, mut head) = analyze_pair(repository, scope.clone(), &request).await?;
-    let selected = visible_online_rows(&head, &visible)?;
+    let (_, head) = analyze_pair(repository, scope.clone(), &request).await?;
     let transport = providers::release::RegistryReleaseTransport::new(
         providers::release::ReqwestReleaseHttp::new()?,
     );
-    let mut releases = BTreeMap::new();
-    for (index, row) in head.iter_mut().enumerate() {
-        if !selected.contains(&index) || row.identity.source != PackageSource::Registry {
-            continue;
-        }
-        requests().checkpoint(&request)?;
-        let configured = settings().await?;
-        require_online(&configured)?;
-        requests().checkpoint(&request)?;
-        let key = release_cache_key(row);
-        let release = match releases.get(&key) {
-            Some(release) => Clone::clone(release),
-            None => {
-                let release = providers::release::lookup_release(
-                    &configured,
-                    &row.identity,
-                    &row.declared.raw,
-                    row.resolved.as_ref().map(|resolved| resolved.version.as_str()),
-                    &transport,
-                )
-                .await?;
-                requests().checkpoint(&request)?;
-                releases.insert(key, release.clone());
-                release
-            }
-        };
-        row.releases = release;
-    }
-    require_online(&settings().await?)?;
-    requests().checkpoint(&request)?;
-    Ok(report(scope, head)?)
-}
-
-pub fn visible_online_rows(
-    insights: &[DependencyInsight],
-    visible: &[DependencyInsightSelector],
-) -> shared_errors::Result<Vec<usize>> {
-    gitvane_core::dependency_local::visible_online_rows(insights, visible)
+    gitvane_core::dependency_local::scan_rows(
+        scope,
+        head,
+        &visible,
+        &configured,
+        false,
+        &transport,
+        || async { settings().await },
+        || requests().checkpoint(&request).map_err(IpcError::from),
+    )
+    .await
 }
 
 pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, IpcError> {
@@ -421,8 +394,4 @@ pub fn with_configured_corpus_budget(
 ) -> SyncAdvisoryCorpusRequest {
     request.budget_bytes = configured.corpus_budget_bytes;
     request
-}
-
-pub fn release_cache_key(row: &DependencyInsight) -> (Ecosystem, String, String, Option<String>) {
-    gitvane_core::dependency_local::release_cache_key(row)
 }

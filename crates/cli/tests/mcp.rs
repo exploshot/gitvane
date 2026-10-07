@@ -190,6 +190,46 @@ fn mcp_advertises_local_review_quality_and_dependency_tools() {
     }
 }
 
+#[test]
+fn mcp_rejects_resource_directory_overrides_for_host_sidecars() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("MCP tools");
+    assert!(tools.len() >= 3);
+    for name in
+        ["review.local.check.run", "review.local.agent.capability", "review.local.agent.start"]
+    {
+        let tool = tools.iter().find(|tool| tool["name"] == name).expect("local review tool");
+        assert!(tool["inputSchema"]["properties"]["resource_dir"].is_null());
+        let rejected = server.send(&json!({
+            "jsonrpc":"2.0", "id":2, "method":"tools/call",
+            "params":{"name":name,"arguments":{"resource_dir":fixture.path}}
+        }));
+        assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .expect("typed rejection")
+                .contains("host resource directory")
+        );
+    }
+    let nested = take(
+        &mut server,
+        3,
+        &["review", "local", "agent", "capability", "--resource-dir=/tmp/untrusted"],
+    );
+    assert_eq!(nested["result"]["isError"], true, "{nested}");
+    assert_failure(&nested["result"]["structuredContent"], "validation", "invalid_input");
+    assert!(
+        nested["result"]["structuredContent"]["message"]
+            .as_str()
+            .expect("typed nested rejection")
+            .contains("host resource directory")
+    );
+    assert_no_lease(&fixture.path);
+}
+
 fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<String>) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());

@@ -50,6 +50,21 @@ pub struct AdvisorySchedulerStatus<E> {
     latest: StdMutex<Option<ScheduledCorpusSnapshot<E>>>,
 }
 
+pub enum SchedulerRestoreState {
+    Available,
+    Unavailable(SchedulerUnavailableReason),
+}
+
+pub enum SchedulerUnavailableReason {
+    MissingSnapshot,
+    RestoreFailed(String),
+}
+
+pub struct RestoredSchedulerStatus<E> {
+    pub status: AdvisorySchedulerStatus<E>,
+    pub state: SchedulerRestoreState,
+}
+
 impl<E> Default for AdvisorySchedulerStatus<E> {
     fn default() -> Self {
         Self { latest: StdMutex::new(None) }
@@ -87,6 +102,28 @@ impl<E: Clone> AdvisorySchedulerStatus<E> {
 impl<E: Clone + DeserializeOwned> AdvisorySchedulerStatus<E> {
     pub fn from_store(store: &store::SqlStore) -> shared_errors::Result<Self> {
         Ok(Self { latest: StdMutex::new(read_scheduled_snapshot(store)?) })
+    }
+
+    pub fn restore_or_unavailable(store: &store::SqlStore) -> RestoredSchedulerStatus<E> {
+        let restored =
+            Self::from_store(store).and_then(|status| Ok((status.latest()?.is_some(), status)));
+        match restored {
+            Ok((true, status)) => {
+                RestoredSchedulerStatus { status, state: SchedulerRestoreState::Available }
+            }
+            Ok((false, _)) => RestoredSchedulerStatus {
+                status: Self::default(),
+                state: SchedulerRestoreState::Unavailable(
+                    SchedulerUnavailableReason::MissingSnapshot,
+                ),
+            },
+            Err(error) => RestoredSchedulerStatus {
+                status: Self::default(),
+                state: SchedulerRestoreState::Unavailable(
+                    SchedulerUnavailableReason::RestoreFailed(error.to_string()),
+                ),
+            },
+        }
     }
 }
 

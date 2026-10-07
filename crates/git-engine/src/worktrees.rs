@@ -1501,13 +1501,7 @@ fn reconcile_recorded_removal_quarantine(
     provenance: &RemovalProvenance,
     quarantine: &RemovalQuarantine,
 ) -> std::io::Result<crate::staged_directory_removal::QuarantineReconciliation> {
-    let identity = crate::staged_directory_removal::StagedQuarantineIdentity {
-        staged: (quarantine.staging_device, quarantine.staging_inode),
-        quarantine: (quarantine.quarantine_device, quarantine.quarantine_inode),
-        stage_token: quarantine.stage_token_identity,
-        sidecar: quarantine.sidecar_identity,
-        holder: quarantine.holder.clone(),
-    };
+    let identity = recorded_quarantine_identity(quarantine);
     crate::staged_directory_removal::reconcile_staged_directory_quarantine(
         &provenance.staging_directory,
         &quarantine.path,
@@ -1520,6 +1514,19 @@ fn reconcile_recorded_removal_quarantine(
             record_removal_quarantine(marker, provenance, &quarantine.path, recorded)
         },
     )
+}
+
+#[cfg(unix)]
+fn recorded_quarantine_identity(
+    quarantine: &RemovalQuarantine,
+) -> crate::staged_directory_removal::StagedQuarantineIdentity {
+    crate::staged_directory_removal::StagedQuarantineIdentity {
+        staged: (quarantine.staging_device, quarantine.staging_inode),
+        quarantine: (quarantine.quarantine_device, quarantine.quarantine_inode),
+        stage_token: quarantine.stage_token_identity,
+        sidecar: quarantine.sidecar_identity,
+        holder: quarantine.holder.clone(),
+    }
 }
 
 #[cfg(unix)]
@@ -2061,7 +2068,12 @@ fn quarantine_provenance_is_verifiable(
             return Ok(true);
         }
     }
-    Ok(false)
+    crate::staged_directory_removal::recorded_token_only_quarantine_is_verifiable(
+        staged,
+        &quarantine.path,
+        &recorded_quarantine_identity(quarantine),
+    )
+    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))
 }
 
 fn validated_removal_provenance_at(

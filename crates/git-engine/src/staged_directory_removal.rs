@@ -1180,6 +1180,59 @@ pub enum QuarantineReconciliation {
 }
 
 #[cfg(unix)]
+pub(crate) fn recorded_token_only_quarantine_is_verifiable(
+    staged: &Path,
+    quarantine: &Path,
+    expected: &StagedQuarantineIdentity,
+) -> io::Result<bool> {
+    let Some(holder) = &expected.holder else {
+        return Ok(false);
+    };
+    let Some(token_identity) = expected.stage_token else {
+        return Ok(false);
+    };
+    let parent_path = staged.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if quarantine.parent() != Some(parent_path) || holder.path.parent() != Some(parent_path) {
+        return Ok(false);
+    }
+    let staged_name = staged.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let quarantine_name = quarantine.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let holder_name = holder.path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let parent = match open(parent_path, flags, Mode::empty()) {
+        Ok(parent) => parent,
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    match statat(&parent, staged_name, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => {}
+        Ok(_) | Err(Errno::NOTDIR | Errno::LOOP) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    }
+    let holder_directory = match openat(&parent, holder_name, flags, Mode::empty()) {
+        Ok(directory) => directory,
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let holder_metadata = fstat(&holder_directory).map_err(io::Error::from)?;
+    if (holder_metadata.st_dev, holder_metadata.st_ino) != holder.identity
+        || !directory_is_empty(&holder_directory)?
+    {
+        return Ok(false);
+    }
+    let quarantine_directory = match openat(&parent, quarantine_name, flags, Mode::empty()) {
+        Ok(directory) => directory,
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let quarantine_metadata = fstat(&quarantine_directory).map_err(io::Error::from)?;
+    if (quarantine_metadata.st_dev, quarantine_metadata.st_ino) != expected.quarantine {
+        return Ok(false);
+    }
+    token_only_quarantine(&quarantine_directory, staged_name, token_identity)
+}
+
+#[cfg(unix)]
 pub fn reconcile_staged_directory_quarantine(
     staged: &Path,
     quarantine: &Path,
@@ -1238,6 +1291,74 @@ pub fn reconcile_staged_directory_quarantine_with(
                     Ok(metadata) if (metadata.st_dev, metadata.st_ino) == expected.quarantine => {
                         if !directory_is_empty(&directory)? {
                             return Ok(QuarantineReconciliation::Unrecovered);
+                        }
+                        match statat(&parent, staged_name, AtFlags::SYMLINK_NOFOLLOW) {
+                            Err(Errno::NOENT) => {
+                                let Some(token_identity) = expected.stage_token else {
+                                    return Ok(QuarantineReconciliation::Unrecovered);
+                                };
+                                let quarantine_directory =
+                                    match openat(&parent, quarantine_name, flags, Mode::empty()) {
+                                        Ok(directory) => directory,
+                                        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => {
+                                            return Ok(QuarantineReconciliation::Unrecovered);
+                                        }
+                                        Err(error) => return Err(error.into()),
+                                    };
+                                let bound =
+                                    fstat(&quarantine_directory).map_err(io::Error::from)?;
+                                if (bound.st_dev, bound.st_ino) != expected.quarantine
+                                    || !token_only_quarantine(
+                                        &quarantine_directory,
+                                        staged_name,
+                                        token_identity,
+                                    )?
+                                    || !directory_identity_matches(
+                                        &parent,
+                                        holder_name,
+                                        holder.identity,
+                                    )?
+                                    || !directory_identity_matches(
+                                        &parent,
+                                        quarantine_name,
+                                        expected.quarantine,
+                                    )?
+                                {
+                                    return Ok(QuarantineReconciliation::Unrecovered);
+                                }
+                                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                                let moved = rustix::fs::renameat_with(
+                                    &parent,
+                                    quarantine_name,
+                                    &directory,
+                                    quarantine_name,
+                                    rustix::fs::RenameFlags::NOREPLACE,
+                                );
+                                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                                let moved: Result<(), Errno> = Err(Errno::NOSYS);
+                                match moved {
+                                    Ok(()) => {}
+                                    Err(Errno::NOENT | Errno::EXIST | Errno::NOTDIR) => {
+                                        return Ok(QuarantineReconciliation::Unrecovered);
+                                    }
+                                    Err(error) => return Err(error.into()),
+                                }
+                                return reconcile_quarantine_in_holder(
+                                    &parent,
+                                    parent_path,
+                                    staged_name,
+                                    quarantine_name,
+                                    provenance_name,
+                                    &directory,
+                                    holder_name,
+                                    expected,
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(Errno::NOTDIR | Errno::LOOP) => {
+                                return Ok(QuarantineReconciliation::Unrecovered);
+                            }
+                            Err(error) => return Err(error.into()),
                         }
                         if !directory_identity_matches(&parent, holder_name, holder.identity)? {
                             return Ok(QuarantineReconciliation::Unrecovered);
@@ -1455,6 +1576,33 @@ fn directory_is_empty(directory: &OwnedFd) -> io::Result<bool> {
         let entry = entry.map_err(io::Error::from)?;
         let name = entry.file_name();
         if name.to_bytes() != CURRENT_DIRECTORY_ENTRY && name.to_bytes() != PARENT_DIRECTORY_ENTRY {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn token_only_quarantine(
+    directory: &OwnedFd,
+    staged_name: &OsStr,
+    token_identity: (u64, u64),
+) -> io::Result<bool> {
+    if !provenance_matches_with_identity(
+        directory,
+        QUARANTINE_STAGE_TOKEN_FILE,
+        staged_name,
+        Some(token_identity),
+    )? {
+        return Ok(false);
+    }
+    for entry in Dir::read_from(directory).map_err(io::Error::from)? {
+        let entry = entry.map_err(io::Error::from)?;
+        let name = entry.file_name();
+        if name.to_bytes() != CURRENT_DIRECTORY_ENTRY
+            && name.to_bytes() != PARENT_DIRECTORY_ENTRY
+            && name != OsStr::new(QUARANTINE_STAGE_TOKEN_FILE)
+        {
             return Ok(false);
         }
     }

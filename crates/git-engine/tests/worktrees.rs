@@ -1345,6 +1345,75 @@ fn prune_recovers_after_crash_with_quarantine_in_recorded_holder() {
 
 #[cfg(unix)]
 #[test]
+fn prune_recovers_removed_stage_after_holder_recorded_before_quarantine_move() {
+    let fixture = build_fixture("prune-holder-recorded-before-quarantine-move");
+    let checkout = fixture.path.join(FEATURE_WORKTREE_PATH);
+    let staging_root = fixture.path.join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    let staged = std::fs::metadata(&stage).unwrap();
+    let quarantine = tempfile::Builder::new()
+        .prefix(STAGED_DELETE_QUARANTINE_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let quarantined = std::fs::metadata(&quarantine).unwrap();
+    let stage_token = quarantine.join(QUARANTINE_STAGE_TOKEN_FILE);
+    std::fs::write(&stage_token, token).unwrap();
+    let stage_token_metadata = std::fs::metadata(&stage_token).unwrap();
+    let holder = tempfile::Builder::new()
+        .prefix(git_engine::staged_directory_removal::QUARANTINE_CLEANUP_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let holder_metadata = std::fs::metadata(&holder).unwrap();
+    std::fs::remove_dir_all(&stage).unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(token);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": fixture.repo.commondir().canonicalize().unwrap(),
+            "original_checkout": checkout,
+            "admin": admin,
+            "staging_directory": stage,
+            "token": token,
+            "quarantine": {
+                "path": quarantine,
+                "staging_device": staged.dev(),
+                "staging_inode": staged.ino(),
+                "quarantine_device": quarantined.dev(),
+                "quarantine_inode": quarantined.ino(),
+                "stage_token_identity": [stage_token_metadata.dev(), stage_token_metadata.ino()],
+                "holder": {
+                    "path": holder,
+                    "identity": [holder_metadata.dev(), holder_metadata.ino()],
+                },
+            },
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(!marker.exists());
+    assert!(!holder.exists());
+    assert!(!quarantine.exists());
+    assert!(!stage.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn reconciliation_completes_removed_stage_with_token_inside_recorded_holder() {
     let root = tempfile::tempdir().unwrap();
     let stage = tempfile::Builder::new()

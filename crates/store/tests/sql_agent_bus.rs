@@ -44,6 +44,7 @@ const ACKED_STATE: &str = "acked";
 const CORRUPT_ACKED_AT_MS: i64 = -1;
 const RETENTION_CUTOFF_MS: i64 = BASE_TIME + 1;
 const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
+const PAGE_OPERATION: &str = "store_bus_page";
 
 #[test]
 fn binding_run_principal_requires_live_fence_and_owner() {
@@ -438,6 +439,61 @@ fn corrupt_acknowledged_delivery_is_rejected_after_reopen() {
         runtime.block_on(reopened.read_bus_delivery(RECIPIENT_ID.to_owned(), delivery_id));
     assert!(matches!(delivery, Err(Error::Store { .. })));
     runtime.block_on(reopened.close()).expect("close SQL worker");
+}
+
+#[test]
+fn bus_page_rejects_corrupt_acknowledged_receipt_after_reopen() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let runtime = runtime();
+    let worker = worker(&directory, &clock);
+    let (_, delivery_id) = acknowledged_gui_delivery(&worker, &runtime);
+    let valid_page = runtime
+        .block_on(worker.bus_page(RECIPIENT_ID.to_owned(), 0, EXPECTED_ONE as u32))
+        .expect("page acknowledged delivery");
+    assert_eq!(valid_page.len(), EXPECTED_ONE as usize);
+    assert_eq!(valid_page[0].state, ACKED_STATE);
+    runtime.block_on(worker.close()).expect("close SQL worker");
+    drop(worker);
+
+    let changed = diesel::sql_query("UPDATE bus_deliveries SET acked_at_ms = NULL WHERE id = ?")
+        .bind::<diesel::sql_types::Text, _>(&delivery_id)
+        .execute(&mut open(&directory))
+        .expect("corrupt acknowledged receipt");
+    assert_eq!(changed, EXPECTED_ONE as usize);
+
+    let reopened = self::worker(&directory, &clock);
+    let page = runtime.block_on(reopened.bus_page(RECIPIENT_ID.to_owned(), 0, EXPECTED_ONE as u32));
+    assert!(matches!(page, Err(Error::Store { operation: PAGE_OPERATION, .. })));
+    runtime.block_on(reopened.close()).expect("close SQL worker");
+}
+
+#[test]
+fn retention_rejects_missing_ack_timestamp_after_reopen_without_deleting_receipt() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let clock = Arc::new(TestClock::new(BASE_TIME));
+    let runtime = runtime();
+    let worker = worker(&directory, &clock);
+    let (_, delivery_id) = acknowledged_gui_delivery(&worker, &runtime);
+    runtime.block_on(worker.close()).expect("close SQL worker");
+    drop(worker);
+
+    let changed = diesel::sql_query("UPDATE bus_deliveries SET acked_at_ms = NULL WHERE id = ?")
+        .bind::<diesel::sql_types::Text, _>(&delivery_id)
+        .execute(&mut open(&directory))
+        .expect("corrupt acknowledged receipt");
+    assert_eq!(changed, EXPECTED_ONE as usize);
+
+    let reopened = self::worker(&directory, &clock);
+    let swept = runtime.block_on(reopened.sweep_bus_retention(RETENTION_CUTOFF_MS));
+    assert!(matches!(swept, Err(Error::Store { operation: RETENTION_OPERATION, .. })));
+    runtime.block_on(reopened.close()).expect("close SQL worker");
+
+    let mut connection = open(&directory);
+    assert_eq!(table_count(&mut connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
 }
 
 #[test]

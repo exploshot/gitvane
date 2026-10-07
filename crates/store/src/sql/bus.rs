@@ -766,6 +766,8 @@ struct PageRow {
     kind: String,
     #[diesel(sql_type = Text)]
     state: String,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    acked_at_ms: Option<i64>,
     #[diesel(sql_type = BigInt)]
     sent_at_ms: i64,
     #[diesel(sql_type = BigInt)]
@@ -1251,7 +1253,7 @@ fn load_bus_page(
     limit: u32,
     held_only: bool,
 ) -> Result<Vec<StoredBusPageRow>> {
-    let rows = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.kind, d.state, m.sent_at_ms, m.seq FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND m.seq > ? AND ((? = 1 AND d.state = 'held') OR (? = 0 AND (d.state != 'held' OR d.recipient_id = ?))) ORDER BY m.seq LIMIT ?")
+    let rows = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.kind, d.state, d.acked_at_ms, m.sent_at_ms, m.seq FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE d.recipient_id = ? AND m.seq > ? AND ((? = 1 AND d.state = 'held') OR (? = 0 AND (d.state != 'held' OR d.recipient_id = ?))) ORDER BY m.seq LIMIT ?")
         .bind::<Text, _>(recipient_id)
         .bind::<BigInt, _>(after_seq)
         .bind::<Integer, _>(i32::from(held_only))
@@ -1262,6 +1264,7 @@ fn load_bus_page(
         .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
     rows.into_iter()
         .map(|row| {
+            validate_delivery_receipt(&row.state, row.acked_at_ms, PAGE_OPERATION)?;
             Ok(StoredBusPageRow {
                 delivery_id: row.delivery_id,
                 message_id: row.message_id,
@@ -1390,6 +1393,14 @@ pub(crate) fn sweep_bus_retention(
     cutoff_ms: i64,
 ) -> Result<StoredBusRetentionOutcome> {
     write_transaction(connection, RETENTION_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
+        let invalid_receipt = diesel::sql_query("SELECT d.recipient_id, d.state, d.acked_at_ms FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id WHERE m.sent_at_ms < ? AND ((d.state = 'acked' AND (d.acked_at_ms IS NULL OR d.acked_at_ms < 0)) OR (d.state != 'acked' AND d.acked_at_ms IS NOT NULL) OR d.state NOT IN ('pending', 'held', 'leased', 'acked', 'dead', 'refused')) LIMIT 1")
+            .bind::<BigInt, _>(cutoff_ms)
+            .get_result::<RetentionReceiptRow>(connection)
+            .optional()
+            .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
+        if let Some(receipt) = invalid_receipt {
+            validate_delivery_receipt(&receipt.state, receipt.acked_at_ms, RETENTION_OPERATION)?;
+        }
         let receipts = diesel::sql_query("SELECT recipient_id, state, acked_at_ms FROM bus_deliveries WHERE message_id IN (SELECT m.id FROM bus_messages m WHERE m.sent_at_ms < ? AND EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id) AND NOT EXISTS (SELECT 1 FROM bus_deliveries d WHERE d.message_id = m.id AND (d.state IN ('pending', 'held', 'leased', 'dead') OR (d.state = 'acked' AND (d.acked_at_ms IS NULL OR d.acked_at_ms >= ?)))) AND NOT EXISTS (SELECT 1 FROM bus_messages child WHERE child.parent_message_id = m.id) ORDER BY m.seq LIMIT ?)")
         .bind::<BigInt, _>(cutoff_ms)
         .bind::<BigInt, _>(cutoff_ms)

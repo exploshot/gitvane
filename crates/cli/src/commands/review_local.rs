@@ -1,0 +1,349 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use clap::Subcommand;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use shared_errors::{AgentRunError, Error};
+use shared_types::local_agent_review::{
+    ListLocalAgentReviewsRequest, LocalAgentReviewAvailability, LocalAgentReviewListOutcome,
+    LocalAgentReviewOutcome, LocalAgentSuggestionOutcome, SettleLocalAgentSuggestionRequest,
+    StartLocalAgentReviewRequest,
+};
+use shared_types::{
+    AdvanceLocalPullRequestHeadRequest, GetLatestLocalCheckRunRequest,
+    MergeLocalPullRequestRequest, ReadLocalPullRequestDiffRequest, ResolveLocalReviewThreadRequest,
+    RunLocalChecksRequest,
+};
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_run_microvm::MicroVmBundle;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
+use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
+use workspace_runtime::local_review_quality;
+
+use crate::data_dir;
+use crate::reply::{Failure, Output};
+use crate::target::{Local, Target};
+use crate::views;
+
+const INVALID_REQUEST: &str = "local review request is invalid";
+const REPOSITORY_MISMATCH: &str = "local review request targets a different repository";
+const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
+const LOCAL_CHECK_VM_UNAVAILABLE: &str = "local check microVM unavailable";
+const HUMAN_OUTPUT_BYTES: usize = 32_768;
+const ADVANCE_COMMAND: &str = "review.local.advance";
+const MERGE_COMMAND: &str = "review.local.merge";
+const DIFF_COMMAND: &str = "review.local.diff";
+const THREAD_RESOLVE_COMMAND: &str = "review.local.thread-resolve";
+const CHECK_RUN_COMMAND: &str = "review.local.check.run";
+const CHECK_LATEST_COMMAND: &str = "review.local.check.latest";
+const AGENT_CAPABILITY_COMMAND: &str = "review.local.agent.capability";
+const AGENT_START_COMMAND: &str = "review.local.agent.start";
+const AGENT_LIST_COMMAND: &str = "review.local.agent.list";
+const AGENT_SETTLE_COMMAND: &str = "review.local.agent.settle";
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum LocalCommand {
+    #[command(about = "Advance a local pull request head from a JSON request")]
+    Advance {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        request: String,
+    },
+    #[command(about = "Merge a local pull request after checks and review gates")]
+    Merge {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        request: String,
+    },
+    #[command(about = "Read the pinned diff of a local pull request")]
+    Diff {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        request: String,
+    },
+    #[command(about = "Resolve or reopen a local review thread")]
+    ThreadResolve {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        request: String,
+    },
+    #[command(about = "Run or inspect local checks")]
+    Check {
+        #[command(subcommand)]
+        command: CheckCommand,
+    },
+    #[command(about = "Run and inspect local agent reviews")]
+    Agent {
+        #[command(subcommand)]
+        command: AgentReviewCommand,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum CheckCommand {
+    #[command(about = "Run configured local checks")]
+    Run {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        request: String,
+        #[arg(long, value_name = "DIRECTORY")]
+        resource_dir: Option<PathBuf>,
+    },
+    #[command(about = "Read the latest local check run")]
+    Latest {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        request: String,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum AgentReviewCommand {
+    #[command(about = "Show whether an isolated local reviewer is available")]
+    Capability,
+    #[command(about = "Start a local agent review")]
+    Start {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        request: String,
+    },
+    #[command(about = "List local agent reviews")]
+    List {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        request: String,
+    },
+    #[command(about = "Accept or reject a local agent suggestion")]
+    Settle {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        request: String,
+    },
+}
+
+#[derive(Serialize)]
+struct OperationResult<'a, T: Serialize> {
+    operation: &'static str,
+    data: &'a T,
+}
+
+fn output<T: Serialize>(
+    command: &'static str,
+    operation: &'static str,
+    value: &T,
+) -> Result<Output, Failure> {
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    let text = views::sanitize(&text).chars().take(HUMAN_OUTPUT_BYTES).collect();
+    Output::new(command, &OperationResult { operation, data: value }, text)
+}
+
+fn parse<T: DeserializeOwned>(value: &str) -> Result<T, Error> {
+    let mut deserializer = serde_json::Deserializer::from_str(value);
+    let request = serde_path_to_error::deserialize(&mut deserializer)
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_REQUEST}: {error}") })?;
+    deserializer
+        .end()
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_REQUEST}: {error}") })?;
+    Ok(request)
+}
+
+fn repository(local: &Local) -> Result<&str, Error> {
+    local
+        .path()
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })
+}
+
+fn check_repository(local: &Local, requested: &str) -> Result<(), Error> {
+    let requested = std::path::Path::new(requested)
+        .canonicalize()
+        .map_err(|_| Error::RepositoryPathUnavailable { path: requested.into() })?;
+    if requested.as_path() != local.path() {
+        return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
+    }
+    Ok(())
+}
+
+fn sql() -> Result<Arc<store::SqlStore>, Error> {
+    Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))
+}
+
+fn services(local: &Local, store: Arc<store::SqlStore>) -> Result<RunServices, Error> {
+    let registry = store.load_configured_account_registry()?;
+    let leases = agents::LeaseService::new(
+        DEFAULT_RUN_CAPACITY,
+        Arc::new(agents::SystemLeaseClock::default()),
+    )
+    .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let service = if registry.accounts().is_empty() {
+        RunServices::new_isolated_no_accounts(
+            local.scope(),
+            store,
+            GitScheduler::default(),
+            Arc::new(leases),
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::from_host_environment(),
+        )?
+    } else {
+        RunServices::new_isolated(
+            local.scope(),
+            store,
+            GitScheduler::default(),
+            Arc::new(leases),
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::from_host_environment(),
+        )?
+    };
+    Ok(service.with_history_root(data_dir::app_data_dir()?))
+}
+
+pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failure> {
+    let local = target.local()?;
+    match command {
+        LocalCommand::Advance { request } => {
+            let request: AdvanceLocalPullRequestHeadRequest = parse(&request)?;
+            check_repository(local, &request.repository_path)?;
+            let sql = sql()?;
+            let result = local
+                .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
+                    context.checkpoint()?;
+                    gitvane_core::stack_journal::block_on(local_review_quality::advance(
+                        &path,
+                        sql.as_ref(),
+                        request,
+                        git_engine::GitEnvironmentPolicy::HonourCaller,
+                    ))
+                })
+                .await?;
+            output(ADVANCE_COMMAND, "advance", &result)
+        }
+        LocalCommand::Merge { request } => {
+            let request: MergeLocalPullRequestRequest = parse(&request)?;
+            check_repository(local, &request.repository_path)?;
+            let sql = sql()?;
+            let common = local.common_directory().to_path_buf();
+            let result = local
+                .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
+                    context.checkpoint()?;
+                    gitvane_core::stack_journal::block_on(local_review_quality::merge(
+                        &path,
+                        &common,
+                        sql.as_ref(),
+                        request,
+                        git_engine::GitEnvironmentPolicy::HonourCaller,
+                    ))
+                })
+                .await?;
+            output(MERGE_COMMAND, "merge", &result)
+        }
+        LocalCommand::Diff { request } => {
+            let request: ReadLocalPullRequestDiffRequest = parse(&request)?;
+            check_repository(local, &request.repository_path)?;
+            let result = local_review_quality::diff(local.path(), request)?;
+            output(DIFF_COMMAND, "diff", &result)
+        }
+        LocalCommand::ThreadResolve { request } => {
+            let request: ResolveLocalReviewThreadRequest = parse(&request)?;
+            check_repository(local, &request.repository_path)?;
+            let sql = sql()?;
+            let result = local
+                .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
+                    context.checkpoint()?;
+                    gitvane_core::stack_journal::block_on(local_review_quality::resolve_thread(
+                        &path,
+                        sql.as_ref(),
+                        request,
+                        git_engine::GitEnvironmentPolicy::HonourCaller,
+                    ))
+                })
+                .await?;
+            output(THREAD_RESOLVE_COMMAND, "threadResolve", &result)
+        }
+        LocalCommand::Check { command: CheckCommand::Run { request, resource_dir } } => {
+            let request: RunLocalChecksRequest = parse(&request)?;
+            check_repository(local, &request.repository_path)?;
+            let sql = sql()?;
+            let common = local.common_directory().to_path_buf();
+            let data_dir = data_dir::app_data_dir()?;
+            let guest = match resource_dir {
+                Some(resources) => match MicroVmBundle::locate(&resources, &data_dir)
+                    .and_then(|bundle| bundle.worker_backend())
+                {
+                    Ok(backend) => Some(BackendGuest::new(backend)),
+                    Err(error) => {
+                        eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
+                        None
+                    }
+                },
+                None => None,
+            };
+            let result = local
+                .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
+                    context.checkpoint()?;
+                    gitvane_core::stack_journal::block_on(local_review_quality::run_checks(
+                        &path,
+                        &common,
+                        sql.as_ref(),
+                        request,
+                        guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest),
+                    ))
+                })
+                .await?;
+            output(CHECK_RUN_COMMAND, "checkRun", &result)
+        }
+        LocalCommand::Check { command: CheckCommand::Latest { request } } => {
+            let request: GetLatestLocalCheckRunRequest = parse(&request)?;
+            check_repository(local, &request.repository_path)?;
+            let sql = sql()?;
+            let result =
+                local_review_quality::latest_check(local.common_directory(), sql.as_ref(), request)
+                    .await?;
+            output(CHECK_LATEST_COMMAND, "checkLatest", &result)
+        }
+        LocalCommand::Agent { command: AgentReviewCommand::Capability } => {
+            let sql = sql()?;
+            let result = services(local, sql)?.local_reviewer_available();
+            output(AGENT_CAPABILITY_COMMAND, "agentCapability", &result)
+        }
+        LocalCommand::Agent { command: AgentReviewCommand::Start { request } } => {
+            let mut request: StartLocalAgentReviewRequest = parse(&request)?;
+            check_repository(local, &request.repository_path)?;
+            request.repository_path = repository(local)?.to_owned();
+            let sql = sql()?;
+            let services = services(local, Arc::clone(&sql))?;
+            let result = if services.local_reviewer_available() {
+                workspace_runtime::local_agent_review::start_local_agent_review(
+                    &services,
+                    sql.as_ref(),
+                    request,
+                )
+                .await?
+            } else {
+                LocalAgentReviewOutcome::Unavailable(
+                    LocalAgentReviewAvailability::RuntimeUnavailable,
+                )
+            };
+            output(AGENT_START_COMMAND, "agentStart", &result)
+        }
+        LocalCommand::Agent { command: AgentReviewCommand::List { request } } => {
+            let request: ListLocalAgentReviewsRequest = parse(&request)?;
+            check_repository(local, &request.repository_path)?;
+            let sql = sql()?;
+            let result: LocalAgentReviewListOutcome =
+                workspace_runtime::local_agent_review::list_admitted_local_agent_reviews(
+                    sql.as_ref(),
+                    repository(local)?,
+                    request.local_pull_request_id.as_str(),
+                )
+                .await?;
+            output(AGENT_LIST_COMMAND, "agentList", &result)
+        }
+        LocalCommand::Agent { command: AgentReviewCommand::Settle { request } } => {
+            let request: SettleLocalAgentSuggestionRequest = parse(&request)?;
+            check_repository(local, &request.repository_path)?;
+            let sql = sql()?;
+            let result: LocalAgentSuggestionOutcome =
+                workspace_runtime::local_agent_review::settle_admitted_local_agent_suggestion(
+                    sql.as_ref(),
+                    repository(local)?,
+                    &request,
+                )
+                .await?;
+            output(AGENT_SETTLE_COMMAND, "agentSettle", &result)
+        }
+    }
+}

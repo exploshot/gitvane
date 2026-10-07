@@ -1,0 +1,464 @@
+use std::future::Future;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use shared_errors::{Error, Result};
+use shared_types::{
+    AdvanceLocalPullRequestHeadRequest, GetLatestLocalCheckRunRequest, LocalCheckRun,
+    LocalCheckRunRefusal, LocalCheckStatus, LocalCommitOid, LocalMergeProjection,
+    LocalMergeRefusal, LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal,
+    LocalPullRequestDiff, LocalPullRequestDiffRefusal, LocalPullRequestProjection,
+    LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestSource,
+    LocalPullRequestState, LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor,
+    LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread, LocalReviewThreadMutation,
+    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, MergeLocalPullRequestOutcome,
+    MergeLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+    ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
+};
+
+use crate::local_checks::{
+    LocalCheckGuest, resolve_local_check_programs, run_local_check_suite_contained,
+};
+
+const INVALID_PATH: &str = "local review repository path is not UTF-8";
+const INVALID_CLOCK: &str = "local review projection timestamp is unavailable";
+const REVISION_EXHAUSTED: &str = "Local pull request revision counter is exhausted";
+const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
+const MERGED_PULL_REQUEST_MISSING: &str = "merged local pull request is missing";
+const MERGED_PULL_REQUEST_UNREADABLE: &str = "merged local pull request is unreadable";
+const PROJECTION_OPERATION: &str = "local_pull_request_projection";
+const PROJECTION_TABLE: &str = "local_pull_request_projection";
+
+fn path_str(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: INVALID_PATH.to_owned() })
+}
+
+fn identity(path: &Path) -> Result<LocalRepositoryIdentity> {
+    Ok(LocalRepositoryIdentity::new(path_str(path)?))
+}
+
+fn timestamp() -> Result<i64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Validation { reason: INVALID_CLOCK.to_owned() })?;
+    i64::try_from(elapsed.as_secs())
+        .map_err(|_| Error::Validation { reason: INVALID_CLOCK.to_owned() })
+}
+
+fn source(source: LocalPullRequestSource) -> String {
+    match source {
+        LocalPullRequestSource::Commit { oid } => oid.as_str().to_owned(),
+        LocalPullRequestSource::Branch { name } => name,
+    }
+}
+
+fn record(
+    identity: LocalRepositoryIdentity,
+    value: git_engine::LocalPullRequest,
+) -> LocalPullRequestRecord {
+    LocalPullRequestRecord {
+        repository_identity: identity,
+        id: shared_types::LocalPullRequestId::new(value.id.as_str()),
+        title: value.title,
+        state: match value.state {
+            git_engine::LocalPullRequestState::Open => LocalPullRequestState::Open,
+            git_engine::LocalPullRequestState::Merged => LocalPullRequestState::Closed,
+        },
+        base_oid: LocalCommitOid::new(value.base_oid),
+        head_oid: LocalCommitOid::new(value.head_oid),
+        revision: value.revision,
+        revision_oid: LocalPullRequestRevisionOid::new(value.revision_oid),
+    }
+}
+
+async fn publish(store: &store::SqlStore, record: LocalPullRequestRecord) -> Result<()> {
+    store
+        .upsert_local_pull_request_projection(store::LocalPullRequestProjectionRecord {
+            record,
+            projected_at: timestamp()?,
+            generation: None,
+        })
+        .await
+}
+
+pub async fn advance(
+    path: &Path,
+    store: &store::SqlStore,
+    request: AdvanceLocalPullRequestHeadRequest,
+    environment: git_engine::GitEnvironmentPolicy,
+) -> Result<LocalPullRequestAdvanceOutcome> {
+    advance_with_publish(path, request, environment, |record| async {
+        publish(store, record).await?;
+        Ok(LocalPullRequestProjection::Current)
+    })
+    .await
+}
+
+pub async fn advance_with_publish<F, Fut>(
+    path: &Path,
+    request: AdvanceLocalPullRequestHeadRequest,
+    environment: git_engine::GitEnvironmentPolicy,
+    publish_record: F,
+) -> Result<LocalPullRequestAdvanceOutcome>
+where
+    F: FnOnce(LocalPullRequestRecord) -> Fut,
+    Fut: Future<Output = Result<LocalPullRequestProjection>>,
+{
+    let identity = identity(path)?;
+    let engine = git_engine::AdvanceLocalPullRequestHeadRequest {
+        id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
+        expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
+        head: source(request.head),
+    };
+    match git_engine::advance_local_pull_request_head(path_str(path)?, &engine, environment)? {
+        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(value) => {
+            let record = record(identity, value);
+            let projection = publish_record(record.clone()).await?;
+            Ok(LocalPullRequestAdvanceOutcome::Advanced { record, projection })
+        }
+        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
+            let reason = match reason {
+                git_engine::LocalPullRequestAdvanceRefusal::Changed {
+                    expected_revision_oid,
+                    observed_revision_oid,
+                } => LocalPullRequestAdvanceRefusal::Changed {
+                    expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
+                    observed_revision_oid: observed_revision_oid
+                        .map(LocalPullRequestRevisionOid::new),
+                },
+                git_engine::LocalPullRequestAdvanceRefusal::Busy => {
+                    LocalPullRequestAdvanceRefusal::Busy
+                }
+                git_engine::LocalPullRequestAdvanceRefusal::Missing => {
+                    LocalPullRequestAdvanceRefusal::Missing
+                }
+                git_engine::LocalPullRequestAdvanceRefusal::RevisionExhausted => {
+                    return Err(Error::Validation { reason: REVISION_EXHAUSTED.to_owned() });
+                }
+                git_engine::LocalPullRequestAdvanceRefusal::Corrupt(cause) => {
+                    LocalPullRequestAdvanceRefusal::Corrupt { cause: format!("{cause:?}") }
+                }
+            };
+            Ok(LocalPullRequestAdvanceOutcome::Refused { reason })
+        }
+    }
+}
+
+pub fn diff(
+    path: &Path,
+    request: ReadLocalPullRequestDiffRequest,
+) -> Result<ReadLocalPullRequestDiffOutcome> {
+    let identity = identity(path)?;
+    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
+    let expected = request.expected_revision_oid;
+    match git_engine::open_local_pull_request(path_str(path)?, &id)? {
+        git_engine::OpenLocalPullRequestOutcome::Missing => {
+            Ok(ReadLocalPullRequestDiffOutcome::Refused {
+                reason: LocalPullRequestDiffRefusal::Missing,
+            })
+        }
+        git_engine::OpenLocalPullRequestOutcome::Refused(value) => {
+            Ok(ReadLocalPullRequestDiffOutcome::Refused {
+                reason: LocalPullRequestDiffRefusal::Corrupt { cause: format!("{value:?}") },
+            })
+        }
+        git_engine::OpenLocalPullRequestOutcome::Found(value) => {
+            let record = record(identity, value);
+            if record.revision_oid != expected {
+                return Ok(ReadLocalPullRequestDiffOutcome::Refused {
+                    reason: LocalPullRequestDiffRefusal::Changed {
+                        expected_revision_oid: expected,
+                        observed_revision_oid: Some(record.revision_oid),
+                    },
+                });
+            }
+            let files = git_engine::diff_tree_to_tree(
+                path_str(path)?,
+                record.base_oid.as_str(),
+                record.head_oid.as_str(),
+            )?;
+            Ok(ReadLocalPullRequestDiffOutcome::Found {
+                diff: LocalPullRequestDiff { record, files },
+            })
+        }
+    }
+}
+
+fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
+    let anchor_outcome = match value.anchor_outcome {
+        git_engine::LocalReviewAnchorOutcome::Kept => LocalReviewAnchorOutcome::Kept,
+        git_engine::LocalReviewAnchorOutcome::Moved { previous } => {
+            LocalReviewAnchorOutcome::Moved { previous }
+        }
+        git_engine::LocalReviewAnchorOutcome::Orphaned { reason } => {
+            LocalReviewAnchorOutcome::Orphaned { reason }
+        }
+    };
+    LocalReviewThread {
+        id: value.id,
+        anchor: value.anchor,
+        anchor_outcome,
+        comments: value
+            .comments
+            .into_iter()
+            .map(|comment| LocalReviewComment {
+                id: comment.id,
+                author: match comment.author {
+                    git_engine::LocalReviewAuthor::Human => LocalReviewAuthor::Human,
+                    git_engine::LocalReviewAuthor::Agent { name } => {
+                        LocalReviewAuthor::Agent { name }
+                    }
+                },
+                body: comment.body,
+                created_at: comment.created_at,
+            })
+            .collect(),
+        resolved: value.resolved,
+    }
+}
+
+fn thread_refusal(value: git_engine::LocalReviewThreadRefusal) -> LocalReviewThreadRefusal {
+    match value {
+        git_engine::LocalReviewThreadRefusal::Changed {
+            expected_revision_oid,
+            observed_revision_oid,
+        } => LocalReviewThreadRefusal::Changed {
+            expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
+            observed_revision_oid: observed_revision_oid.map(LocalPullRequestRevisionOid::new),
+        },
+        git_engine::LocalReviewThreadRefusal::PullRequestMissing => {
+            LocalReviewThreadRefusal::PullRequestMissing
+        }
+        git_engine::LocalReviewThreadRefusal::PullRequestNotOpen => {
+            LocalReviewThreadRefusal::PullRequestNotOpen
+        }
+        git_engine::LocalReviewThreadRefusal::ThreadMissing => {
+            LocalReviewThreadRefusal::ThreadMissing
+        }
+        git_engine::LocalReviewThreadRefusal::DuplicateThread => {
+            LocalReviewThreadRefusal::DuplicateThread
+        }
+        git_engine::LocalReviewThreadRefusal::DuplicateComment => {
+            LocalReviewThreadRefusal::DuplicateComment
+        }
+        git_engine::LocalReviewThreadRefusal::ThreadLimit { max } => {
+            LocalReviewThreadRefusal::ThreadLimit { max: max as u64 }
+        }
+        git_engine::LocalReviewThreadRefusal::CommentLimit { max } => {
+            LocalReviewThreadRefusal::CommentLimit { max: max as u64 }
+        }
+        git_engine::LocalReviewThreadRefusal::BodyTooLarge { max_bytes } => {
+            LocalReviewThreadRefusal::BodyTooLarge { max_bytes: max_bytes as u64 }
+        }
+        git_engine::LocalReviewThreadRefusal::AnchorOutsideDiff => {
+            LocalReviewThreadRefusal::AnchorOutsideDiff
+        }
+        git_engine::LocalReviewThreadRefusal::Busy => LocalReviewThreadRefusal::Busy,
+        git_engine::LocalReviewThreadRefusal::Corrupt(cause) => {
+            LocalReviewThreadRefusal::Corrupt { cause: format!("{cause:?}") }
+        }
+    }
+}
+
+pub async fn resolve_thread(
+    path: &Path,
+    store: &store::SqlStore,
+    request: ResolveLocalReviewThreadRequest,
+    environment: git_engine::GitEnvironmentPolicy,
+) -> Result<LocalReviewThreadMutationOutcome> {
+    let identity = identity(path)?;
+    let engine = git_engine::SetLocalReviewThreadResolutionRequest {
+        id: git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?,
+        expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
+        thread_id: request.thread_id,
+        resolved: request.resolved,
+    };
+    match git_engine::set_local_review_thread_resolution(path_str(path)?, &engine, environment)? {
+        git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {
+            Ok(LocalReviewThreadMutationOutcome::Refused { reason: thread_refusal(reason) })
+        }
+        git_engine::LocalReviewThreadMutationOutcome::Updated { pull_request, thread: changed } => {
+            let revision_oid = LocalPullRequestRevisionOid::new(pull_request.revision_oid.clone());
+            let result = publish(store, record(identity, pull_request)).await;
+            let (projection, projection_failure) = match result {
+                Ok(()) => (LocalPullRequestProjection::Current, None),
+                Err(Error::Store { operation, table, detail }) => (
+                    LocalPullRequestProjection::RebuildPending {
+                        authoritative_revision_oid: revision_oid.clone(),
+                    },
+                    Some(LocalReviewProjectionFailure {
+                        operation: operation.to_owned(),
+                        table,
+                        detail,
+                    }),
+                ),
+                Err(error) => (
+                    LocalPullRequestProjection::RebuildPending {
+                        authoritative_revision_oid: revision_oid.clone(),
+                    },
+                    Some(LocalReviewProjectionFailure {
+                        operation: PROJECTION_OPERATION.to_owned(),
+                        table: PROJECTION_TABLE.to_owned(),
+                        detail: error.to_string(),
+                    }),
+                ),
+            };
+            Ok(LocalReviewThreadMutationOutcome::Updated {
+                result: Box::new(LocalReviewThreadMutation {
+                    revision_oid,
+                    thread: thread(*changed),
+                    projection,
+                    projection_failure,
+                }),
+            })
+        }
+    }
+}
+
+pub async fn run_checks(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: RunLocalChecksRequest,
+    guest: Option<&dyn LocalCheckGuest>,
+) -> Result<RunLocalChecksOutcome> {
+    let repository_identity = identity(common)?;
+    let repo_path = path_str(path)?;
+    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
+    match git_engine::open_local_pull_request(repo_path, &id)? {
+        git_engine::OpenLocalPullRequestOutcome::Found(record)
+            if record.head_oid == request.expected_head_oid.as_str() => {}
+        git_engine::OpenLocalPullRequestOutcome::Found(record) => {
+            return Ok(RunLocalChecksOutcome::Refused {
+                reason: LocalCheckRunRefusal::HeadMoved {
+                    observed_head_oid: LocalCommitOid::new(record.head_oid),
+                },
+            });
+        }
+        git_engine::OpenLocalPullRequestOutcome::Missing => {
+            return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::Missing });
+        }
+        git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
+            return Ok(RunLocalChecksOutcome::Refused { reason: local_check_refusal(reason)? });
+        }
+    }
+    let definitions = store.list_local_check_definitions(repository_identity.clone()).await?;
+    let checks = resolve_local_check_programs(definitions, guest);
+    let outcome = run_local_check_suite_contained(
+        repo_path,
+        request.id.as_str(),
+        request.expected_head_oid.as_str(),
+        checks,
+        guest,
+    )
+    .await?;
+    if let RunLocalChecksOutcome::Started { run } = &outcome
+        && recordable_local_check_run(run)
+    {
+        store.record_local_check_run(repository_identity, request.id, run.clone()).await?;
+    }
+    Ok(outcome)
+}
+
+pub fn local_check_refusal(
+    refusal: git_engine::LocalPullRequestReadRefusal,
+) -> Result<LocalCheckRunRefusal> {
+    match refusal {
+        git_engine::LocalPullRequestReadRefusal::NamespaceLimit { .. } => {
+            Ok(LocalCheckRunRefusal::NotOpen)
+        }
+        git_engine::LocalPullRequestReadRefusal::Corrupt(cause) => {
+            Err(Error::Validation { reason: format!("{CORRUPT_LOCAL_PULL_REQUEST}: {cause:?}") })
+        }
+    }
+}
+
+pub fn recordable_local_check_run(run: &LocalCheckRun) -> bool {
+    !run.checks.iter().any(|check| matches!(check.status, LocalCheckStatus::LaunchFailed { .. }))
+}
+
+pub async fn latest_check(
+    path: &Path,
+    store: &store::SqlStore,
+    request: GetLatestLocalCheckRunRequest,
+) -> Result<Option<LocalCheckRun>> {
+    store.latest_local_check_run(identity(path)?, request.id, request.head_oid).await
+}
+
+pub async fn merge(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: MergeLocalPullRequestRequest,
+    environment: git_engine::GitEnvironmentPolicy,
+) -> Result<MergeLocalPullRequestOutcome> {
+    let worktree = path_str(path)?;
+    let common = path_str(common)?;
+    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
+    let unresolved = git_engine::unresolved_local_review_thread_count(worktree, &id)?;
+    let unresolved = match u64::try_from(unresolved) {
+        Ok(count) => count,
+        Err(_) => {
+            return Ok(MergeLocalPullRequestOutcome::Refused {
+                reason: LocalMergeRefusal::ThreadStateUnavailable,
+            });
+        }
+    };
+    let checks = match store
+        .latest_local_check_verdict(
+            LocalRepositoryIdentity::new(common),
+            request.id.clone(),
+            request.expected_head_oid.clone(),
+        )
+        .await
+    {
+        Ok(verdict) => verdict,
+        Err(_) => {
+            return Ok(MergeLocalPullRequestOutcome::Refused {
+                reason: LocalMergeRefusal::CheckStateUnavailable,
+            });
+        }
+    };
+    let outcome = crate::mutations::merge_local_pull_request_mutation(
+        worktree,
+        request,
+        checks,
+        unresolved,
+        environment,
+    )?;
+    if matches!(&outcome, MergeLocalPullRequestOutcome::Merged { .. }) {
+        let projection_result = match git_engine::open_local_pull_request(worktree, &id) {
+            Ok(git_engine::OpenLocalPullRequestOutcome::Found(value)) => {
+                publish(store, record(LocalRepositoryIdentity::new(worktree), value)).await
+            }
+            Ok(git_engine::OpenLocalPullRequestOutcome::Missing) => {
+                Err(Error::Validation { reason: MERGED_PULL_REQUEST_MISSING.to_owned() })
+            }
+            Ok(git_engine::OpenLocalPullRequestOutcome::Refused(reason)) => {
+                Err(Error::Validation {
+                    reason: format!("{MERGED_PULL_REQUEST_UNREADABLE}: {reason:?}"),
+                })
+            }
+            Err(error) => Err(error),
+        };
+        return Ok(completed_merge(outcome, projection_result));
+    }
+    Ok(outcome)
+}
+
+pub fn completed_merge(
+    outcome: MergeLocalPullRequestOutcome,
+    projection_result: Result<()>,
+) -> MergeLocalPullRequestOutcome {
+    match outcome {
+        MergeLocalPullRequestOutcome::Merged { merge_oid, target_branch, .. } => {
+            let projection = if projection_result.is_ok() {
+                LocalMergeProjection::Current
+            } else {
+                LocalMergeProjection::RebuildPending
+            };
+            MergeLocalPullRequestOutcome::Merged { merge_oid, target_branch, projection }
+        }
+        refused => refused,
+    }
+}

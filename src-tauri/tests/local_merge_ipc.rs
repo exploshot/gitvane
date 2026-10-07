@@ -5,10 +5,12 @@ use git_engine::{
 use shared_types::{LocalMergeProjection, LocalMergeRefusal, MergeLocalPullRequestOutcome};
 
 const COMMAND_SOURCE: &str = include_str!("../src/local_merge_commands.rs");
+const SHARED_SOURCE: &str =
+    include_str!("../../crates/workspace-runtime/src/local_review_quality.rs");
 const REGISTRY_SOURCE: &str = include_str!("../src/lib.rs");
 const COMMAND_NAME: &str = "merge_local_pull_request";
 const MUTATION_HELPER: &str = "run_custom_repository_identity_mutation";
-const THREAD_INTEGRATION: &str = "unresolved_thread_count_for_merge";
+const THREAD_INTEGRATION: &str = "unresolved_local_review_thread_count";
 const CHECK_INTEGRATION: &str = "latest_local_check_verdict";
 const REPOSITORY_PATH: &str = "/missing/local-merge-repository";
 const COMMIT_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -28,8 +30,9 @@ fn request() -> EngineRequest {
 #[test]
 fn command_is_registered_through_the_typed_mutation_path() {
     assert!(COMMAND_SOURCE.contains(MUTATION_HELPER));
-    assert!(COMMAND_SOURCE.contains(THREAD_INTEGRATION));
-    assert!(COMMAND_SOURCE.contains(CHECK_INTEGRATION));
+    assert!(COMMAND_SOURCE.contains("local_review_quality::merge"));
+    assert!(SHARED_SOURCE.contains(THREAD_INTEGRATION));
+    assert!(SHARED_SOURCE.contains(CHECK_INTEGRATION));
     assert!(REGISTRY_SOURCE.contains(COMMAND_NAME));
 }
 
@@ -45,12 +48,13 @@ fn unavailable_thread_state_is_a_typed_refusal() {
 #[test]
 fn thread_state_read_errors_keep_their_ipc_source() {
     assert!(
-        COMMAND_SOURCE.contains("let id = git_engine::LocalPullRequestId::parse(id.as_str())?;")
+        SHARED_SOURCE
+            .contains("let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;")
     );
-    assert!(!COMMAND_SOURCE.contains("Err(_) => return Ok(MergeThreadCount::Unavailable)"));
-    assert!(COMMAND_SOURCE.contains("unresolved_local_review_thread_count(repo, &id)"));
-    assert!(COMMAND_SOURCE.contains("MergeGateInputs::Failed(error) => return Err(error)"));
-    assert!(!COMMAND_SOURCE.contains(".map_err(|_| LocalMergeRefusal::ThreadStateUnavailable)"));
+    assert!(
+        SHARED_SOURCE.contains("git_engine::unresolved_local_review_thread_count(worktree, &id)?;")
+    );
+    assert!(!SHARED_SOURCE.contains(".map_err(|_| LocalMergeRefusal::ThreadStateUnavailable)"));
 }
 
 #[test]

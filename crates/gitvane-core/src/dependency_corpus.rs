@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use providers::advisory::{
     AdvisoryDownload, AdvisoryTransport, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
@@ -14,7 +16,77 @@ use shared_types::{
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use super::{GitOperationKind, IpcError, dispatch, invalid, now};
+use crate::dependency_local::now_millis as now;
+
+const OPERATION: &str = "dependency insights";
+const SECONDS_PER_HOUR: u64 = 3_600;
+const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
+    Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
+
+fn invalid(detail: &str) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
+            identifier: OPERATION.to_owned(),
+            detail: detail.to_owned(),
+        },
+    }
+}
+
+async fn read<T: Send + 'static>(
+    operation: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
+) -> shared_errors::Result<T> {
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|error| invalid(&format!("{INSTALL_WORKER}: {error}")))?
+}
+
+pub fn advisory_corpus_sync_due(
+    provenance: &[shared_types::AdvisoryProvenance],
+    now_millis: i64,
+    cadence_hours: u32,
+) -> bool {
+    provenance.iter().any(|bundle| {
+        bundle.freshness != AdvisoryFreshness::Fresh
+            || bundle.freshness_at(now_millis, cadence_hours) != AdvisoryFreshness::Fresh
+    })
+}
+
+pub async fn run_scheduler_with<F, Fut, E, P>(
+    mut stop: tokio::sync::watch::Receiver<bool>,
+    mut sync: F,
+    mut publish: P,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Option<AdvisoryCorpusSyncOutcome>, E>>,
+    P: FnMut(Result<Option<AdvisoryCorpusSyncOutcome>, E>),
+{
+    loop {
+        if *stop.borrow() {
+            return;
+        }
+        let result = tokio::select! {
+            result = sync() => result,
+            changed = stop.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                return;
+            }
+        };
+        if *stop.borrow() {
+            return;
+        }
+        publish(result);
+        tokio::select! {
+            _ = tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL) => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
+                }
+            }
+        }
+    }
+}
 
 const INSTALL_WORKER: &str = "advisory installation worker failed";
 const SYNC_BUSY: &str = "an advisory corpus sync is already running";
@@ -60,7 +132,7 @@ impl AdvisoryCorpusSync {
         directory: PathBuf,
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
-    ) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
+    ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
         let session = Arc::clone(&self.state).try_lock_owned().map_err(|_| invalid(SYNC_BUSY))?;
         self.sync_locked(directory, request, transport, session).await
     }
@@ -71,12 +143,12 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         cadence_hours: u32,
         transport: &dyn AdvisoryTransport,
-    ) -> Result<Option<AdvisoryCorpusSyncOutcome>, IpcError> {
+    ) -> shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>> {
         let session = Arc::clone(&self.state).lock_owned().await;
         let ecosystems = request.ecosystems.clone();
         let budget = request.budget_bytes;
         let root = directory.clone();
-        let provenance = dispatch::run_git_operation(GitOperationKind::Read, move || {
+        let provenance = read(move || {
             let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&root, budget)?;
             let checked_at = now()?;
             ecosystems
@@ -85,7 +157,7 @@ impl AdvisoryCorpusSync {
                 .collect::<shared_errors::Result<Vec<_>>>()
         })
         .await?;
-        if !super::advisory_corpus_sync_due(&provenance, now()?, cadence_hours) {
+        if !advisory_corpus_sync_due(&provenance, now()?, cadence_hours) {
             return Ok(None);
         }
         self.sync_locked(directory, request, transport, session).await.map(Some)
@@ -97,9 +169,9 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
         mut session: OwnedMutexGuard<SyncState>,
-    ) -> Result<AdvisoryCorpusSyncOutcome, IpcError> {
+    ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
         if request.ecosystems.is_empty() || request.ecosystems.len() > DEPENDENCY_ECOSYSTEMS.len() {
-            return Err(invalid(EMPTY_SYNC).into());
+            return Err(invalid(EMPTY_SYNC));
         }
         DependencyInsightSettings {
             enabled_ecosystems: request.ecosystems.clone(),
@@ -114,7 +186,7 @@ impl AdvisoryCorpusSync {
         for ecosystem in ecosystems.iter().copied() {
             let root = directory.clone();
             let download = async {
-                let previous = dispatch::run_git_operation(GitOperationKind::Read, move || {
+                let previous = read(move || {
                     store::advisory::AdvisoryStore::open_with_budget(&root, budget)?
                         .provenance(ecosystem, now()?)
                 })
@@ -126,7 +198,7 @@ impl AdvisoryCorpusSync {
                 } else {
                     None
                 };
-                Ok::<_, IpcError>(
+                Ok::<_, Error>(
                     download_bundle(
                         transport,
                         &session.validators,
@@ -149,7 +221,7 @@ impl AdvisoryCorpusSync {
                     failures.push(CorpusSyncFailure {
                         ecosystem,
                         reason: CorpusSyncFailureReason::Download,
-                        message: bounded_failure_message(&error.message),
+                        message: bounded_failure_message(&error.to_string()),
                     });
                     continue;
                 }
@@ -244,10 +316,9 @@ impl AdvisoryCorpusSync {
                         .collect::<Vec<_>>()
                         .join("; "),
                 },
-            }
-            .into());
+            });
         }
-        dispatch::run_git_operation(GitOperationKind::Read, move || {
+        read(move || {
             let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&directory, budget)?;
             let checked_at = now()?;
             let status = corpus.status_for_ecosystems(checked_at, &ecosystems)?;

@@ -213,19 +213,12 @@ fn resolve_local_review_thread_impl(
     request: ResolveLocalReviewThreadRequest,
     projection_store: &store::SqlStore,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
-    let (repo_path, identity) = repository_identity(&path)?;
-    let engine = git_engine::SetLocalReviewThreadResolutionRequest {
-        id: git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?,
-        expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
-        thread_id: request.thread_id,
-        resolved: request.resolved,
-    };
-    let outcome = git_engine::set_local_review_thread_resolution(
-        repo_path,
-        &engine,
+    block_on(workspace_runtime::local_review_quality::resolve_thread(
+        &path,
+        projection_store,
+        request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )?;
-    Ok(mutation_outcome(outcome, |value| publish(projection_store, identity, value)))
+    ))
 }
 
 fn list_local_review_threads_impl(

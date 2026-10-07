@@ -3,6 +3,7 @@ pub mod branch;
 pub mod checkout;
 pub mod commit;
 pub mod conflicts;
+pub mod dependency;
 pub mod diff;
 pub mod graph;
 pub mod history;
@@ -14,6 +15,7 @@ pub mod rebase;
 pub mod remote;
 pub mod reset;
 pub mod review;
+pub mod review_local;
 pub mod revision;
 pub mod schema;
 pub mod show;
@@ -84,9 +86,15 @@ const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log sele
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const AGENT_ABOUT: &str = "Inspect and control agent runs and model accounts";
+const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = DEPENDENCY_ABOUT)]
+    Dependency {
+        #[command(subcommand)]
+        command: dependency::DependencyCommand,
+    },
     #[command(about = AGENT_ABOUT)]
     Agent {
         #[command(subcommand)]
@@ -373,6 +381,12 @@ pub(crate) async fn run_with_placement(
     if let Command::Schema = command {
         return schema::run();
     }
+    if let Command::Dependency { command: dependency::DependencyCommand::Corpus { command } } =
+        &command
+        && !matches!(command, dependency::CorpusCommand::Scan { .. })
+    {
+        return dependency::run_global(command.clone()).await;
+    }
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
     }
@@ -389,6 +403,7 @@ async fn dispatch(
     placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Dependency { command } => dependency::run(command, target).await,
         Command::Agent { command } => agent::run(command, target).await,
         Command::Mcp => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())

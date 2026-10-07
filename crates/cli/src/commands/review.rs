@@ -49,6 +49,7 @@ const BODY_HELP: &str = "Text of the comment";
 const FILE_HELP: &str = "File to anchor a new thread to; requires --line";
 const LINE_HELP: &str = "Line to anchor a new thread to; requires --file";
 const OLD_HELP: &str = "Anchor the new thread to the old side of the diff";
+const LOCAL_ABOUT: &str = "Manage local review quality gates";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -165,6 +166,11 @@ fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, E
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ReviewCommand {
+    #[command(about = LOCAL_ABOUT)]
+    Local {
+        #[command(subcommand)]
+        command: super::review_local::LocalCommand,
+    },
     #[command(about = CREATE_ABOUT)]
     Create {
         #[arg(help = ID_HELP, value_parser = crate::parse_text)]
@@ -219,6 +225,7 @@ pub enum ReviewCommand {
 pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
     match command {
+        ReviewCommand::Local { command } => super::review_local::run(command, target).await,
         ReviewCommand::Create { id, title, base, head } => {
             let request = git_engine::CreateLocalPullRequestRequest {
                 id: git_engine::LocalPullRequestId::parse(&id)?,

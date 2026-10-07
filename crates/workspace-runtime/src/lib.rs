@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod lease_gate;
 pub mod local_agent_review;
 pub mod local_checks;
+pub mod local_review_quality;
 pub mod mutations;
 pub mod overlap;
 pub mod path_probe;

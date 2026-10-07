@@ -1,11 +1,8 @@
-#[path = "dependency_corpus.rs"]
-mod corpus;
-pub use corpus::AdvisoryCorpusSync;
+pub use gitvane_core::dependency_corpus::AdvisoryCorpusSync;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::IpcError;
@@ -19,19 +16,11 @@ use crate::review_repository::ResolvedReviewRepository;
 const OPERATION: &str = "dependency insights";
 const SERVICE_UNAVAILABLE: &str = "dependency insights service is not initialized";
 const SERVICE_DUPLICATE: &str = "dependency insights service was initialized twice";
-const REQUEST_LOCK: &str = "dependency request registry lock is poisoned";
-const REQUEST_SCAN_LOCK: &str = "dependency scan registry lock is poisoned";
-const REQUEST_BUDGET: &str = "dependency selection registry exceeds its bound";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
-const INVALID_VISIBLE_SELECTION: &str =
-    "online scan requires distinct dependencies visible in the diff";
-pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
-const SECONDS_PER_HOUR: u64 = 3_600;
-const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
-    Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
+pub use gitvane_core::dependency_local::MAX_ONLINE_SCAN_ROWS;
 pub const ADVISORY_CORPUS_STATUS_EVENT: &str = "advisory-corpus-status-updated";
 pub const ADVISORY_CORPUS_ERROR_EVENT: &str = "advisory-corpus-sync-failed";
-pub const MAX_REQUEST_SELECTIONS: usize = 4096;
+pub use gitvane_core::dependency_requests::MAX_REQUEST_SELECTIONS;
 const SCHEDULER_GENERATION_STEP: u32 = 1;
 const SCHEDULER_STATUS_LOCK: &str = "advisory scheduler status lock is poisoned";
 const SCHEDULER_GENERATION_EXHAUSTED: &str = "advisory scheduler generation is exhausted";
@@ -106,7 +95,6 @@ struct Service {
     events: CorpusEventSink,
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
-static REQUESTS: OnceLock<RequestGenerations> = OnceLock::new();
 
 pub fn initialize(
     directory: PathBuf,
@@ -131,126 +119,13 @@ fn invalid(detail: &str) -> Error {
     }
 }
 
-#[derive(Default)]
-pub struct RequestGenerations {
-    requests: Mutex<BTreeMap<String, SelectionGeneration>>,
-    active_scans: Mutex<BTreeMap<String, Weak<()>>>,
-}
-
-struct SelectionGeneration {
-    generation: u32,
-    active: Weak<()>,
-}
-
-#[derive(Debug)]
-pub struct RequestGeneration {
-    selection_id: String,
-    generation: u32,
-    active: Arc<()>,
-    _online_scan: Option<Arc<()>>,
-}
-
-impl RequestGenerations {
-    pub fn begin(
-        &self,
-        scope: &DependencyAnalysisScope,
-    ) -> shared_errors::Result<RequestGeneration> {
-        scope.validate_selection()?;
-        let mut requests = self.requests.lock().map_err(|_| invalid(REQUEST_LOCK))?;
-        if let Some(current) = requests.get(&scope.selection_id) {
-            if scope.generation < current.generation {
-                return Err(superseded(&scope.selection_id));
-            }
-        } else if requests.len() >= MAX_REQUEST_SELECTIONS {
-            requests.retain(|_, selection| selection.active.strong_count() > 0);
-            if requests.len() >= MAX_REQUEST_SELECTIONS {
-                return Err(invalid(REQUEST_BUDGET));
-            }
-        }
-        let active =
-            match requests.get(&scope.selection_id).and_then(|entry| entry.active.upgrade()) {
-                Some(active) => active,
-                None => Arc::new(()),
-            };
-        requests.insert(
-            scope.selection_id.clone(),
-            SelectionGeneration { generation: scope.generation, active: Arc::downgrade(&active) },
-        );
-        Ok(RequestGeneration {
-            selection_id: scope.selection_id.clone(),
-            generation: scope.generation,
-            active,
-            _online_scan: None,
-        })
-    }
-
-    pub fn begin_online_scan(
-        &self,
-        scope: &DependencyAnalysisScope,
-    ) -> shared_errors::Result<RequestGeneration> {
-        scope.validate_selection()?;
-        let key = scope.selection_id.clone();
-        let mut active_scans = self.active_scans.lock().map_err(|_| invalid(REQUEST_SCAN_LOCK))?;
-        active_scans.retain(|_, active| active.strong_count() > 0);
-        if active_scans.get(&key).is_some_and(|active| active.strong_count() > 0) {
-            return Err(superseded(&key));
-        }
-        let scan = Arc::new(());
-        active_scans.insert(key.clone(), Arc::downgrade(&scan));
-        let mut request = match self.begin(scope) {
-            Ok(request) => request,
-            Err(error) => {
-                active_scans.remove(&key);
-                return Err(error);
-            }
-        };
-        request._online_scan = Some(scan);
-        Ok(request)
-    }
-
-    pub fn checkpoint(&self, request: &RequestGeneration) -> shared_errors::Result<()> {
-        let requests = self.requests.lock().map_err(|_| invalid(REQUEST_LOCK))?;
-        if requests.get(&request.selection_id).is_some_and(|entry| {
-            entry.generation == request.generation
-                && entry.active.ptr_eq(&Arc::downgrade(&request.active))
-        }) {
-            Ok(())
-        } else {
-            Err(superseded(&request.selection_id))
-        }
-    }
-}
-
-fn superseded(selection_id: &str) -> Error {
-    Error::DependencyInsights {
-        reason: DependencyInsightsRejection::RequestSuperseded { request: selection_id.to_owned() },
-    }
-}
-
-pub fn begin_request(scope: &DependencyAnalysisScope) -> shared_errors::Result<RequestGeneration> {
-    scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
-    requests().begin(scope)
-}
-
-pub fn begin_online_scan(
-    scope: &DependencyAnalysisScope,
-) -> shared_errors::Result<RequestGeneration> {
-    scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
-    requests().begin_online_scan(scope)
-}
-
-fn requests() -> &'static RequestGenerations {
-    REQUESTS.get_or_init(RequestGenerations::default)
-}
+use gitvane_core::dependency_requests::requests;
+pub use gitvane_core::dependency_requests::{
+    RequestGeneration, RequestGenerations, begin_online_scan, begin_request,
+};
 
 pub fn require_online(settings: &DependencyInsightSettings) -> shared_errors::Result<()> {
-    settings.validated()?;
-    if !settings.online_scan_enabled || settings.offline_only {
-        return Err(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::OnlineScanDisabled,
-        });
-    }
-    Ok(())
+    gitvane_core::dependency_local::require_online(settings)
 }
 
 async fn settings() -> Result<DependencyInsightSettings, IpcError> {
@@ -315,15 +190,7 @@ pub fn report(
     scope: DependencyAnalysisScope,
     insights: Vec<DependencyInsight>,
 ) -> shared_errors::Result<DependencyInsightReport> {
-    scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
-    let provenance = ::dependency_insights::matcher::bundle_provenance(&insights)?;
-    Ok(DependencyInsightReport {
-        schema_version: DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
-        scope,
-        insights,
-        provenance,
-        truncated: false,
-    })
+    gitvane_core::dependency_local::report(scope, insights)
 }
 
 pub(crate) async fn analyze_dependencies_impl(
@@ -414,22 +281,7 @@ pub fn visible_online_rows(
     insights: &[DependencyInsight],
     visible: &[DependencyInsightSelector],
 ) -> shared_errors::Result<Vec<usize>> {
-    if visible.len() > MAX_ONLINE_SCAN_ROWS {
-        return Err(invalid(INVALID_VISIBLE_SELECTION));
-    }
-    let mut selected = Vec::with_capacity(visible.len());
-    for selector in visible {
-        selector.validated()?;
-        let mut matches = insights.iter().enumerate().filter(|(_, row)| selector.matches(row));
-        let Some((index, _)) = matches.next() else {
-            return Err(invalid(INVALID_VISIBLE_SELECTION));
-        };
-        if matches.next().is_some() || selected.contains(&index) {
-            return Err(invalid(INVALID_VISIBLE_SELECTION));
-        }
-        selected.push(index);
-    }
-    Ok(selected)
+    gitvane_core::dependency_local::visible_online_rows(insights, visible)
 }
 
 pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, IpcError> {
@@ -460,7 +312,7 @@ async fn sync_advisory_corpus_request(
     let service = service()?;
     let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
     let request = with_configured_corpus_budget(request, &configured);
-    service.sync.sync(service.directory.clone(), request, &transport).await
+    service.sync.sync(service.directory.clone(), request, &transport).await.map_err(IpcError::from)
 }
 
 pub fn advisory_corpus_sync_due(
@@ -468,10 +320,7 @@ pub fn advisory_corpus_sync_due(
     now_millis: i64,
     cadence_hours: u32,
 ) -> bool {
-    provenance.iter().any(|bundle| {
-        bundle.freshness != AdvisoryFreshness::Fresh
-            || bundle.freshness_at(now_millis, cadence_hours) != AdvisoryFreshness::Fresh
-    })
+    gitvane_core::dependency_corpus::advisory_corpus_sync_due(provenance, now_millis, cadence_hours)
 }
 
 async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusSyncOutcome>, IpcError> {
@@ -491,6 +340,7 @@ async fn sync_advisory_corpus_if_due() -> Result<Option<AdvisoryCorpusSyncOutcom
             &transport,
         )
         .await
+        .map_err(IpcError::from)
 }
 
 pub fn advisory_corpus_sync_log_lines(outcome: &AdvisoryCorpusSyncOutcome) -> Vec<String> {
@@ -539,44 +389,22 @@ pub async fn run_advisory_corpus_scheduler(
 }
 
 pub async fn run_advisory_corpus_scheduler_with<F, Fut>(
-    mut stop: tokio::sync::watch::Receiver<bool>,
+    stop: tokio::sync::watch::Receiver<bool>,
     status: Arc<AdvisorySchedulerStatus>,
-    mut sync: F,
+    sync: F,
 ) where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<Option<AdvisoryCorpusSyncOutcome>, IpcError>>,
 {
-    loop {
-        if *stop.borrow() {
-            return;
-        }
-        let result = tokio::select! {
-            result = sync() => result,
-            changed = stop.changed() => {
-                if let Err(error) = changed {
-                    eprintln!("advisory scheduler cancellation failed: {error}");
-                }
-                return;
-            }
-        };
-        if *stop.borrow() {
-            return;
-        }
+    gitvane_core::dependency_corpus::run_scheduler_with(stop, sync, move |result| {
         match service() {
             Ok(service) => emit_scheduled_sync_result(result, &status, &service.events),
             Err(delivery_error) => {
                 eprintln!("advisory corpus event delivery failed: {delivery_error}")
             }
         }
-        tokio::select! {
-            _ = tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL) => {}
-            changed = stop.changed() => {
-                if changed.is_err() || *stop.borrow() {
-                    return;
-                }
-            }
-        }
-    }
+    })
+    .await;
 }
 
 pub fn with_configured_corpus_budget(
@@ -588,10 +416,5 @@ pub fn with_configured_corpus_budget(
 }
 
 pub fn release_cache_key(row: &DependencyInsight) -> (Ecosystem, String, String, Option<String>) {
-    (
-        row.identity.ecosystem,
-        row.identity.name.clone(),
-        row.declared.raw.clone(),
-        row.resolved.as_ref().map(|resolved| resolved.version.clone()),
-    )
+    gitvane_core::dependency_local::release_cache_key(row)
 }

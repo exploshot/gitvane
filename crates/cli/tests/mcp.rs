@@ -75,6 +75,40 @@ impl Drop for Server {
     }
 }
 
+#[test]
+fn mcp_advertises_local_review_quality_and_dependency_tools() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc":"2.0","id":1541,"method":"tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("MCP tools");
+    assert!(!tools.is_empty());
+    let names =
+        tools.iter().map(|tool| tool["name"].as_str().expect("tool name")).collect::<BTreeSet<_>>();
+    let expected = [
+        "review.local.advance",
+        "review.local.merge",
+        "review.local.diff",
+        "review.local.thread-resolve",
+        "review.local.check.run",
+        "review.local.check.latest",
+        "review.local.agent.capability",
+        "review.local.agent.start",
+        "review.local.agent.list",
+        "review.local.agent.settle",
+        "dependency.analyze",
+        "dependency.insight",
+        "dependency.compare",
+        "dependency.corpus.status",
+        "dependency.corpus.scheduled",
+        "dependency.corpus.sync",
+        "dependency.corpus.scan",
+    ];
+    assert_eq!(expected.len(), 17);
+    for name in expected {
+        assert!(names.contains(name), "missing MCP tool {name}");
+    }
+}
+
 fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<String>) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());

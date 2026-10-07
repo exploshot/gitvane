@@ -4,12 +4,11 @@ use shared_errors::Error;
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
     ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,
-    LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestDiff, LocalPullRequestDiffRefusal, LocalPullRequestId,
+    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestListOutcome, LocalPullRequestOpenOutcome, LocalPullRequestProjection,
-    LocalPullRequestReadRefusal, LocalPullRequestRecord, LocalPullRequestRevisionOid,
-    LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
-    OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+    LocalPullRequestReadRefusal, LocalPullRequestRecord, LocalPullRequestSource,
+    LocalPullRequestState, LocalRepositoryIdentity, OpenLocalPullRequestRequest,
+    ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
 };
 use tauri::Window;
 
@@ -21,8 +20,6 @@ use crate::local_command_support::{
     CLOCK_UNREPRESENTABLE, repository_identity, store, unix_timestamp_secs,
 };
 use gitvane_core::stack_journal::block_on;
-
-const REVISION_EXHAUSTED: &str = "Local pull request revision counter is exhausted";
 
 trait LocalPullRequestProjectionWriter: Send + Sync {
     fn upsert(&self, projection: store::LocalPullRequestProjectionRecord) -> Result<(), Error>;
@@ -193,48 +190,12 @@ fn advance_local_pull_request_impl(
     request: AdvanceLocalPullRequestHeadRequest,
     writer: &dyn LocalPullRequestProjectionWriter,
 ) -> Result<LocalPullRequestAdvanceOutcome, Error> {
-    let (path, identity) = repository_identity(&path)?;
-    let engine = git_engine::AdvanceLocalPullRequestHeadRequest {
-        id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
-        expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
-        head: source(request.head),
-    };
-    match git_engine::advance_local_pull_request_head(
-        path,
-        &engine,
+    block_on(workspace_runtime::local_review_quality::advance_with_publish(
+        &path,
+        request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )? {
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(value) => {
-            let record = local_pull_request_record(identity, value);
-            let projection = publish(writer, record.clone())?;
-            Ok(LocalPullRequestAdvanceOutcome::Advanced { record, projection })
-        }
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
-            let reason = match reason {
-                git_engine::LocalPullRequestAdvanceRefusal::Changed {
-                    expected_revision_oid,
-                    observed_revision_oid,
-                } => LocalPullRequestAdvanceRefusal::Changed {
-                    expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
-                    observed_revision_oid: observed_revision_oid
-                        .map(LocalPullRequestRevisionOid::new),
-                },
-                git_engine::LocalPullRequestAdvanceRefusal::Busy => {
-                    LocalPullRequestAdvanceRefusal::Busy
-                }
-                git_engine::LocalPullRequestAdvanceRefusal::Missing => {
-                    LocalPullRequestAdvanceRefusal::Missing
-                }
-                git_engine::LocalPullRequestAdvanceRefusal::RevisionExhausted => {
-                    return Err(Error::Validation { reason: REVISION_EXHAUSTED.to_owned() });
-                }
-                git_engine::LocalPullRequestAdvanceRefusal::Corrupt(cause) => {
-                    LocalPullRequestAdvanceRefusal::Corrupt { cause: format!("{cause:?}") }
-                }
-            };
-            Ok(LocalPullRequestAdvanceOutcome::Refused { reason })
-        }
-    }
+        |record| async { publish(writer, record) },
+    ))
 }
 
 fn open_local_pull_request_impl(
@@ -301,40 +262,7 @@ fn read_local_pull_request_diff_impl(
     path: std::path::PathBuf,
     request: ReadLocalPullRequestDiffRequest,
 ) -> Result<ReadLocalPullRequestDiffOutcome, Error> {
-    let (path, identity) = repository_identity(&path)?;
-    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
-    let expected = request.expected_revision_oid;
-    match git_engine::open_local_pull_request(path, &id)? {
-        git_engine::OpenLocalPullRequestOutcome::Missing => {
-            Ok(ReadLocalPullRequestDiffOutcome::Refused {
-                reason: LocalPullRequestDiffRefusal::Missing,
-            })
-        }
-        git_engine::OpenLocalPullRequestOutcome::Refused(value) => {
-            Ok(ReadLocalPullRequestDiffOutcome::Refused {
-                reason: LocalPullRequestDiffRefusal::Corrupt { cause: format!("{value:?}") },
-            })
-        }
-        git_engine::OpenLocalPullRequestOutcome::Found(value) => {
-            let record = local_pull_request_record(identity, value);
-            if record.revision_oid != expected {
-                return Ok(ReadLocalPullRequestDiffOutcome::Refused {
-                    reason: LocalPullRequestDiffRefusal::Changed {
-                        expected_revision_oid: expected,
-                        observed_revision_oid: Some(record.revision_oid),
-                    },
-                });
-            }
-            let files = git_engine::diff_tree_to_tree(
-                path,
-                record.base_oid.as_str(),
-                record.head_oid.as_str(),
-            )?;
-            Ok(ReadLocalPullRequestDiffOutcome::Found {
-                diff: LocalPullRequestDiff { record, files },
-            })
-        }
-    }
+    workspace_runtime::local_review_quality::diff(&path, request)
 }
 
 #[tauri::command]

@@ -34,8 +34,14 @@ const GUEST_SHELL: &str = "/bin/sh";
 const GUEST_SHELL_NAME: &str = "sh";
 const MAX_PULL_REQUEST_ID_BYTES: usize = git_engine::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
 
-struct BackendGuest {
+pub struct BackendGuest {
     backend: Arc<dyn ContainedWorkerBackend>,
+}
+
+impl BackendGuest {
+    pub fn new(backend: Arc<dyn ContainedWorkerBackend>) -> Self {
+        Self { backend }
+    }
 }
 
 impl LocalCheckGuest for BackendGuest {

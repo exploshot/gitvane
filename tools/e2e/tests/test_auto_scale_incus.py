@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -44,6 +44,29 @@ class AutoScaleIncusTests(unittest.TestCase):
             with patch.object(auto_scale.platform, 'machine', return_value='arm64'):
                 with self.assertRaisesRegex(RuntimeError, 'unsupported headless QEMU host'):
                     auto_scale.release_daemon_digest(Path('/nonexistent/daemon-bundle'))
+
+    def test_combined_runner_requires_live_provider_test_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('key', 'ca', 'cert', 'incus-key', 'app'):
+                (root / name).touch(mode=0o700)
+            (root / 'repository').mkdir()
+            (root / 'bundle').mkdir()
+            missing = root / 'live_remote'
+            args = ['auto_scale.py', '--incus-endpoint', 'https://incus.example',
+                    '--public-key', str(root / 'key'), '--incus-ca', str(root / 'ca'),
+                    '--incus-cert', str(root / 'cert'), '--incus-key', str(root / 'incus-key'),
+                    '--source', '/srv/nixpkgs', '--fixture-binary', '/srv/e2e_fixtures',
+                    '--repository', str(root / 'repository'), '--app-binary', str(root / 'app'),
+                    '--daemon-bundle', str(root / 'bundle'), '--live-test-binary', str(missing)]
+            with patch.object(auto_scale, 'require_linux_subreaper_host'):
+                with patch.object(auto_scale, 'ScaleRunner') as runner:
+                    with patch.object(sys, 'argv', args), redirect_stderr(io.StringIO()) as output:
+                        with self.assertRaises(SystemExit) as caught:
+                            auto_scale.main()
+            self.assertEqual(caught.exception.code, 2)
+            self.assertIn(f'missing required file: {missing}', output.getvalue())
+            runner.assert_not_called()
 
     def test_scale_fixture_uses_read_only_mounts_and_deletes_vm(self):
         client = Mock()
@@ -140,7 +163,7 @@ class AutoScaleIncusTests(unittest.TestCase):
     def test_auto_scale_measures_release_push_and_leaves_no_resources(self):
         calls = []
         runner = Mock(digest='a' * 64)
-        for name in ('fixture', 'boot', 'provision_scale_fixture', 'run_ui',
+        for name in ('fixture', 'boot', 'provision_scale_fixture', 'consented_stage_lifecycle', 'run_ui',
                      'audit_guest', 'shutdown', 'audit_host'):
             getattr(runner, name).side_effect = lambda step=name: calls.append(step)
         runner.release_port.side_effect = lambda: calls.append('release_port')
@@ -150,9 +173,58 @@ class AutoScaleIncusTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output:
             auto_scale.run(runner)
         self.assertEqual(calls, ['fixture', 'boot', 'provision_scale_fixture',
-                                 'measure_push', 'run_ui',
+                                 'measure_push', 'consented_stage_lifecycle', 'run_ui',
                                  'audit_guest', 'shutdown', 'audit_host', 'release_port'])
         self.assertIn('maximum release push event', output.getvalue())
+
+    def test_consented_stage_lifecycle_cleans_remote_resources(self):
+        runner = object.__new__(auto_scale.ScaleRunner)
+        runner.port = 2222
+        runner.environment = {'GITVANE_REMOTE_VM_PORT_OWNER': 'this-run'}
+        runner.args = Mock(daemon_bundle=Path('/tmp/bundle'),
+                           live_test_binary=Path('/tmp/live_remote'))
+        runner.metadata = Mock(return_value={
+            'host': '127.0.0.1', 'user': 'gitvane', 'ssh_key': '/tmp/key',
+            'known_hosts': '/tmp/known_hosts', 'repo_path': '/home/gitvane/fixture-repo',
+        })
+        success = (f'{auto_scale.STAGE_LIFECYCLE_CASE_RESULT}\n'
+                   f'{auto_scale.STAGE_LIFECYCLE_RESULT} 0 ignored;')
+        runner.command = Mock(return_value=success)
+        runner.consented_stage_lifecycle()
+        args, timeout = runner.command.call_args.args
+        self.assertEqual(args, ['/tmp/live_remote', '--ignored', '--exact',
+                                auto_scale.STAGE_LIFECYCLE_TEST])
+        self.assertEqual(timeout, auto_scale.STAGE_LIFECYCLE_TIMEOUT_SECONDS)
+        self.assertTrue(runner.command.call_args.kwargs['track_process_group'])
+        environment = runner.command.call_args.kwargs['environment']
+        self.assertEqual(environment['GITVANE_LIVE_SSH_HOST'], auto_scale.VM_SSH_HOST)
+        self.assertEqual(environment['GITVANE_LIVE_SSH_PORT'], '2222')
+        self.assertEqual(environment['GITVANE_LIVE_SSH_USER'], auto_scale.VM_SSH_USER)
+        self.assertEqual(environment['GITVANE_LIVE_SSH_KEY'], '/tmp/key')
+        self.assertEqual(environment['GITVANE_LIVE_SSH_KNOWN_HOSTS'], '/tmp/known_hosts')
+        self.assertEqual(environment['GITVANE_LIVE_REPO_PATH'], '/home/gitvane/fixture-repo')
+        self.assertEqual(environment['GITVANE_LIVE_DAEMON_BUNDLE'], '/tmp/bundle')
+        self.assertNotIn('GITVANE_LIVE_STOP_SSH_AGENT', environment)
+        runner.command.return_value = 'running 0 tests\ntest result: ok. 0 passed; 0 failed;'
+        with self.assertRaisesRegex(RuntimeError, 'did not run exactly once'):
+            runner.consented_stage_lifecycle()
+
+        for failure in ('denied consent', 'leftover stage path', 'orphaned daemon'):
+            with self.subTest(failure=failure):
+                calls = []
+                owned = Mock()
+                owned.measure_push.return_value = {
+                    'pushToEventMs': [auto_scale.PUSH_BUDGET_MS - 1]
+                                     * auto_scale.MINIMUM_PUSH_SAMPLES,
+                }
+                owned.consented_stage_lifecycle.side_effect = RuntimeError(failure)
+                for name in ('audit_guest', 'shutdown', 'audit_host', 'release_port'):
+                    getattr(owned, name).side_effect = lambda step=name: calls.append(step)
+                with self.assertRaises(ExceptionGroup) as caught:
+                    auto_scale.run(owned)
+                self.assertTrue(any(failure in str(error) for error in caught.exception.exceptions))
+                owned.run_ui.assert_not_called()
+                self.assertEqual(calls, ['audit_guest', 'shutdown', 'audit_host', 'release_port'])
 
     def test_auto_scale_rejects_slow_push_and_still_audits_resources(self):
         calls = []
@@ -257,6 +329,8 @@ class AutoScaleIncusTests(unittest.TestCase):
                 'owner_token': runner.owner,
                 'qemu_identity': str(runner.run_dir / 'overlay.qcow2'),
                 'pid': 42,
+                'host': auto_scale.VM_SSH_HOST,
+                'user': auto_scale.VM_SSH_USER,
                 'ssh_key': '/tmp/key',
                 'known_hosts': '/tmp/known_hosts',
                 'repo_path': '/tmp/repo',
@@ -264,6 +338,10 @@ class AutoScaleIncusTests(unittest.TestCase):
             (runner.run_dir / 'meta.json').write_text(auto_scale.json.dumps(metadata))
             self.assertEqual(runner.metadata(), metadata)
             runner.vm.assert_called_once_with('status')
+            metadata['host'] = 'remote.example'
+            (runner.run_dir / 'meta.json').write_text(auto_scale.json.dumps(metadata))
+            with self.assertRaisesRegex(RuntimeError, 'invalid run metadata'):
+                runner.metadata()
 
     def test_scale_fixture_is_copied_into_qemu_and_counted_before_probe(self):
         with tempfile.TemporaryDirectory() as directory:

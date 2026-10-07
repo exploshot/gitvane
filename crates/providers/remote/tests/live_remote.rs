@@ -4,7 +4,8 @@
 
 use providers_remote::{
     RemoteClient, RemoteConnectionParts, SshConnectConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact, connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle,
+    VerifiedDaemonArtifact, connect_owned_remote, discover_ssh_host, prepare_and_launch,
+    stage_daemon, verify_daemon_artifact_bundle,
 };
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -13,10 +14,11 @@ use shared_types::remote_events::{InvalidationKind, RepositoryInvalidation};
 use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
 use shared_types::{BranchRef, CommitNode, RepositoryStatus, Signature};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -55,6 +57,7 @@ const FIXTURE_ANNOTATED_TAG_REF: &str = "refs/tags/v1.0.0";
 
 const STAGE_LEFTOVER_PATTERN: &str = "^\\.gitvane-stage-";
 const STAGE_LEFTOVER_CONTROL_NAME: &str = ".gitvane-stage-live-remote-control";
+const DENIED_CONSENT_HOST: &str = "consent-denied.invalid";
 
 struct LiveEnv {
     host: String,
@@ -119,16 +122,47 @@ fn parse_agent_line(output: &str, name: &str) -> String {
         .to_owned()
 }
 
-static IDENTITY_LOADED: OnceLock<()> = OnceLock::new();
+static SSH_AGENT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-// Production ssh spawns pin `-F /dev/null`, no identity file, so the key
-// reaches them only via an ambient agent: one process-wide OnceLock, never
-// torn down, so concurrent tests can't clobber or kill each other's. NGG-241.
-fn ensure_identity_loaded(key: &Path) {
-    IDENTITY_LOADED.get_or_init(|| load_identity_once(key));
+struct LiveSshAgent {
+    _lock: tokio::sync::MutexGuard<'static, ()>,
+    previous_sock: Option<OsString>,
+    previous_pid: Option<OsString>,
+    active: Option<(String, String)>,
 }
 
-fn load_identity_once(key: &Path) {
+impl Drop for LiveSshAgent {
+    fn drop(&mut self) {
+        if let Some((sock, pid)) = &self.active {
+            let result = std::process::Command::new("ssh-agent")
+                .arg("-k")
+                .env("SSH_AUTH_SOCK", sock)
+                .env("SSH_AGENT_PID", pid)
+                .output();
+            if !matches!(&result, Ok(output) if output.status.success()) {
+                eprintln!("live_remote: ssh-agent cleanup failed: {result:?}");
+            }
+            unsafe {
+                match &self.previous_sock {
+                    Some(value) => std::env::set_var("SSH_AUTH_SOCK", value),
+                    None => std::env::remove_var("SSH_AUTH_SOCK"),
+                }
+                match &self.previous_pid {
+                    Some(value) => std::env::set_var("SSH_AGENT_PID", value),
+                    None => std::env::remove_var("SSH_AGENT_PID"),
+                }
+            }
+        }
+    }
+}
+
+async fn load_identity(key: &Path) -> LiveSshAgent {
+    let mut agent = LiveSshAgent {
+        _lock: SSH_AGENT_LOCK.lock().await,
+        previous_sock: std::env::var_os("SSH_AUTH_SOCK"),
+        previous_pid: std::env::var_os("SSH_AGENT_PID"),
+        active: None,
+    };
     let output = std::process::Command::new("ssh-agent")
         .arg("-s")
         .output()
@@ -138,10 +172,11 @@ fn load_identity_once(key: &Path) {
     }
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     let sock = parse_agent_line(&text, "SSH_AUTH_SOCK");
-    // Safety: runs at most once per process (OnceLock), before any child ssh
-    // process spawned by this suite or the crate under test reads the var.
+    let pid = parse_agent_line(&text, "SSH_AGENT_PID");
+    agent.active = Some((sock.clone(), pid.clone()));
     unsafe {
         std::env::set_var("SSH_AUTH_SOCK", &sock);
+        std::env::set_var("SSH_AGENT_PID", &pid);
     }
     let added = std::process::Command::new("ssh-add")
         .arg(key)
@@ -151,6 +186,7 @@ fn load_identity_once(key: &Path) {
     if !added.success() {
         panic!("live_remote: `ssh-add {key:?}` exited with {added:?}");
     }
+    agent
 }
 
 fn shell_quote(value: &str) -> String {
@@ -290,8 +326,16 @@ fn live_consent_token(
     intent: &RemoteConnectIntent,
     artifact: &Arc<VerifiedDaemonArtifact>,
 ) -> providers_remote::DeploymentConsentToken {
+    live_consent_token_for_host(intent, artifact, intent.host())
+}
+
+fn live_consent_token_for_host(
+    intent: &RemoteConnectIntent,
+    artifact: &Arc<VerifiedDaemonArtifact>,
+    host: &str,
+) -> providers_remote::DeploymentConsentToken {
     let target = shared_types::remote_consent::RemoteDeploymentTarget::new(
-        intent.host().to_owned(),
+        host.to_owned(),
         intent.user().map(str::to_owned),
         intent.port(),
     )
@@ -547,7 +591,7 @@ async fn shutdown_parts(parts: RemoteConnectionParts<RepositoryOperation, Reposi
 #[ignore]
 async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_ground_truth() {
     let env = live_env();
-    ensure_identity_loaded(&env.ssh_key);
+    let _agent = load_identity(&env.ssh_key).await;
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);
@@ -746,7 +790,7 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
 #[ignore]
 async fn killed_remote_daemon_process_ends_the_client_driver_and_a_fresh_connect_recovers() {
     let env = live_env();
-    ensure_identity_loaded(&env.ssh_key);
+    let _agent = load_identity(&env.ssh_key).await;
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);
@@ -855,7 +899,7 @@ async fn killed_remote_daemon_process_ends_the_client_driver_and_a_fresh_connect
 #[ignore]
 async fn each_connect_reprovisions_from_scratch_so_a_deleted_daemon_binary_cannot_block_recovery() {
     let env = live_env();
-    ensure_identity_loaded(&env.ssh_key);
+    let _agent = load_identity(&env.ssh_key).await;
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);
@@ -915,10 +959,103 @@ async fn each_connect_reprovisions_from_scratch_so_a_deleted_daemon_binary_canno
 
 #[tokio::test]
 #[ignore]
+async fn consented_stage_lifecycle_cleans_remote_resources() {
+    let env = live_env();
+    let _agent = load_identity(&env.ssh_key).await;
+    let ssh_binary = discover_ssh_binary();
+    let probe = tempfile::tempdir()
+        .unwrap_or_else(|error| panic!("live_remote: ssh probe directory failed: {error}"));
+    let probe_binary = probe.path().join("ssh");
+    let probe_calls = probe.path().join("calls");
+    let probe_script = format!(
+        "#!/bin/sh\nprintf 'call\\n' >> {}\nexec {} \"$@\"\n",
+        shell_quote(&probe_calls.display().to_string()),
+        shell_quote(&ssh_binary.display().to_string())
+    );
+    std::fs::write(&probe_binary, probe_script)
+        .unwrap_or_else(|error| panic!("live_remote: ssh probe write failed: {error}"));
+    std::fs::set_permissions(&probe_binary, std::fs::Permissions::from_mode(0o700))
+        .unwrap_or_else(|error| panic!("live_remote: ssh probe permissions failed: {error}"));
+    let artifacts = verify_artifacts(&env.daemon_bundle);
+    let intent = intent_for(&env);
+    let consent_artifact = artifacts
+        .first()
+        .unwrap_or_else(|| panic!("live_remote: {DAEMON_BUNDLE} has no verified artifacts"));
+    let consent = live_consent_token(&intent, consent_artifact);
+    let staging = SshStagingConfig {
+        ssh_binary: probe_binary,
+        known_hosts: env.known_hosts.clone(),
+        intent: intent.clone(),
+        pinned_host: None,
+        pinned_proxy_command: None,
+        pinned_proxy_jump: None,
+    };
+    let capabilities = discover_ssh_host(&staging, &consent)
+        .await
+        .unwrap_or_else(|error| panic!("live_remote: consented discovery failed: {error:?}"));
+    let artifact = artifacts
+        .iter()
+        .find(|artifact| artifact.manifest().target() == capabilities.target())
+        .cloned()
+        .unwrap_or_else(|| panic!("live_remote: no artifact matches the discovered host"));
+    let denied_consent = live_consent_token_for_host(&intent, &artifact, DENIED_CONSENT_HOST);
+    let calls_before = std::fs::read(&probe_calls)
+        .unwrap_or_else(|error| panic!("live_remote: ssh probe read failed: {error}"));
+    let denied =
+        stage_daemon(staging.clone(), capabilities, Arc::clone(&artifact), &denied_consent).await;
+    assert!(
+        matches!(denied, Err(shared_errors::RemoteConnectError::ConsentMissing)),
+        "live_remote: deployment for an unapproved host must be refused before upload"
+    );
+    let calls_after = std::fs::read(&probe_calls)
+        .unwrap_or_else(|error| panic!("live_remote: ssh probe read failed: {error}"));
+    assert_eq!(calls_after, calls_before, "live_remote: denied staging invoked ssh");
+    let capabilities = discover_ssh_host(&staging, &consent)
+        .await
+        .unwrap_or_else(|error| panic!("live_remote: consented rediscovery failed: {error:?}"));
+    let staged = stage_daemon(staging, capabilities, artifact, &consent)
+        .await
+        .unwrap_or_else(|error| panic!("live_remote: consented staging failed: {error:?}"));
+    let executable = staged
+        .executable_path()
+        .unwrap_or_else(|error| panic!("live_remote: staged executable unavailable: {error:?}"));
+    let stage_path = Path::new(&executable)
+        .parent()
+        .unwrap_or_else(|| panic!("live_remote: staged executable has no parent: {executable}"));
+    let stage_check = format!(
+        "test -d {} && echo present || echo absent",
+        shell_quote(&stage_path.display().to_string())
+    );
+    assert_eq!(ssh_exec(&env, &ssh_binary, &stage_check).await, "present");
+
+    let daemon = prepare_and_launch(staged, intent)
+        .await
+        .unwrap_or_else(|error| panic!("live_remote: consented launch failed: {error:?}"));
+    assert!(daemon.is_running(), "live_remote: launched daemon is not running");
+    let runtime_directory = Path::new(daemon.socket_path())
+        .parent()
+        .unwrap_or_else(|| panic!("live_remote: daemon socket has no runtime directory"));
+    let daemon_query = format!(
+        "pgrep -f -- {} || true",
+        shell_quote(&format!("[g]itvane-daemon --serve-owned {}", runtime_directory.display()))
+    );
+    assert!(!ssh_exec(&env, &ssh_binary, &daemon_query).await.is_empty());
+    assert_eq!(ssh_exec(&env, &ssh_binary, &stage_check).await, "absent");
+
+    daemon
+        .shutdown()
+        .await
+        .unwrap_or_else(|error| panic!("live_remote: daemon shutdown failed: {error:?}"));
+    assert!(ssh_exec(&env, &ssh_binary, &daemon_query).await.is_empty());
+    assert_eq!(ssh_exec(&env, &ssh_binary, &stage_check).await, "absent");
+}
+
+#[tokio::test]
+#[ignore]
 async fn external_git_commit_over_ssh_surfaces_a_repository_invalidation_and_prints_delivery_latency()
  {
     let env = live_env();
-    ensure_identity_loaded(&env.ssh_key);
+    let _agent = load_identity(&env.ssh_key).await;
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);
@@ -996,7 +1133,7 @@ async fn external_git_commit_over_ssh_surfaces_a_repository_invalidation_and_pri
 #[ignore]
 async fn burst_of_working_tree_edits_coalesces_into_a_bounded_number_of_invalidations() {
     let env = live_env();
-    ensure_identity_loaded(&env.ssh_key);
+    let _agent = load_identity(&env.ssh_key).await;
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);

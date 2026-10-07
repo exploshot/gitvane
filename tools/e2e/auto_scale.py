@@ -26,6 +26,7 @@ PUSH_BUDGET_MS = 150
 MINIMUM_PUSH_SAMPLES = 7
 VM_TIMEOUT_SECONDS = 900
 PUSH_TIMEOUT_SECONDS = 120
+STAGE_LIFECYCLE_TIMEOUT_SECONDS = 300
 FIXTURE_TRANSFER_TIMEOUT_SECONDS = 3600
 AUDIT_TIMEOUT_SECONDS = 15
 HOST_PROCESS_AUDIT_TIMEOUT_SECONDS = 5
@@ -42,6 +43,10 @@ GUEST_SCALE_REPOSITORY = f'/home/{VM_SSH_USER}/scale.git'
 GUEST_DAEMON = f'/home/{VM_SSH_USER}/gitvane-daemon'
 FIXTURE_MANIFEST = 'gitvane-e2e-fixture.json'
 PUSH_PROBE = Path(__file__).with_name('auto_scale_push.py')
+STAGE_LIFECYCLE_TEST = 'consented_stage_lifecycle_cleans_remote_resources'
+STAGE_LIFECYCLE_CASE_RESULT = f'test {STAGE_LIFECYCLE_TEST} ... ok'
+STAGE_LIFECYCLE_RESULT = 'test result: ok. 1 passed; 0 failed;'
+DEFAULT_LIVE_TEST_BINARY = ROOT / 'dist/live-remote/live_remote'
 EXPECTED_DAEMON_TARGETS = {
     ('Linux', 'x86_64'): 'x86_64-unknown-linux-musl',
 }
@@ -351,6 +356,7 @@ class ScaleRunner:
         if (not isinstance(value, dict) or value.get('port') != self.port
                 or value.get('owner_token') != self.owner
                 or value.get('qemu_identity') != str(self.run_dir / 'overlay.qcow2')
+                or value.get('host') != VM_SSH_HOST or value.get('user') != VM_SSH_USER
                 or type(value.get('pid')) is not int or value['pid'] <= 0):
             raise RuntimeError('headless QEMU returned invalid run metadata')
         for name in ('ssh_key', 'known_hosts', 'repo_path'):
@@ -414,6 +420,22 @@ class ScaleRunner:
         if self.repository_identity() != self.fixture_identity:
             raise RuntimeError('local scale fixture identity changed before UI probe')
         auto_scale_ui.run_started(self.args.repository, self.args.app_binary)
+
+    def consented_stage_lifecycle(self):
+        metadata = self.metadata()
+        environment = dict(self.environment,
+                           GITVANE_LIVE_SSH_HOST=metadata['host'],
+                           GITVANE_LIVE_SSH_PORT=str(self.port),
+                           GITVANE_LIVE_SSH_USER=metadata['user'],
+                           GITVANE_LIVE_SSH_KEY=metadata['ssh_key'],
+                           GITVANE_LIVE_SSH_KNOWN_HOSTS=metadata['known_hosts'],
+                           GITVANE_LIVE_REPO_PATH=metadata['repo_path'],
+                           GITVANE_LIVE_DAEMON_BUNDLE=str(self.args.daemon_bundle))
+        output = self.command([str(self.args.live_test_binary), '--ignored', '--exact',
+                               STAGE_LIFECYCLE_TEST], STAGE_LIFECYCLE_TIMEOUT_SECONDS,
+                              environment=environment, track_process_group=True)
+        if STAGE_LIFECYCLE_CASE_RESULT not in output or STAGE_LIFECYCLE_RESULT not in output:
+            raise RuntimeError('consented stage lifecycle test did not run exactly once')
 
     def audit_guest(self):
         self.command([sys.executable, str(VM), 'ssh', '--port', str(self.port),
@@ -487,6 +509,7 @@ def run(runner):
         booted = True
         runner.provision_scale_fixture()
         maximum = assert_release_push(runner.measure_push())
+        runner.consented_stage_lifecycle()
         runner.run_ui()
     except Exception as error:
         failures.append(error)
@@ -533,15 +556,17 @@ def main():
     parser.add_argument('--repository', type=Path, default=os.environ.get('E2E_SCALE_REPOSITORY'))
     parser.add_argument('--app-binary', type=Path, default=os.environ.get('E2E_APP_BINARY'))
     parser.add_argument('--daemon-bundle', type=Path, default=os.environ.get('E2E_DAEMON_BUNDLE'))
+    parser.add_argument('--live-test-binary', type=Path,
+                        default=os.environ.get('E2E_LIVE_TEST_BINARY', DEFAULT_LIVE_TEST_BINARY))
     args = parser.parse_args()
     for name, value in vars(args).items():
         if value is None:
             parser.error(f'{name.replace("_", "-")} is required')
     for path in (args.public_key, args.incus_ca, args.incus_cert, args.incus_key,
-                 args.app_binary):
+                 args.app_binary, args.live_test_binary):
         if not path.is_file():
             parser.error(f'missing required file: {path}')
-    for path in (args.app_binary,):
+    for path in (args.app_binary, args.live_test_binary):
         if not os.access(path, os.X_OK):
             parser.error(f'file is not executable: {path}')
     if not args.repository.is_dir():

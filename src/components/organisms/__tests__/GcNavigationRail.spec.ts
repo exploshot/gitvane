@@ -194,7 +194,7 @@ describe('GcNavigationRail', () => {
       expect(item).toBeDefined()
       await item!.get('button').trigger('click')
       expect(wrapper.get('main').findComponent(views[destination.view]).exists()).toBe(true)
-      expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
+      expect(wrapper.getComponent(GcNavigationRail).findAll('[aria-current="page"]')).toHaveLength(1)
       expect(wrapper.getComponent(GcTopBar).element).toBe(header)
       expect(wrapper.getComponent(GcStatusBar).element).toBe(footer)
       expect(wrapper.getComponent(GcNavigationRail).element).toBe(rail)

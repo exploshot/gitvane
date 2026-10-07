@@ -549,7 +549,7 @@ fn bound_checkout_open_rejects_git_pointer_redirected_to_sibling_worktree() {
     assert_ne!(redirected_metadata.gitdir(), admitted.gitdir());
     assert_eq!(
         redirected.workdir().expect("redirected workdir").canonicalize().expect("workdir path"),
-        first.canonicalize().expect("first path")
+        second.canonicalize().expect("second path")
     );
 
     with_repository_binding(&first, &admitted, || {

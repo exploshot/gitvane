@@ -30,7 +30,8 @@ function setup(restart = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const stacks = useStacksStore()
-  for (const action of ['load', 'loadRecoveries', 'loadRestorePoints', 'detectImportable', 'checkUpstreamMerges', 'loadJoinNavigation', 'reconcile'] as const) {
+  const reconcile = stacks.reconcile
+  for (const action of ['load', 'loadRecoveries', 'loadRestorePoints', 'detectImportable', 'checkUpstreamMerges', 'loadJoinNavigation', 'readBranchSummaries', 'reconcile'] as const) {
     if (restart && ['load', 'loadRecoveries', 'loadRestorePoints'].includes(action)) continue
     vi.spyOn(stacks, action).mockResolvedValue(undefined)
   }
@@ -42,7 +43,7 @@ function setup(restart = false) {
     state.loadState = 'ready'
   }
   const wrapper = mount(GcStackPanel, { attachTo: document.body, props: { repoPath }, global: { plugins: [pinia] } })
-  return { stacks, state, stack, wrapper }
+  return { stacks, state, stack, wrapper, reconcile }
 }
 
 beforeEach(() => {
@@ -419,9 +420,8 @@ describe('stack panel review regressions', () => {
   })
 
   it('shows a failed refresh instead of previous node outcomes and cached join gates', async () => {
-    const { state, stack, wrapper, stacks } = setup()
+    const { state, stack, wrapper, reconcile } = setup()
     await flushPromises()
-    vi.mocked(stacks.reconcile).mockRestore()
     state.reconciliationByStack[stack.id] = stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'inSync' } }))
     state.joinNavigation['feature/join'] = {
       stackId: stack.id, branchName: 'feature/join', position: { index: 3, count: 5 },
@@ -430,7 +430,7 @@ describe('stack panel review regressions', () => {
     await flushPromises()
     expect(wrapper.get('[data-branch="feature/a"]').text()).toContain(STACK_OUTCOME_LABELS.inSync)
     mocks.reconcileStack.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'refresh unavailable' } })
-    await stacks.reconcile(repoPath, stack)
+    await reconcile(repoPath, stack)
     await flushPromises()
     expect(mocks.reconcileStack).toHaveBeenCalledWith(repoPath, stack)
     expect(wrapper.findAll('[data-stack-row-error]')).toHaveLength(stack.nodes.length)
@@ -444,7 +444,7 @@ describe('stack panel review regressions', () => {
     const recovered = { status: 'ok', data: stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'orphaned' } })) }
     mocks.reconcileStack.mockResolvedValue(recovered)
     mocks.reconcileStack.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
-    const retry = stacks.reconcile(repoPath, stack)
+    const retry = reconcile(repoPath, stack)
     await flushPromises()
     expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toContain('refresh unavailable')
     expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)

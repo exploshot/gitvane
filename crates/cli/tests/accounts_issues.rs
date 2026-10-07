@@ -213,6 +213,7 @@ async fn tracker_asset_command_retrieves_an_asset_omitted_from_inline_preview() 
         },
         "issueType": null,
         "state": null,
+        "stateCategory": "open",
         "priority": null,
         "assignees": [],
         "labels": [],

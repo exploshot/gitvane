@@ -68,7 +68,7 @@ const PRUNE_OPERATION: &str = "prune";
 const REMOVE_OPERATION: &str = "remove";
 const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
-const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
+pub(crate) const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
 const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
 const REMOVAL_PROVENANCE_FILE: &str = "provenance";
 const MACOS_FINDER_FILE: &str = ".DS_Store";
@@ -2442,9 +2442,7 @@ pub fn get_worktree_states(
                     path: resolved.clone(),
                     state: None,
                     error: Some(error.to_string()),
-                    unavailable_reason: records
-                        .contains_key(&resolved)
-                        .then(|| worktree_unavailable_reason(Path::new(&resolved))),
+                    unavailable_reason: Some(worktree_unavailable_reason(Path::new(&resolved))),
                 },
             })
         })

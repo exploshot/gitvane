@@ -778,6 +778,8 @@ fn remote_targeting_is_rejected_before_touching_the_local_repository() {
 
 #[test]
 fn clap_rejects_missing_and_empty_stack_arguments() {
+    const NO_ARGUMENT_COMMANDS: [&str; 5] =
+        ["list", "overlaps", "revision", "incomplete", "recoverable"];
     let command = gitvane_cli::Cli::command();
     let stack = command.find_subcommand(STACK_SUBCOMMAND).unwrap();
     let names: Vec<&str> = stack.get_subcommands().map(|sub| sub.get_name()).collect();
@@ -786,7 +788,11 @@ fn clap_rejects_missing_and_empty_stack_arguments() {
         .filter(|sub| sub.get_arguments().any(|argument| argument.is_required_set()))
         .map(|sub| vec!["gv", STACK_SUBCOMMAND, sub.get_name()])
         .collect();
-    assert_eq!(bare.len() + 1, names.len(), "only list takes no argument: {names:?}");
+    assert_eq!(bare.len() + NO_ARGUMENT_COMMANDS.len(), names.len(), "{names:?}");
+    for name in NO_ARGUMENT_COMMANDS {
+        assert!(names.contains(&name));
+        assert!(gitvane_cli::Cli::try_parse_from(["gv", STACK_SUBCOMMAND, name]).is_ok());
+    }
     let mut invalid = vec![vec!["gv", STACK_SUBCOMMAND]];
     invalid.extend(bare);
     invalid.extend([

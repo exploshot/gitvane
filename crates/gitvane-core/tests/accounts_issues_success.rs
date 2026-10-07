@@ -420,7 +420,7 @@ async fn tracker_connect_disconnect_across_store_instances_keeps_credentials_in_
     let fixture = TlsFixture::start(TRACKER_TOKEN, tracker_reply);
     let root = tempfile::tempdir().unwrap();
     let connector_store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
-    let remover_store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let remover_store = Arc::new(store::open_peer_sql_store(root.path()).unwrap());
     let (saved_signal, saved) = mpsc::channel();
     let (resume, resumed) = mpsc::channel();
     let credentials = Arc::new(PausedTrackerCredentials {

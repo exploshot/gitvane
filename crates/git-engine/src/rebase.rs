@@ -2036,7 +2036,8 @@ pub(crate) fn open_sequencer_repository(
     path: &Path,
     operation: &'static str,
 ) -> Result<Repository, Error> {
-    let repository = crate::repository::open_repository_directory(path, operation)?;
+    let repository =
+        Repository::open(path).map_err(|error| crate::repository::git_err(operation, error))?;
     if canonical_repository_path(&repository)? != path.join(SEQUENCER_GIT_DIRECTORY) {
         return Err(invalid_sequencer_path());
     }

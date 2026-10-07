@@ -2247,7 +2247,17 @@ async fn managed_file_diff_survives_a_link_without_a_recorded_worktree() {
     .await
     .expect("CLI review file diff");
     assert_eq!(cli.command, "review.analysis.file-diff");
-    assert_eq!(cli.result, serde_json::to_value(&diff).expect("managed diff JSON"));
+    let mut cli_diff = cli.result;
+    let mut managed_diff = serde_json::to_value(&diff).expect("managed diff JSON");
+    let cli_context = cli_diff["context"]["id"].as_str().expect("CLI context ID").to_owned();
+    let managed_context =
+        managed_diff["context"]["id"].as_str().expect("managed context ID").to_owned();
+    assert!(!cli_context.is_empty());
+    assert!(!managed_context.is_empty());
+    assert_ne!(cli_context, managed_context);
+    cli_diff["context"]["id"] = serde_json::Value::Null;
+    managed_diff["context"]["id"] = serde_json::Value::Null;
+    assert_eq!(cli_diff, managed_diff);
     let gui_diff = get_review_file_diff_impl(
         analysis.scope,
         file_id,

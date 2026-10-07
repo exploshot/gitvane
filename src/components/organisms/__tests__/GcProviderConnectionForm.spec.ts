@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
-import { PROVIDER_COPY as copy } from '@/constants/providers'
+import { PROVIDER_COPY as copy, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderSignInStatus } from '@/types/generated/bindings'
 
@@ -142,9 +142,7 @@ describe('provider browser connection form', () => {
       await vi.advanceTimersByTimeAsync(3000)
       await nextTick()
       expect(wrapper.get('.provider-expires').text()).toBe(`${copy.signInExpires} 7${copy.signInSeconds}`)
-    } finally {
-      vi.useRealTimers()
-    }
+    } finally { vi.useRealTimers() }
   })
 
   it.each(['cancelled', 'expired', 'denied', 'failed'] as const)(
@@ -153,21 +151,17 @@ describe('provider browser connection form', () => {
       mockClipboard()
       vi.useFakeTimers()
       try {
-        const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
-        const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
-        const { store } = setup()
+        const { wrapper, store } = setup()
         await flushPromises()
         store.signIn = deviceStatus({ expiresInSeconds: 30 })
         await flushPromises()
-        expect(setIntervalSpy).toHaveBeenCalledTimes(1)
-        const countdownTimer = setIntervalSpy.mock.results[0]?.value
-        expect(countdownTimer).toBeDefined()
+        expect(vi.getTimerCount()).toBeGreaterThan(0)
+        await vi.advanceTimersByTimeAsync(PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS)
+        expect(wrapper.get('.provider-expires').text()).toBe(`${copy.signInExpires} 29${copy.signInSeconds}`)
         store.signIn = deviceStatus({ state, expiresInSeconds: 30 })
         await flushPromises()
-        expect(clearIntervalSpy).toHaveBeenCalledWith(countdownTimer)
-      } finally {
-        vi.useRealTimers()
-      }
+        expect(vi.getTimerCount()).toBe(0)
+      } finally { vi.useRealTimers() }
     },
   )
 

@@ -154,7 +154,12 @@ impl StackImportProviderSource for CliImportSource {
 }
 
 #[derive(Serialize)]
-#[serde(tag = "operation", content = "data", rename_all = "camelCase")]
+#[serde(
+    tag = "operation",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum RecoveryResult {
     Overlaps(WorktreeOverlapReport),
     Revision(i64),
@@ -648,7 +653,7 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
     let Some(confirm) = args.confirm else {
         let preview_store = Arc::clone(&store);
         let preview_path = repo_path_string(local)?;
-        let preview_canonical = super::identity_path(local)?;
+        let preview_canonical = local.path().to_path_buf();
         let preview_stack_id = current.stack_id.clone();
         let preview_edge = edge.clone();
         let preview_upstream = current.upstream_branch.clone();

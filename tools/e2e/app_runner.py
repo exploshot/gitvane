@@ -266,9 +266,16 @@ def stop_owned_process(identity, token):
             return
 
 
-def stop_adopted_children(token):
+def stop_adopted_children(token, leader_pid):
     if not sys.platform.startswith('linux'):
         return
+    for pid, fields in linux_processes():
+        if (pid != leader_pid and int(fields[LINUX_PROC_PARENT_FIELD]) == os.getpid()
+                and fields[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES):
+            try:
+                os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                pass
     for identity in scan_runner_processes(token):
         try:
             fields = (Path('/proc') / str(identity.pid) / 'stat').read_bytes().rpartition(b') ')[2].split()
@@ -307,7 +314,7 @@ def stop_app(process, pgid, token):
             group_remains = wait_for_process_group(pgid, time.monotonic() + SHUTDOWN_SECONDS)
     finally:
         try:
-            stop_adopted_children(token)
+            stop_adopted_children(token, process.pid)
             audit_host_processes(token, pgid if group_remains else None)
         finally:
             if not group_remains:

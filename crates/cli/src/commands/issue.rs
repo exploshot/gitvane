@@ -264,7 +264,7 @@ where
 }
 
 #[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum ConnectOutcome {
     Connected {
         connection: TrackerConnection,

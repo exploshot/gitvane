@@ -68,6 +68,7 @@ fn cli_resources_follow_linux_bundle_and_appimage_layout() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let executable = directory.path().join("usr/bin/gv");
     let resources = directory.path().join("usr/lib/GitVane");
+    std::fs::create_dir_all(executable.parent().expect("bin directory")).expect("bin directory");
     std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
     std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");

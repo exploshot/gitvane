@@ -526,8 +526,8 @@ fn bus_human_and_json_errors_are_typed() {
     assert_eq!(reply["code"], "validation");
 }
 
-#[test]
-fn bus_send_accepts_large_escaped_body_within_shared_body_limit() {
+#[tokio::test]
+async fn bus_send_accepts_large_escaped_body_within_shared_body_limit() {
     let directory = fixture();
     let root = directory.path();
     json_success(root, &["mode"], "agent.bus.mode");
@@ -542,6 +542,12 @@ fn bus_send_accepts_large_escaped_body_within_shared_body_limit() {
     let request = format!(
         r#"{{"threadId":"{NOTE_THREAD}","recipients":["gui-human"],"kind":"note","body":"{escaped_body}","idempotencyKey":"escaped-body","parentMessageId":null}}"#
     );
-    let message = json_success(root, &["send", "--request", &request], "agent.bus.send");
-    assert_eq!(message["body"].as_str().expect("body").len(), ESCAPED_BODY_CHARACTERS);
+    let output = gitvane_cli::commands::agent_bus::run(
+        gitvane_cli::commands::agent_bus::BusCommand::Send { request },
+        root,
+    )
+    .await
+    .expect("send escaped body");
+    assert_eq!(output.command, "agent.bus.send");
+    assert_eq!(output.result["body"].as_str().expect("body").len(), ESCAPED_BODY_CHARACTERS);
 }

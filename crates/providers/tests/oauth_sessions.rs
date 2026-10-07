@@ -35,6 +35,7 @@ const NEW_ACCESS: &str = "fixture-new-access";
 const NEW_REFRESH: &str = "fixture-new-refresh";
 const LATEST_ACCESS: &str = "fixture-latest-access";
 const LATEST_REFRESH: &str = "fixture-latest-refresh";
+const DISCONNECT_WAIT: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct AccountLock(Arc<tokio::sync::Mutex<()>>);
@@ -353,15 +354,18 @@ async fn disconnect_blocks_late_refresh_publication_and_erases_session_access() 
         tokio::spawn(async move { session.refresh_now().await })
     };
     fixture.transport.entered.notified().await;
-    session.disconnect().await.unwrap();
+    let disconnecting = session.clone();
+    let mut disconnect = tokio::spawn(async move { disconnecting.disconnect().await });
+    assert!(tokio::time::timeout(DISCONNECT_WAIT, &mut disconnect).await.is_err());
     fixture.transport.release.notify_one();
-    assert!(worker.await.unwrap().is_err());
+    assert_token(&worker.await.unwrap().unwrap(), &fixture.scope, NEW_ACCESS);
+    disconnect.await.unwrap().unwrap();
     assert!(session.access_token().await.is_err());
     assert!(session.record().await.is_err());
     assert_eq!(fixture.requests().len(), 1);
-    assert_eq!(fixture.credentials.saves.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.credentials.saves.load(Ordering::SeqCst), 2);
     assert!(fixture.credentials.saved.lock().unwrap().is_empty());
-    assert!(fixture.metadata.records.lock().unwrap().is_empty());
+    assert_eq!(fixture.metadata.records.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -507,7 +511,7 @@ async fn disconnect_waits_for_another_session_refresh_and_removes_the_rotated_pa
     let refresh = tokio::spawn(async move { refresh_session.refresh_now().await });
     fixture.transport.entered.notified().await;
     let mut disconnect = tokio::spawn(async move { disconnect_session.disconnect().await });
-    assert!(tokio::time::timeout(Duration::from_millis(100), &mut disconnect).await.is_err());
+    assert!(tokio::time::timeout(DISCONNECT_WAIT, &mut disconnect).await.is_err());
     fixture.transport.release.notify_one();
     assert_token(&refresh.await.unwrap().unwrap(), &fixture.scope, NEW_ACCESS);
     disconnect.await.unwrap().unwrap();

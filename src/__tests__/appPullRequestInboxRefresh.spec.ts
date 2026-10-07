@@ -70,7 +70,7 @@ it('reloads a selected repository PR view while the inbox is unmounted', async (
     expect(event.listen).toHaveBeenCalledWith(PR_INBOX_CHANGED_EVENT, expect.any(Function))
     expect(event.changed).not.toBeNull()
 
-    event.changed?.({ payload: { connectionIds: [row.connectionId] } })
+    event.changed?.({ payload: { connectionIds: [row.connectionId], repositories: [] } })
     await flushPromises()
 
     expect(load).toHaveBeenCalledTimes(1)

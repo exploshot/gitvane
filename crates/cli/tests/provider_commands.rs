@@ -29,6 +29,7 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "view"],
         &["gv", "pr", "link"],
         &["gv", "pr", "start-check"],
+        &["gv", "review", "local"],
     ];
     let tree = Cli::command();
     let mut requested = BTreeSet::new();
@@ -68,6 +69,7 @@ fn provider_command_tree_parses_all_requested_paths() {
     assert!(Cli::try_parse_from(examples[10].iter().copied()).is_err());
     assert!(Cli::try_parse_from(examples[11].iter().copied()).is_err());
     assert!(Cli::try_parse_from(examples[12].iter().copied()).is_err());
+    assert!(Cli::try_parse_from(examples[17].iter().copied()).is_err());
     assert!(matches!(
         Cli::try_parse_from([
             "gv", "review", "create", "local-1", "--title", "T", "--base", "main", "--head",

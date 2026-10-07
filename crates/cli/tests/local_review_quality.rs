@@ -231,8 +231,8 @@ async fn local_review_commands_report_unavailable_after_open_repository_disappea
 }
 
 #[cfg(unix)]
-#[test]
-fn local_review_discards_result_when_repository_disappears_after_admission() {
+#[tokio::test]
+async fn local_review_discards_result_when_repository_disappears_after_admission() {
     let fixture = common::repository();
     let local = local_target(&fixture);
     let admission = local.admission().expect("review admission");
@@ -650,7 +650,11 @@ async fn local_review_latest_check_rejects_stored_result_after_git_replacement()
                 head_oid: request.head_oid.clone(),
                 started_at: 1,
                 finished_at: 2,
-                checks: Vec::new(),
+                checks: vec![shared_types::LocalCheckResult {
+                    name: CHECK_NAME.to_owned(),
+                    status: shared_types::LocalCheckStatus::Passed,
+                    output_excerpt: String::new(),
+                }],
                 verdict: shared_types::LocalCheckVerdict::Green,
             },
         )
@@ -1239,10 +1243,14 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
 
     let sql = store::open_peer_sql_store(&data).expect("shared SQL store");
     let common = fixture.repo.path().canonicalize().expect("common repository");
+    let started_at = discovered["result"]["data"]["data"]["run"]["started_at"]
+        .as_i64()
+        .expect("discovered run timestamp")
+        + 1;
     let run = shared_types::LocalCheckRun {
         head_oid: shared_types::LocalCommitOid::new(second_text.clone()),
-        started_at: 1,
-        finished_at: 2,
+        started_at,
+        finished_at: started_at + 1,
         checks: vec![shared_types::LocalCheckResult {
             name: CHECK_NAME.to_owned(),
             status: shared_types::LocalCheckStatus::Passed,

@@ -61,7 +61,7 @@ describe('repository tools', () => {
 
   it('reaches worktree management in the workspace and renders the delivered organism', async () => {
     const { wrapper, repository } = mountView()
-    repository.repoPath = '/repo'
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
     await flushPromises()
     expect(wrapper.get('[data-ui="explorer-manage-worktrees"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
@@ -79,7 +79,7 @@ describe('repository tools', () => {
     const { wrapper, repository } = mountView()
     repository.registerTab('tab-a')
     repository.registerTab('tab-b')
-    repository.repoPath = '/repo'
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
     await flushPromises()
     const setWorktreeDraftBranch = vi.spyOn(repository, 'setWorktreeDraftBranch')
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('createWorktree', 'alpha')

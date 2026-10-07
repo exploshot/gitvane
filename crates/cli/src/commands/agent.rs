@@ -479,7 +479,8 @@ pub async fn cancel_headless_queued(
     match services.cancel(run_id, revision).await {
         Ok(run) => Ok(run),
         Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
-        | Err(error @ Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+        | Err(error @ Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+        | Err(error @ Error::AgentRun { reason: AgentRunError::AlreadyAdmitted { .. } }) => {
             let current = store.get_agent_run(run_id).await?;
             if current.owner_instance_id.is_some() {
                 Err(host_unavailable())

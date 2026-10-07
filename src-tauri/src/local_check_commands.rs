@@ -219,7 +219,7 @@ pub async fn run_admitted_local_checks(
                 let result = admission.with_binding(|| {
                     block_on(workspace_runtime::local_review_quality::run_checks_with_gate(
                         &path,
-                        admission.common(),
+                        &path,
                         run_store.as_ref(),
                         run_request,
                         guest.as_deref(),

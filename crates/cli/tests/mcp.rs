@@ -27,6 +27,7 @@ use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 const OVERSIZED_PREVIEW_BRANCH_COUNT: usize = 180;
 const OVERSIZED_PREVIEW_BRANCH_PADDING: usize = 900;
+const PREVIEW_REF_SEGMENT_PADDING: usize = 150;
 const INTEGRATION_RECEIPTS_PER_CANDIDATE: usize = 3;
 const LATE_PREVIEW_TARGET: &str = "refs/heads/zz-late-target";
 const PREVIEW_TARGET_LIMIT: usize = 1024;
@@ -645,11 +646,14 @@ fn mcp_large_integration_preview_keeps_receipts_for_every_advertised_candidate()
 #[test]
 fn mcp_preview_text_over_budget_still_advertises_usable_receipts() {
     let (fixture, source) = integration_repository();
+    let padding = std::iter::repeat_n(
+        "x".repeat(PREVIEW_REF_SEGMENT_PADDING),
+        OVERSIZED_PREVIEW_BRANCH_PADDING / PREVIEW_REF_SEGMENT_PADDING,
+    )
+    .collect::<Vec<_>>()
+    .join("/");
     for index in 0..OVERSIZED_PREVIEW_BRANCH_COUNT {
-        let reference = format!(
-            "refs/heads/oversized-{index:03}-{}",
-            "x".repeat(OVERSIZED_PREVIEW_BRANCH_PADDING)
-        );
+        let reference = format!("refs/heads/oversized-{index:03}/{padding}");
         fixture.repo.reference(&reference, fixture.head, true, "fixture").expect("branch");
     }
     let human =
@@ -1730,11 +1734,15 @@ fn granted_mcp_advertises_provider_issue_reads_with_repository_admission() {
         assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
     }
     for name in ["issue.provider.list", "issue.provider.show"] {
+        let mut arguments = json!({
+            "connection_id": "account", "repository": "team/other"
+        });
+        if name == "issue.provider.show" {
+            arguments["number"] = json!(7);
+        }
         let refused = server.send(&json!({
             "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
-            "params": {"name": name, "arguments": {
-                "connection_id": "account", "repository": "team/other"
-            }}
+            "params": {"name": name, "arguments": arguments}
         }));
         assert_eq!(refused["result"]["isError"], true, "{refused}");
         assert_failure(&refused["result"]["structuredContent"], "remote_transport", "transport");
@@ -2503,6 +2511,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "remote-host.ack",
         "clone.local",
         "clone.remote",
+        "clone.progress",
         "clone.cancel",
         "remote-host.consent.grant",
         "remote-host.consent.revoke",
@@ -2720,7 +2729,7 @@ fn authorized_conflict_dispatch_reaches_persistent_run_services() {
     }));
     assert_eq!(available["result"]["isError"], false, "{available}");
     assert_eq!(
-        available["result"]["structuredContent"]["result"]["data"],
+        available["result"]["structuredContent"]["result"],
         json!({"status": "unavailable"}),
     );
 }
@@ -2738,10 +2747,7 @@ async fn conflict_host_skips_foreign_unfinished_run_without_changing_it() {
         "params": {"name": "agent.conflict.available", "arguments": {}}
     }));
     assert_eq!(response["result"]["isError"], false, "{response}");
-    assert_eq!(
-        response["result"]["structuredContent"]["result"]["data"],
-        json!({"status": "unavailable"}),
-    );
+    assert_eq!(response["result"]["structuredContent"]["result"], json!({"status": "unavailable"}),);
     assert_eq!(store.get_agent_run(run_id).await.unwrap().run.state, RunState::Queued);
 }
 
@@ -2788,7 +2794,7 @@ async fn conflict_host_skips_completed_foreign_run_without_changing_it() {
     }));
     assert_eq!(available["result"]["isError"], false, "{available}");
     assert_eq!(
-        available["result"]["structuredContent"]["result"]["data"],
+        available["result"]["structuredContent"]["result"],
         json!({"status": "unavailable"}),
     );
     let dispatch = server.send(&json!({
@@ -2873,7 +2879,7 @@ fn bus_inbox_i64_cursor_is_advertised_and_accepts_recent_and_next_sequence() {
     }));
     assert_eq!(recent["result"]["isError"], false, "{recent}");
     assert_eq!(
-        recent["result"]["structuredContent"]["result"]["data"]["rows"].as_array().unwrap().len(),
+        recent["result"]["structuredContent"]["result"]["rows"].as_array().unwrap().len(),
         1,
     );
     let first = server.send(&json!({
@@ -2881,7 +2887,7 @@ fn bus_inbox_i64_cursor_is_advertised_and_accepts_recent_and_next_sequence() {
         "params": {"name": "agent.bus.inbox", "arguments": {"after_seq": 0, "limit": 1}}
     }));
     assert_eq!(first["result"]["isError"], false, "{first}");
-    let page = &first["result"]["structuredContent"]["result"]["data"];
+    let page = &first["result"]["structuredContent"]["result"];
     assert_eq!(page["rows"].as_array().unwrap().len(), 1);
     let next_seq = page["nextSeq"].as_i64().unwrap();
     assert!(next_seq >= 0);
@@ -2890,10 +2896,7 @@ fn bus_inbox_i64_cursor_is_advertised_and_accepts_recent_and_next_sequence() {
         "params": {"name": "agent.bus.inbox", "arguments": {"after_seq": next_seq, "limit": 1}}
     }));
     assert_eq!(next["result"]["isError"], false, "{next}");
-    assert_eq!(
-        next["result"]["structuredContent"]["result"]["data"]["rows"].as_array().unwrap().len(),
-        1
-    );
+    assert_eq!(next["result"]["structuredContent"]["result"]["rows"].as_array().unwrap().len(), 1);
 }
 
 #[test]

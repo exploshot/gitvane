@@ -7,8 +7,9 @@ import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import * as api from '@/api/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { advisoryCorpusStatus, dependencyInsight, dependencySelection, dependencyComparison, dependencyScope, deferred, scheduledCorpusSnapshot, corpusSyncOutcome, partialCorpusSyncOutcome } from '@/api/__tests__/dependencyInsightsFixtures'
-import { DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES, DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
+import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES, DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DependencyDecorations } from '@/constants/dependencyInsights'
 import type { AdvisoryCorpusStatus, DiffHunk, DiffLine } from '@/types/generated/bindings'
 
@@ -149,7 +150,7 @@ describe('GcDependencyDetailPane', () => {
     expect(wrapper.text()).toContain('Version selection is unavailable')
     wrapper.unmount()
   })
-  it('renders all non-clear states with text and without a green token', async () => {
+  it('reports all non-clear states without a green token', async () => {
     const store = useDependencyInsightsStore()
     await store.select(dependencySelection())
     const wrapper = mount(GcDependencyDetailPane)
@@ -166,6 +167,13 @@ describe('GcDependencyDetailPane', () => {
         default: throw new Error('Unhandled status')
       }
       await flushPromises()
+      if (state === 'loading') {
+        expect(wrapper.find('[data-security-status]').exists()).toBe(false)
+        expect(useBackgroundTasksStore().tasks.some(task =>
+          task.kind === 'component-progress' && task.subject === DEPENDENCY_DETAIL_COPY.securityLoading)).toBe(true)
+        checked += 1
+        continue
+      }
       const status = wrapper.get('[data-security-status]')
       expect(status.text()).toContain(label)
       expect(status.classes()).not.toContain('text-green')

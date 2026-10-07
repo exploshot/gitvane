@@ -155,7 +155,9 @@ async fn pull_fast_forward(
             RepositoryResult::Transport(TransportResult::Pull(outcome)) => Ok(outcome),
             _ => Err("unexpected pull result".into()),
         },
-        RpcResponse::Failure(_) => Err("pull request failed".into()),
+        RpcResponse::Failure(failure) => {
+            Err(format!("pull request failed: {:?}", failure.error).into())
+        }
     }
 }
 

@@ -1168,7 +1168,10 @@ impl DaemonReadBinding {
                 } else {
                     let shared =
                         inspect_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))?;
-                    let worker = if shared.as_ref().is_some_and(worker_repository_lease) {
+                    let worker = if shared.as_ref().is_some_and(|view| {
+                        worker_repository_lease(view)
+                            && view.worktree_path.as_path() == admission.canonical()
+                    }) {
                         listed_worker(&admission)?
                     } else {
                         None
@@ -1199,6 +1202,7 @@ impl DaemonReadBinding {
         if let Some(view) = shared
             && listed.is_empty()
             && worker_repository_lease(&view)
+            && view.worktree_path.as_path() == admission.canonical()
             && let Some(worker) = listed_worker(&admission)?
             && worker.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
         {
@@ -2178,7 +2182,9 @@ impl ReadHandler for DaemonReadBinding {
             operation_guard.checkpoint()?;
             if let Some((source, _)) = &source_guard {
                 source.checkpoint()?;
-                source_scope.validate_repository_admission(&source.grant.admission)?;
+                source.grant.admission.with_binding(|| {
+                    source_scope.validate_repository_admission(&source.grant.admission)
+                })?;
             }
             Ok(())
         };

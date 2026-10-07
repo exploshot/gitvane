@@ -103,7 +103,7 @@ impl ApiCredentialStore for CountingApiCredentials {
             let worker = std::thread::spawn(move || {
                 started.send(()).unwrap();
                 let _held = lock.acquire(CONNECTION_ID).unwrap();
-                acquired.send(()).unwrap();
+                let _ = acquired.send(());
             });
             ready.recv_timeout(LOCK_READY_WAIT).unwrap();
             assert!(receipt.recv_timeout(LOCK_WAIT).is_err());
@@ -525,7 +525,7 @@ async fn oauth_metadata_repair_waits_for_disconnect_or_replacement_across_store_
     for replace in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let disconnect_store = store::open_app_sql_store(directory.path()).unwrap();
-        let repair_store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+        let repair_store = Arc::new(store::open_peer_sql_store(directory.path()).unwrap());
         let account = profile(true);
         let scope = profile_scope(&account).unwrap();
         let record = account.oauth.clone().unwrap();

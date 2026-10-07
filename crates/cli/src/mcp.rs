@@ -188,6 +188,7 @@ const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply
 const MCP_RESPONSE_TOO_LARGE: &str = "MCP tool response exceeds the reply limit";
 const MCP_REQUEST_ID_TOO_LARGE: &str = "MCP request id exceeds the byte limit";
 const REBASE_PARSE_TOOL: &str = "git.rebase.parse";
+const REBASE_EXECUTE_TOOL: &str = "git.rebase.execute";
 const TRACKER_ASSET_TOOL: &str = "issue.tracker.asset";
 const TRACKER_ASSET_TOO_LARGE_CODE: &str = "mcp_asset_too_large";
 
@@ -606,6 +607,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
     let source = match tool {
         FILE_SAVE_TOOL => Some("request"),
         PATCH_APPLY_TOOL => Some("patch"),
+        REBASE_PARSE_TOOL | REBASE_EXECUTE_TOOL => Some("plan"),
         CONFLICT_RESOLVE_TOOL => Some("resolutions"),
         _ => None,
     };
@@ -1381,6 +1383,13 @@ fn truncate_string(value: &mut String, max_bytes: usize) -> bool {
 
 fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     let object = input.as_object().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    if tool
+        .command
+        .get_arguments()
+        .any(|arg| required_in_tool(&tool.name, arg) && !object.contains_key(arg.get_id().as_str()))
+    {
+        return Err(argument_error(INVALID_TOOL_PARAMS));
+    }
     if matches!(tool.name.as_str(), INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL)
         && object.get(CONFIRM_ARGUMENT) != Some(&Value::Bool(true))
     {

@@ -92,7 +92,7 @@ const REMOTE_ENDPOINT_DISPATCH_SITES: [&str; 4] = [
 ];
 const REMOTE_ROUTING_MODULE: &str = "remote_routing";
 const REMOTE_ROUTED_DISPATCH_SITES: [(&str, &str); 3] = [
-    ("run_repository_read_in_lane", "read_job"),
+    ("run_repository_read_in_lane", "read_job_in_lane"),
     ("run_repository_mutation", "mutation"),
     ("run_repository_transport", "repository_transport"),
 ];
@@ -106,6 +106,7 @@ const REMOTE_CONTROL_COMMANDS: [(&str, &str, &str, &str, bool); 4] = [
     ("launch_remote_worker", "launch_worker", "Launch", "request_bound", false),
 ];
 const REMOTE_ROUTING_SOURCE: &str = "src/remote_routing.rs";
+const REMOTE_WORKER_CORE_SOURCE: &str = "../crates/gitvane-core/src/remote_connections.rs";
 const REMOTE_SERVICE_SOURCE: &str = "src/remote_connection_service.rs";
 const REMOTE_SERVICE_TYPE: &str = "RemoteConnectionService";
 const AUTHORITY_CHECK: &str = "authority";
@@ -152,7 +153,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 47;
+const READ_REGISTRY_COMMANDS: usize = 52;
 const TYPED_READ_COMMANDS: usize = 30;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
@@ -187,7 +188,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Worktrees",
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const CLI_TYPED_READ_COMMANDS: usize = 13;
+const CLI_TYPED_READ_COMMANDS: usize = 18;
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
@@ -234,9 +235,39 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "../crates/cli/src/commands/conflicts.rs",
         "list",
     ),
+    (
+        "PreviewBranchIntegration",
+        "preview_branch_integration",
+        "../crates/cli/src/commands/integrate.rs",
+        "preview",
+    ),
+    (
+        "PreviewBranchIntegrationUndo",
+        "preview_branch_integration_undo",
+        "../crates/cli/src/commands/integrate.rs",
+        "undo_preview",
+    ),
+    (
+        "BranchIntegrationSessions",
+        "list_branch_integration_sessions",
+        "../crates/cli/src/commands/integrate.rs",
+        "sessions",
+    ),
+    (
+        "BranchIntegrationMovedCommits",
+        "list_branch_integration_moved_commits",
+        "../crates/cli/src/commands/integrate.rs",
+        "moved",
+    ),
+    (
+        "BranchIntegrationConflicts",
+        "get_branch_integration_conflicts",
+        "../crates/cli/src/commands/integrate.rs",
+        "remaining_conflicts",
+    ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 45;
-const MUTATION_REGISTRY_VARIANTS: usize = 67;
+const MUTATION_REGISTRY_VARIANTS: usize = 74;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -305,8 +336,15 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "PopStash",
     "DropStash",
     "MergeLocalPullRequest",
+    "IntegrateBranches",
+    "ResolveBranchIntegrationConflicts",
+    "ContinueBranchIntegrationMerge",
+    "AbortBranchIntegrationMerge",
+    "ContinueBranchIntegrationRebase",
+    "AbortBranchIntegrationRebase",
+    "UndoBranchIntegration",
 ];
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 20] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 27] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
@@ -327,6 +365,13 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 20] = [
     "RemoveRemote",
     "RenameRemote",
     "FastForwardBranch",
+    "IntegrateBranches",
+    "ResolveBranchIntegrationConflicts",
+    "ContinueBranchIntegrationMerge",
+    "AbortBranchIntegrationMerge",
+    "ContinueBranchIntegrationRebase",
+    "AbortBranchIntegrationRebase",
+    "UndoBranchIntegration",
 ];
 const CUSTOM_ADMITTED_MUTATIONS: [&str; 2] = ["MergeLocalPullRequest", "CleanupBranch"];
 const IPC_TRANSPORT_VARIANTS: [&str; 5] =
@@ -384,7 +429,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 33] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 34] = [
     "start_agent_run",
     "analyze_dependencies",
     "compare_dependencies",
@@ -423,6 +468,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 33] = [
     // see NGG-366: pause and conflict paths must match a registered
     // worktree and rebase recovery of the admitted repo_path.
     "resolve_branch_integration_conflicts",
+    "get_branch_integration_conflicts",
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
@@ -2825,28 +2871,33 @@ fn provider_link_reads_remote_sessions_and_writes_local_links_after_admission() 
         command_calls
             .calls
             .iter()
-            .filter(|call| *call == "run_repository_identity_operation")
+            .filter(|call| *call == "resolve_local_repository_provider_link_impl")
             .count(),
         1
     );
-    assert_eq!(
-        command_calls.calls.iter().filter(|call| *call == "run_persistence_write").count(),
-        1
-    );
-    assert_eq!(
-        command_calls.calls.iter().filter(|call| *call == "resolve_forward_link").count(),
-        1
-    );
-    let git_read = command_calls
+    let source = parse("src/repository_provider_link_commands.rs");
+    let local = free_functions(&source);
+    let mut local_calls = OrderedReadCalls::default();
+    local_calls.visit_block(&local["resolve_local_repository_provider_link_impl"].block);
+    for operation in [
+        "run_repository_stack_mutation",
+        "checkpoint",
+        "repository_identity",
+        "repository_link_discovery",
+        "resolve_forward_link",
+    ] {
+        assert_eq!(local_calls.calls.iter().filter(|call| *call == operation).count(), 1);
+    }
+    let git_read = local_calls
         .calls
         .iter()
-        .position(|call| call == "run_repository_identity_operation")
-        .expect("git read dispatch must exist");
-    let sql_write = command_calls
+        .position(|call| call == "repository_identity")
+        .expect("admitted Git identity read");
+    let sql_write = local_calls
         .calls
         .iter()
-        .position(|call| call == "run_persistence_write")
-        .expect("SQL write declaration must exist");
+        .position(|call| call == "resolve_forward_link")
+        .expect("guarded link write");
     assert!(git_read < sql_write);
 
     let core = parse("../crates/gitvane-core/src/repository_provider_links.rs");
@@ -4843,7 +4894,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     assert!(cli_only.is_disjoint(&operations));
     for (variant, command, source, helper) in CLI_TYPED_READ_HELPERS {
         assert_eq!(command_names.get(variant), Some(&command.to_owned()));
-        assert!(!universe.commands.contains_key(command), "{variant} is not CLI-only");
+        assert!(!covered.contains(command), "{variant} is not a GUI typed read");
         let cli = parse(source);
         let cli_helper = cli
             .items
@@ -5595,11 +5646,41 @@ fn verify_remote_control_helper(
     }
     let mut scan = RemoteControlCalls::default();
     scan.visit_block(&function.block);
-    if scan.control_variants != BTreeSet::from([variant.to_owned()]) {
-        return Err(format!("{helper} must build exactly the {variant} control operation"));
-    }
     if let Some(missing) = parameters.iter().skip(2).find(|p| !scan.idents.contains(*p)) {
         return Err(format!("{helper} drops its `{missing}` argument"));
+    }
+    if matches!(helper, "list_worker_profiles" | "launch_worker") {
+        let core_name = format!("{helper}_impl");
+        let mut calls = OrderedReadCalls::default();
+        calls.visit_block(&function.block);
+        if calls.calls.iter().filter(|call| *call == &core_name).count() != 1 {
+            return Err(format!("{helper} must delegate once to {core_name}"));
+        }
+        let core = parse(REMOTE_WORKER_CORE_SOURCE);
+        let core_functions = free_functions(&core);
+        let core_helper = core_functions
+            .get(&core_name)
+            .ok_or_else(|| format!("{core_name} is absent from the core"))?;
+        let mut core_scan = RemoteControlCalls::default();
+        core_scan.visit_block(&core_helper.block);
+        if core_scan.control_variants != BTreeSet::from([variant.to_owned()]) {
+            return Err(format!("{core_name} must build exactly the {variant} control operation"));
+        }
+        let [sent] = scan.requests.as_slice() else {
+            return Err(format!("{helper} must send exactly one request"));
+        };
+        let forwarded = sent.method == request
+            && field_chain(&sent.receiver) == ["route", "service"]
+            && sent.args.len() == 3
+            && is_reference_to(&sent.args[0], "window")
+            && is_ident(&sent.args[1], REPOSITORY_PATH_PARAMETER)
+            && is_ident(&sent.args[2], "operation");
+        return forwarded
+            .then_some(())
+            .ok_or_else(|| format!("{helper} must call service.{request} for the window"));
+    }
+    if scan.control_variants != BTreeSet::from([variant.to_owned()]) {
+        return Err(format!("{helper} must build exactly the {variant} control operation"));
     }
     let [sent] = scan.requests.as_slice() else {
         return Err(format!("{helper} must send exactly one request"));
@@ -5728,10 +5809,11 @@ fn verified_remote_control_commands() -> BTreeSet<String> {
     let helpers = free_functions(&routing);
     let control_helpers: BTreeSet<String> = helpers
         .iter()
-        .filter(|(_, function)| {
+        .filter(|(name, function)| {
             let mut scan = RemoteControlCalls::default();
             scan.visit_block(&function.block);
             !scan.control_variants.is_empty()
+                || matches!(name.as_str(), "list_worker_profiles" | "launch_worker")
         })
         .map(|(name, _)| name.clone())
         .collect();

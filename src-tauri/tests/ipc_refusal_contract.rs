@@ -7,7 +7,7 @@ use shared_errors::{
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
-const STACK_REFUSAL_VARIANTS: usize = 102;
+const STACK_REFUSAL_VARIANTS: usize = 103;
 const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 6;
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {

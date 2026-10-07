@@ -1439,6 +1439,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "provider_response" => Ok(IpcErrorCode::Provider),
         "provider_refused" => Ok(IpcErrorCode::Provider),
         "provider_response_field" => Ok(IpcErrorCode::Provider),
+        "provider_repository_not_admitted" => Ok(IpcErrorCode::RepositoryNotInSession),
+        "provider_account_in_use" => Ok(IpcErrorCode::AccountRegistry),
         "provider" => Ok(IpcErrorCode::Provider),
         "worktree_occupied_by_agent" => Ok(IpcErrorCode::WorktreeOccupiedByAgent),
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),

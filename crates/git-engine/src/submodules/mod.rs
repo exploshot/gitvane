@@ -83,7 +83,13 @@ const SUBMODULE_URL_CONFIG_SUFFIX: &str = ".url";
 const SUBMODULE_REMOTE_NAME_INVALID: &str = "submodule remote name is not UTF-8";
 const SUBMODULE_INDEX_MISSING_REASON: &str = "submodule has no recorded commit";
 const SUBMODULE_SOURCE_REWRITTEN_REASON: &str = "submodule source URL was rewritten";
-const SUBMODULE_FETCH_REFS: [&str; 3] = ["refs/heads/*", "refs/tags/*", "HEAD"];
+const URL_CONFIG_PREFIX: &str = "url.";
+const URL_REWRITE_KEY: &str = "insteadof";
+const SUBMODULE_FETCH_REFS: [&str; 3] = [
+    "+refs/heads/*:refs/remotes/origin/*",
+    "+refs/tags/*:refs/tags/*",
+    "+HEAD:refs/remotes/origin/HEAD",
+];
 const SUBMODULE_FETCH_TIME_BUDGET: Duration = Duration::from_secs(10);
 const SUBMODULE_FETCH_TIMEOUT_REASON: &str = "submodule fetch exceeded its time budget";
 const SUBMODULE_GITDIR_UNOWNED_REASON: &str =
@@ -448,6 +454,7 @@ fn update_submodule_from_bound_source(
             return Err(error);
         }
         cloned.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        submodule.reload(true).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
         checkpoint()?;
         if Instant::now() >= deadline {
             return Err(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() });
@@ -458,6 +465,7 @@ fn update_submodule_from_bound_source(
             Ok(_) => {}
             Err(error) if error.code() == ErrorCode::NotFound => {
                 require_parent_source_url(repository, source)?;
+                require_no_source_rewrite(&child, source)?;
                 let mut remote = child
                     .remote_anonymous(source)
                     .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
@@ -521,10 +529,35 @@ fn fetch_checkpoint(
 }
 
 fn require_parent_source_url(repository: &Repository, source: &str) -> Result<(), Error> {
+    require_no_source_rewrite(repository, source)?;
     let remote = repository
         .remote_anonymous(source)
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
     require_bound_source_url(&remote, source)
+}
+
+fn require_no_source_rewrite(repository: &Repository, source: &str) -> Result<(), Error> {
+    let config = repository.config().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    let mut entries =
+        config.entries(None).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        let name = entry.name().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        let Some((section, key)) = name.rsplit_once('.') else {
+            continue;
+        };
+        if !section.starts_with(URL_CONFIG_PREFIX) || !key.eq_ignore_ascii_case(URL_REWRITE_KEY) {
+            continue;
+        }
+        if !entry.has_value() {
+            return Err(source_rewritten());
+        }
+        let value = entry.value().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        if source.starts_with(value) {
+            return Err(source_rewritten());
+        }
+    }
+    Ok(())
 }
 
 fn require_bound_source_url(remote: &Remote<'_>, source: &str) -> Result<(), Error> {

@@ -152,7 +152,6 @@ describe('GcPullRequestDashboard', () => {
 
     const trigger = wrapper.getComponent(GcButton).get('button')
     const tasks = useBackgroundTasksStore()
-    const settle = vi.spyOn(tasks, 'settle')
 
     await trigger.trigger('click')
     expect(store.syncState).toBe('syncing')
@@ -168,8 +167,8 @@ describe('GcPullRequestDashboard', () => {
     await vi.waitFor(() => expect(store.syncState).toBe('idle'))
     await flushPromises()
     await wrapper.vm.$nextTick()
-    expect(settle).toHaveBeenCalledWith(task?.id)
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+    expect(tasks.failures.some(item => item.kind === 'pr-sync')).toBe(false)
     expect(wrapper.find('.pr-spin').exists()).toBe(false)
   })
 

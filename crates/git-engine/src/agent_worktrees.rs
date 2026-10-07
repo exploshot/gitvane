@@ -15,8 +15,8 @@ use crate::repository::git_err;
 use crate::repository::{open_repository, open_repository_worktree, repository_identity};
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
-    add_detached_agent_worktree, get_worktree_state, prune_agent_worktree_registration,
-    remove_worktree,
+    REMOVAL_STAGING_DIRECTORY, add_detached_agent_worktree, get_worktree_state,
+    prune_agent_worktree_registration, remove_worktree,
 };
 
 const WORKTREE_NAME_PREFIX: &str = "gitvane-agent-";
@@ -433,6 +433,12 @@ pub fn remove_clean_agent_worktree(
     #[cfg(unix)]
     {
         root.check_run_pin(run_id, &run_handle)?;
+        rustix::fs::unlinkat(
+            &run_handle,
+            REMOVAL_STAGING_DIRECTORY,
+            rustix::fs::AtFlags::REMOVEDIR,
+        )
+        .map_err(|_| root_refused(&root.run_path(run_id), ROOT_CHANGED))?;
         root.remove_run(run_id)?;
         root.check_removed_run_pin(run_id, &run_handle)?;
     }

@@ -28,10 +28,10 @@ impl ReleaseTransport for RecordingTransport {
 
 fn scan_fixture()
 -> (DependencyAnalysisScope, Vec<shared_types::DependencyInsight>, DependencyInsightSettings) {
-    let documents = BTreeMap::from([(
-        "package.json".to_owned(),
-        br#"{"dependencies":{"visible":"^1","hidden":"^1"}}"#.to_vec(),
-    )]);
+    let documents = BTreeMap::from([
+        ("package.json".to_owned(), br#"{"dependencies":{"visible":"^1","hidden":"^1"}}"#.to_vec()),
+        (".npmrc".to_owned(), b"registry=https://registry.npmjs.org/\n".to_vec()),
+    ]);
     let mut rows = dependency_insights::revision::analyze(&documents, &[Ecosystem::Npm])
         .expect("dependency rows");
     assert_eq!(rows.len(), 2);

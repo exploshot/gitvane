@@ -710,6 +710,19 @@ else:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.wait(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
 
+    def test_stop_adopted_children_reaps_zombie_without_reaping_leader(self):
+        leader_pid = os.getpid() + 1
+        detached_pid = leader_pid + 1
+        fields = [b''] * (app_runner.LINUX_PROC_START_FIELD + 1)
+        fields[app_runner.LINUX_PROC_STATE_FIELD] = b'Z'
+        fields[app_runner.LINUX_PROC_PARENT_FIELD] = str(os.getpid()).encode()
+        with patch.object(app_runner.sys, 'platform', 'linux'):
+            with patch.object(app_runner, 'linux_processes', return_value=iter(((leader_pid, fields), (detached_pid, fields)))):
+                with patch.object(app_runner.os, 'waitpid') as waitpid:
+                    with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
+                        app_runner.stop_adopted_children(TEST_RUN_TOKEN, leader_pid)
+        waitpid.assert_called_once_with(detached_pid, os.WNOHANG)
+
     def test_stop_app_never_signals_group_after_leader_was_reaped(self):
         process = Mock(pid=42)
         with patch.object(app_runner, 'app_exit_status', side_effect=ChildProcessError):
@@ -1360,6 +1373,7 @@ else:
                                 with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process):
                                     with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
                                         with (patch.object(app_runner, 'group_has_live_members', return_value=False),
+                                              patch.object(app_runner, 'linux_processes', return_value=iter(())),
                                               patch.object(app_runner, 'scan_runner_processes', return_value=[]),
                                               patch.object(app_runner, 'app_exit_status', return_value=None)):
                                             with self.assertRaises(SystemExit) as exited:
@@ -1404,7 +1418,8 @@ else:
         with patch.object(auto_fast_full.sys, 'platform', 'linux'):
             with patch.object(auto_fast_full.os, 'killpg') as killpg:
                 with patch.object(app_runner, 'group_has_live_members', return_value=False):
-                    with patch.object(app_runner, 'scan_runner_processes', return_value=[]):
+                    with (patch.object(app_runner, 'linux_processes', return_value=iter(())),
+                          patch.object(app_runner, 'scan_runner_processes', return_value=[])):
                         with patch.object(app_runner, 'app_exit_status', return_value=None):
                             app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
         process.wait.assert_called_once_with(timeout=app_runner.SHUTDOWN_SECONDS)
@@ -1439,7 +1454,8 @@ else:
                                 app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
         self.assertEqual([call.args for call in killpg.call_args_list],
                          [(42, signal.SIGTERM), (42, signal.SIGKILL)])
-        scan.assert_called_once_with(TEST_RUN_TOKEN)
+        self.assertEqual([entry.args for entry in scan.call_args_list],
+                         [(TEST_RUN_TOKEN,)] * (2 if sys.platform.startswith('linux') else 1))
         self.assertEqual(caught.exception.group, 42)
         self.assertEqual(caught.exception.processes, ())
         process.wait.assert_not_called()

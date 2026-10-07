@@ -43,7 +43,7 @@ import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
-  getCommitIndexStatus: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
+  getCommitIndexStatus: vi.fn(), getCommitIdentity: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
   openRepository: vi.fn(),
   loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(),
@@ -66,6 +66,8 @@ beforeEach(() => {
   commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [] })
   commands.replaceRecentRepositories.mockResolvedValue({ status: 'ok', data: null })
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
   localStorage.clear()
   commands.getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
   commands.patchWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
@@ -1819,11 +1821,12 @@ describe('remote worktree inspection and submodule coherence', () => {
     const path = '/linked/\u202Eevil'
     const tree = { path, branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', worktreeRows: [{ worktree: tree, state: null, error: null }] })
     const state = { worktree: tree, isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [tree] })
     commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: state })
     commands.getWorktreeStates.mockResolvedValue({ status: 'ok', data: [{ path, state, error: null }] })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    store.$patch({ repoPath: '/repo', loadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }] })
     await flushPromises()
 
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', path)

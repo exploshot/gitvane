@@ -109,7 +109,9 @@ pub(crate) async fn linked_repository(
     let path =
         match admitted_worktree_for_common_directory(Path::new(local.canonical_git_dir.as_str())) {
             Ok(path) => path,
-            Err(Error::RepositoryNotInSession { .. }) => return Ok(None),
+            Err(Error::RepositoryNotInSession { .. } | Error::RepositoryPathUnavailable { .. }) => {
+                return Ok(None);
+            }
             Err(error) => return Err(error),
         };
     let admission = repository_scope().admit(&path)?;

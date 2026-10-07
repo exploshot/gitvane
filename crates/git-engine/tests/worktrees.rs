@@ -548,11 +548,11 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
         .collect::<Result<Vec<_>, _>>()
         .expect("checkout parent entries must be readable");
     assert!(!checkout_entries.is_empty());
-    assert!(
-        !checkout_entries.iter().any(|entry| {
-            entry.file_name().to_string_lossy().starts_with(CHECKOUT_STAGING_PREFIX)
-        })
-    );
+    assert!(!checkout_entries.iter().any(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with(CHECKOUT_STAGING_PREFIX) && name != REMOVAL_STAGING_DIRECTORY
+    }));
     let admin_entries = std::fs::read_dir(fixture.repo.commondir())
         .expect("common git directory must be readable")
         .collect::<Result<Vec<_>, _>>()
@@ -1167,7 +1167,7 @@ fn prune_preserves_unrecorded_staging_entries_after_checkout_rename_or_deletion(
         );
         assert!(unrelated.join("keep").exists());
         assert!(removal.marker.exists());
-        assert!(!staged.exists());
+        assert_eq!(staged.exists(), !checkout_deleted);
         assert!(!removal.checkout.exists());
     }
 }

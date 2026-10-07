@@ -446,21 +446,44 @@ fn mcp_single_ownership_row_keeps_typed_truncation_and_field_cursor() {
     assert!(!row.truncated_fields.is_empty());
     for field in &row.truncated_fields {
         let full = match field {
-            OwnershipField::Path => path.as_str(),
+            OwnershipField::Path => path.clone(),
             OwnershipField::BranchName | OwnershipField::HeadOid | OwnershipField::LockReason => {
-                "\n"
+                "\n".repeat(MCP_SINGLE_ROW_FIELD_BYTES)
             }
             _ => panic!("unexpected truncated field"),
         };
-        let result: OwnershipFieldResult = serde_json::from_value(
-            owner_field_output(snapshot.clone(), row.path_cursor.clone(), *field, 0, None)
+        let mut offset = 0;
+        let mut revision = None;
+        let mut recovered = String::new();
+        loop {
+            let result: OwnershipFieldResult = serde_json::from_value(
+                owner_field_output(
+                    snapshot.clone(),
+                    row.path_cursor.clone(),
+                    *field,
+                    offset,
+                    revision.clone(),
+                )
                 .unwrap()
                 .result,
-        )
-        .unwrap();
-        assert!(
-            matches!(result, OwnershipFieldResult::Available { chunk, .. } if chunk.starts_with(full))
-        );
+            )
+            .unwrap();
+            let OwnershipFieldResult::Available { chunk, revision: current, next_offset } = result
+            else {
+                panic!("truncated field became unavailable")
+            };
+            assert!(!chunk.is_empty());
+            recovered.push_str(&chunk);
+            match next_offset {
+                Some(next) => {
+                    assert!(next > offset);
+                    offset = next;
+                    revision = Some(current);
+                }
+                None => break,
+            }
+        }
+        assert_eq!(recovered, full);
     }
     assert!(row.path_cursor.len() < MCP_SINGLE_ROW_FIELD_BYTES);
 }
@@ -1042,11 +1065,22 @@ fn stopped_daemon_reports_typed_agent_run_unavailable() {
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
     let fixture = common::repository();
+    let request = AgentRunRequest::new(
+        AgentRunId::from_bytes([NO_ACCOUNTS_RUN_SEED; 16]),
+        fixture.path.to_str().unwrap().to_owned(),
+        RunKind::Reviewer,
+        TASK_REF.to_owned(),
+        IsolationClass::MicroVm,
+        AgentRunInput::new(BoundedText::new("Review changes".to_owned()).unwrap(), Vec::new())
+            .unwrap(),
+    )
+    .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")
         .arg(&fixture.path)
         .arg("--json")
-        .args(["agent", "run", "start", "--request", "{}"])
+        .args(["agent", "run", "start", "--request"])
+        .arg(serde_json::to_string(&request).unwrap())
         .env("GITVANE_DAEMON_RUNTIME_DIR", runtime.path())
         .output()
         .unwrap();
@@ -1227,7 +1261,7 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     )
     .await
     .unwrap_err();
-    assert_eq!(stale_revision.code(), "agent_run_revision_conflict");
+    assert_eq!(stale_revision.code(), "agent_run_already_admitted");
 
     let paused = tokio::time::timeout(
         TEST_DEADLINE,
@@ -1690,7 +1724,7 @@ async fn headless_controls_return_idempotent_states_and_transition_errors() {
     .await;
     let running: AgentRun = serde_json::from_value(started.result).unwrap();
     let stale = headless_control(&fixture, "cancel", run_id, running.revision + 1);
-    assert_failure(&stale, "agent_run_revision_conflict", "conflict");
+    assert_failure(&stale, "agent_run_already_admitted", "conflict");
 
     let paused =
         tokio::time::timeout(TEST_DEADLINE, fixture.services.pause(run_id, running.revision))

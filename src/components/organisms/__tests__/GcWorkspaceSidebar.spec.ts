@@ -26,7 +26,7 @@ import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { STASH_COPY } from '@/constants/stash'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { READ_LANE } from '@/constants/repositoryRefresh'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostSpecs, RepositoryStatus, StashEntry, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
 
@@ -124,7 +124,7 @@ function seedWorktrees(records: readonly Worktree[]): void {
     status: 'ok', data: await Promise.all(paths.map(async path => {
       const result = await commands.getWorktreeState(repo, path)
       return result.status === 'error'
-        ? { path, state: null, error: result.error.message, unavailableReason: 'missing' }
+        ? { path, state: null, error: result.error.message, unavailableReason: 'permissionDenied' }
         : { path, state: result.data, error: null }
     })),
   }))
@@ -305,7 +305,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(commands.getWorktreeStates).toHaveBeenCalledOnce()
     expect(commands.getWorktreeStates).toHaveBeenCalledWith(REPO_PATH, worktrees.map(worktree => worktree.path), READ_LANE.interactive)
     expect(store.worktreeLoadState).toBe('loading')
-    expect(manager.get('[role="status"]').text()).toBe(WORKTREE_COPY.loading)
+    expect(useBackgroundTasksStore(pinia).tasks.some(task => task.kind === 'component-progress' && task.subject === WORKTREE_COPY.loading)).toBe(true)
     expect(manager.findAll('[data-worktree-path]')).toHaveLength(0)
 
     finishStates?.({ status: 'ok', data: worktrees.map(worktree => ({
@@ -916,7 +916,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const linkedRow = rows.find((row) => row.text().includes(LINKED_BRANCH))
     expect(linkedRow).toBeDefined()
     expect(linkedRow!.text()).toContain(EXPLORER_COPY.statusUnknown)
-    expect(linkedRow!.get('[data-ui="explorer-worktree-badge"]').attributes('aria-label')).toContain('Permission denied')
+    expect(linkedRow!.get('[data-ui="explorer-worktree-badge"]').attributes('aria-label')).toContain(WORKTREE_UNAVAILABLE_REASON_COPY.permissionDenied)
     for (const row of rows) expect(row.text()).not.toContain(EXPLORER_COPY.clean)
   })
 

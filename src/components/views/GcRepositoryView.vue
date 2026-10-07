@@ -960,7 +960,8 @@ useBackgroundStatusTask({
   status: () => ({ state: restoringView.value, error: viewPersistence.restoreFailure.value,
     cancelled: viewPersistence.restoreOutcome.value === 'cancelled' }),
   repoPath: () => viewPersistence.restoreTask.value?.path ?? null,
-  identityKey: () => viewPersistence.restoreTask.value === null ? null : String(viewPersistence.restoreTask.value.id),
+  identityKey: () => viewPersistence.restoreTask.value === null ? null
+    : JSON.stringify([repository.activeTabId, viewPersistence.restoreTask.value.path]),
 })
 watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,
   repository.loadState, repository.worktreeLoadState, repository.loadGeneration] as const, () => {

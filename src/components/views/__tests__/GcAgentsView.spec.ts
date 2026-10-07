@@ -104,11 +104,10 @@ describe('GcAgentsView', () => {
     expect(loading).toHaveLength(1)
     expect(loading[0]?.kind).toBe('agentRuns')
     expect(wrapper.text()).not.toContain(AGENT_RUN_COPY.loading)
-    const settle = vi.spyOn(tasks, 'settle')
     finish({ rows: [agentRun()], nextCursor: null })
     await flushPromises()
-    expect(settle).toHaveBeenCalledWith(loading[0]?.id)
     expect(tasks.tasks.some(task => task.id === loading[0]?.id)).toBe(false)
+    expect(tasks.failures.some(failure => failure.kind === 'agentRuns')).toBe(false)
   })
 
   it('lists and releases a delivery held before switching the run inbox back to Accept', async () => {
@@ -666,6 +665,7 @@ describe('GcAgentsView', () => {
   })
 
   it('keeps the mailbox inside the Messages detail tab', async () => {
+    busMocks.getAgentBusMailboxes.mockResolvedValue([{ principalId: agentRun().runId, kind: 'agentRun', mode: 'accept' }])
     const { wrapper } = mountView()
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-workspace.messages"]').attributes('style')).toContain('display: none')

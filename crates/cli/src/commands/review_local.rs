@@ -260,6 +260,10 @@ fn services(
 fn review_admission_unavailability(error: Error) -> Result<LocalAgentReviewAvailability, Failure> {
     match error {
         Error::Validation { .. } => Ok(LocalAgentReviewAvailability::RepositoryUnavailable),
+        Error::LeaseSettlement { primary, cleanup, .. } => {
+            review_admission_unavailability(*primary)?;
+            review_admission_unavailability(*cleanup)
+        }
         other => match local_agent_review::admission_unavailability(&other) {
             Some(reason) => Ok(reason),
             None => Err(other.into()),

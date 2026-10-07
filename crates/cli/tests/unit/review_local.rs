@@ -36,8 +36,8 @@ fn admission_after_repository_loss() -> (tempfile::TempDir, RepositoryAdmission)
     (root, admission)
 }
 
-#[test]
-fn preparation_binding_reports_repository_loss_after_admission() {
+#[tokio::test]
+async fn preparation_binding_reports_repository_loss_after_admission() {
     let (_root, admission) = admission_after_repository_loss();
     let request = StartLocalAgentReviewRequest {
         repository_path: admission.canonical().to_str().expect("repository path").to_owned(),
@@ -48,8 +48,8 @@ fn preparation_binding_reports_repository_loss_after_admission() {
     assert!(matches!(outcome, Err(LocalAgentReviewAvailability::RepositoryUnavailable)));
 }
 
-#[test]
-fn completion_binding_reports_repository_loss_after_admission() {
+#[tokio::test]
+async fn completion_binding_reports_repository_loss_after_admission() {
     let (_root, admission) = admission_after_repository_loss();
     let outcome = complete_bound_review(&admission, || {
         panic!("completion must not run after repository loss")
@@ -61,8 +61,8 @@ fn completion_binding_reports_repository_loss_after_admission() {
     ));
 }
 
-#[test]
-fn completion_binding_preserves_operation_failure() {
+#[tokio::test]
+async fn completion_binding_preserves_operation_failure() {
     let (_root, admission) = admitted_repository();
     let result = complete_bound_review(&admission, || {
         Err(shared_errors::Error::Validation { reason: OPERATION_FAILURE.to_owned() })

@@ -164,15 +164,17 @@ async fn disconnect_retires_retained_adapters_and_removes_both_profile_and_secre
 }
 
 #[tokio::test]
-async fn failed_keychain_deletion_keeps_the_session_usable_until_retry() {
+async fn failed_keychain_deletion_retires_the_session_until_retry() {
     let fixture = Fixture::new(ProviderKind::GitHub, false);
     let retained = fixture.session().await;
     fixture.credentials.fail_delete.store(true, Ordering::SeqCst);
     assert!(fixture.service.disconnect(&fixture.id).await.is_err());
-    assert!(retained.access_token().await.is_ok());
+    assert!(retained.access_token().await.is_err());
     let listing = fixture.service.accounts().await.unwrap();
-    assert_eq!(listing.accounts.len(), 1);
-    assert!(listing.unavailable.is_empty());
+    assert!(listing.accounts.is_empty());
+    assert_eq!(listing.unavailable.len(), 1);
+    assert_eq!(listing.unavailable[0].connection_id, fixture.id);
+    assert!(listing.unavailable[0].can_disconnect);
     fixture.credentials.fail_delete.store(false, Ordering::SeqCst);
     fixture.service.disconnect(&fixture.id).await.unwrap();
     assert!(retained.access_token().await.is_err());
@@ -193,7 +195,7 @@ async fn failed_validator_cleanup_after_oauth_disconnect_marks_account_unavailab
 
     assert!(matches!(fixture.service.disconnect(&fixture.id).await, Err(Error::Store { .. })));
     assert!(retained.access_token().await.is_err());
-    assert!(fixture.credentials.entries.lock().unwrap().is_empty());
+    assert_eq!(fixture.credentials.entries.lock().unwrap().len(), 1);
     let listing = fixture.service.accounts().await.unwrap();
     assert!(listing.accounts.is_empty());
     assert_eq!(listing.unavailable.len(), 1);

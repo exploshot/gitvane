@@ -46,6 +46,7 @@ const DEFAULT_HTTPS_PORT: u16 = 443;
 const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
 const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
 const LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE: &str = "local repository has no available worktree";
+const GIT_DIRECTORY_NAME: &str = ".git";
 const REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED: &str =
     "remote branch review repository identity changed during inspection";
 
@@ -802,8 +803,13 @@ fn validated_local_worktree(common: &Path) -> Result<String, LocalRepositoryIdRe
         reason: LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE,
     };
     let common = common.canonicalize().map_err(|_| unavailable())?;
-    let common_path = common.to_str().ok_or_else(unavailable)?;
-    let worktrees = git_engine::list_worktrees(common_path).map_err(|_| unavailable())?;
+    let listing_root = if common.file_name() == Some(std::ffi::OsStr::new(GIT_DIRECTORY_NAME)) {
+        common.parent().ok_or_else(unavailable)?
+    } else {
+        common.as_path()
+    };
+    let listing_path = listing_root.to_str().ok_or_else(unavailable)?;
+    let worktrees = git_engine::list_worktrees(listing_path).map_err(|_| unavailable())?;
     for worktree in worktrees {
         if worktree.unavailable_reason.is_some() {
             continue;

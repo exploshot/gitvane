@@ -20,6 +20,8 @@ mod agent_tooling;
 mod author_round_trip;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
+#[path = "../branch_integration_protocol.rs"]
+mod branch_integration_protocol;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
 #[path = "../clone_operation_poison.rs"]

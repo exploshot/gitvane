@@ -43,6 +43,9 @@ const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
 const NESTED_UNKNOWN: &str = "lease.take trailing command must name an advertised MCP tool";
 const NESTED_TAKE: &str = "lease.take must not nest another lease.take";
 const NESTED_COMMAND_ARG: &str = "command";
+const CONFIRM_ARGUMENT: &str = "confirm";
+const INTEGRATE_RUN_TOOL: &str = "branch.integrate.run";
+const INTEGRATE_UNDO_TOOL: &str = "branch.integrate.undo";
 const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
 pub const MCP_OUTPUT_BUDGET_BYTES: usize = 131_072;
@@ -170,6 +173,9 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             _ if numeric_arg(arg) => json!({"type": "integer"}),
             _ => json!({"type": "string"}),
         };
+        if matches!(tool, INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL) && name == CONFIRM_ARGUMENT {
+            field["const"] = json!(true);
+        }
         if field["type"] == "array" {
             let minimum = if required_in_tool(tool, arg) {
                 match arg.get_num_args() {
@@ -686,6 +692,11 @@ fn truncate_string(value: &mut String, max_bytes: usize) -> bool {
 
 fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     let object = input.as_object().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    if matches!(tool.name.as_str(), INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL)
+        && object.get(CONFIRM_ARGUMENT) != Some(&Value::Bool(true))
+    {
+        return Err(argument_error(INVALID_TOOL_PARAMS));
+    }
     let mut options = Vec::new();
     let mut positionals = BTreeMap::new();
     for (name, value) in object {

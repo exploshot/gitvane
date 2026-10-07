@@ -25,6 +25,70 @@ const OVERSIZED_FRAME_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const OVERSIZED_FRAME_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+#[test]
+fn branch_integration_tools_are_advertised_with_confirmation() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1544, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let expected = [
+        "branch.integrate.preview",
+        "branch.integrate.run",
+        "branch.integrate.sessions",
+        "branch.integrate.moved",
+        "branch.integrate.conflicts",
+        "branch.integrate.resolve",
+        "branch.integrate.continue-merge",
+        "branch.integrate.abort-merge",
+        "branch.integrate.continue-rebase",
+        "branch.integrate.abort-rebase",
+        "branch.integrate.undo",
+    ];
+    let actual: Vec<_> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .filter(|name| name.starts_with("branch.integrate."))
+        .collect();
+    assert_eq!(actual.len(), expected.len());
+    for name in expected {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        if matches!(name, "branch.integrate.run" | "branch.integrate.undo") {
+            let required = tool["inputSchema"]["required"].as_array().unwrap();
+            assert!(required.contains(&json!("confirm")));
+            assert_eq!(tool["inputSchema"]["properties"]["confirm"]["type"], "boolean");
+            assert_eq!(tool["inputSchema"]["properties"]["confirm"]["const"], true);
+            assert!(!schema_accepts(&tool["inputSchema"], &json!({"confirm": false})));
+        }
+    }
+    let preview = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1545, "method": "tools/call",
+        "params": {"name": "branch.integrate.preview", "arguments": {"source_ref": "HEAD"}}
+    }));
+    assert!(preview["error"].is_null(), "{preview}");
+    let missing = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1546, "method": "tools/call",
+        "params": {"name": "branch.integrate.run", "arguments": {
+            "source_ref": "refs/heads/feature",
+            "target_ref": "refs/heads/main",
+            "operation": "merge",
+            "expected_source_oid": "a",
+            "expected_target_oid": "b"
+        }}
+    }));
+    assert_eq!(missing["error"]["code"], -32602, "{missing}");
+    let denied = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1547, "method": "tools/call",
+        "params": {"name": "branch.integrate.undo", "arguments": {
+            "branch_ref": "refs/heads/main",
+            "expected_current_oid": "a",
+            "previous_oid": "b",
+            "confirm": false
+        }}
+    }));
+    assert_eq!(denied["error"]["code"], -32602, "{denied}");
+}
+
 struct Server {
     child: Child,
     input: ChildStdin,

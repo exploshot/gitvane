@@ -1,0 +1,337 @@
+use crate::common::{gv_in, json_in};
+use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+const MAIN: &str = "refs/heads/main";
+const FEATURE: &str = "refs/heads/feature";
+const FILE: &str = "file.txt";
+const OTHER: &str = "other.txt";
+const BASE: &str = "base\n";
+const SOURCE: &str = "source\n";
+const TARGET: &str = "target\n";
+
+struct Fixture {
+    _directory: tempfile::TempDir,
+    path: PathBuf,
+    repository: Repository,
+    base: Oid,
+    source: Oid,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let path = directory.path().join("repository");
+        let repository = Repository::init(&path).expect("repository");
+        let mut config = repository.config().expect("config");
+        config.set_str("user.name", "Integration fixture").expect("name");
+        config.set_str("user.email", "integration@example.invalid").expect("email");
+        drop(config);
+        let base = commit(&repository, MAIN, &[], &[(FILE, BASE)], "base");
+        let source = commit(&repository, FEATURE, &[base], &[(FILE, SOURCE)], "source");
+        repository.set_head(MAIN).expect("main checkout");
+        checkout(&repository);
+        Self { _directory: directory, path, repository, base, source }
+    }
+
+    fn conflict(&self) -> Oid {
+        let target = commit(&self.repository, MAIN, &[self.base], &[(FILE, TARGET)], "target");
+        checkout(&self.repository);
+        target
+    }
+
+    fn diverge_without_conflict(&self) -> Oid {
+        let target = commit(
+            &self.repository,
+            MAIN,
+            &[self.base],
+            &[(FILE, BASE), (OTHER, TARGET)],
+            "target",
+        );
+        checkout(&self.repository);
+        target
+    }
+
+    fn run(&self, operation: &str, target: Oid) -> (i32, Value) {
+        json_in(
+            &self.path,
+            [
+                "branch",
+                "integrate",
+                "run",
+                FEATURE,
+                MAIN,
+                operation,
+                "--expected-source-oid",
+                &self.source.to_string(),
+                "--expected-target-oid",
+                &target.to_string(),
+                "--confirm",
+            ],
+        )
+    }
+
+    fn sessions(&self) -> Value {
+        let (exit, reply) = json_in(&self.path, ["branch", "integrate", "sessions"]);
+        assert_eq!(exit, 0, "{reply}");
+        let sessions = reply["result"].as_array().expect("session array");
+        assert_eq!(sessions.len(), 1);
+        sessions[0].clone()
+    }
+
+    fn session_json(&self) -> String {
+        serde_json::to_string(&self.sessions()).expect("session JSON")
+    }
+}
+
+fn commit(
+    repository: &Repository,
+    reference: &str,
+    parents: &[Oid],
+    files: &[(&str, &str)],
+    message: &str,
+) -> Oid {
+    let mut builder = repository.treebuilder(None).expect("tree builder");
+    for (path, content) in files {
+        let blob = repository.blob(content.as_bytes()).expect("blob");
+        builder.insert(path, blob, 0o100644).expect("tree entry");
+    }
+    let tree = repository.find_tree(builder.write().expect("write tree")).expect("tree");
+    let parents =
+        parents.iter().map(|oid| repository.find_commit(*oid).expect("parent")).collect::<Vec<_>>();
+    let signature =
+        Signature::now("Integration fixture", "integration@example.invalid").expect("signature");
+    repository
+        .commit(
+            Some(reference),
+            &signature,
+            &signature,
+            message,
+            &tree,
+            &parents.iter().collect::<Vec<_>>(),
+        )
+        .expect("commit")
+}
+
+fn checkout(repository: &Repository) {
+    let mut options = CheckoutBuilder::new();
+    options.force();
+    repository.checkout_head(Some(&mut options)).expect("checkout");
+}
+
+fn session_command(fixture: &Fixture, verb: &str, session: &str) -> (i32, Value) {
+    json_in(&fixture.path, ["branch", "integrate", verb, "--session-json", session])
+}
+
+#[test]
+fn branch_integration_preview_moved_fast_forward_and_undo_have_typed_receipts() {
+    let fixture = Fixture::new();
+    let (preview_exit, preview) =
+        json_in(&fixture.path, ["branch", "integrate", "preview", FEATURE]);
+    assert_eq!(preview_exit, 0, "{preview}");
+    assert_eq!(preview["result"]["sourceOid"], fixture.source.to_string());
+    let candidates = preview["result"]["candidates"].as_array().expect("candidates");
+    assert!(candidates.len() >= 1);
+    let main = candidates.iter().find(|item| item["targetRef"] == MAIN).expect("main candidate");
+    assert_eq!(main["targetOid"], fixture.base.to_string());
+    assert_eq!(main["fastForward"], json!(true));
+    let human = gv_in(&fixture.path, ["branch", "integrate", "preview", FEATURE]);
+    assert_eq!(human.status.code(), Some(0));
+    assert!(String::from_utf8(human.stdout).expect("human preview").contains(MAIN));
+
+    let (moved_exit, moved) = json_in(
+        &fixture.path,
+        [
+            "branch",
+            "integrate",
+            "moved",
+            &fixture.source.to_string(),
+            &fixture.base.to_string(),
+            "--limit",
+            "1",
+        ],
+    );
+    assert_eq!(moved_exit, 0, "{moved}");
+    assert_eq!(moved["result"].as_array().expect("moved commits").len(), 1);
+    assert_eq!(moved["result"][0], fixture.source.to_string());
+
+    let (exit, applied) = fixture.run("fast-forward", fixture.base);
+    assert_eq!(exit, 0, "{applied}");
+    assert_eq!(applied["result"]["kind"], "applied");
+    assert_eq!(applied["result"]["resultOid"], fixture.source.to_string());
+    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("main tip"), fixture.source);
+    let (missing_undo_exit, missing_undo) = json_in(
+        &fixture.path,
+        [
+            "branch",
+            "integrate",
+            "undo",
+            MAIN,
+            &fixture.source.to_string(),
+            &fixture.base.to_string(),
+        ],
+    );
+    assert_eq!(missing_undo_exit, 2, "{missing_undo}");
+    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("unchanged main"), fixture.source);
+    let (undo_exit, undone) = json_in(
+        &fixture.path,
+        [
+            "branch",
+            "integrate",
+            "undo",
+            MAIN,
+            &fixture.source.to_string(),
+            &fixture.base.to_string(),
+            "--confirm",
+        ],
+    );
+    assert_eq!(undo_exit, 0, "{undone}");
+    assert_eq!(undone["result"]["kind"], "undone");
+    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("restored main"), fixture.base);
+    let (stale_exit, stale) = json_in(
+        &fixture.path,
+        [
+            "branch",
+            "integrate",
+            "undo",
+            MAIN,
+            &fixture.source.to_string(),
+            &fixture.base.to_string(),
+            "--confirm",
+        ],
+    );
+    assert_eq!(stale_exit, 4, "{stale}");
+    assert_eq!(stale["code"], "branch_integration");
+    assert_eq!(stale["class"], "refused");
+}
+
+#[test]
+fn branch_integration_run_requires_confirmation_and_refuses_stale_preview() {
+    let fixture = Fixture::new();
+    let (missing_exit, missing) = json_in(
+        &fixture.path,
+        [
+            "branch",
+            "integrate",
+            "run",
+            FEATURE,
+            MAIN,
+            "fast-forward",
+            "--expected-source-oid",
+            &fixture.source.to_string(),
+            "--expected-target-oid",
+            &fixture.base.to_string(),
+        ],
+    );
+    assert_eq!(missing_exit, 2, "{missing}");
+    assert_eq!(missing["class"], "invalid_input");
+    let new_target = fixture.diverge_without_conflict();
+    let (stale_exit, stale) = fixture.run("merge", fixture.base);
+    assert_eq!(stale_exit, 4, "{stale}");
+    assert_eq!(stale["code"], "branch_integration");
+    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("target tip"), new_target);
+}
+
+#[test]
+fn branch_integration_merge_conflict_can_be_resolved_and_continued() {
+    let fixture = Fixture::new();
+    let target = fixture.conflict();
+    let (exit, paused) = fixture.run("merge", target);
+    assert_eq!(exit, 5, "{paused}");
+    assert_eq!(paused["class"], "conflict");
+    assert_eq!(paused["result"]["kind"], "conflicted");
+    let session = fixture.session_json();
+    let human_sessions = gv_in(&fixture.path, ["branch", "integrate", "sessions"]);
+    assert_eq!(human_sessions.status.code(), Some(0));
+    assert!(String::from_utf8(human_sessions.stdout).expect("human session").contains(MAIN));
+    let (conflicts_exit, conflicts) = session_command(&fixture, "conflicts", &session);
+    assert_eq!(conflicts_exit, 0, "{conflicts}");
+    assert_eq!(conflicts["result"].as_array().expect("conflicts").len(), 1);
+    assert_eq!(conflicts["result"][0]["path"], FILE);
+    let human_conflicts =
+        gv_in(&fixture.path, ["branch", "integrate", "conflicts", "--session-json", &session]);
+    assert_eq!(human_conflicts.status.code(), Some(0));
+    assert!(String::from_utf8(human_conflicts.stdout).expect("human conflicts").contains(FILE));
+    let resolution = json!([{"path": FILE, "choice": {"kind": "theirs"}}]).to_string();
+    let (resolved_exit, resolved) = json_in(
+        &fixture.path,
+        [
+            "branch",
+            "integrate",
+            "resolve",
+            "--session-json",
+            &session,
+            "--resolutions-json",
+            &resolution,
+        ],
+    );
+    assert_eq!(resolved_exit, 0, "{resolved}");
+    assert_eq!(resolved["result"]["resolvedPaths"], json!([FILE]));
+    let (continue_exit, applied) = session_command(&fixture, "continue-merge", &session);
+    assert_eq!(continue_exit, 0, "{applied}");
+    assert_eq!(applied["result"]["kind"], "applied");
+    assert_eq!(fixture.repository.state(), git2::RepositoryState::Clean);
+    let (stale_exit, stale) = session_command(&fixture, "continue-merge", &session);
+    assert_eq!(stale_exit, 4, "{stale}");
+    assert_eq!(stale["code"], "branch_integration");
+}
+
+#[test]
+fn branch_integration_merge_conflict_can_be_aborted() {
+    let fixture = Fixture::new();
+    let target = fixture.conflict();
+    let (exit, paused) = fixture.run("merge", target);
+    assert_eq!(exit, 5, "{paused}");
+    let session = fixture.session_json();
+    let (abort_exit, aborted) = session_command(&fixture, "abort-merge", &session);
+    assert_eq!(abort_exit, 0, "{aborted}");
+    assert_eq!(aborted["result"]["state"], "aborted");
+    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("target tip"), target);
+    assert_eq!(fixture.repository.state(), git2::RepositoryState::Clean);
+}
+
+#[test]
+fn branch_integration_rebase_pause_can_be_resolved_and_continued() {
+    let fixture = Fixture::new();
+    let target = fixture.conflict();
+    let (exit, paused) = fixture.run("rebase", target);
+    assert_eq!(exit, 5, "{paused}");
+    assert_eq!(paused["result"]["kind"], "conflicted");
+    let session = fixture.session_json();
+    let (conflicts_exit, conflicts) = session_command(&fixture, "conflicts", &session);
+    assert_eq!(conflicts_exit, 0, "{conflicts}");
+    assert_eq!(conflicts["result"].as_array().expect("conflicts").len(), 1);
+    let resolution = json!([{"path": FILE, "choice": {"kind": "theirs"}}]).to_string();
+    let (resolved_exit, resolved) = json_in(
+        &fixture.path,
+        [
+            "branch",
+            "integrate",
+            "resolve",
+            "--session-json",
+            &session,
+            "--resolutions-json",
+            &resolution,
+        ],
+    );
+    assert_eq!(resolved_exit, 0, "{resolved}");
+    let (continue_exit, applied) = session_command(&fixture, "continue-rebase", &session);
+    assert_eq!(continue_exit, 0, "{applied}");
+    assert_eq!(applied["result"]["kind"], "applied");
+    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("main tip"), target);
+}
+
+#[test]
+fn branch_integration_rebase_pause_can_be_aborted() {
+    let fixture = Fixture::new();
+    let target = fixture.conflict();
+    let (exit, paused) = fixture.run("rebase", target);
+    assert_eq!(exit, 5, "{paused}");
+    let session = fixture.session_json();
+    let (abort_exit, aborted) = session_command(&fixture, "abort-rebase", &session);
+    assert_eq!(abort_exit, 0, "{aborted}");
+    assert_eq!(aborted["result"]["state"], "aborted");
+    assert_eq!(fixture.repository.refname_to_id(FEATURE).expect("feature tip"), fixture.source);
+    assert_eq!(fixture.repository.refname_to_id(MAIN).expect("main tip"), target);
+}

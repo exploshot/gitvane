@@ -10,6 +10,7 @@ use shared_types::{
     BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest, CommitOutcome,
     CommitRequest, HunkSelection, JobId,
 };
+use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
     ConflictResolution, PatchApplyOutcome, PatchApplyRequest, RebasePause, RebasePlan,
     RebaseRecovery, WorkingFileSave, WorkingFileSaveRequest,
@@ -93,6 +94,38 @@ pub enum MutationOperation {
         cleanup: bool,
     },
     AbortMerge {},
+    IntegrateBranches {
+        request: BranchIntegrationRequest,
+    },
+    ResolveBranchIntegrationConflicts {
+        source_worktree_path: Option<String>,
+        worktree_path: String,
+        request: Option<BranchIntegrationRequest>,
+        resolutions: Vec<ConflictResolution>,
+    },
+    ContinueBranchIntegrationMerge {
+        worktree_path: String,
+        request: BranchIntegrationRequest,
+    },
+    AbortBranchIntegrationMerge {
+        worktree_path: String,
+        request: BranchIntegrationRequest,
+    },
+    ContinueBranchIntegrationRebase {
+        source_worktree_path: String,
+        request: BranchIntegrationRequest,
+        pause: RebasePause,
+    },
+    AbortBranchIntegrationRebase {
+        source_worktree_path: String,
+        request: BranchIntegrationRequest,
+        pause: RebasePause,
+    },
+    UndoBranchIntegration {
+        branch_ref: String,
+        expected_current_oid: String,
+        previous_oid: String,
+    },
     CleanupBranch {
         candidate: git_engine::MergeCleanupCandidate,
         condition: git_engine::BranchCleanupCondition,
@@ -286,6 +319,13 @@ pub enum MutationResult {
     StartMerge(shared_types::MergeOutcome),
     ContinueMerge(shared_types::MergeOutcome),
     AbortMerge(shared_types::MergeOutcome),
+    IntegrateBranches(BranchIntegrationOutcome),
+    ResolveBranchIntegrationConflicts(()),
+    ContinueBranchIntegrationMerge(BranchIntegrationOutcome),
+    AbortBranchIntegrationMerge(()),
+    ContinueBranchIntegrationRebase(BranchIntegrationOutcome),
+    AbortBranchIntegrationRebase(()),
+    UndoBranchIntegration(BranchIntegrationOutcome),
     CleanupBranch(shared_types::MergeCleanup),
 
     AddWorktree(WorktreeState),
@@ -368,6 +408,15 @@ impl MutationOperation {
             Self::StartMerge { .. } => "start_merge",
             Self::ContinueMerge { .. } => "continue_merge",
             Self::AbortMerge { .. } => "abort_merge",
+            Self::IntegrateBranches { .. } => "integrate_branches",
+            Self::ResolveBranchIntegrationConflicts { .. } => {
+                "resolve_branch_integration_conflicts"
+            }
+            Self::ContinueBranchIntegrationMerge { .. } => "continue_branch_integration_merge",
+            Self::AbortBranchIntegrationMerge { .. } => "abort_branch_integration_merge",
+            Self::ContinueBranchIntegrationRebase { .. } => "continue_branch_integration_rebase",
+            Self::AbortBranchIntegrationRebase { .. } => "abort_branch_integration_rebase",
+            Self::UndoBranchIntegration { .. } => "undo_branch_integration",
             Self::CleanupBranch { .. } => "cleanup_branch",
             Self::AddWorktree { .. } => "add_worktree",
             Self::AddWorktreeFromStart { .. } => "add_worktree_from_start",
@@ -436,6 +485,13 @@ impl MutationResult {
         into_continue_rebase_plan => ContinueRebase: RebaseExecution,
         into_resolve_merge_conflicts => ResolveConflicts: (),
         into_abort_rebase => AbortRebase: RebaseRecovery,
+        into_integrate_branches => IntegrateBranches: BranchIntegrationOutcome,
+        into_resolve_branch_integration_conflicts => ResolveBranchIntegrationConflicts: (),
+        into_continue_branch_integration_merge => ContinueBranchIntegrationMerge: BranchIntegrationOutcome,
+        into_abort_branch_integration_merge => AbortBranchIntegrationMerge: (),
+        into_continue_branch_integration_rebase => ContinueBranchIntegrationRebase: BranchIntegrationOutcome,
+        into_abort_branch_integration_rebase => AbortBranchIntegrationRebase: (),
+        into_undo_branch_integration => UndoBranchIntegration: BranchIntegrationOutcome,
         into_add_worktree => AddWorktree: WorktreeState,
         into_add_detached_worktree => AddDetachedWorktree: WorktreeState,
         into_remove_worktree => RemoveWorktree: WorktreeState,
@@ -503,6 +559,28 @@ impl MutationResult {
                 | (Self::StartMerge(_), MutationOperation::StartMerge { .. })
                 | (Self::ContinueMerge(_), MutationOperation::ContinueMerge { .. })
                 | (Self::AbortMerge(_), MutationOperation::AbortMerge { .. })
+                | (Self::IntegrateBranches(_), MutationOperation::IntegrateBranches { .. })
+                | (
+                    Self::ResolveBranchIntegrationConflicts(_),
+                    MutationOperation::ResolveBranchIntegrationConflicts { .. }
+                )
+                | (
+                    Self::ContinueBranchIntegrationMerge(_),
+                    MutationOperation::ContinueBranchIntegrationMerge { .. }
+                )
+                | (
+                    Self::AbortBranchIntegrationMerge(_),
+                    MutationOperation::AbortBranchIntegrationMerge { .. }
+                )
+                | (
+                    Self::ContinueBranchIntegrationRebase(_),
+                    MutationOperation::ContinueBranchIntegrationRebase { .. }
+                )
+                | (
+                    Self::AbortBranchIntegrationRebase(_),
+                    MutationOperation::AbortBranchIntegrationRebase { .. }
+                )
+                | (Self::UndoBranchIntegration(_), MutationOperation::UndoBranchIntegration { .. })
                 | (Self::CleanupBranch(_), MutationOperation::CleanupBranch { .. })
                 | (Self::AddWorktree(_), MutationOperation::AddWorktree { .. })
                 | (Self::AddWorktreeFromStart(_), MutationOperation::AddWorktreeFromStart { .. })
@@ -823,6 +901,72 @@ fn dispatch_mutation(
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))
         }
+        MutationOperation::IntegrateBranches { request } => {
+            crate::branch_integration::integrate_branches_impl(path, &request)
+                .map(MutationResult::IntegrateBranches)
+        }
+        MutationOperation::ResolveBranchIntegrationConflicts {
+            source_worktree_path,
+            worktree_path,
+            request,
+            resolutions,
+        } => crate::branch_integration::resolve_branch_integration_conflicts_impl(
+            path,
+            source_worktree_path.as_deref(),
+            &worktree_path,
+            request.as_ref(),
+            &resolutions,
+        )
+        .map(MutationResult::ResolveBranchIntegrationConflicts),
+        MutationOperation::ContinueBranchIntegrationMerge { worktree_path, request } => {
+            crate::branch_integration::continue_branch_integration_merge_impl(
+                path,
+                &worktree_path,
+                &request,
+            )
+            .map(MutationResult::ContinueBranchIntegrationMerge)
+        }
+        MutationOperation::AbortBranchIntegrationMerge { worktree_path, request } => {
+            crate::branch_integration::abort_branch_integration_merge_impl(
+                path,
+                &worktree_path,
+                &request,
+            )
+            .map(MutationResult::AbortBranchIntegrationMerge)
+        }
+        MutationOperation::ContinueBranchIntegrationRebase {
+            source_worktree_path,
+            request,
+            pause,
+        } => crate::branch_integration::continue_branch_integration_rebase_impl(
+            path,
+            &source_worktree_path,
+            &request,
+            pause,
+        )
+        .map(MutationResult::ContinueBranchIntegrationRebase),
+        MutationOperation::AbortBranchIntegrationRebase {
+            source_worktree_path,
+            request,
+            pause,
+        } => crate::branch_integration::abort_branch_integration_rebase_impl(
+            path,
+            &source_worktree_path,
+            &request,
+            pause,
+        )
+        .map(MutationResult::AbortBranchIntegrationRebase),
+        MutationOperation::UndoBranchIntegration {
+            branch_ref,
+            expected_current_oid,
+            previous_oid,
+        } => crate::branch_integration::undo_branch_integration_impl(
+            path,
+            &branch_ref,
+            &expected_current_oid,
+            &previous_oid,
+        )
+        .map(MutationResult::UndoBranchIntegration),
         MutationOperation::CleanupBranch { candidate, condition } => {
             git_engine::cleanup_branch(path, &candidate, &condition, environment)
                 .map(MutationResult::CleanupBranch)

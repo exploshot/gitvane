@@ -14,6 +14,7 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 const MCP_BYTE_ARRAY_JSON_MULTIPLIER: usize = 4;
 const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
+const MAX_FRAME_ID_PREFIX_BYTES: usize = 4 * 1024;
 pub const MAX_LINE_BYTES: usize = MCP_BYTE_ARRAY_JSON_MULTIPLIER
     * git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES
     + MCP_FRAME_OVERHEAD_BYTES;
@@ -114,16 +115,13 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     let mut output = stdout.lock();
     let tools = tools();
     while let Some(frame) = read_frame(&mut input)? {
-        let oversized = frame.is_err();
         let response = match frame {
             Ok(bytes) => process(&bytes, global, &tools).await?,
-            Err(()) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
+            Err(Some(id)) => Some(rpc_error(id, INVALID_REQUEST, OVERSIZED_FRAME)),
+            Err(None) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
         };
         if let Some(response) = response {
             write_frame(&mut output, &response)?;
-        }
-        if oversized {
-            break;
         }
     }
     Ok(())
@@ -207,6 +205,9 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             } else if field["type"] == "string" {
                 field["minLength"] = json!(1);
             }
+        }
+        if tool == CONFLICT_RESOLVE_TOOL && name == "resolutions" {
+            field["maxLength"] = json!(MAX_LINE_BYTES - MCP_FRAME_OVERHEAD_BYTES);
         }
         let possible: Vec<_> = arg
             .get_possible_values()
@@ -956,27 +957,74 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, ()>>, Error> {
+fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, Option<Value>>>, Error> {
     let mut frame = Vec::new();
+    let mut oversized = false;
     loop {
         let available = reader.fill_buf().map_err(io_error)?;
         if available.is_empty() {
-            return if frame.is_empty() { Ok(None) } else { Ok(Some(Ok(frame))) };
+            return if oversized {
+                Ok(Some(Err(frame_id(&frame))))
+            } else if frame.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(Ok(frame)))
+            };
         }
         let end = available.iter().position(|byte| *byte == b'\n').map(|index| index + 1);
         let length = match end {
             Some(length) => length,
             None => available.len(),
         };
-        if frame.len().saturating_add(length) > MAX_LINE_BYTES {
-            return Ok(Some(Err(())));
+        if !oversized && frame.len().saturating_add(length) > MAX_LINE_BYTES {
+            oversized = true;
         }
-        frame.extend_from_slice(&available[..length]);
+        if !oversized {
+            frame.extend_from_slice(&available[..length]);
+        }
         reader.consume(length);
         if end.is_some() {
-            return Ok(Some(Ok(frame)));
+            return if oversized { Ok(Some(Err(frame_id(&frame)))) } else { Ok(Some(Ok(frame))) };
         }
     }
+}
+
+fn frame_id(frame: &[u8]) -> Option<Value> {
+    let mut depth = 0_usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, byte) in frame.iter().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if *byte == b'\\' {
+                escaped = true;
+            } else if *byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 1 => {
+                if index > MAX_FRAME_ID_PREFIX_BYTES {
+                    return None;
+                }
+                let mut prefix = frame[..index].to_vec();
+                prefix.push(b'}');
+                if let Ok(value) = serde_json::from_slice::<Value>(&prefix)
+                    && let Some(id) = value.get("id")
+                    && valid_id(id)
+                {
+                    return Some(id.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn write_frame(writer: &mut impl Write, value: &Value) -> Result<(), Error> {

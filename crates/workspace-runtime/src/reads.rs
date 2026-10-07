@@ -369,6 +369,7 @@ impl ReadResult {
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
+        into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
         into_tags => Tags: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
         into_status => Status: RepositoryStatus,

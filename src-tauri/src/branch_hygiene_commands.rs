@@ -3,25 +3,32 @@ use shared_types::{
 };
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{
-    GitOperationKind, run_repository_mutation, run_repository_workdir_operation,
-};
+use crate::ipc::dispatch::{run_repository_mutation, run_repository_read};
 use crate::ipc::route;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
 use tauri::State;
 use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 #[tauri::command]
 #[specta::specta]
 pub async fn classify_branch_hygiene(
     repo_path: String,
     base_ref: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<BranchHygieneReport, IpcError> {
-    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
-        gitvane_core::branch_hygiene::classify(&path.to_string_lossy(), &base_ref)
-    })
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::BranchHygiene { base_ref },
+        ReadServices::default(),
+        None,
+    )
     .await
+    .and_then(|result| result.into_branch_hygiene().map_err(IpcError::from))
 }
 
 #[tauri::command]

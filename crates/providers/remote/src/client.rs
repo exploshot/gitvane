@@ -226,7 +226,17 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             method: params.method(),
             params,
         };
-        self.binding.encode_request(&request)?;
+        self.binding.encode_request(&request).map_err(|error| match error {
+            Error::RemoteProtocol {
+                reason: shared_errors::RemoteProtocolRefusal::FrameTooLarge,
+            } => Error::Validation {
+                reason: format!(
+                    "remote request exceeds the {}-byte limit",
+                    self.welcome.request_bytes
+                ),
+            },
+            error => error,
+        })?;
         let (reply, result) = oneshot::channel();
         let cancellation = Cancellation::default();
         let _cancel = CancelOnDrop(cancellation.clone());

@@ -18,15 +18,14 @@ use std::os::fd::OwnedFd;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
-const OVERSIZED_FRAME_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
-const OVERSIZED_FRAME_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
-const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const INLINE_PATCH_BYTES: usize = 70 * 1024;
 const FILE_PATCH_BYTES: usize = 300 * 1024;
 const PREVIOUS_MCP_FRAME_BYTES: usize = 65_536;
+const INLINE_CONFLICT_COUNT: usize = 5;
+const INLINE_CONFLICT_BYTES: usize = git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES / 4;
+const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
+const MERGED_CONTENT_BYTE: u8 = b'x';
 
 #[test]
 fn mcp_patch_apply_accepts_large_inline_and_file_inputs() {
@@ -163,48 +162,35 @@ fn mcp_stdin_read_error_is_typed() {
 }
 
 #[test]
-fn mcp_closes_after_oversized_unterminated_frame() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("mcp")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    input.write_all(&vec![b'x'; MAX_LINE_BYTES + 1]).unwrap();
-    input.flush().unwrap();
-    let output = child.stdout.take().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut output = BufReader::new(output);
-        let mut line = String::new();
-        let read = output.read_line(&mut line);
-        sender.send((read, line)).unwrap();
+fn mcp_drains_oversized_frame_and_preserves_request_id_and_session() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let resolutions: Vec<_> = (0..INLINE_CONFLICT_COUNT)
+        .map(|index| {
+            json!({
+                "path": format!("conflict-{index}.txt"),
+                "choice": {"kind": "merged", "content": vec![MERGED_CONTENT_BYTE; INLINE_CONFLICT_BYTES]},
+            })
+        })
+        .collect();
+    assert_eq!(resolutions.len(), INLINE_CONFLICT_COUNT);
+    assert!(
+        INLINE_CONFLICT_COUNT * INLINE_CONFLICT_BYTES
+            <= git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES
+    );
+    let oversized = json!({
+        "jsonrpc": "2.0", "id": 1542, "method": "tools/call",
+        "params": {"name": "git.conflicts.resolve-plan", "arguments": {
+            "resolutions": serde_json::to_string(&resolutions).unwrap(), "yes": true,
+        }},
     });
-
-    let response = receiver.recv_timeout(OVERSIZED_FRAME_RESPONSE_TIMEOUT);
-    if response.is_err() {
-        child.kill().unwrap();
-        child.wait().unwrap();
-    }
-    let (read, line) = response.expect("oversized frame should be rejected immediately");
-    assert!(read.unwrap() > 0);
-    let response: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(response["error"]["code"], -32700);
-    let deadline = Instant::now() + OVERSIZED_FRAME_EXIT_TIMEOUT;
-    let exit = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("oversized frame response did not close the server");
-        }
-        std::thread::sleep(PROCESS_POLL_INTERVAL);
-    };
-    assert!(exit.success());
+    assert!(serde_json::to_vec(&oversized).unwrap().len() > MAX_LINE_BYTES);
+    let response = server.send(&oversized);
+    assert_eq!(response["id"], 1542);
+    assert_eq!(response["error"]["code"], -32600);
+    let recovered = server.send(&json!({"jsonrpc": "2.0", "id": 1543, "method": "initialize"}));
+    assert_eq!(recovered["id"], 1543);
+    assert_eq!(recovered["result"]["serverInfo"]["name"], "gv");
 }
 
 fn schema_accepts(schema: &Value, input: &Value) -> bool {
@@ -884,6 +870,9 @@ fn status_uses_the_cli_envelope_and_invalid_frames_are_recoverable() {
     assert_eq!(unknown["error"]["code"], -32602);
     let oversized = server.send_bytes(&vec![b'x'; MAX_LINE_BYTES + 1]);
     assert_eq!(oversized["error"]["code"], -32700);
+    let recovered = server.send(&json!({"jsonrpc": "2.0", "id": 5, "method": "initialize"}));
+    assert_eq!(recovered["id"], 5);
+    assert_eq!(recovered["result"]["serverInfo"]["name"], "gv");
 }
 
 #[test]
@@ -1200,6 +1189,11 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
             &json!({(inline): "text", "input_file": "/tmp/input"})
         ));
     }
+    let conflict = tools.iter().find(|tool| tool["name"] == "git.conflicts.resolve-plan").unwrap();
+    assert_eq!(
+        conflict["inputSchema"]["properties"]["resolutions"]["maxLength"],
+        MAX_LINE_BYTES - MCP_FRAME_OVERHEAD_BYTES
+    );
     let refused = server.send(&json!({
         "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
         "params": {"name": "git.patch.apply", "arguments": {"patch": "invalid"}}

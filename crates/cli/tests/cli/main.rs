@@ -14,6 +14,8 @@ mod common;
 mod concurrent_linked_commits;
 #[path = "../conflicts.rs"]
 mod conflicts;
+#[path = "../daemon_mutation_limit.rs"]
+mod daemon_mutation_limit;
 #[path = "../daemon_token.rs"]
 mod daemon_token;
 #[path = "../diff.rs"]

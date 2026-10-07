@@ -59,6 +59,10 @@ const ACCOUNT_IDS: &str = "[]";
 const RETENTION_SETTINGS: &str = "{}";
 const AGENT_COMMAND_COUNT: usize = 22;
 const UPDATED_MAX_TERMINAL_RUNS: u32 = 17;
+const RETENTION_SAMPLE_COUNT: u32 = store::AGENT_RETENTION_BATCH_MAX
+    * workspace_runtime::agent_history::AGENT_HISTORY_SWEEP_BATCHES_PER_TICK
+    + 2;
+const RETAINED_SAMPLE_COUNT: i64 = 1;
 const TASK_REF: &str = "cli-agent-run";
 const TEST_PROGRAM: &str = "/bin/sh";
 const TEST_PROGRAM_ARGUMENT: &str =
@@ -1583,6 +1587,85 @@ fn model_retention_set_and_show_use_the_cli_envelope_without_a_repository() {
     let text = String::from_utf8(human_set.stdout).unwrap();
     assert!(text.contains(&format!("maxTerminalRuns\t{UPDATED_MAX_TERMINAL_RUNS}")));
     assert!(text.contains("sweep\tcompleted"));
+}
+
+#[derive(QueryableByName)]
+struct RetentionSampleCount {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+#[test]
+fn model_retention_set_waits_until_more_than_one_tick_of_history_is_deleted() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("app-data");
+    let store = open_app_sql_store(&root).unwrap();
+    drop(store);
+    let database = store::sql_database_path(&root);
+    let mut connection =
+        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
+    diesel::sql_query(
+        "WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM samples WHERE id < ?) INSERT INTO model_pool_capacity_samples (observed_at_ms, eligible_slots, cooling_slots) SELECT id, 1, 0 FROM samples",
+    )
+    .bind::<BigInt, _>(i64::from(RETENTION_SAMPLE_COUNT))
+    .execute(&mut connection)
+    .unwrap();
+    let seeded: RetentionSampleCount =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .unwrap();
+    assert_eq!(seeded.count, i64::from(RETENTION_SAMPLE_COUNT));
+    drop(connection);
+
+    let settings = shared_types::agent_history::PoolHistoryRetentionSettings {
+        capacity_sample_limit: RETAINED_SAMPLE_COUNT as u32,
+        ..store::DEFAULT_POOL_HISTORY_RETENTION
+    };
+    let input = serde_json::to_string(&settings).unwrap();
+    let set = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "agent", "model", "retention", "set", "--settings", &input])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(set.status.success(), "{}", String::from_utf8_lossy(&set.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&set.stdout).unwrap();
+    assert_eq!(reply["result"]["sweep"]["status"], "completed");
+
+    let mut connection =
+        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
+    let retained: RetentionSampleCount =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .unwrap();
+    assert_eq!(retained.count, RETAINED_SAMPLE_COUNT);
+}
+
+#[test]
+fn model_retention_show_reads_failed_sweep_from_a_fresh_store() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("app-data");
+    let store = open_app_sql_store(&root).unwrap();
+    let settings = store.load_pool_history_retention().unwrap();
+    let (_, generation) = store.begin_pool_history_retention_sweep(settings).unwrap();
+    store
+        .finish_pool_history_retention_sweep(
+            generation,
+            shared_types::agent_history::PoolHistoryRetentionSweepStatus::Failed {
+                reason: "agent_history_storage_unavailable".to_owned(),
+            },
+        )
+        .unwrap();
+    drop(store);
+
+    let show = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "agent", "model", "retention", "show"])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(show.status.success(), "{}", String::from_utf8_lossy(&show.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(reply["result"]["sweep"]["status"], "failed");
+    assert_eq!(reply["result"]["sweep"]["reason"], "agent_history_storage_unavailable");
 }
 
 #[test]

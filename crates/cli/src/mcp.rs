@@ -124,6 +124,7 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 7] = [
     "agent.conflict.discard",
 ];
 const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.conflict.accept"];
+const AUTHORIZED_RETENTION_TOOL: &str = "agent.model.retention.set";
 const EXECUTABLE_PARENT_TOOL: &str = "graph";
 const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
     "repo.open",
@@ -402,13 +403,14 @@ fn empty_arguments() -> Value {
 pub async fn serve(
     global: &GlobalArgs,
     authorize_conflict_operations: bool,
+    authorize_retention_set: bool,
     host_network_allowed: bool,
 ) -> Result<(), Error> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut input = stdin.lock();
     let mut output = stdout.lock();
-    let tools = tools(global, authorize_conflict_operations);
+    let tools = tools(global, authorize_conflict_operations, authorize_retention_set);
     let mut receipts = PreviewReceipts::default();
     let conflict_host = OnceCell::new();
     while let Some(frame) = read_frame(&mut input)? {
@@ -427,7 +429,11 @@ pub async fn serve(
     Ok(())
 }
 
-fn tools(global: &GlobalArgs, authorize_conflict_operations: bool) -> Vec<Tool> {
+fn tools(
+    global: &GlobalArgs,
+    authorize_conflict_operations: bool,
+    authorize_retention_set: bool,
+) -> Vec<Tool> {
     let mut result = Vec::new();
     collect_tools(
         &Cli::command(),
@@ -435,6 +441,7 @@ fn tools(global: &GlobalArgs, authorize_conflict_operations: bool) -> Vec<Tool> 
         &mut result,
         global,
         authorize_conflict_operations,
+        authorize_retention_set,
     );
     result
 }
@@ -445,6 +452,7 @@ fn collect_tools(
     result: &mut Vec<Tool>,
     global: &GlobalArgs,
     authorize_conflict_operations: bool,
+    authorize_retention_set: bool,
 ) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
@@ -457,7 +465,12 @@ fn collect_tools(
             if (!has_subcommands
                 || child.get_arguments().next().is_some()
                 || name == EXECUTABLE_PARENT_TOOL)
-                && tool_available(&name, global, authorize_conflict_operations)
+                && tool_available(
+                    &name,
+                    global,
+                    authorize_conflict_operations,
+                    authorize_retention_set,
+                )
             {
                 result.push(Tool {
                     input_schema: tool_schema(&name, child),
@@ -467,17 +480,30 @@ fn collect_tools(
                 });
             }
             if has_subcommands {
-                collect_tools(child, path, result, global, authorize_conflict_operations);
+                collect_tools(
+                    child,
+                    path,
+                    result,
+                    global,
+                    authorize_conflict_operations,
+                    authorize_retention_set,
+                );
             }
         }
         path.pop();
     }
 }
 
-fn tool_available(name: &str, global: &GlobalArgs, authorize_conflict_operations: bool) -> bool {
+fn tool_available(
+    name: &str,
+    global: &GlobalArgs,
+    authorize_conflict_operations: bool,
+    authorize_retention_set: bool,
+) -> bool {
     !EXCLUDED_AGENT_MODEL_TOOLS.contains(&name)
         && !EXCLUDED_AGENT_INTERACTION_TOOLS.contains(&name)
         && (authorize_conflict_operations || !AUTHORIZED_CONFLICT_TOOLS.contains(&name))
+        && (authorize_retention_set || name != AUTHORIZED_RETENTION_TOOL)
         && !OPERATOR_ONLY_TOOLS.contains(&name)
         && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())

@@ -146,6 +146,9 @@ diesel::table! {
         binding_age_ms -> Nullable<BigInt>,
         max_bindings -> Nullable<BigInt>,
         capacity_sample_limit -> BigInt,
+        sweep_generation -> BigInt,
+        sweep_status -> Text,
+        sweep_failure_reason -> Nullable<Text>,
     }
 }
 

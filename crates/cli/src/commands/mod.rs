@@ -117,6 +117,8 @@ const GIT_ABOUT: &str = "Edit files, patches, rebases and conflicts";
 const AGENT_BUS_LOCAL_ONLY: &str = "agent bus commands require a local session";
 const MCP_CONFLICT_AUTHORIZATION_HELP: &str =
     "Advertise conflict dispatch and accept tools to this MCP session";
+const MCP_RETENTION_AUTHORIZATION_HELP: &str =
+    "Allow model pool history retention changes for this MCP session";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
@@ -152,6 +154,8 @@ pub enum Command {
     Mcp {
         #[arg(long, help = MCP_CONFLICT_AUTHORIZATION_HELP)]
         authorize_conflict_operations: bool,
+        #[arg(long, help = MCP_RETENTION_AUTHORIZATION_HELP)]
+        authorize_retention_set: bool,
         #[arg(long, help = "Allow host network access for this MCP session")]
         allow_network: bool,
     },

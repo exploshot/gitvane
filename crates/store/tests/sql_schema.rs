@@ -253,9 +253,14 @@ fn every_declared_column_survives_the_applied_migrations() {
             pool_history_retention_settings::binding_age_ms,
             pool_history_retention_settings::max_bindings,
             pool_history_retention_settings::capacity_sample_limit,
+            pool_history_retention_settings::sweep_generation,
+            pool_history_retention_settings::sweep_status,
+            pool_history_retention_settings::sweep_failure_reason,
         ))
         .limit(ZERO_ROWS)
-        .load::<(i32, i64, i64, Option<i64>, Option<i64>, i64)>(&mut connection)
+        .load::<(i32, i64, i64, Option<i64>, Option<i64>, i64, i64, String, Option<String>)>(
+            &mut connection,
+        )
         .expect("pool history retention projection");
     assert!(retention_rows.is_empty());
     covered += 1;

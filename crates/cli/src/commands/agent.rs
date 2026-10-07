@@ -728,12 +728,13 @@ pub async fn model_with_store(
             let settings: PoolHistoryRetentionSettings =
                 parse_payload(&settings, RETENTION_INVALID)?;
             let settings = store::validate_pool_history_retention(settings)?;
-            let outcome = workspace_runtime::agent_history::configure_pool_history_retention(
-                store,
-                Ok(root.to_path_buf()),
-                settings,
-            )
-            .await?;
+            let outcome =
+                workspace_runtime::agent_history::configure_pool_history_retention_and_wait(
+                    store,
+                    Ok(root.to_path_buf()),
+                    settings,
+                )
+                .await?;
             return bounded_output(RETENTION_SET_COMMAND, &outcome, retention_text(&outcome));
         }
         ModelCommand::Add { profile, revision } => {

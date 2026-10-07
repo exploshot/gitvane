@@ -5,7 +5,9 @@ use diesel_migrations::MigrationHarness;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
-use shared_types::agent_history::{AgentRetentionPolicy, PoolHistoryRetentionSettings};
+use shared_types::agent_history::{
+    AgentRetentionPolicy, PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
+};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
     LimitKind, LimitSignal, ModelLane, PositiveTimestamp, ResetTime,
@@ -85,6 +87,46 @@ const MISSING_RUN_RETAINED_COUNT: u32 = 1;
 const MISSING_RUN_BATCH_LIMIT: u32 = 1;
 const MISSING_RUN_RELEASED_AT_MS: i64 = CONFIGURED_NOW_MS + 1;
 const MISSING_RUN_PRUNE_AT_MS: i64 = MISSING_RUN_RELEASED_AT_MS + CONFIGURED_BINDING_AGE_MS + 1;
+
+#[test]
+fn pool_history_retention_sweep_status_survives_reopen_and_ignores_stale_completion() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let settings = store.load_pool_history_retention().expect("default settings");
+    let (_, first) = store.begin_pool_history_retention_sweep(settings).expect("first sweep");
+    drop(store);
+
+    let store = open_app_sql_store(directory.path()).expect("reopened store");
+    assert_eq!(
+        store.load_pool_history_retention_outcome().expect("pending outcome").sweep,
+        PoolHistoryRetentionSweepStatus::Pending
+    );
+    let failure = PoolHistoryRetentionSweepStatus::Failed { reason: "storage_unavailable".into() };
+    store.finish_pool_history_retention_sweep(first, failure.clone()).expect("failed sweep");
+    drop(store);
+
+    let store = open_app_sql_store(directory.path()).expect("reopened failed store");
+    assert_eq!(store.load_pool_history_retention_outcome().expect("failed outcome").sweep, failure);
+    let (_, second) = store.begin_pool_history_retention_sweep(settings).expect("second sweep");
+    assert!(second > first);
+    store
+        .finish_pool_history_retention_sweep(first, PoolHistoryRetentionSweepStatus::Completed)
+        .expect("stale completion ignored");
+    assert_eq!(
+        store.load_pool_history_retention_outcome().expect("new pending outcome").sweep,
+        PoolHistoryRetentionSweepStatus::Pending
+    );
+    store
+        .finish_pool_history_retention_sweep(second, PoolHistoryRetentionSweepStatus::Completed)
+        .expect("completed sweep");
+    drop(store);
+
+    let store = open_app_sql_store(directory.path()).expect("reopened completed store");
+    assert_eq!(
+        store.load_pool_history_retention_outcome().expect("completed outcome").sweep,
+        PoolHistoryRetentionSweepStatus::Completed
+    );
+}
 
 fn configured_settings() -> PoolHistoryRetentionSettings {
     PoolHistoryRetentionSettings {

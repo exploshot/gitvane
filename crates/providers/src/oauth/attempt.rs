@@ -44,6 +44,8 @@ const MESSAGE_CANCELLED: &str = "the sign-in was cancelled";
 const MESSAGE_EXPIRED: &str = "the sign-in request expired before it was approved";
 const MESSAGE_DENIED: &str = "the sign-in request was denied";
 const MESSAGE_LIMIT: &str = "too many sign-in attempts are already running";
+const MESSAGE_ACCOUNT_IN_USE: &str =
+    "This account is already signed in. Disconnect it before signing in again.";
 const MESSAGE_UNKNOWN: &str = "the sign-in could not be completed";
 const MESSAGE_SCOPES: &str = "the provider granted fewer permissions than GitVane requires";
 
@@ -129,6 +131,7 @@ pub fn failure_message(code: ProviderSignInErrorCode) -> &'static str {
         ProviderSignInErrorCode::Expired => MESSAGE_EXPIRED,
         ProviderSignInErrorCode::Denied => MESSAGE_DENIED,
         ProviderSignInErrorCode::AttemptLimit => MESSAGE_LIMIT,
+        ProviderSignInErrorCode::AccountInUse => MESSAGE_ACCOUNT_IN_USE,
         ProviderSignInErrorCode::Unknown => MESSAGE_UNKNOWN,
     }
 }
@@ -139,6 +142,7 @@ pub fn failure(code: ProviderSignInErrorCode) -> ProviderSignInFailure {
 
 pub fn classify(error: &Error) -> ProviderSignInFailure {
     let code = match error {
+        Error::ProviderAccountInUse { .. } => ProviderSignInErrorCode::AccountInUse,
         Error::Transport { .. } => ProviderSignInErrorCode::Network,
         Error::Provider { .. }
         | Error::ProviderResponse { .. }

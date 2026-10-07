@@ -1,3 +1,6 @@
+use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -7,6 +10,7 @@ use std::time::Duration;
 use providers::oauth::attempt::{BrowserOpener, ConnectFuture, SignInCompletion, SignInSink};
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
+use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::provider::{
@@ -19,6 +23,7 @@ use tokio::net::{UnixListener, UnixStream};
 use crate::data_dir;
 
 const SOCKET_NAME: &str = "oauth-session.sock";
+const SOCKET_LOCK_NAME: &str = "oauth-session.lock";
 const SERVICE_ARGUMENT: &str = "--oauth-session-service";
 const SERVICE_UNAVAILABLE: &str = "provider sign-in session is unavailable";
 const SERVICE_PROTOCOL: &str = "provider sign-in session response is invalid";
@@ -73,6 +78,10 @@ impl SignInSink for AccountSink {
                 completion, transport, &sessions,
             )
             .await?;
+            gitvane_core::provider_accounts::refuse_oauth_replacement(
+                &self.database,
+                &prepared.profile,
+            )?;
             let guard = gitvane_core::provider_accounts::begin_oauth_publication(
                 &self.database,
                 &prepared.profile,
@@ -111,6 +120,30 @@ fn session_protocol() -> Error {
 
 fn socket_path() -> shared_errors::Result<PathBuf> {
     Ok(data_dir::app_data_dir()?.join(SOCKET_NAME))
+}
+
+fn lock_socket(directory: &std::path::Path) -> shared_errors::Result<std::fs::File> {
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(SOCKET_PERMISSIONS)
+        .open(directory.join(SOCKET_LOCK_NAME))
+        .map_err(|_| session_unavailable())?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(|_| session_unavailable())?;
+    Ok(lock)
+}
+
+async fn listener_is_live(path: &std::path::Path) -> shared_errors::Result<bool> {
+    match UnixStream::connect(path).await {
+        Ok(_) => Ok(true),
+        Err(error)
+            if matches!(error.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) =>
+        {
+            Ok(false)
+        }
+        Err(_) => Err(session_unavailable()),
+    }
 }
 
 async fn exchange(request: &Request) -> shared_errors::Result<ProviderSignInStatus> {
@@ -194,15 +227,18 @@ pub async fn serve() -> shared_errors::Result<()> {
     let path = socket_path()?;
     let directory = data_dir::app_data_dir()?;
     std::fs::create_dir_all(&directory).map_err(|_| session_unavailable())?;
-    if path.exists() {
-        if UnixStream::connect(&path).await.is_ok() {
-            return Ok(());
-        }
-        std::fs::remove_file(&path).map_err(|_| session_unavailable())?;
+    let startup_lock = lock_socket(&directory)?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) if listener_is_live(&path).await? => return Ok(()),
+        Ok(_) => std::fs::remove_file(&path).map_err(|_| session_unavailable())?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(session_unavailable()),
     }
     let listener = UnixListener::bind(&path).map_err(|_| session_unavailable())?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SOCKET_PERMISSIONS))
         .map_err(|_| session_unavailable())?;
+    let identity = std::fs::metadata(&path).map_err(|_| session_unavailable())?;
+    drop(startup_lock);
     let database = Arc::new(store::open_peer_sql_store(&directory)?);
     let fixture = std::env::var_os(providers::oauth::device::DEVICE_ENDPOINT_ENV).is_some();
     let transport: Arc<dyn HttpTransport> = if fixture {
@@ -228,7 +264,21 @@ pub async fn serve() -> shared_errors::Result<()> {
             let _ = handle(stream, registry).await;
         });
     }
-    std::fs::remove_file(path).map_err(|_| session_unavailable())?;
+    drop(listener);
+    let shutdown_lock = lock_socket(&directory)?;
+    match std::fs::metadata(&path) {
+        Ok(current)
+            if current.dev() == identity.dev()
+                && current.ino() == identity.ino()
+                && !listener_is_live(&path).await? =>
+        {
+            std::fs::remove_file(path).map_err(|_| session_unavailable())?;
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(session_unavailable()),
+    }
+    drop(shutdown_lock);
     Ok(())
 }
 

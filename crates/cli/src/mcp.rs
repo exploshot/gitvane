@@ -1,3 +1,4 @@
+use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -10,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 pub const MAX_LINE_BYTES: usize = 65_536;
@@ -50,6 +52,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.unbind",
     "feedback.submit",
 ];
+const PROVIDER_ISSUE_TOOLS: &[&str] = &["issue.provider.list", "issue.provider.show"];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
@@ -115,7 +118,7 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     let stdout = std::io::stdout();
     let mut input = stdin.lock();
     let mut output = stdout.lock();
-    let tools = tools();
+    let tools = tools(global);
     while let Some(frame) = read_frame(&mut input)? {
         let oversized = frame.is_err();
         let response = match frame {
@@ -132,22 +135,30 @@ pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
     Ok(())
 }
 
-fn tools() -> Vec<Tool> {
+fn tools(global: &GlobalArgs) -> Vec<Tool> {
     let mut result = Vec::new();
-    collect_tools(&Cli::command(), &mut Vec::new(), &mut result);
+    collect_tools(&Cli::command(), &mut Vec::new(), &mut result, global);
     result
 }
 
-fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut Vec<Tool>) {
+fn collect_tools(
+    command: &clap::Command,
+    path: &mut Vec<String>,
+    result: &mut Vec<Tool>,
+    global: &GlobalArgs,
+) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
         let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
         if !excluded {
             if child.get_subcommands().next().is_some() {
-                collect_tools(child, path, result);
+                collect_tools(child, path, result, global);
             } else {
                 let name = path.join(".");
-                if !OPERATOR_ONLY_TOOLS.contains(&name.as_str()) {
+                if !OPERATOR_ONLY_TOOLS.contains(&name.as_str())
+                    && (!PROVIDER_ISSUE_TOOLS.contains(&name.as_str())
+                        || (global.remote.is_some() && global.grant.is_some()))
+                {
                     result.push(Tool {
                         input_schema: tool_schema(&name, child),
                         name,
@@ -852,6 +863,15 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
+    if let Command::Issue { command: IssueCommand::Provider { command: provider } } = &command {
+        let (connection_id, repository) = match provider {
+            ProviderIssueCommand::List { connection_id, repository, .. }
+            | ProviderIssueCommand::Show { connection_id, repository, .. } => {
+                (connection_id, repository)
+            }
+        };
+        admit_provider_issue(global, connection_id, repository).await?;
+    }
     commands::run_with_placement(
         command,
         global,
@@ -859,6 +879,35 @@ async fn run_contained(
         lease,
     )
     .await
+}
+
+async fn admit_provider_issue(
+    global: &GlobalArgs,
+    connection_id: &str,
+    repository: &str,
+) -> Result<(), Failure> {
+    if global.remote.is_none() || global.grant.is_none() {
+        return Err(
+            Error::ProviderRepositoryNotAdmitted { repository: repository.to_owned() }.into()
+        );
+    }
+    let target = Target::open(global).await?;
+    let remotes = match target.read(ReadOperation::Remotes {}).await {
+        Ok(ReadResult::Remotes(remotes)) => Ok(remotes),
+        Ok(_) => {
+            Err(Error::ProviderRepositoryNotAdmitted { repository: repository.to_owned() }.into())
+        }
+        Err(error) => Err(error),
+    };
+    let remotes = Failure::settle(remotes, target.close().await)?;
+    let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+    let profile = store::get_provider_profile(&store, connection_id)?.ok_or_else(|| {
+        Error::RecordNotFound { table: "provider profiles", detail: connection_id.to_owned() }
+    })?;
+    gitvane_core::provider_accounts::admit_provider_issue_repository(
+        &profile, repository, &remotes,
+    )?;
+    Ok(())
 }
 
 fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result<Cli, Failure> {

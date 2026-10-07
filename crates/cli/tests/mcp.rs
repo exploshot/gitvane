@@ -47,6 +47,23 @@ impl Server {
         Self { child, input, output }
     }
 
+    fn start_remote(runtime: &std::path::Path, grant: &str) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .arg("--grant")
+            .arg(grant)
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Self { child, input, output }
+    }
+
     fn send(&mut self, request: &Value) -> Value {
         self.send_bytes(serde_json::to_string(request).unwrap().as_bytes())
     }
@@ -82,7 +99,7 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
 }
 
 #[test]
-fn provider_tracker_and_feedback_mcp_tools_advertise_reads_only() {
+fn ungranted_mcp_withholds_provider_issue_tools() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let initialized = server.send(&json!({
@@ -96,8 +113,6 @@ fn provider_tracker_and_feedback_mcp_tools_advertise_reads_only() {
     for name in [
         "account.provider.list",
         "account.provider.map",
-        "issue.provider.list",
-        "issue.provider.show",
         "issue.tracker.connections",
         "issue.tracker.bindings",
         "issue.tracker.preview",
@@ -109,6 +124,8 @@ fn provider_tracker_and_feedback_mcp_tools_advertise_reads_only() {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
     for name in [
+        "issue.provider.list",
+        "issue.provider.show",
         "account.provider.connect",
         "account.provider.disconnect",
         "account.provider.oauth.availability",
@@ -122,6 +139,25 @@ fn provider_tracker_and_feedback_mcp_tools_advertise_reads_only() {
         "feedback.submit",
     ] {
         assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
+    }
+    let refused = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1539, "method": "tools/call",
+        "params": {"name": "issue.provider.list", "arguments": {
+            "connection_id": "account", "repository": "team/other"
+        }}
+    }));
+    assert_eq!(refused["error"]["code"], -32602);
+}
+
+#[test]
+fn mcp_with_a_remote_grant_selector_advertises_provider_issue_tools() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut server = Server::start_remote(temp.path(), "admitted-repository");
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1540, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() >= 2);
+    for name in ["issue.provider.list", "issue.provider.show"] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
 }
 
@@ -757,6 +793,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.provider.connect",
         "account.provider.disconnect",
         "account.provider.oauth.availability",
+        "issue.provider.list",
+        "issue.provider.show",
         "issue.tracker.connect",
         "issue.tracker.disconnect",
         "issue.tracker.bind",

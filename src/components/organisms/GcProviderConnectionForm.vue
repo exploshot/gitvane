@@ -38,6 +38,7 @@ const stateCopy = computed(() => {
   }
 })
 const browserFailed = computed(() => status.value?.failure?.code === 'browserLaunchFailed')
+const accountInUse = computed(() => status.value?.failure?.code === 'accountInUse')
 const expired = computed(() => status.value?.state === 'expired')
 
 const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
@@ -165,6 +166,7 @@ function connect(): void {
       </div>
       <p v-if="providers.verificationOpenError" class="provider-help provider-verification-failed" role="status">{{ providers.verificationOpenError }}</p>
       <p v-if="browserFailed" class="provider-help">{{ copy.signInBrowserFailed }}</p>
+      <p v-if="accountInUse" class="provider-help provider-account-in-use">{{ copy.signInAccountInUse }}</p>
       <p v-if="expired" class="provider-help provider-expired">{{ copy.signInExpired }}</p>
       <p v-else-if="remainingSeconds !== null" class="provider-help provider-expires">{{ copy.signInExpires }} {{ remainingSeconds }}{{ copy.signInSeconds }}</p>
       <GcButton v-if="expired" :disabled="busy || signingIn" @click="retrySignIn">{{ copy.signInRetry }}</GcButton>

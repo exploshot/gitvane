@@ -1246,3 +1246,12 @@ async fn provider_intervals_and_repeated_slow_down_are_never_capped_to_sixty_sec
     assert_eq!(harness.transport.requests().len(), 4);
     assert_eq!(connected.poll_interval_seconds, Some(80));
 }
+#[test]
+fn account_in_use_is_a_typed_sign_in_refusal() {
+    let refusal = shared_errors::Error::ProviderAccountInUse {
+        connection_id: "github|https://api.github.com:443|1538".to_owned(),
+    };
+    let failure = providers::oauth::attempt::classify(&refusal);
+    assert_eq!(failure.code, shared_types::provider::ProviderSignInErrorCode::AccountInUse);
+    assert!(failure.message.contains("Disconnect"));
+}

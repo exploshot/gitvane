@@ -294,6 +294,8 @@ async fn provider_connect_restore_map_read_and_disconnect_use_injected_credentia
         &connected.connection_id,
         None,
         credentials.as_ref(),
+        &providers::oauth::secret::OsOAuthCredentialStore,
+        &providers::contract::time::SystemClock,
         http.as_ref(),
     )
     .await

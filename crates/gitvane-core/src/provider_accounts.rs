@@ -7,7 +7,9 @@ use providers::contract::{
 };
 use providers::oauth::attempt::{SignInCommitGuard, SignInCompletion, SignInPublication};
 use providers::oauth::config::{OAuthClientConfig, api_origin, scopes_for, web_origin};
-use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
+use providers::oauth::secret::{
+    OAuthCredentialEnvelope, OAuthCredentialStore, OsOAuthCredentialStore,
+};
 use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
 };
@@ -15,6 +17,7 @@ use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig, origin::InstanceOrigin,
 };
 use shared_errors::{Error, Result};
+use shared_types::RemoteEntry;
 use shared_types::provider::{
     ProviderAccount, ProviderConnectRequest, ProviderIssue, ProviderIssuePage, ProviderProfile,
     ProviderRepository, ProviderTokenKind,
@@ -36,6 +39,78 @@ const PENDING_ACCOUNT: &str = "pending";
 const PROFILE_TABLE: &str = "provider_profiles_v1";
 const CREDENTIAL_TASK_FAILED: &str =
     "Provider credential task failed; reconnect to inspect saved state";
+
+pub fn refuse_oauth_replacement(
+    database: &store::SqlStore,
+    profile: &ProviderProfile,
+) -> Result<()> {
+    if store::get_provider_profile(database, &profile.account.connection_id)?
+        .is_some_and(|current| current.oauth.is_some())
+    {
+        return Err(Error::ProviderAccountInUse {
+            connection_id: profile.account.connection_id.clone(),
+        });
+    }
+    Ok(())
+}
+
+pub fn admit_provider_issue_repository(
+    profile: &ProviderProfile,
+    repository: &str,
+    remotes: &[RemoteEntry],
+) -> Result<()> {
+    let requested = identity::RepositoryLocator::parse(repository)?.full_path();
+    let origin = InstanceOrigin::parse(&profile.account.web_origin)?;
+    let (identities, _) = crate::repository_provider_links::partition_remote_identities(remotes);
+    let matching_host: Vec<_> = identities
+        .iter()
+        .filter(|identity| {
+            identity.host.eq_ignore_ascii_case(origin.host())
+                && crate::repository_provider_links::ports_match(
+                    identity.port,
+                    origin.port(),
+                    identity.is_ssh,
+                )
+        })
+        .collect();
+    if matching_host.is_empty()
+        || matching_host.iter().any(|identity| !identity.full_path.eq_ignore_ascii_case(&requested))
+    {
+        return Err(Error::ProviderRepositoryNotAdmitted { repository: requested });
+    }
+    Ok(())
+}
+
+pub fn cli_read_token(
+    profile: &ProviderProfile,
+    supplied: Option<ApiToken>,
+    credentials: &dyn ApiCredentialStore,
+    oauth_credentials: &dyn OAuthCredentialStore,
+    clock: &dyn Clock,
+) -> Result<ApiToken> {
+    let Some(record) = profile.oauth.as_ref() else {
+        return headless_token(profile, supplied, credentials);
+    };
+    if let Some(token) = supplied {
+        return Ok(token);
+    }
+    let unavailable =
+        || Error::ProviderOAuthUnavailable { connection_id: profile.account.connection_id.clone() };
+    let scope = profile_scope(profile)?;
+    let envelope = oauth_credentials.load(&scope).map_err(|_| unavailable())?;
+    if envelope.binding().scope_id != scope.id()
+        || envelope.binding().client_id != record.client_id
+        || envelope.binding().grant != record.grant
+    {
+        return Err(unavailable());
+    }
+    if let Some(expiry) = envelope.expires_at() {
+        if expiry <= clock.unix_seconds()? {
+            return Err(unavailable());
+        }
+    }
+    envelope.access().to_api_token()
+}
 
 struct ProfileMetadataSink {
     database: Arc<store::SqlStore>,
@@ -364,6 +439,8 @@ impl Session {
             connection_id,
             supplied,
             &OsApiCredentialStore,
+            &OsOAuthCredentialStore,
+            &SystemClock,
             &SystemProviderTransportFactory,
         )
         .await
@@ -374,12 +451,14 @@ impl Session {
         connection_id: &str,
         supplied: Option<ApiToken>,
         credentials: &dyn ApiCredentialStore,
+        oauth_credentials: &dyn OAuthCredentialStore,
+        clock: &dyn Clock,
         transport_factory: &dyn ProviderTransportFactory,
     ) -> Result<Self> {
         let profile = store::get_provider_profile(store, connection_id)?.ok_or_else(|| {
             Error::RecordNotFound { table: ACCOUNT_TABLE, detail: ACCOUNT_MISSING.to_owned() }
         })?;
-        let token = headless_token(&profile, supplied, credentials)?;
+        let token = cli_read_token(&profile, supplied, credentials, oauth_credentials, clock)?;
         let restored = restore_adapter_with_transport(
             &profile,
             AdapterCredential::Token(token),

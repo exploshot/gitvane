@@ -1,7 +1,13 @@
 use crate::common;
 
+#[cfg(unix)]
+use rustix::fs::{FlockOperation, flock};
 use std::io::{Read, Write};
 use std::net::TcpListener;
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(unix)]
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use clap::{CommandFactory, Parser};
@@ -13,6 +19,14 @@ use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
 const EXPECTED_COMMAND_LEAVES: usize = 22;
+#[cfg(unix)]
+const SOCKET_LOCK_PERMISSIONS: u32 = 0o600;
+#[cfg(unix)]
+const SOCKET_STARTUP_WAIT: Duration = Duration::from_millis(200);
+#[cfg(unix)]
+const SOCKET_READY_DEADLINE: Duration = Duration::from_secs(10);
+#[cfg(unix)]
+const SOCKET_READY_POLL: Duration = Duration::from_millis(20);
 
 #[test]
 fn borrowed_tracker_failure_keeps_typed_credential_exit() {
@@ -153,6 +167,65 @@ fn oauth_poll_without_a_live_session_reports_transport_unavailable() {
     assert_eq!(output.status.code(), Some(8));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     common::assert_failure(&reply, "remote_transport", "transport");
+}
+
+#[cfg(unix)]
+#[test]
+fn oauth_service_startup_holds_the_lock_before_replacing_a_stale_socket() {
+    let temp = tempfile::tempdir().unwrap();
+    let socket = temp.path().join("oauth-session.sock");
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    let stale = std::fs::metadata(&socket).unwrap().ino();
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(SOCKET_LOCK_PERMISSIONS)
+        .open(temp.path().join("oauth-session.lock"))
+        .unwrap();
+    flock(&lock, FlockOperation::LockExclusive).unwrap();
+    let mut first = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--oauth-session-service")
+        .env("GITVANE_DATA_DIR", temp.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut second = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--oauth-session-service")
+        .env("GITVANE_DATA_DIR", temp.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(SOCKET_STARTUP_WAIT);
+    assert_eq!(std::fs::metadata(&socket).unwrap().ino(), stale);
+    assert!(first.try_wait().unwrap().is_none());
+    assert!(second.try_wait().unwrap().is_none());
+    drop(lock);
+    let deadline = Instant::now() + SOCKET_READY_DEADLINE;
+    loop {
+        let poll = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .args(["account", "provider", "oauth", "poll", "--attempt-id", "missing", "--json"])
+            .env("GITVANE_DATA_DIR", temp.path())
+            .output()
+            .unwrap();
+        if poll.status.code() == Some(2) {
+            let reply: serde_json::Value = serde_json::from_slice(&poll.stdout).unwrap();
+            common::assert_failure(&reply, "validation", "invalid_input");
+            break;
+        }
+        assert!(Instant::now() < deadline, "OAuth service never acquired the socket");
+        std::thread::sleep(SOCKET_READY_POLL);
+    }
+    for child in [&mut first, &mut second] {
+        if child.try_wait().unwrap().is_none() {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+    }
 }
 
 #[test]

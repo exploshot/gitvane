@@ -59,6 +59,7 @@ export const PROVIDER_COPY = {
   signInCopied: 'Copied — paste it in the browser.',
   signInCopyFailed: 'Could not copy the code automatically. Copy it manually.',
   signInExpired: 'This code expired.', signInRetry: 'Get a new code',
+  signInAccountInUse: 'This account is already signed in. Disconnect it before signing in again.',
   advanced: 'Advanced: connect with a token',
 } as const
 

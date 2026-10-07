@@ -1,5 +1,6 @@
 use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
+use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::remote_protocol::{RpcErrorResponse, RpcFailureCode};
@@ -264,30 +265,6 @@ fn mark_truncated_git_output(mut output: String, truncated: bool, marker: &str) 
         output.push('\n');
     }
     output
-}
-
-fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {
-    match code {
-        RpcFailureCode::InvalidRequest => ("remote_invalid_request", ErrorClass::InvalidInput),
-        RpcFailureCode::MethodNotFound => ("remote_method_not_found", ErrorClass::InvalidInput),
-        RpcFailureCode::InvalidParameters => {
-            ("remote_invalid_parameters", ErrorClass::InvalidInput)
-        }
-        RpcFailureCode::ExecutionFailed => ("remote_execution_failed", ErrorClass::Internal),
-        RpcFailureCode::Unauthorized => ("remote_unauthorized", ErrorClass::Refused),
-        RpcFailureCode::OutcomeUnknown => ("remote_outcome_unknown", ErrorClass::Transport),
-        RpcFailureCode::WorktreeOccupiedByAgent => {
-            ("remote_worktree_occupied_by_agent", ErrorClass::Busy)
-        }
-        RpcFailureCode::RevertMainlineInvalid => {
-            ("revert_mainline_invalid", ErrorClass::InvalidInput)
-        }
-        RpcFailureCode::RevertMainlineRequired => ("revert_mainline_required", ErrorClass::Refused),
-        RpcFailureCode::HostCredentialUnavailable => {
-            ("remote_host_credential_unavailable", ErrorClass::Credential)
-        }
-        RpcFailureCode::GitExit => ("git_exit", ErrorClass::Internal),
-    }
 }
 
 pub fn result_mismatch(command: &'static str) -> Failure {

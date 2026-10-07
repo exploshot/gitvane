@@ -3,19 +3,20 @@ use crate::remote_connections::{
 };
 use crate::remote_consent::DeploymentConsentService;
 use providers_remote::{SshConnectConfig, TransportLimits};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RemoteProtocolRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
-use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId};
+use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcErrorResponse};
 use std::collections::{BTreeMap, VecDeque};
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Notify, mpsc};
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::live_control::{
-    CloneProgressPage, LiveConnection, LiveOperation, LiveResult, LiveWorkerSubscription,
-    MAX_LIVE_EVENTS, MAX_LIVE_JOBS, WorkerOutputPage, WorkerStarted,
+    CloneProgressPage, LIVE_CAPACITY_REASON, LiveCapacity, LiveConnection, LiveOperation,
+    LiveReservation, LiveResult, LiveWorkerSubscription, MAX_LIVE_EVENTS, MAX_LIVE_JOBS,
+    WorkerOutputPage, WorkerStarted,
 };
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -26,10 +27,7 @@ const SUBSCRIPTION_MISSING: &str = "live worker subscription is unavailable";
 const CURSOR_EXPIRED: &str = "live clone progress cursor expired";
 const PROGRESS_FAILED: &str = "live clone progress is unavailable";
 const STORE_UNAVAILABLE: &str = "live job durable store is unavailable";
-const CAPACITY: &str = "live job controller capacity reached";
 const REMOTE_CONNECTION_FAILED: &str = "remote host session is unavailable";
-const REMOTE_OPERATION_FAILED: &str = "remote host operation failed";
-const WORKER_OPERATION_FAILED: &str = "remote worker operation failed";
 const RANDOM_EXHAUSTED: &str = "worker subscription ids are exhausted";
 const CONTROLLER_OWNER: &str = "the running gitvane-daemon process";
 const SUBSCRIPTION_ATTEMPTS: usize = 8;
@@ -67,6 +65,8 @@ pub struct LiveJobController {
     store_path: Result<std::path::PathBuf>,
     clones: Mutex<BTreeMap<RemoteCloneJobId, CloneEntry>>,
     workers: Mutex<BTreeMap<u64, WorkerEntry>>,
+    clone_capacity: LiveCapacity,
+    worker_capacity: LiveCapacity,
 }
 
 impl LiveJobController {
@@ -76,6 +76,8 @@ impl LiveJobController {
             store_path: workspace_runtime::data_dir::app_data_dir(),
             clones: Mutex::new(BTreeMap::new()),
             workers: Mutex::new(BTreeMap::new()),
+            clone_capacity: LiveCapacity::default(),
+            worker_capacity: LiveCapacity::default(),
         }
     }
 
@@ -108,7 +110,7 @@ impl LiveJobController {
     }
 
     fn start_local(&self, request: RemoteCloneRequest) -> Result<CloneStartOutcome> {
-        self.ensure_clone_room()?;
+        let _reservation = self.reserve_clone()?;
         let database = self.database()?;
         let state = Arc::new(Mutex::new(CloneState {
             start: None,
@@ -135,10 +137,9 @@ impl LiveJobController {
         connection: LiveConnection,
     ) -> Result<CloneStartOutcome> {
         request.ensure_network_transport()?;
-        self.ensure_clone_room()?;
+        let _reservation = self.reserve_clone()?;
         let mut connected = connect(connection, self.database()?).await?;
-        let mut progress =
-            connected.take_clone_progress().map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))?;
+        let mut progress = connected.take_clone_progress().map_err(connection_failure)?;
         let start = remote_connections::start_remote_clone_impl(request, |operation| {
             connected.request_host(operation)
         })
@@ -239,15 +240,16 @@ impl LiveJobController {
         task_id: String,
         input: String,
     ) -> Result<WorkerStarted> {
-        self.ensure_worker_room()?;
+        let _reservation = self.reserve_worker()?;
         let mut connected = connect(connection, self.database()?).await?;
-        let mut output =
-            connected.take_worker_output().map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))?;
+        let mut output = connected.take_worker_output().map_err(connection_failure)?;
         let endpoint = connected
             .catalog()
             .repositories()
             .first()
-            .ok_or_else(|| unavailable(REMOTE_CONNECTION_FAILED))?
+            .ok_or_else(|| Error::RemoteConnection {
+                message: REMOTE_CONNECTION_FAILED.to_owned(),
+            })?
             .endpoint()
             .to_owned();
         let launch = connected
@@ -348,9 +350,9 @@ impl LiveJobController {
         Ok(())
     }
 
-    fn ensure_clone_room(&self) -> Result<()> {
+    fn reserve_clone(&self) -> Result<LiveReservation<'_>> {
         let mut clones = lock(&self.clones)?;
-        while clones.len() >= MAX_LIVE_JOBS {
+        while clones.len() + self.clone_capacity.reserved() >= MAX_LIVE_JOBS {
             let mut retired = None;
             for (job_id, entry) in clones.iter() {
                 let state = lock(&entry.state)?;
@@ -359,10 +361,10 @@ impl LiveJobController {
                     break;
                 }
             }
-            let job_id = retired.ok_or_else(|| unavailable(CAPACITY))?;
+            let job_id = retired.ok_or_else(|| unavailable(LIVE_CAPACITY_REASON))?;
             clones.remove(&job_id);
         }
-        Ok(())
+        self.clone_capacity.reserve(clones.len())
     }
 
     fn database(&self) -> Result<Arc<store::SqlStore>> {
@@ -370,9 +372,9 @@ impl LiveJobController {
         Ok(Arc::new(store::open_peer_sql_store(path).map_err(|_| unavailable(STORE_UNAVAILABLE))?))
     }
 
-    fn ensure_worker_room(&self) -> Result<()> {
+    fn reserve_worker(&self) -> Result<LiveReservation<'_>> {
         let mut workers = lock(&self.workers)?;
-        while workers.len() >= MAX_LIVE_JOBS {
+        while workers.len() + self.worker_capacity.reserved() >= MAX_LIVE_JOBS {
             let mut retired = None;
             for (subscription, entry) in workers.iter() {
                 if lock(&entry.state)?.can_retire() {
@@ -380,10 +382,10 @@ impl LiveJobController {
                     break;
                 }
             }
-            let subscription = retired.ok_or_else(|| unavailable(CAPACITY))?;
+            let subscription = retired.ok_or_else(|| unavailable(LIVE_CAPACITY_REASON))?;
             workers.remove(&subscription);
         }
-        Ok(())
+        self.worker_capacity.reserve(workers.len())
     }
 }
 
@@ -418,7 +420,7 @@ async fn connect(
     let config = SshConnectConfig {
         ssh_binary: remote_connections::discover_ssh_binary()?,
         known_hosts: providers_remote::user_known_hosts()
-            .map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))?,
+            .map_err(|error| Error::RemoteConnection { message: error.to_string() })?,
         artifacts,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
@@ -426,27 +428,39 @@ async fn connect(
     };
     remote_connections::connect_headless(config, connection.intent, connection.resource_dir)
         .await
-        .map_err(|_| unavailable(REMOTE_CONNECTION_FAILED))
+        .map_err(connection_failure)
 }
 
-fn clone_failure(error: RemoteCloneFailure) -> Error {
+pub fn clone_failure(error: RemoteCloneFailure) -> Error {
     match error {
-        RemoteCloneFailure::Operation(Error::RemoteTransport { .. }) => {
-            unavailable(REMOTE_OPERATION_FAILED)
-        }
         RemoteCloneFailure::Operation(error) => error,
-        RemoteCloneFailure::Rpc(_) => unavailable(REMOTE_OPERATION_FAILED),
+        RemoteCloneFailure::Rpc(error) => rpc_failure(*error),
     }
 }
 
-fn worker_failure(error: RemoteWorkerFailure) -> Error {
+pub fn worker_failure(error: RemoteWorkerFailure) -> Error {
     match error {
-        RemoteWorkerFailure::Operation(Error::RemoteTransport { .. }) => {
-            unavailable(WORKER_OPERATION_FAILED)
-        }
         RemoteWorkerFailure::Operation(error) => error,
-        RemoteWorkerFailure::Rpc(_) => unavailable(WORKER_OPERATION_FAILED),
+        RemoteWorkerFailure::Rpc(error) => rpc_failure(*error),
     }
+}
+
+pub fn connection_failure(error: shared_errors::RemoteConnectError) -> Error {
+    Error::RemoteConnection { message: error.to_string() }
+}
+
+fn rpc_failure(response: RpcErrorResponse) -> Error {
+    let failure = response.error;
+    let (code, class) = match failure.typed {
+        Some(typed) => match (typed.code(), typed.class()) {
+            (Ok(code), Ok(class)) => (code, class),
+            _ => {
+                return Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope };
+            }
+        },
+        None => remote_connections::remote_code(failure.code),
+    };
+    Error::RemoteCall { code, class, message: failure.message.as_str().to_owned() }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {

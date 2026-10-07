@@ -11,7 +11,7 @@ use providers_remote::{
     SshDirectoryConfig, SshHostSpecsConfig, TransportLimits, VerifiedDaemonArtifact,
 };
 use shared_errors::{
-    Error, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
+    Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
 };
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
@@ -20,7 +20,7 @@ use shared_types::remote_connect::{
 };
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use shared_types::remote_protocol::{
-    ProtocolText, RemoteCloneJobId, RpcErrorResponse, RpcResponse,
+    ProtocolText, RemoteCloneJobId, RpcErrorResponse, RpcFailureCode, RpcResponse,
 };
 use shared_types::remote_workers::{
     WorkerControlOperation, WorkerControlResult, WorkerProfileId, WorkerTaskId, WorkerTaskInput,
@@ -389,6 +389,30 @@ where
 pub enum RemoteCloneFailure {
     Operation(Error),
     Rpc(Box<RpcErrorResponse>),
+}
+
+pub fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {
+    match code {
+        RpcFailureCode::InvalidRequest => ("remote_invalid_request", ErrorClass::InvalidInput),
+        RpcFailureCode::MethodNotFound => ("remote_method_not_found", ErrorClass::InvalidInput),
+        RpcFailureCode::InvalidParameters => {
+            ("remote_invalid_parameters", ErrorClass::InvalidInput)
+        }
+        RpcFailureCode::ExecutionFailed => ("remote_execution_failed", ErrorClass::Internal),
+        RpcFailureCode::Unauthorized => ("remote_unauthorized", ErrorClass::Refused),
+        RpcFailureCode::OutcomeUnknown => ("remote_outcome_unknown", ErrorClass::Transport),
+        RpcFailureCode::WorktreeOccupiedByAgent => {
+            ("remote_worktree_occupied_by_agent", ErrorClass::Busy)
+        }
+        RpcFailureCode::RevertMainlineInvalid => {
+            ("revert_mainline_invalid", ErrorClass::InvalidInput)
+        }
+        RpcFailureCode::RevertMainlineRequired => ("revert_mainline_required", ErrorClass::Refused),
+        RpcFailureCode::HostCredentialUnavailable => {
+            ("remote_host_credential_unavailable", ErrorClass::Credential)
+        }
+        RpcFailureCode::GitExit => ("git_exit", ErrorClass::Internal),
+    }
 }
 
 pub async fn start_remote_clone_impl<F, Fut>(

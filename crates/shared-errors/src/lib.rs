@@ -192,6 +192,10 @@ pub enum Error {
     AgentLeaseNotFound { lease_id: String },
     #[error("remote transport refused: {reason}")]
     RemoteTransport { reason: &'static str },
+    #[error("{message}")]
+    RemoteConnection { message: String },
+    #[error("{message}")]
+    RemoteCall { code: &'static str, class: code::ErrorClass, message: String },
     #[error("remote protocol refused: {reason}")]
     RemoteProtocol { reason: RemoteProtocolRefusal },
     #[error("remote clone refused: {reason}")]

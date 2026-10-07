@@ -39,6 +39,35 @@ fn rpc_execution_failure_keeps_daemon_code_class_and_message() {
 }
 
 #[test]
+fn live_remote_failure_keeps_origin_code_class_and_message_in_json() {
+    let original = Error::RemoteCall {
+        code: "remote_clone",
+        class: shared_errors::ErrorClass::Transport,
+        message: "remote destination refused the clone".to_owned(),
+    };
+    let failure = Failure::from_rpc(RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from("fixture-session-id".to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from("fixture-grant-id".to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from(original.to_string()).unwrap(),
+            data: None,
+            typed: Some(Box::new(RpcTypedFailure::from_error(&original).unwrap())),
+            git_exit: None,
+        },
+    });
+    let reply: serde_json::Value =
+        serde_json::from_str(&Reply::failure(&failure).to_json().unwrap()).unwrap();
+    assert_eq!(reply["code"], "remote_clone");
+    assert_eq!(reply["class"], "transport");
+    assert_eq!(reply["message"], "remote destination refused the clone");
+}
+
+#[test]
 fn rpc_capacity_refusal_reports_busy_to_cli_consumers() {
     let failure = Failure::from_rpc(RpcErrorResponse {
         jsonrpc: JsonRpcVersion::V2,

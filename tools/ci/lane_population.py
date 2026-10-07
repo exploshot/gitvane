@@ -26,10 +26,10 @@ CONSOLIDATED_TESTS = {
     'store': ('store_integration', 793),
     'ngg': ('ngg_integration', 479),
     'providers': ('providers_integration', 785),
-    'shared-errors': ('shared_errors_integration', 21),
+    'shared-errors': ('shared_errors_integration', 22),
     'shared-types': ('shared_types_integration', 387),
     'workspace-runtime': ('workspace_runtime_integration', 602),
-    'gitvane-cli': ('gitvane_cli_integration', 647),
+    'gitvane-cli': ('gitvane_cli_integration', 649),
 }
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
@@ -79,11 +79,11 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/owned_process': 'd787b40373df2d83d1ee78774f37a10d3ea5f716ad4205bfdc8a737445fb43e5',
     'store': '257c7216cb419170acd85d20e73235399d50345b6eaf87351e2a0a79d741e740',
     'providers': '91725f6c1586e240597b1726f244bacc4ce4ce0765b933342fe6cd31278c094f',
-    'shared-errors': '921fe0ae6688aac6567a6eb75af3eb1603d5792b67f2805e58ec3988702e0093',
+    'shared-errors': 'c871ad98f042fcaa7a5074162e67afff54c245307c0e47d29449072f2c272348',
     'shared-types': 'e54972cf5ad4d0defcd08d5a5963939e8e76cf4fad7854e49239ae9010d72a63',
     'workspace-runtime': 'b5c1eec949c66d06589a6ace3b9d00a1913a3bdb08bae378f0b9204e95011eb9',
     'workspace-runtime+lease-test-support': 'd3a1c414fdf5d9a7057f2a4773bd445c2f2467458ed7503c9a460a8339b24961',
-    'gitvane-cli': '4a0b59c4acc28c04446076587138e5790bde7e3a146bb66911229498f116e76e',
+    'gitvane-cli': 'd41014e0ea0fa4a53272f71aacb93d3799aef82fcc453e01f4fa919127ce60c7',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1982),

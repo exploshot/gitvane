@@ -1,9 +1,16 @@
 use clap::Parser;
+use gitvane_cli::commands::remote_host::RemoteHostProbe;
 use gitvane_cli::{Cli, Command};
 use serde_json::Value;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+use shared_types::remote_connect::RemoteConnectionCatalog;
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+};
+use shared_types::remote_protocol::{
+    HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
+    RemoteIncarnationId, RemoteSessionId, ServerWelcome,
 };
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -12,6 +19,48 @@ use std::process::Command as Process;
 use crate::common;
 
 const VALID_INTENT: &str = r#"{"schemaVersion":1,"host":"fixture.example.test","user":null,"port":22,"repository":{"label":"Fixture","path":"/srv/repo"}}"#;
+
+#[test]
+fn remote_host_connect_result_is_a_probe_without_a_session_handle() {
+    let session_id = RemoteSessionId::try_from("fixture-session-0001".to_owned()).unwrap();
+    let incarnation = RemoteIncarnationId::try_from("fixture-incarnation-0001".to_owned()).unwrap();
+    let version = ProtocolText::try_from("0.1.0".to_owned()).unwrap();
+    let welcome = ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("fixture-nonce-0001".to_owned()).unwrap(),
+        session_id: session_id.clone(),
+        incarnation: incarnation.clone(),
+        daemon_version: version.clone(),
+        request_bytes: 4096,
+        response_bytes: 4096,
+    };
+    let grants = RepositoryGrants {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        method: CatalogMethod::RepositoryGrants,
+        session_id,
+        incarnation,
+        host_grant_id: RemoteGrantId::try_from("fixture-host-grant-0001".to_owned()).unwrap(),
+        repositories: vec![GrantedRepository {
+            grant_id: RemoteGrantId::try_from("fixture-grant-0001".to_owned()).unwrap(),
+            label: ProtocolText::try_from("Fixture".to_owned()).unwrap(),
+            repository_path: "/srv/repo".to_owned(),
+        }],
+    };
+    assert_eq!(grants.repositories.len(), 1);
+    let catalog = RemoteConnectionCatalog::from_authenticated(&welcome, &grants, &version).unwrap();
+    let probe = RemoteHostProbe::from_catalog(&catalog);
+    let result = serde_json::to_value(&probe).unwrap();
+    assert_eq!(result.as_object().unwrap().len(), 2);
+    assert_eq!(result["kind"], "probe");
+    assert_eq!(result["repositories"].as_array().unwrap().len(), 1);
+    assert_eq!(result["repositories"][0]["label"], "Fixture");
+    assert_eq!(result["repositories"][0]["repositoryPath"], "/srv/repo");
+    assert!(result.get("sessionId").is_none());
+    assert!(result["repositories"][0].get("endpoint").is_none());
+    assert!(!probe.text().contains("fixture-session-0001"));
+    assert!(probe.text().starts_with("Connection probe succeeded"));
+}
 
 #[test]
 fn remote_host_commands_parse_without_repository_selection() {

@@ -8,15 +8,59 @@ use shared_types::remote_protocol::{RemoteCloneJobId, RpcMethod, RpcOperation};
 use shared_types::remote_workers::WorkerOutputFrame;
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub const MAX_LIVE_EVENTS: usize = 64;
 pub const MAX_LIVE_JOBS: usize = 128;
+pub const LIVE_CAPACITY_REASON: &str = "live job controller capacity reached";
 const OUTPUT_UNAVAILABLE: &str = "live worker output is unavailable";
 const OUTPUT_OWNER: &str = "the running gitvane-daemon process";
 const OUTPUT_FULL: &str = "live worker output capacity reached";
 const OUTPUT_SCOPE: &str = "worker output lease does not match the subscription";
 const OUTPUT_TERMINAL: &str = "worker output already completed";
 const ACK_OUT_OF_RANGE: &str = "worker output acknowledgement is out of range";
+
+#[derive(Default)]
+pub struct LiveCapacity {
+    reserved: AtomicUsize,
+}
+
+pub struct LiveReservation<'a> {
+    capacity: &'a LiveCapacity,
+}
+
+impl LiveCapacity {
+    pub fn reserved(&self) -> usize {
+        self.reserved.load(Ordering::Acquire)
+    }
+
+    pub fn reserve(&self, active: usize) -> Result<LiveReservation<'_>> {
+        let mut reserved = self.reserved();
+        loop {
+            if active >= MAX_LIVE_JOBS || reserved >= MAX_LIVE_JOBS - active {
+                return Err(Error::ProcessStateUnavailable {
+                    state: LIVE_CAPACITY_REASON,
+                    owner: OUTPUT_OWNER,
+                });
+            }
+            match self.reserved.compare_exchange_weak(
+                reserved,
+                reserved + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(LiveReservation { capacity: self }),
+                Err(current) => reserved = current,
+            }
+        }
+    }
+}
+
+impl Drop for LiveReservation<'_> {
+    fn drop(&mut self) {
+        self.capacity.reserved.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

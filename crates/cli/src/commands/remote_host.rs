@@ -7,7 +7,7 @@ use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentServi
 use providers_remote::{SshConnectConfig, TransportLimits};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass, SshDirectoryError, SshHostSpecsError};
-use shared_types::remote_connect::RemoteConnectIntent;
+use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
 use shared_types::remote_connect::{RemoteDirectoryRequest, SshConfigHosts};
 use shared_types::remote_consent::{RemoteDeploymentConsentRequest, RemoteDeploymentTarget};
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
@@ -37,6 +37,44 @@ const CONSENT_TEXT_FAILED: &str = "consent text rendering failed";
 const CONNECT_INTENT_INVALID: &str = "invalid remote connection intent JSON";
 const REMOTE_CONNECT_CODE: &str = "remote_connect";
 const NO_CONNECTED_REPOSITORY: &str = "connected host has no repository grant";
+const CONNECT_PROBE_KIND: &str = "probe";
+const CONNECT_PROBE_SUCCEEDED: &str = "Connection probe succeeded\n";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteHostProbe {
+    kind: &'static str,
+    repositories: Vec<RemoteHostProbeRepository>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteHostProbeRepository {
+    label: String,
+    repository_path: String,
+}
+
+impl RemoteHostProbe {
+    pub fn from_catalog(catalog: &RemoteConnectionCatalog) -> Self {
+        let repositories = catalog
+            .repositories()
+            .iter()
+            .map(|repository| RemoteHostProbeRepository {
+                label: repository.label().as_str().to_owned(),
+                repository_path: repository.repository_path().to_owned(),
+            })
+            .collect();
+        Self { kind: CONNECT_PROBE_KIND, repositories }
+    }
+
+    pub fn text(&self) -> String {
+        let mut text = CONNECT_PROBE_SUCCEEDED.to_owned();
+        for repository in &self.repositories {
+            text.push_str(&format!("{}\t{}\n", repository.label, repository.repository_path));
+        }
+        text
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -74,7 +112,7 @@ pub struct ConnectionArgs {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RemoteHostCommand {
-    #[command(about = "Connect to an SSH daemon host")]
+    #[command(about = "Probe an SSH daemon host and report its repositories")]
     Connect {
         #[command(flatten)]
         connection: ConnectionArgs,
@@ -161,17 +199,9 @@ pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Outp
     match command {
         RemoteHostCommand::Connect { connection } => {
             let connected = connect(connection).await?;
-            let catalog = connected.catalog().clone();
+            let probe = RemoteHostProbe::from_catalog(connected.catalog());
             connected.shutdown().await.map_err(connect_failure)?;
-            let mut text = format!("Session {}\n", catalog.session_id().as_str());
-            for repository in catalog.repositories() {
-                text.push_str(&format!(
-                    "{}\t{}\n",
-                    repository.label().as_str(),
-                    repository.repository_path()
-                ));
-            }
-            Output::new(CONNECT_COMMAND, &catalog, text)
+            Output::new(CONNECT_COMMAND, &probe, probe.text())
         }
         RemoteHostCommand::Hosts => {
             let hosts = remote_connections::list_ssh_config_hosts_impl().await.map_err(

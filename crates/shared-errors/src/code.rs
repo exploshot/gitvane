@@ -49,8 +49,28 @@ impl ErrorClass {
 
 macro_rules! define_error_codes {
     ($($pattern:pat => $code:expr, $class:ident,)+) => {
-        pub const ERROR_CODES: &[&str] = &[$($code,)+];
-        pub const ERROR_CLASSES: &[ErrorClass] = &[$(ErrorClass::$class,)+];
+        pub const ERROR_CODES: &[&str] = &[
+            $($code,)+
+            "remote_invalid_request",
+            "remote_method_not_found",
+            "remote_invalid_parameters",
+            "remote_execution_failed",
+            "remote_unauthorized",
+            "remote_outcome_unknown",
+            "remote_worktree_occupied_by_agent",
+            "remote_host_credential_unavailable",
+        ];
+        pub const ERROR_CLASSES: &[ErrorClass] = &[
+            $(ErrorClass::$class,)+
+            ErrorClass::InvalidInput,
+            ErrorClass::InvalidInput,
+            ErrorClass::InvalidInput,
+            ErrorClass::Internal,
+            ErrorClass::Refused,
+            ErrorClass::Transport,
+            ErrorClass::Busy,
+            ErrorClass::Credential,
+        ];
 
         pub fn error_class_for_code(code: &str) -> Option<ErrorClass> {
             ERROR_CODES.iter().zip(ERROR_CLASSES).find_map(|(candidate, class)| {
@@ -66,6 +86,7 @@ macro_rules! define_error_codes {
             pub fn code(&self) -> &'static str {
                 match self {
                     Error::Dispatch { source, .. } => source.code(),
+                    Error::RemoteCall { code, .. } => code,
                     $($pattern => $code,)+
                 }
             }
@@ -73,6 +94,7 @@ macro_rules! define_error_codes {
             pub fn class(&self) -> ErrorClass {
                 match self {
                     Error::Dispatch { source, .. } => source.class(),
+                    Error::RemoteCall { class, .. } => *class,
                     $($pattern => ErrorClass::$class,)+
                 }
             }
@@ -193,6 +215,7 @@ define_error_codes! {
     Error::RepositoryLeaseRandomUnavailable => "repository_lease_random_unavailable", Internal,
     Error::AgentLeaseNotFound { .. } => "agent_lease_not_found", NotFound,
     Error::RemoteTransport { .. } => "remote_transport", Transport,
+    Error::RemoteConnection { .. } => "remote_connect", Transport,
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,
     Error::RemoteCleanupLockPoisoned => "remote_cleanup_lock_poisoned", Internal,

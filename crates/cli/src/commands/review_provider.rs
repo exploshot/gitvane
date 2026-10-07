@@ -185,6 +185,9 @@ pub async fn submit_confirmed<S: ProviderCommandSource + 'static>(
     let receipt = local
         .stack_mutation(MutationInterruption::Unsupported, move |_, context| {
             context.checkpoint()?;
+            let _guard = gitvane_core::stack_journal::block_on(
+                sql.lock_provider_repository(expected_link.provider_repository_id.clone()),
+            )?;
             let current_link = gitvane_core::stack_journal::block_on(
                 sql.find_repository_provider_link_by_local_repository(
                     expected_link.local_repository_id.clone(),

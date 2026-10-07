@@ -146,6 +146,7 @@ pub async fn persist_review_tab_link(
     expected_link: Option<store::RepositoryProviderLinkRecord>,
     updated_at: i64,
 ) -> Result<store::RepositoryProviderLinkOutcome, Error> {
+    let _guard = store.lock_provider_repository(provider_repository.id.clone()).await?;
     match expected_link {
         Some(link) => {
             store
@@ -711,6 +712,7 @@ pub async fn persist_forward_link(
     provider_repository: store::ProviderRepositoryRecord,
     linked: LinkedProviderRepository,
 ) -> Result<ForwardRepositoryLinkResolution, Error> {
+    let _guard = store.lock_provider_repository(provider_repository.id.clone()).await?;
     let repository =
         local_repository_record(store, &canonical_git_dir, &provider_repository).await?;
 
@@ -947,6 +949,46 @@ pub async fn resolve_reverse_link(
     }
 }
 
+async fn review_tab_link_validity(
+    store: &store::SqlStore,
+    admission: &impl ReviewTabRepositoryAdmission,
+    link: &store::RepositoryProviderLinkRecord,
+    host: &str,
+    port: u16,
+    full_path: &str,
+) -> Result<(bool, bool), Error> {
+    let local = store.find_repository(link.local_repository_id.clone()).await?;
+    let Some(local) = local else {
+        return Ok((false, false));
+    };
+    let git_dir = Path::new(local.canonical_git_dir.as_str());
+    if !repository_path_exists(git_dir)? {
+        return Ok((false, false));
+    }
+    match admission.worktree(git_dir) {
+        Ok(Some(repo_path)) => {
+            if !repository_path_exists(Path::new(&repo_path))? {
+                return Ok((false, false));
+            }
+            match admission.discover(repo_path, local.canonical_git_dir.as_str().to_string()).await
+            {
+                Ok(discovery) => Ok((
+                    discovery
+                        .identities
+                        .iter()
+                        .any(|remote| remote_matches_repository(remote, host, port, full_path)),
+                    false,
+                )),
+                Err(Error::Repo { .. } | Error::RepositoryNotFound { .. }) => Ok((false, false)),
+                Err(error) => Err(error),
+            }
+        }
+        Ok(None) => Ok((false, true)),
+        Err(Error::Repo { .. }) => Ok((false, false)),
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn resolve_review_tab_repository_impl(
     store: &store::SqlStore,
     identity: &crate::review_drafts::ConnectedAccountIdentity,
@@ -985,53 +1027,34 @@ pub async fn resolve_review_tab_repository_impl(
         .await?;
     let mut ungranted_link = None;
     let link = if let Some(link) = existing_link {
-        let mut missing_grant = false;
-        let local = store.find_repository(link.local_repository_id.clone()).await?;
-        let valid = if let Some(local) = local {
-            let git_dir = Path::new(local.canonical_git_dir.as_str());
-            if repository_path_exists(git_dir)? {
-                match admission.worktree(git_dir) {
-                    Ok(Some(repo_path)) => {
-                        let path = Path::new(&repo_path);
-                        if repository_path_exists(path)? {
-                            match admission
-                                .discover(repo_path, local.canonical_git_dir.as_str().to_string())
-                                .await
-                            {
-                                Ok(discovery) => discovery.identities.iter().any(|remote| {
-                                    remote_matches_repository(
-                                        remote,
-                                        account.host.as_str(),
-                                        origin_port,
-                                        &provider_repository.full_path,
-                                    )
-                                }),
-                                Err(Error::Repo { .. } | Error::RepositoryNotFound { .. }) => false,
-                                Err(error) => return Err(error),
-                            }
-                        } else {
-                            false
-                        }
-                    }
-                    Ok(None) => {
-                        missing_grant = true;
-                        false
-                    }
-                    Err(Error::Repo { .. }) => false,
-                    Err(error) => return Err(error),
-                }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        let (valid, missing_grant) = review_tab_link_validity(
+            store,
+            &admission,
+            &link,
+            account.host.as_str(),
+            origin_port,
+            &provider_repository.full_path,
+        )
+        .await?;
         if valid {
             Some(link)
         } else if missing_grant {
             ungranted_link = Some(link);
             None
         } else {
+            let _guard = store.lock_provider_repository(provider_repository.id.clone()).await?;
+            let current = store
+                .find_repository_provider_link_by_provider_repository(
+                    provider_repository.id.clone(),
+                )
+                .await?;
+            if current.as_ref() != Some(&link) {
+                return Err(Error::Store {
+                    operation: REVIEW_TAB_RESOLUTION_OPERATION,
+                    table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
+                    detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
+                });
+            }
             let removed = store
                 .remove_repository_provider_link(
                     provider_repository.id.clone(),
@@ -1224,6 +1247,7 @@ pub async fn link_review_tab_repository_impl(
             detail: REVIEW_TAB_SELECTED_REMOTE_MISMATCH.to_string(),
         });
     }
+    let _guard = store.lock_provider_repository(repository.id.clone()).await?;
     let local = local_repository_record(store, &discovery.canonical_git_dir, &repository).await?;
     let outcome =
         store.relink_repository_provider_link(local, repository, now_unix_seconds()?).await?;

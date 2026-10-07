@@ -12,7 +12,13 @@ use gitvane_cli::commands::review_provider::submit_confirmed;
 use gitvane_core::provider_commands::{
     ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
 };
+use gitvane_core::repository_provider_links::{
+    RepositoryLinkDiscovery, ReviewFuture, ReviewTabRepositoryAdmission,
+    link_review_tab_repository_impl, repository_link_discovery, resolve_review_tab_repository_impl,
+};
+use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::contract::dto::ReviewVerdict;
+use providers::transport::origin::InstanceOrigin;
 use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::provider::{
@@ -24,6 +30,9 @@ use shared_types::{ReviewAnalysisScope, WorkspaceReview};
 const EXPECTED_REVIEW_COMMANDS: usize = 20;
 const LINK_LEASE_WAIT: Duration = Duration::from_millis(250);
 const LINK_REMOTE: &str = "git@github.com:owner/repository.git";
+const SUBMISSION_LINK_WAIT: Duration = Duration::from_millis(250);
+const SUBMISSION_REMOTE: &str = "git@github.com:owner/first.git";
+const MISSING_WORKTREE_OPERATION: &str = "test_missing_review_tab_worktree";
 
 async fn link_write_waits_for_repository_guard(resolve_account: bool) {
     let fixture = common::repository();
@@ -483,6 +492,12 @@ fn review_file_diff_without_a_checkout_reaches_the_shared_review_resolver() {
 
 struct FakeSubmissionSource {
     submissions: AtomicUsize,
+    blocker: Option<SubmissionBlocker>,
+}
+
+struct SubmissionBlocker {
+    started: tokio::sync::mpsc::UnboundedSender<()>,
+    release: Arc<tokio::sync::Notify>,
 }
 
 fn unavailable<'a, T>() -> ProviderFuture<'a, T> {
@@ -531,7 +546,11 @@ impl ProviderCommandSource for FakeSubmissionSource {
         _body: String,
     ) -> ProviderFuture<'_, ProviderReviewReceipt> {
         self.submissions.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
+        Box::pin(async move {
+            if let Some(blocker) = &self.blocker {
+                blocker.started.send(()).expect("submission began");
+                blocker.release.notified().await;
+            }
             Ok(ProviderReviewReceipt {
                 confirmed: true,
                 receipt_id: Some("fake-review".to_owned()),
@@ -631,7 +650,7 @@ fn submission_request(repository: &store::ProviderRepositoryRecord) -> ProviderR
 #[tokio::test]
 async fn gv_provider_submit_calls_the_adapter_exactly_once_with_human_and_json_output() {
     let fixture = linked_submission_fixture().await;
-    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0) });
+    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0), blocker: None });
     let request = submission_request(&fixture.provider_repository);
     let output = submit_confirmed(
         Arc::clone(&source),
@@ -676,7 +695,7 @@ async fn gv_provider_submit_rechecks_the_link_after_provider_read() {
         .relink_repository_provider_link(repository, second, 2)
         .await
         .expect("concurrent relink");
-    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0) });
+    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0), blocker: None });
     let request = submission_request(&fixture.provider_repository);
     let result = submit_confirmed(
         Arc::clone(&source),
@@ -699,7 +718,7 @@ async fn gv_provider_submit_requires_repository_mutation_admission() {
         fixture._repository.path.join(".git-unavailable"),
     )
     .expect("make checkout unavailable");
-    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0) });
+    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0), blocker: None });
     let request = submission_request(&fixture.provider_repository);
     let result = submit_confirmed(
         Arc::clone(&source),
@@ -712,6 +731,183 @@ async fn gv_provider_submit_requires_repository_mutation_admission() {
     .await;
     assert!(result.is_err());
     assert_eq!(source.submissions.load(Ordering::SeqCst), 0);
+}
+
+fn submission_identity() -> ConnectedAccountIdentity {
+    ConnectedAccountIdentity {
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").expect("host"),
+        origin: InstanceOrigin::parse("https://github.com").expect("origin"),
+        remote_account_id: "fixture".to_owned(),
+    }
+}
+
+struct MissingReviewTabAdmission;
+
+impl ReviewTabRepositoryAdmission for MissingReviewTabAdmission {
+    fn worktree(&self, git_dir: &std::path::Path) -> Result<Option<String>, Error> {
+        Err(Error::Repo {
+            operation: MISSING_WORKTREE_OPERATION,
+            path: Some(git_dir.to_path_buf()),
+            detail: "repository unavailable".to_owned(),
+        })
+    }
+
+    fn discover(&self, _: String, _: String) -> ReviewFuture<'_, RepositoryLinkDiscovery, Error> {
+        Box::pin(async { Err(Error::Validation { reason: "unexpected discovery".to_owned() }) })
+    }
+
+    fn persist<'a>(
+        &'a self,
+        _: &'a store::SqlStore,
+        _: store::RepositoryRecord,
+        _: store::ProviderRepositoryRecord,
+        _: Option<store::RepositoryProviderLinkRecord>,
+        _: i64,
+    ) -> ReviewFuture<'a, store::RepositoryProviderLinkOutcome, Error> {
+        Box::pin(async { Err(Error::Validation { reason: "unexpected persistence".to_owned() }) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gv_link_from_second_checkout_waits_for_provider_submission() {
+    let LinkedSubmissionFixture {
+        _repository,
+        sql,
+        local,
+        link: original_link,
+        provider_repository,
+    } = linked_submission_fixture().await;
+    let second = common::repository();
+    second.repo.remote("origin", SUBMISSION_REMOTE).expect("matching remote");
+    let second_local = gitvane_cli::target::Local::open(
+        second.path.clone(),
+        second.path.clone(),
+        second.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("second checkout");
+    let (started, mut ready) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let source = Arc::new(FakeSubmissionSource {
+        submissions: AtomicUsize::new(0),
+        blocker: Some(SubmissionBlocker { started, release: Arc::clone(&release) }),
+    });
+    let request = submission_request(&provider_repository);
+    let submission_store = Arc::clone(&sql);
+    let submission_link = original_link.clone();
+    let submission = tokio::spawn(async move {
+        submit_confirmed(
+            source,
+            submission_store,
+            &local,
+            submission_link,
+            provider_repository,
+            request,
+        )
+        .await
+    });
+    ready.recv().await.expect("provider submission started");
+    let identity = submission_identity();
+    let link_store = Arc::clone(&sql);
+    let mut link = tokio::spawn(async move {
+        let common = second_local.admission().expect("second admission").common().to_path_buf();
+        second_local
+            .stack_mutation(
+                workspace_runtime::jobs::MutationInterruption::Unsupported,
+                move |canonical, context| {
+                    context.checkpoint()?;
+                    let discovery = repository_link_discovery(&canonical, &common)?;
+                    gitvane_core::stack_journal::block_on(link_review_tab_repository_impl(
+                        &link_store,
+                        &identity,
+                        "fixture",
+                        "42",
+                        discovery,
+                    ))
+                },
+            )
+            .await
+    });
+    let blocked = tokio::time::timeout(SUBMISSION_LINK_WAIT, &mut link).await.is_err();
+    let unchanged = sql
+        .find_repository_provider_link_by_provider_repository(
+            original_link.provider_repository_id.clone(),
+        )
+        .await
+        .expect("link lookup")
+        .expect("link retained");
+    release.notify_one();
+    submission.await.expect("submission task").expect("submission succeeded");
+    link.await.expect("link task").expect("link succeeded");
+    assert!(blocked, "second checkout link crossed provider submission");
+    assert_eq!(unchanged, original_link);
+    let moved = sql
+        .find_repository_provider_link_by_provider_repository(
+            original_link.provider_repository_id.clone(),
+        )
+        .await
+        .expect("moved link lookup")
+        .expect("moved link");
+    assert_ne!(moved.local_repository_id, original_link.local_repository_id);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gv_review_tab_cleanup_waits_for_provider_submission() {
+    let LinkedSubmissionFixture { _repository, sql, local, link, provider_repository } =
+        linked_submission_fixture().await;
+    let (started, mut ready) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let source = Arc::new(FakeSubmissionSource {
+        submissions: AtomicUsize::new(0),
+        blocker: Some(SubmissionBlocker { started, release: Arc::clone(&release) }),
+    });
+    let request = submission_request(&provider_repository);
+    let submission_store = Arc::clone(&sql);
+    let submission_link = link.clone();
+    let submission = tokio::spawn(async move {
+        submit_confirmed(
+            source,
+            submission_store,
+            &local,
+            submission_link,
+            provider_repository,
+            request,
+        )
+        .await
+    });
+    ready.recv().await.expect("provider submission started");
+    let identity = submission_identity();
+    let cleanup_store = Arc::clone(&sql);
+    let mut cleanup = tokio::spawn(async move {
+        resolve_review_tab_repository_impl(
+            &cleanup_store,
+            &identity,
+            "fixture",
+            "42",
+            MissingReviewTabAdmission,
+        )
+        .await
+    });
+    let blocked = tokio::time::timeout(SUBMISSION_LINK_WAIT, &mut cleanup).await.is_err();
+    let retained = sql
+        .find_repository_provider_link_by_provider_repository(link.provider_repository_id.clone())
+        .await
+        .expect("link lookup");
+    release.notify_one();
+    submission.await.expect("submission task").expect("submission succeeded");
+    assert!(cleanup.await.expect("cleanup task").is_err());
+    assert!(blocked, "review tab cleanup crossed provider submission");
+    assert_eq!(retained, Some(link.clone()));
+    assert!(
+        sql.find_repository_provider_link_by_provider_repository(link.provider_repository_id)
+            .await
+            .expect("removed link lookup")
+            .is_none()
+    );
 }
 
 #[test]

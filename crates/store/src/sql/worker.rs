@@ -190,6 +190,66 @@ pub struct SqlStore {
     review_analysis_loads: AtomicU64,
 }
 
+pub struct ProviderRepositoryGuard {
+    #[cfg(unix)]
+    _lock: std::os::fd::OwnedFd,
+}
+
+const PROVIDER_REPOSITORY_LOCK_OPERATION: &str = "sql_provider_repository_lock";
+const PROVIDER_REPOSITORY_LOCK_PREFIX: &str = "-provider-repository-";
+const PROVIDER_REPOSITORY_LOCK_SUFFIX: &str = ".lock";
+#[cfg(not(unix))]
+const PROVIDER_REPOSITORY_LOCK_UNSUPPORTED: &str =
+    "cross-process provider repository locking requires unix";
+
+#[cfg(unix)]
+fn acquire_provider_repository_guard(
+    path: PathBuf,
+    provider_repository_id: RecordId,
+) -> Result<ProviderRepositoryGuard> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let suffix = format!(
+        "{PROVIDER_REPOSITORY_LOCK_PREFIX}{}{PROVIDER_REPOSITORY_LOCK_SUFFIX}",
+        provider_repository_id.as_str()
+    );
+    let lock_path = sidecar_path(&path, &suffix);
+    crate::secure_fs::create_private_file(&lock_path)?;
+    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    flock(&lock, FlockOperation::LockExclusive)
+        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    Ok(ProviderRepositoryGuard { _lock: lock })
+}
+
+#[cfg(not(unix))]
+fn acquire_provider_repository_guard(
+    _path: PathBuf,
+    _provider_repository_id: RecordId,
+) -> Result<ProviderRepositoryGuard> {
+    Err(sql_failure(
+        PROVIDER_REPOSITORY_LOCK_OPERATION,
+        SQL_DATABASE_SUBJECT,
+        PROVIDER_REPOSITORY_LOCK_UNSUPPORTED.to_owned(),
+    ))
+}
+
+impl SqlStore {
+    pub async fn lock_provider_repository(
+        &self,
+        provider_repository_id: RecordId,
+    ) -> Result<ProviderRepositoryGuard> {
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || {
+            acquire_provider_repository_guard(path, provider_repository_id)
+        })
+        .await
+        .map_err(|error| {
+            sql_failure(PROVIDER_REPOSITORY_LOCK_OPERATION, SQL_DATABASE_SUBJECT, error.to_string())
+        })?
+    }
+}
+
 pub struct GuiBusStore {
     store: Arc<SqlStore>,
     clock: Arc<dyn BusClock>,

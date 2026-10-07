@@ -11,7 +11,7 @@ use gitvane_core::model_providers::ModelProviderSnapshot;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind};
 use shared_types::agent_history::{
-    AgentArtifactChunk, AgentRunDetail, PoolHistoryRetentionSettings,
+    AgentArtifactChunk, AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
@@ -43,7 +43,6 @@ const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 const AGENT_HISTORY_RETENTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
-const POOL_HISTORY_RETENTION_INPUT_MAX_BYTES: usize = 512;
 
 pub struct AgentHistoryRetentionTask {
     handle: tauri::async_runtime::JoinHandle<()>,
@@ -80,23 +79,6 @@ impl AgentHistoryRetentionTask {
 pub struct AgentRunLifecycleEvent {
     pub repository_path: String,
     pub replay: AgentRunReplay,
-}
-
-#[derive(serde::Deserialize, specta::Type)]
-#[serde(transparent)]
-#[specta(transparent)]
-pub struct PoolHistoryRetentionInput(String);
-
-impl PoolHistoryRetentionInput {
-    pub fn into_settings(self) -> Result<PoolHistoryRetentionSettings> {
-        let invalid = || Error::AgentHistory {
-            reason: shared_errors::AgentHistoryRejection::InvalidRetentionSettings,
-        };
-        if self.0.len() > POOL_HISTORY_RETENTION_INPUT_MAX_BYTES {
-            return Err(invalid());
-        }
-        serde_json::from_str(&self.0).map_err(|_| invalid())
-    }
 }
 
 pub fn initialize(
@@ -271,11 +253,11 @@ pub fn get_pool_history_retention(
 #[tauri::command]
 #[specta::specta]
 pub async fn set_pool_history_retention(
-    settings: PoolHistoryRetentionInput,
+    settings: PoolHistoryRetentionSettings,
     app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
-) -> std::result::Result<PoolHistoryRetentionSettings, IpcError> {
-    let settings = settings.into_settings().map_err(IpcError::from)?;
+) -> std::result::Result<PoolHistoryRetentionOutcome, IpcError> {
+    let settings = store::validate_pool_history_retention(settings).map_err(IpcError::from)?;
     let root = app.path().app_data_dir().map_err(|_| Error::AgentHistory {
         reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
     });

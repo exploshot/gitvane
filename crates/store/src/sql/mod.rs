@@ -100,6 +100,7 @@ pub use open::{
 };
 pub use pool_history_retention::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
+    validate as validate_pool_history_retention,
 };
 pub use presets::{
     CURRENT_ACCOUNT_IDENTITY, DEFAULT_PRESET_COUNT, DefaultPresetSeed, PRESET_ASSIGNED_TO_ME_NAME,

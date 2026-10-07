@@ -71,6 +71,20 @@ impl PoolHistoryRetentionSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolHistoryRetentionOutcome {
+    pub settings: PoolHistoryRetentionSettings,
+    pub sweep: PoolHistoryRetentionSweepStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", tag = "status")]
+pub enum PoolHistoryRetentionSweepStatus {
+    Completed,
+    Failed { reason: String },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentRetentionSweep {
     pub removed_runs: u32,

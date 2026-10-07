@@ -43,6 +43,9 @@ const CONFIGURED_BINDING_AGE_MS: i64 = 5;
 const CONFIGURED_BINDING_COUNT: u32 = 2;
 const CONFIGURED_SAMPLE_COUNT: u32 = 2;
 const CONFIGURED_NOW_MS: i64 = 20_000;
+const LEASE_GENERATION: i64 = 1;
+const EXPECTED_SINGLE_ROW_COUNT: i64 = 1;
+const RUN_PRUNE_AGE_MS: i64 = 5;
 const BINDING_TIMES: [i64; 4] = [19_990, 19_991, 19_992, 19_999];
 const ACTIVE_RUN_SEED: u8 = 62;
 const RECENT_RUN_SEED: u8 = 63;
@@ -424,6 +427,14 @@ fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
     .bind::<Text, _>(run.to_hex())
     .execute(&mut connection)
     .expect("terminal run");
+    let released = diesel::sql_query(
+        "UPDATE model_pool_bindings SET released_at_ms = ? WHERE run_id = ? AND released_at_ms IS NULL",
+    )
+    .bind::<BigInt, _>(OBSERVED_AT_MS)
+    .bind::<Text, _>(run.to_hex())
+    .execute(&mut connection)
+    .expect("release final binding");
+    assert_eq!(released, 1);
     drop(connection);
     let swept = runtime
         .block_on(reopened.sweep_agent_retention(
@@ -544,7 +555,7 @@ fn large_downward_sample_limit_keeps_pool_transition_pruning_bounded() {
 }
 
 #[test]
-fn age_only_retention_uses_terminal_run_time_for_legacy_bindings() {
+fn age_only_retention_preserves_unreleased_legacy_bindings() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let expired = AgentRunId::from_bytes([RUN_SEED; 16]);
@@ -583,7 +594,7 @@ fn age_only_retention_uses_terminal_run_time_for_legacy_bindings() {
         .expect("legacy binding sweep");
     assert_eq!(sweep.removed_runs, 0);
     let mut connection = open_in(directory.path());
-    for (run, expected) in [(expired, 0), (recent, 1), (active, 1)] {
+    for (run, expected) in [(expired, 1), (recent, 1), (active, 1)] {
         let binding: CountRow =
             diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
                 .bind::<Text, _>(run.to_hex())
@@ -595,6 +606,114 @@ fn age_only_retention_uses_terminal_run_time_for_legacy_bindings() {
         .get_result(&mut connection)
         .expect("retained runs");
     assert_eq!(runs.count, 3);
+}
+
+#[test]
+fn terminal_binding_is_pruned_only_after_lease_release() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    diesel::sql_query("UPDATE agent_runs SET state = 'completed' WHERE run_id = ?")
+        .bind::<Text, _>(run.to_hex())
+        .execute(&mut connection)
+        .expect("terminal run");
+    diesel::sql_query(
+        "INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms) VALUES (?, ?, ?, ?)",
+    )
+    .bind::<Text, _>(run.to_hex())
+    .bind::<BigInt, _>(LEASE_GENERATION)
+    .bind::<Text, _>(ACCOUNT_IDS[0])
+    .bind::<BigInt, _>(OBSERVED_AT_MS)
+    .execute(&mut connection)
+    .expect("unreleased binding");
+    drop(connection);
+    store.set_pool_history_retention(configured_settings()).expect("retention policy");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime
+        .block_on(store.sweep_configured_agent_retention(directory.path(), CONFIGURED_NOW_MS, 1))
+        .expect("sweep before release");
+    let mut connection = open_in(directory.path());
+    let before: CountRow = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ? AND released_at_ms IS NULL",
+    )
+    .bind::<Text, _>(run.to_hex())
+    .get_result(&mut connection)
+    .expect("unreleased binding count");
+    assert_eq!(before.count, EXPECTED_SINGLE_ROW_COUNT);
+    let released = diesel::sql_query(
+        "UPDATE model_pool_bindings SET released_at_ms = ? WHERE run_id = ? AND generation = ? AND released_at_ms IS NULL",
+    )
+    .bind::<BigInt, _>(OBSERVED_AT_MS)
+    .bind::<Text, _>(run.to_hex())
+    .bind::<BigInt, _>(LEASE_GENERATION)
+    .execute(&mut connection)
+    .expect("lease release");
+    assert_eq!(released, EXPECTED_SINGLE_ROW_COUNT as usize);
+    drop(connection);
+    runtime
+        .block_on(store.sweep_configured_agent_retention(directory.path(), CONFIGURED_NOW_MS, 1))
+        .expect("sweep after release");
+    let mut connection = open_in(directory.path());
+    let after: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("remaining bindings");
+    assert_eq!(after.count, 0);
+}
+
+#[test]
+fn terminal_run_with_unreleased_binding_is_pruned_after_release() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    diesel::sql_query("UPDATE agent_runs SET state = 'completed' WHERE run_id = ?")
+        .bind::<Text, _>(run.to_hex())
+        .execute(&mut connection)
+        .expect("terminal run");
+    diesel::sql_query(
+        "INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms) VALUES (?, ?, ?, ?)",
+    )
+    .bind::<Text, _>(run.to_hex())
+    .bind::<BigInt, _>(LEASE_GENERATION)
+    .bind::<Text, _>(ACCOUNT_IDS[0])
+    .bind::<BigInt, _>(OBSERVED_AT_MS)
+    .execute(&mut connection)
+    .expect("unreleased binding");
+    drop(connection);
+    let mut settings = configured_settings();
+    settings.terminal_run_age_ms = RUN_PRUNE_AGE_MS;
+    store.set_pool_history_retention(settings).expect("retention policy");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let first = runtime
+        .block_on(store.sweep_configured_agent_retention(directory.path(), CONFIGURED_NOW_MS, 1))
+        .expect("sweep before release");
+    assert_eq!(first.removed_runs, 0);
+    let mut connection = open_in(directory.path());
+    let before: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("retained run");
+    assert_eq!(before.count, EXPECTED_SINGLE_ROW_COUNT);
+    let released = diesel::sql_query(
+        "UPDATE model_pool_bindings SET released_at_ms = ? WHERE run_id = ? AND generation = ? AND released_at_ms IS NULL",
+    )
+    .bind::<BigInt, _>(OBSERVED_AT_MS)
+    .bind::<Text, _>(run.to_hex())
+    .bind::<BigInt, _>(LEASE_GENERATION)
+    .execute(&mut connection)
+    .expect("lease release");
+    assert_eq!(released, EXPECTED_SINGLE_ROW_COUNT as usize);
+    drop(connection);
+    let second = runtime
+        .block_on(store.sweep_configured_agent_retention(directory.path(), CONFIGURED_NOW_MS, 1))
+        .expect("sweep after release");
+    assert_eq!(second.removed_runs, 1);
 }
 
 #[test]

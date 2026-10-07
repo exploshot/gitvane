@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentRetentionPolicy, AgentRetentionSweep, AgentRunDetail,
-    PoolHistoryRetentionSettings,
+    PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
 };
 use shared_types::agent_runtime::AgentRunId;
 use store::{AGENT_RETENTION_BATCH_MAX, AGENT_RUN_PAGE_LIMIT, SqlStore};
@@ -13,6 +13,7 @@ use tokio::sync::watch;
 
 pub const AGENT_HISTORY_RETENTION_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub const AGENT_HISTORY_SWEEP_BATCHES_PER_TICK: u32 = 8;
+const AGENT_HISTORY_RETENTION_CONTINUATION_DELAY: Duration = Duration::from_millis(100);
 const RUN_OUTPUT_ARTIFACT_PREFIX: &str = "run-output-";
 const RUN_OUTPUT_READ_BYTES: u32 = 64 * 1024;
 
@@ -25,11 +26,27 @@ pub async fn configure_pool_history_retention(
     store: Arc<SqlStore>,
     app_data_dir: Result<PathBuf>,
     settings: PoolHistoryRetentionSettings,
-) -> Result<PoolHistoryRetentionSettings> {
+) -> Result<PoolHistoryRetentionOutcome> {
     let root = app_data_dir?;
     let applied = store.set_pool_history_retention(settings)?;
-    AgentHistoryService::new(store, root).sweep_configured_tick().await?;
-    Ok(applied)
+    let sweep = match AgentHistoryService::new(Arc::clone(&store), root.clone())
+        .sweep_configured_tick()
+        .await
+    {
+        Ok(has_more) => {
+            if has_more {
+                tokio::spawn(async move {
+                    let service = AgentHistoryService::new(store, root);
+                    if let Err(error) = service.run_retention_continuations().await {
+                        eprintln!("agent history retention continuation failed: {error}");
+                    }
+                });
+            }
+            PoolHistoryRetentionSweepStatus::Completed
+        }
+        Err(error) => PoolHistoryRetentionSweepStatus::Failed { reason: error.code().to_owned() },
+    };
+    Ok(PoolHistoryRetentionOutcome { settings: applied, sweep })
 }
 
 impl AgentHistoryService {
@@ -105,7 +122,7 @@ impl AgentHistoryService {
         self.store.sweep_agent_retention(&self.app_data_dir, policy, now_ms, batch_limit).await
     }
 
-    pub async fn sweep_configured_tick(&self) -> Result<()> {
+    pub async fn sweep_configured_tick(&self) -> Result<bool> {
         let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
             Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable }
         })?;
@@ -113,7 +130,7 @@ impl AgentHistoryService {
             reason: AgentHistoryRejection::StorageUnavailable,
         })?;
         for _ in 0..AGENT_HISTORY_SWEEP_BATCHES_PER_TICK {
-            if !self
+            let has_more = self
                 .store
                 .sweep_configured_agent_retention(
                     &self.app_data_dir,
@@ -121,12 +138,21 @@ impl AgentHistoryService {
                     AGENT_RETENTION_BATCH_MAX,
                 )
                 .await?
-                .has_more
-            {
-                break;
+                .has_more;
+            if !has_more {
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
+    }
+
+    async fn run_retention_continuations(&self) -> Result<()> {
+        loop {
+            tokio::time::sleep(AGENT_HISTORY_RETENTION_CONTINUATION_DELAY).await;
+            if !self.sweep_configured_tick().await? {
+                return Ok(());
+            }
+        }
     }
 
     pub async fn run_retention_sweeps(
@@ -137,15 +163,19 @@ impl AgentHistoryService {
         if interval.is_zero() {
             return Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest });
         }
-        let mut ticks = tokio::time::interval(interval);
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut next_tick = tokio::time::Instant::now();
         loop {
             if *stopped.borrow() {
                 return Ok(());
             }
             tokio::select! {
-                _ = ticks.tick() => {
-                    self.sweep_configured_tick().await?;
+                _ = tokio::time::sleep_until(next_tick) => {
+                    let delay = if self.sweep_configured_tick().await? {
+                        AGENT_HISTORY_RETENTION_CONTINUATION_DELAY
+                    } else {
+                        interval
+                    };
+                    next_tick = tokio::time::Instant::now() + delay;
                 }
                 changed = stopped.changed() => {
                     changed.map_err(|_| Error::AgentHistory {

@@ -15,6 +15,7 @@ const settings = {
   maxBindings: 10,
   capacitySampleLimit: 2,
 }
+const completed = { settings, sweep: { status: 'completed' } } as const
 
 afterEach(() => vi.resetAllMocks())
 
@@ -24,10 +25,10 @@ describe('pool history retention IPC', () => {
     await expect(getPoolHistoryRetention()).resolves.toEqual(settings)
   })
 
-  it('passes serialized settings to IPC', async () => {
-    vi.mocked(commands.setPoolHistoryRetention).mockResolvedValue({ status: 'ok', data: settings })
-    await expect(setPoolHistoryRetention(settings)).resolves.toEqual(settings)
-    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(JSON.stringify(settings))
+  it('passes typed settings to IPC and returns the saved outcome', async () => {
+    vi.mocked(commands.setPoolHistoryRetention).mockResolvedValue({ status: 'ok', data: completed })
+    await expect(setPoolHistoryRetention(settings)).resolves.toEqual(completed)
+    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(settings)
   })
 
   it('keeps typed invalid setting errors', async () => {
@@ -38,16 +39,15 @@ describe('pool history retention IPC', () => {
       .rejects.toMatchObject({
         ipcError: { code: 'agent_history_invalid_retention_settings' },
       })
-    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(JSON.stringify({ ...settings, maxBindings: 0 }))
+    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith({ ...settings, maxBindings: 0 })
   })
 
-  it('reports a typed unavailable state when the immediate sweep fails', async () => {
-    vi.mocked(commands.setPoolHistoryRetention).mockResolvedValue({ status: 'error', error: {
-      code: 'agent_history_storage_unavailable', message: 'sweep unavailable',
-    } } as never)
-    await expect(setPoolHistoryRetention(settings)).rejects.toMatchObject({
-      ipcError: { code: 'agent_history_storage_unavailable' },
-    })
-    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(JSON.stringify(settings))
+  it('reports a saved setting separately from an immediate sweep failure', async () => {
+    const outcome = { settings, sweep: {
+      status: 'failed', reason: 'agent_history_storage_unavailable',
+    } } as const
+    vi.mocked(commands.setPoolHistoryRetention).mockResolvedValue({ status: 'ok', data: outcome })
+    await expect(setPoolHistoryRetention(settings)).resolves.toEqual(outcome)
+    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(settings)
   })
 })

@@ -521,7 +521,7 @@ impl SqlStore {
                 };
                 let cutoff = now_ms.checked_sub(policy.terminal_run_age_ms).ok_or_else(invalid)?;
                 let candidates: Vec<String> = diesel::sql_query(
-                    "SELECT run_id FROM (SELECT run_id, updated_at_ms, ROW_NUMBER() OVER (ORDER BY updated_at_ms DESC, run_id DESC) AS rank FROM agent_runs WHERE state IN (?, ?, ?)) AS candidates WHERE (updated_at_ms < ? OR rank > ?) AND NOT EXISTS (SELECT 1 FROM microvm_sessions WHERE microvm_sessions.run_id = candidates.run_id AND (microvm_sessions.state NOT IN (?, ?) OR EXISTS (SELECT 1 FROM microvm_residue WHERE microvm_residue.session_id = microvm_sessions.session_id))) ORDER BY updated_at_ms ASC, run_id ASC LIMIT ?"
+                    "SELECT run_id FROM (SELECT run_id, updated_at_ms, ROW_NUMBER() OVER (ORDER BY updated_at_ms DESC, run_id DESC) AS rank FROM agent_runs WHERE state IN (?, ?, ?)) AS candidates WHERE (updated_at_ms < ? OR rank > ?) AND NOT EXISTS (SELECT 1 FROM microvm_sessions WHERE microvm_sessions.run_id = candidates.run_id AND (microvm_sessions.state NOT IN (?, ?) OR EXISTS (SELECT 1 FROM microvm_residue WHERE microvm_residue.session_id = microvm_sessions.session_id))) AND NOT EXISTS (SELECT 1 FROM model_pool_bindings WHERE model_pool_bindings.run_id = candidates.run_id AND model_pool_bindings.released_at_ms IS NULL) ORDER BY updated_at_ms ASC, run_id ASC LIMIT ?"
                 )
                     .bind::<Text, _>(TERMINAL_COMPLETED)
                     .bind::<Text, _>(TERMINAL_FAILED)
@@ -562,7 +562,7 @@ impl SqlStore {
                         None => i64::MAX,
                     };
                     let bindings: Vec<RetainedBinding> = diesel::sql_query(
-                        "SELECT run_id, generation FROM (SELECT b.run_id, b.generation, COALESCE(b.released_at_ms, b.taken_at_ms, r.updated_at_ms) AS observed_at_ms, ROW_NUMBER() OVER (ORDER BY COALESCE(b.released_at_ms, b.taken_at_ms, r.updated_at_ms) DESC, b.run_id DESC, b.generation DESC) AS rank FROM model_pool_bindings b JOIN agent_runs r ON r.run_id = b.run_id WHERE r.state IN (?, ?, ?)) AS candidates WHERE observed_at_ms < ? OR rank > ? ORDER BY observed_at_ms ASC, run_id ASC, generation ASC LIMIT ?",
+                        "SELECT run_id, generation FROM (SELECT b.run_id, b.generation, b.released_at_ms AS observed_at_ms, ROW_NUMBER() OVER (ORDER BY b.released_at_ms DESC, b.run_id DESC, b.generation DESC) AS rank FROM model_pool_bindings b JOIN agent_runs r ON r.run_id = b.run_id WHERE r.state IN (?, ?, ?) AND b.released_at_ms IS NOT NULL) AS candidates WHERE observed_at_ms < ? OR rank > ? ORDER BY observed_at_ms ASC, run_id ASC, generation ASC LIMIT ?",
                     )
                     .bind::<Text, _>(TERMINAL_COMPLETED)
                     .bind::<Text, _>(TERMINAL_FAILED)

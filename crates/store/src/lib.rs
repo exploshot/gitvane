@@ -61,6 +61,7 @@ pub use sql::{
 };
 pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
+    validate_pool_history_retention,
 };
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(

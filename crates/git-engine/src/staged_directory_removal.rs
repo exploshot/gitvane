@@ -1234,7 +1234,35 @@ pub fn reconcile_staged_directory_quarantine_with(
                 if (metadata.st_dev, metadata.st_ino) != holder.identity {
                     return Ok(QuarantineReconciliation::Unrecovered);
                 }
-                return Ok(QuarantineReconciliation::Unrecovered);
+                match statat(&parent, quarantine_name, AtFlags::SYMLINK_NOFOLLOW) {
+                    Ok(metadata) if (metadata.st_dev, metadata.st_ino) == expected.quarantine => {
+                        if !directory_is_empty(&directory)? {
+                            return Ok(QuarantineReconciliation::Unrecovered);
+                        }
+                        if !directory_identity_matches(&parent, holder_name, holder.identity)? {
+                            return Ok(QuarantineReconciliation::Unrecovered);
+                        }
+                        unlinkat(&parent, holder_name, AtFlags::REMOVEDIR)
+                            .map_err(io::Error::from)?;
+                    }
+                    Ok(_) => return Ok(QuarantineReconciliation::Unrecovered),
+                    Err(Errno::NOENT) => {
+                        return reconcile_quarantine_in_holder(
+                            &parent,
+                            parent_path,
+                            staged_name,
+                            quarantine_name,
+                            provenance_name,
+                            &directory,
+                            holder_name,
+                            expected,
+                        );
+                    }
+                    Err(Errno::NOTDIR | Errno::LOOP) => {
+                        return Ok(QuarantineReconciliation::Unrecovered);
+                    }
+                    Err(error) => return Err(error.into()),
+                }
             }
             Err(Errno::NOENT) => {}
             Err(Errno::NOTDIR | Errno::LOOP) => {
@@ -1419,6 +1447,200 @@ pub fn reconcile_staged_directory_quarantine_with(
         }
         Err(error) => Err(error),
     }
+}
+
+#[cfg(unix)]
+fn directory_is_empty(directory: &OwnedFd) -> io::Result<bool> {
+    for entry in Dir::read_from(directory).map_err(io::Error::from)? {
+        let entry = entry.map_err(io::Error::from)?;
+        let name = entry.file_name();
+        if name.to_bytes() != CURRENT_DIRECTORY_ENTRY && name.to_bytes() != PARENT_DIRECTORY_ENTRY {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn directory_identity_matches(
+    parent: &OwnedFd,
+    name: &OsStr,
+    expected: (u64, u64),
+) -> io::Result<bool> {
+    match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(metadata) => Ok(FileType::from_raw_mode(metadata.st_mode).is_dir()
+            && (metadata.st_dev, metadata.st_ino) == expected),
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(unix)]
+fn reconcile_quarantine_in_holder(
+    parent: &OwnedFd,
+    parent_path: &Path,
+    staged_name: &OsStr,
+    quarantine_name: &OsStr,
+    provenance_name: &str,
+    holder: &OwnedFd,
+    holder_name: &OsStr,
+    expected: StagedQuarantineIdentity,
+) -> io::Result<QuarantineReconciliation> {
+    let Some(token_identity) = expected.stage_token else {
+        return Ok(QuarantineReconciliation::Unrecovered);
+    };
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let staged = match openat(parent, staged_name, flags, Mode::empty()) {
+        Ok(directory) => {
+            let metadata = fstat(&directory).map_err(io::Error::from)?;
+            if (metadata.st_dev, metadata.st_ino) != expected.staged
+                || !provenance_matches(&directory, provenance_name, staged_name)?
+            {
+                return Ok(QuarantineReconciliation::Unrecovered);
+            }
+            Some(directory)
+        }
+        Err(Errno::NOENT) => None,
+        Err(Errno::NOTDIR | Errno::LOOP) => {
+            return Ok(QuarantineReconciliation::Unrecovered);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let quarantine = match openat(holder, quarantine_name, flags, Mode::empty()) {
+        Ok(directory) => {
+            let metadata = fstat(&directory).map_err(io::Error::from)?;
+            if (metadata.st_dev, metadata.st_ino) != expected.quarantine {
+                return Ok(QuarantineReconciliation::Unrecovered);
+            }
+            Some(directory)
+        }
+        Err(Errno::NOENT) => None,
+        Err(Errno::NOTDIR | Errno::LOOP) => {
+            return Ok(QuarantineReconciliation::Unrecovered);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let token_name = OsStr::new(QUARANTINE_STAGE_TOKEN_FILE);
+    let mut token_in_holder = false;
+    for entry in Dir::read_from(holder).map_err(io::Error::from)? {
+        let entry = entry.map_err(io::Error::from)?;
+        let name = entry.file_name();
+        if name.to_bytes() == CURRENT_DIRECTORY_ENTRY || name.to_bytes() == PARENT_DIRECTORY_ENTRY {
+            continue;
+        }
+        let metadata = snapshot_stat(holder, name)?;
+        if name == quarantine_name
+            && quarantine.is_some()
+            && FileType::from_raw_mode(metadata.st_mode).is_dir()
+            && (metadata.st_dev, metadata.st_ino) == expected.quarantine
+        {
+            continue;
+        }
+        if name == token_name
+            && FileType::from_raw_mode(metadata.st_mode).is_file()
+            && (metadata.st_dev, metadata.st_ino) == token_identity
+        {
+            token_in_holder = true;
+            continue;
+        }
+        return Ok(QuarantineReconciliation::Unrecovered);
+    }
+    let mut token_in_quarantine = false;
+    if let Some(quarantine) = &quarantine {
+        for entry in Dir::read_from(quarantine).map_err(io::Error::from)? {
+            let entry = entry.map_err(io::Error::from)?;
+            let name = entry.file_name();
+            if name.to_bytes() == CURRENT_DIRECTORY_ENTRY
+                || name.to_bytes() == PARENT_DIRECTORY_ENTRY
+            {
+                continue;
+            }
+            let metadata = snapshot_stat(quarantine, name)?;
+            if name == token_name
+                && FileType::from_raw_mode(metadata.st_mode).is_file()
+                && (metadata.st_dev, metadata.st_ino) == token_identity
+            {
+                token_in_quarantine = true;
+                continue;
+            }
+            return Ok(QuarantineReconciliation::Unrecovered);
+        }
+    }
+    if token_in_holder && token_in_quarantine
+        || quarantine.is_some() && !token_in_holder && !token_in_quarantine
+    {
+        return Ok(QuarantineReconciliation::Unrecovered);
+    }
+    if token_in_quarantine {
+        let Some(quarantine) = &quarantine else {
+            return Ok(QuarantineReconciliation::Unrecovered);
+        };
+        if !provenance_matches_with_identity(
+            quarantine,
+            QUARANTINE_STAGE_TOKEN_FILE,
+            staged_name,
+            Some(token_identity),
+        )? {
+            return Ok(QuarantineReconciliation::Unrecovered);
+        }
+        if restore_snapshot_entry(quarantine, token_name, holder, token_name, parent_path).is_err()
+        {
+            return Ok(QuarantineReconciliation::Unrecovered);
+        }
+    }
+    if token_in_holder || token_in_quarantine {
+        if !provenance_matches_with_identity(
+            holder,
+            QUARANTINE_STAGE_TOKEN_FILE,
+            staged_name,
+            Some(token_identity),
+        )? {
+            return Ok(QuarantineReconciliation::Unrecovered);
+        }
+    }
+    if quarantine.is_some() {
+        if !directory_identity_matches(holder, quarantine_name, expected.quarantine)? {
+            return Ok(QuarantineReconciliation::Unrecovered);
+        }
+        match unlinkat(holder, quarantine_name, AtFlags::REMOVEDIR) {
+            Ok(()) => {}
+            Err(Errno::NOTEMPTY | Errno::EXIST | Errno::NOENT | Errno::NOTDIR) => {
+                return Ok(QuarantineReconciliation::Unrecovered);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if token_in_holder || token_in_quarantine {
+        if !provenance_matches_with_identity(
+            holder,
+            QUARANTINE_STAGE_TOKEN_FILE,
+            staged_name,
+            Some(token_identity),
+        )? {
+            return Ok(QuarantineReconciliation::Unrecovered);
+        }
+        unlinkat(holder, token_name, AtFlags::empty()).map_err(io::Error::from)?;
+    }
+    if !directory_is_empty(holder)? {
+        return Ok(QuarantineReconciliation::Unrecovered);
+    }
+    let holder_metadata = fstat(holder).map_err(io::Error::from)?;
+    let Some(recorded_holder) = &expected.holder else {
+        return Ok(QuarantineReconciliation::Unrecovered);
+    };
+    if (holder_metadata.st_dev, holder_metadata.st_ino) != recorded_holder.identity {
+        return Ok(QuarantineReconciliation::Unrecovered);
+    }
+    if !directory_identity_matches(parent, holder_name, recorded_holder.identity)? {
+        return Ok(QuarantineReconciliation::Unrecovered);
+    }
+    unlinkat(parent, holder_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+    std::fs::File::open(parent_path)?.sync_all()?;
+    Ok(if staged.is_some() {
+        QuarantineReconciliation::Staged
+    } else {
+        QuarantineReconciliation::Removed
+    })
 }
 
 #[cfg(unix)]

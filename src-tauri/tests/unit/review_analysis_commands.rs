@@ -1520,14 +1520,14 @@ fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
         states: Vec::new(),
     };
     let mut inputs = BTreeMap::new();
-    inbox_rows(listing, &connections, None, &mut inputs).unwrap();
+    gitvane_core::review_analysis::inbox_rows(listing, &connections, None, &mut inputs).unwrap();
     assert_eq!(inputs.len(), 1, "one cached inbox row must become one ranking input");
     assert!(inputs.values().next().unwrap().row.change_size_too_large);
-    let ranking = rank_cached_pull_request_inbox(
+    let ranking = review_analysis::rank_pull_request_inbox(
         &inputs.into_values().collect::<Vec<_>>(),
-        &InboxRankingContext {
+        &review_analysis::InboxRankingContext {
             evaluated_at: 1,
-            weights: InboxRankingWeights::default(),
+            weights: review_analysis::InboxRankingWeights::default(),
             accounts: Vec::new(),
             truncated: false,
         },
@@ -2128,7 +2128,7 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
     assert_eq!(page_error.message, manifest_error.message);
     assert!(!analysis.files.is_empty());
     let file_id = analysis.files[0].id.clone();
-    let mark_error = validate_review_mark_scope(
+    let mark_error = gitvane_core::review_analysis::validate_review_mark_scope(
         &workspace_review(),
         &analysis.scope,
         Some(&ReviewNodeId::File { file_id: file_id.clone() }),
@@ -2136,13 +2136,14 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
         &fixture.provider,
     )
     .await
+    .map_err(IpcError::from)
     .expect_err("changed rules reject the file mark");
     assert_eq!(mark_error.code, manifest_error.code);
     let section_id =
         analysis.files[0].section_tree.as_ref().expect("analyzed file has sections").sections[0]
             .id
             .clone();
-    let section_error = validate_review_mark_scope(
+    let section_error = gitvane_core::review_analysis::validate_review_mark_scope(
         &workspace_review(),
         &analysis.scope,
         Some(&ReviewNodeId::Section { file_id: file_id.clone(), section_id }),
@@ -2150,6 +2151,7 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
         &fixture.provider,
     )
     .await
+    .map_err(IpcError::from)
     .expect_err("changed rules reject the section mark");
     assert_eq!(section_error.code, manifest_error.code);
     let diff_error = get_review_file_diff_impl(

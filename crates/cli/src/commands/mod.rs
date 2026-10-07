@@ -16,6 +16,10 @@ pub mod rebase;
 pub mod remote;
 pub mod reset;
 pub mod review;
+pub mod review_analysis;
+pub mod review_lifecycle;
+pub mod review_mark;
+pub mod review_provider;
 pub mod revision;
 pub mod schema;
 pub mod show;
@@ -392,6 +396,9 @@ pub(crate) async fn run_with_placement(
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
         Command::Pr { command } if command.detached() => return pr::run_global(command).await,
+        Command::Review { command } if command.detached() => {
+            return review::run_global(command).await;
+        }
         Command::Pr { command: pr::PrCommand::Link { command: pr::LinkCommand::Resolve } } => {
             return pr::run_resolve(global).await;
         }

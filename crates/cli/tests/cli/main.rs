@@ -44,6 +44,8 @@ mod merge;
 mod pr_inbox;
 #[path = "../provider_commands.rs"]
 mod provider_commands;
+#[path = "../provider_review.rs"]
+mod provider_review;
 #[path = "../rebase.rs"]
 mod rebase;
 #[path = "../reflog_differential.rs"]

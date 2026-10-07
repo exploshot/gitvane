@@ -2,6 +2,76 @@ use super::*;
 
 const PAGE_LOOKUP_FILE_COUNT: usize = 3;
 
+async fn validate_review_mark_scope(
+    review: &WorkspaceReview,
+    scope: &ReviewAnalysisScope,
+    node_id: Option<&ReviewNodeId>,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+) -> Result<Option<String>, IpcError> {
+    gitvane_core::review_analysis::validate_review_mark_scope(
+        review, scope, node_id, store, provider,
+    )
+    .await
+    .map_err(IpcError::from)
+}
+
+#[tokio::test]
+async fn shared_review_mark_commands_round_trip_and_reject_unknown_nodes() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = publish_card_fixture_with_stacks(
+        &fixture,
+        PAGE_LOOKUP_FILE_COUNT,
+        "mark-round-trip",
+        Some(PAGE_LOOKUP_FILE_COUNT),
+    )
+    .await;
+    let file_id = analysis.files[0].id.clone();
+    let request = shared_types::review_marks::ReviewMarkRequest {
+        review: workspace_review(),
+        scope: analysis.scope.clone(),
+        node_id: ReviewNodeId::File { file_id },
+    };
+    let marked = gitvane_core::review_marks::set_review_mark_impl(
+        &fixture.store,
+        &fixture.provider,
+        request.clone(),
+    )
+    .await
+    .expect("mark set");
+    assert_eq!(marked.current.len(), 1);
+    let listed = gitvane_core::review_marks::list_review_marks_impl(
+        &fixture.store,
+        &fixture.provider,
+        &request.review,
+        request.scope.clone(),
+    )
+    .await
+    .expect("marks listed");
+    assert_eq!(listed, marked);
+    let cleared = gitvane_core::review_marks::clear_review_mark_impl(
+        &fixture.store,
+        &fixture.provider,
+        request.clone(),
+    )
+    .await
+    .expect("mark cleared");
+    assert!(cleared.current.is_empty());
+    let missing = shared_types::review_marks::ReviewMarkRequest {
+        node_id: ReviewNodeId::File { file_id: "absent-file".to_owned() },
+        ..request
+    };
+    assert!(matches!(
+        gitvane_core::review_marks::set_review_mark_impl(
+            &fixture.store,
+            &fixture.provider,
+            missing,
+        )
+        .await,
+        Err(shared_errors::Error::Validation { .. })
+    ));
+}
+
 #[tokio::test]
 async fn mark_validation_reads_only_its_file_page() {
     let fixture = ManagedCommandFixture::new(false, false).await;

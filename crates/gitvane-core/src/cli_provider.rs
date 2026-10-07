@@ -41,6 +41,7 @@ const LOCAL_REPOSITORY_NOT_CACHED: &str = "the current repository is not registe
 const REPOSITORY_UNAVAILABLE: &str = "the repository is unavailable";
 const DRAFT_REPOSITORY_MISMATCH: &str = "review draft belongs to another repository";
 const DRAFT_NOT_FOUND: &str = "review draft was not found";
+const DRAFT_COMMENT_NOT_FOUND: &str = "draft comment was not found in this review draft";
 const PULL_REQUEST_NOT_IN_REPOSITORY: &str = "pull request is not in this repository";
 const PROVIDER_REPOSITORY_MISMATCH: &str = "provider returned a different repository";
 
@@ -223,14 +224,7 @@ impl LinkedAccount {
         if request.repository.full_path != self.full_path {
             return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
         }
-        let repository_id = local_repository_id(sql, common_git_dir).await?;
-        let draft = sql
-            .find_review_draft(RecordId::parse(&request.review_draft_id)?)
-            .await?
-            .ok_or_else(|| missing(store::REVIEW_DRAFT_TABLE, DRAFT_NOT_FOUND))?;
-        if draft.local_repository_id != repository_id {
-            return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
-        }
+        require_draft_for_checkout_impl(sql, common_git_dir, &request.review_draft_id).await?;
         connection.adapter.verify_connection().await?;
         submit_review_draft_impl(sql, connection, &SystemClock, request).await
     }
@@ -244,6 +238,37 @@ async fn local_repository_id(sql: &SqlStore, common_git_dir: &Path) -> Result<Re
         .await?
         .ok_or_else(|| missing(store::REPOSITORY_TABLE, LOCAL_REPOSITORY_NOT_CACHED))?;
     Ok(repository.id)
+}
+
+pub async fn require_draft_for_checkout_impl(
+    sql: &SqlStore,
+    common_git_dir: &Path,
+    review_draft_id: &str,
+) -> Result<store::ReviewDraftRecord> {
+    let repository_id = local_repository_id(sql, common_git_dir).await?;
+    let draft = sql
+        .find_review_draft(RecordId::parse(review_draft_id)?)
+        .await?
+        .ok_or_else(|| missing(store::REVIEW_DRAFT_TABLE, DRAFT_NOT_FOUND))?;
+    if draft.local_repository_id != repository_id {
+        return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
+    }
+    Ok(draft)
+}
+
+pub async fn require_draft_comment_for_checkout_impl(
+    sql: &SqlStore,
+    common_git_dir: &Path,
+    review_draft_id: &str,
+    comment_id: &str,
+) -> Result<store::StoredDraftComment> {
+    let draft = require_draft_for_checkout_impl(sql, common_git_dir, review_draft_id).await?;
+    let comment_id = RecordId::parse(comment_id)?;
+    sql.list_draft_comments(draft.id)
+        .await?
+        .into_iter()
+        .find(|comment| comment.comment.id == comment_id)
+        .ok_or_else(|| missing(store::DRAFT_COMMENT_TABLE, DRAFT_COMMENT_NOT_FOUND))
 }
 
 pub async fn save_draft_for_checkout_impl(

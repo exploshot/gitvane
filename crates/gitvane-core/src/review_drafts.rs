@@ -479,11 +479,13 @@ pub struct StaleAnchorRequest {
     pub anchor_head_oid: String,
 }
 
+#[derive(Clone)]
 pub enum PlannedAnchor {
     Fresh(store::RecordId),
     Stale { comment: Box<store::StoredDraftComment>, request: StaleAnchorRequest },
 }
 
+#[derive(Clone)]
 pub struct AnchorReconciliationPlan {
     draft: store::ReviewDraftRecord,
     anchors: Vec<PlannedAnchor>,
@@ -743,6 +745,22 @@ pub fn validate_review_draft_anchor_resolutions(
         }
     }
     Ok(ValidatedAnchorResolutions { resolutions })
+}
+
+pub fn resolve_planned_review_draft_anchors(
+    workdir: &str,
+    plan: &AnchorReconciliationPlan,
+) -> Result<ValidatedAnchorResolutions, Error> {
+    let requests = plan.stale_requests();
+    let base_oid = plan.base_oid();
+    let head_oid = plan.head_oid();
+    let resolutions = resolve_review_draft_anchors(
+        workdir.to_owned(),
+        base_oid.to_owned(),
+        head_oid.to_owned(),
+        requests.clone(),
+    )?;
+    validate_review_draft_anchor_resolutions(workdir, base_oid, head_oid, requests, resolutions)
 }
 
 pub fn resolve_review_draft_anchors(

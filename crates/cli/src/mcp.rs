@@ -42,6 +42,9 @@ const PROVIDER_TOKEN_ENV_REFUSED: &str = "MCP provider tools use only the saved 
 const PROVIDER_TOKEN_ENV: &str = "token_env";
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
+const REVIEW_TOOL_PREFIX: &str = "review.";
+const REVIEW_DRAFT_SAVE_TOOL: &str = "review.draft";
+const REVIEW_DRAFT_PAYLOAD_ARG: &str = "payload";
 const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "account.provider.connect",
     "account.provider.disconnect",
@@ -54,6 +57,9 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.bind",
     "issue.tracker.unbind",
     "feedback.submit",
+    "review.submit",
+    "review.provider.submit",
+    "review.analysis.start",
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];
@@ -173,10 +179,20 @@ fn collect_tools(
         let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
         if !excluded {
             if child.get_subcommands().next().is_some() {
+                let name = path.join(".");
+                if name == REVIEW_DRAFT_SAVE_TOOL && global.remote.is_none() {
+                    result.push(Tool {
+                        input_schema: tool_schema(&name, child),
+                        name,
+                        description: child.get_about().map(ToString::to_string),
+                        command: child.clone(),
+                    });
+                }
                 collect_tools(child, path, result, global);
             } else {
                 let name = path.join(".");
                 if !OPERATOR_ONLY_TOOLS.contains(&name.as_str())
+                    && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
                     && (!LOCAL_TRACKER_TOOLS.contains(&name.as_str()) || global.remote.is_none())
                     && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name.as_str()) || global.remote.is_none())
                     && (!GRANTED_PROVIDER_TOOLS.contains(&name.as_str())
@@ -343,7 +359,9 @@ fn emitted_arg_clause(arg: &Arg) -> Value {
 }
 
 fn required_in_tool(tool: &str, arg: &Arg) -> bool {
-    arg.is_required_set() || (tool == LEASE_TAKE_TOOL && arg.get_id() == NESTED_COMMAND_ARG)
+    arg.is_required_set()
+        || (tool == LEASE_TAKE_TOOL && arg.get_id() == NESTED_COMMAND_ARG)
+        || (tool == REVIEW_DRAFT_SAVE_TOOL && arg.get_id() == REVIEW_DRAFT_PAYLOAD_ARG)
 }
 
 fn positional_index(command: &clap::Command, arg: &Arg) -> Option<usize> {

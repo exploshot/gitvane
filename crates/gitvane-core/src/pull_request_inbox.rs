@@ -121,7 +121,7 @@ fn settled(status: store::PullRequestInboxStatus) -> bool {
     )
 }
 
-fn every_bucket_filter() -> PrInboxFilter {
+pub(crate) fn every_bucket_filter() -> PrInboxFilter {
     PrInboxFilter { query: None, include_drafts: true }
 }
 
@@ -248,7 +248,7 @@ async fn account_states(
     Ok(listing.states)
 }
 
-fn provider_account_ids(accounts: &[InboxAccountId]) -> Vec<store::RecordId> {
+pub(crate) fn provider_account_ids(accounts: &[InboxAccountId]) -> Vec<store::RecordId> {
     accounts.iter().map(|account| account.provider_account_id.clone()).collect()
 }
 
@@ -320,7 +320,7 @@ fn oldest_completion(
         .min()
 }
 
-async fn account_statuses(
+pub(crate) async fn account_statuses(
     store: &store::SqlStore,
     connected: &[InboxAccountId],
     connected_states: &[store::PullRequestInboxState],

@@ -5,8 +5,8 @@ use gitvane_core::review_drafts::{
     ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture,
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
-    plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl, resolve_review_draft_anchors,
-    save_review_draft_impl, submit_review_draft_impl, validate_review_draft_anchor_resolutions,
+    plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
+    resolve_planned_review_draft_anchors, save_review_draft_impl, submit_review_draft_impl,
 };
 use providers::contract::time::SystemClock;
 use shared_errors::Error;
@@ -129,25 +129,10 @@ pub async fn reconcile_review_draft_anchors(
     review_draft_id: String,
 ) -> Result<ReconcileReviewDraftAnchorsResponse, IpcError> {
     let plan = plan_review_draft_anchors(&store, review_draft_id).await.map_err(IpcError::from)?;
-    let requests = plan.stale_requests();
-    let base_oid = plan.base_oid().to_string();
-    let head_oid = plan.head_oid().to_string();
+    let resolved_plan = plan.clone();
     let validated =
         run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
-            let admitted_path = path.to_string_lossy().into_owned();
-            let resolutions = resolve_review_draft_anchors(
-                admitted_path.clone(),
-                base_oid.clone(),
-                head_oid.clone(),
-                requests.clone(),
-            )?;
-            validate_review_draft_anchor_resolutions(
-                &admitted_path,
-                &base_oid,
-                &head_oid,
-                requests,
-                resolutions,
-            )
+            resolve_planned_review_draft_anchors(&path.to_string_lossy(), &resolved_plan)
         })
         .await?;
     apply_review_draft_anchors(&store, plan, validated, &SystemClock).await.map_err(IpcError::from)

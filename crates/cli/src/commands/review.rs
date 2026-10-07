@@ -8,6 +8,10 @@ use shared_types::review_draft_ipc::{SaveReviewDraftRequest, SubmitReviewDraftRe
 use workspace_runtime::jobs::MutationInterruption;
 
 use crate::commands::pr::linked_account;
+use crate::commands::review_analysis::{self, AnalysisCommand};
+use crate::commands::review_lifecycle::{self, DraftLifecycleCommand};
+use crate::commands::review_mark::{self, ReviewMarkCommand};
+use crate::commands::review_provider::{self, ProviderReviewCommand};
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -19,6 +23,9 @@ const SUBMIT_COMMAND: &str = "review.submit";
 const DRAFT_ABOUT: &str = "Save a review draft from a JSON payload";
 const SUBMIT_ABOUT: &str = "Submit a saved review draft from a JSON payload";
 const INVALID_DRAFT: &str = "review draft payload is invalid";
+const DRAFT_INPUT_REQUIRED: &str = "review draft requires --payload or a lifecycle command";
+const DRAFT_INPUT_CONFLICT: &str =
+    "review draft payload cannot be combined with a lifecycle command";
 const INVALID_SUBMISSION: &str = "review submission payload is invalid";
 const DRAFT_SAVED: &str = "review draft saved";
 const REVIEW_SUBMITTED: &str = "review submission completed";
@@ -153,7 +160,7 @@ fn detail_text(detail: &LocalReviewDetail) -> String {
     lines.join("\n")
 }
 
-fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Error> {
+pub(super) fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Error> {
     let mut deserializer = serde_json::Deserializer::from_str(payload);
     let request = serde_path_to_error::deserialize(&mut deserializer)
         .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
@@ -205,7 +212,9 @@ pub enum ReviewCommand {
     #[command(about = DRAFT_ABOUT)]
     Draft {
         #[arg(help = "JSON review draft request", long, value_name = "JSON", value_parser = crate::parse_text)]
-        payload: String,
+        payload: Option<String>,
+        #[command(subcommand)]
+        command: Option<DraftLifecycleCommand>,
     },
     #[command(about = SUBMIT_ABOUT)]
     Submit {
@@ -214,9 +223,49 @@ pub enum ReviewCommand {
         #[command(flatten)]
         token: TokenArgs,
     },
+    #[command(about = "Read and submit provider reviews")]
+    Provider {
+        #[command(subcommand)]
+        command: ProviderReviewCommand,
+    },
+    #[command(about = "Manage review marks")]
+    Mark {
+        #[command(subcommand)]
+        command: ReviewMarkCommand,
+    },
+    #[command(about = "Analyze and inspect provider pull requests")]
+    Analysis {
+        #[command(subcommand)]
+        command: AnalysisCommand,
+    },
+}
+
+impl ReviewCommand {
+    pub fn detached(&self) -> bool {
+        match self {
+            Self::Mark { .. } => true,
+            Self::Analysis { command } => command.detached(),
+            _ => false,
+        }
+    }
+}
+
+pub async fn run_global(command: ReviewCommand) -> Result<Output, Failure> {
+    match command {
+        ReviewCommand::Mark { command } => review_mark::run(command).await,
+        ReviewCommand::Analysis { command } => review_analysis::run_global(command).await,
+        _ => Err(Error::Validation { reason: REVIEW_MISSING.to_owned() }.into()),
+    }
 }
 
 pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Failure> {
+    let command = match command {
+        ReviewCommand::Mark { command } => return review_mark::run(command).await,
+        ReviewCommand::Analysis { command } if command.detached() => {
+            return review_analysis::run_global(command).await;
+        }
+        other => other,
+    };
     let local = target.local()?;
     match command {
         ReviewCommand::Create { id, title, base, head } => {
@@ -344,7 +393,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
             let text = format!("{COMMENT_COMPLETE}\n{}", detail_text(&detail));
             Output::new(COMMENT_COMMAND, &LocalReviewResult::Comment(detail), text)
         }
-        ReviewCommand::Draft { payload } => {
+        ReviewCommand::Draft { payload: Some(payload), command: None } => {
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let request: SaveReviewDraftRequest = parse_payload(&payload, INVALID_DRAFT)?;
             linked_account(&sql, local).await?;
@@ -361,6 +410,15 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                 })
                 .await?;
             Output::new(DRAFT_COMMAND, &result, DRAFT_SAVED.to_owned())
+        }
+        ReviewCommand::Draft { payload: None, command: Some(command) } => {
+            review_lifecycle::run(command, target).await
+        }
+        ReviewCommand::Draft { payload: None, command: None } => {
+            Err(Error::Validation { reason: DRAFT_INPUT_REQUIRED.to_owned() }.into())
+        }
+        ReviewCommand::Draft { payload: Some(_), command: Some(_) } => {
+            Err(Error::Validation { reason: DRAFT_INPUT_CONFLICT.to_owned() }.into())
         }
         ReviewCommand::Submit { payload, token } => {
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
@@ -382,5 +440,8 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                 .await?;
             Output::new(SUBMIT_COMMAND, &result, REVIEW_SUBMITTED.to_owned())
         }
+        ReviewCommand::Provider { command } => review_provider::run(command, target).await,
+        ReviewCommand::Mark { command } => review_mark::run(command).await,
+        ReviewCommand::Analysis { command } => review_analysis::run_local(command, target).await,
     }
 }

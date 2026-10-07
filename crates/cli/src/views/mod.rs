@@ -42,6 +42,7 @@ pub use history::{
 pub use lease::render as leases;
 pub use log::render as log;
 pub use merge::render as merge;
+pub use pr::provider_review;
 pub use pr::{
     branch_review as pr_branch_review, inbox as pr_inbox, inbox_filters as pr_inbox_filters,
     link as pr_link, local_repository as pr_local_repository, reverse_link as pr_reverse_link,

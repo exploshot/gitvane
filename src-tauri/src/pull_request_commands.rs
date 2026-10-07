@@ -242,32 +242,11 @@ pub async fn get_review_precompute_progress(
     store: State<'_, Arc<store::SqlStore>>,
     queue: State<'_, Arc<ReviewPrecomputeQueue>>,
 ) -> Result<Option<ReviewRepositoryProgress>, IpcError> {
-    let number = i32::try_from(review.number).map_err(|_| {
-        IpcError::from(Error::Validation {
-            reason: "review precompute pull request number is invalid".to_owned(),
-        })
-    })?;
-    let (_, account_id) = provider
-        .registered_connected_account_identity(&review.connection_id)
-        .await
-        .map_err(IpcError::from)?;
-    let repository = store
-        .find_provider_repository_by_remote_id(account_id, review.remote_id)
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found("Review target is not present in the local cache"))?;
-    if !repository.full_path.eq_ignore_ascii_case(&review.full_path) {
-        return Err(IpcError::from(Error::Validation {
-            reason: "Review repository path does not match the cached provider repository"
-                .to_owned(),
-        }));
-    }
-    let row = store
-        .find_pull_request_by_provider_repository_and_number(repository.id, number)
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found("Review target is not present in the local cache"))?;
-    queue.progress(row.id.as_str(), &head_oid).map_err(IpcError::from)
+    gitvane_core::review_analysis::get_review_precompute_progress(
+        &review, &head_oid, &store, &provider, &queue,
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

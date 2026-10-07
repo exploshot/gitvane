@@ -1,4 +1,5 @@
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
+use shared_types::provider::ProviderReviewDetail;
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxPage, SavedPrInboxFilterPage};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrReviewDecision};
 use shared_types::saved_pr_view_ipc::{SavedPrViewPage, SavedPrViewResults};
@@ -35,6 +36,36 @@ const VIEW_TITLE: &str = "Saved pull request views";
 const VIEW_HEADERS: [&str; 4] = ["ORDER", "NAME", "ID", "ORIGIN"];
 const MATCH_TITLE: &str = "Saved view matches";
 const MATCH_HEADERS: [&str; 3] = ["NUMBER", "TITLE", "REPOSITORY"];
+const REVIEW_FILES_LABEL: &str = "files";
+const REVIEW_COMMENTS_LABEL: &str = "comments";
+const REVIEW_CHECKS_LABEL: &str = "checks";
+const REVIEW_STATUSES_LABEL: &str = "statuses";
+const REVIEW_MORE_LABEL: &str = "more";
+const REVIEW_WARNING_LABEL: &str = "warning";
+
+pub fn provider_review(detail: &ProviderReviewDetail) -> String {
+    let mut lines = vec![
+        format!("#{}\t{}", detail.request.number, sanitize(&detail.request.title)),
+        format!("{REVIEW_FILES_LABEL}\t{}", detail.files.items.len()),
+        format!("{REVIEW_COMMENTS_LABEL}\t{}", detail.comments.items.len()),
+        format!("{REVIEW_CHECKS_LABEL}\t{}", detail.checks.items.len()),
+        format!("{REVIEW_STATUSES_LABEL}\t{}", detail.statuses.items.len()),
+    ];
+    for (label, has_more) in [
+        (REVIEW_FILES_LABEL, detail.files.next_cursor.is_some()),
+        (REVIEW_COMMENTS_LABEL, detail.comments.next_cursor.is_some()),
+        (REVIEW_CHECKS_LABEL, detail.checks.next_cursor.is_some()),
+        (REVIEW_STATUSES_LABEL, detail.statuses.next_cursor.is_some()),
+    ] {
+        if has_more {
+            lines.push(format!("{REVIEW_MORE_LABEL}\t{label}"));
+        }
+    }
+    for diagnostic in &detail.diagnostics {
+        lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(diagnostic)));
+    }
+    format!("{}\n", lines.join("\n"))
+}
 
 pub fn inbox(page: &PrInboxPage) -> String {
     let total = match page.bucket {

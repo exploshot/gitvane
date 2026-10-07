@@ -100,6 +100,63 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
 }
 
 #[test]
+fn mcp_advertises_local_review_reads_marks_and_draft_lifecycle_without_provider_submission() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1540, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    for name in [
+        "review.provider.show",
+        "review.provider.page",
+        "review.provider.job-log",
+        "review.analysis.resolve",
+        "review.analysis.manifest",
+        "review.analysis.page",
+        "review.analysis.rank",
+        "review.analysis.file-diff",
+        "review.mark.set",
+        "review.mark.clear",
+        "review.mark.list",
+        "review.draft.delete-comment",
+        "review.draft",
+        "review.draft.discard",
+        "review.draft.confirm",
+        "review.draft.reopen",
+        "review.draft.anchor-hash",
+        "review.draft.reconcile",
+    ] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    let save = tools.iter().find(|tool| tool["name"] == "review.draft").unwrap();
+    assert_eq!(save["inputSchema"]["required"], json!(["payload"]));
+    let missing_payload = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
+        "params": {"name": "review.draft", "arguments": {}}
+    }));
+    assert_eq!(missing_payload["error"]["code"], -32602);
+    assert!(!tools.iter().any(|tool| tool["name"] == "review.provider.submit"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "review.submit"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "review.analysis.start"));
+    let refused = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1541, "method": "tools/call",
+        "params": {"name": "review.provider.submit", "arguments": {}}
+    }));
+    assert_eq!(refused["error"]["code"], -32602);
+}
+
+#[test]
+fn remote_mcp_does_not_advertise_local_review_tools() {
+    let runtime = tempfile::tempdir().unwrap();
+    let mut server = Server::start_remote(runtime.path(), "admitted-repository");
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1542, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(
+        tools.iter().all(|tool| !tool["name"].as_str().unwrap().starts_with("review.")),
+        "remote MCP exposed local review tools"
+    );
+}
+
+#[test]
 fn ungranted_mcp_withholds_repository_provider_tools() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
@@ -141,6 +198,8 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "issue.tracker.bind",
         "issue.tracker.unbind",
         "feedback.submit",
+        "review.submit",
+        "review.provider.submit",
     ] {
         assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
     }
@@ -893,6 +952,7 @@ fn initialize_and_list_match_the_clap_tree() {
     let actual = listed["result"]["tools"].as_array().unwrap();
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
+    tree.push("review.draft".to_owned());
     let exclusions = [
         "mcp",
         "account.provider.connect",
@@ -909,6 +969,9 @@ fn initialize_and_list_match_the_clap_tree() {
         "issue.tracker.bind",
         "issue.tracker.unbind",
         "feedback.submit",
+        "review.submit",
+        "review.provider.submit",
+        "review.analysis.start",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {

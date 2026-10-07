@@ -1,0 +1,400 @@
+use crate::common;
+
+use std::collections::BTreeSet;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use clap::{CommandFactory, Parser};
+use gitvane_cli::Cli;
+use gitvane_core::provider_commands::{
+    ProviderCommandConnection, ProviderCommandSource, ProviderFuture, submit_provider_review_impl,
+};
+use providers::contract::dto::ReviewVerdict;
+use serde_json::{Value, json};
+use shared_errors::Error;
+use shared_types::provider::{
+    ProviderKind, ProviderRepository, ProviderReviewAction, ProviderReviewDetail,
+    ProviderReviewReceipt, ProviderReviewSubmit,
+};
+use shared_types::{ReviewAnalysisScope, WorkspaceReview};
+
+const EXPECTED_REVIEW_COMMANDS: usize = 20;
+
+fn review_children(group: &str) -> BTreeSet<String> {
+    let root = Cli::command();
+    let review = root.find_subcommand("review").unwrap();
+    review
+        .find_subcommand(group)
+        .unwrap()
+        .get_subcommands()
+        .map(|child| child.get_name().to_owned())
+        .collect()
+}
+
+#[test]
+fn review_command_tree_covers_the_twenty_ipc_operations() {
+    let expected: [(&str, &[&str]); 4] = [
+        ("provider", &["show", "page", "submit", "job-log"]),
+        ("analysis", &["start", "resolve", "manifest", "page", "rank", "file-diff", "progress"]),
+        ("mark", &["set", "clear", "list"]),
+        ("draft", &["delete-comment", "discard", "confirm", "reopen", "anchor-hash", "reconcile"]),
+    ];
+    assert_eq!(
+        expected.iter().map(|(_, names)| names.len()).sum::<usize>(),
+        EXPECTED_REVIEW_COMMANDS
+    );
+    let mut actual = 0;
+    for (group, names) in expected {
+        let children = review_children(group);
+        let expected: BTreeSet<_> = names.iter().map(|name| (*name).to_owned()).collect();
+        assert_eq!(children.len(), expected.len(), "review {group}");
+        assert_eq!(children, expected, "review {group}");
+        actual += children.len();
+    }
+    assert_eq!(actual, EXPECTED_REVIEW_COMMANDS);
+    assert!(Cli::try_parse_from(["gv", "review", "provider", "submit", "--payload", "{}"]).is_ok());
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "review",
+            "draft",
+            "delete-comment",
+            "--review-draft-id",
+            "draft",
+            "--comment-id",
+            "comment"
+        ])
+        .is_ok()
+    );
+}
+
+fn invoke(
+    fixture: &common::Fixture,
+    arguments: &[&str],
+    json_output: bool,
+) -> std::process::Output {
+    let data_dir = fixture.temp.path().join("app-data");
+    drop(store::open_app_sql_store(&data_dir).unwrap());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command.args(arguments).arg("--repo").arg(&fixture.path);
+    if json_output {
+        command.arg("--json");
+    }
+    command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir).output().unwrap()
+}
+
+fn submission_payload() -> String {
+    json!({
+        "repository": {
+            "connectionId": "fixture",
+            "remoteId": "repository",
+            "fullPath": "owner/repository",
+            "webUrl": "https://example.invalid/owner/repository",
+            "canWrite": true
+        },
+        "number": 7,
+        "expectedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "action": "comment",
+        "body": "review body"
+    })
+    .to_string()
+}
+
+#[test]
+fn provider_submission_rejects_an_invalid_confirmation_before_account_access() {
+    let fixture = common::repository();
+    let payload = submission_payload();
+    let args = ["review", "provider", "submit", "--payload", &payload, "--confirm", "bad"];
+    let output = invoke(&fixture, &args, true);
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.status.code(), Some(2));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["code"], "validation");
+    assert_eq!(reply["class"], "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("confirmation token"));
+    assert!(reply.get("result").is_none());
+
+    let output = invoke(&fixture, &args, false);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("confirmation token"));
+}
+
+#[test]
+fn provider_review_read_refuses_an_unlinked_checkout_with_typed_json() {
+    let fixture = common::repository();
+    let repository = json!({
+        "connectionId": "missing",
+        "remoteId": "missing",
+        "fullPath": "owner/repository",
+        "webUrl": "https://example.invalid/owner/repository",
+        "canWrite": false
+    })
+    .to_string();
+    let output = invoke(
+        &fixture,
+        &["review", "provider", "show", "--repository", &repository, "--number", "1"],
+        true,
+    );
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.status.code(), Some(3));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["code"], "record_not_found");
+    assert_eq!(reply["class"], "not_found");
+    assert!(reply.get("result").is_none());
+}
+
+#[test]
+fn provider_review_human_summary_exposes_partial_page_diagnostics() {
+    let detail: ProviderReviewDetail = serde_json::from_value(json!({
+        "request": {
+            "id": "review", "number": 7, "title": "Review title", "body": "",
+            "state": "open", "draft": false, "author": "tester",
+            "sourceBranch": "topic", "targetBranch": "main",
+            "headOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "baseOid": null,
+            "changedFiles": null, "fromFork": false,
+            "webUrl": "https://example.invalid/review/7", "updatedAt": "2026-10-07"
+        },
+        "files": {"items": [], "nextCursor": "next"},
+        "comments": {"items": [], "nextCursor": null},
+        "checks": {"items": [], "nextCursor": null},
+        "statuses": {"items": [], "nextCursor": null},
+        "actions": ["comment"],
+        "diagnostics": ["files timed out"]
+    }))
+    .unwrap();
+    let summary = gitvane_cli::views::provider_review(&detail);
+    assert!(summary.contains("files\t0"));
+    assert!(summary.contains("more\tfiles"));
+    assert!(summary.contains("warning\tfiles timed out"));
+}
+
+#[test]
+fn mark_request_reports_the_invalid_json_field() {
+    let fixture = common::repository();
+    let output =
+        invoke(&fixture, &["review", "mark", "set", "--payload", r#"{"review":42}"#], true);
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.status.code(), Some(2));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["code"], "validation");
+    assert!(reply["message"].as_str().unwrap().contains("review"));
+}
+
+#[test]
+fn draft_lifecycle_refuses_a_missing_draft_without_mutation() {
+    let fixture = common::repository();
+    let output =
+        invoke(&fixture, &["review", "draft", "discard", "--review-draft-id", "missing"], true);
+    assert!(output.stderr.is_empty());
+    assert_ne!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(reply.get("result").is_none());
+}
+
+#[test]
+fn draft_lifecycle_commands_return_typed_refusals_for_missing_records() {
+    let fixture = common::repository();
+    let cases: &[&[&str]] = &[
+        &["review", "draft", "confirm", "--review-draft-id", "missing"],
+        &["review", "draft", "reopen", "--review-draft-id", "missing"],
+        &["review", "draft", "reconcile", "--review-draft-id", "missing"],
+        &[
+            "review",
+            "draft",
+            "delete-comment",
+            "--review-draft-id",
+            "missing",
+            "--comment-id",
+            "missing",
+        ],
+    ];
+    assert_eq!(cases.len(), 4);
+    for arguments in cases {
+        let output = invoke(&fixture, arguments, true);
+        assert!(output.stderr.is_empty(), "{arguments:?}");
+        assert_ne!(output.status.code(), Some(0), "{arguments:?}");
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["status"], "failure", "{arguments:?}");
+        assert!(reply.get("result").is_none(), "{arguments:?}");
+    }
+}
+
+#[test]
+fn anchor_hash_uses_the_selected_checkout_and_returns_human_and_json() {
+    let fixture = common::repository();
+    let head = fixture.head.to_string();
+    let payload = json!({
+        "repoPath": "/unavailable/review-checkout",
+        "filePath": common::TRACKED,
+        "side": "new",
+        "lineStart": 1,
+        "lineEnd": 1,
+        "baseOid": head,
+        "headOid": head
+    })
+    .to_string();
+    let arguments = ["review", "draft", "anchor-hash", "--payload", &payload];
+    let json_output = invoke(&fixture, &arguments, true);
+    assert!(json_output.stderr.is_empty());
+    assert_eq!(json_output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(reply["command"], "review.draft.anchor-hash");
+    let hash = reply["result"].as_str().unwrap();
+    assert_eq!(hash.len(), 64);
+    assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+
+    let human_output = invoke(&fixture, &arguments, false);
+    assert_eq!(human_output.status.code(), Some(0));
+    assert!(human_output.stderr.is_empty());
+    assert_eq!(human_output.stdout, format!("{hash}\n").as_bytes());
+}
+
+#[test]
+fn empty_inbox_ranking_has_typed_json_and_empty_human_output() {
+    let fixture = common::repository();
+    let json_output = invoke(&fixture, &["review", "analysis", "rank"], true);
+    assert!(json_output.stderr.is_empty());
+    assert_eq!(json_output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(reply["result"]["rows"], json!([]));
+    assert_eq!(reply["result"]["accounts"], json!([]));
+    let human_output = invoke(&fixture, &["review", "analysis", "rank"], false);
+    assert_eq!(human_output.status.code(), Some(0));
+    assert!(human_output.stderr.is_empty());
+    assert!(human_output.stdout.is_empty());
+}
+
+#[test]
+fn review_analysis_refuses_an_uncached_review_without_a_result() {
+    let fixture = common::repository();
+    let review = serde_json::to_string(&WorkspaceReview {
+        connection_id: "missing".to_owned(),
+        remote_id: "missing".to_owned(),
+        full_path: "missing/repository".to_owned(),
+        number: 1,
+    })
+    .unwrap();
+    for operation in ["start", "resolve", "manifest", "page", "progress"] {
+        let mut arguments = vec!["review", "analysis", operation, "--review", &review];
+        if operation == "page" {
+            arguments.extend(["--ordinal", "0"]);
+        }
+        if operation == "progress" {
+            arguments.extend(["--head-oid", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
+        }
+        let output = invoke(&fixture, &arguments, true);
+        assert!(output.stderr.is_empty(), "{operation}");
+        assert_ne!(output.status.code(), Some(0), "{operation}");
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["status"], "failure", "{operation}");
+        assert!(reply.get("result").is_none(), "{operation}");
+    }
+}
+
+#[test]
+fn review_file_diff_refuses_an_unregistered_account_without_a_result() {
+    let fixture = common::repository();
+    let scope = serde_json::to_string(&ReviewAnalysisScope {
+        provider_kind: ProviderKind::GitHub,
+        provider_account_id: "missing".to_owned(),
+        provider_repository_id: "missing".to_owned(),
+        pull_request_id: "missing".to_owned(),
+        base_oid: fixture.head.to_string(),
+        head_oid: fixture.head.to_string(),
+    })
+    .unwrap();
+    let output = invoke(
+        &fixture,
+        &["review", "analysis", "file-diff", "--scope", &scope, "--file-id", "file"],
+        true,
+    );
+    assert!(output.stderr.is_empty());
+    assert_ne!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "failure");
+    assert!(reply.get("result").is_none());
+}
+
+struct FakeSubmissionSource {
+    submissions: AtomicUsize,
+}
+
+fn unavailable<'a, T>() -> ProviderFuture<'a, T> {
+    Box::pin(async {
+        Err(Error::Validation { reason: "unused fake provider operation".to_owned() })
+    })
+}
+
+impl ProviderCommandSource for FakeSubmissionSource {
+    fn connection<'a>(
+        &'a self,
+        _id: &'a str,
+    ) -> ProviderFuture<'a, Arc<dyn ProviderCommandConnection>> {
+        unavailable()
+    }
+
+    fn registered_account_id<'a>(
+        &'a self,
+        _connection_id: &'a str,
+    ) -> ProviderFuture<'a, store::RecordId> {
+        unavailable()
+    }
+
+    fn cached_repository_path(
+        &self,
+        _account_id: store::RecordId,
+        _remote_id: String,
+    ) -> ProviderFuture<'_, String> {
+        unavailable()
+    }
+
+    fn require_registered_account<'a>(
+        &'a self,
+        _connection_id: &'a str,
+        _account_id: &'a store::RecordId,
+    ) -> ProviderFuture<'a, ()> {
+        unavailable()
+    }
+
+    fn submit_review(
+        &self,
+        _repository: ProviderRepository,
+        _number: u64,
+        _expected_head: String,
+        _verdict: ReviewVerdict,
+        _body: String,
+    ) -> ProviderFuture<'_, ProviderReviewReceipt> {
+        self.submissions.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(ProviderReviewReceipt {
+                confirmed: true,
+                receipt_id: Some("fake-review".to_owned()),
+                detail: "review submitted".to_owned(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn provider_submit_calls_the_adapter_exactly_once() {
+    let source = FakeSubmissionSource { submissions: AtomicUsize::new(0) };
+    let request = ProviderReviewSubmit {
+        repository: ProviderRepository {
+            connection_id: "fixture".to_owned(),
+            remote_id: "repository".to_owned(),
+            full_path: "owner/repository".to_owned(),
+            web_url: "https://example.invalid/owner/repository".to_owned(),
+            can_write: true,
+        },
+        number: 7,
+        expected_head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+        action: ProviderReviewAction::Comment,
+        body: "review body".to_owned(),
+    };
+    let receipt = submit_provider_review_impl(&source, request).await.unwrap();
+    assert!(receipt.confirmed);
+    assert_eq!(receipt.receipt_id.as_deref(), Some("fake-review"));
+    assert_eq!(source.submissions.load(Ordering::SeqCst), 1);
+}

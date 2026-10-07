@@ -2,7 +2,7 @@
 
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, MicroVmBackendHandle,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
 };
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result,
@@ -102,7 +102,8 @@ impl AgentRunner for RunnerLostRecoveryRunner {
         &self,
         run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
         Box::pin(async move {
             Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
         })
@@ -128,10 +129,13 @@ impl AgentRunner for ProvenDeadRunner {
 
     fn recover_lost(
         &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Fenced) })
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async move {
+            Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+        })
     }
 }
 
@@ -160,8 +164,9 @@ impl AgentRunner for UnconfirmedStartRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -190,8 +195,9 @@ impl AgentRunner for FailingRunner {
         &self,
         run_id: AgentRunId,
         attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        self.direct.recover_lost(run_id, attempt)
+        fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        self.direct.recover_lost(run_id, attempt, fence)
     }
 }
 
@@ -217,8 +223,9 @@ impl AgentRunner for RecordingRunner {
         &self,
         run_id: AgentRunId,
         attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        self.direct.recover_lost(run_id, attempt)
+        fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        self.direct.recover_lost(run_id, attempt, fence)
     }
 }
 

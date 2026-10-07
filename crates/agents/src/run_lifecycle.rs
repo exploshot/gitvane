@@ -27,6 +27,7 @@ use shared_types::microvm::{
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::remote_workers::{WorkerStream, WorkerTaskInput};
 use shared_types::repository_configuration::EffectiveConfiguration;
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -207,6 +208,67 @@ pub enum RunnerStopVerdict {
     Fenced,
     NotConfirmed,
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunnerStopProof {
+    run_id: AgentRunId,
+    attempt: RunAttempt,
+    fence: RepositoryLeaseFence,
+}
+
+impl RunnerStopProof {
+    fn owned_process_exited(
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> Self {
+        Self { run_id, attempt, fence }
+    }
+
+    pub(crate) fn process_identity_stopped(
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> Self {
+        Self { run_id, attempt, fence }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn observed_exit_for_test(
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> Self {
+        Self { run_id, attempt, fence }
+    }
+
+    pub fn confirms_fenced_attempt(
+        self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        old_fence: RepositoryLeaseFence,
+        new_fence: RepositoryLeaseFence,
+    ) -> bool {
+        self.matches_attempt(run_id, attempt, old_fence) && new_fence > old_fence
+    }
+
+    pub fn matches_attempt(
+        self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> bool {
+        self.run_id == run_id && self.attempt == attempt && self.fence == fence
+    }
+
+    pub(crate) fn run_id(self) -> AgentRunId {
+        self.run_id
+    }
+
+    pub(crate) fn fence(self) -> RepositoryLeaseFence {
+        self.fence
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -580,16 +642,23 @@ pub trait AgentRunner: Send + Sync {
         &self,
         run_id: AgentRunId,
         attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict>;
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>>;
+
+    fn complete_recovery(&self, _proof: RunnerStopProof) -> AgentRunFuture<()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub struct DirectProcessRunner {
     leases: Arc<LeaseService>,
+    stopped:
+        Arc<StdMutex<HashMap<(AgentRunId, RunAttempt, RepositoryLeaseFence), RunnerStopProof>>>,
 }
 
 impl DirectProcessRunner {
     pub fn new(leases: Arc<LeaseService>) -> Self {
-        Self { leases }
+        Self { leases, stopped: Arc::new(StdMutex::new(HashMap::new())) }
     }
 }
 
@@ -600,6 +669,7 @@ impl AgentRunner for DirectProcessRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let leases = Arc::clone(&self.leases);
+        let stopped = Arc::clone(&self.stopped);
         Box::pin(async move {
             tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
             context.input.validate()?;
@@ -620,6 +690,7 @@ impl AgentRunner for DirectProcessRunner {
             }
             let run_id = context.run_id;
             let attempt = context.attempt;
+            let fence = context.lease_fence;
             let mut launch = context.launch;
             let input = serde_json::to_string(&context.input)
                 .map_err(|_| run_error(AgentRunError::InvalidRequest))?;
@@ -676,6 +747,17 @@ impl AgentRunner for DirectProcessRunner {
                     }
                     Err(_) => RunnerLiveness::Unknown,
                 };
+                if matches!(settled, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced) {
+                    match stopped.lock() {
+                        Ok(mut proofs) => {
+                            proofs.insert(
+                                (run_id, attempt, fence),
+                                RunnerStopProof::owned_process_exited(run_id, attempt, fence),
+                            );
+                        }
+                        Err(_) => eprintln!("agent run exit proof unavailable: {run_id}"),
+                    }
+                }
                 status.send_replace(settled);
             });
             Ok(RunHandle {
@@ -716,10 +798,24 @@ impl AgentRunner for DirectProcessRunner {
 
     fn recover_lost(
         &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>> {
+        let result = self
+            .stopped
+            .lock()
+            .map_err(|_| runner_lost(run_id))
+            .map(|proofs| proofs.get(&(run_id, attempt, fence)).copied());
+        Box::pin(async move { result })
+    }
+
+    fn complete_recovery(&self, proof: RunnerStopProof) -> AgentRunFuture<()> {
+        let result =
+            self.stopped.lock().map_err(|_| runner_lost(proof.run_id)).map(|mut proofs| {
+                proofs.remove(&(proof.run_id, proof.attempt, proof.fence));
+            });
+        Box::pin(async move { result })
     }
 }
 
@@ -1577,24 +1673,50 @@ impl RunLifecycle {
         if current.run.state == RunState::WaitingForAccount {
             return Ok(current);
         }
-        let verdict = match observation {
+        let proof = match observation {
             ReconcileObservation::LiveOwner => {
                 self.check_permit(&current, scope.permit.as_ref())?;
                 return Ok(current);
             }
             ReconcileObservation::LostHandle => {
                 self.check_reconcile_permit(&current, scope.permit.as_ref())?;
-                match self.runner.recover_lost(current.run.run_id, current.run.attempt).await {
-                    Ok(verdict) => verdict,
-                    Err(Error::AgentRun {
-                        reason:
-                            AgentRunError::RunnerLost { .. } | AgentRunError::StopUnconfirmed { .. },
-                    }) => RunnerStopVerdict::Unknown,
-                    Err(error) => return Err(error),
+                let fence = match current.lease_fence {
+                    Some(value) => match RepositoryLeaseFence::new(value) {
+                        Ok(fence) => Some(fence),
+                        Err(error) => {
+                            eprintln!("agent run recovery fence invalid: {error}");
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                match fence {
+                    Some(fence) => match self
+                        .runner
+                        .recover_lost(current.run.run_id, current.run.attempt, fence)
+                        .await
+                    {
+                        Ok(Some(proof))
+                            if proof.confirms_fenced_attempt(
+                                current.run.run_id,
+                                current.run.attempt,
+                                fence,
+                                scope.permit.grant().record().fence(),
+                            ) =>
+                        {
+                            Some(proof)
+                        }
+                        Ok(_) => None,
+                        Err(error) => {
+                            eprintln!("agent run recovery proof unavailable: {error}");
+                            None
+                        }
+                    },
+                    None => None,
                 }
             }
         };
-        if matches!(verdict, RunnerStopVerdict::Unknown | RunnerStopVerdict::NotConfirmed) {
+        if proof.is_none() {
             if current.run.state == RunState::RecoveryBlocked {
                 return Ok(current);
             }
@@ -1619,33 +1741,43 @@ impl RunLifecycle {
                         now_ms,
                     )
                     .await?;
-                return self
+                let cleaned = self
                     .transition(
                         failed.run.run_id,
                         failed.run.revision,
                         RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
                         now_ms,
                     )
-                    .await;
+                    .await?;
+                if let Some(proof) = proof
+                    && let Err(error) = self.runner.complete_recovery(proof).await
+                {
+                    eprintln!("agent run recovery completion unavailable: {error}");
+                }
+                return Ok(cleaned);
             }
             return Err(error);
         }
         let transition = match current.run.state {
             RunState::Cancelling => RunTransition::Cancelled,
-            RunState::Queued
-            | RunState::Idle
-            | RunState::Paused
-            | RunState::RecoveryBlocked
-            | RunState::WaitingForAccount => return Ok(current),
-            RunState::Preparing | RunState::Running | RunState::Pausing => {
-                RunTransition::Failed(RunFailure::RunnerLost)
+            RunState::Queued | RunState::Idle | RunState::Paused | RunState::WaitingForAccount => {
+                return Ok(current);
             }
+            RunState::Preparing
+            | RunState::Running
+            | RunState::Pausing
+            | RunState::RecoveryBlocked => RunTransition::Failed(RunFailure::RunnerLost),
             RunState::Completed | RunState::Failed | RunState::Cancelled => {
                 return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
             }
         };
         let settled =
             self.transition(current.run.run_id, current.run.revision, transition, now_ms).await?;
+        if let Some(proof) = proof
+            && let Err(error) = self.runner.complete_recovery(proof).await
+        {
+            eprintln!("agent run recovery completion unavailable: {error}");
+        }
         if settled.run.state == RunState::Failed && settled.run.worktree_id.is_some() {
             self.transition(
                 settled.run.run_id,

@@ -2767,7 +2767,9 @@ async fn runner_recovery_retains_unproven_resources() {
     )
     .expect("runner");
     assert_eq!(runner.isolation(), IsolationClass::MicroVm);
-    let result = runner.recover_lost(run_id, RunAttempt::new(1)).await;
+    let result = runner
+        .recover_lost(run_id, RunAttempt::new(1), RepositoryLeaseFence::new(FENCE).expect("fence"))
+        .await;
     assert!(
         matches!(result, Err(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty())
     );
@@ -3995,7 +3997,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn recovery_never_signals_reused_pid_or_old_boot() {
+fn reused_pid_is_not_proof_of_liveness_or_death() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let runtime_root = fixture._root.path().join("runtime");

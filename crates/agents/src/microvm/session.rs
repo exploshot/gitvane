@@ -31,7 +31,7 @@ use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_se
 use crate::{
     AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch, MicroVmBackendHandle,
     RepositoryLeaseFence, RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness,
-    RunnerStopReport, RunnerStopVerdict,
+    RunnerStopProof, RunnerStopReport, RunnerStopVerdict,
 };
 use crate::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
@@ -3214,13 +3214,16 @@ impl AgentRunner for MicroVmRunner {
         &self,
         run_id: AgentRunId,
         attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>> {
         let records = Arc::clone(&self.services.records);
         let backend = Arc::clone(&self.services.backend);
         Box::pin(async move {
             let unsettled = records.unsettled().await?;
-            let matching: Vec<_> =
-                unsettled.into_iter().filter(|record| record.session.run_id == run_id).collect();
+            let matching: Vec<_> = unsettled
+                .into_iter()
+                .filter(|record| record.session.run_id == run_id && record.run_fence == fence.get())
+                .collect();
             if matching.is_empty() {
                 return Err(Error::AgentRun {
                     reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() },
@@ -3228,7 +3231,11 @@ impl AgentRunner for MicroVmRunner {
             }
             let mut residue = Vec::new();
             let mut first_id = None;
+            let mut identity_recorded = true;
             for record in matching {
+                identity_recorded &=
+                    serde_json::from_str::<PersistedRecoveryIdentity>(&record.process_identity)
+                        .is_ok();
                 if first_id.is_none() {
                     first_id = Some(record.session.session_id.clone());
                 }
@@ -3267,13 +3274,6 @@ impl AgentRunner for MicroVmRunner {
                                 )
                                 .await?;
                         }
-                        records
-                            .transition(
-                                record.session.session_id.clone(),
-                                MicroVmState::Stopping,
-                                MicroVmState::Stopped,
-                            )
-                            .await?;
                     }
                     Ok(report) => {
                         let mut items = report.residue;
@@ -3301,13 +3301,35 @@ impl AgentRunner for MicroVmRunner {
                 }
             }
             if residue.is_empty() {
-                Ok(RunnerStopVerdict::Fenced)
+                Ok(identity_recorded
+                    .then(|| RunnerStopProof::process_identity_stopped(run_id, attempt, fence)))
             } else {
                 let id = first_id.ok_or_else(|| Error::AgentRun {
                     reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() },
                 })?;
                 Err(Error::MicroVmTeardown { session_id: id, residue })
             }
+        })
+    }
+
+    fn complete_recovery(&self, proof: RunnerStopProof) -> AgentRunFuture<()> {
+        let records = Arc::clone(&self.services.records);
+        Box::pin(async move {
+            let unsettled = records.unsettled().await?;
+            for record in unsettled.into_iter().filter(|record| {
+                record.session.run_id == proof.run_id()
+                    && record.run_fence == proof.fence().get()
+                    && record.session.state == MicroVmState::Stopping
+            }) {
+                records
+                    .transition(
+                        record.session.session_id,
+                        MicroVmState::Stopping,
+                        MicroVmState::Stopped,
+                    )
+                    .await?;
+            }
+            Ok(())
         })
     }
 }

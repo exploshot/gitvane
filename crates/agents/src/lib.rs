@@ -63,6 +63,6 @@ pub use run_lifecycle::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, GuestMcpAdmission, MAX_LIMIT_ATTEMPTS,
     MicroVmBackendHandle, RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation, ReconcileReport,
     RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerControlFrame,
-    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, RunnerStopReport,
-    RunnerStopVerdict, apply_run_transition,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, RunnerStopProof,
+    RunnerStopReport, RunnerStopVerdict, apply_run_transition,
 };

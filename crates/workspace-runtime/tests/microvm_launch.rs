@@ -2,8 +2,8 @@
 
 use agents::{
     AccountPool, AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, ModelAccount,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
-    SystemAccountPoolClock, SystemLeaseClock,
+    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemAccountPoolClock,
+    SystemLeaseClock,
 };
 use shared_errors::{AgentRunError, Error, MicroVmSessionId};
 use shared_types::account_registry::{
@@ -177,8 +177,9 @@ impl AgentRunner for FakeVmRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

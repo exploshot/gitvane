@@ -25,6 +25,7 @@ const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
+const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const REPOSITORY: &str = "/repository/common";
 const WORKTREE_RUN: &str = "/repository/runs/00000000000000000000000000000001";
@@ -38,6 +39,18 @@ fn run_id() -> AgentRunId {
 
 fn worktree_id() -> WorktreeId {
     WorktreeId::from_bytes([2; 16])
+}
+
+#[test]
+fn runner_stop_proof_requires_matching_attempt_and_advanced_fence() {
+    let attempt = RunAttempt::new(FIRST_FENCE);
+    let old_fence = RepositoryLeaseFence::new(FIRST_FENCE).expect("old fence");
+    let new_fence = RepositoryLeaseFence::new(NEXT_FENCE).expect("new fence");
+    let proof = agents::RunnerStopProof::observed_exit_for_test(run_id(), attempt, old_fence);
+    assert!(proof.confirms_fenced_attempt(run_id(), attempt, old_fence, new_fence));
+    assert!(!proof.confirms_fenced_attempt(run_id(), attempt, old_fence, old_fence));
+    assert!(!proof.matches_attempt(run_id(), RunAttempt::new(NEXT_FENCE), old_fence));
+    assert!(!proof.matches_attempt(AgentRunId::from_bytes(OTHER_RUN_ID_BYTES), attempt, old_fence));
 }
 
 fn queued() -> AgentRunRecord {
@@ -195,8 +208,9 @@ impl AgentRunner for ProviderRunner {
     fn recover_lost(
         &self,
         run_id: AgentRunId,
-        _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
+        attempt: RunAttempt,
+        fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
         let verdict = self.verdict;
         let loses_recovery_handle = self.loses_recovery_handle;
         Box::pin(async move {
@@ -205,7 +219,8 @@ impl AgentRunner for ProviderRunner {
                     reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() },
                 });
             }
-            Ok(verdict)
+            Ok(matches!(verdict, RunnerStopVerdict::Fenced)
+                .then(|| agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
         })
     }
 }
@@ -402,8 +417,9 @@ impl AgentRunner for FakeMicroVmRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

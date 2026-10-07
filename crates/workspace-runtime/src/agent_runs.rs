@@ -19,8 +19,8 @@ use agents::{
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, PublicationPermit,
     RepositoryLeaseFence, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
-    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopReport, RunnerStopVerdict,
-    WorktreeAuthority, apply_run_transition,
+    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerStopProof, RunnerStopReport,
+    RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, inspect_agent_worktree,
@@ -244,8 +244,9 @@ impl AgentRunner for UnavailableRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -521,6 +522,25 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn state_notifications_for_test(&self) -> Arc<Notify> {
         Arc::clone(&self.state_notify)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn run_lease_fence_for_test(&self, record: &AgentRunRecord) -> Result<Option<u64>> {
+        let repository = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let repository_path = repository.to_str().ok_or_else(persistence)?;
+        let worktree_path = agent_worktree_path(repository_path, record.run.run_id)?;
+        let admission = Arc::new(self.scope.admit(&repository)?);
+        let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+            Arc::clone(&self.scope),
+            admission.clone(),
+            &worktree_path,
+        )?;
+        backend
+            .current_record()
+            .map(|record| record.map(|record| record.fence().get()))
+            .map_err(|error| map_lease_error(&admission, error))
     }
 
     async fn terminal_transition(
@@ -2904,16 +2924,65 @@ impl RunServices {
                             | RunState::Paused
                             | RunState::WaitingForAccount
                     ) {
-                    RunnerStopVerdict::Unknown
+                    None
                 } else {
-                    match self.runner.recover_lost(record.run.run_id, record.run.attempt).await {
-                        Ok(verdict) => verdict,
-                        Err(Error::AgentRun {
-                            reason:
-                                AgentRunError::RunnerLost { .. } | AgentRunError::StopUnconfirmed { .. },
-                        }) => RunnerStopVerdict::Unknown,
-                        Err(error) => return Err(error),
+                    let fence = match record.lease_fence {
+                        Some(value) => match RepositoryLeaseFence::new(value) {
+                            Ok(fence) => Some(fence),
+                            Err(error) => {
+                                eprintln!("agent run recovery fence invalid: {error}");
+                                None
+                            }
+                        },
+                        None => None,
+                    };
+                    match fence {
+                        Some(fence) => match self
+                            .runner
+                            .recover_lost(record.run.run_id, record.run.attempt, fence)
+                            .await
+                        {
+                            Ok(Some(proof))
+                                if proof.matches_attempt(
+                                    record.run.run_id,
+                                    record.run.attempt,
+                                    fence,
+                                ) =>
+                            {
+                                Some(proof)
+                            }
+                            Ok(_) => None,
+                            Err(error) => {
+                                eprintln!("agent run recovery proof unavailable: {error}");
+                                None
+                            }
+                        },
+                        None => None,
                     }
+                };
+                let recovery_permit = if stop.is_some() {
+                    match self.advance_reconcile_fence(&record) {
+                        Ok(permit) => Some(permit),
+                        Err(error) => {
+                            eprintln!("agent run recovery fence unavailable: {error}");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                let stopped = match (stop, recovery_permit.as_ref(), record.lease_fence) {
+                    (Some(proof), Some(permit), Some(old_fence)) => {
+                        let old_fence =
+                            RepositoryLeaseFence::new(old_fence).map_err(|_| persistence())?;
+                        proof.confirms_fenced_attempt(
+                            record.run.run_id,
+                            record.run.attempt,
+                            old_fence,
+                            permit.grant().record().fence(),
+                        )
+                    }
+                    _ => false,
                 };
                 let transition = if unavailable {
                     match record.run.state {
@@ -2954,10 +3023,7 @@ impl RunServices {
                         | RunState::Running
                         | RunState::Pausing
                         | RunState::Cancelling
-                            if !matches!(
-                                stop,
-                                RunnerStopVerdict::Unknown | RunnerStopVerdict::NotConfirmed
-                            ) =>
+                            if stopped =>
                         {
                             Some(if record.run.state == RunState::Cancelling {
                                 RunTransition::Cancelled
@@ -2995,6 +3061,13 @@ impl RunServices {
                     )
                     .await?;
                     report.settled = report.settled.checked_add(1).ok_or_else(persistence)?;
+                }
+                if stopped
+                    && matches!(settled.state, RunState::Failed | RunState::Cancelled)
+                    && let Some(proof) = stop
+                    && let Err(error) = self.runner.complete_recovery(proof).await
+                {
+                    eprintln!("agent run recovery completion unavailable: {error}");
                 }
                 if settled.state == RunState::RecoveryBlocked {
                     report.blocked = report.blocked.checked_add(1).ok_or_else(persistence)?;
@@ -3223,6 +3296,22 @@ impl RunServices {
             )
             .await?;
         Ok(Some(recovered))
+    }
+
+    fn advance_reconcile_fence(
+        &self,
+        record: &AgentRunRecord,
+    ) -> Result<RepositoryLocalLeasePermit> {
+        let repository = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let repository_path = repository.to_str().ok_or_else(persistence)?;
+        let worktree_path = agent_worktree_path(repository_path, record.run.run_id)?;
+        let admission = Arc::new(self.scope.admit(&repository)?);
+        let owner = format!("{RUN_OWNER_PREFIX}{}", record.run.run_id);
+        LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases))
+            .acquire_run_lease(admission, &owner, &record.task_ref, &worktree_path)
+            .map_err(map_lease_conflict)
     }
 
     fn admit_path(&self, path: &str) -> Result<String> {

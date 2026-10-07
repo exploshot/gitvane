@@ -4,8 +4,8 @@ use agents::{
     RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
     RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
     RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness, RunnerStopReport,
-    RunnerStopVerdict, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, apply_run_transition,
+    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
@@ -346,10 +346,13 @@ impl AgentRunner for FencedRunner {
 
     fn recover_lost(
         &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Fenced) })
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async move {
+            Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+        })
     }
 }
 

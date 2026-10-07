@@ -4,8 +4,8 @@ use agents::microvm::protocol::{
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseResult, LeaseService,
     MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunnerControlFrame,
-    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport, RunnerStopVerdict,
-    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport, SystemLeaseClock,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority,
 };
 use git_engine::AgentWorktreeIdentity;
@@ -211,8 +211,9 @@ impl AgentRunner for RecordingRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

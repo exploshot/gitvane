@@ -7,8 +7,7 @@ use agents::{
     LaneDispatcher, LaneLaunch, LeaseService, MAX_LIMIT_ATTEMPTS, MAX_POOL_BACKOFF_MS,
     MicroVmBackendHandle, ModelAccount, PoolAdmission, PoolPackage, RepositoryLeaseFence,
     RepositoryLeasePermit, RunContext, RunHandle, RunTransition, RunnerExitEvidence,
-    RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SubscriptionLane, SystemLeaseClock,
-    apply_run_transition,
+    RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock, apply_run_transition,
 };
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Text};
@@ -495,8 +494,9 @@ impl AgentRunner for CompletedAuthorRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: shared_types::agent_runtime::RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -537,8 +537,9 @@ impl AgentRunner for DoorbellRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: shared_types::agent_runtime::RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -743,8 +744,9 @@ impl AgentRunner for WakeRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: shared_types::agent_runtime::RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -844,8 +846,9 @@ impl AgentRunner for AccountSwitchRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: shared_types::agent_runtime::RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -910,8 +913,9 @@ impl AgentRunner for AdmissionProbeRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: shared_types::agent_runtime::RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -946,8 +950,9 @@ impl AgentRunner for RecordingLaneRunner {
         &self,
         _run_id: AgentRunId,
         _attempt: shared_types::agent_runtime::RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
-        Box::pin(async { Ok(RunnerStopVerdict::Unknown) })
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -972,15 +977,14 @@ impl AgentRunner for ProvenDeadRunner {
         &self,
         run_id: AgentRunId,
         attempt: shared_types::agent_runtime::RunAttempt,
-    ) -> AgentRunFuture<RunnerStopVerdict> {
+        fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
         let proven = self.proofs.contains(&(run_id, attempt));
         Box::pin(async move {
             if proven {
-                Ok(RunnerStopVerdict::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {
-                    code: FAILED_EXIT_CODE,
-                })))
+                Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
             } else {
-                Ok(RunnerStopVerdict::Unknown)
+                Ok(None)
             }
         })
     }
@@ -4545,7 +4549,7 @@ async fn absent_and_unknown_launch_profiles_refuse_without_a_run_row() {
 }
 
 #[tokio::test]
-async fn lost_live_handle_is_reconciled_without_aborting_startup() {
+async fn lost_handle_with_unknown_liveness_stays_blocked() {
     let fixture = live_fixture().await;
     let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
     fixture.services.lose_handle_for_test(started.run_id).await;
@@ -4562,6 +4566,34 @@ async fn lost_live_handle_is_reconciled_without_aborting_startup() {
     .await
     .expect("lost handle reconciliation deadline");
     assert_eq!(retained.failure, Some(RunFailure::StopUnconfirmed));
+}
+
+#[tokio::test]
+async fn lost_handle_with_dead_runner_settles_after_fence() {
+    let fixture = fixture_with_launch(process_config(CRASH_PROCESS_ARGUMENT)).await;
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
+    let original = fixture.store.get_agent_run(started.run_id).await.expect("running row");
+    let old_fence = original.lease_fence.expect("running fence");
+    fixture.services.lose_handle_for_test(started.run_id).await;
+    let settled = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            fixture.services.reconcile().await.expect("reconcile");
+            let current = fixture.store.get_agent_run(started.run_id).await.expect("run row");
+            if current.run.state == RunState::Failed {
+                break current;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("dead runner reconciliation deadline");
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    let new_fence = fixture
+        .services
+        .run_lease_fence_for_test(&settled)
+        .expect("recovery fence")
+        .expect("recorded recovery fence");
+    assert!(new_fence > old_fence);
 }
 
 #[tokio::test]

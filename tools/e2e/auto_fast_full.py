@@ -205,6 +205,7 @@ def run_ui(app_binary, home, port, deadline, termination):
                            GITVANE_MCP_TOKEN=token, XDG_CONFIG_HOME=str(home / '.config'),
                            XDG_DATA_HOME=str(home / '.local' / 'share'),
                            PATH=f'{ssh_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}')
+        environment.pop('GITVANE_E2E_REPOSITORY_PATH', None)
         argv = [str(app_binary)]
         if sys.platform.startswith('linux'):
             argv = ['dbus-run-session', '--', 'xvfb-run', '-a', *argv]
@@ -274,6 +275,15 @@ def assert_acceptance(manifests, elapsed, orphans):
         raise RuntimeError(f'E2E containers remain: {orphans}')
 
 
+def verify_fixture_git(driver, container, scale, path, manifest):
+    head = driver.exec(container, ['git', '-C', path, 'rev-parse', '--verify', 'HEAD^{commit}'])
+    if head != manifest['head']:
+        raise RuntimeError(f'{scale} fixture Git HEAD differs from manifest')
+    count = driver.exec(container, ['git', '-C', path, 'rev-list', '--count', '--all'])
+    if count != str(manifest['commits']):
+        raise RuntimeError(f'{scale} fixture Git commit count differs from manifest: {count}')
+
+
 def driver_command(argv, deadline):
     try:
         return command(argv, deadline).stdout.strip()
@@ -332,6 +342,7 @@ def run_fast_owned(fixture_binary, app_binary, image, termination):
                 stored = json.loads(driver.exec(name, ['cat', f'{path}/.git/gitvane-e2e-fixture.json']))
                 if stored != manifest:
                     raise RuntimeError(f'{scale} fixture manifest differs from disk')
+                verify_fixture_git(driver, name, scale, path, manifest)
                 manifests[scale] = manifest
             ui = run_ui(app_binary, home, port, deadline, termination)
         finally:

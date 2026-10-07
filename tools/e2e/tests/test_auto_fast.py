@@ -28,9 +28,12 @@ FULL_SPEC.loader.exec_module(auto_fast_full)
 
 SIGNAL_TEST_TIMEOUT_SECONDS = 5
 SIGNAL_TEST_POLL_SECONDS = 0.02
+FAKE_FIXTURE_DELAY_SECONDS = 0.2
+ELAPSED_TOLERANCE_SECONDS = 0.5
 FAKE_EXECUTABLE = '''import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -71,6 +74,8 @@ elif tool == 'docker':
             print('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE=')
         elif guest[:1] == ['cat']:
             print((state / (Path(guest[1]).parts[-3] + '.json')).read_text())
+        elif guest[:2] == ['git', '-C']:
+            os.execvp('git', ['git', '-C', str(state / Path(guest[2]).name), *guest[3:]])
     elif action == 'container':
         if os.environ.get('FAKE_E2E_INSPECT_FAILURE'):
             print('transient inspect failure', file=sys.stderr)
@@ -112,9 +117,46 @@ elif tool == 'e2e_fixtures':
     scale = args[0]
     fields = {'small': {'commits': 8, 'files': 600},
               'medium': {'commits': 10000, 'branches': 50, 'conflictPairs': 49}}[scale]
-    manifest = {'scale': scale, 'head': {'small': 'a', 'medium': 'b'}[scale] * 40, **fields}
+    repository = state / scale
+    subprocess.run(['git', 'init', '-q', '--initial-branch=main', str(repository)], check=True)
+    branch_count = fields.get('branches', 1)
+    main_commits = fields['commits'] - branch_count + 1 - (os.environ.get('FAKE_E2E_SHORT_GIT') == scale)
+    records = []
+
+    def append_commit(reference, marker, parent, file_count):
+        message = f'{scale} {marker}'
+        records.append(f'commit {reference}\\nmark :{marker}\\n'
+                       f'author Fixture <fixture@example.test> {marker} +0000\\n'
+                       f'committer Fixture <fixture@example.test> {marker} +0000\\n'
+                       f'data {len(message)}\\n{message}\\n')
+        if parent is not None:
+            records.append(f'from :{parent}\\n')
+        for file_index in range(file_count):
+            contents = f'{marker} {file_index}'
+            records.append(f'M 100644 inline file-{file_index}.txt\\n'
+                           f'data {len(contents)}\\n{contents}\\n')
+        records.append('\\n')
+
+    for index in range(main_commits):
+        append_commit('refs/heads/main', index + 1, index if index else None,
+                      fields.get('files', 1) if index == 0 else 1)
+    for branch in range(1, branch_count):
+        parent = main_commits * branch // branch_count
+        append_commit(f'refs/heads/fixture-{branch:02}', main_commits + branch, parent, 1)
+    subprocess.run(['git', '-C', str(repository), 'fast-import', '--quiet'],
+                   input=''.join(records), text=True, check=True, capture_output=True)
+    subprocess.run(['git', '-C', str(repository), 'reset', '--hard', '-q', 'HEAD'], check=True)
+    head = subprocess.run(['git', '-C', str(repository), 'rev-parse', 'HEAD'],
+                          check=True, capture_output=True, text=True).stdout.strip()
+    if os.environ.get('FAKE_E2E_WRONG_HEAD') == scale:
+        head = 'a' * 40
+    manifest = {'scale': scale, 'head': head, **fields}
     payload = json.dumps(manifest)
+    (repository / '.git' / 'gitvane-e2e-fixture.json').write_text(payload)
     (state / (scale + '.json')).write_text(payload)
+    if os.environ.get('FAKE_E2E_MISSING_HEAD') == scale:
+        subprocess.run(['git', '-C', str(repository), 'update-ref', '-d', 'refs/heads/main'], check=True)
+    time.sleep(float(os.environ.get('FAKE_E2E_DELAY_SECONDS', '0')))
     if os.environ.get('FAKE_E2E_BLOCK') == scale:
         (state / 'blocked').write_text(scale)
         time.sleep(BLOCK_SECONDS)
@@ -141,8 +183,10 @@ class AutoFastTests(unittest.TestCase):
         environment = dict(os.environ, PATH=f'{executables}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
                            FAKE_E2E_STATE=str(state), DOCKER_CONTEXT='default')
         environment.pop('DOCKER_HOST', None)
-        environment.pop('FAKE_E2E_BLOCK', None)
-        environment.pop('FAKE_E2E_INSPECT_FAILURE', None)
+        for name in ('FAKE_E2E_BLOCK', 'FAKE_E2E_INSPECT_FAILURE', 'FAKE_E2E_DOCKER_ENDPOINT',
+                     'FAKE_E2E_SHORT_GIT', 'FAKE_E2E_WRONG_HEAD', 'FAKE_E2E_MISSING_HEAD',
+                     'FAKE_E2E_DELAY_SECONDS'):
+            environment.pop(name, None)
         if blocked is not None:
             environment['FAKE_E2E_BLOCK'] = blocked
         return environment, executables / 'e2e_fixtures', app, state
@@ -180,9 +224,10 @@ class AutoFastTests(unittest.TestCase):
     def fake_calls(self, state):
         return [json.loads(line) for line in (state / 'calls.jsonl').read_text().splitlines()]
 
-    def test_auto_fast_completes_both_scales_under_60_seconds(self):
+    def test_fake_driver_validates_git_fixtures_budget_and_orphan_audit(self):
         with tempfile.TemporaryDirectory() as directory:
             environment, fixture, app, state = self.fake_runner(directory)
+            environment['FAKE_E2E_DELAY_SECONDS'] = str(FAKE_FIXTURE_DELAY_SECONDS)
             started = time.monotonic()
             result = self.run_fake_main(environment, fixture, app)
             wall_time = time.monotonic() - started
@@ -194,9 +239,27 @@ class AutoFastTests(unittest.TestCase):
                 self.assertEqual(result['manifests'][scale], json.loads((state / f'{scale}.json').read_text()))
                 self.assertEqual(result['manifests'][scale]['scale'], scale)
                 self.assertGreater(result['manifests'][scale]['commits'], 0)
-            self.assertGreater(result['elapsedSeconds'], 0)
+                repository = state / scale
+                head = subprocess.run(['git', '-C', str(repository), 'rev-parse', '--verify', 'HEAD^{commit}'],
+                                      capture_output=True, text=True, check=True).stdout.strip()
+                count = subprocess.run(['git', '-C', str(repository), 'rev-list', '--count', '--all'],
+                                       capture_output=True, text=True, check=True).stdout.strip()
+                self.assertEqual(head, result['manifests'][scale]['head'])
+                self.assertEqual(int(count), result['manifests'][scale]['commits'])
+                if scale == 'medium':
+                    main_count = subprocess.run(['git', '-C', str(repository), 'rev-list', '--count', 'HEAD'],
+                                                capture_output=True, text=True, check=True).stdout.strip()
+                    self.assertLess(int(main_count), int(count))
+            git_checks = [call['args'][2:] for call in calls
+                          if call['tool'] == 'docker' and call['args'][:1] == ['exec']
+                          and call['args'][2:3] == ['git']]
+            self.assertEqual(len(git_checks), 2 * len(auto_fast.EXPECTED_FIXTURES))
+            self.assertGreaterEqual(result['elapsedSeconds'],
+                                    FAKE_FIXTURE_DELAY_SECONDS * len(auto_fast.EXPECTED_FIXTURES))
             self.assertLess(result['elapsedSeconds'], auto_fast_full.RUNTIME_BUDGET_SECONDS)
             self.assertLess(wall_time, auto_fast_full.RUNTIME_BUDGET_SECONDS)
+            self.assertGreaterEqual(wall_time, result['elapsedSeconds'])
+            self.assertLess(wall_time - result['elapsedSeconds'], ELAPSED_TOLERANCE_SECONDS)
             self.assertEqual(result['ui']['selected'], list(auto_fast.EXPECTED_FIXTURES))
             self.assertEqual(result['orphans'], [])
             removal = [call for call in calls if call['tool'] == 'docker' and call['args'][0] == 'rm']
@@ -206,6 +269,24 @@ class AutoFastTests(unittest.TestCase):
             self.assertLess(calls.index(removal[0]), calls.index(audits[0]))
             self.assertFalse(audits[0]['containerPresent'])
             self.assertFalse((state / 'container').exists())
+
+    def test_fixture_git_mismatch_fails_before_ui_and_audits_container(self):
+        cases = (('FAKE_E2E_SHORT_GIT', RuntimeError, 'commit count'),
+                 ('FAKE_E2E_WRONG_HEAD', RuntimeError, 'HEAD differs'),
+                 ('FAKE_E2E_MISSING_HEAD', auto_fast_full.drivers.DriverError, 'docker exited'))
+        for variable, error_type, message in cases:
+            with self.subTest(variable=variable), tempfile.TemporaryDirectory() as directory:
+                environment, fixture, app, state = self.fake_runner(directory)
+                environment[variable] = 'small'
+                with patch.dict(os.environ, environment, clear=True):
+                    with patch.object(auto_fast_full, 'run_ui') as run_ui:
+                        with self.assertRaisesRegex(error_type, message):
+                            auto_fast_full.run_fast(fixture, app)
+                run_ui.assert_not_called()
+                calls = self.fake_calls(state)
+                self.assertEqual(len([call for call in calls if call['tool'] == 'docker'
+                                      and call['args'][0] == 'ps']), 1)
+                self.assertFalse((state / 'container').exists())
 
     def test_cleanup_removes_container_after_inspect_failure(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -599,14 +680,18 @@ class AutoFastTests(unittest.TestCase):
                 listener.bind(('127.0.0.1', 0))
                 port = listener.getsockname()[1]
             bridge = SimpleNamespace(HOST='127.0.0.1', PORT=port)
-            with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
-                with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
-                    with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process) as launch:
-                        with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
-                            with patch.object(auto_fast_full, 'stop_app') as stop:
-                                observed = auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
-                                                                 time.monotonic() + 1, auto_fast_full.Termination())
+            with (
+                patch.dict(os.environ, {'GITVANE_E2E_REPOSITORY_PATH': '/tmp/injected'}),
+                patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge),
+                patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64),
+                patch.object(auto_fast_full.subprocess, 'Popen', return_value=process) as launch,
+                patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)),
+                patch.object(auto_fast_full, 'stop_app') as stop,
+            ):
+                observed = auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
+                                                 time.monotonic() + 1, auto_fast_full.Termination())
         self.assertEqual(Path(launch.call_args.kwargs['env']['PATH'].split(os.pathsep)[0]).name, 'bin')
+        self.assertNotIn('GITVANE_E2E_REPOSITORY_PATH', launch.call_args.kwargs['env'])
         self.assertEqual(observed, result)
         self.assertEqual(driver.request.call_count, 3)
         self.assertIn('auto_fast_browser.js', str(auto_fast_full.BROWSER_PROBE))

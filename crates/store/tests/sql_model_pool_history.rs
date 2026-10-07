@@ -30,6 +30,11 @@ const MODEL: &str = "claude-sonnet";
 const VERSION: &str = "2.1";
 const SECRET: &str = "keychain:private-profile-secret";
 const PROFILE_CONTENT: &str = "private-profile-directory-content";
+const PROFILE_ROOT: &str = "profiles";
+const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
+const SUBSCRIPTION_GENERATION: u64 = 1;
+const API_KEY_GENERATION: u64 = 2;
+const CREDENTIAL_BINDINGS: usize = 2;
 const EXPECTED_BINDINGS: usize = 3;
 const EXPECTED_REQUEUES: usize = 2;
 const PREVIOUS_MIGRATION: &str = "00000000000083";
@@ -357,17 +362,40 @@ fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
 }
 
 #[test]
-fn pool_history_persisted_shape_excludes_credentials() {
+fn pool_history_persisted_shape_excludes_api_key_and_subscription_profile_content() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
+    let subscription = AccountProfile {
+        id: account(ACCOUNT_IDS[0]),
+        tool: AccountToolKind::ClaudeCode,
+        label: "subscription account".to_owned(),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled: true,
+        concurrency_cap: 1,
+        created_at_unix_seconds: 1,
+        updated_at_unix_seconds: 1,
+    };
+    let profile_directory = directory.path().join(PROFILE_ROOT).join(subscription.directory_name());
+    std::fs::create_dir_all(&profile_directory).expect("profile directory");
+    let profile_file = profile_directory.join(CLAUDE_CREDENTIAL_FILE);
+    std::fs::write(&profile_file, format!(r#"{{"session":"{PROFILE_CONTENT}"}}"#))
+        .expect("subscription profile content");
+    assert!(
+        std::fs::read_to_string(&profile_file)
+            .expect("seeded subscription profile content")
+            .contains(PROFILE_CONTENT)
+    );
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    let revision = store
+        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(subscription))
+        .expect("add subscription account");
     store
         .mutate_configured_account_registry(
             revision,
             AccountRegistryMutation::Add(AccountProfile {
-                id: account(ACCOUNT_IDS[0]),
+                id: account(ACCOUNT_IDS[1]),
                 tool: AccountToolKind::ClaudeCode,
-                label: PROFILE_CONTENT.to_owned(),
+                label: "api key account".to_owned(),
                 credential: AccountCredentialReference::ApiKey { handle: SECRET.to_owned() },
                 enabled: true,
                 concurrency_cap: 1,
@@ -382,7 +410,7 @@ fn pool_history_persisted_shape_excludes_credentials() {
     drop(connection);
     let initial = state(None, &[], run);
     assert!(store.compare_model_account_pool_state(None, initial.clone()).expect("initial state"));
-    let active = state(Some((0, 1)), &[], run);
+    let active = state(Some((0, SUBSCRIPTION_GENERATION)), &[], run);
     assert!(
         store
             .compare_model_account_pool_state_observed(
@@ -395,10 +423,10 @@ fn pool_history_persisted_shape_excludes_credentials() {
     store
         .annotate_model_pool_binding(
             run,
-            1,
+            SUBSCRIPTION_GENERATION,
             account(ACCOUNT_IDS[0]),
             ModelPoolBindingLane {
-                lane: ModelLane::ApiKey,
+                lane: ModelLane::SubscriptionCli,
                 vendor: "anthropic".to_owned(),
                 model: MODEL.to_owned(),
                 version: VERSION.to_owned(),
@@ -415,11 +443,24 @@ fn pool_history_persisted_shape_excludes_credentials() {
         store
             .compare_model_account_pool_state_observed(
                 Some(active),
-                state(None, &[0], run),
+                state(Some((1, API_KEY_GENERATION)), &[0], run),
                 Some(context(OBSERVED_AT_MS + 1, Some(signal), Some(MODEL))),
             )
-            .expect("release")
+            .expect("requeue")
     );
+    store
+        .annotate_model_pool_binding(
+            run,
+            API_KEY_GENERATION,
+            account(ACCOUNT_IDS[1]),
+            ModelPoolBindingLane {
+                lane: ModelLane::ApiKey,
+                vendor: "anthropic".to_owned(),
+                model: MODEL.to_owned(),
+                version: VERSION.to_owned(),
+            },
+        )
+        .expect("api key lane");
     let mut connection = open_in(directory.path());
     let tables: Vec<TextRow> = diesel::sql_query(
         "SELECT name AS text FROM sqlite_schema WHERE type = 'table' AND name GLOB 'model_pool_*' ORDER BY name",
@@ -427,7 +468,7 @@ fn pool_history_persisted_shape_excludes_credentials() {
     .load(&mut connection)
     .expect("history tables");
     let expected = [
-        ("model_pool_bindings", BINDING_COLUMNS, 1),
+        ("model_pool_bindings", BINDING_COLUMNS, CREDENTIAL_BINDINGS),
         ("model_pool_capacity_samples", CAPACITY_COLUMNS, SAMPLE_LIMIT as usize),
     ];
     assert_eq!(tables.len(), NEW_TABLES);

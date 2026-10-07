@@ -244,7 +244,7 @@ impl ReviewTabRepositoryAdmission for FailingDiscoveryAdmission {
 
 impl<F> ReviewTabRepositoryAdmission for TestReviewTabAdmission<F>
 where
-    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error>,
+    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error> + Sync,
 {
     fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
         self.0(git_dir)

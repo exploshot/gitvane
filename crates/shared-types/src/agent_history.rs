@@ -82,6 +82,7 @@ pub struct PoolHistoryRetentionOutcome {
 #[serde(rename_all = "camelCase", tag = "status")]
 pub enum PoolHistoryRetentionSweepStatus {
     Completed,
+    Pending,
     Failed { reason: String },
 }
 

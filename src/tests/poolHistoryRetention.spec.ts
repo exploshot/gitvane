@@ -20,9 +20,11 @@ const completed = { settings, sweep: { status: 'completed' } } as const
 afterEach(() => vi.resetAllMocks())
 
 describe('pool history retention IPC', () => {
-  it('reads the typed persisted setting', async () => {
-    vi.mocked(commands.getPoolHistoryRetention).mockResolvedValue({ status: 'ok', data: settings })
-    await expect(getPoolHistoryRetention()).resolves.toEqual(settings)
+  it('reads the typed setting with the last sweep outcome', async () => {
+    vi.mocked(commands.getPoolHistoryRetention).mockResolvedValue({ status: 'ok', data: completed })
+    const outcome = await getPoolHistoryRetention()
+    expect(outcome.settings).toEqual(settings)
+    expect(outcome.sweep).toEqual({ status: 'completed' })
   })
 
   it('passes typed settings to IPC and returns the saved outcome', async () => {
@@ -49,5 +51,25 @@ describe('pool history retention IPC', () => {
     vi.mocked(commands.setPoolHistoryRetention).mockResolvedValue({ status: 'ok', data: outcome })
     await expect(setPoolHistoryRetention(settings)).resolves.toEqual(outcome)
     expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(settings)
+  })
+
+  it('reports pending work from a saved setting', async () => {
+    const pending = { settings, sweep: { status: 'pending' } } as const
+    vi.mocked(commands.setPoolHistoryRetention).mockResolvedValue({ status: 'ok', data: pending })
+    await expect(setPoolHistoryRetention(settings)).resolves.toEqual(pending)
+  })
+
+  it('reads a continuation failure after the setter returned pending', async () => {
+    const pending = { settings, sweep: { status: 'pending' } } as const
+    const failed = { settings, sweep: {
+      status: 'failed', reason: 'agent_history_storage_unavailable',
+    } } as const
+    vi.mocked(commands.setPoolHistoryRetention).mockResolvedValue({ status: 'ok', data: pending })
+    vi.mocked(commands.getPoolHistoryRetention)
+      .mockResolvedValueOnce({ status: 'ok', data: pending })
+      .mockResolvedValueOnce({ status: 'ok', data: failed })
+    await expect(setPoolHistoryRetention(settings)).resolves.toEqual(pending)
+    expect((await getPoolHistoryRetention()).sweep).toEqual(pending.sweep)
+    expect((await getPoolHistoryRetention()).sweep).toEqual(failed.sweep)
   })
 })

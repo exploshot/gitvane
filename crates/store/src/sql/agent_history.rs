@@ -22,9 +22,7 @@ use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRepository};
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::pool_history_retention;
-use crate::sql::schema::{
-    agent_artifacts, agent_runs, bus_principals, microvm_sessions, model_pool_bindings,
-};
+use crate::sql::schema::{agent_artifacts, agent_runs, bus_principals, microvm_sessions};
 use crate::sql::worker::SqlStore;
 
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -534,8 +532,32 @@ impl SqlStore {
                     .load::<RetainedRun>(connection)
                     .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
                     .into_iter().map(|row| row.run_id).collect();
-                let more = candidates.len() > batch_limit as usize;
-                let selected: Vec<String> = candidates.into_iter().take(batch_limit as usize).collect();
+                let mut more = candidates.len() > batch_limit as usize;
+                let mut binding_budget = batch_limit as usize;
+                let mut selected = Vec::new();
+                for candidate in candidates.into_iter().take(batch_limit as usize) {
+                    let bindings: Vec<RetainedBinding> = diesel::sql_query(
+                        "SELECT run_id, generation FROM model_pool_bindings WHERE run_id = ? ORDER BY generation ASC LIMIT ?",
+                    )
+                    .bind::<Text, _>(candidate.clone())
+                    .bind::<BigInt, _>(i64::try_from(binding_budget + 1).map_err(|_| unavailable())?)
+                    .load(connection)
+                    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                    let incomplete = bindings.len() > binding_budget;
+                    for binding in bindings.into_iter().take(binding_budget) {
+                        diesel::sql_query("DELETE FROM model_pool_bindings WHERE run_id = ? AND generation = ?")
+                            .bind::<Text, _>(binding.run_id)
+                            .bind::<BigInt, _>(binding.generation)
+                            .execute(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                        binding_budget -= 1;
+                    }
+                    if incomplete {
+                        more = true;
+                        break;
+                    }
+                    selected.push(candidate);
+                }
                 let paths: Vec<String> = agent_artifacts::table
                     .filter(agent_artifacts::run_id.eq_any(&selected))
                     .select(agent_artifacts::relative_path)
@@ -547,8 +569,6 @@ impl SqlStore {
                     ))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                 diesel::delete(microvm_sessions::table.filter(microvm_sessions::run_id.eq_any(&selected)))
-                    .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                diesel::delete(model_pool_bindings::table.filter(model_pool_bindings::run_id.eq_any(&selected)))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                 let removed = diesel::delete(agent_runs::table.filter(agent_runs::run_id.eq_any(&selected)))
                     .execute(connection).map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
@@ -569,11 +589,11 @@ impl SqlStore {
                     .bind::<Text, _>(TERMINAL_CANCELLED)
                     .bind::<BigInt, _>(binding_cutoff)
                     .bind::<BigInt, _>(max_bindings)
-                    .bind::<BigInt, _>(i64::from(batch_limit) + 1)
+                    .bind::<BigInt, _>(i64::try_from(binding_budget + 1).map_err(|_| unavailable())?)
                     .load(connection)
                     .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    let more = bindings.len() > batch_limit as usize;
-                    for binding in bindings.into_iter().take(batch_limit as usize) {
+                    let more = bindings.len() > binding_budget;
+                    for binding in bindings.into_iter().take(binding_budget) {
                         diesel::sql_query("DELETE FROM model_pool_bindings WHERE run_id = ? AND generation = ?")
                             .bind::<Text, _>(binding.run_id)
                             .bind::<BigInt, _>(binding.generation)

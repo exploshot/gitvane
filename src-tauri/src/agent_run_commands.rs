@@ -246,8 +246,8 @@ pub async fn get_model_pool_observability(
 #[specta::specta]
 pub fn get_pool_history_retention(
     store: State<'_, Arc<store::SqlStore>>,
-) -> std::result::Result<PoolHistoryRetentionSettings, IpcError> {
-    store.load_pool_history_retention().map_err(IpcError::from)
+) -> std::result::Result<PoolHistoryRetentionOutcome, IpcError> {
+    store.load_pool_history_retention_outcome().map_err(IpcError::from)
 }
 
 #[tauri::command]

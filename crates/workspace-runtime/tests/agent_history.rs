@@ -65,6 +65,23 @@ async fn retention_setting_reports_sweep_failure_after_saving() {
         }
     );
     assert_eq!(store.load_pool_history_retention().expect("saved setting"), proposed);
+    assert_eq!(store.load_pool_history_retention_outcome().expect("saved status"), outcome);
+}
+
+#[tokio::test]
+async fn retention_setting_reports_completed_after_the_sweep_drains() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    let settings = store.load_pool_history_retention().expect("previous setting");
+    let outcome = configure_pool_history_retention(
+        Arc::clone(&store),
+        Ok(directory.path().to_path_buf()),
+        settings,
+    )
+    .await
+    .expect("saved policy");
+    assert_eq!(outcome.sweep, PoolHistoryRetentionSweepStatus::Completed);
+    assert_eq!(store.load_pool_history_retention_outcome().expect("completed status"), outcome);
 }
 
 fn seed_capacity_samples(directory: &std::path::Path) {
@@ -133,13 +150,66 @@ async fn setting_change_continues_bounded_sweeps_without_scheduler_tick() {
     seed_capacity_samples(directory.path());
     let mut settings = store.load_pool_history_retention().expect("previous setting");
     settings.capacity_sample_limit = RETAINED_SAMPLE_COUNT as u32;
-    let outcome =
-        configure_pool_history_retention(store, Ok(directory.path().to_path_buf()), settings)
-            .await
-            .expect("saved policy");
+    let outcome = configure_pool_history_retention(
+        Arc::clone(&store),
+        Ok(directory.path().to_path_buf()),
+        settings,
+    )
+    .await
+    .expect("saved policy");
     assert_eq!(outcome.settings, settings);
-    assert_eq!(outcome.sweep, PoolHistoryRetentionSweepStatus::Completed);
+    assert_eq!(outcome.sweep, PoolHistoryRetentionSweepStatus::Pending);
+    assert_eq!(store.load_pool_history_retention_outcome().expect("pending status"), outcome);
     wait_for_sample_bound(directory.path()).await;
+    tokio::time::timeout(CONTINUATION_DEADLINE, async {
+        loop {
+            if store.load_pool_history_retention_outcome().expect("completed status").sweep
+                == PoolHistoryRetentionSweepStatus::Completed
+            {
+                break;
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("completed continuation");
+}
+
+#[tokio::test]
+async fn pending_retention_failure_is_visible_through_status_read() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    seed_capacity_samples(directory.path());
+    let mut settings = store.load_pool_history_retention().expect("previous setting");
+    settings.capacity_sample_limit = RETAINED_SAMPLE_COUNT as u32;
+    let outcome = configure_pool_history_retention(
+        Arc::clone(&store),
+        Ok(directory.path().to_path_buf()),
+        settings,
+    )
+    .await
+    .expect("saved policy");
+    assert_eq!(outcome.sweep, PoolHistoryRetentionSweepStatus::Pending);
+    let artifact_root = directory.path().join("agent-artifacts");
+    std::fs::remove_dir(&artifact_root).expect("remove artifact directory");
+    std::fs::write(&artifact_root, b"").expect("block artifact directory");
+    let expected = PoolHistoryRetentionSweepStatus::Failed {
+        reason: Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable }
+            .code()
+            .to_owned(),
+    };
+    tokio::time::timeout(CONTINUATION_DEADLINE, async {
+        loop {
+            let current = store.load_pool_history_retention_outcome().expect("status read");
+            if current.sweep == expected {
+                assert_eq!(current.settings, settings);
+                break;
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("failed continuation status");
 }
 
 #[derive(QueryableByName)]

@@ -42,6 +42,7 @@ use crate::sql::open::{
     GuiOwnerLock, acquire_gui_owner_lock, open_migrated, restrict_sidecars, sidecar_path,
     sql_database_path, with_migration_lock,
 };
+use crate::sql::pool_history_retention::RetentionSweepState;
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
 use crate::sql::pull_request_cache::{
@@ -182,6 +183,7 @@ pub struct SqlStore {
     bus_enabled: bool,
     queued: Arc<AtomicU32>,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
+    pub(crate) retention_sweep: Mutex<RetentionSweepState>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
@@ -356,6 +358,7 @@ fn start_store(
         bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
         queued: Arc::new(AtomicU32::new(0)),
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
+        retention_sweep: Mutex::new(RetentionSweepState::default()),
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]

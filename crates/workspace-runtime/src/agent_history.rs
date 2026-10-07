@@ -28,24 +28,34 @@ pub async fn configure_pool_history_retention(
     settings: PoolHistoryRetentionSettings,
 ) -> Result<PoolHistoryRetentionOutcome> {
     let root = app_data_dir?;
-    let applied = store.set_pool_history_retention(settings)?;
-    let sweep = match AgentHistoryService::new(Arc::clone(&store), root.clone())
+    let (applied, generation) = store.begin_pool_history_retention_sweep(settings)?;
+    let (sweep, continues) = match AgentHistoryService::new(Arc::clone(&store), root.clone())
         .sweep_configured_tick()
         .await
     {
-        Ok(has_more) => {
-            if has_more {
-                tokio::spawn(async move {
-                    let service = AgentHistoryService::new(store, root);
-                    if let Err(error) = service.run_retention_continuations().await {
-                        eprintln!("agent history retention continuation failed: {error}");
-                    }
-                });
-            }
-            PoolHistoryRetentionSweepStatus::Completed
+        Ok(true) => (PoolHistoryRetentionSweepStatus::Pending, true),
+        Ok(false) => (PoolHistoryRetentionSweepStatus::Completed, false),
+        Err(error) => {
+            (PoolHistoryRetentionSweepStatus::Failed { reason: error.code().to_owned() }, false)
         }
-        Err(error) => PoolHistoryRetentionSweepStatus::Failed { reason: error.code().to_owned() },
     };
+    store.finish_pool_history_retention_sweep(generation, sweep.clone())?;
+    if continues {
+        tokio::spawn(async move {
+            let service = AgentHistoryService::new(store, root);
+            let status = match service.run_retention_continuations().await {
+                Ok(()) => PoolHistoryRetentionSweepStatus::Completed,
+                Err(error) => {
+                    PoolHistoryRetentionSweepStatus::Failed { reason: error.code().to_owned() }
+                }
+            };
+            if let Err(error) =
+                service.store.finish_pool_history_retention_sweep(generation, status)
+            {
+                eprintln!("agent history retention status update failed: {error}");
+            }
+        });
+    }
     Ok(PoolHistoryRetentionOutcome { settings: applied, sweep })
 }
 

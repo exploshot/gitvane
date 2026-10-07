@@ -53,6 +53,10 @@ const INVALID_RETENTION_CASE_COUNT: usize = 10;
 const RETENTION_PREVIOUS_MIGRATION: &str = "00000000000086";
 const RETENTION_MIGRATION: &str = "00000000000089";
 const RESERVED_MIGRATIONS: [&str; 2] = ["00000000000087", "00000000000088"];
+const RUN_BINDING_BATCH_LIMIT: u32 = 2;
+const RUN_BINDING_HISTORY_COUNT: i64 = 5;
+const RUN_LIMIT_BEFORE_DECREASE: u32 = 2;
+const RUN_LIMIT_AFTER_DECREASE: u32 = 1;
 
 fn configured_settings() -> PoolHistoryRetentionSettings {
     PoolHistoryRetentionSettings {
@@ -552,6 +556,78 @@ fn large_downward_sample_limit_keeps_pool_transition_pruning_bounded() {
             .get_result(&mut connection)
             .expect("samples after transition");
     assert_eq!(after.count, before.count + 1 - i64::from(AGENT_RETENTION_BATCH_MAX));
+}
+
+#[test]
+fn run_retention_deletes_bindings_in_batches_before_deleting_the_run() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let expired = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let retained = AgentRunId::from_bytes([RECENT_RUN_SEED; 16]);
+    let mut connection = open_in(directory.path());
+    for run in [expired, retained] {
+        seed_run(&mut connection, run);
+        diesel::sql_query("UPDATE agent_runs SET state = 'completed' WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .execute(&mut connection)
+            .expect("terminal run");
+    }
+    diesel::sql_query("UPDATE agent_runs SET updated_at_ms = ? WHERE run_id = ?")
+        .bind::<BigInt, _>(OBSERVED_AT_MS + 1)
+        .bind::<Text, _>(retained.to_hex())
+        .execute(&mut connection)
+        .expect("newer terminal run");
+    for generation in 1..=RUN_BINDING_HISTORY_COUNT {
+        diesel::sql_query(
+            "INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms, released_at_ms) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind::<Text, _>(expired.to_hex())
+        .bind::<BigInt, _>(generation)
+        .bind::<Text, _>(ACCOUNT_IDS[0])
+        .bind::<BigInt, _>(OBSERVED_AT_MS)
+        .bind::<BigInt, _>(OBSERVED_AT_MS)
+        .execute(&mut connection)
+        .expect("released binding");
+    }
+    drop(connection);
+    let mut settings = configured_settings();
+    settings.terminal_run_age_ms = CONFIGURED_RUN_AGE_MS;
+    settings.max_terminal_runs = RUN_LIMIT_BEFORE_DECREASE;
+    settings.binding_age_ms = None;
+    settings.max_bindings = None;
+    store.set_pool_history_retention(settings).expect("original run limit");
+    settings.max_terminal_runs = RUN_LIMIT_AFTER_DECREASE;
+    store.set_pool_history_retention(settings).expect("lower run limit");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    for (remaining_bindings, remaining_runs, has_more) in
+        [(3, 2, true), (1, 2, true), (0, 1, false)]
+    {
+        let sweep = runtime
+            .block_on(store.sweep_configured_agent_retention(
+                directory.path(),
+                CONFIGURED_NOW_MS,
+                RUN_BINDING_BATCH_LIMIT,
+            ))
+            .expect("bounded run sweep");
+        assert_eq!(sweep.has_more, has_more);
+        let mut connection = open_in(directory.path());
+        let bindings: CountRow =
+            diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+                .bind::<Text, _>(expired.to_hex())
+                .get_result(&mut connection)
+                .expect("remaining bindings");
+        assert_eq!(bindings.count, remaining_bindings);
+        let runs: CountRow = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
+            .get_result(&mut connection)
+            .expect("remaining runs");
+        assert_eq!(runs.count, remaining_runs);
+        let retained_count: CountRow =
+            diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+                .bind::<Text, _>(retained.to_hex())
+                .get_result(&mut connection)
+                .expect("retained run");
+        assert_eq!(retained_count.count, EXPECTED_SINGLE_ROW_COUNT);
+    }
 }
 
 #[test]

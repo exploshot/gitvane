@@ -1,7 +1,9 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Integer, Nullable};
 use shared_errors::{AgentHistoryRejection, Error, Result};
-use shared_types::agent_history::PoolHistoryRetentionSettings;
+use shared_types::agent_history::{
+    PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
+};
 
 use crate::sql::error::write_transaction;
 use crate::sql::model_account_pool::{
@@ -23,6 +25,17 @@ pub const MAX_POOL_BINDINGS: u32 = 1_000_000;
 const RECORD_KEY: i32 = 1;
 const OPERATION: &str = "pool_history_retention";
 const TABLE: &str = "pool_history_retention_settings";
+
+pub(crate) struct RetentionSweepState {
+    generation: u64,
+    status: PoolHistoryRetentionSweepStatus,
+}
+
+impl Default for RetentionSweepState {
+    fn default() -> Self {
+        Self { generation: 0, status: PoolHistoryRetentionSweepStatus::Completed }
+    }
+}
 
 #[derive(QueryableByName)]
 struct SettingsRow {
@@ -96,6 +109,38 @@ pub(crate) fn load_optional_on_connection(
 }
 
 impl SqlStore {
+    pub fn load_pool_history_retention_outcome(&self) -> Result<PoolHistoryRetentionOutcome> {
+        let state = self.retention_sweep.lock().map_err(|_| unavailable())?;
+        Ok(PoolHistoryRetentionOutcome {
+            settings: self.load_pool_history_retention()?,
+            sweep: state.status.clone(),
+        })
+    }
+
+    pub fn begin_pool_history_retention_sweep(
+        &self,
+        settings: PoolHistoryRetentionSettings,
+    ) -> Result<(PoolHistoryRetentionSettings, u64)> {
+        let mut state = self.retention_sweep.lock().map_err(|_| unavailable())?;
+        let generation = state.generation.checked_add(1).ok_or_else(unavailable)?;
+        let applied = self.set_pool_history_retention(settings)?;
+        state.generation = generation;
+        state.status = PoolHistoryRetentionSweepStatus::Pending;
+        Ok((applied, generation))
+    }
+
+    pub fn finish_pool_history_retention_sweep(
+        &self,
+        generation: u64,
+        status: PoolHistoryRetentionSweepStatus,
+    ) -> Result<()> {
+        let mut state = self.retention_sweep.lock().map_err(|_| unavailable())?;
+        if state.generation == generation {
+            state.status = status;
+        }
+        Ok(())
+    }
+
     pub fn load_pool_history_retention(&self) -> Result<PoolHistoryRetentionSettings> {
         self.call_blocking(load_on_connection)
     }

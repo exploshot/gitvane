@@ -6,7 +6,7 @@ import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 
 export class PoolHistoryRetentionApiError extends IpcApiError {}
 
-export async function getPoolHistoryRetention(): Promise<PoolHistoryRetentionSettings> {
+export async function getPoolHistoryRetention(): Promise<PoolHistoryRetentionOutcome> {
   return unwrapIpc(await commands.getPoolHistoryRetention(), PoolHistoryRetentionApiError)
 }
 

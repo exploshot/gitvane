@@ -18,7 +18,7 @@ const DEADLINE: Duration = Duration::from_secs(10);
 const ORDINARY_POOL_CAPACITY: usize = 2;
 const CHANGE_TOKEN_HEX_LEN: usize = 40;
 const ISOLATED_ADMISSION_CAPACITY: usize = 1;
-const ISOLATED_RECORD_CAPACITY: usize = 8;
+const ISOLATED_RECORD_CAPACITY: usize = 1;
 const ISOLATED_RESULT_BYTES: usize = 32 * 1024 * 1024;
 
 type Held = (
@@ -105,6 +105,10 @@ async fn background_overlap_does_not_hold_worktree_state_diff_list_or_refresh_ad
     let (overlap, release) =
         hold_started(&scheduler, GitOperationKind::BackgroundRead, Some(common.to_str().unwrap()))
             .await;
+    let background = scheduler
+        .run(GitOperationKind::BackgroundRead, None, Some(job("next-background")), |_| Ok(()))
+        .await;
+    assert!(matches!(background, Err(Error::SchedulerSaturated { queued: 1, capacity: 1 })));
 
     let state = tokio::time::timeout(
         DEADLINE,

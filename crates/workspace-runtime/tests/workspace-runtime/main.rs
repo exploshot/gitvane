@@ -58,6 +58,8 @@ mod mutations;
 mod native_mutation_protocol;
 #[path = "../overlap.rs"]
 mod overlap;
+#[path = "../overlap_coalescing.rs"]
+mod overlap_coalescing;
 #[path = "../path_probe.rs"]
 mod path_probe;
 #[path = "../pull_request_inbox_gate.rs"]

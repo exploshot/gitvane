@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use shared_errors::Error;
 
@@ -24,10 +25,15 @@ impl OverlapWatchEpochs {
         Ok(*current)
     }
 
-    pub fn is_latest(&self, repo_path: &str, epoch: u64) -> Result<bool, Error> {
-        let epochs =
-            self.epochs.lock().map_err(|_| Error::Ipc { detail: STATE_UNAVAILABLE.to_owned() })?;
-        Ok(epochs.get(repo_path) == Some(&epoch))
+    pub async fn begin_replacement(
+        &self,
+        repo_path: &str,
+        epoch: u64,
+        delay: Duration,
+        cancel_active: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        tokio::time::sleep(delay).await;
+        self.publish_if_latest(repo_path, epoch, cancel_active)
     }
 
     pub fn publish_if_latest(

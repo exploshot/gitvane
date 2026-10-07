@@ -629,11 +629,17 @@ impl GitScheduler {
                 return Err(invalid("job sequence must increase"));
             }
         }
-        let removable = if state.records.len() >= self.inner.limits.records {
+        let lane = kind.lane();
+        let lane_records =
+            state.records.values().filter(|record| record.kind.lane() == lane).count();
+        let removable = if lane_records >= self.inner.limits.records {
             let mut removable = None;
             for (index, id) in state.order.iter().enumerate() {
                 let old =
                     state.records.get(id).ok_or_else(|| invalid("job registry is inconsistent"))?;
+                if old.kind.lane() != lane {
+                    continue;
+                }
                 let old_state = lock(&old.state)?;
                 if terminal(&old_state.progress.phase)
                     || (explicit
@@ -645,13 +651,12 @@ impl GitScheduler {
                 }
             }
             Some(removable.ok_or_else(|| Error::SchedulerSaturated {
-                queued: state.records.len() as u32,
+                queued: lane_records as u32,
                 capacity: self.inner.limits.records as u32,
             })?)
         } else {
             None
         };
-        let lane = kind.lane();
         let (admission_pool, admission_capacity) = match lane {
             JobLane::Interactive => (&self.inner.admission, self.inner.limits.admitted),
             JobLane::Background => {

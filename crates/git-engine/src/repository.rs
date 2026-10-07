@@ -25,6 +25,7 @@ const STATUS_CONFIG_OPERATION: &str = "read_status_relative_paths";
 const STATUS_RELATIVE_PATHS: &str = "status.relativePaths";
 const REPOSITORY_METADATA_OPERATION: &str = "repository_metadata";
 const REPOSITORY_METADATA_CHANGED: &str = "repository metadata changed during the Git operation";
+const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 
 #[derive(PartialEq, Eq)]
 struct RepositorySelection {
@@ -427,7 +428,12 @@ pub(crate) fn open_admitted_linked_worktree(
     let parent = open_repository_directory(&outer.metadata.common, operation)?;
     let names = parent.worktrees().map_err(|error| git_err(operation, error))?;
     let mut registered_metadata = None;
-    for name in names.iter().flatten() {
+    for name in names.iter() {
+        let name = name.map_err(|error| git_err(operation, error))?.ok_or_else(|| Error::Repo {
+            operation,
+            path: Some(outer.metadata.common.clone()),
+            detail: MISSING_WORKTREE_NAME.to_string(),
+        })?;
         let worktree = parent.find_worktree(name).map_err(|error| git_err(operation, error))?;
         let registered = match worktree.path().canonicalize() {
             Ok(path) => path,

@@ -43,6 +43,7 @@ export const REPOSITORY_ISSUES_COPY = {
   unrecognizedRemotes: 'No recognized GitHub or GitLab remote was found.',
   unconnectedHost: 'Connect the GitHub or GitLab account for this repository to see its issues.',
   unconnectedAccount: 'Connect the account for this repository to see its issues.',
+  trackerUnconfigured: 'Connect YouTrack or configure a project key for this repository to see its issues.',
   unverifiedCandidate: 'The remote repository could not be confirmed. Refresh provider repositories and try again.',
   connect: 'Connect account', ambiguous: 'More than one provider repository matches this checkout.',
   allSources: 'All sources', github: 'GitHub', gitlab: 'GitLab', youtrack: 'YouTrack',

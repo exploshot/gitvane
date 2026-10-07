@@ -459,7 +459,7 @@ async function loadMentions(path: string, owner: number, automatic = false): Pro
 async function loadPage(pageCursor: string | null, owner = generation, navigation: Navigation = 'initial', automatic = false): Promise<void> {
   const target = repository
   const path = props.repoPath
-  if (target === null || path === null || loading.value && navigation !== 'state') return
+  if (target === null || path === null || loading.value) return
   const requestId = ++providerRequest
   const sourceCursor = cursor.value
   const requestedState = issueState.value === ISSUE_STATE_IDS.closed ? ISSUE_STATE_IDS.closed : ISSUE_STATE_IDS.open
@@ -670,6 +670,15 @@ async function openTracker(issue: TrackerIssuePreview): Promise<void> {
   } finally { opening.value = false }
 }
 
+function resetProviderPage(): void {
+  providerRequest += 1
+  loading.value = false
+  issues.value = []
+  cursor.value = null
+  nextCursor.value = null
+  history.value = []
+}
+
 watch(() => props.repoPath, path => { void resolve(path) }, { immediate: true })
 watch(filter, (current, previous) => {
   issueLookupRequest += 1
@@ -680,12 +689,9 @@ watch(filter, (current, previous) => {
 watch(issueState, current => {
   issueLookupRequest += 1
   if (current === ISSUE_STATE_IDS.open || current === ISSUE_STATE_IDS.closed) {
-    if (repository !== null && source.value !== ISSUE_SOURCE_IDS.youtrack) {
-      issues.value = []
-      cursor.value = null
-      nextCursor.value = null
-      history.value = []
-      void loadPage(null, generation, 'state')
+    if (repository !== null) {
+      resetProviderPage()
+      if (source.value !== ISSUE_SOURCE_IDS.youtrack) void loadPage(null, generation, 'state')
     }
   }
   if (current === ISSUE_STATE_IDS.closed && props.repoPath !== null) void loadMentionedIssues(props.repoPath, generation)
@@ -693,10 +699,7 @@ watch(issueState, current => {
 watch(source, (current, previous) => {
   if (previous === ISSUE_SOURCE_IDS.youtrack && current !== ISSUE_SOURCE_IDS.youtrack
     && repository !== null && issueState.value !== ISSUE_STATE_IDS.inProgress) {
-    issues.value = []
-    cursor.value = null
-    nextCursor.value = null
-    history.value = []
+    resetProviderPage()
     void loadPage(null, generation, 'state')
   }
 })
@@ -873,6 +876,10 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
               </div>
             </li>
           </ul>
+          <div v-else-if="state.kind === 'ready' && source === ISSUE_SOURCE_IDS.youtrack && trackerListReady && !trackerLoading && trackerBindings.length === 0 && trackerError === null" class="issue-message">
+            <GcEmptyState icon="warning" :line="copy.trackerUnconfigured" />
+            <button type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
+          </div>
           <GcEmptyState v-else-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && trackerError === null && nextCursor === null"
             icon="search" :line="visibleIssues.length || issueState !== ISSUE_STATE_IDS.open ? copy.noResults : copy.empty" />
           <div v-if="state.kind === 'ready' && (issues.length || history.length || nextCursor !== null)" class="pages">

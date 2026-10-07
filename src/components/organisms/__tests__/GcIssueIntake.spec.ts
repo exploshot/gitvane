@@ -3,7 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
-import { ISSUE_ROW_HEIGHT_PX, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -67,6 +67,19 @@ it('loads the OAuth-connected remote provider issues without a tracker project k
   expect(wrapper.text()).toContain(issue.title)
   await wrapper.get('li button').trigger('click')
   expect(ipc.openProviderIssueInBrowser).toHaveBeenCalledWith(repository, issue.number)
+})
+
+it('shows the connect state for an unbound YouTrack source', async () => {
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue source"]').setValue('youtrack')
+
+  expect(wrapper.text()).toContain(copy.trackerUnconfigured)
+  expect(wrapper.text()).not.toContain(copy.empty)
+  expect(ipc.listOpenIssueTrackerIssues).not.toHaveBeenCalled()
+  await wrapper.get('.issue-message button').trigger('click')
+  expect(useShellStore().activeView).toBe('settings')
+  expect(useShellStore().settingsSection).toBe('accounts')
 })
 
 it('uses the linked GitLab account for a GitLab remote', async () => {
@@ -571,6 +584,58 @@ it.each(['gitHub', 'gitLab'] as const)('lists unmentioned closed %s issues from 
   expect(wrapper.text()).not.toContain(copy.closedLimited)
 })
 
+it.each([
+  [ISSUE_STATE_IDS.open, ISSUE_STATE_IDS.closed],
+  [ISSUE_STATE_IDS.closed, ISSUE_STATE_IDS.open],
+] as const)('supersedes a pending %s provider load when selecting %s', async (from, to) => {
+  const closed = { ...issue, number: 978, id: '978', title: 'Closed provider issue', state: ISSUE_STATE_IDS.closed }
+  const selected = to === ISSUE_STATE_IDS.closed ? closed : issue
+  const stale = from === ISSUE_STATE_IDS.closed ? closed : issue
+  let finishStale: ((value: unknown) => void) | undefined
+  ipc.listProviderIssues.mockImplementation((_target: unknown, _cursor: unknown, state: string) => state === from
+    ? new Promise(resolve => { finishStale = resolve })
+    : Promise.resolve({ status: 'ok', data: { items: [selected], nextCursor: null } }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  if (from === ISSUE_STATE_IDS.closed) {
+    await wrapper.findAll('.issue-pill').find(button => button.text() === copy.closed)!.trigger('click')
+    await flushPromises()
+  }
+  expect(finishStale).toBeDefined()
+
+  await wrapper.findAll('.issue-pill').find(button => button.text() === (to === ISSUE_STATE_IDS.closed ? copy.closed : copy.allOpen))!.trigger('click')
+  await flushPromises()
+  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, null, to)
+  expect(wrapper.findAll('.issue-row')).toHaveLength(1)
+  expect(wrapper.get('.issue-row').text()).toContain(selected.title)
+
+  finishStale!({ status: 'ok', data: { items: [stale], nextCursor: null } })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-row')).toHaveLength(1)
+  expect(wrapper.get('.issue-row').text()).toContain(selected.title)
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+})
+
+it('abandons a stale provider failure when switching state under YouTrack', async () => {
+  const closed = { ...issue, number: 978, id: '978', title: 'Closed provider issue', state: ISSUE_STATE_IDS.closed }
+  let finishOpen: ((value: unknown) => void) | undefined
+  ipc.listProviderIssues.mockImplementationOnce(() => new Promise(resolve => { finishOpen = resolve }))
+  ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [closed], nextCursor: null } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue source"]').setValue('youtrack')
+  await wrapper.findAll('.issue-pill').find(button => button.text() === copy.closed)!.trigger('click')
+  finishOpen!({ status: 'error', error: { code: 'provider', message: 'Old open request failed' } })
+  await flushPromises()
+
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
+  await wrapper.get('[aria-label="Issue source"]').setValue('github')
+  await flushPromises()
+  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, null, ISSUE_STATE_IDS.closed)
+  expect(wrapper.get('.issue-row').text()).toContain(closed.title)
+})
+
 it('looks up a closed GitLab issue mentioned by a branch', async () => {
   const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
     login: 'reviewer', apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com', providerAccountId: 'provider_account:2' }
@@ -899,7 +964,7 @@ it('filters issues by search and source and sorts rows by title', async () => {
   expect(wrapper.get('.issue-row').text()).toContain('Zulu fix')
   await wrapper.get('[aria-label="Issue source"]').setValue('youtrack')
   expect(wrapper.findAll('.issue-row')).toHaveLength(0)
-  expect(wrapper.text()).toContain(copy.noResults)
+  expect(wrapper.text()).toContain(copy.trackerUnconfigured)
 })
 
 it('opens compact actions and a context menu without opening the detail pane', async () => {

@@ -937,6 +937,15 @@ impl RepositoryScope {
             other => other,
         })?;
         #[cfg(unix)]
+        if let Some(common_pin) = grant.common_pin.as_deref() {
+            if !metadata
+                .matches_common_directory(common_pin)
+                .map_err(|_| refuse_repository(path))?
+            {
+                return Err(refuse_repository(path));
+            }
+        }
+        #[cfg(unix)]
         let (directory_identity, directory_pin) =
             pin_authorized_directory(path, &canonical, &grant)?;
         #[cfg(unix)]

@@ -15,8 +15,8 @@ use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{
-    GitOperationKind, admitted_worktree_for_common_directory, run_repository_identity_operation,
-    run_repository_read, run_repository_stack_mutation,
+    GitOperationKind, admitted_worktree_for_common_directory, repository_scope,
+    run_repository_identity_operation, run_repository_read, run_repository_stack_mutation,
 };
 use crate::ipc::route;
 use crate::local_command_support::repository_path_str;
@@ -86,10 +86,10 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
         Error,
     > {
         Box::pin(async move {
-            let canonical = git_engine::repository_identity(&repo_path)?;
-            gitvane_core::repository_provider_links::checked_repository_link_discovery(
+            let scope = repository_scope();
+            gitvane_core::repository_provider_links::checked_relink_repository_link_discovery(
+                scope,
                 Path::new(&repo_path),
-                &canonical,
                 Path::new(&git_dir),
             )
         })

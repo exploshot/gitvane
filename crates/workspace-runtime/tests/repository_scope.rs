@@ -51,8 +51,32 @@ fn re_admission_refuses_replaced_git_directory_with_same_worktree_identity() {
     assert!(matches!(scope.admit(&checkout), Err(Error::RepositoryNotInSession { .. })));
     assert!(matches!(
         scope.validate_repository_admission(&admitted),
-        Err(Error::Validation { .. })
+        Err(Error::RepositoryPathUnavailable { .. })
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn fresh_admission_refuses_replaced_git_directory_at_the_granted_path() {
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    let foreign = root.path().join("foreign");
+    let repository = git2::Repository::init(&checkout).unwrap();
+    let original_git_dir = repository.path().canonicalize().unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &checkout);
+    let replacement = git2::Repository::init(&foreign).unwrap();
+    drop(repository);
+    drop(replacement);
+
+    std::fs::rename(checkout.join(".git"), checkout.join(".git-displaced")).unwrap();
+    std::fs::rename(foreign.join(".git"), checkout.join(".git")).unwrap();
+
+    assert_eq!(
+        git_engine::repository_identity(checkout.to_str().unwrap()).unwrap(),
+        original_git_dir
+    );
+    assert!(matches!(scope.admit(&checkout), Err(Error::RepositoryNotInSession { .. })));
 }
 
 fn rebase_commit(repository: &git2::Repository, contents: &str) -> git2::Oid {

@@ -1,4 +1,8 @@
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::mpsc;
+#[cfg(unix)]
+use std::time::Duration;
 
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_provider_links::{
@@ -7,6 +11,11 @@ use gitvane_core::repository_provider_links::{
     resolve_remote_branch_review_for_local, resolve_reverse_link_for_remote_url,
     snapshot_remote_branch_review_at, start_pull_request_url_for_target,
 };
+#[cfg(unix)]
+use gitvane_core::repository_provider_links::{
+    checked_admitted_repository_link_discovery, checked_relink_repository_link_discovery,
+    checked_repository_link_discovery, discover_admitted_repository_link,
+};
 use shared_errors::{Error, PullRequestStartRejection};
 use shared_types::provider::ProviderRepository;
 use shared_types::{
@@ -14,10 +23,158 @@ use shared_types::{
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution,
 };
 use store::{LocalDirectoryPath, RecordId, RepositoryRecord, open_app_sql_store};
+#[cfg(unix)]
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const REMOTE_URL: &str = "https://github.com/team/project.git";
 const LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE: &str = "local repository has no available worktree";
 const INVALID_REMOTE_REF: &str = "refs/heads/topic";
+#[cfg(unix)]
+const REPLACED_CHECKOUT: &str = "checkout";
+#[cfg(unix)]
+const DISPLACED_CHECKOUT: &str = "displaced";
+#[cfg(unix)]
+const REMOTE_NAME: &str = "origin";
+#[cfg(unix)]
+const FOREIGN_REMOTE_URL: &str = "https://github.com/foreign/checkout.git";
+#[cfg(unix)]
+const REPLACEMENT_WAIT: Duration = Duration::from_secs(5);
+
+#[cfg(unix)]
+#[test]
+fn relink_discovery_reports_unavailable_when_checkout_changes_after_admission_validation() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let checkout = directory.path().join(REPLACED_CHECKOUT);
+    let displaced = directory.path().join(DISPLACED_CHECKOUT);
+    let foreign = directory.path().join("foreign");
+    let repository = git2::Repository::init(&checkout).expect("repository initialized");
+    repository.remote(REMOTE_NAME, REMOTE_URL).expect("remote configured");
+    let replacement = git2::Repository::init(&foreign).expect("foreign repository initialized");
+    replacement.remote(REMOTE_NAME, FOREIGN_REMOTE_URL).expect("foreign remote configured");
+    let expected_git_dir = repository.path().canonicalize().expect("git directory");
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&checkout).expect("checkout identity");
+    scope
+        .grant_repository_identity(identity, &checkout, GrantSource::UserDialog)
+        .expect("checkout granted");
+    let admission = scope.admit(&checkout).expect("checkout admitted");
+    scope.validate_repository_admission(&admission).expect("admission validated");
+    drop(repository);
+    drop(replacement);
+
+    let (start_swap, swap_start) = mpsc::channel();
+    let (swapped, swap_finished) = mpsc::channel();
+    let (restore, restore_start) = mpsc::channel();
+    std::thread::scope(|threads| {
+        let worker_checkout = &checkout;
+        let worker_displaced = &displaced;
+        let worker_foreign = &foreign;
+        let worker = threads.spawn(move || {
+            swap_start.recv_timeout(REPLACEMENT_WAIT).expect("swap requested");
+            std::fs::rename(worker_checkout, worker_displaced)
+                .expect("admitted checkout displaced");
+            std::fs::rename(worker_foreign, worker_checkout).expect("foreign checkout installed");
+            swapped.send(()).expect("swap completed");
+            restore_start.recv_timeout(REPLACEMENT_WAIT).expect("restore requested");
+            std::fs::rename(worker_checkout, worker_foreign).expect("foreign checkout restored");
+            std::fs::rename(worker_displaced, worker_checkout).expect("admitted checkout restored");
+        });
+        start_swap.send(()).expect("request swap");
+        let swapped_result = swap_finished.recv_timeout(REPLACEMENT_WAIT);
+        let discovery = discover_admitted_repository_link(&admission, &expected_git_dir);
+        restore.send(()).expect("request restore");
+        worker.join().expect("replacement worker completed");
+        swapped_result.expect("checkout replaced during discovery");
+        assert!(matches!(
+            discovery,
+            Err(Error::RepositoryPathUnavailable { path }) if path == checkout
+        ));
+    });
+    scope.validate_repository_admission(&admission).expect("restored admission validated");
+    let restored =
+        checked_admitted_repository_link_discovery(&scope, &admission, &expected_git_dir)
+            .expect("restored checkout discovered");
+    assert_eq!(restored.identities.len(), 1);
+    assert_eq!(restored.identities[0].full_path, "team/project");
+}
+
+#[cfg(unix)]
+#[test]
+fn relink_recheck_refuses_replaced_worktree_with_the_original_git_directory() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let checkout = directory.path().join(REPLACED_CHECKOUT);
+    let displaced = directory.path().join(DISPLACED_CHECKOUT);
+    let repository = git2::Repository::init(&checkout).expect("repository initialized");
+    repository.remote(REMOTE_NAME, REMOTE_URL).expect("remote configured");
+    let expected_git_dir = repository.path().canonicalize().expect("git directory");
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&checkout).expect("checkout identity");
+    scope
+        .grant_repository_identity(identity, &checkout, GrantSource::UserDialog)
+        .expect("checkout granted");
+    let admission = scope.admit(&checkout).expect("checkout admitted");
+    let admitted = checked_relink_repository_link_discovery(&scope, &checkout, &expected_git_dir)
+        .expect("admitted checkout discovery");
+    assert_eq!(admitted.identities.len(), 1);
+    drop(repository);
+
+    std::fs::rename(&checkout, &displaced).expect("admitted directory displaced");
+    std::fs::create_dir(&checkout).expect("replacement directory created");
+    std::fs::rename(displaced.join(".git"), checkout.join(".git"))
+        .expect("original git directory moved into replacement");
+
+    let unchecked = checked_repository_link_discovery(
+        &checkout,
+        &git_engine::repository_identity(checkout.to_str().expect("checkout path"))
+            .expect("replacement repository identity"),
+        &expected_git_dir,
+    )
+    .expect("unadmitted replacement remains discoverable");
+    assert_eq!(unchecked.identities.len(), 1);
+    assert!(matches!(
+        checked_admitted_repository_link_discovery(&scope, &admission, &expected_git_dir),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert!(matches!(
+        checked_relink_repository_link_discovery(&scope, &checkout, &expected_git_dir),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn relink_recheck_reports_unavailable_after_admitted_git_directory_changes() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let checkout = directory.path().join(REPLACED_CHECKOUT);
+    let foreign = directory.path().join("foreign");
+    let repository = git2::Repository::init(&checkout).expect("repository initialized");
+    let expected_git_dir = repository.path().canonicalize().expect("git directory");
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&checkout).expect("checkout identity");
+    scope
+        .grant_repository_identity(identity, &checkout, GrantSource::UserDialog)
+        .expect("checkout granted");
+    let admission = scope.admit(&checkout).expect("checkout admitted");
+    let replacement = git2::Repository::init(&foreign).expect("foreign repository initialized");
+    drop(repository);
+    drop(replacement);
+
+    std::fs::rename(checkout.join(".git"), checkout.join(".git-displaced"))
+        .expect("admitted git directory displaced");
+    std::fs::rename(foreign.join(".git"), checkout.join(".git"))
+        .expect("foreign git directory moved into checkout");
+
+    assert!(matches!(
+        checked_admitted_repository_link_discovery(&scope, &admission, &expected_git_dir),
+        Err(Error::RepositoryPathUnavailable { .. })
+    ));
+    assert!(matches!(
+        checked_relink_repository_link_discovery(&scope, &checkout, &expected_git_dir),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+}
 
 #[tokio::test]
 async fn reverse_remote_url_reports_an_unconnected_host() {

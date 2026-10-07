@@ -83,6 +83,8 @@ const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
 const STAGED_CHECKOUT_DIRECTORY: &str = "checkout";
 const REMOVAL_PROVENANCE_FILE: &str = "provenance";
 #[cfg(unix)]
+const EXPECTED_UNRECOVERED_NON_DIRECTORY_STAGING_ENTRIES: usize = 6;
+#[cfg(unix)]
 const REMOVAL_RECORD_VERSION: u8 = 1;
 #[cfg(unix)]
 const CHECKOUT_LEASE_FILE: &str = "gitvane-checkout.lock";
@@ -724,6 +726,48 @@ fn prune_lists_legacy_staging_without_deleting_it_or_a_forged_marker_target() {
 }
 
 #[cfg(unix)]
+#[test]
+fn prune_reports_unrecorded_staging_files_and_symlinks_without_following_them() {
+    let fixture = build_fixture("prune-unrecorded-staging-entry-types");
+    let staging_root = fixture.path.join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&staging_root).expect("checkout staging root must be created");
+    let outside = tempfile::tempdir().expect("outside directory must be created");
+    let kept = outside.path().join("keep");
+    std::fs::write(&kept, b"unrelated").expect("outside file must be written");
+    let mut expected = Vec::new();
+    for (root, prefix) in [
+        (fixture.repo.commondir().to_path_buf(), ADMIN_STAGING_PREFIX),
+        (fixture.path.clone(), CHECKOUT_STAGING_PREFIX),
+        (staging_root, CHECKOUT_STAGING_PREFIX),
+    ] {
+        let file = root.join(format!("{prefix}file"));
+        let link = root.join(format!("{prefix}link"));
+        std::fs::write(&file, b"unrelated").expect("staging file must be written");
+        std::os::unix::fs::symlink(outside.path(), &link).expect("staging link must be created");
+        expected.push(file.to_str().unwrap().to_owned());
+        expected.push(link.to_str().unwrap().to_owned());
+        assert_eq!(std::fs::read(&file).unwrap(), b"unrelated");
+        assert_eq!(std::fs::read_link(&link).unwrap(), outside.path());
+    }
+    expected.sort();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
+
+    let reported = result
+        .unrecovered_staged_paths
+        .iter()
+        .filter(|path| expected.contains(path))
+        .collect::<Vec<_>>();
+    assert_eq!(reported.len(), EXPECTED_UNRECOVERED_NON_DIRECTORY_STAGING_ENTRIES);
+    assert_eq!(reported, expected.iter().collect::<Vec<_>>());
+    assert!(result.recovered_staged_paths.is_empty());
+    assert_eq!(std::fs::read(&kept).unwrap(), b"unrelated");
+    for path in &expected {
+        assert!(std::fs::symlink_metadata(path).is_ok());
+    }
+}
+
+#[cfg(unix)]
 fn removal_identity(path: &Path) -> serde_json::Value {
     use std::os::unix::fs::MetadataExt;
 
@@ -895,7 +939,7 @@ fn prune_reports_unreadable_record_and_continues_recovery() {
 
 #[cfg(unix)]
 #[test]
-fn prune_reports_record_outside_remaining_worktree_parents() {
+fn prune_recovers_record_outside_remaining_worktree_parents() {
     let fixture = build_fixture("recorded-removal-outside-parent");
     let outside = tempfile::tempdir().expect("outside parent must be created");
     let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
@@ -906,16 +950,16 @@ fn prune_reports_record_outside_remaining_worktree_parents() {
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
 
-    assert!(result.recovered_staged_paths.is_empty());
-    assert!(result.unrecovered_staged_paths.contains(&removal.marker.to_str().unwrap().to_owned()));
-    assert!(removal.marker.exists());
-    assert!(staged.exists());
-    assert!(removal.staged_admin.exists());
+    assert_eq!(result.recovered_staged_paths, vec![removal.staging.to_str().unwrap().to_owned()]);
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(!removal.marker.exists());
+    assert!(!staged.exists());
+    assert!(!removal.staged_admin.exists());
 }
 
 #[cfg(unix)]
 #[test]
-fn prune_reports_admin_record_outside_remaining_worktree_parents() {
+fn prune_recovers_admin_record_outside_remaining_worktree_parents() {
     let fixture = build_fixture("recorded-admin-outside-parent");
     let outside = tempfile::tempdir().expect("outside parent must be created");
     let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
@@ -937,10 +981,13 @@ fn prune_reports_admin_record_outside_remaining_worktree_parents() {
 
     let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
 
-    assert!(result.recovered_staged_paths.is_empty());
-    assert!(result.unrecovered_staged_paths.contains(&marker.to_str().unwrap().to_owned()));
-    assert!(marker.exists());
-    assert!(removal.staged_admin.exists());
+    assert_eq!(
+        result.recovered_staged_paths,
+        vec![removal.staged_admin.to_str().unwrap().to_owned()]
+    );
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(!marker.exists());
+    assert!(!removal.staged_admin.exists());
 }
 
 #[cfg(unix)]

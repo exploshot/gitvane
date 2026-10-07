@@ -40,7 +40,6 @@ BROWSER_PROBE = Path(__file__).with_name('auto_fast_browser.js')
 REPOSITORY = Path(__file__).resolve().parents[2]
 RUN_TOKEN_ENV = 'GITVANE_E2E_RUN_TOKEN'
 RUN_TOKEN_BYTES = 16
-HOST_AUDIT_POLL_SECONDS = 0.1
 LINUX_PROC_START_FIELD = 19
 MAC_PS_IDENTITY_FIELDS = 7
 
@@ -194,13 +193,13 @@ def wait_for_bridge(bridge, token, process, deadline):
         if status is not None:
             raise RuntimeError(f'QA app exited before MCP readiness: {status}')
         try:
-            connection = bridge.connect(token)
+            connection = bridge.connect(token, deadline=deadline)
         except (ConnectionError, OSError):
-            time.sleep(POLL_SECONDS)
+            time.sleep(min(POLL_SECONDS, max(0, deadline - time.monotonic())))
             continue
         try:
             driver = bridge.Driver(connection)
-            driver.verify_repository(REPOSITORY)
+            driver.verify_repository(REPOSITORY, deadline=deadline)
             return connection, driver
         except BaseException:
             connection.close()
@@ -208,41 +207,31 @@ def wait_for_bridge(bridge, token, process, deadline):
     raise RuntimeError('QA app MCP bridge did not become ready within the fast budget')
 
 
-def stop_app(process):
-    if sys.platform == 'darwin':
-        if process.poll() is None:
-            process.terminate()
+def wait_for_process_group(process, pgid, deadline):
+    while True:
+        process.poll()
         try:
-            process.wait(timeout=SHUTDOWN_SECONDS)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=SHUTDOWN_SECONDS)
-        return
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        time.sleep(min(POLL_SECONDS, remaining))
+
+
+def stop_app(process, pgid):
     try:
-        os.killpg(process.pid, signal.SIGTERM)
+        os.killpg(pgid, signal.SIGTERM)
     except ProcessLookupError:
         pass
-    try:
-        process.wait(timeout=SHUTDOWN_SECONDS)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=SHUTDOWN_SECONDS)
-    try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        return
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return
-    deadline = time.monotonic() + SHUTDOWN_SECONDS
-    while time.monotonic() < deadline:
+    if wait_for_process_group(process, pgid, time.monotonic() + SHUTDOWN_SECONDS):
         try:
-            os.killpg(process.pid, 0)
+            os.killpg(pgid, signal.SIGKILL)
         except ProcessLookupError:
-            return
-        time.sleep(POLL_SECONDS)
-    raise RuntimeError('QA app process group remains after shutdown')
+            pass
+        wait_for_process_group(process, pgid, time.monotonic() + SHUTDOWN_SECONDS)
+    process.wait(timeout=SHUTDOWN_SECONDS)
 
 
 def run_ui(app_binary, home, port, deadline, termination):
@@ -259,28 +248,31 @@ def run_ui(app_binary, home, port, deadline, termination):
         if sys.platform.startswith('linux'):
             argv = ['dbus-run-session', '--', 'xvfb-run', '-a', *argv]
         process = None
+        pgid = None
         try:
             with termination.deferred():
                 process = subprocess.Popen(argv, cwd=REPOSITORY, env=environment,
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                            stderr=subprocess.DEVNULL, start_new_session=True)
+                pgid = process.pid
             termination.raise_if_pending()
             connection, driver = wait_for_bridge(bridge, token, process, deadline)
             try:
                 source = BROWSER_PROBE.read_text(encoding='utf8').strip()
-                ready = driver.request('execute_js', {'script': f'return await ({source})', 'windowLabel': 'main'})
+                ready = driver.request('execute_js', {'script': f'return await ({source})', 'windowLabel': 'main'},
+                                       deadline=deadline)
                 if not isinstance(ready, dict) or ready.get('ready') is not True:
                     raise RuntimeError('fast browser probe did not initialize')
                 args = json.dumps([SSH_HOST, SSH_USER, port, GUEST_FIXTURE_ROOT])
                 started = driver.request('execute_js', {
                     'script': f'return window.gitvaneFastProbe.start(...{args})', 'windowLabel': 'main',
-                })
+                }, deadline=deadline)
                 if not isinstance(started, dict) or started.get('kind') != 'pending':
                     raise RuntimeError('fast browser probe did not start')
                 while time.monotonic() < deadline:
                     result = driver.request('execute_js', {
                         'script': 'return window.gitvaneFastProbe.status()', 'windowLabel': 'main',
-                    })
+                    }, deadline=deadline)
                     if isinstance(result, dict) and result.get('kind') == 'complete':
                         assert_listing(result.get('listing'), GUEST_FIXTURE_ROOT, auto_fast.EXPECTED_FIXTURES)
                         if result.get('selected') != list(auto_fast.EXPECTED_FIXTURES):
@@ -288,14 +280,14 @@ def run_ui(app_binary, home, port, deadline, termination):
                         return result
                     if not isinstance(result, dict) or result.get('kind') != 'pending':
                         raise RuntimeError(f'fast browser probe failed: {result}')
-                    time.sleep(POLL_SECONDS)
+                    time.sleep(min(POLL_SECONDS, max(0, deadline - time.monotonic())))
                 raise RuntimeError('fast browser probe exceeded its budget')
             finally:
                 connection.close()
         finally:
             if process is not None:
                 with termination.deferred():
-                    stop_app(process)
+                    stop_app(process, pgid)
 
 
 def audit_container(name, deadline):
@@ -344,58 +336,11 @@ def scan_runner_processes(token):
     raise RuntimeError(f'unsupported host process audit platform: {sys.platform}')
 
 
-def signal_runner_process(identity, token, signum):
-    if sys.platform.startswith('linux'):
-        if not callable(getattr(os, 'pidfd_open', None)) or not callable(getattr(signal, 'pidfd_send_signal', None)):
-            raise RuntimeError('Linux pidfd signaling is unavailable for E2E process cleanup')
-        try:
-            descriptor = os.pidfd_open(identity.pid)
-        except ProcessLookupError:
-            return
-        try:
-            if identity not in scan_runner_processes(token):
-                return
-            try:
-                signal.pidfd_send_signal(descriptor, signum)
-            except ProcessLookupError:
-                return
-        finally:
-            os.close(descriptor)
-        return
-    raise RuntimeError('identity-bound process signaling is unavailable on this host')
-
-
-def audit_host_processes(token, deadline):
-    if sys.platform == 'darwin':
-        orphans = scan_runner_processes(token)
-        if orphans:
-            raise HostProcessOrphans(orphans)
-        return []
-    observed = set()
-
-    def owned_processes():
-        found = set(scan_runner_processes(token))
-        observed.update(found)
-        return found
-
-    owned_processes()
-    for identity in owned_processes():
-        signal_runner_process(identity, token, signal.SIGTERM)
-    if observed:
-        remaining = owned_processes()
-        grace_deadline = min(deadline, time.monotonic() + SHUTDOWN_SECONDS)
-        while remaining and time.monotonic() < grace_deadline:
-            time.sleep(min(HOST_AUDIT_POLL_SECONDS, grace_deadline - time.monotonic()))
-            remaining = owned_processes()
-        for identity in remaining & owned_processes():
-            signal_runner_process(identity, token, signal.SIGKILL)
-        remaining = owned_processes()
-        while remaining and time.monotonic() < deadline:
-            time.sleep(min(HOST_AUDIT_POLL_SECONDS, deadline - time.monotonic()))
-            remaining = owned_processes()
-        if remaining:
-            raise RuntimeError(f'E2E host processes survived cleanup: {sorted(observed)}; remaining: {sorted(remaining)}')
-    return [f'process:{pid}' for pid in sorted({identity.pid for identity in observed})]
+def audit_host_processes(token):
+    orphans = scan_runner_processes(token)
+    if orphans:
+        raise HostProcessOrphans(orphans)
+    return []
 
 
 def remove_container(name, deadline):
@@ -515,7 +460,7 @@ def run_fast_owned(fixture_binary, app_binary, image, termination, token):
                     else:
                         containers = audit_container(name, cleanup_deadline)
                 finally:
-                    processes = audit_host_processes(token, cleanup_deadline)
+                    processes = audit_host_processes(token)
                 orphans = containers + processes
     elapsed = time.monotonic() - started
     assert_acceptance(manifests, elapsed, orphans)

@@ -12,6 +12,7 @@ import GcConflictFileRow from '@/components/molecules/GcConflictFileRow.vue'
 import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEditor.vue'
 import GcConflictSidePane from '@/components/molecules/GcConflictSidePane.vue'
 import type { ConflictHunkText } from '@/composables/useConflicts'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import {
   CONFLICT_COPY, CONFLICT_LAYOUT, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_LABEL_OFFSET, HUNK_STEP,
 } from '@/constants/conflict'
@@ -36,6 +37,11 @@ const {
   conflicts, rows, loadState, error, selectedPath, selectedRow, selectedHunkIndex, choices,
   mergedText, resolvedCount, unresolvedCount, ancestorVisible, submitting, submitError, canSubmit,
 } = storeToRefs(store)
+useBackgroundStatusTask({
+  kind: 'component-progress', active: () => loadState.value === 'loading' && props.repoPath !== null,
+  repoPath: () => props.repoPath, subject: () => CONFLICT_COPY.loading,
+  failure: () => error.value?.message ?? null,
+})
 
 const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT
   && (props.rebaseRequest !== null || props.mergeRequest !== null))
@@ -111,11 +117,11 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
       </aside>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <p v-if="loadState === 'idle'" data-conflict-idle class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.idle }}</p>
-        <p v-else-if="loadState === 'loading'" role="status" data-conflict-loading class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.loading }}</p>
         <div v-else-if="loadState === 'error'" role="alert" data-conflict-error class="p-gc-12 text-gc-13 text-red">
           <p>{{ CONFLICT_COPY.errorHeading }}</p>
           <p v-if="error">{{ error.code }}: {{ error.message }}</p>
         </div>
+        <div v-else-if="loadState === 'loading'" />
         <p v-else-if="readyToContinue" role="status" data-conflict-ready class="p-gc-12 text-gc-13 text-green">
           {{ rebaseRequest !== null ? CONFLICT_COPY.readyRebase : CONFLICT_COPY.readyMerge }}
         </p>

@@ -11,6 +11,7 @@ import { isDiffFileSummaryArray, useDiffFileStats } from '@/composables/useDiffF
 import type { PathDiffFileStats } from '@/composables/useDiffFileStats'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { fuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
@@ -50,7 +51,6 @@ const historyPurge = useHistoryPurgeStore()
 const repository = useRepositoryStore()
 const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage']; ignoreFile: [path: string] }>()
 const bulkPending = computed(() => props.stagingBatch?.pending === true)
-const bulkProgress = computed(() => props.stagingBatch?.progress ?? null)
 const bulkFailures = computed(() => props.stagingBatch?.failures ?? [])
 const query = computed({ get: () => props.query, set: value => emit('update:query', value) })
 const comparisons: WorkingComparison[] = ['workdirToIndex', 'indexToHead']
@@ -63,6 +63,9 @@ const peerEntries = shallowRef<DiffFileSummary[]>([])
 const peerLoading = ref(false)
 const peerSettled = ref(false)
 const peerError = ref<string | null>(null)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => peerLoading.value,
+  repoPath: () => props.repoPath, subject: () => copy.loading,
+  identityKey: () => peerComparison.value, failure: () => peerError.value })
 const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.target === diffTargetKey(props.target))
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 const peerCounts = useDiffFileStats()
@@ -215,9 +218,6 @@ onScopeDispose(() => { generation += 1 })
 <template>
   <div class="working-changes-lists" data-working-changes-lists @keydown="onSelectedFileShortcut">
     <GcFileSearch v-model="query" :matched="matched" :total="total" />
-    <p v-if="bulkProgress" role="status" class="changes-bulk-progress">
-      {{ STAGING_COPY.progress(bulkProgress.verb === 'stage' ? STAGING_COPY.staging : STAGING_COPY.unstaging, bulkProgress.current, bulkProgress.total) }}
-    </p>
     <div v-if="bulkFailures.length > 0" role="alert" class="changes-bulk-failures">
       <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
       <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
@@ -229,7 +229,6 @@ onScopeDispose(() => { generation += 1 })
           <GcIcon :name="expanded[group.comparison] ? 'chevronDown' : 'chevronRight'" aria-hidden="true" size="utility" />
           <span>{{ group.title }}</span>
           <span class="changes-count">{{ group.total }}</span>
-          <span v-if="group.loading" class="changes-loading">{{ copy.loading }}</span>
         </button>
         <button v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</button>
         <button v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</button>
@@ -264,7 +263,6 @@ onScopeDispose(() => { generation += 1 })
 
 <style scoped>
 .working-changes-lists { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
-.changes-bulk-progress { flex: none; padding: var(--gc-size-5) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx2); font-size: var(--gc-size-11); }
 .changes-bulk-failures { flex: none; padding: var(--gc-size-5) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-red); font-size: var(--gc-size-11); }
 .changes-group { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .changes-group.collapsed { flex: none; }
@@ -276,7 +274,6 @@ onScopeDispose(() => { generation += 1 })
 .changes-bulk-action-unstage { color: var(--gc-red); }
 .changes-bulk-action:disabled { cursor: not-allowed; border-color: var(--gc-bd); color: var(--gc-tx3); }
 .changes-count { color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.changes-loading { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .changes-files { flex: 1; min-height: 0; overflow: auto; }
 .changes-virtual-space { position: relative; }
 .changes-virtual-row { position: absolute; inset-inline: 0; }

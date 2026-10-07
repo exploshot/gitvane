@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import {
@@ -37,6 +38,14 @@ const security = computed(() => {
   if (data.findings.length > 0) return 'invalid'
   return 'clear'
 })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => store.detail.status === 'loading',
+  subject: () => COPY.securityLoading, identityKey: () => store.selection?.scope.selectionId ?? null,
+  failure: () => store.detail.message })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => store.comparison.status === 'loading',
+  subject: () => COPY.comparisonLoading, identityKey: () => store.selection?.scope.selectionId ?? null,
+  failure: () => store.comparison.message })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => store.corpus.status === 'loading',
+  subject: () => COPY.corpusLoading, failure: () => store.corpus.message })
 const sections = computed(() => {
   const selected = identity.value
   return selected === null ? null : dependencyDefinitionSections(selected, insight.value)
@@ -157,11 +166,11 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         {{ COPY.security }}
       </h3>
       <p
+        v-if="security !== 'loading'"
         role="status"
         data-security-status
         :data-state="security"
         :class="DEPENDENCY_STATUS_CLASSES[security]"
-        :aria-busy="security === 'loading'"
         class="flex items-start gap-gc-6 leading-gc-description"
       >
         <GcIcon :name="DEPENDENCY_DETAIL_ICONS[security]" />
@@ -377,6 +386,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
           {{ COPY.compare }}
         </button>
         <p
+          v-if="store.comparison.status !== 'loading'"
           role="status"
           class="flex items-center gap-gc-6"
         >
@@ -431,6 +441,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
           {{ COPY.corpusStatus }}
         </button>
         <p
+          v-if="store.corpus.status !== 'loading'"
           role="status"
           class="flex items-center gap-gc-6"
         >

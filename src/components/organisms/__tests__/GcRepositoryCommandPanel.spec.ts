@@ -29,7 +29,7 @@ describe('repository command panels', () => {
     const wrapper = setup()
     await wrapper.get('[data-ui="repo.command.push"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('.command-panel').text()).toContain(copy.loadingBranches)
+    expect(wrapper.get('.command-panel').text()).not.toMatch(/Loading branches/i)
     expect(wrapper.get('.command-panel').text()).not.toContain(copy.detached)
 
     const repository = useRepositoryStore()

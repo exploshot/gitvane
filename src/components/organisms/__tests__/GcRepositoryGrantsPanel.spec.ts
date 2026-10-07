@@ -1,8 +1,10 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia } from 'pinia'
 
 import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
 import { REPOSITORY_GRANTS_COPY } from '@/constants/repositoryGrants'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
 const { listRepositoryGrants, revokeRepositoryGrant, openRepository } = vi.hoisted(() => ({
@@ -20,10 +22,22 @@ const EXPECTED_GRANT_COUNT = 2
 const IPC_ERROR: IpcError = { code: 'ipc', message: 'refused' }
 
 function mountPanel() {
-  return mount(GcRepositoryGrantsPanel, { global: { stubs: { teleport: true } } })
+  return mount(GcRepositoryGrantsPanel, { global: { plugins: [createPinia()], stubs: { teleport: true } } })
 }
 
 describe('GcRepositoryGrantsPanel', () => {
+  it('tracks one grant listing without rendering an inline loading note', async () => {
+    let finish!: (value: unknown) => void
+    listRepositoryGrants.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountPanel()
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.filter(task => task.subject === REPOSITORY_GRANTS_COPY.loading)).toHaveLength(1)
+    expect(wrapper.find('[data-ui="repo.grants.loading"]').exists()).toBe(false)
+    finish({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+    await flushPromises()
+    expect(tasks.tasks.filter(task => task.subject === REPOSITORY_GRANTS_COPY.loading)).toHaveLength(0)
+  })
+
   it('shows unreadable-record recovery alongside usable grants without granting access', async () => {
     listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A, GRANT_B], unreadableCount: 2 } })
     const wrapper = mountPanel()

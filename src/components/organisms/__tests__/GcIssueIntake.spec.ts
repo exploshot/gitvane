@@ -69,6 +69,37 @@ it('loads the OAuth-connected remote provider issues without a tracker project k
   expect(ipc.openProviderIssueInBrowser).toHaveBeenCalledWith(repository, issue.number)
 })
 
+it('shows a pending provider link as one Background job without inline loading copy', async () => {
+  const path = '/repos/next-git-gui'
+  let finish!: (value: { status: 'ok'; data: { resolution: { kind: 'resolved'; repository: typeof linked }; unrecognizedRemotes: []; unconnectedHosts: [] } }) => void
+  ipc.resolveRepositoryProviderLink.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+  await flushPromises()
+
+  const tasks = useBackgroundTasksStore()
+  expect(tasks.tasks.filter(task => task.subject === copy.linkLoading)).toHaveLength(1)
+  expect(wrapper.text()).not.toContain(copy.loading)
+  finish({ status: 'ok', data: { resolution: { kind: 'resolved', repository: linked }, unrecognizedRemotes: [], unconnectedHosts: [] } })
+  await flushPromises()
+  expect(tasks.tasks.filter(task => task.subject === copy.linkLoading)).toHaveLength(0)
+})
+
+it('tracks a pending tracker read once while its link lookup completes', async () => {
+  const path = '/repos/next-git-gui'
+  let finish!: (value: { status: 'ok'; data: { bindings: []; lookupFailures: [] } }) => void
+  ipc.getIssueTrackerBindings.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  mount(GcIssueIntake, { props: { repoPath: path } })
+  await flushPromises()
+
+  const tasks = useBackgroundTasksStore()
+  expect(tasks.tasks.filter(task => task.repoPath === path)).toEqual([
+    expect.objectContaining({ kind: 'issues', subject: copy.youtrack }),
+  ])
+  finish({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
+  await flushPromises()
+  expect(tasks.tasks.filter(task => task.repoPath === path)).toHaveLength(0)
+})
+
 it('shows the connect state for an unbound YouTrack source', async () => {
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()

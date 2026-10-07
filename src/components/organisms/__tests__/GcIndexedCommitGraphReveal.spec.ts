@@ -359,7 +359,8 @@ it('shows the known full track before ingestion and hydrates a scrubbed skeleton
   await surface.trigger('scroll')
   await vi.advanceTimersByTimeAsync(80)
   const priorScroll = surface.element.scrollTop
-  expect(wrapper.get(`[data-index-row="${OLD_POSITION}"]`).attributes('aria-label')).toBe('Loading commit')
+  expect(wrapper.get(`[data-index-row="${OLD_POSITION}"]`).attributes('aria-busy')).toBe('true')
+  expect(wrapper.get(`[data-index-row="${OLD_POSITION}"]`).text()).toBe('')
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
   expect(commands.getCommitRange).not.toHaveBeenCalled()
   indexedCount = OLD_POSITION + 100

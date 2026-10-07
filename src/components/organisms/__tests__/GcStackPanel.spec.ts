@@ -37,6 +37,7 @@ import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stac
 import { STACK_OUTCOME_LABELS, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
 import { UI_LOCALE } from '@/constants/locale'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useStacksStore } from '@/stores/stacks'
 import { useToastStore } from '@/stores/toasts'
@@ -387,7 +388,7 @@ function panel(tips: ReadonlyMap<string, string> = liveTips()) {
     props: { repoPath },
     global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true, Teleport: true } },
   })
-  return { wrapper, store: stacks, toasts: useToastStore(pinia), providers: useProvidersStore(pinia), repository: useRepositoryStore(pinia) }
+  return { wrapper, store: stacks, tasks: useBackgroundTasksStore(pinia), toasts: useToastStore(pinia), providers: useProvidersStore(pinia), repository: useRepositoryStore(pinia) }
 }
 
 function stackRows(wrapper: ReturnType<typeof panel>['wrapper']) {
@@ -2497,16 +2498,18 @@ describe('stack QA regressions', () => {
     expect(mockCommands.openChangeRequestInBrowser).toHaveBeenCalledWith('connected-account', 'gitvane/ngg', 17)
   })
 
-  it('shows loading and a retry when branch detail IPC fails', async () => {
+  it('tracks one branch detail task without inline loading and offers a retry on failure', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     let resolveRead!: (value: ReturnType<typeof ipcFailure>) => void
     mockCommands.readStackBranchSummaries.mockImplementation(() => new Promise((resolve) => { resolveRead = resolve }))
-    const { wrapper } = panel(liveTips([stack]))
+    const { wrapper, tasks } = panel(liveTips([stack]))
     await flushPromises()
-    expect(wrapper.get('[data-stack-row-loading]').text()).toBe(STACK_ROW_COPY.branchDetailsLoading)
+    expect(wrapper.find('[data-stack-row-loading]').exists()).toBe(false)
+    expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.branchDetailsLoading)).toHaveLength(1)
     resolveRead(ipcFailure())
     await flushPromises()
+    expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.branchDetailsLoading)).toHaveLength(0)
     expect(wrapper.get('[data-stack-row-load-error]').text()).toContain(STACK_ROW_COPY.branchDetailsError)
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
       branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_A_SHA,
@@ -2517,6 +2520,55 @@ describe('stack QA regressions', () => {
     await wrapper.get('[data-stack-row-load-error] button').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
+  })
+
+  it('tracks one branch reconciliation without inline checking copy', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    let finish!: (value: ReturnType<typeof ok>) => void
+    mockCommands.reconcileStack.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const { wrapper, tasks } = panel(liveTips([stack]))
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    await vi.waitFor(() => expect(mockCommands.reconcileStack).toHaveBeenCalledTimes(1))
+    expect(begin.mock.calls.filter(([start]) => start.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(STACK_ROW_COPY.checkingStates)
+    const task = tasks.tasks.find(item => item.subject === STACK_ROW_COPY.checkingStates)
+    expect(task).toBeDefined()
+    finish(ok(stack.nodes.map(node => ({ branchName: node.branchName, outcome: { kind: 'inSync' as const } }))))
+    await flushPromises()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
+  it('tracks a reconciliation retry from failure through its pending request', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.reconcileStack.mockResolvedValueOnce(ipcFailure())
+    const { wrapper, store, tasks } = panel(liveTips([stack]))
+    await flushPromises()
+    expect(store.stateFor(repoPath).reconciliationErrors[stack.id]?.message).toBe(RAW_IPC_MESSAGE)
+    expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+
+    let finish!: (value: ReturnType<typeof ok>) => void
+    mockCommands.reconcileStack.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const begin = vi.spyOn(tasks, 'begin')
+    const retry = store.reconcile(repoPath, stack)
+    expect(mockCommands.reconcileStack).toHaveBeenCalledTimes(2)
+    expect(store.stateFor(repoPath).reconciliationPending[stack.id]).toBe(true)
+    expect(store.stateFor(repoPath).reconciliationErrors[stack.id]).toBeUndefined()
+    expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+    expect(begin.mock.calls.filter(([start]) => start.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+
+    finish(ok(stack.nodes.map(node => ({ branchName: node.branchName, outcome: { kind: 'inSync' as const } }))))
+    await retry
+    await flushPromises()
+    expect(store.stateFor(repoPath).reconciliationPending[stack.id]).toBeUndefined()
+    expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(0)
+    expect(begin.mock.calls.filter(([start]) => start.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+    wrapper.unmount()
   })
 
 })

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { INDEX_COPY } from '@/constants/indexedHistory'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
@@ -44,7 +43,6 @@ const listRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = useScrollbarWidth(listRef)
 const knownClean = computed(() => loadState.value === 'ready' && valid.value && clean.value && stagingError.value === null && !stagingBatch.value.pending)
 const bulkPending = computed(() => stagingBatch.value.pending)
-const bulkProgress = computed(() => stagingBatch.value.progress)
 const bulkFailures = computed(() => stagingBatch.value.failures)
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 
@@ -128,9 +126,6 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     @keydown="onSelectedFileShortcut"
   >
     <p v-if="stagingError && status !== null" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.message }}</p>
-      <p v-if="bulkProgress" role="status" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-tx2">
-        {{ STAGING_COPY.progress(bulkProgress.verb === 'stage' ? STAGING_COPY.stage : STAGING_COPY.unstage, bulkProgress.current, bulkProgress.total) }}
-      </p>
       <div v-if="bulkFailures.length > 0" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">
         <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
         <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
@@ -187,11 +182,11 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     </template>
     <div v-else data-ui="working-tree-notice" class="min-h-0 flex-1 overflow-y-auto">
       <GcEmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
-      <GcEmptyState v-else-if="loadState === 'loading'" icon="clock" :line="REPOSITORY_COPY.loading" />
+      <div v-else-if="loadState === 'loading'" />
       <div v-else-if="loadState === 'error'" role="alert">
         <GcEmptyState icon="failed" :line="REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
       </div>
-      <GcEmptyState v-else-if="status === null && stagingError === null" icon="clock" :line="INDEX_COPY.loadingStatus" />
+      <div v-else-if="status === null && stagingError === null" />
       <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="stagingError?.message ?? SHELL_COPY.invalidDto" />
     </div>
   </section>

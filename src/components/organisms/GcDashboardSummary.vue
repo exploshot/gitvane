@@ -20,12 +20,12 @@ const readyCount = computed(() => rows.value.filter(row => row.phase === 'ready'
 const unavailableCount = computed(() => rows.value.filter(row => row.phase !== 'ready' || row.summary === null).length)
 const attentionCount = computed(() => new Set(items.value.map(item => item.repoPath)).size)
 const attentionValue = computed(() => !hasStatus.value || (attentionCount.value === 0 && !valid.value) ? copy.unknown : String(attentionCount.value))
-const attentionDetail = computed(() => refreshing.value ? copy.checking : valid.value ? copy.currentStatus
+const attentionDetail = computed(() => refreshing.value ? copy.unknown : valid.value ? copy.currentStatus
   : copy.partialStatus(unavailableCount.value, rows.value.length))
 
 function reviewSummary(bucket: PrInboxBucket) {
   const page = pages.value[bucket]
-  if (page === null) return { value: copy.unknown, detail: loading.value || syncing.value ? copy.updating : copy.unavailable }
+  if (page === null) return { value: copy.unknown, detail: loading.value || syncing.value ? copy.unknown : copy.unavailable }
   const coverage = page.accounts.filter(account => account.bucket === null || account.bucket === bucket)
   const incomplete = error.value !== null || syncError.value !== null || coverage.length === 0 || coverage.some(account => account.state.kind !== 'complete'
     || (bucket === 'reviewRequested' && (account.teamMembership?.kind === 'unavailable' || account.teamMembership?.kind === 'refreshFailed')))
@@ -34,7 +34,7 @@ function reviewSummary(bucket: PrInboxBucket) {
   const moreAvailable = page.truncated || available > count
   const limited = moreAvailable || incomplete
   const value = count === 0 && limited ? copy.unknown : limited ? copy.more(count) : String(count)
-  const detail = loading.value || syncing.value ? copy.updating : incomplete ? copy.partialCache : moreAvailable ? copy.moreCached : copy.cached
+  const detail = incomplete ? copy.partialCache : moreAvailable ? copy.moreCached : copy.cached
   return { value, detail }
 }
 

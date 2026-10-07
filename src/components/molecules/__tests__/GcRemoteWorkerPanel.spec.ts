@@ -3,9 +3,71 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 import GcRemoteWorkerPanel from '@/components/molecules/GcRemoteWorkerPanel.vue'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
-import { WORKER_COPY } from '@/constants/remoteWorkers'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { WORKER_COPY, workerOutcomeLabel } from '@/constants/remoteWorkers'
+import type { RemoteWorkerOutcome } from '@/types/generated/bindings'
 
 beforeEach(() => { setActivePinia(createPinia()) })
+it('tracks one private channel wait without inline progress', async () => {
+  const workers = useRemoteWorkersStore()
+  vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
+  const tasks = useBackgroundTasksStore()
+  const begin = vi.spyOn(tasks, 'begin')
+  const settle = vi.spyOn(tasks, 'settle')
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
+  expect(begin.mock.calls.filter(([start]) => start.subject === WORKER_COPY.waiting)).toHaveLength(1)
+  expect(wrapper.text()).not.toContain(WORKER_COPY.waiting)
+  const task = tasks.tasks.find(item => item.subject === WORKER_COPY.waiting)
+  workers.subscriptionReady()
+  await flushPromises()
+  expect(settle).toHaveBeenCalledWith(task?.id)
+  expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+})
+
+it('renders an invalid worker frame without owning its background task', async () => {
+  const workers = useRemoteWorkersStore()
+  vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
+  workers.subscriptionReady()
+  workers.runs.repo = {
+    origin: { endpoint: 'repo', sessionId: 'session', incarnation: 'incarnation', grantId: 'grant' },
+    leaseId: '0123456789abcdef0123456789abcdef', sequence: 1, logs: [], bytes: 0,
+    truncated: false, outcome: null, error: null,
+  }
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
+  expect(useBackgroundTasksStore().tasks.some(task => task.subject === WORKER_COPY.running)).toBe(false)
+
+  workers.runs.repo!.error = WORKER_COPY.invalid
+  await flushPromises()
+
+  expect(workers.runs.repo?.outcome).toBeNull()
+  expect(wrapper.get('[role="alert"]').text()).toContain(WORKER_COPY.invalid)
+  wrapper.unmount()
+})
+
+it.each([
+  { kind: 'launchFailed' },
+  { kind: 'signaled', signal: 9 },
+  { kind: 'fenced' },
+  { kind: 'exited', code: 1 },
+] satisfies RemoteWorkerOutcome[])('renders worker outcome $kind without settling a task', async outcome => {
+  const workers = useRemoteWorkersStore()
+  vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
+  workers.subscriptionReady()
+  workers.runs.repo = {
+    origin: { endpoint: 'repo', sessionId: 'session', incarnation: 'incarnation', grantId: 'grant' },
+    leaseId: '0123456789abcdef0123456789abcdef', sequence: 1, logs: [], bytes: 0,
+    truncated: false, outcome: null, error: null,
+  }
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
+  expect(useBackgroundTasksStore().tasks.some(task => task.subject === WORKER_COPY.running)).toBe(false)
+
+  workers.runs.repo!.outcome = outcome
+  await flushPromises()
+
+  expect(wrapper.get('[role="status"]').text()).toBe(workerOutcomeLabel(outcome))
+  wrapper.unmount()
+})
+
 it('keeps launch disabled before channel readiness and renders worker text without HTML', async () => {
   const store = useRemoteWorkersStore()
   vi.spyOn(store, 'loadProfiles').mockResolvedValue(undefined)

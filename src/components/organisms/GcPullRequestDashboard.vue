@@ -26,7 +26,6 @@ const props = defineProps<{ repository: ProviderRepository; repoPath?: string | 
 
 const store = usePullRequestDashboardStore()
 const { filter, activeView, sort, syncState, syncError, freshness, syncUnsupported, syncStatus } = storeToRefs(store)
-
 const searchDraft = ref('')
 const debouncedSearch = useDebouncedFn((value: string) => { store.setSearchQuery(value) }, PR_SEARCH_DEBOUNCE_MS)
 

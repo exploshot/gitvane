@@ -11,6 +11,9 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import { DiffRowHeights } from '@/composables/diffRowHeights'
 import { findDiffAnchorIndex, useDiffViewport, visibleDiffRows } from '@/composables/useDiffViewport'
 import { useDiffLineSelection } from '@/composables/useDiffLineSelection'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { diffSyntaxLanguage, visibleWordEmphasis } from '@/composables/diffPresentation'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
@@ -31,6 +34,27 @@ defineSlots<{
 const lineSelection = useDiffLineSelection(toRef(props, 'hunks'), toRef(props, 'contextKey'))
 watch(() => props.selectionDisabled, disabled => { if (disabled) lineSelection.clearAll() }, { flush: 'sync' })
 const { spans, preparing, rowCount } = useDiffViewport(toRef(props, 'hunks'), toRef(props, 'mode'), toRef(props, 'contextKey'), toRef(props, 'gaps'))
+useBackgroundStatusTask({ kind: 'component-progress', active: () => preparing.value,
+  subject: () => DIFF_VIEWPORT_COPY.preparing, identityKey: () => props.contextKey })
+const backgroundTasks = useBackgroundTasksStore()
+const gapTasks = new Map<string, BackgroundTaskId>()
+watch(() => props.gaps.map(gap => ({ key: JSON.stringify([props.contextKey, gap.id]), loading: gap.loading, error: gap.error })), gaps => {
+  const current = new Map(gaps.map(gap => [gap.key, gap]))
+  for (const [key, id] of gapTasks) {
+    const gap = current.get(key)
+    if (gap?.loading === true) continue
+    if (gap === undefined) backgroundTasks.abandon(id)
+    else if (gap.error !== null) backgroundTasks.fail(id, gap.error, null)
+    else backgroundTasks.settle(id)
+    gapTasks.delete(key)
+  }
+  for (const gap of gaps) {
+    if (gap.loading && !gapTasks.has(gap.key)) {
+      gapTasks.set(gap.key, backgroundTasks.begin({ kind: 'component-progress', subject: DIFF_CONTEXT_COPY.loading,
+        identityKey: gap.key }))
+    }
+  }
+}, { immediate: true, flush: 'sync' })
 const viewport = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const height = ref<number>(DIFF_VIEWPORT.initialHeight)
@@ -215,7 +239,7 @@ watch(() => props.scrollContainer, (container, previous) => {
   if (container !== null) observer?.observe(container)
   syncExternalScroll()
 }, { immediate: true, flush: 'post' })
-onBeforeUnmount(() => { disposed = true; cancelMeasurements(); observer?.disconnect(); rowObserver?.disconnect(); observed.clear(); props.scrollContainer?.removeEventListener('scroll', syncExternalScroll) })
+onBeforeUnmount(() => { disposed = true; for (const id of gapTasks.values()) backgroundTasks.abandon(id); gapTasks.clear(); cancelMeasurements(); observer?.disconnect(); rowObserver?.disconnect(); observed.clear(); props.scrollContainer?.removeEventListener('scroll', syncExternalScroll) })
 function onScroll(event: Event): void { if (props.scrollContainer === null) scrollTop.value = (event.target as HTMLElement).scrollTop }
 function matchesExpandedLine(line: DiffLine | null): boolean {
   const active = props.activeLine
@@ -257,7 +281,6 @@ watch(() => props.activeLine, (line) => {
   <div ref="viewport" class="diff-viewport" :class="{ bounded, external: scrollContainer !== null }" role="region" :aria-label="DIFF_VIEWPORT_COPY.region" :aria-busy="preparing" tabindex="0"
     :style="{ '--diff-row-height': `${DIFF_VIEWPORT.rowHeight}px`, '--diff-header-height': `${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight}px`, '--diff-initial-height': `${DIFF_VIEWPORT.initialHeight}px`, ...(bounded ? { height: `${Math.min(DIFF_VIEWPORT.initialHeight, preparing ? DIFF_VIEWPORT.initialHeight : contentHeight)}px` } : {}) }"
     @scroll="onScroll">
-    <p v-if="preparing" role="status" class="diff-preparing p-gc-12 text-tx3" :style="{ top: `${scrollTop}px` }">{{ DIFF_VIEWPORT_COPY.preparing }}</p>
     <div v-if="!preparing && pinnedHeader !== null" class="diff-sticky" aria-hidden="true" data-diff-sticky :style="{ top: `${pinnedHeader.top}px` }">{{ pinnedHeader.text }}</div>
     <div class="diff-content" :style="{ height: `${contentHeight}px` }">
       <template v-for="row in rows" :key="row.index">
@@ -273,7 +296,7 @@ watch(() => props.activeLine, (line) => {
           <GcTooltip v-if="row.gap.allowDown && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.below">
             <button type="button" data-context-down :aria-label="DIFF_CONTEXT_COPY.below" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')"><GcIcon name="chevronDown" aria-hidden="true" /></button>
           </GcTooltip>
-          <span>{{ row.gap.loading ? DIFF_CONTEXT_COPY.loading : row.gap.count > 0 ? `${row.gap.count} ${DIFF_CONTEXT_COPY.unchanged}` : DIFF_CONTEXT_COPY.allShown }}</span>
+          <span v-if="!row.gap.loading">{{ row.gap.count > 0 ? `${row.gap.count} ${DIFF_CONTEXT_COPY.unchanged}` : DIFF_CONTEXT_COPY.allShown }}</span>
           <button v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</button>
           <span v-if="row.gap.error" role="alert" class="context-error">{{ row.gap.error }}</span>
         </div>
@@ -322,7 +345,6 @@ watch(() => props.activeLine, (line) => {
 
 <style scoped>
 .diff-viewport { min-width: 0; min-height: 0; height: 100%; overflow: auto; position: relative; overflow-anchor: none; }
-.diff-preparing { position: absolute; left: 0; z-index: 3; background: var(--gc-bg); }
 .diff-sticky { position: absolute; left: 0; width: 100%; z-index: 2; pointer-events: none; height: var(--diff-header-height); padding: 0 var(--gc-size-12); background-color: var(--gc-panel); background-image: linear-gradient(var(--gc-diff-hunk-bg), var(--gc-diff-hunk-bg)); color: var(--gc-diff-hunk); font: var(--gc-size-12)/var(--diff-header-height) var(--gc-font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .bounded { max-height: var(--diff-initial-height); }
 .external { height: auto; flex: none; overflow-x: auto; overflow-y: hidden; }

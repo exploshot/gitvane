@@ -5,12 +5,18 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import { useToastStore } from '@/stores/toasts'
 
 const providers = useProvidersStore()
+useBackgroundStatusTask({
+  kind: 'component-progress', active: () => providers.accountsLoading,
+  subject: () => copy.restoringAccounts,
+  failure: () => providers.error,
+})
 const toasts = useToastStore()
 
 watch(() => providers.error, (error) => {
@@ -44,7 +50,6 @@ onMounted(() => { void providers.loadAccounts() })
     <h1 class="page-heading">{{ copy.title }}</h1>
     <div class="provider-content" data-ui="provider.content" style="overflow: hidden;">
       <GcLocalPullRequests />
-      <p v-if="providers.accountsLoading" class="provider-loading" role="status" data-ui="provider.accounts-loading">{{ copy.restoringAccounts }}</p>
       <section v-if="providers.unavailable.length" class="provider-unavailable" role="status">
         <h2>{{ copy.unavailableAccount }}</h2>
         <div v-for="entry in providers.unavailable" :key="entry.connectionId">
@@ -66,6 +71,5 @@ onMounted(() => { void providers.loadAccounts() })
 .provider-content { display: flex; flex-direction: column; flex: 1; gap: var(--gc-island-gap); min-height: 0; }
 .provider-intro { padding: var(--gc-size-24); color: var(--gc-tx3); font-size: var(--gc-size-13); }
 .provider-unavailable { border: var(--gc-size-1) solid var(--gc-bd); border-left: var(--gc-size-3) solid var(--gc-ac); border-radius: var(--gc-size-8); padding: var(--gc-size-12) var(--gc-size-16); font-size: var(--gc-size-13); overflow-wrap: anywhere; }
-.provider-loading { padding: var(--gc-size-4); color: var(--gc-tx3); font-size: var(--gc-size-13); }
 h2 { font-size: var(--gc-size-14); font-weight: 650; }
 </style>

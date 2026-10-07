@@ -57,7 +57,7 @@ describe('GcSettingsEngine', () => {
     mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
     const { wrapper, repository } = mountEngine({ branches: [], branchesLoaded: false })
     await flushPromises()
-    expect(wrapper.get('[data-settings-engine-branch]').text()).toBe(SETTINGS_ENGINE_COPY.branchLoading)
+    expect(wrapper.find('[data-settings-engine-branch]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.detached)
 
     repository.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }

@@ -16,9 +16,7 @@ function retry(): void {
     <div v-if="loadState === 'idle'" class="flex flex-1 items-center justify-center text-gc-12_5 text-tx3">
       {{ REPOSITORY_COPY.idle }}
     </div>
-    <div v-else-if="loadState === 'loading'" class="flex flex-1 items-center justify-center text-gc-12_5 text-tx3">
-      {{ REPOSITORY_COPY.loading }}
-    </div>
+    <div v-else-if="loadState === 'loading'" class="flex flex-1" />
     <div v-else-if="graphLoadError !== null || loadState === 'error' && branchLoadError === null" role="alert" class="flex flex-1 items-center justify-center text-red">
       <div class="max-w-full px-gc-8 text-center">
         <p class="font-medium">{{ graphLoadError === null ? REPOSITORY_COPY.errorHeading : REPOSITORY_COPY.graphErrorHeading }}</p>

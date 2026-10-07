@@ -10,6 +10,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { isPrInboxChangedEvent, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
 import { relativeShort } from '@/composables/useRelativeTime'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { DASHBOARD_PR_BUCKETS, DASHBOARD_PR_COPY as copy } from '@/constants/dashboardPullRequests'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
@@ -27,6 +28,10 @@ const inbox = usePullRequestInboxStore()
 const shell = useShellStore()
 const { accounts } = storeToRefs(providers)
 const { pages, loading, syncing, error, syncError, eventError } = storeToRefs(store)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
+  subject: () => copy.loading, failure: () => error.value })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => syncing.value,
+  subject: () => copy.refreshing, failure: () => syncError.value })
 const accountKey = computed(() => JSON.stringify(accounts.value.map(account => [account.connectionId, account.login])))
 const groups = computed(() => DASHBOARD_PR_BUCKETS.filter(bucket => props.bucket === null || props.bucket === bucket).map(bucket => ({ bucket, page: pages.value[bucket], notice: pageNotice(pages.value[bucket], bucket) })))
 const groupsElement = ref<HTMLElement | null>(null)
@@ -91,9 +96,9 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
       <h2 class="flex items-center gap-gc-8 text-gc-14 font-semibold text-tx">
         <GcIcon name="pullRequests" class="text-tx2" />{{ copy.title }}
       </h2>
-      <GcButton variant="ghost" size="row" class="dashboard-pr-refresh gap-gc-6" :disabled="loading || syncing" :aria-label="loading || syncing ? copy.refreshing : copy.refresh" @click="store.refresh()">
+      <GcButton variant="ghost" size="row" class="dashboard-pr-refresh gap-gc-6" :disabled="loading || syncing" :aria-label="copy.refresh" @click="store.refresh()">
         <GcIcon name="spinner" size="branch" class="dashboard-pr-spinner" :class="{ 'dashboard-pr-spinner-active': loading || syncing }" />
-        <span class="dashboard-pr-refresh-label" aria-hidden="true"><span :class="{ invisible: loading || syncing }">{{ copy.refresh }}</span><span :class="{ invisible: !loading && !syncing }">{{ copy.refreshing }}</span></span>
+        <span class="dashboard-pr-refresh-label" aria-hidden="true">{{ copy.refresh }}</span>
       </GcButton>
     </div>
     <div class="dashboard-pr-filter px-gc-16 pb-gc-10" role="group" :aria-label="DASHBOARD_POLISH_COPY.pullRequestFilter">
@@ -101,13 +106,12 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
       <button type="button" :aria-pressed="bucket === 'reviewRequested'" @click="emit('update:bucket', 'reviewRequested')">{{ DASHBOARD_POLISH_COPY.reviewRequests }}</button>
       <button type="button" :aria-pressed="bucket === 'authored'" @click="emit('update:bucket', 'authored')">{{ DASHBOARD_POLISH_COPY.authoredRequests }}</button>
     </div>
-    <div v-if="error || syncError || eventError || (loading && !pages.authored && !pages.reviewRequested)" class="dashboard-pr-notices">
+    <div v-if="error || syncError || eventError" class="dashboard-pr-notices">
       <div v-if="error || syncError" role="alert" class="border-t border-bd px-gc-16 py-gc-12 text-gc-12 text-tx2">
         <p>{{ error ? copy.unavailable : copy.refreshFailed }}</p>
         <details class="mt-gc-8"><summary class="cursor-pointer">{{ copy.details }}</summary><p class="mt-gc-8 break-words">{{ error ?? syncError }}</p></details>
       </div>
       <p v-if="eventError" role="status" class="px-gc-16 pb-gc-12 text-gc-12 text-tx2">{{ eventError }}</p>
-      <p v-if="loading && !pages.authored && !pages.reviewRequested" role="status" class="px-gc-16 pb-gc-12 text-gc-12 text-tx2">{{ copy.loading }}</p>
     </div>
     <div ref="groupsElement" class="dashboard-pr-groups" :class="{ 'dashboard-pr-groups-filtered': bucket !== null }">
       <section v-for="group in groups" :key="group.bucket" class="dashboard-pr-group" :data-pr-bucket="group.bucket">

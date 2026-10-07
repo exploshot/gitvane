@@ -2,12 +2,14 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
@@ -68,6 +70,24 @@ async function mountInbox(attachTo?: Element) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('tracks one inbox load without rendering inline loading copy', async () => {
+    const wrapper = await mountInbox()
+    const store = usePullRequestInboxStore()
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    store.pages = { authored: null, reviewRequested: null }
+    store.loading = true
+    await nextTick()
+    expect(begin.mock.calls.filter(([start]) => start.subject === PR_INBOX_COPY.loading)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(PR_INBOX_COPY.loading)
+    const task = tasks.tasks.find(item => item.subject === PR_INBOX_COPY.loading)
+    store.loading = false
+    await nextTick()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
   it('renders cached CI and change size on an inbox row', async () => {
     const measured = inboxRow(21, { ciStatus: 'failure', additions: 14, deletions: 3 })
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [measured])))

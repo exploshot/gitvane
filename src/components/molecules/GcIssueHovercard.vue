@@ -27,7 +27,7 @@ const maximumHeight = ref(0)
 const issue = computed(() => props.outcome?.kind === 'found' ? props.outcome.issue : null)
 const issueReference = computed(() => issue.value === null ? props.target.reference : { connectionId: issue.value.connectionId, issueId: issue.value.issueId })
 const providerIssue = computed(() => props.outcome?.kind === 'provider' ? props.outcome.issue : null)
-const status = computed(() => props.loading ? copy.loading : props.outcome?.kind === 'notFound' ? copy.notFound : props.outcome?.kind === 'signInRequired' ? copy.signInRequired : copy.unavailable)
+const status = computed(() => props.outcome?.kind === 'notFound' ? copy.notFound : props.outcome?.kind === 'signInRequired' ? copy.signInRequired : copy.unavailable)
 const fields = computed(() => issue.value === null ? [] : [
   { label: copy.type, value: issue.value.issueType }, { label: copy.state, value: issue.value.state }, { label: copy.priority, value: issue.value.priority },
 ])
@@ -130,7 +130,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
           class="block rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev"
           @click="emit('open', { connectionId: source.issue.connectionId, issueId: source.issue.issueId })">{{ source.label }} · {{ source.issue.summary }}</button>
       </div>
-      <div v-else class="p-gc-14 text-tx2"><p role="status">{{ status }}</p><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>
+      <div v-else class="p-gc-14 text-tx2"><p v-if="!loading" role="status">{{ status }}</p><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>
     </section>
   </Teleport>
 </template>

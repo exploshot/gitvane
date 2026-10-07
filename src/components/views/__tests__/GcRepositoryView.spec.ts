@@ -26,6 +26,7 @@ import { available as submoduleCheckout, listing as submoduleListing, inspection
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
@@ -1495,14 +1496,25 @@ describe('repository view tab round trips', () => {
 })
 
 
-it('routes view restoration failure to a retry toast and reports explicit recovery without a banner', async () => {
+it('registers one workspace restore task, fails it once, and preserves the retry toast', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   const toasts = useToastStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const begin = vi.spyOn(tasks, 'begin')
+  const fail = vi.spyOn(tasks, 'fail')
   repository.$patch({ repoPath: '/toast-repo', loadState: 'ready', worktreeLoadState: 'ready' })
   commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage offline' } })
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
   await flushPromises()
+  expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(1)
+  expect(begin).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workspace-restore', repoPath: '/toast-repo' }))
+  const restoreCall = begin.mock.calls.findIndex(([start]) => start.kind === 'workspace-restore')
+  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null)
+  expect(fail.mock.calls.filter(([id]) => id === begin.mock.results[restoreCall]?.value)).toHaveLength(1)
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
+  expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(1)
+  expect(wrapper.find('.view-state-note').exists()).toBe(false)
   expect(toasts.items).toHaveLength(1)
   expect(toasts.items[0]?.kind).toBe('error')
   expect(toasts.items[0]?.message).toContain('Storage offline')
@@ -1512,11 +1524,102 @@ it('routes view restoration failure to a retry toast and reports explicit recove
   await toasts.act(failure.id)
   await flushPromises()
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(2)
+  expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(2)
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
+  expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(0)
   expect(toasts.items).toHaveLength(1)
   expect(toasts.items[0]?.kind).toBe('success')
   expect(toasts.items[0]?.message).toBe(TOAST_COPY.recovered)
   wrapper.unmount()
   expect(toasts.items).toHaveLength(0)
+})
+
+it('keeps one workspace restore task for the full request and settles it on success', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const begin = vi.spyOn(tasks, 'begin')
+  const settle = vi.spyOn(tasks, 'settle')
+  let finish!: (value: { status: 'ok'; data: { state: null; recovery: null } }) => void
+  commands.getWorktreeViewState.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await nextTick()
+  expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(1)
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(1)
+  const restoreId = tasks.tasks.find(task => task.kind === 'workspace-restore')?.id
+  expect(wrapper.find('.view-state-note').exists()).toBe(false)
+  finish({ status: 'ok', data: { state: null, recovery: null } })
+  await flushPromises()
+  expect(settle).toHaveBeenCalledWith(restoreId)
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
+})
+
+it('abandons a pending restore when readiness changes without changing its identity', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const abandon = vi.spyOn(tasks, 'abandon')
+  const settle = vi.spyOn(tasks, 'settle')
+  let finish!: (value: { status: 'ok'; data: { state: null; recovery: null } }) => void
+  commands.getWorktreeViewState.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await nextTick()
+  const taskId = tasks.tasks.find(task => task.kind === 'workspace-restore')?.id
+  expect(taskId).toBeDefined()
+
+  repository.worktreeLoadState = 'loading'
+  await nextTick()
+  expect(abandon).toHaveBeenCalledWith(taskId)
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
+  finish({ status: 'ok', data: { state: null, recovery: null } })
+  await flushPromises()
+  expect(settle).not.toHaveBeenCalledWith(taskId)
+  wrapper.unmount()
+})
+
+it('abandons the prior workspace restore on supersession and unmount', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const begin = vi.spyOn(tasks, 'begin')
+  const abandon = vi.spyOn(tasks, 'abandon')
+  commands.getWorktreeViewState.mockImplementation(() => new Promise(() => {}))
+  repository.$patch({ repoPath: '/first-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await nextTick()
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(1)
+  const firstId = tasks.tasks.find(task => task.kind === 'workspace-restore')?.id
+  repository.$patch({ repoPath: '/second-repo', loadGeneration: repository.loadGeneration + 1 })
+  await nextTick()
+  expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(2)
+  expect(abandon).toHaveBeenCalledWith(firstId)
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(1)
+  expect(tasks.tasks.find(task => task.kind === 'workspace-restore')?.repoPath).toBe('/second-repo')
+  const secondId = tasks.tasks.find(task => task.kind === 'workspace-restore')?.id
+  wrapper.unmount()
+  expect(abandon).toHaveBeenCalledWith(secondId)
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
+})
+
+it('keeps the pending restore task bound to its request until the new path activates', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const begin = vi.spyOn(tasks, 'begin')
+  commands.getWorktreeViewState.mockImplementation(() => new Promise(() => {}))
+  repository.$patch({ repoPath: '/first-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await nextTick()
+  const restores = () => begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')
+  expect(restores()).toHaveLength(1)
+  repository.repoPath = '/second-repo'
+  expect(restores()).toHaveLength(1)
+  await nextTick()
+  expect(restores()).toHaveLength(2)
+  expect(restores().map(([start]) => start.repoPath)).toEqual(['/first-repo', '/second-repo'])
+  wrapper.unmount()
 })
 
 
@@ -1525,6 +1628,53 @@ function pendingFile() {
   const promise = new Promise<Parameters<typeof resolve>[0]>(done => { resolve = done })
   return { promise, resolve }
 }
+
+it('tracks direct diff file reads through supersession, failure and retry success', async () => {
+  const first = diffFile
+  const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts' }
+  const third = { ...diffFile, oldPath: 'third.ts', newPath: 'third.ts' }
+  const { store, wrapper, pinia } = mountView()
+  const tasks = useBackgroundTasksStore(pinia)
+  const begin = vi.spyOn(tasks, 'begin')
+  const abandon = vi.spyOn(tasks, 'abandon')
+  const fail = vi.spyOn(tasks, 'fail')
+  const settle = vi.spyOn(tasks, 'settle')
+  store.$patch({ repoPath: '/repo', workingDiffPath: first.newPath, diffFiles: [first],
+    diffFileSummaries: summaries([first, second, third]), diffLoadState: 'ready' })
+  await flushPromises()
+  const secondRead = pendingFile()
+  const thirdRead = pendingFile()
+  commands.getDiffFile.mockImplementation((_repo: string, _target: DiffTarget, path: string) => path === second.newPath ? secondRead.promise : thirdRead.promise)
+  const secondRequest = store.selectDiffPath(second.newPath)
+  await nextTick()
+  const directTasks = () => tasks.tasks.filter(task => task.subject === DIFF_COPY.loadingFile)
+  expect(directTasks()).toHaveLength(1)
+  const secondId = directTasks()[0]!.id
+  const thirdRequest = store.selectDiffPath(third.newPath)
+  await nextTick()
+  expect(abandon).toHaveBeenCalledWith(secondId)
+  expect(directTasks()).toHaveLength(1)
+  const thirdId = directTasks()[0]!.id
+  expect(thirdId).not.toBe(secondId)
+  secondRead.resolve({ status: 'ok', data: second })
+  thirdRead.resolve({ status: 'error', error: { code: 'git', message: 'third unavailable' } })
+  await Promise.all([secondRequest, thirdRequest])
+  await flushPromises()
+  expect(fail).toHaveBeenCalledWith(thirdId, expect.stringContaining('third unavailable'), null)
+  expect(directTasks()).toHaveLength(0)
+  const retryRead = pendingFile()
+  commands.getDiffFile.mockReturnValue(retryRead.promise)
+  const retry = store.selectDiffPath(third.newPath)
+  await nextTick()
+  const retryId = directTasks()[0]?.id
+  expect(retryId).toBeDefined()
+  retryRead.resolve({ status: 'ok', data: third })
+  await retry
+  await flushPromises()
+  expect(settle).toHaveBeenCalledWith(retryId)
+  expect(begin.mock.calls.filter(([start]) => start.subject === DIFF_COPY.loadingFile)).toHaveLength(3)
+  wrapper.unmount()
+})
 
 it.each(['commit', 'working'] as const)('keeps the %s diff shell mounted through file loads, stale replies, errors and close', async kind => {
   const first = diffFile
@@ -1554,7 +1704,8 @@ it.each(['commit', 'working'] as const)('keeps the %s diff shell mounted through
   expect(wrapper.get('.repo-diff-slot').element).toBe(slot)
   expect(wrapper.get('.repo-diff-slot').attributes('style')).toBe(height)
   expect(panel.props('path')).toBe(second.newPath)
-  expect(panel.get('[data-ui="repo.diff.loading"]').text()).toBe(DIFF_COPY.loading)
+  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
+  expect(panel.text()).not.toMatch(/Loading diff/i)
   expect(panel.findComponent({ name: 'GcVirtualDiff' }).exists()).toBe(false)
   const thirdRequest = select(third.newPath)
   await nextTick()
@@ -1605,7 +1756,7 @@ it('retains diff geometry while another revision lists files, and removes it for
   expect(wrapper.getComponent(GcRepositoryDiffPanel).element).toBe(element)
   expect(panel.props('path')).toBe(DIFF_COPY.heading)
   expect(panel.props('comparison')).toContain(rootCommit.sha)
-  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(true)
+  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
   expect(panel.props('file')).toBeUndefined()
   finish({ status: 'ok', data: [] })
   await request
@@ -1652,7 +1803,7 @@ it('shows the requested working file while the status selection is still listing
   expect(panel.element).toBe(element)
   expect(panel.props('path')).toBe('pending.ts')
   expect(panel.props('comparison')).toBe(DIFF_COPY.indexToHead)
-  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(true)
+  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
   expect(panel.props('file')).toBeUndefined()
   finish({ status: 'ok', data: [] })
   await flushPromises()

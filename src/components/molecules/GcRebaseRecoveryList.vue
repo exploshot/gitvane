@@ -13,7 +13,6 @@ const emit = defineEmits<{ refresh: []; select: [path: string] }>()
       <h3 class="text-gc-13 font-semibold text-tx">{{ REBASE_COPY.recoveries }}</h3>
       <GcButton :disabled="busy || loading" data-rebase-recoveries-refresh @click="emit('refresh')">{{ REBASE_COPY.discover }}</GcButton>
     </div>
-    <p v-if="loading" class="text-gc-12 text-tx3">{{ REBASE_COPY.discovering }}</p>
     <p v-if="error" role="alert" class="text-gc-12 text-red">{{ error.code }}: {{ error.message }}</p>
     <p v-else-if="ready && recoveries.length === 0 && unavailableRecoveries.length === 0" class="text-gc-12 text-tx3">{{ REBASE_COPY.noRecoveries }}</p>
     <ul class="flex flex-col gap-gc-8">

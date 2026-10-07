@@ -155,6 +155,7 @@ export const DEPENDENCY_GENERATION_INITIAL = 0
 export const DEPENDENCY_GENERATION_STEP = 1
 export const DEPENDENCY_EXACT_MATCH_COUNT = 1
 export const DEPENDENCY_DETAIL_COPY = {
+  securityLoading: 'Loading dependency security', comparisonLoading: 'Comparing dependencies', corpusLoading: 'Loading advisory corpus',
   title: 'Dependency details', close: 'Close dependency details', empty: 'Select a dependency to inspect',
   security: 'Security', releases: 'Update availability', declared: 'Declared constraint', resolved: 'Resolved version',
   manifestPath: 'Manifest path', workspace: 'Workspace root', repositoryRoot: 'Repository root',

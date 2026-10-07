@@ -8,6 +8,7 @@ import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySu
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { classifyRemoteProvider, remoteMatchesWebOrigin } from '@/composables/useRemoteProvider'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { REPO_SETTINGS_TABS, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { RepoSettingsTab } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
@@ -55,6 +56,9 @@ const emit = defineEmits<{
 const { repoPath, displayRepositoryPath, repositoryName, currentBranch, branchesLoaded, branchLoadError, loadState, remoteEntries, remoteEntriesLoaded, remoteEntriesError } = storeToRefs(useRepositoryStore())
 const { accounts, accountsLoading, accountLoadDetails } = storeToRefs(useProvidersStore())
 const tab = ref<RepoSettingsTab>('general')
+useBackgroundStatusTask({ kind: 'component-progress', active: () => accountsLoading.value,
+  repoPath: () => repoPath.value, subject: () => copy.providerLoading,
+  failure: () => accountLoadDetails.value })
 const remoteIntegrations = computed(() => remoteEntries.value.map(remote => {
   const provider = classifyRemoteProvider(remote.sanitizedUrl)
   const kind = provider.kind
@@ -68,8 +72,8 @@ const remoteIntegrations = computed(() => remoteEntries.value.map(remote => {
     : kind === 'gitlab' || accountKind === 'gitLab' ? copy.providerGitLab : null
   if (label === null) return { name: remote.name, status: copy.providerUnknown }
   let accountStatus: string
-  if (accountsLoading.value) accountStatus = copy.providerLoading
-  else if (accountLoadDetails.value !== null) accountStatus = copy.providerLoadFailed
+  if (accountsLoading.value) return { name: remote.name, status: label }
+  if (accountLoadDetails.value !== null) accountStatus = copy.providerLoadFailed
   else if (matchingAccounts.length === 0) accountStatus = copy.providerNotConnected
   else accountStatus = copy.providerConnected(matchingAccounts.map(account => account.login).join(', '))
   return { name: remote.name, status: `${label} · ${accountStatus}` }
@@ -92,12 +96,12 @@ watch(tab, selected => {
       <p v-else-if="repoPath === null">{{ copy.noRepository }}</p>
       <dl v-else-if="tab === 'general'">
         <dt>{{ copy.path }}</dt><dd>{{ displayRepositoryPath }}</dd>
-        <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? copy.repositoryUnavailable : !branchesLoaded ? copy.repositoryLoading : currentBranch?.name ?? copy.detached }}</dd>
-        <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? copy.repositoryUnavailable : !remoteEntriesLoaded ? copy.repositoryLoading : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
+        <dt>{{ copy.branch }}</dt><dd>{{ loadState === 'error' || branchLoadError ? copy.repositoryUnavailable : !branchesLoaded ? '' : currentBranch?.name ?? copy.detached }}</dd>
+        <dt>{{ copy.remotes }}</dt><dd>{{ loadState === 'error' || branchLoadError || remoteEntriesError ? copy.repositoryUnavailable : !remoteEntriesLoaded ? '' : remoteEntries.length ? remoteEntries.map(remote => remote.name).join(', ') : copy.noRemotes }}</dd>
       </dl>
       <template v-else-if="tab === 'integrations'">
         <p v-if="loadState === 'error' || branchLoadError || remoteEntriesError" role="status">{{ copy.repositoryUnavailable }}</p>
-        <p v-else-if="!remoteEntriesLoaded" role="status">{{ copy.remoteLoading }}</p>
+        <div v-else-if="!remoteEntriesLoaded" />
         <p v-else-if="remoteIntegrations.length === 0">{{ copy.noRemotes }}</p>
         <dl v-else><template v-for="remote in remoteIntegrations" :key="remote.name"><dt data-ui="repo.settings.integration.name">{{ remote.name }}</dt><dd data-ui="repo.settings.integration.status">{{ remote.status }}</dd></template></dl>
         <GcIssueTrackerSettings />

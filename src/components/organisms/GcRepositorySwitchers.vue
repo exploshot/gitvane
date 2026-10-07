@@ -7,6 +7,7 @@ import { trapTab } from '@/composables/useFocusTrap'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { MODAL_ROOT_SELECTOR } from '@/constants/modal'
 import { SWITCHER_COPY as copy, SWITCHER_GEOMETRY as geometry } from '@/constants/repositorySwitchers'
 import { useRepositoryStore } from '@/stores/repository'
@@ -20,6 +21,9 @@ const navigation = useRepositoryNavigation()
 const picker = useOpenRepository()
 const workspace = useWorkspaceStore()
 const active = ref<'repositories' | 'branches' | null>(null)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => repository.branchCheckoutPending,
+  repoPath: () => repository.repoPath, subject: () => copy.switching,
+  failure: () => repository.branchCheckoutError?.message ?? null })
 const query = ref('')
 const worktreeOpenError = ref<string | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -34,7 +38,7 @@ const panelId = `repository-switcher-${useId()}`
 const branchBusy = computed(() => repository.branchCheckoutPending || repository.loadState === 'loading' || picker.opening.value
   || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
 const branchLabel = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null ? copy.branchesUnavailable
-  : !repository.branchesLoaded ? copy.branchesLoading : repository.currentBranch?.name ?? copy.detached)
+  : !repository.branchesLoaded ? copy.branches : repository.currentBranch?.name ?? copy.detached)
 const repositoryBusy = computed(() => picker.opening.value)
 const entries = computed(() => recent.displayRepositories.filter(entry => entry.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
 const branches = computed(() => repository.branchLoadError === null
@@ -149,7 +153,6 @@ onBeforeUnmount(removeListeners)
         <GcIcon name="branch" size="branch" /><span>{{ branchLabel }}</span><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
-    <span v-if="repository.branchCheckoutPending" role="status">{{ copy.switching }}</span>
     <GcTooltip v-if="repository.branchCheckoutError && active === null" :text="repository.branchCheckoutError.message">
       <span role="alert" class="switch-error switch-error-summary">{{ repository.branchCheckoutError.message }}</span>
     </GcTooltip>
@@ -176,7 +179,6 @@ onBeforeUnmount(removeListeners)
             <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
           </button>
           </GcTooltip>
-          <p v-if="repository.branchLoadError === null && !repository.branchesLoaded" role="status">{{ copy.branchesLoading }}</p>
           <p v-else-if="repository.branchLoadError === null && !branches.length">{{ copy.noBranches }}</p>
         </template>
       </div>

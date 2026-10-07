@@ -19,6 +19,7 @@ import type { ContextMenuAction } from '@/constants/contextMenu'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { useClock } from '@/composables/useClock'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryStore } from '@/stores/repository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorktreeActions } from '@/composables/useWorktreeActions'
@@ -37,6 +38,11 @@ const {
   repoPath, loadState, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, worktreeError,
   worktreeMutationPending, worktreeConfirmation, agentWorktreeLeases, agentWorktreeLeasesUnavailable,
 } = storeToRefs(store)
+useBackgroundStatusTask({
+  kind: 'component-progress', active: () => worktreeLoadState.value === 'loading' && repoPath.value !== null,
+  repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.loading,
+  failure: () => worktreeError.value?.message ?? null,
+})
 const actions = useWorktreeActions()
 const {
   pending: actionPending, actionError, notice: actionNotice, partialRemoval,
@@ -230,7 +236,6 @@ function requestBreakLease(leaseId: string): void {
           @cancel="store.cancelWorktreeConfirmation()"
           @confirm="store.confirmWorktreeMutation()"
         />
-        <p v-if="worktreeLoadState === 'loading'" role="status" class="text-tx3">{{ WORKTREE_COPY.loading }}</p>
         <template v-if="worktreeLoadState === 'ready'">
           <GcButton :disabled="busy || !canPrune" @click="store.requestWorktreePrune()">{{ WORKTREE_COPY.prune }}</GcButton>
           <p v-if="worktreeRows.length === 0" class="text-tx3">{{ WORKTREE_COPY.empty }}</p>

@@ -16,6 +16,7 @@ import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { useToastStore } from '@/stores/toasts'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import type { ProviderReviewDetail, TrackerIssueOutcome } from '@/types/generated/bindings'
 const reviewDetailFixture: ProviderReviewDetail = {
@@ -41,6 +42,25 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function render() { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text: 'Fix NGG-1 then NGG-2' }) } }) }
 describe('workspace issue integration', () => {
+  it('registers and settles one hover lookup without inline loading text', async () => {
+    let finish!: (value: { status: 'ok'; data: TrackerIssueOutcome }) => void
+    ipc.getIssueTrackerPreview.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = render()
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    expect(begin.mock.calls.filter(([start]) => start.subject === ISSUE_HOVER_COPY.loading)).toHaveLength(1)
+    expect(tasks.tasks.filter(task => task.subject === ISSUE_HOVER_COPY.loading)).toHaveLength(1)
+    expect(document.body.textContent).not.toContain(ISSUE_HOVER_COPY.loading)
+    finish({ status: 'ok', data: { kind: 'notFound', connectionId: 'work', issueId: 'NGG-1' } })
+    await flushPromises()
+    const taskId = begin.mock.results.find((_, index) => begin.mock.calls[index]?.[0].subject === ISSUE_HOVER_COPY.loading)?.value
+    expect(settle).toHaveBeenCalledWith(taskId)
+    expect(tasks.tasks.filter(task => task.subject === ISSUE_HOVER_COPY.loading)).toHaveLength(0)
+  })
   it('toasts a failed detected tracker lookup without a verified issue binding', async () => {
     ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [
       { connectionId: 'work', projectKey: 'NGG', reason: 'signInRequired' },

@@ -204,7 +204,7 @@ describe('GcCommitComposer', () => {
     await wrapper.setProps({ active: true })
     old.resolve({ status: 'ok', data: configured })
     await flushPromises()
-    expect(wrapper.text()).toContain(copy.loadingIdentity)
+    expect(wrapper.text()).not.toContain(copy.loadingIdentity)
     expect(wrapper.find(field('identity')).exists()).toBe(false)
     fresh.resolve({ status: 'ok', data: { name: 'Updated Author', email: 'updated@example.test' } })
     await flushPromises()

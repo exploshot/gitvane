@@ -9,6 +9,7 @@ import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
 import GcRebaseRecoveryList from '@/components/molecules/GcRebaseRecoveryList.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { rebaseGroups } from '@/composables/useRebasePlan'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { REBASE_COPY, REBASE_RECOVERY_PHASES, REBASE_STEP_PAGE_SIZE } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useConflictStore } from '@/stores/conflict'
@@ -21,6 +22,11 @@ const { activeTabId } = storeToRefs(useWorkspaceStore())
 const rebase = useRebaseStore()
 const conflict = useConflictStore()
 const session = computed(() => repoPath.value === null ? null : rebase.sessionFor(repoPath.value))
+useBackgroundStatusTask({
+  kind: 'component-progress', active: () => session.value?.busy === true,
+  repoPath: () => repoPath.value, subject: () => REBASE_COPY.busy,
+  failure: () => session.value?.error?.message ?? null,
+})
 const sequencerPath = computed(() => session.value?.recovery?.phase === 'conflict' ? session.value.execution?.pause?.sequencerPath ?? null : null)
 const conflictPending = computed(() => sequencerPath.value !== null && (conflict.repoPath !== sequencerPath.value
   || conflict.loadState !== 'ready' || conflict.conflicts.length > 0))
@@ -31,6 +37,9 @@ watch(() => session.value?.busy, (busy, previous) => {
   if (previous === true && busy === false && repoPath.value !== null) void rebase.loadRecoveries(repoPath.value)
 })
 const recoveriesLoading = computed(() => session.value?.recoveryState === 'loading')
+useBackgroundStatusTask({ kind: 'component-progress', active: () => recoveriesLoading.value,
+  repoPath: () => repoPath.value, subject: () => REBASE_COPY.discovering,
+  failure: () => session.value?.recoveryError?.message ?? null })
 const stepPage = ref(0)
 const locked = computed(() => session.value === null || session.value.busy ||
   session.value.execution !== null || session.value.executionFailed || loadState.value !== 'ready')
@@ -125,7 +134,6 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
           </ol>
           <GcButton :disabled="locked || recoveriesLoading || !rows.length" variant="primary" @click="rebase.executePlan(repoPath, activeTabId)">{{ REBASE_COPY.execute }}</GcButton>
         </template>
-        <p v-if="session.busy" role="status" class="text-gc-13 text-tx2">{{ REBASE_COPY.busy }}</p>
       </template>
     </GcCard>
   </section>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
 import { computed, onMounted, ref, watch } from 'vue'
-import { storeToRefs } from 'pinia'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vue'
@@ -15,7 +15,10 @@ import '@/styles/settings.css'
 
 const settings = useSettingsStore()
 const shell = useShellStore()
-const { busy, loading } = storeToRefs(settings)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => settings.loading,
+  subject: () => SETTINGS_COPY.loading, failure: () => settings.error })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => settings.saving,
+  subject: () => SETTINGS_COPY.saving, failure: () => settings.error })
 const section = ref<SettingsSectionId>(shell.settingsSection)
 const current = computed<SettingsSection>(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value) ?? SETTINGS_SECTIONS[0])
 watch(section, value => { shell.settingsSection = value })
@@ -35,9 +38,8 @@ onMounted(() => {
     <header class="gc-settings-toolbar">
       <span
         class="gc-settings-description"
-        role="status"
       >
-        {{ loading ? SETTINGS_COPY.loading : busy ? SETTINGS_COPY.saving : section === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : section === 'providers' ? MODEL_PROVIDER_COPY.statusNote : SETTINGS_COPY.persistedNote }}
+        {{ settings.loading || settings.saving ? '' : section === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : section === 'providers' ? MODEL_PROVIDER_COPY.statusNote : SETTINGS_COPY.persistedNote }}
       </span>
       <button
         type="button"

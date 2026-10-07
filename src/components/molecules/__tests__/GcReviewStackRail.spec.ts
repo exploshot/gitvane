@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { REVIEW_ANALYSIS_COPY, REVIEW_CONSTELLATION_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
@@ -161,7 +161,8 @@ it('shows named pending stacks before their chunks arrive and renders each publi
   const wrapper = mount(GcReviewStackRail, { props: { analysis: partial, manifest, selectedStackId: null } })
   const pending = wrapper.get('[data-review-stack="stack-1"]')
   expect(pending.text()).toContain(full.stacks[1]!.title)
-  expect(pending.text()).toContain(REVIEW_ANALYSIS_COPY.pendingStack(1))
+  expect(pending.find('.review-stack-counts').exists()).toBe(false)
+  expect(pending.attributes('aria-busy')).toBe('true')
   expect(pending.attributes('disabled')).toBeDefined()
   await wrapper.setProps({ analysis: full, manifest: { ...manifest, pendingStackIds: [], complete: true } })
   const published = wrapper.get('[data-review-stack="stack-1"]')
@@ -169,7 +170,7 @@ it('shows named pending stacks before their chunks arrive and renders each publi
   expect(published.text()).toContain(full.stacks[1]!.title)
 })
 
-it('shows page loading progress for a stack whose chunk is being fetched', () => {
+it('omits inline page loading progress for a stack whose chunk is being fetched', () => {
   const full = analysis(2)
   const partial = { ...full, stacks: full.stacks.slice(0, 1), files: full.files.slice(0, 1), fileTree: full.fileTree.slice(0, 1) }
   const manifest: ReviewAnalysisManifest = {
@@ -191,5 +192,8 @@ it('shows page loading progress for a stack whose chunk is being fetched', () =>
   }
   const wrapper = mount(GcReviewStackRail, { props: { analysis: partial, manifest, pageLoading: { 1: true }, selectedStackId: null } })
 
-  expect(wrapper.get('[data-review-stack="stack-1"] progress').attributes('aria-label')).toBe(REVIEW_CONSTELLATION_COPY.pageLoading)
+  const pending = wrapper.get('[data-review-stack="stack-1"]')
+  expect(pending.attributes('aria-busy')).toBe('true')
+  expect(pending.find('progress').exists()).toBe(false)
+  expect(pending.find('.review-stack-counts').exists()).toBe(false)
 })

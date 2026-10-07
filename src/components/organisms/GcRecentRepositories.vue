@@ -28,8 +28,7 @@ const { storageUnavailable } = storeToRefs(recentStore)
 const dashboard = useDashboardRepositoriesStore()
 const toasts = useToastStore()
 const { valid, hasStatus, checking } = useDashboardAttention()
-const attentionEmptyMessage = computed(() => checking.value ? DASHBOARD_ATTENTION_COPY.checking
-  : valid.value ? DASHBOARD_ATTENTION_COPY.clear
+const attentionEmptyMessage = computed(() => valid.value ? DASHBOARD_ATTENTION_COPY.clear
   : hasStatus.value ? DASHBOARD_ATTENTION_COPY.partialClear : DASHBOARD_ATTENTION_COPY.unavailable)
 const { rows: repositories, refreshing, statusIssues, statusIssueRequest } = storeToRefs(dashboard)
 const showAll = ref(false)
@@ -114,7 +113,7 @@ defineExpose({ showAllRepositories })
     <div class="flex flex-wrap items-center gap-gc-12 px-gc-16 pt-gc-16 pb-gc-12">
       <h2 ref="heading" tabindex="-1" class="text-gc-13 font-semibold text-tx focus-visible:outline focus-visible:outline-ac">{{ WORKSPACE_COPY.recent }}</h2>
       <GcButton v-if="repositories.length > 0" variant="ghost" size="row" :disabled="refreshing" class="ml-auto gap-gc-6" @click="dashboard.refresh()">
-        {{ refreshing ? WORKSPACE_COPY.refreshing : WORKSPACE_COPY.refresh }}
+        {{ WORKSPACE_COPY.refresh }}
       </GcButton>
       <button v-if="repositories.length > RECENT_REPOSITORIES_PREVIEW && !showAll && !statusIssuesOnly && !attentionOnly" type="button" class="text-gc-12 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="showAllRepositories">
         {{ DASHBOARD_COPY.allRepositories }}
@@ -128,6 +127,7 @@ defineExpose({ showAllRepositories })
       </div>
     </div>
     <GcEmptyState v-if="repositories.length === 0" icon="folder" :line="DASHBOARD_COPY.noRecent" :detail="DASHBOARD_COPY.noRecentDetail" />
+    <div v-else-if="visibleRepositories.length === 0 && attentionOnly && checking" />
     <p v-else-if="visibleRepositories.length === 0" class="p-gc-14 text-gc-12 text-tx2">{{ statusIssuesOnly && statusIssues.length === 0 ? DASHBOARD_ATTENTION_COPY.statusFilterClear : attentionOnly && attentionPathSet.size === 0 ? attentionEmptyMessage : WORKSPACE_COPY.noMatches }}</p>
     <div v-else ref="repositoryList" class="repository-scroll divide-y divide-bd2 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac" role="region" :aria-label="WORKSPACE_COPY.recent" tabindex="0">
       <div aria-hidden="true" class="repository-column-labels">
@@ -157,14 +157,14 @@ defineExpose({ showAllRepositories })
             <GcBranchChip v-else-if="recent.summary.head !== null" :name="recent.summary.head" class="repository-branch-chip max-w-full !text-tx2" />
             <span v-else class="text-tx2">{{ WORKSPACE_COPY.unbornHead }}</span>
           </template>
-          <span v-else :aria-label="recent.phase === 'loading' ? WORKSPACE_COPY.checking : WORKSPACE_COPY.unavailable" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
+          <span v-else :aria-label="recent.phase === 'loading' ? DASHBOARD_ROW_COPY.unknown : WORKSPACE_COPY.unavailable" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
         </template>
         <template #changes>
           <template v-if="recent.summary">
             <span :class="recent.summary.dirty === 0 ? 'text-tx2' : 'text-amber'">{{ recent.summary.dirty === 0 ? (recent.phase === 'ready' ? WORKSPACE_COPY.cleanSummary : WORKSPACE_COPY.previousClean) : WORKSPACE_COPY.changedFiles(recent.summary.dirty) }}</span>
             <span v-if="recent.summary.conflicts > 0" class="text-red">{{ WORKSPACE_COPY.conflictFiles(recent.summary.conflicts) }}</span>
           </template>
-          <span v-else :aria-label="recent.phase === 'loading' ? WORKSPACE_COPY.checking : WORKSPACE_COPY.unavailable" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
+          <span v-else :aria-label="recent.phase === 'loading' ? DASHBOARD_ROW_COPY.unknown : WORKSPACE_COPY.unavailable" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
         </template>
         <template #sync>
           <template v-if="recent.summary?.tracking === 'upstream'">
@@ -173,10 +173,10 @@ defineExpose({ showAllRepositories })
             <span v-if="recent.summary.ahead === 0 && recent.summary.behind === 0" class="text-tx2">{{ recent.phase === 'ready' ? DASHBOARD_ROW_COPY.synchronized : DASHBOARD_ROW_COPY.previouslySynchronized }}</span>
           </template>
           <span v-else-if="recent.summary?.tracking === 'none'" class="text-tx2">{{ WORKSPACE_COPY.noUpstream }}</span>
-          <span v-else :aria-label="recent.phase === 'loading' ? WORKSPACE_COPY.checking : WORKSPACE_COPY.branchUnavailable" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
+          <span v-else :aria-label="recent.phase === 'loading' ? DASHBOARD_ROW_COPY.unknown : WORKSPACE_COPY.branchUnavailable" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
         </template>
         <template #status>
-          <span v-if="recent.message" :title="recent.detail ?? undefined" :class="recent.phase === 'stale' || recent.phase === 'unavailable' ? 'text-amber' : 'text-tx2'">{{ recent.message }}</span>
+          <span v-if="recent.message && recent.phase !== 'loading'" :title="recent.detail ?? undefined" :class="recent.phase === 'stale' || recent.phase === 'unavailable' ? 'text-amber' : 'text-tx2'">{{ recent.message }}</span>
         </template>
         <template #freshness>
           <time v-if="recent.checkedAt !== null" :datetime="new Date(recent.checkedAt).toISOString()" class="text-tx2">{{ WORKSPACE_COPY.checked(checkedFormatter.format(recent.checkedAt)) }}</time>

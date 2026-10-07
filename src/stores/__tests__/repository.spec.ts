@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { BranchRef, CommitNode, RepositoryStatus } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
@@ -53,6 +54,54 @@ beforeEach(() => {
 })
 
 describe('useRepositoryStore', () => {
+  it('registers and settles one repository load task for the full request', async () => {
+    let finishGraph!: (value: { status: 'ok'; data: ReturnType<typeof graphData> }) => void
+    fetchCommitGraph.mockReturnValue(new Promise(done => { finishGraph = done }))
+    fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
+    const store = useRepositoryStore()
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    const load = store.loadRepository('/repo')
+    expect(begin.mock.calls.filter(([start]) => start.kind === 'repository-load')).toHaveLength(1)
+    const task = tasks.tasks.find(item => item.kind === 'repository-load')
+    expect(task?.repoPath).toBe('/repo')
+    await vi.waitFor(() => expect(fetchCommitGraph).toHaveBeenCalledTimes(1))
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(true)
+    finishGraph({ status: 'ok', data: graphData([makeCommit('c1')]) })
+    await load
+    expect(settle).toHaveBeenCalledTimes(1)
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
+  it('abandons a superseded repository load task while its request is still pending', async () => {
+    let finishOldSeed!: (value: string | null) => void
+    fetchRepositoryChangeTokenSeed.mockReturnValueOnce(new Promise(resolve => { finishOldSeed = resolve }))
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([makeCommit('new')]) })
+    fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
+    const store = useRepositoryStore()
+    const tasks = useBackgroundTasksStore()
+    const abandon = vi.spyOn(tasks, 'abandon')
+    const oldLoad = store.loadRepository('/old')
+    const oldTask = tasks.tasks.find(task => task.kind === 'repository-load')
+    expect(oldTask).toBeDefined()
+
+    const newLoad = store.loadRepository('/new')
+    const activeLoads = tasks.tasks.filter(task => task.kind === 'repository-load')
+    expect(abandon).toHaveBeenCalledWith(oldTask?.id)
+    expect(activeLoads).toHaveLength(1)
+    expect(activeLoads[0]?.id).not.toBe(oldTask?.id)
+    expect(activeLoads[0]?.repoPath).toBe('/new')
+    expect(store.pendingRepositoryLoad(TEST_TAB_ID)).toBe(newLoad)
+
+    await expect(newLoad).resolves.toEqual({ status: 'ready' })
+    finishOldSeed(TOKEN)
+    await expect(oldLoad).resolves.toEqual({ status: 'unavailable', error: null })
+  })
+
   it('returns typed unavailable when no repository tab is open', async () => {
     const store = useRepositoryStore()
     store.discardTab(TEST_TAB_ID)

@@ -14,17 +14,18 @@ import { dependencyInsight, deferred } from '@/api/__tests__/dependencyInsightsF
 import {
   advisoryConfigurationState, DEPENDENCY_INTEGRATION_COPY as COPY,
   DEPENDENCY_INSIGHTS_SCHEMA_VERSION, ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
+  DEPENDENCY_DETAIL_COPY, DEPENDENCY_STATUS_COPY,
 } from '@/constants/dependencyInsights'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import * as dependencyInsightsApi from '@/api/dependencyInsights'
 import { advisoryCorpusStatus, corpusSyncOutcome, FIRST_SCHEDULER_GENERATION, scheduledCorpusSnapshot } from '@/api/__tests__/dependencyInsightsFixtures'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
-import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useSettingsStore } from '@/stores/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import type { AdvisoryCorpusStatus, AdvisoryFreshness, DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
 
@@ -107,6 +108,19 @@ beforeEach(() => {
 })
 
 describe('dependency integration', () => {
+  it('registers and settles one popover inspection task without inline loading status', async () => {
+    const wrapper = history()
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    expect(begin).toHaveBeenCalledTimes(1)
+    expect(settle).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(document.body.textContent).not.toContain(DEPENDENCY_STATUS_COPY.loading)
+  })
   it('only fresh corpus is configured for every freshness and online toggle', () => {
     const freshness: readonly (AdvisoryFreshness | null)[] = ['fresh', 'stale', 'absent', 'invalid', null]
     const toggles = [false, true] as const

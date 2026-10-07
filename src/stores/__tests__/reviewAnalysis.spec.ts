@@ -28,7 +28,7 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -179,6 +179,29 @@ beforeEach(() => {
 })
 
 describe('review analysis store', () => {
+  it('reports precompute detail and percentage on the existing analysis task', () => {
+    mockCommands.fixtureAnalysis.mockImplementation(() => new Promise(() => {}))
+    const store = useReviewAnalysisStore()
+    const tasks = useBackgroundTasksStore()
+    const ownerKey = providerReviewTaskKey(review, null)
+    const id = tasks.begin({ kind: 'review-analysis', identityKey: ownerKey })
+    store.registerAnalysisTask(ownerKey, { taskId: id, headOid, promise: Promise.resolve() })
+    void store.load(review, headOid)
+    const key = store.activeKey
+    expect(key).not.toBeNull()
+    if (key === null) throw new Error('Missing review analysis key')
+    store.updateProgress(key, store.requestGeneration, {
+      phase: 'analyzing', stage: 'processingFiles', filesDone: 5, filesTotal: 10,
+      stacksDone: 1, stacksTotal: 2, stacksPersisted: 0,
+    })
+    const task = tasks.tasks.find(candidate => candidate.id === id)
+    expect(task?.detail).toContain('5 / 10 files')
+    expect(task?.progress?.completed).toBeGreaterThan(0)
+    expect(task?.progress?.total).toBe(100)
+    expect(tasks.tasks.filter(candidate => candidate.kind === 'review-analysis')).toHaveLength(1)
+    tasks.abandon(id)
+  })
+
   it('leaves the resolving phase after a reloaded webview loses its progress channel', async () => {
     vi.useFakeTimers()
     try {

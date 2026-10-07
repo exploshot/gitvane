@@ -1,5 +1,6 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import GcDependencySegments from '@/components/atoms/GcDependencySegments.vue'
@@ -9,6 +10,7 @@ import type { DecorationSpan } from '@/constants/dependencyInsights'
 import type { DiffLine } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
+beforeEach(() => setActivePinia(createPinia()))
 
 function changedLine(content: string, origin: 'addition' | 'deletion'): DiffLine {
   return { origin, content, rawContent: [...new TextEncoder().encode(content)], oldLineno: origin === 'deletion' ? 1 : null, newLineno: origin === 'addition' ? 1 : null }

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
 import type { BusConversationEntry, BusPrincipalId, MailboxMode } from '@/types/generated/bindings'
@@ -12,6 +13,9 @@ const bus = useAgentBusStore()
 const draft = ref('')
 const selected = computed(() => bus.selectedConversation)
 const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
+useBackgroundStatusTask({ kind: 'component-progress', active: () => bus.phase === 'loading',
+  subject: () => AGENT_BUS_COPY.loading, identityKey: () => props.principalId === null ? null : String(props.principalId),
+  failure: () => bus.error })
 
 watch(() => props.principalId, principal => { void bus.open(principal) }, { immediate: true })
 onBeforeUnmount(() => bus.stop())
@@ -37,7 +41,7 @@ function releaseHeld(entry: BusConversationEntry): void {
   <GcCard class="p-gc-14" data-ui="agent-bus.panel">
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.title }}</h2>
     <GcEmptyState v-if="bus.phase === 'unavailable'" icon="warning" :line="AGENT_BUS_COPY.unavailable" :detail="AGENT_BUS_COPY.unavailableDetail" data-ui="agent-bus.unavailable" />
-    <GcEmptyState v-else-if="bus.phase === 'loading'" icon="spinner" :line="AGENT_BUS_COPY.loading" />
+    <div v-else-if="bus.phase === 'loading'" />
     <div v-else-if="bus.phase === 'error'" role="alert" data-ui="agent-bus.error">
       <p>{{ AGENT_BUS_COPY.failed }}</p>
       <p v-if="bus.error">{{ bus.error }}</p>

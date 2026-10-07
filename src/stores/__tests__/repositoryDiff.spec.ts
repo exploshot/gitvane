@@ -3,8 +3,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { DIFF_COPY } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
 
 const { listDiffFiles, getDiffFile, getRepositoryChangeToken } = vi.hoisted(() => ({
@@ -44,6 +46,44 @@ beforeEach(() => {
 })
 
 describe('repository diff slice', () => {
+  it('registers and settles one task for an initial diff load', async () => {
+    const pending = deferred()
+    listDiffFiles.mockReturnValueOnce(pending.promise)
+    const store = useRepositoryStore()
+    const tasks = useBackgroundTasksStore()
+    store.repoPath = '/repo'
+    const request = store.loadDiff()
+    expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+    pending.resolve({ status: 'ok', data: [] })
+    await request
+    expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('registers and settles one task for a selected commit diff', async () => {
+    const pending = deferred()
+    listDiffFiles.mockReturnValueOnce(pending.promise)
+    const store = useRepositoryStore()
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    store.repoPath = '/repo'
+    store.commitGraph = [childCommit]
+    store.selectedSha = childCommit.sha
+    const request = store.loadCommitDiff()
+    const diffTasks = () => tasks.tasks.filter(task => task.kind === 'diff')
+    expect(diffTasks()).toHaveLength(1)
+    const taskId = diffTasks()[0]?.id
+    pending.resolve({ status: 'ok', data: [] })
+    await request
+    expect(begin.mock.calls.filter(([start]) => start.kind === 'diff')).toHaveLength(1)
+    expect(settle).toHaveBeenCalledTimes(1)
+    expect(settle).toHaveBeenCalledWith(taskId)
+    expect(diffTasks()).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(taskId).toBeDefined()
+  })
+
   it.each(['success', 'error', 'rejection'] as const)('releases stale %s before admitting the newer request', async (outcome) => {
     const older = deferred()
     const newer = deferred()

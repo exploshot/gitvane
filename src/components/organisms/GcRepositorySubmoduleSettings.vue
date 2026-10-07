@@ -89,7 +89,7 @@ watch(() => props.repoPath, closeAddSubtreeModal)
         <button type="button" :data-ui="`${NAMESPACE}.refresh`" :disabled="repoPath === null || submoduleState === 'loading'" @click="emit('reloadSubmodules')">{{ SUBMODULE_COPY.refresh }}</button>
       </header>
       <p v-if="repoPath === null || submoduleState === 'idle'" :data-ui="`${NAMESPACE}.idle`">{{ SUBMODULE_COPY.idle }}</p>
-      <p v-else-if="submoduleState === 'loading'" role="status">{{ SUBMODULE_COPY.loading }}</p>
+      <div v-else-if="submoduleState === 'loading'" />
       <p v-else-if="submoduleError" role="alert" :data-ui="`${NAMESPACE}.error`" class="text-red">{{ submoduleError.message }}</p>
       <template v-else>
         <p v-if="submodules.length === 0 && submoduleIssues.length === 0" :data-ui="`${NAMESPACE}.empty`">{{ SUBMODULE_COPY.empty }}</p>

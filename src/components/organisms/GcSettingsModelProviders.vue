@@ -5,11 +5,14 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcModelProviderAccount from '@/components/molecules/GcModelProviderAccount.vue'
 import GcModelProviderAddForm from '@/components/molecules/GcModelProviderAddForm.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { AGENT_RUN_LIFECYCLE_EVENT, MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_LANES, MODEL_PROVIDER_REFRESH_INTERVAL_MS } from '@/constants/settings'
 import { useModelProvidersStore } from '@/stores/modelProviders'
 import type { AccountProfile, ModelProviderLane } from '@/types/generated/bindings'
 
 const providers = useModelProvidersStore()
+useBackgroundStatusTask({ kind: 'component-progress', active: () => providers.loading,
+  subject: () => copy.load, failure: () => providers.error })
 const addingLane = ref<ModelProviderLane | null>(null)
 const eventError = ref<string | null>(null)
 let active = true
@@ -52,7 +55,6 @@ async function add(profile: AccountProfile): Promise<void> {
 </script>
 
 <template>
-  <p v-if="providers.loading" class="gc-settings-description" role="status">{{ copy.load }}</p>
   <p v-if="providers.error" class="gc-settings-description" role="alert">{{ providers.error }}</p>
   <p v-if="eventError" class="gc-settings-description" role="status">{{ eventError }}</p>
   <GcSettingsGroup v-for="lane in MODEL_PROVIDER_LANES" :key="lane.id" :title="lane.label">

@@ -87,14 +87,13 @@ function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
       <GcDiscardConfirmation v-if="discardConfirmation" :confirmation="discardConfirmation" @cancel="store.cancelDiscard()" @confirm="store.confirmDiscard()" />
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <p v-if="diffLoadState === 'idle'" class="text-gc-13 text-tx3">{{ DIFF_COPY.idle }}</p>
-        <p v-else-if="diffLoadState === 'loading' && diffFileSummaries.length === 0" role="status" class="text-gc-13 text-tx3">{{ DIFF_COPY.loading }}</p>
         <div v-else-if="diffLoadState === 'error' && diffFileSummaries.length === 0" role="alert" class="text-gc-13 text-red">
           <p>{{ DIFF_COPY.error }}</p>
           <p v-if="diffError">{{ diffError.code }}: {{ diffError.message }}</p>
         </div>
+        <div v-else-if="diffLoadState === 'loading' && diffFileSummaries.length === 0" />
         <p v-else-if="diffFileSummaries.length === 0" data-diff-empty class="text-gc-13 text-tx3">{{ DIFF_COPY.empty }}</p>
         <div v-else class="flex min-w-0 flex-col gap-gc-12">
-          <p v-if="diffLoadState === 'loading'" role="status" class="text-gc-13 text-tx3">{{ DIFF_COPY.loading }}</p>
           <p v-if="diffLoadState === 'error' && diffError" role="alert" class="text-gc-13 text-red">{{ diffError.code }}: {{ diffError.message }}</p>
           <label class="flex min-w-0 items-center gap-gc-8 text-gc-12">
             {{ DIFF_VIEWPORT_COPY.file }}

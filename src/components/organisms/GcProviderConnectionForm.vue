@@ -3,6 +3,7 @@ import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { PROVIDER_COPY as copy, PROVIDER_ENDPOINTS, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile, ProviderSignInState, ProviderTokenKind } from '@/types/generated/bindings'
@@ -22,6 +23,9 @@ const scopeProfile = ref<ProviderScopeProfile>('full')
 
 const status = computed(() => providers.signIn)
 const signingIn = computed(() => providers.signingIn)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => signingIn.value,
+  subject: () => copy.signInTitle,
+  failure: () => providers.error })
 const githubReady = computed(() => providers.signInConfigured('gitHub'))
 const gitlabReady = computed(() => providers.signInConfigured('gitLab'))
 const unavailableProviders = computed(() => providers.availability?.providers.filter((entry) => !entry.configured) ?? [])
@@ -149,7 +153,7 @@ function connect(): void {
     <p v-else class="provider-unavailable" role="status">{{ copy.signInUnavailable }} {{ copy.signInUnavailableHelp }}</p>
     <p v-for="entry in unavailableProviders" :key="entry.kind" class="provider-help">{{ entry.kind === 'gitHub' ? copy.github : copy.gitlab }}: {{ entry.configurationError ?? copy.signInUnavailable }}</p>
     <div v-if="status" class="provider-attempt" role="status">
-      <p v-if="stateCopy">{{ stateCopy }}</p>
+      <p v-if="stateCopy && !signingIn">{{ stateCopy }}</p>
       <template v-if="status.userCode">
         <p class="provider-code-help">{{ copy.signInCode }}</p>
         <div class="provider-code-row">

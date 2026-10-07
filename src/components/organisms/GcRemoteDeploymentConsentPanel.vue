@@ -4,6 +4,7 @@ import { onMounted, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { formatGrantedAt } from '@/constants/repositoryGrants'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY as copy, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
@@ -12,6 +13,8 @@ import type { RemoteDeploymentConsentGrant } from '@/types/generated/bindings'
 const {
   grants, unreadableCount, listing, listError, list, revokingKey, staleKey, revoke,
 } = useRemoteDeploymentConsent()
+useBackgroundStatusTask({ kind: 'component-progress', active: () => listing.value,
+  subject: () => copy.loading, failure: () => listError.value?.message ?? null })
 const pendingRevoke = ref<RemoteDeploymentConsentGrant | null>(null)
 const revocationPending = ref(false)
 
@@ -50,7 +53,6 @@ async function confirmRevoke(): Promise<void> {
       {{ copy.unreadable(unreadableCount) }}
     </div>
 
-    <p v-if="listing" data-ui="remote-consent-grants.loading" role="status" class="text-tx2">{{ copy.loading }}</p>
 
     <div v-if="listError !== null" data-ui="remote-consent-grants.error" role="alert" class="flex items-center gap-gc-8 text-red">
       <span>{{ copy.loadErrorPrefix }}{{ listError.message }}</span>

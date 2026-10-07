@@ -9,6 +9,7 @@ import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { useClock } from '@/composables/useClock'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
@@ -124,6 +125,8 @@ let issueLookupRequest = 0
 let providerRequest = 0
 let syncTimer: ReturnType<typeof setTimeout> | undefined
 let nextSyncAt = 0
+useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
+  repoPath: () => props.repoPath, subject: () => copy.linkLoading })
 
 function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
 function scheduleSync(): void {

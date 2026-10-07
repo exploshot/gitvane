@@ -66,9 +66,9 @@ export const useAgentBusStore = defineStore('agentBus', () => {
 
   function fail(reason: unknown, principal: BusPrincipalId, epoch: number): void {
     if (!current(principal, epoch)) return
+    error.value = reason instanceof Error ? reason.message : String(reason)
     phase.value = reason instanceof AgentBusApiError && AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)
       ? 'unavailable' : 'error'
-    error.value = reason instanceof Error ? reason.message : String(reason)
   }
 
   function stop(): void {

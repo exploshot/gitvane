@@ -1,10 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, nextTick, watchEffect } from 'vue'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import GcRemoteWorkerPanel from '@/components/molecules/GcRemoteWorkerPanel.vue'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
-import { WORKER_LIMITS } from '@/constants/remoteWorkers'
-import type { RemoteWorkerOutputEvent } from '@/types/generated/bindings'
+import { WORKER_COPY, WORKER_LIMITS, workerOutcomeLabel } from '@/constants/remoteWorkers'
+import type { RemoteWorkerOutcome, RemoteWorkerOutputEvent } from '@/types/generated/bindings'
 
 const fixture = vi.hoisted(() => ({
   connection: { sessionId: 'session-123456789', incarnation: 'incarnation-123456', health: { status: 'connected' } } as { sessionId: string; incarnation: string; health: { status: string } } | null,
@@ -46,8 +48,84 @@ it('retains earliest chunk and terminal before launch response without reopening
   expect(await launching).toBe(true)
   expect(store.runs[origin.endpoint]?.logs).toHaveLength(1)
   expect(store.runs[origin.endpoint]?.outcome).toEqual({ kind: 'exited', code: 0 })
+  expect(useBackgroundTasksStore().tasks.some(task => task.subject === WORKER_COPY.running)).toBe(false)
   expect(store.receive(chunk(3))).toBe(false)
   expect(fixture.leases.mock.calls.length).toBeGreaterThan(1)
+})
+
+it('keeps a launched worker task after its panel unmounts and settles from the run outcome', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.launch.mockImplementation(async (_endpoint, profileId, taskId) => ({ status: 'ok', data: { origin, leaseId, profileId, taskId } }))
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(true)
+  const tasks = useBackgroundTasksStore()
+  const running = tasks.tasks.find(task => task.subject === WORKER_COPY.running)
+  expect(running).toMatchObject({ repoPath: '/host/repo', identityKey: origin.endpoint })
+  const settle = vi.spyOn(tasks, 'settle')
+  vi.spyOn(store, 'loadProfiles').mockResolvedValue(undefined)
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: origin.endpoint, worktreePath: '/host/repo', blocked: false } })
+  wrapper.unmount()
+  expect(tasks.tasks.some(task => task.id === running?.id)).toBe(true)
+
+  expect(store.receive({ origin, leaseId, sequence: 1, update: { kind: 'finished', outcome: { kind: 'exited', code: 0 } } })).toBe(true)
+  expect(settle).toHaveBeenCalledWith(running?.id)
+  expect(tasks.tasks.some(task => task.id === running?.id)).toBe(false)
+})
+
+it.each([
+  { kind: 'launchFailed' }, { kind: 'signaled', signal: 9 }, { kind: 'fenced' }, { kind: 'exited', code: 1 },
+] satisfies RemoteWorkerOutcome[])('fails a launched worker task for outcome $kind', async outcome => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.launch.mockImplementation(async (_endpoint, profileId, taskId) => ({ status: 'ok', data: { origin, leaseId, profileId, taskId } }))
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(true)
+  const tasks = useBackgroundTasksStore()
+  const running = tasks.tasks.find(task => task.subject === WORKER_COPY.running)
+  expect(running).toBeDefined()
+  const fail = vi.spyOn(tasks, 'fail')
+
+  expect(store.receive({ origin, leaseId, sequence: 1, update: { kind: 'finished', outcome } })).toBe(true)
+  expect(fail).toHaveBeenCalledWith(running?.id, workerOutcomeLabel(outcome), null)
+  expect(tasks.failures).toEqual([expect.objectContaining({ message: workerOutcomeLabel(outcome) })])
+})
+
+it('fails a launched worker task when a frame is invalid', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.launch.mockImplementation(async (_endpoint, profileId, taskId) => ({ status: 'ok', data: { origin, leaseId, profileId, taskId } }))
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(true)
+  const tasks = useBackgroundTasksStore()
+  const running = tasks.tasks.find(task => task.subject === WORKER_COPY.running)
+  expect(running).toBeDefined()
+
+  expect(store.receive(chunk(2))).toBe(false)
+  expect(tasks.tasks.some(task => task.id === running?.id)).toBe(false)
+  expect(tasks.failures).toEqual([expect.objectContaining({ message: WORKER_COPY.invalid })])
+})
+
+it.each(['retire', 'retireEndpoint'] as const)('abandons a launched worker task on %s', async action => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.launch.mockImplementation(async (_endpoint, profileId, taskId) => ({ status: 'ok', data: { origin, leaseId, profileId, taskId } }))
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(true)
+  const tasks = useBackgroundTasksStore()
+  const running = tasks.tasks.find(task => task.subject === WORKER_COPY.running)
+  expect(running).toBeDefined()
+  const abandon = vi.spyOn(tasks, 'abandon')
+  const settle = vi.spyOn(tasks, 'settle')
+  vi.spyOn(store, 'loadProfiles').mockResolvedValue(undefined)
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: origin.endpoint, worktreePath: '/host/repo', blocked: false } })
+
+  if (action === 'retire') store.retire()
+  else store.retireEndpoint(origin.endpoint)
+  expect(abandon).toHaveBeenCalledWith(running?.id)
+  expect(settle).not.toHaveBeenCalledWith(running?.id)
+  expect(tasks.tasks.some(task => task.id === running?.id)).toBe(false)
+  wrapper.unmount()
 })
 
 it('applies the earliest chunk through the reference read back from the reactive container, so a watcher observes it', async () => {

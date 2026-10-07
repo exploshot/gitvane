@@ -8,6 +8,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useDiffContext } from '@/composables/useDiffContext'
 import { useWorkingFileEditor } from '@/composables/useWorkingFileEditor'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { applyTextareaEdit } from '@/composables/sourceEditText'
 import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
@@ -18,7 +19,7 @@ import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffFile, DiffHunk, DiffTarget, HunkSelection, IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
-const props = defineProps<{ file?: DiffFile; path: string; loading?: boolean; error?: IpcError | null; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; target?: DiffTarget | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
+const props = defineProps<{ file?: DiffFile; path: string; loading?: boolean; trackHydration?: boolean; error?: IpcError | null; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; target?: DiffTarget | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
 const dependencyContext = computed<DependencyDiffContext | null>(() => {
   const target = props.target === undefined ? props.file?.context?.target : props.target
   if (target?.kind !== 'treeToTree' && target?.kind !== 'emptyTreeToTree') return null
@@ -56,6 +57,15 @@ const editor = useWorkingFileEditor(
 )
 watch(() => props.contextKey ?? props.comparison, () => editor.detach(), { flush: 'sync' })
 const { phase: editorPhase, content: editorContent, error: editorError, dirty, busy, stale } = editor
+useBackgroundStatusTask({ kind: 'component-progress',
+  status: () => ({ state: editorPhase.value === 'loading', error: editorError.value }),
+  repoPath: () => props.repoPath ?? null, subject: () => SOURCE_EDIT_COPY.loading,
+  identityKey: () => props.path })
+useBackgroundStatusTask({ kind: 'component-progress',
+  status: () => ({ state: props.trackHydration === true && props.loading === true && props.file === undefined,
+    error: props.error?.message ?? null }),
+  repoPath: () => props.repoPath ?? null, subject: () => DIFF_COPY.loadingFile,
+  identityKey: () => diffContextKey.value })
 const textareaContent = computed(() => editorContent.value.replace(/\r\n?/g, '\n'))
 const editorBlocked = computed(() => busy.value || props.file === undefined || props.editPending === true || props.loading === true || props.error != null)
 const inputBlocked = computed(() => busy.value || props.editPending === true && props.loading !== true)
@@ -178,14 +188,7 @@ function onInput(event: Event): void {
       >
         {{ SOURCE_EDIT_COPY.label }} — {{ path }}
       </label>
-      <p
-        v-if="loading"
-        role="status"
-        data-ui="repo.diff.loading"
-        class="editor-note"
-      >
-        {{ DIFF_COPY.loading }}
-      </p>
+      <div v-if="loading" />
       <p
         v-else-if="error"
         role="alert"
@@ -202,12 +205,6 @@ function onInput(event: Event): void {
         data-ui="repo.diff.editor-error"
       >
         {{ editorError }}
-      </p>
-      <p
-        v-if="editorPhase === 'loading'"
-        class="editor-note"
-      >
-        {{ SOURCE_EDIT_COPY.loading }}
       </p>
       <textarea
         v-if="editorPhase !== 'unavailable' && editorPhase !== 'loading'"
@@ -266,14 +263,7 @@ function onInput(event: Event): void {
       v-else-if="error || file === undefined"
       class="code-scroll"
     >
-      <p
-        v-if="loading"
-        role="status"
-        data-ui="repo.diff.loading"
-        class="p-gc-12 text-tx3"
-      >
-        {{ DIFF_COPY.loading }}
-      </p>
+      <div v-if="loading" />
       <p
         v-else-if="error"
         role="alert"

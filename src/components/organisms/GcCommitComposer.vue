@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 
 import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
 import { useCommitIdentity } from '@/composables/useCommitIdentity'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
@@ -18,8 +19,14 @@ const repository = useRepositoryStore()
 const workspace = useWorkspaceStore()
 const actions = useRepositoryCommands()
 const { pending, busy, error, notice, commitOutput, stagedCount } = actions
+useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value,
+  repoPath: () => repository.repoPath, subject: () => copy.working,
+  failure: () => error.value })
 const identity = useCommitIdentity()
 const { name, email, editing, loading: identityLoading, missing, error: identityError, overridden } = identity
+useBackgroundStatusTask({ kind: 'component-progress', active: () => identityLoading.value,
+  repoPath: () => repository.repoPath, subject: () => copy.loadingIdentity,
+  failure: () => identityError.value })
 const summary = ref('')
 const description = ref('')
 const amend = ref(false)
@@ -181,7 +188,6 @@ defineExpose({ focus })
     <p v-if="amendStale" role="alert" class="command-error" data-ui="commit.amendStale">{{ copy.amendHeadChanged }}</p>
     <p v-else-if="amendUnknownTarget" role="alert" class="command-error" data-ui="commit.amendUnknown">{{ copy.amendHeadUnknown }}</p>
     <button v-if="amendStale" type="button" data-ui="commit.amendRetarget" :disabled="pending || !active || !repository.status?.headSha" @click="retargetAmend">{{ copy.amendRetarget }}</button>
-    <p v-if="identityLoading" role="status">{{ copy.loadingIdentity }}</p>
     <p v-else-if="!editing && name && email" data-ui="commit.identity">{{ copy.identity(name, email) }}</p>
     <details :open="optionsOpen" @toggle="toggleOptions">
       <summary>{{ copy.commitOptions }}</summary>

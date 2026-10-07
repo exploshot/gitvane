@@ -2,6 +2,7 @@ import { acceptHMRUpdate, defineStore } from 'pinia'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { computed, onScopeDispose, ref, watch } from 'vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 
 import { dashboardRepositorySummary, isDashboardBranches, isDashboardRepositoryStatus } from '@/composables/dashboardRepositorySummary'
 import type { DashboardRepositorySnapshot } from '@/composables/dashboardRepositorySummary'
@@ -9,7 +10,7 @@ import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { fetchBranches, fetchRepositoryStatus } from '@/composables/useRepository'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { isRecord } from '@/composables/validation'
-import { DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_ATTENTION_COPY, DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -41,6 +42,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   const toasts = useToastStore()
   const snapshots = ref<Record<string, DashboardRepositorySnapshot>>({})
   const refreshing = ref(false)
+  useBackgroundStatusTask({ kind: 'component-progress', active: () => refreshing.value,
+    subject: () => DASHBOARD_ATTENTION_COPY.checking })
   const active = ref(false)
   const statusIssueRequest = ref(0)
   let epoch = 0

@@ -9,6 +9,7 @@ import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -70,6 +71,23 @@ describe('GcSettingsView', () => {
     await wrapper.get('[data-settings-section="general"]').trigger('click')
     expect(wrapper.text()).toContain(SETTINGS_COPY.prAutoSyncLabel)
     expect(wrapper.text()).toContain(SETTINGS_COPY.prAutoSyncHint)
+  })
+
+  it.each(['loading', 'saving'] as const)('tracks one settings %s interval without inline copy', async phase => {
+    const { wrapper, settings } = await panel()
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    settings[phase] = true
+    await nextTick()
+    const label = phase === 'loading' ? SETTINGS_COPY.loading : SETTINGS_COPY.saving
+    expect(begin.mock.calls.filter(([start]) => start.subject === label)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(label)
+    const task = tasks.tasks.find(item => item.subject === label)
+    settings[phase] = false
+    await nextTick()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
   })
 
   it('shows model provider capacity from the typed snapshot', async () => {

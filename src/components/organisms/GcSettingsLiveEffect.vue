@@ -52,7 +52,7 @@ const sessionEffect = computed(() => {
         <h3>{{ SETTINGS_ENGINE_COPY.repositoryGroup }}</h3>
         <template v-if="repository.repositoryName !== null">
           <p class="gc-settings-effect-value">{{ repository.repositoryName }}</p>
-          <p class="font-mono text-tx2">{{ branchLabel }}</p>
+          <p v-if="repository.branchesLoaded || repository.loadState === 'error' || repository.branchLoadError !== null" class="font-mono text-tx2">{{ branchLabel }}</p>
           <p class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveScope }}</p>
         </template>
         <p v-else class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveNoRepository }}</p>

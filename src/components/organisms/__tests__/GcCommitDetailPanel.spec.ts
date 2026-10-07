@@ -16,7 +16,6 @@ import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import { fileDiffStats, totalDiffStats } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { COMMIT_HASH_COPY } from '@/constants/commitHash'
-import { DIFF_COPY } from '@/constants/diff'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import type { DiffFile, IpcError } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
@@ -133,7 +132,7 @@ describe('GcCommitDetailPanel', () => {
 
     store.$patch({ commitDiffLoadState: 'loading', commitDiffFileSummaries: [] })
     await nextTick()
-    expect(wrapper.text()).toContain(DIFF_COPY.loading)
+    expect(wrapper.text()).not.toMatch(/Loading diff/i)
     expect(wrapper.findAllComponents(GcCommitFileRow)).toHaveLength(0)
 
     store.$patch({ commitDiffLoadState: 'error', commitDiffError: diffFailure })

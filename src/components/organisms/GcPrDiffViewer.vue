@@ -38,6 +38,7 @@ import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
@@ -91,6 +92,10 @@ const {
   cancelEditComment,
   saveEditComment,
 } = lineComments
+useBackgroundStatusTask({ kind: 'component-progress',
+  status: () => ({ state: draftsSaving.value, error: draftRecord.value?.error ?? null }),
+  repoPath: () => props.linkedRepositoryPath ?? null, subject: () => draftCopy.saving,
+  identityKey: () => props.reviewTabId ?? null })
 function openComposer(line: DiffLine, event: MouseEvent): void {
   const path = selectedFile.value?.path
   if (path === undefined) return
@@ -429,13 +434,6 @@ function downloadPatch(): void {
           role="status"
         >
           {{ draftRecord?.error ?? draftCopy.unavailable }}
-        </span>
-        <span
-          v-else-if="draftsSaving"
-          class="text-gc-11 text-tx3"
-          role="status"
-        >
-          {{ draftCopy.saving }}
         </span>
         <span
           v-else-if="draftRecord?.syncState === 'saved'"

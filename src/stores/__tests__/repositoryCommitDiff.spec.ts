@@ -6,6 +6,7 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { DiffFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -83,6 +84,26 @@ describe('repository store commit selection', () => {
     expect(store.pendingCommitPath).toBeNull()
     expect(commands.getDiffFile).toHaveBeenCalledWith(REPO_PATH,
       { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, firstPath)
+  })
+
+  it('keeps the saved commit path while its retry runs as one background diff task', async () => {
+    const store = openStore()
+    const tasks = useBackgroundTasksStore()
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: { code: 'diff', message: 'List unavailable' } })
+    await store.selectCommit(childCommit.sha)
+    store.retainCommitPathForRetry(SECOND_PATH)
+    let complete!: (value: { status: 'ok'; data: DiffFile[] }) => void
+    commands.listDiffFiles.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+
+    const retry = store.retryCommitDiff()
+    expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+    complete({ status: 'ok', data: [diffFile, secondFile] })
+    await retry
+
+    expect(store.selectedPath).toBe(SECOND_PATH)
+    expect(store.commitDiffLoadState).toBe('ready')
+    expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
   })
 
   it('discards a saved retry path when another commit is selected', async () => {

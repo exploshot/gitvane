@@ -4,6 +4,8 @@ export const WORKER_LIMITS = {
   runs: 16, earlyLeases: 4, endpointBytes: 4096,
 } as const
 
+export const WORKER_SUCCESS_EXIT_CODE = 0
+
 export const WORKER_COPY = {
   heading: 'Remote worker', profile: 'Worker profile', task: 'Task input', launch: 'Launch worker',
   empty: 'No approved worker profiles are configured on this host.',

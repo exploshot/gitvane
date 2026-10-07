@@ -7,6 +7,7 @@ import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPu
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type {
@@ -100,6 +101,27 @@ beforeEach(() => {
 })
 
 describe('GcRepositoryPullRequestsPanel', () => {
+  it('tracks one repository provider mapping without inline loading copy', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    let finish!: (value: Result<ProviderRepository, IpcError>) => void
+    bindings.mapProviderRepository.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const tasks = useBackgroundTasksStore(pinia)
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    const wrapper = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(bindings.mapProviderRepository).toHaveBeenCalledTimes(1))
+    expect(begin.mock.calls.filter(([start]) => start.subject === COPY.loading)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(COPY.loading)
+    const task = tasks.tasks.find(item => item.subject === COPY.loading)
+    finish(ok(providerRepository))
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved'))
+    await wrapper.vm.$nextTick()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
   it('resolves the open repository and scopes the reused pull request dashboard', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     bindings.mapProviderRepository.mockResolvedValue(ok(providerRepository))

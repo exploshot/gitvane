@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
-import { WORKER_COPY, WORKER_LIMITS } from '@/constants/remoteWorkers'
+import { WORKER_COPY, WORKER_LIMITS, WORKER_SUCCESS_EXIT_CODE, workerOutcomeLabel } from '@/constants/remoteWorkers'
 import { isWorkerLaunch, isWorkerOutput, isWorkerProfiles, sameWorkerOrigin, workerBytes } from '@/composables/remoteWorkerEvents'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
@@ -48,10 +50,29 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
     ready: false, generation: 0, connectionError: null as string | null,
     profiles: {} as Record<string, ProfileState>, pending: {} as Record<string, PendingLaunch>,
     runs: {} as Record<string, WorkerRun>, launchErrors: {} as Record<string, string | null>,
+    taskIds: {} as Record<string, BackgroundTaskId>,
   }),
   actions: {
     subscriptionReady(): void { this.ready = true; this.connectionError = null },
+    finishTask(endpoint: string, run: WorkerRun): void {
+      const id = this.taskIds[endpoint]
+      if (id === undefined) return
+      const tasks = useBackgroundTasksStore()
+      if (run.error !== null) tasks.fail(id, run.error, null)
+      else if (run.outcome !== null) {
+        if (run.outcome.kind === 'exited' && run.outcome.code === WORKER_SUCCESS_EXIT_CODE) tasks.settle(id)
+        else tasks.fail(id, workerOutcomeLabel(run.outcome), null)
+      } else return
+      delete this.taskIds[endpoint]
+    },
+    abandonTask(endpoint: string): void {
+      const id = this.taskIds[endpoint]
+      if (id === undefined) return
+      useBackgroundTasksStore().abandon(id)
+      delete this.taskIds[endpoint]
+    },
     retire(message: string = WORKER_COPY.interrupted): void {
+      for (const endpoint of Object.keys(this.taskIds)) this.abandonTask(endpoint)
       this.ready = false
       this.generation += 1
       this.connectionError = message
@@ -61,6 +82,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       this.launchErrors = {}
     },
     retireEndpoint(endpoint: string): void {
+      this.abandonTask(endpoint)
       delete this.pending[endpoint]
       delete this.profiles[endpoint]
       delete this.runs[endpoint]
@@ -120,6 +142,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       }
       if (!sameWorkerOrigin(resolvedRun.origin, payload.origin)) return false
       const accepted = apply(resolvedRun, payload)
+      if (this.runs[endpoint] === resolvedRun) this.finishTask(endpoint, resolvedRun)
       if (accepted && payload.update.kind === 'finished') this.refreshLeases(endpoint)
       return accepted
     },
@@ -170,7 +193,12 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
           this.launchErrors[endpoint] = WORKER_COPY.invalid
           return false
         }
-        this.runs[endpoint] = early ?? { origin: value.origin, leaseId: value.leaseId, sequence: 0, logs: [], bytes: 0, truncated: false, outcome: null, error: null }
+        const run = early ?? { origin: value.origin, leaseId: value.leaseId, sequence: 0, logs: [], bytes: 0, truncated: false, outcome: null, error: null }
+        this.runs[endpoint] = run
+        this.abandonTask(endpoint)
+        this.taskIds[endpoint] = useBackgroundTasksStore().begin({ kind: 'component-progress', repoPath: worktreePath,
+          subject: WORKER_COPY.running, identityKey: endpoint })
+        this.finishTask(endpoint, run)
         this.refreshLeases(endpoint)
         return true
       } catch { if (current()) this.launchErrors[endpoint] = WORKER_COPY.failed; return false }

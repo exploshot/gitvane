@@ -5,6 +5,8 @@ export type BackgroundTaskKind =
   | 'localPullRequests' | 'issues' | 'pr-sync'
   | 'pr-load' | 'pr-files' | 'pr-comments' | 'pr-checks' | 'pr-approvals'
   | 'review-analysis' | 'review-analysis-page'
+  | 'workspace-restore' | 'component-progress'
+  | 'repository-load'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
@@ -34,6 +36,9 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'pr-approvals': return 'Loading pull request approvals'
     case 'review-analysis': return 'Analyzing pull request'
     case 'review-analysis-page': return 'Loading review stack'
+    case 'workspace-restore': return 'Restoring workspace view'
+    case 'repository-load': return 'Loading repository'
+    case 'component-progress': return subject ?? 'Working'
   }
 }
 

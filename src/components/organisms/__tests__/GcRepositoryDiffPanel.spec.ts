@@ -1,16 +1,16 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
-import { DIFF_COPY } from '@/constants/diff'
 
 const { getDiffContext } = vi.hoisted(() => ({ getDiffContext: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext } }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { getDiffContext.mockReset() })
+beforeEach(() => { setActivePinia(createPinia()); getDiffContext.mockReset() })
 
 const file = { ...diffFile, context: { id: 'a'.repeat(40), target: { kind: 'workdirToIndex' as const }, oldPathBytes: [97], newPathBytes: [97], oldLineCount: 30, newLineCount: 30 } }
 const props = { file, path: 'after.ts', repoPath: '/inspected-worktree', comparison: 'Working tree to index', contextKey: 'repo-a', focused: false }
@@ -66,11 +66,11 @@ describe('repository diff context', () => {
     expect(wrapper.find('[data-ui="repo.diff.refreshing"]').exists()).toBe(false)
   })
 
-  it('shows the full loader when a new file selection has no retained body', async () => {
+  it('omits inline loading when a new file selection has no retained body', async () => {
     const wrapper = mount(GcRepositoryDiffPanel, { props })
     await wrapper.setProps({ loading: true, file: undefined, path: 'another.ts' })
     expect(wrapper.findComponent(GcVirtualDiff).exists()).toBe(false)
-    expect(wrapper.get('[data-ui="repo.diff.loading"]').text()).toBe(DIFF_COPY.loading)
+    expect(wrapper.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.diff.refreshing"]').exists()).toBe(false)
     await wrapper.setProps({ loading: false, error: { code: 'diff', message: 'Comparison unavailable' } })
     expect(wrapper.get('[data-ui="repo.diff.error"]').text()).toContain('Comparison unavailable')

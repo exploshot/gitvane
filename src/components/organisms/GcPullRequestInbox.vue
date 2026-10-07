@@ -5,6 +5,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { onTablistKeydown } from '@/composables/useTablistKeyboard'
 import { relativeShort } from '@/composables/useRelativeTime'
@@ -32,6 +33,8 @@ const {
   rankingError, hiddenCount,
 } = storeToRefs(store)
 const { accounts } = storeToRefs(useProvidersStore())
+useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
+  subject: () => copy.loading, failure: () => error.value })
 
 const titleText = ref('')
 const repositoryText = ref('')
@@ -239,7 +242,7 @@ async function saveFilter(): Promise<void> {
       <span v-if="hiddenCount !== null && hiddenCount > 0" role="status" data-ui="pr-inbox.hidden-count" class="pr-inbox-hidden-count">{{ copy.hiddenByFilter(hiddenCount) }}</span>
     </div>
 
-    <GcEmptyState v-if="rows.length === 0 && loading" icon="spinner" :line="copy.loading" />
+    <div v-if="rows.length === 0 && loading" />
     <div v-else-if="rows.length === 0 && displayedError !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
       <GcEmptyState icon="failed" :line="displayedError" :detail="copy.unavailableDetail" />
       <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.load()">{{ copy.refresh }}</GcButton>

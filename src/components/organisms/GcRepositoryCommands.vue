@@ -7,6 +7,7 @@ import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { REPOSITORY_HEADER_COPY as headerCopy } from '@/constants/repositoryHeader'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_KINDS, REPOSITORY_COMMAND_PANEL } from '@/constants/repositoryCommands'
 import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
@@ -20,11 +21,16 @@ const repository = useRepositoryStore()
 const actions = useRepositoryCommands()
 const { pending, busy, error, notice, remotes, remotesLoading, remotesLoaded, deletableBranches, pullOutcome, pullJob } = actions
 const branchUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null)
-const branchLabel = computed(() => branchUnavailable.value ? copy.repositoryUnavailable
-  : !repository.branchesLoaded ? copy.loadingBranches : repository.currentBranch?.name ?? copy.detached)
+const branchLabel = computed(() => branchUnavailable.value ? copy.repositoryUnavailable : repository.currentBranch?.name ?? copy.detached)
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.remoteEntriesError !== null || repository.branchLoadError !== null)
 const active = ref<RepositoryCommandKind | null>(null)
 const pendingAction = ref<typeof active.value>(null)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
+  repoPath: () => repository.repoPath, subject: () => copy.loadingRemotes,
+  failure: () => error.value })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value && pendingAction.value === 'branch',
+  repoPath: () => repository.repoPath, subject: () => copy.working,
+  failure: () => error.value })
 const root = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
@@ -195,8 +201,7 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
         </GcMenuButton>
       </template>
     </div>
-    <span v-if="pending" role="status" class="command-pending">{{ pendingAction ? copy.workingAction(copy[pendingAction]) : copy.working }}</span>
-    <span v-else-if="notice && active === null" role="status">{{ notice }}</span>
+    <span v-if="notice && active === null" role="status">{{ notice }}</span>
     <span v-if="error && active === null" role="alert" class="command-error">{{ error }}</span>
     <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
       <header><b>{{ copy[active] }}</b><button type="button" @click="close()">{{ copy.close }}</button></header>
@@ -219,7 +224,7 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
       </template>
       <form v-else-if="active === 'pull'" @submit.prevent="pullPolicy && actions.pull(pullPolicy)">
         <p>{{ copy.pullHint }}</p>
-        <p>{{ copy.pullCurrent }}: {{ branchUnavailable ? copy.repositoryUnavailable : !repository.branchesLoaded ? copy.loadingBranches : repository.currentBranch?.name ?? copy.pullDetached }}</p>
+        <p>{{ copy.pullCurrent }}: {{ branchUnavailable ? copy.repositoryUnavailable : !repository.branchesLoaded ? '' : repository.currentBranch?.name ?? copy.pullDetached }}</p>
         <label>{{ copy.pullPolicy }}<select v-model="pullPolicy" required :disabled="pending" data-ui="repo.pull.policy">
           <option value="" disabled>{{ copy.choosePullPolicy }}</option>
           <option value="fastForwardOnly">{{ copy.fastForwardOnly }}</option>
@@ -237,14 +242,13 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
       </form>
       <form v-else @submit.prevent="active === 'fetch' ? actions.fetch(remote, prune, tags) : actions.push(remote)">
         <p v-if="remotesUnavailable" role="status">{{ copy.repositoryUnavailable }}</p>
-        <p v-else-if="remotesLoading" role="status">{{ copy.loadingRemotes }}</p>
         <label>{{ copy.remote }}<select v-model="remote" required :disabled="pending || remotesLoading"><option value="" disabled>{{ copy.remote }}</option><option v-for="entry in remotes" :key="entry.name" :value="entry.name">{{ entry.name }} · {{ entry.sanitizedUrl }}</option></select></label>
         <p v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length">{{ copy.noRemotes }} <GcButton :disabled="busy" @click="actions.loadRemotes">{{ copy.retry }}</GcButton></p>
         <template v-if="active === 'fetch'">
           <label class="checkbox"><input v-model="prune" type="checkbox" :disabled="pending">{{ copy.prune }}</label>
           <label class="checkbox"><input v-model="tags" type="checkbox" :disabled="pending">{{ copy.tags }}</label>
         </template>
-        <template v-else><p>{{ branchLabel }}</p><p>{{ copy.pushHint }}</p></template>
+        <template v-else><p v-if="branchUnavailable || repository.branchesLoaded">{{ branchLabel }}</p><p>{{ copy.pushHint }}</p></template>
         <button class="command-submit" type="submit" :disabled="busy || remotesLoading || !remote || active === 'push' && !repository.currentBranch">{{ copy[active] }}</button>
       </form>
     </section>

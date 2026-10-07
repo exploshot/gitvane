@@ -8,6 +8,7 @@ import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { bridgeReviewBusComment } from '@/api/agentBus'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
@@ -34,6 +35,9 @@ const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.reques
 const drafts = useReviewDraftsStore()
 const reviews = useReviewTabsStore()
 const jobLog = computed(() => reviews.jobLogs[props.id] ?? null)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => jobLog.value?.loading === true,
+  repoPath: () => props.linkedRepositoryPath ?? null, subject: () => copy.jobLogLoading,
+  identityKey: () => props.id, failure: () => jobLog.value?.error ?? null })
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const agentBus = useAgentBusStore()
 const shell = useShellStore()
@@ -223,7 +227,6 @@ function updateAction(event: Event): void {
       </article>
       <section v-if="jobLog !== null" class="review-job-log" data-ui="provider-check.log">
         <GcButton size="row" @click="reviews.closeJobLog(id)">{{ copy.closeJobLog }}</GcButton>
-        <p v-if="jobLog.loading" role="status">{{ copy.jobLogLoading }}</p>
         <p v-if="jobLog.error" role="alert">{{ jobLog.error }}</p>
         <p v-if="jobLog.log?.truncated" role="status">{{ copy.jobLogTruncated }}</p>
         <pre v-if="jobLog.log" data-ui="provider-check.log-text">{{ jobLog.log.lines.map(line => line.text).join('\n') }}</pre>

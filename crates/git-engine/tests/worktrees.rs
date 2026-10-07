@@ -62,6 +62,7 @@ fn metadata_directory_resolves_the_linked_worktree_inside_its_common_git_directo
 }
 const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
 const EXPECTED_PRUNED_WORKTREE_COUNT: usize = 1;
+const EXPECTED_RECOVERED_STAGING_COUNT: usize = 2;
 const FEATURE_BRANCH: &str = "feature";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
@@ -574,7 +575,10 @@ fn prune_recovers_staged_removal_while_files_are_created() {
     let pruned = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
     writer.join().unwrap();
 
-    assert!(pruned.is_empty());
+    assert!(pruned.pruned_registrations.is_empty());
+    assert_eq!(pruned.recovered_staged_paths.len(), EXPECTED_RECOVERED_STAGING_COUNT);
+    assert!(pruned.recovered_staged_paths.contains(&staged.to_string_lossy().into_owned()));
+    assert!(pruned.recovered_staged_paths.contains(&admin_staged.to_string_lossy().into_owned()));
     assert!(!staged.exists());
     assert!(!admin_staged.exists());
     assert!(!marker.exists());
@@ -596,7 +600,8 @@ fn prune_recovers_legacy_finder_only_staging_directory() {
 
     let pruned = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
 
-    assert!(pruned.is_empty());
+    assert!(pruned.pruned_registrations.is_empty());
+    assert_eq!(pruned.recovered_staged_paths, [staged.to_string_lossy().into_owned()]);
     assert!(!staged.exists());
 }
 
@@ -920,14 +925,15 @@ fn prune_worktrees_removes_prunable_worktree_metadata() {
 
     let pruned = git_engine::prune_worktrees(repo_path(&fixture)).expect("worktrees must prune");
     assert_population_and_count(
-        pruned.len(),
+        pruned.pruned_registrations.len(),
         EXPECTED_PRUNED_WORKTREE_COUNT,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
     );
     assert_eq!(
-        pruned[0].path,
+        pruned.pruned_registrations[0].path,
         worktree_path(&fixture, PRUNABLE_WORKTREE_PATH).to_string_lossy().into_owned()
     );
+    assert!(pruned.recovered_staged_paths.is_empty());
 
     let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
     assert_population_and_count(

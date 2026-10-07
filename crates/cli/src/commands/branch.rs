@@ -46,7 +46,7 @@ enum CleanupChange {
         #[serde(rename = "worktreePath")]
         worktree_path: String,
         #[serde(rename = "bytesReclaimed", skip_serializing_if = "Option::is_none")]
-        bytes_reclaimed: Option<u64>,
+        logical_bytes_reclaimed: Option<u64>,
     },
     Branch {
         #[serde(rename = "branchName")]
@@ -93,13 +93,15 @@ impl HygieneCleanupResult {
                 }
                 BranchCleanupAction::WouldRemoveWorktree { worktree_path } => result
                     .planned
-                    .push(CleanupChange::Worktree { worktree_path, bytes_reclaimed: None }),
+                    .push(CleanupChange::Worktree { worktree_path, logical_bytes_reclaimed: None }),
                 BranchCleanupAction::WouldRemoveBranch { branch_name } => {
                     result.planned.push(CleanupChange::Branch { branch_name })
                 }
                 BranchCleanupAction::RemovedWorktree { worktree_path } => {
-                    let bytes_reclaimed = worktree_bytes.get(&worktree_path).copied();
-                    result.removed.push(CleanupChange::Worktree { worktree_path, bytes_reclaimed })
+                    let logical_bytes_reclaimed = worktree_bytes.get(&worktree_path).copied();
+                    result
+                        .removed
+                        .push(CleanupChange::Worktree { worktree_path, logical_bytes_reclaimed })
                 }
                 BranchCleanupAction::RemovedBranch { branch_name } => {
                     result.removed.push(CleanupChange::Branch { branch_name })
@@ -134,13 +136,13 @@ impl HygieneCleanupResult {
 impl CleanupChange {
     fn line(&self, verb: &str) -> String {
         match self {
-            Self::Worktree { worktree_path, bytes_reclaimed: Some(bytes) } => {
+            Self::Worktree { worktree_path, logical_bytes_reclaimed: Some(bytes) } => {
                 format!(
                     "{verb} worktree {} ({bytes} bytes reclaimed)",
                     views::sanitize(worktree_path)
                 )
             }
-            Self::Worktree { worktree_path, bytes_reclaimed: None } => {
+            Self::Worktree { worktree_path, logical_bytes_reclaimed: None } => {
                 format!("{verb} worktree {}", views::sanitize(worktree_path))
             }
             Self::Branch { branch_name } => {

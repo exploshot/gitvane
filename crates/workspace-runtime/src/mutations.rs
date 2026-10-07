@@ -1,7 +1,7 @@
 use crate::jobs::{GitOperationKind, GitScheduler, MutationInterruption};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
-use git_engine::GitEnvironmentPolicy;
 pub use git_engine::WorktreePlacement;
+use git_engine::{GitEnvironmentPolicy, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::history_purge::{PurgeReport, PurgeRequest};
@@ -26,7 +26,7 @@ use shared_types::{
     StashSaveRequest,
 };
 use shared_types::{
-    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, Worktree, WorktreeLockRequest,
+    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest, WorktreeState,
 };
 use std::path::{Path, PathBuf};
@@ -295,7 +295,7 @@ pub enum MutationResult {
     RemoveWorktree(WorktreeState),
     WorktreeLock(WorktreeState),
     RemoveWorktreeWithBranch(WorktreeState),
-    PruneWorktrees(Vec<Worktree>),
+    PruneWorktrees(WorktreePruneResult),
 
     CreateTag(TagCreateOutcome),
     DeleteTag(()),
@@ -441,7 +441,7 @@ impl MutationResult {
         into_remove_worktree => RemoveWorktree: WorktreeState,
         into_set_worktree_lock => WorktreeLock: WorktreeState,
         into_remove_worktree_with_branch => RemoveWorktreeWithBranch: WorktreeState,
-        into_prune_worktrees => PruneWorktrees: Vec<Worktree>,
+        into_prune_worktrees => PruneWorktrees: WorktreePruneResult,
         into_create_tag => CreateTag: TagCreateOutcome,
         into_delete_tag => DeleteTag: (),
         into_reset_branch => ResetBranch: CommitOutcome,

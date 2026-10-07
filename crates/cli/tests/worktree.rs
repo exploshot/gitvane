@@ -571,13 +571,50 @@ fn worktree_prune_removes_administrative_files_for_a_missing_directory() {
     let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
-    let pruned = reply["result"]["data"].as_array().unwrap();
+    let pruned = reply["result"]["data"]["prunedRegistrations"].as_array().unwrap();
     let expected_population = 1;
     assert_eq!(pruned.len(), expected_population);
     assert_eq!(pruned[0]["path"], path);
+    assert_eq!(reply["result"]["data"]["recoveredStagedPaths"], serde_json::json!([]));
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert!(repo.find_worktree("wt-prune").is_err());
+}
+
+#[test]
+fn worktree_prune_reports_recovered_staging_without_prunable_registrations() {
+    const STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+    const RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+    const STAGED_FILE: &str = "artifact";
+
+    let fixture = common::repository();
+    let staged = fixture.temp.path().join(format!("{STAGING_PREFIX}fixture"));
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(staged.join(STAGED_FILE), b"fixture").unwrap();
+    let recovery = fixture.repo.commondir().join(RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    std::fs::write(recovery.join(staged.file_name().unwrap()), staged.to_str().unwrap()).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["prunedRegistrations"], serde_json::json!([]));
+    assert_eq!(data["recoveredStagedPaths"], serde_json::json!([staged]));
+    assert!(!staged.exists());
+    assert!(std::fs::read_dir(&recovery).unwrap().next().is_none());
+
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(staged.join(STAGED_FILE), b"fixture").unwrap();
+    std::fs::write(recovery.join(staged.file_name().unwrap()), staged.to_str().unwrap()).unwrap();
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains(&format!("Recovered staged directory {}", staged.display()))
+    );
 }
 
 #[test]

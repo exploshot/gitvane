@@ -1507,9 +1507,16 @@ pub fn current_worktree_path(repo_path: &str) -> Result<Option<String>, Error> {
     }
 }
 
-pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreePruneResult {
+    pub pruned_registrations: Vec<Worktree>,
+    pub recovered_staged_paths: Vec<String>,
+}
+
+pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     let repo = open_repository(repo_path)?;
-    prune_staged_removals(&repo)?;
+    let recovered_staged_paths = prune_staged_removals(&repo)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut pruned = Vec::new();
 
@@ -1525,11 +1532,12 @@ pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
         }
     }
 
-    Ok(pruned)
+    Ok(WorktreePruneResult { pruned_registrations: pruned, recovered_staged_paths })
 }
 
-fn prune_staged_removals(repo: &Repository) -> Result<(), Error> {
+fn prune_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
     let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    let mut recovered = Vec::new();
     match std::fs::read_dir(&recovery) {
         Ok(entries) => {
             for entry in entries {
@@ -1552,10 +1560,12 @@ fn prune_staged_removals(repo: &Repository) -> Result<(), Error> {
                 {
                     return Err(invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_TRAVERSAL));
                 }
+                let recovered_path = path_as_string(path, PRUNE_OPERATION)?;
                 remove_staged_directory(path)
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
                 std::fs::remove_file(entry.path())
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                recovered.push(recovered_path);
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1566,8 +1576,11 @@ fn prune_staged_removals(repo: &Repository) -> Result<(), Error> {
     {
         let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
         if entry.file_name().to_string_lossy().starts_with(REMOVAL_ADMIN_STAGING_PREFIX) {
-            remove_staged_directory(&entry.path())
+            let path = entry.path();
+            let recovered_path = path_as_string(&path, PRUNE_OPERATION)?;
+            remove_staged_directory(&path)
                 .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            recovered.push(recovered_path);
         }
     }
     if let Some(parent) = repo.workdir().and_then(Path::parent) {
@@ -1609,12 +1622,16 @@ fn prune_staged_removals(repo: &Repository) -> Result<(), Error> {
                 }
             }
             if finder_metadata_only {
-                remove_staged_directory(&entry.path())
+                let path = entry.path();
+                let recovered_path = path_as_string(&path, PRUNE_OPERATION)?;
+                remove_staged_directory(&path)
                     .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+                recovered.push(recovered_path);
             }
         }
     }
-    Ok(())
+    recovered.sort();
+    Ok(recovered)
 }
 
 pub fn get_worktree_states(

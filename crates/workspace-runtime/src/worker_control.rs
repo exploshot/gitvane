@@ -27,26 +27,13 @@ const PUBLICATION_LOCK_RETRY: Duration = Duration::from_millis(10);
 
 pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
     let directory = worker_metadata_directory(admission)?;
-    let publication_descriptor = match openat(
+    let publication_descriptor = openat(
         &directory,
         ADVISORY_LOCK,
-        OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(descriptor) => descriptor,
-        Err(Errno::NOENT) => {
-            return match openat(
-                &directory,
-                OWNER_LOCK,
-                OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            ) {
-                Err(Errno::NOENT) => Ok(None),
-                Ok(_) | Err(_) => Err(unavailable()),
-            };
-        }
-        Err(_) => return Err(unavailable()),
-    };
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|_| unavailable())?;
     let publication_lock = File::from(publication_descriptor);
     if !publication_lock.metadata().map_err(|_| unavailable())?.is_file() {
         return Err(unavailable());

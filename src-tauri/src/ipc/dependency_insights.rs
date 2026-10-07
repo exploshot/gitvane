@@ -361,6 +361,7 @@ pub fn emit_scheduled_sync_result(
     result: Result<Option<AdvisoryCorpusSyncOutcome>, IpcError>,
     status: &AdvisorySchedulerStatus,
     events: &CorpusEventSink,
+    settings: &store::SqlStore,
 ) {
     let result = match result {
         Ok(Some(status)) => Ok(status),
@@ -376,7 +377,16 @@ pub fn emit_scheduled_sync_result(
         Err(error) => eprintln!("advisory corpus sync failed: {}", error.message),
     }
     match status.record(&result) {
-        Ok(snapshot) => events(&snapshot),
+        Ok(snapshot) => {
+            if let Err(error) = (|| {
+                let value =
+                    serde_json::to_value(&snapshot).map_err(|error| invalid(&error.to_string()))?;
+                store::put_scheduled_advisory_corpus_snapshot(settings, &value)
+            })() {
+                eprintln!("advisory corpus status recording failed: {error}");
+            }
+            events(&snapshot);
+        }
         Err(error) => eprintln!("advisory corpus status recording failed: {error}"),
     }
 }
@@ -398,7 +408,9 @@ pub async fn run_advisory_corpus_scheduler_with<F, Fut>(
 {
     gitvane_core::dependency_corpus::run_scheduler_with(stop, sync, move |result| {
         match service() {
-            Ok(service) => emit_scheduled_sync_result(result, &status, &service.events),
+            Ok(service) => {
+                emit_scheduled_sync_result(result, &status, &service.events, &service.settings)
+            }
             Err(delivery_error) => {
                 eprintln!("advisory corpus event delivery failed: {delivery_error}")
             }

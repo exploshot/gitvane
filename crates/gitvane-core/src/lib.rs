@@ -1,3 +1,4 @@
+pub mod agent_mcp_host;
 pub mod agent_run_egress;
 pub mod agent_run_setup;
 pub mod branch_hygiene;

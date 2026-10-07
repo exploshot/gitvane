@@ -84,7 +84,7 @@ pub fn initialize(
         scheduler,
         leases,
         mcp_host,
-        bus,
+        Some(bus),
     )
 }
 

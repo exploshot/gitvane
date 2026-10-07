@@ -298,6 +298,7 @@ pub struct RunServices {
     queue_worker_started: Arc<AtomicBool>,
     queue_notify: Arc<Notify>,
     queue_lifetime: Arc<()>,
+    command_run_ids: Option<Arc<Mutex<HashSet<AgentRunId>>>>,
     launch: RunLaunchConfig,
     lifecycle: Arc<RunLifecycle>,
     runner: Arc<dyn AgentRunner>,
@@ -446,6 +447,7 @@ impl RunServices {
             queue_worker_started: Arc::new(AtomicBool::new(false)),
             queue_notify: Arc::new(Notify::new()),
             queue_lifetime: Arc::new(()),
+            command_run_ids: None,
             launch,
             lifecycle,
             runner,
@@ -669,6 +671,18 @@ impl RunServices {
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
         self.mcp_host = Some(host);
         self
+    }
+
+    pub fn with_owned_command_runs(mut self) -> Self {
+        self.command_run_ids = Some(Arc::new(Mutex::new(HashSet::new())));
+        self
+    }
+
+    fn permits_run(&self, run_id: AgentRunId) -> Result<bool> {
+        match &self.command_run_ids {
+            Some(ids) => Ok(ids.lock().map_err(|_| persistence())?.contains(&run_id)),
+            None => Ok(true),
+        }
     }
 
     pub fn with_bus(mut self, bus: BusService) -> Self {
@@ -1061,6 +1075,9 @@ impl RunServices {
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let request = self.authorize_request(request)?;
+        if let Some(ids) = &self.command_run_ids {
+            ids.lock().map_err(|_| persistence())?.insert(request.run_id);
+        }
         self.select_runner(request.required_isolation)?;
         self.validate_guest_launch(request.required_isolation)?;
         let launch = self
@@ -2850,6 +2867,9 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for mut record in page.rows {
+                if !self.permits_run(record.run.run_id)? {
+                    continue;
+                }
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
                 let mut unavailable =
                     self.admit_record(&record).is_err() || self.worktree_changed(&record);
@@ -3016,15 +3036,17 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
-                    match self.current_account_pool() {
-                        Ok(Some(pool)) => {
-                            if let Err(error) = pool.reconcile(&live_agents) {
-                                eprintln!("agent run account reconciliation failed: {error}");
+                    if self.command_run_ids.is_none() {
+                        match self.current_account_pool() {
+                            Ok(Some(pool)) => {
+                                if let Err(error) = pool.reconcile(&live_agents) {
+                                    eprintln!("agent run account reconciliation failed: {error}");
+                                }
                             }
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            eprintln!("agent run account pool unavailable: {error}");
+                            Ok(None) => {}
+                            Err(error) => {
+                                eprintln!("agent run account pool unavailable: {error}");
+                            }
                         }
                     }
                     self.reconciled.store(true, Ordering::Release);
@@ -3075,6 +3097,9 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for record in page.rows {
+                if !self.permits_run(record.run.run_id)? {
+                    continue;
+                }
                 if record.run.state == RunState::Queued {
                     queued.push(record);
                 } else if record.run.state == RunState::WaitingForAccount {

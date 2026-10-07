@@ -48,7 +48,7 @@ pub fn initialize_run_services(
     scheduler: GitScheduler,
     leases: Arc<LeaseService>,
     mcp_host: Arc<dyn RunMcpHost>,
-    bus: BusService,
+    bus: Option<BusService>,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let (registry, pool) = configured_pool(&store, |registry, revision| {
         AccountPool::new_durable_at_revision(
@@ -80,8 +80,10 @@ pub fn initialize_run_services(
         )?
     }
     .with_mcp_host(mcp_host)
-    .with_bus(bus)
     .with_history_root(app_data_dir.to_path_buf());
+    if let Some(bus) = bus {
+        services = services.with_bus(bus);
+    }
     if let Some(pool) = pool {
         let dispatcher = LaneDispatcher::new(
             Arc::clone(&pool),

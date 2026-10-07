@@ -25,7 +25,8 @@ const INVALID_VISIBLE: &str = "visible dependency selection is invalid";
 const INVALID_SYNC: &str = "advisory corpus sync request is invalid";
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const NETWORK_PERMISSION_REQUIRED: &str = "explicit network permission is required";
-const SCHEDULED_UNAVAILABLE: &str = "scheduled status requires a running GUI session";
+const SCHEDULED_UNAVAILABLE: &str = "scheduled advisory corpus snapshot is unavailable";
+const FIRST_SCHEDULER_GENERATION: u64 = 1;
 const REPORT_ROW_LIMIT: usize = 256;
 const REPORT_FINDINGS_PER_ROW: usize = 16;
 const REPORT_FIELD_LIMIT: usize = 160;
@@ -102,7 +103,33 @@ pub enum CorpusCommand {
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
 enum ScheduledStatus {
+    Available { snapshot: serde_json::Value },
     Unavailable { reason: &'static str },
+}
+
+fn scheduled_status() -> ScheduledStatus {
+    let result = data_dir::app_data_dir()
+        .and_then(|directory| store::open_peer_sql_store(&directory))
+        .and_then(|store| store::get_scheduled_advisory_corpus_snapshot(&store));
+    match result {
+        Ok(Some(snapshot)) if valid_scheduler_snapshot(&snapshot) => {
+            ScheduledStatus::Available { snapshot }
+        }
+        Ok(Some(_)) => ScheduledStatus::Unavailable { reason: SCHEDULED_UNAVAILABLE },
+        Ok(None) | Err(_) => ScheduledStatus::Unavailable { reason: SCHEDULED_UNAVAILABLE },
+    }
+}
+
+fn valid_scheduler_snapshot(snapshot: &serde_json::Value) -> bool {
+    let Some(generation) = snapshot.get("generation").and_then(serde_json::Value::as_u64) else {
+        return false;
+    };
+    if generation < FIRST_SCHEDULER_GENERATION || generation > u32::MAX.into() {
+        return false;
+    }
+    let outcome = snapshot.get("outcome").is_some_and(|value| !value.is_null());
+    let error = snapshot.get("error").is_some_and(|value| !value.is_null());
+    outcome != error
 }
 
 fn parse<T: DeserializeOwned>(value: &str, label: &str) -> Result<T, Error> {
@@ -129,19 +156,16 @@ fn network_permission(allowed: bool) -> Result<(), Error> {
 }
 
 pub async fn run_global(command: CorpusCommand) -> Result<Output, Failure> {
-    let (directory, configured) = configured()?;
     match command {
         CorpusCommand::Status => {
+            let (directory, configured) = configured()?;
             let result = gitvane_core::dependency_local::corpus_status(&directory, &configured)?;
             output(STATUS_COMMAND, "status", &result)
         }
-        CorpusCommand::Scheduled => output(
-            SCHEDULED_COMMAND,
-            "scheduled",
-            &ScheduledStatus::Unavailable { reason: SCHEDULED_UNAVAILABLE },
-        ),
+        CorpusCommand::Scheduled => output(SCHEDULED_COMMAND, "scheduled", &scheduled_status()),
         CorpusCommand::Sync { request, allow_network } => {
             network_permission(allow_network)?;
+            let (directory, configured) = configured()?;
             let mut request: SyncAdvisoryCorpusRequest = parse(&request, INVALID_SYNC)?;
             for ecosystem in &request.ecosystems {
                 configured.ecosystem_enabled(*ecosystem)?;

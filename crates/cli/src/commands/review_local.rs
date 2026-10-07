@@ -15,9 +15,11 @@ use shared_types::{
     MergeLocalPullRequestRequest, ReadLocalPullRequestDiffRequest, ResolveLocalReviewThreadRequest,
     RunLocalChecksRequest,
 };
-use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::agent_tooling::{
+    AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
+};
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality;
@@ -31,6 +33,9 @@ const INVALID_REQUEST: &str = "local review request is invalid";
 const REPOSITORY_MISMATCH: &str = "local review request targets a different repository";
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const LOCAL_CHECK_VM_UNAVAILABLE: &str = "local check microVM unavailable";
+const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
+const GUEST_MANIFEST: &str = "guest-image/manifest.json";
+const MACOS_RESOURCES: &str = "../Resources";
 const HUMAN_OUTPUT_BYTES: usize = 32_768;
 const ADVANCE_COMMAND: &str = "review.local.advance";
 const MERGE_COMMAND: &str = "review.local.merge";
@@ -96,11 +101,16 @@ pub enum CheckCommand {
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum AgentReviewCommand {
     #[command(about = "Show whether an isolated local reviewer is available")]
-    Capability,
+    Capability {
+        #[arg(long, value_name = "DIRECTORY")]
+        resource_dir: Option<PathBuf>,
+    },
     #[command(about = "Start a local agent review")]
     Start {
         #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
         request: String,
+        #[arg(long, value_name = "DIRECTORY")]
+        resource_dir: Option<PathBuf>,
     },
     #[command(about = "List local agent reviews")]
     List {
@@ -162,33 +172,59 @@ fn sql() -> Result<Arc<store::SqlStore>, Error> {
     Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))
 }
 
-fn services(local: &Local, store: Arc<store::SqlStore>) -> Result<RunServices, Error> {
-    let registry = store.load_configured_account_registry()?;
+fn resource_directory(explicit: Option<PathBuf>) -> Option<PathBuf> {
+    if explicit.is_some() {
+        return explicit;
+    }
+    if let Some(path) = std::env::var_os(RESOURCE_DIR_ENV).filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    let executable = std::env::current_exe().ok()?;
+    let parent = executable.parent()?;
+    if parent.join(GUEST_MANIFEST).is_file() {
+        return Some(parent.to_path_buf());
+    }
+    let resources = parent.join(MACOS_RESOURCES);
+    if resources.join(GUEST_MANIFEST).is_file() {
+        return Some(resources);
+    }
+    None
+}
+
+fn services(
+    local: &Local,
+    store: Arc<store::SqlStore>,
+    resource_dir: Option<PathBuf>,
+) -> Result<Arc<RunServices>, Error> {
+    let root = data_dir::app_data_dir()?;
+    let scope = local.scope();
+    let scheduler = GitScheduler::default();
+    let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
+    let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
+    let tooling = AgentToolingService::new(Arc::clone(&scope), Arc::clone(&store), source);
+    let mcp_host = Arc::new(gitvane_core::agent_mcp_host::WorkspaceMcpHost::new(
+        tooling.tooling(),
+        Arc::clone(&scope),
+        scheduler.clone(),
+        Arc::clone(&store),
+        None,
+    ));
     let leases = agents::LeaseService::new(
         DEFAULT_RUN_CAPACITY,
         Arc::new(agents::SystemLeaseClock::default()),
     )
     .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
-    let service = if registry.accounts().is_empty() {
-        RunServices::new_isolated_no_accounts(
-            local.scope(),
-            store,
-            GitScheduler::default(),
-            Arc::new(leases),
-            DEFAULT_RUN_CAPACITY,
-            RunLaunchConfig::from_host_environment(),
-        )?
-    } else {
-        RunServices::new_isolated(
-            local.scope(),
-            store,
-            GitScheduler::default(),
-            Arc::new(leases),
-            DEFAULT_RUN_CAPACITY,
-            RunLaunchConfig::from_host_environment(),
-        )?
-    };
-    Ok(service.with_history_root(data_dir::app_data_dir()?))
+    let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
+        store,
+        &root,
+        resource_directory(resource_dir).as_deref(),
+        scope,
+        scheduler,
+        Arc::new(leases),
+        mcp_host,
+        None,
+    )?;
+    Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }
 
 pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failure> {
@@ -294,18 +330,19 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                     .await?;
             output(CHECK_LATEST_COMMAND, "checkLatest", &result)
         }
-        LocalCommand::Agent { command: AgentReviewCommand::Capability } => {
+        LocalCommand::Agent { command: AgentReviewCommand::Capability { resource_dir } } => {
             let sql = sql()?;
-            let result = services(local, sql)?.local_reviewer_available();
+            let result = services(local, sql, resource_dir)?.local_reviewer_available();
             output(AGENT_CAPABILITY_COMMAND, "agentCapability", &result)
         }
-        LocalCommand::Agent { command: AgentReviewCommand::Start { request } } => {
+        LocalCommand::Agent { command: AgentReviewCommand::Start { request, resource_dir } } => {
             let mut request: StartLocalAgentReviewRequest = parse(&request)?;
             check_repository(local, &request.repository_path)?;
             request.repository_path = repository(local)?.to_owned();
             let sql = sql()?;
-            let services = services(local, Arc::clone(&sql))?;
+            let services = services(local, Arc::clone(&sql), resource_dir)?;
             let result = if services.local_reviewer_available() {
+                services.reconcile().await?;
                 workspace_runtime::local_agent_review::start_local_agent_review(
                     &services,
                     sql.as_ref(),

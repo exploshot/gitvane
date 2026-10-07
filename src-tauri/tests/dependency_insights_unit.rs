@@ -29,6 +29,8 @@ fn advisory_sync_uses_the_saved_corpus_budget() {
 
 #[test]
 fn scheduled_sync_failure_emits_one_error_event() {
+    let directory = tempfile::tempdir().expect("scheduler directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("shared store"));
     let emissions = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&emissions);
     let events: CorpusEventSink = Arc::new(move |snapshot| {
@@ -42,10 +44,16 @@ fn scheduled_sync_failure_emits_one_error_event() {
         Err(ngg::error::IpcError::not_found("failed sync")),
         &status,
         &events,
+        &sql,
     );
 
     assert_eq!(emissions.load(Ordering::SeqCst), 1);
     assert_eq!(status.latest().expect("scheduler status").expect("snapshot").generation, 1);
+    let persisted = store::get_scheduled_advisory_corpus_snapshot(&sql)
+        .expect("read shared scheduler status")
+        .expect("persisted scheduler status");
+    assert_eq!(persisted["generation"], 1);
+    assert!(persisted["error"].is_object());
 }
 
 #[test]

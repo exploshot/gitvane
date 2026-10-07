@@ -1,7 +1,14 @@
 use crate::common;
 
+use diesel::deserialize::QueryableByName;
+use diesel::prelude::*;
+use diesel::sql_types::BigInt;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::future::Future;
+use std::io::Write;
 use std::path::Path;
 use std::pin::Pin;
 use std::process::{Command, Output};
@@ -18,6 +25,19 @@ const FAKE_REVIEW: &str = r#"{"dependencyAudit":"No manifest changed.","apiAudit
 const FIXTURE_ADVISORY: &str = "GHSA-quality-fixture";
 const FIXTURE_DIGEST_BYTE: &str = "a";
 const FIXTURE_SUMMARY: &str = "fixture advisory";
+const GUEST_KERNEL: &[u8] = b"review-fixture-kernel";
+const GUEST_DISK: &[u8] = b"review-fixture-rootfs";
+const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
+const RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
+const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
+const RUNNER_PROFILE: &str = r#"{"local-task":{"program":"/bin/sh","arguments":[],"environment_allowlist":[],"guest_program":"codex","guest_arguments":[],"guest_environment_names":[]}}"#;
+const EXPECTED_REVIEW_RUNS: i64 = 1;
+
+#[derive(QueryableByName)]
+struct RunCount {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
 
 struct FakeReviewer;
 
@@ -106,6 +126,187 @@ fn install_fixture_corpus(data: &Path) {
         store::advisory::StateConnection::open(&data.join(store::SQL_DATABASE_FILE_NAME))
             .expect("fixture state");
     corpus.update_pointer(&mut state, now).expect("publish fixture corpus");
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn review_resources(root: &Path) -> std::path::PathBuf {
+    let resource = root.join("resources");
+    let guest = resource.join("guest-image");
+    std::fs::create_dir_all(&guest).expect("guest directory");
+    std::fs::write(guest.join("kernel"), GUEST_KERNEL).expect("kernel");
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(GUEST_DISK).expect("compress disk");
+    let compressed = encoder.finish().expect("compressed disk");
+    std::fs::write(guest.join("rootfs.img.gz"), &compressed).expect("disk");
+    let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
+    let manifest = json!({
+        "arch":arch,
+        "kernelSha256":digest(GUEST_KERNEL),
+        "rootfsSha256":digest(&compressed),
+        "rootfsUncompressedSha256":digest(GUEST_DISK),
+        "rootfsUncompressedBytes":GUEST_DISK.len(),
+    });
+    std::fs::write(guest.join("manifest.json"), request(manifest)).expect("manifest");
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let sidecars = resource.join("sidecars");
+        std::fs::create_dir_all(&sidecars).expect("sidecars");
+        for name in ["cloud-hypervisor", "virtiofsd"] {
+            let path = sidecars.join(name);
+            std::fs::write(&path, GUEST_KERNEL).expect("sidecar");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .expect("sidecar permissions");
+        }
+        let sidecar_manifest = json!({
+            "schemaVersion":1,
+            "arch":arch,
+            "binaries":[
+                {"name":"cloud-hypervisor","version":"1.0.0","byteLength":GUEST_KERNEL.len(),"sha256":digest(GUEST_KERNEL)},
+                {"name":"virtiofsd","version":"1.0.0","byteLength":GUEST_KERNEL.len(),"sha256":digest(GUEST_KERNEL)},
+            ],
+        });
+        std::fs::write(sidecars.join("manifest.json"), request(sidecar_manifest))
+            .expect("sidecar manifest");
+    }
+    resource
+}
+
+#[tokio::test]
+async fn local_review_agent_uses_owned_configured_host() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("review-data");
+    let resource = review_resources(fixture.temp.path());
+    let (code, snapshot) = json_command(&fixture.path, &data, &["agent", "model", "snapshot"]);
+    assert_eq!(code, 0, "{snapshot}");
+    let revision = snapshot["result"]["revision"].as_str().expect("registry revision");
+    let profile = request(json!({
+        "id":MODEL_ACCOUNT_ID,
+        "tool":"codex",
+        "label":"Review fixture",
+        "credential":{"lane":"subscription_profile"},
+        "enabled":true,
+        "concurrencyCap":1,
+        "createdAtUnixSeconds":1,
+        "updatedAtUnixSeconds":1,
+    }));
+    let (code, added) = json_command(
+        &fixture.path,
+        &data,
+        &["agent", "model", "add", "--profile", &profile, "--revision", revision],
+    );
+    assert_eq!(code, 0, "{added}");
+    let resource = resource.to_str().expect("resource path");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["review", "local", "agent", "capability", "--resource-dir", resource])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
+        .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
+        .env(RESOURCE_DIR_ENV, resource)
+        .output()
+        .expect("capability command");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let capability: Value = serde_json::from_slice(&output.stdout).expect("capability JSON");
+    assert_eq!(capability["result"]["data"], true);
+    let start = request(json!({
+        "repositoryPath":fixture.path.to_str().expect("repository path"),
+        "localPullRequestId":"missing-review",
+        "expectedRevisionOid":fixture.head.to_string(),
+    }));
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args([
+            "review",
+            "local",
+            "agent",
+            "start",
+            "--request",
+            &start,
+            "--resource-dir",
+            resource,
+        ])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
+        .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
+        .output()
+        .expect("start command");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let started: Value = serde_json::from_slice(&output.stdout).expect("start JSON");
+    assert_eq!(started["result"]["data"]["kind"], "unavailable");
+    assert_eq!(started["result"]["data"]["data"], "pullRequestUnavailable");
+
+    let changed = detached_commit(&fixture, fixture.head, SECOND_CONTENT);
+    let base = fixture.repo.find_object(fixture.head, None).expect("base object");
+    fixture.repo.reset(&base, git2::ResetType::Hard, None).expect("clean repository");
+    let (code, created) = json_command(
+        &fixture.path,
+        &data,
+        &[
+            "review",
+            "create",
+            REVIEW_ID,
+            "--title",
+            "Owned host review",
+            "--base",
+            &fixture.head.to_string(),
+            "--head",
+            &changed.to_string(),
+        ],
+    );
+    assert_eq!(code, 0, "{created}");
+    let start = request(json!({
+        "repositoryPath":fixture.path.to_str().expect("repository path"),
+        "localPullRequestId":REVIEW_ID,
+        "expectedRevisionOid":created["result"]["data"]["revisionOid"],
+    }));
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args([
+            "review",
+            "local",
+            "agent",
+            "start",
+            "--request",
+            &start,
+            "--resource-dir",
+            resource,
+        ])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
+        .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
+        .output()
+        .expect("review command");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let database = store::sql_database_path(&data);
+    let mut connection =
+        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
+            .expect("shared store");
+    let runs: RunCount = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
+        .get_result(&mut connection)
+        .expect("review runs");
+    assert_eq!(runs.count, EXPECTED_REVIEW_RUNS);
+}
+
+#[test]
+fn scheduled_corpus_reads_persisted_gui_snapshot() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("scheduled-data");
+    let store = store::open_peer_sql_store(&data).expect("shared store");
+    let snapshot = json!({"generation":7,"outcome":{"status":"fresh"},"error":null});
+    store::put_scheduled_advisory_corpus_snapshot(&store, &snapshot).expect("persist snapshot");
+    drop(store);
+    let (code, scheduled) =
+        json_command(&fixture.path, &data, &["dependency", "corpus", "scheduled"]);
+    assert_eq!(code, 0, "{scheduled}");
+    assert_eq!(scheduled["result"]["data"]["kind"], "available");
+    assert_eq!(scheduled["result"]["data"]["data"]["snapshot"], snapshot);
 }
 
 #[tokio::test]

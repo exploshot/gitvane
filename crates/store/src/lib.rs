@@ -97,7 +97,8 @@ pub use commit_nodes::{
 pub use db::{StoreHandle, open_for_durable_migration, open_in_memory, open_or_create};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
-    get_workspace_session, put_app_settings, put_workspace_session, store_identity,
+    get_scheduled_advisory_corpus_snapshot, get_workspace_session, put_app_settings,
+    put_scheduled_advisory_corpus_snapshot, put_workspace_session, store_identity,
 };
 pub use recovery::{
     CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,

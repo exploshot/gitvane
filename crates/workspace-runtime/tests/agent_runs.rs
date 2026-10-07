@@ -1078,6 +1078,36 @@ async fn fixture_with_launch(launch: RunLaunchConfig) -> Fixture {
     Fixture { _scratch: scratch, path, scope, services, scheduler, store }
 }
 
+#[tokio::test]
+async fn owned_command_reconciliation_leaves_foreign_queued_runs_untouched() {
+    let fixture = fixture().await;
+    let queued = fixture
+        .services
+        .admit_queued_for_test(request(&fixture.path))
+        .await
+        .expect("foreign queued run");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("command leases"),
+    );
+    let command = RunServices::new(
+        Arc::new(RepositoryScope::default()),
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        RunLaunchConfig::default(),
+    )
+    .expect("command host")
+    .with_owned_command_runs();
+    let report = command.reconcile().await.expect("command reconciliation");
+    assert_eq!(report.examined, 0);
+    assert_eq!(
+        fixture.store.get_agent_run(queued.run_id).await.expect("foreign run").run.state,
+        RunState::Queued
+    );
+}
+
 fn add_repository(fixture: &Fixture, name: &str) -> PathBuf {
     let path = fixture._scratch.path().join(name);
     let repository = git2::Repository::init(&path).expect("repository");

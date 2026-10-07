@@ -7,7 +7,6 @@ pub(crate) use index_paths::{
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -25,7 +24,7 @@ use shared_types::{
 };
 
 use crate::{
-    repository::{git_err, open_repository},
+    repository::{LinkedWorktreeWriteGuard, git_err, open_repository},
     validation::{validated_index_entry_path, validated_path},
 };
 
@@ -133,6 +132,16 @@ fn resolve_merge_conflicts_with_root(
             });
         }
     }
+    let guard = LinkedWorktreeWriteGuard::new(&repo)?;
+    if let Some(pin) = worktree_pin
+        && !guard.matches_workdir_pin(pin)?
+    {
+        return Err(Error::Validation {
+            reason: "repository worktree changed during conflict resolution".to_owned(),
+        });
+    }
+    guard.attach_index(&repo)?;
+    let worktree_pin = Some(guard.workdir_pin());
     validate_resolution_paths(&repo, resolutions)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
     let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
@@ -156,6 +165,7 @@ fn resolve_merge_conflicts_with_root(
     }
 
     for resolution in &prepared {
+        guard.verify()?;
         index
             .remove_path(Path::new(&resolution.path))
             .map_err(|err| conflict_err(&resolution.path, "index_remove_path", err.message()))?;
@@ -164,20 +174,15 @@ fn resolve_merge_conflicts_with_root(
                 conflict_err(&resolution.path, "index_add_frombuffer", err.message())
             })?;
         }
+        guard.verify()?;
     }
 
     if prepared.iter().any(|resolution| resolution.content.is_some()) {
-        let pinned_path =
-            worktree_pin.map(|pin| PathBuf::from(format!("/dev/fd/{}", pin.as_raw_fd())));
-        let root = match pinned_path.as_deref() {
-            Some(root) => root,
-            None => repo.workdir().ok_or_else(|| Error::Validation {
-                reason: "repository has no working directory".to_string(),
-            })?,
-        };
+        let root = guard.checkout_path();
+        guard.verify()?;
         let checkout_directory = tempfile::Builder::new()
             .prefix(CONFLICT_CHECKOUT_PREFIX)
-            .tempdir_in(root)
+            .tempdir_in(&root)
             .map_err(|err| conflict_io_err(repo_path, "create_conflict_checkout", err))?;
         let checkout_root = open(
             checkout_directory.path(),
@@ -187,26 +192,34 @@ fn resolve_merge_conflicts_with_root(
         .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
         for resolution in &prepared {
             if let Some((_, content)) = &resolution.content {
+                guard.verify()?;
                 let staged = index.get_path(Path::new(&resolution.path), 0).ok_or_else(|| {
                     conflict_error(&resolution.path, "resolved index entry is missing")
                 })?;
                 stage_conflict_path(&repo, &checkout_root, &resolution.path, &staged, content)?;
+                guard.verify()?;
             }
         }
         for resolution in &prepared {
             if resolution.content.is_some() {
+                guard.verify()?;
                 publish_conflict_path(&repo, &checkout_root, &resolution.path, worktree_pin)?;
+                guard.verify()?;
             }
         }
     }
 
     for resolution in &prepared {
         if resolution.content.is_none() {
+            guard.verify()?;
             remove_conflict_path(&repo, &resolution.path, worktree_pin)?;
+            guard.verify()?;
         }
     }
 
-    index.write().map_err(|err| git_err("index_write", err))
+    guard.verify()?;
+    index.write().map_err(|err| git_err("index_write", err))?;
+    guard.verify()
 }
 
 pub fn validate_conflict_resolutions(resolutions: &[ConflictResolution]) -> Result<(), Error> {

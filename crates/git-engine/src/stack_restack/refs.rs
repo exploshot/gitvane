@@ -7,7 +7,7 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::repository::git_err;
+use crate::repository::{LinkedWorktreeWriteGuard, git_err};
 use crate::stack_graph::rejected;
 use crate::validation::canonical_input_path;
 use crate::worktrees::{directory_missing, list_worktrees};
@@ -603,10 +603,17 @@ pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<
 
 pub(super) fn refresh_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
     for checkout in checkouts {
-        let Some(repository) = open_checkout(checkout)? else {
-            continue;
+        let (repository, guard) = match checkout.presence {
+            CheckoutPresence::Prunable => continue,
+            CheckoutPresence::Missing => return Err(missing_checkout_rejection(checkout)),
+            CheckoutPresence::Present => {
+                crate::repository::open_admitted_linked_worktree_for_write(
+                    &checkout.worktree_path,
+                    OPERATION,
+                )?
+            }
         };
-        force_checkout_head(&repository)?;
+        force_checkout_head(&repository, &guard)?;
     }
     Ok(())
 }
@@ -665,8 +672,8 @@ fn canonical_workdir(workdir: &Path) -> Result<PathBuf, Error> {
 fn refreshable_checkout(
     caller_path: &Path,
     checkout: &StackRefreshedCheckout,
-) -> Result<Option<(Repository, PathBuf)>, Error> {
-    let repository = crate::repository::open_admitted_linked_worktree(
+) -> Result<Option<(Repository, PathBuf, LinkedWorktreeWriteGuard)>, Error> {
+    let (repository, guard) = crate::repository::open_admitted_linked_worktree_for_write(
         Path::new(&checkout.worktree_path),
         OPERATION,
     )?;
@@ -674,7 +681,7 @@ fn refreshable_checkout(
     if !repository.is_worktree() || target_path == caller_path {
         return Ok(None);
     }
-    Ok(Some((repository, target_path)))
+    Ok(Some((repository, target_path, guard)))
 }
 
 // see NGG-430: mirrors the refusals of refresh_stale_checkouts, so the
@@ -688,7 +695,7 @@ pub(crate) fn stale_checkouts_refreshable(
     };
     let caller_path = canonical_workdir(caller_workdir)?;
     for checkout in stale {
-        let Some((repository, _)) = refreshable_checkout(&caller_path, checkout)? else {
+        let Some((repository, _, _)) = refreshable_checkout(&caller_path, checkout)? else {
             return Ok(false);
         };
         match refuse_untracked_target_collisions(
@@ -717,7 +724,8 @@ pub(super) fn refresh_stale_checkouts(
     let caller_path = canonical_workdir(caller_workdir)?;
     let mut repositories = Vec::with_capacity(stale.len());
     for checkout in stale {
-        let Some((repository, target_path)) = refreshable_checkout(&caller_path, checkout)? else {
+        let Some((repository, target_path, guard)) = refreshable_checkout(&caller_path, checkout)?
+        else {
             return Err(rejected(StackRejection::StackCheckoutRefreshMainWorktree {
                 branch_name: checkout.branch_name.clone(),
                 worktree_path: checkout.worktree_path.clone(),
@@ -732,14 +740,14 @@ pub(super) fn refresh_stale_checkouts(
             .to_str()
             .ok_or(Error::Validation { reason: CHECKOUT_PATH_NON_UTF8.to_string() })?
             .to_string();
-        repositories.push((checkout, repository, canonical_path));
+        repositories.push((checkout, repository, canonical_path, guard));
     }
     repositories.sort_by(|left, right| left.2.cmp(&right.2));
     let mut completed_paths = Vec::with_capacity(repositories.len());
-    for (index, (checkout, repository, canonical_path)) in repositories.iter().enumerate() {
-        if let Err(source) = force_checkout_head(repository) {
+    for (index, (checkout, repository, canonical_path, guard)) in repositories.iter().enumerate() {
+        if let Err(source) = force_checkout_head(repository, guard) {
             let untouched_paths =
-                repositories[index + 1..].iter().map(|(_, _, path)| path.clone()).collect();
+                repositories[index + 1..].iter().map(|(_, _, path, _)| path.clone()).collect();
             return Err(Error::StackCheckoutRefreshFailed {
                 branch: checkout.branch_name.clone(),
                 path: canonical_path.clone(),
@@ -753,17 +761,27 @@ pub(super) fn refresh_stale_checkouts(
     Ok(())
 }
 
-fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
+fn force_checkout_head(
+    repository: &Repository,
+    guard: &LinkedWorktreeWriteGuard,
+) -> Result<(), Error> {
+    guard.verify()?;
+    guard.attach_index(repository)?;
     let mut builder = CheckoutBuilder::new();
-    builder.force();
+    let checkout_path = guard.checkout_path();
+    builder.force().target_dir(&checkout_path);
+    guard.verify()?;
     repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
+    guard.verify()?;
     let head_tree = repository
         .head()
         .and_then(|head| head.peel_to_tree())
         .map_err(|err| git_err(OPERATION, err))?;
     let mut index = repository.index().map_err(|err| git_err(OPERATION, err))?;
     index.read_tree(&head_tree).map_err(|err| git_err(OPERATION, err))?;
-    index.write().map_err(|err| git_err(OPERATION, err))
+    guard.verify()?;
+    index.write().map_err(|err| git_err(OPERATION, err))?;
+    guard.verify()
 }
 
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {

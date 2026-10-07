@@ -2,7 +2,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
-use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
+use git2::{Oid, Repository, Signature, WorktreeAddOptions, build::CheckoutBuilder};
 use rustix::{fs::Mode, process::umask};
 use shared_errors::Error;
 use shared_types::{
@@ -33,6 +33,9 @@ const EXECUTABLE_RESTRICTED_PERMISSIONS: u32 = 0o700;
 const UMASK_TEST_CHILD: &str = "GITVANE_CONFLICT_UMASK_TEST_CHILD";
 const OVERSIZED_CONFLICT_BYTES: u64 = 8 * 1024 * 1024 + 1;
 const OVERSIZED_CONFLICT_BLOB_BYTES: usize = 64 * 1024 * 1024 + 1;
+const SWAPPED_ADMIN_INDEX: &[u8] = b"substituted index";
+const SWAP_FILTER_NAME: &str = "swap";
+const SWAP_WORKTREE_NAME: &str = "swap-conflict";
 
 #[test]
 fn conflict_agent_bundle_seals_only_the_paused_conflict_set() {
@@ -865,4 +868,94 @@ fn resolve_merge_conflicts_leaves_index_conflicted_when_staging_fails() {
         .expect("conflict entries must be valid");
     assert_eq!(conflicts.len(), 2, "both conflicts must remain in the index");
     assert_eq!(std::fs::read(index_path).expect("index must remain readable"), original_index);
+}
+
+#[test]
+fn conflict_resolution_refuses_admin_swap_before_index_write() {
+    run_conflict_directory_swap(true);
+}
+
+#[test]
+fn conflict_resolution_refuses_worktree_swap_before_publication() {
+    run_conflict_directory_swap(false);
+}
+
+fn run_conflict_directory_swap(swap_admin: bool) {
+    let name = if swap_admin { "admin-directory-swap" } else { "worktree-directory-swap" };
+    let mut fixture = build_fixture(name);
+    let outside = create_outside_path(&mut fixture, name);
+    let linked_path = outside.join("linked");
+    let branch = fixture.repo.find_reference("refs/heads/theirs").expect("theirs branch");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(&branch));
+    fixture
+        .repo
+        .worktree(SWAP_WORKTREE_NAME, &linked_path, Some(&options))
+        .expect("linked worktree");
+    let linked = Repository::open(&linked_path).expect("linked repository");
+    let ours = fixture.repo.head().expect("main head").target().expect("main commit");
+    let annotated = linked.find_annotated_commit(ours).expect("ours annotated commit");
+    linked.merge(&[&annotated], None, None).expect("linked merge conflict");
+    let index = linked.index().expect("linked index");
+    let population = index.conflicts().expect("conflict iterator").count();
+    assert!(population >= EXPECTED_CONFLICT_COUNT);
+    assert_eq!(population, EXPECTED_CONFLICT_COUNT);
+
+    let admin = fixture.repo.path().join("worktrees").join(SWAP_WORKTREE_NAME);
+    let swapped_path = if swap_admin { admin.clone() } else { linked_path.clone() };
+    let saved_path = outside.join("original");
+    let script = outside.join("swap.sh");
+    let script_body = if swap_admin {
+        format!(
+            "mv '{}' '{}'\nmkdir '{}'\nprintf 'substituted index' > '{}/index'\ncat\n",
+            admin.display(),
+            saved_path.display(),
+            admin.display(),
+            admin.display()
+        )
+    } else {
+        format!(
+            "mv '{}' '{}'\nmkdir '{}'\nprintf 'substituted worktree' > '{}/{}'\ncat\n",
+            linked_path.display(),
+            saved_path.display(),
+            linked_path.display(),
+            linked_path.display(),
+            CONFLICT_FILE
+        )
+    };
+    std::fs::write(&script, script_body).expect("swap script");
+    let attributes = outside.join("attributes");
+    std::fs::write(&attributes, format!("{CONFLICT_FILE} filter={SWAP_FILTER_NAME}\n"))
+        .expect("filter attributes");
+    let mut config = linked.config().expect("linked config");
+    config
+        .set_str(&format!("filter.{SWAP_FILTER_NAME}.smudge"), &format!("sh {}", script.display()))
+        .expect("smudge filter");
+    config
+        .set_str("core.attributesFile", attributes.to_str().expect("attributes path UTF-8"))
+        .expect("attributes configuration");
+    let pin = std::fs::File::open(&linked_path).expect("linked pin");
+    let resolutions = [ConflictResolution {
+        path: CONFLICT_FILE.to_owned(),
+        choice: ConflictResolutionChoice::Merged { content: MERGED_CONTENT.to_vec() },
+    }];
+    let error = git_engine::resolve_merge_conflicts_pinned(
+        linked_path.to_str().expect("linked path UTF-8"),
+        &pin,
+        &resolutions,
+    )
+    .expect_err("directory swap must fail closed");
+    assert!(matches!(&error, Error::Validation { .. }), "{error:?}");
+    assert!(swapped_path.is_dir());
+    if swap_admin {
+        assert_eq!(
+            std::fs::read(admin.join("index")).expect("substituted index"),
+            SWAPPED_ADMIN_INDEX
+        );
+    } else {
+        assert_eq!(
+            std::fs::read(linked_path.join(CONFLICT_FILE)).expect("substituted worktree file"),
+            b"substituted worktree"
+        );
+    }
 }

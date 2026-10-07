@@ -143,3 +143,20 @@ fn bare_repository_discovers_its_git_directory() {
     let discovered = git_engine::discover_repository_root(&path, false).unwrap();
     assert_eq!(discovered, path.canonicalize().unwrap());
 }
+
+#[cfg(unix)]
+#[test]
+fn missing_bound_worktree_reports_typed_unavailable_path() {
+    let fixture = tempfile::tempdir().unwrap();
+    let worktree = fixture.path().join("worktree");
+    let moved = fixture.path().join("moved");
+    git2::Repository::init(&worktree).unwrap();
+    let metadata = git_engine::repository_metadata(worktree.to_str().unwrap()).unwrap();
+    std::fs::rename(&worktree, &moved).unwrap();
+
+    let error = git_engine::with_repository_binding(&worktree, &metadata, || Ok(()))
+        .expect_err("missing bound worktree must be unavailable");
+    assert!(
+        matches!(error, shared_errors::Error::RepositoryPathUnavailable { path } if path == worktree)
+    );
+}

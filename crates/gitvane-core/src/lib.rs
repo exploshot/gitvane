@@ -20,6 +20,7 @@ pub mod pull_requests;
 pub mod remote_connections;
 pub mod repository_provider_links;
 pub mod review_analysis;
+pub mod review_analysis_start;
 pub mod review_drafts;
 pub mod review_marks;
 pub mod saved_pr_views;

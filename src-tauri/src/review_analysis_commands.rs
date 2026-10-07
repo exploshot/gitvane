@@ -1149,6 +1149,23 @@ pub(crate) async fn review_precompute_work(
     credentials: Arc<dyn RepositoryCredentials>,
     service: Arc<ReviewRepositoryService>,
 ) -> Result<(), Error> {
+    let target = resolve_review_target(&review, &store, &provider)
+        .await
+        .map_err(IpcError::into_shared_error)?;
+    if target.repository_access.is_none() && !service.has_custom_driver() {
+        let progress: gitvane_core::review_analysis_start::ReviewProgressSink =
+            Arc::new(move |update| progress_sink.update(update));
+        return gitvane_core::review_analysis_start::start_review_analysis(
+            review,
+            service.app_data_dir().to_path_buf(),
+            &store,
+            &provider,
+            progress,
+            Some(&cancellation),
+        )
+        .await
+        .map(|_| ());
+    }
     let progress = Channel::new(move |body| {
         let update: ReviewRepositoryProgress = match body {
             tauri::ipc::InvokeResponseBody::Json(json) => serde_json::from_str(&json)?,
@@ -1462,6 +1479,21 @@ fn project_review_file(
     gitvane_core::review_analysis::project_review_file(repo_path, scope, file, checkpoint)
 }
 
+async fn open_managed_review_file(
+    service: &ReviewRepositoryService,
+    request: git_engine::ManagedReviewRequest,
+    scope: ReviewAnalysisScope,
+    context: crate::ipc::dispatch::JobContext,
+) -> Result<Option<ResolvedReviewRepository>, Error> {
+    match service.open(request, scope, context).await {
+        Ok(repository) => Ok(Some(repository)),
+        Err(Error::ReviewRepository { reason: ReviewRepositoryRejection::MissingCommit }) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 async fn resolve_review_file(
     scope: ReviewAnalysisScope,
     file_id: &str,
@@ -1514,25 +1546,58 @@ async fn resolve_review_file(
     else {
         return Ok(None);
     };
-    let access = match linked_repository(store, &provider_repository_id).await? {
-        Some(linked) => linked,
-        None => {
-            let accounts = provider.registered_inbox_accounts().await?;
-            let registered = accounts
-                .iter()
-                .find(|account| account.provider_account_id == provider_account_id)
-                .ok_or_else(|| repository_refused(ReviewRepositoryRejection::IdentityMismatch))?;
-            let connection = provider.review_capture_connection(&registered.connection_id).await?;
-            let account = store
-                .find_provider_account(provider_account_id)
-                .await?
-                .ok_or_else(|| repository_refused(ReviewRepositoryRejection::IdentityMismatch))?;
-            let identity = managed_identity(&connection, &account, &repository)?;
-            let number = u64::try_from(pull_request.number)
-                .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
-            let request = managed_request(&identity, &scope, number)?;
-            service.open(request, scope.clone(), context.clone()).await?
+    let source = gitvane_core::review_analysis::resolve_review_file_repository(
+        &scope,
+        &repository,
+        &pull_request,
+        service.app_data_dir(),
+        store,
+        provider,
+    )
+    .await?;
+    let access = match source {
+        Some(gitvane_core::review_analysis::ReviewFileRepository::Linked { .. }) => {
+            match linked_repository(store, &provider_repository_id).await? {
+                Some(linked) => linked,
+                None => {
+                    let accounts = provider.registered_inbox_accounts().await?;
+                    let registered = accounts
+                        .iter()
+                        .find(|account| account.provider_account_id == provider_account_id)
+                        .ok_or_else(|| {
+                            repository_refused(ReviewRepositoryRejection::IdentityMismatch)
+                        })?;
+                    let connection =
+                        provider.review_capture_connection(&registered.connection_id).await?;
+                    let account = store
+                        .find_provider_account(provider_account_id.clone())
+                        .await?
+                        .ok_or_else(|| {
+                        repository_refused(ReviewRepositoryRejection::IdentityMismatch)
+                    })?;
+                    let identity = managed_identity(&connection, &account, &repository)?;
+                    let number = u64::try_from(pull_request.number)
+                        .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
+                    let request = managed_request(&identity, &scope, number)?;
+                    let Some(access) =
+                        open_managed_review_file(service, request, scope.clone(), context.clone())
+                            .await?
+                    else {
+                        return Ok(None);
+                    };
+                    access
+                }
+            }
         }
+        Some(gitvane_core::review_analysis::ReviewFileRepository::Managed { request, .. }) => {
+            let Some(access) =
+                open_managed_review_file(service, request, scope.clone(), context.clone()).await?
+            else {
+                return Ok(None);
+            };
+            access
+        }
+        None => return Ok(None),
     };
     Ok(Some(ResolvedReviewFile {
         scope,

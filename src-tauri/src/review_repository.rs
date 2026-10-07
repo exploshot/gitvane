@@ -106,7 +106,12 @@ pub(crate) async fn linked_repository(
         .find_repository(link.local_repository_id.clone())
         .await?
         .ok_or_else(|| refused(ReviewRepositoryRejection::IdentityMismatch))?;
-    let path = admitted_worktree_for_common_directory(Path::new(local.canonical_git_dir.as_str()))?;
+    let path =
+        match admitted_worktree_for_common_directory(Path::new(local.canonical_git_dir.as_str())) {
+            Ok(path) => path,
+            Err(Error::RepositoryNotInSession { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
     let admission = repository_scope().admit(&path)?;
     Ok(Some(ResolvedReviewRepository::Linked {
         admission,
@@ -119,6 +124,21 @@ pub(crate) async fn linked_repository(
 }
 
 impl ReviewRepositoryService {
+    pub(crate) fn app_data_dir(&self) -> &Path {
+        &self.app_data_dir
+    }
+
+    pub(crate) fn has_custom_driver(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.preparer.is_some() || self.opener.is_some()
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
+    }
+
     pub fn new(app_data_dir: PathBuf) -> Self {
         Self {
             app_data_dir,

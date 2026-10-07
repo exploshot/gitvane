@@ -98,12 +98,12 @@ pub fn managed_review_request(
     })
 }
 
-enum ReviewFileRepository {
+pub enum ReviewFileRepository {
     Linked { path: PathBuf, common: PathBuf },
     Managed { root: git_engine::ManagedReviewRoot, request: git_engine::ManagedReviewRequest },
 }
 
-async fn resolve_review_file_repository(
+pub async fn resolve_review_file_repository(
     scope: &ReviewAnalysisScope,
     repository: &store::ProviderRepositoryRecord,
     pull_request: &store::PullRequestRecord,
@@ -131,14 +131,15 @@ async fn resolve_review_file_repository(
                         });
                     }
                 }
-                let metadata = git_engine::repository_metadata(&path)?;
+                let path_text =
+                    path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+                let metadata = git_engine::repository_metadata(path_text)?;
                 if metadata.common() != common {
                     return Err(invalid(REVIEW_REPOSITORY_UNAVAILABLE));
                 }
                 return Ok(Some(ReviewFileRepository::Linked { path, common }));
             }
         }
-        return Ok(None);
     }
     let account_id = store::RecordId::parse(&scope.provider_account_id)?;
     let account = store.find_provider_account(account_id.clone()).await?.ok_or_else(missing)?;
@@ -210,9 +211,10 @@ pub async fn get_review_file_diff_for_review(
         return Ok(None);
     };
     let projection_scope = scope.clone();
-    let diff = tokio::task::spawn_blocking(move || match access {
+    let projected = tokio::task::spawn_blocking(move || match access {
         ReviewFileRepository::Linked { path, common } => {
-            let metadata = git_engine::repository_metadata(&path)?;
+            let path_text = path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
+            let metadata = git_engine::repository_metadata(path_text)?;
             if metadata.common() != common {
                 return Err(invalid(REVIEW_REPOSITORY_UNAVAILABLE));
             }
@@ -235,7 +237,16 @@ pub async fn get_review_file_diff_for_review(
         }
     })
     .await
-    .map_err(|_| Error::Ipc { detail: REVIEW_DIFF_TASK_ENDED.to_owned() })??;
+    .map_err(|_| Error::Ipc { detail: REVIEW_DIFF_TASK_ENDED.to_owned() })?;
+    let diff = match projected {
+        Ok(diff) => diff,
+        Err(Error::ReviewRepository {
+            reason: shared_errors::ReviewRepositoryRejection::MissingCommit,
+        }) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
     provider.require_registered_provider_account(&scope.provider_account_id).await?;
     if store.current_review_analysis_scope(selector.clone()).await?.as_ref() != Some(&scope)
         || store.snapshot_review_publication(selector).await? != publication

@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Subcommand;
@@ -67,31 +68,56 @@ fn service(
 }
 
 pub async fn run_global(command: AnalysisCommand) -> Result<Output, Failure> {
-    let start = matches!(&command, AnalysisCommand::Start { .. });
-    let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    let app_data_dir = data_dir::app_data_dir()?;
+    let sql = Arc::new(store::open_peer_sql_store(&app_data_dir)?);
     let service = service(&sql)?;
     service.restore().await?;
+    run_with_context(command, app_data_dir, &sql, &service).await
+}
+
+pub async fn run_with_context(
+    command: AnalysisCommand,
+    app_data_dir: PathBuf,
+    sql: &Arc<store::SqlStore>,
+    service: &gitvane_core::provider_service::ProviderService,
+) -> Result<Output, Failure> {
     match command {
-        AnalysisCommand::Start { review } | AnalysisCommand::Manifest { review } => {
+        AnalysisCommand::Start { review } => {
             let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
-            let manifest = get_review_analysis_manifest(&review, &sql, &service).await?;
+            let manifest = gitvane_core::review_analysis_start::start_review_analysis(
+                review,
+                app_data_dir,
+                sql,
+                service,
+                Arc::new(|_| Ok(())),
+                None,
+            )
+            .await?;
             let text = format!(
                 "{}\n{} files\n",
                 views::sanitize(&manifest.summary),
                 manifest.file_ids.len()
             );
-            let operation =
-                if start { "review.analysis.start" } else { "review.analysis.manifest" };
-            Output::new(operation, &manifest, text)
+            Output::new("review.analysis.start", &manifest, text)
+        }
+        AnalysisCommand::Manifest { review } => {
+            let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
+            let manifest = get_review_analysis_manifest(&review, sql, service).await?;
+            let text = format!(
+                "{}\n{} files\n",
+                views::sanitize(&manifest.summary),
+                manifest.file_ids.len()
+            );
+            Output::new("review.analysis.manifest", &manifest, text)
         }
         AnalysisCommand::Resolve { review } => {
             let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
-            let id = resolve_review_pull_request_id(&review, &sql, &service).await?;
+            let id = resolve_review_pull_request_id(&review, sql, service).await?;
             Output::new("review.analysis.resolve", &id, format!("{}\n", views::sanitize(&id)))
         }
         AnalysisCommand::Page { review, ordinal } => {
             let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
-            let page = get_review_analysis_page(&review, ordinal, &sql, &service).await?;
+            let page = get_review_analysis_page(&review, ordinal, sql, service).await?;
             let text = page
                 .files
                 .iter()
@@ -101,7 +127,7 @@ pub async fn run_global(command: AnalysisCommand) -> Result<Output, Failure> {
             Output::new("review.analysis.page", &page, text)
         }
         AnalysisCommand::Rank => {
-            let ranking = rank_pull_request_inbox(&sql, &service).await?;
+            let ranking = rank_pull_request_inbox(sql, service).await?;
             let text = ranking
                 .rows
                 .iter()
@@ -118,9 +144,9 @@ pub async fn run_global(command: AnalysisCommand) -> Result<Output, Failure> {
                 gitvane_core::review_analysis::get_review_precompute_progress_from_source(
                     &review,
                     &head_oid,
-                    &data_dir::app_data_dir()?,
-                    &sql,
-                    &service,
+                    &app_data_dir,
+                    sql,
+                    service,
                 )
                 .await?;
             let text = match &progress {
@@ -131,14 +157,8 @@ pub async fn run_global(command: AnalysisCommand) -> Result<Output, Failure> {
         }
         AnalysisCommand::FileDiff { scope, file_id } => {
             let scope: ReviewAnalysisScope = parse_payload(&scope, INVALID_SCOPE)?;
-            let diff = get_review_file_diff_for_review(
-                scope,
-                file_id,
-                data_dir::app_data_dir()?,
-                &sql,
-                &service,
-            )
-            .await?;
+            let diff =
+                get_review_file_diff_for_review(scope, file_id, app_data_dir, sql, service).await?;
             let text = match &diff {
                 Some(file) => views::diff_patch(std::slice::from_ref(file)),
                 None => DIFF_UNAVAILABLE.to_owned(),

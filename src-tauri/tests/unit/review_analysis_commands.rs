@@ -1840,6 +1840,191 @@ const EXPECTED_MANAGED_CHANGED_FILES: u64 = 1;
 const EXPECTED_CAPTURE_REQUESTS: usize = 5;
 const FIXTURE_TRANSFER_BYTES: usize = 128;
 const MANAGED_FIXTURE_PATH: &str = "review-sandboxes-v1/github.com/42";
+const SHARED_START_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[tokio::test]
+async fn shared_start_publishes_cached_review_without_analysis() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    assert!(
+        fixture
+            .store
+            .current_review_analysis_scope(selector(&fixture.target))
+            .await
+            .expect("analysis scope")
+            .is_none()
+    );
+    let manifest = gitvane_core::review_analysis_start::start_review_analysis(
+        workspace_review(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        Arc::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .expect("shared analysis start");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope.head_oid, fixture.head);
+    assert_eq!(manifest.scope.base_oid, fixture.base);
+    assert!(!manifest.file_ids.is_empty());
+}
+
+#[tokio::test]
+async fn gv_start_analyzes_cached_review_without_a_manifest() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    let review = serde_json::to_string(&workspace_review()).expect("review payload");
+    let output = gitvane_cli::commands::review_analysis::run_with_context(
+        gitvane_cli::commands::review_analysis::AnalysisCommand::Start { review },
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect("gv analysis start");
+    assert_eq!(output.command, "review.analysis.start");
+    assert_eq!(output.result["scope"]["headOid"], fixture.head);
+    assert_eq!(output.result["complete"], true);
+    assert!(
+        fixture
+            .store
+            .current_review_analysis_scope(selector(&fixture.target))
+            .await
+            .expect("current analysis scope")
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn managed_file_diff_survives_a_link_without_a_recorded_worktree() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.expect("review analyzed");
+    assert!(!analysis.files.is_empty());
+    let file_id = analysis.files[0].id.clone();
+    let _grant = link_admitted_repository(
+        &fixture.store,
+        fixture.target.repository.clone(),
+        &fixture.worktree,
+    )
+    .await;
+    let link = fixture
+        .store
+        .find_repository_provider_link_by_provider_repository(fixture.target.repository.id.clone())
+        .await
+        .expect("repository link")
+        .expect("linked repository");
+    assert_eq!(
+        fixture
+            .store
+            .list_worktrees(link.local_repository_id)
+            .await
+            .expect("recorded worktrees")
+            .len(),
+        0
+    );
+    let diff = gitvane_core::review_analysis::get_review_file_diff_for_review(
+        analysis.scope.clone(),
+        file_id.clone(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect("managed review file diff");
+    assert!(diff.is_some());
+    let gui_diff = get_review_file_diff_impl(
+        analysis.scope,
+        file_id,
+        JobId { query_key: "linked-without-worktree-record".to_owned(), sequence: 1 },
+        &fixture.store,
+        &fixture.provider,
+        &ReviewRepositoryService::new(fixture.directory.path().join("app")),
+    )
+    .await
+    .expect("GUI review file diff");
+    assert!(gui_diff.is_some());
+}
+
+#[tokio::test]
+async fn missing_managed_repository_returns_unavailable_file_diff() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.expect("review analyzed");
+    assert!(!analysis.files.is_empty());
+    let file_id = analysis.files[0].id.clone();
+    std::fs::remove_dir_all(fixture.sandbox()).expect("managed repository removed");
+    let diff = gitvane_core::review_analysis::get_review_file_diff_for_review(
+        analysis.scope.clone(),
+        file_id.clone(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect("missing repository is unavailable");
+    assert!(diff.is_none());
+    let gui_diff = get_review_file_diff_impl(
+        analysis.scope,
+        file_id,
+        JobId { query_key: "missing-managed-review-file".to_owned(), sequence: 1 },
+        &fixture.store,
+        &fixture.provider,
+        &ReviewRepositoryService::new(fixture.directory.path().join("app")),
+    )
+    .await
+    .expect("GUI missing repository is unavailable");
+    assert!(gui_diff.is_none());
+}
+
+#[tokio::test]
+async fn gui_precompute_uses_shared_start_for_managed_review() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    let queue = ReviewPrecomputeQueue::default();
+    let review_id = fixture.target.pull_request.id.as_str().to_owned();
+    let head_oid = fixture.head.clone();
+    let provider = Arc::new(fixture.provider);
+    let store = Arc::clone(&fixture.store);
+    let service = Arc::new(ReviewRepositoryService::new(fixture.directory.path().join("app")));
+    let mut status = queue
+        .enqueue_with_subscription(
+            fixture.target.account.id.as_str().to_owned(),
+            review_id,
+            head_oid,
+            ReviewOrderRuleTable::default().digest(),
+            move |sink, cancellation| {
+                review_precompute_work(
+                    workspace_review(),
+                    sink,
+                    cancellation,
+                    store,
+                    provider,
+                    credentials(),
+                    service,
+                )
+            },
+        )
+        .expect("precompute queued");
+    tokio::time::timeout(SHARED_START_DEADLINE, async {
+        loop {
+            let update = status.borrow_and_update().clone();
+            match update {
+                ReviewPrecomputeStatus::Finished(result) => break result,
+                ReviewPrecomputeStatus::Cancelled => panic!("precompute cancelled"),
+                ReviewPrecomputeStatus::Progress(_) => status.changed().await.expect("status"),
+            }
+        }
+    })
+    .await
+    .expect("precompute deadline")
+    .expect("shared analysis published");
+    let published = fixture
+        .store
+        .current_review_analysis_scope(selector(&fixture.target))
+        .await
+        .expect("current scope");
+    assert!(published.is_some());
+}
 
 struct ManagedCommandFixture {
     directory: tempfile::TempDir,
@@ -1855,6 +2040,30 @@ struct ManagedCommandFixture {
 }
 
 impl ManagedCommandFixture {
+    async fn prepare_managed_repository(&self) {
+        let connection = self
+            .provider
+            .review_capture_connection(&workspace_review().connection_id)
+            .await
+            .expect("review connection");
+        let identity = managed_identity(&connection, &self.target.account, &self.target.repository)
+            .expect("managed identity");
+        let scope = ReviewAnalysisScope {
+            provider_kind: DtoProviderKind::GitHub,
+            provider_account_id: self.target.account.id.as_str().to_owned(),
+            provider_repository_id: self.target.repository.id.as_str().to_owned(),
+            pull_request_id: self.target.pull_request.id.as_str().to_owned(),
+            base_oid: self.base.clone(),
+            head_oid: self.head.clone(),
+        };
+        let request =
+            managed_request(&identity, &scope, workspace_review().number).expect("managed request");
+        self.service
+            .prepare(request, scope, Arc::new(FixtureCredentials), None)
+            .await
+            .expect("review repository prepared");
+    }
+
     async fn new(stale: bool, offline: bool) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let worktree = directory.path().join("fixture-remote");
@@ -2228,7 +2437,7 @@ async fn moved_capture_fence_prepares_only_healed_oids() {
 }
 
 #[tokio::test]
-async fn dangling_link_is_not_treated_as_absent() {
+async fn dangling_link_without_a_session_uses_managed_resolution() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let grant = link_admitted_repository(
         &fixture.store,
@@ -2254,11 +2463,10 @@ async fn dangling_link_is_not_treated_as_absent() {
             .unwrap()
             .is_some()
     );
-    assert!(
-        resolve_review_target(&workspace_review(), &fixture.store, &fixture.provider)
-            .await
-            .is_err()
-    );
+    let resolved = resolve_review_target(&workspace_review(), &fixture.store, &fixture.provider)
+        .await
+        .expect("managed resolution remains available");
+    assert!(resolved.repository_access.is_none());
     assert!(!fixture.sandbox().exists());
 }
 

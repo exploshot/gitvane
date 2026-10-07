@@ -1,7 +1,9 @@
 use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
+use crate::data_dir;
 use crate::reply::{Failure, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
+use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
@@ -19,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UnixStream;
 use workspace_runtime::{
+    agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
     credential_settlement::settle_credentials_off_runtime,
     graph_cache::GraphCacheService,
@@ -331,11 +334,10 @@ impl Target {
 
     pub async fn agent_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
         match self {
-            Self::Local(_) => Err(Error::ProcessStateUnavailable {
-                state: AGENT_LEASE_REGISTRY,
-                owner: GUI_PROCESS,
+            Self::Local(local) => {
+                let host = local_agent_lease_host().await?;
+                host.agent_leases(local.path().to_path_buf()).await.map_err(agent_lease_host_error)
             }
-            .into()),
             Self::Remote(remote) => {
                 match remote
                     .request(RepositoryOperation::LeaseControl(LeaseControlOperation::List {}))
@@ -352,11 +354,13 @@ impl Target {
 
     pub async fn break_agent_lease(&self, lease_id: &str) -> Result<(), Failure> {
         match self {
-            Self::Local(_) => Err(Error::ProcessStateUnavailable {
-                state: AGENT_LEASE_REGISTRY,
-                owner: GUI_PROCESS,
+            Self::Local(local) => {
+                parse_agent_lease_id(lease_id)?;
+                let host = local_agent_lease_host().await?;
+                host.break_agent_lease(local.path().to_path_buf(), lease_id.to_owned())
+                    .await
+                    .map_err(agent_lease_host_error)
             }
-            .into()),
             Self::Remote(remote) => {
                 let lease_id = RemoteLeaseId::try_from(lease_id.to_owned())?;
                 match remote
@@ -503,6 +507,29 @@ impl Target {
             }
             Self::Remote(remote) => remote.client.shutdown().await,
         }
+    }
+}
+
+async fn local_agent_lease_host() -> Result<HostClient, Failure> {
+    let data_dir = data_dir::app_data_dir()?;
+    HostClient::discover(data_dir)
+        .await
+        .map_err(|_| agent_lease_registry_unavailable())?
+        .ok_or_else(agent_lease_registry_unavailable)
+}
+
+fn agent_lease_registry_unavailable() -> Failure {
+    Error::ProcessStateUnavailable { state: AGENT_LEASE_REGISTRY, owner: GUI_PROCESS }.into()
+}
+
+fn agent_lease_host_error(error: HostDispatchError) -> Failure {
+    match error {
+        HostDispatchError::Unavailable(_) => agent_lease_registry_unavailable(),
+        HostDispatchError::Failure(failure) => Failure::Host {
+            code: failure.code,
+            class: failure.class.into(),
+            message: failure.message,
+        },
     }
 }
 

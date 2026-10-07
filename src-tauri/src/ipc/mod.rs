@@ -50,36 +50,20 @@ const REPOSITORY_PICKER_REPLY_AFTER_CANCELLATION: &str =
     "repository picker reply arrived after command cancellation";
 const REPOSITORY_SELECTION_NOT_A_PATH: &str =
     "the directory chooser returned a location that is not a filesystem path";
-const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
 const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
-const REPOSITORY_GRANT_LOCK_POISONED: &str = "repository grant lock is poisoned";
-const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
-static JOB_SEQUENCE: AtomicU32 = AtomicU32::new(0);
-
-fn repository_grant_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
 
 pub fn record_repository_scope(
     store: &store::SqlStore,
     identity: shared_types::RepositoryIdentity,
     canonical: &std::path::Path,
 ) -> shared_errors::Result<()> {
-    let _guard = repository_grant_lock().lock().map_err(|_| shared_errors::Error::Ipc {
-        detail: REPOSITORY_GRANT_LOCK_POISONED.to_owned(),
-    })?;
-    let canonical_text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
-        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
-    })?;
-    store::record_authorized_repository(
+    workspace_runtime::operational_repository::record_repository_grant(
         store,
-        store::DurableGrantee::Gui,
-        identity.as_str(),
-        canonical_text,
-    )?;
-    dispatch::grant_repository_to_scope(identity, canonical, GrantSource::UserDialog)
+        dispatch::repository_scope(),
+        identity,
+        canonical,
+    )
 }
 
 const BLOCKING_IPC_TASK_FAILED: &str = "blocking IPC task failed";
@@ -1442,10 +1426,8 @@ pub async fn get_app_settings(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<AppSettings, IpcError> {
     let sql_store = Arc::clone(sql_store.inner());
-    match blocking_ipc(move || store::get_app_settings(sql_store.as_ref())).await? {
-        Some(settings) => Ok(settings),
-        None => Ok(AppSettings::default()),
-    }
+    blocking_ipc(move || workspace_runtime::operational_settings::app_settings(sql_store.as_ref()))
+        .await
 }
 
 #[tauri::command]
@@ -1454,9 +1436,11 @@ pub async fn save_app_settings(
     settings: AppSettings,
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
-    settings.review_order.validated()?;
     let sql_store = Arc::clone(sql_store.inner());
-    blocking_ipc(move || store::put_app_settings(sql_store.as_ref(), &settings)).await
+    blocking_ipc(move || {
+        workspace_runtime::operational_settings::save_app_settings(sql_store.as_ref(), &settings)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1526,14 +1510,7 @@ pub async fn get_commit_graph_page(
 #[tauri::command]
 #[specta::specta]
 pub fn issue_job_sequence() -> Result<u32, IpcError> {
-    JOB_SEQUENCE
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sequence| sequence.checked_add(1))
-        .map(|sequence| sequence + 1)
-        .map_err(|_| {
-            IpcError::from(shared_errors::Error::Validation {
-                reason: JOB_SEQUENCE_EXHAUSTED.to_owned(),
-            })
-        })
+    workspace_runtime::jobs::issue_job_sequence().map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -2143,14 +2120,11 @@ pub async fn open_repository(
     };
     let sql_store = Arc::clone(sql_store.inner());
     let canonical = blocking_ipc(move || {
-        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: OPEN_REPOSITORY_OPERATION,
-            path: Some(path),
-            detail: error.to_string(),
-        })?;
-        let identity = dispatch::repository_identity_from_directory(&canonical)?;
-        record_repository_scope(sql_store.as_ref(), identity, &canonical)?;
-        Ok(canonical)
+        workspace_runtime::operational_repository::open_repository(
+            sql_store.as_ref(),
+            dispatch::repository_scope(),
+            &path,
+        )
     })
     .await?;
     Ok(Some(RepositoryEndpoint::Local { path: canonical }))
@@ -2214,19 +2188,21 @@ pub async fn list_repository_grants(
 pub fn repository_grant_list(
     store: &store::SqlStore,
 ) -> shared_errors::Result<RepositoryGrantList> {
-    let active = dispatch::granted_repository_identities()?;
-    let load = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?;
-    let grants = load
+    let listed = workspace_runtime::operational_repository::list_repository_grants(
+        store,
+        dispatch::repository_scope(),
+    )?;
+    let grants = listed
         .grants
         .into_iter()
         .map(|grant| RepositoryGrantView {
-            active: active.iter().any(|identity| identity == &grant.identity),
+            active: grant.active,
             identity: grant.identity,
             canonical_path: grant.canonical_path,
             granted_at_unix_seconds: grant.granted_at_unix_seconds,
         })
         .collect();
-    Ok(RepositoryGrantList { grants, unreadable_count: load.recoveries.len() })
+    Ok(RepositoryGrantList { grants, unreadable_count: listed.unreadable_count })
 }
 
 #[tauri::command]
@@ -2243,13 +2219,11 @@ pub fn revoke_repository_scope(
     store: &store::SqlStore,
     identity: &str,
 ) -> shared_errors::Result<bool> {
-    let _guard = repository_grant_lock().lock().map_err(|_| shared_errors::Error::Ipc {
-        detail: REPOSITORY_GRANT_LOCK_POISONED.to_owned(),
-    })?;
-    let recorded =
-        store::remove_authorized_repository(store, store::DurableGrantee::Gui, identity)?;
-    let scoped = dispatch::remove_repository_grant(identity)?;
-    Ok(scoped || recorded)
+    workspace_runtime::operational_repository::revoke_repository_grant(
+        store,
+        dispatch::repository_scope(),
+        identity,
+    )
 }
 
 #[cfg(test)]

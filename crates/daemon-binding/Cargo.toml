@@ -10,6 +10,7 @@ test-support = ["agents/test-support"]
 [dependencies]
 agents = { workspace = true }
 git-engine = { workspace = true }
+gitvane-core = { workspace = true }
 workspace-runtime = { workspace = true }
 providers-remote = { path = "../providers/remote" }
 shared-types = { workspace = true }

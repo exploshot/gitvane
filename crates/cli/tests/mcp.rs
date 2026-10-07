@@ -2284,6 +2284,20 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.conflict.discard",
         "agent.conflict.dispatch",
         "agent.conflict.accept",
+        "repo.open",
+        "repo.store",
+        "repo.grant.list",
+        "repo.grant.revoke",
+        "repo.settings.show",
+        "repo.settings.set",
+        "remote-host.connect",
+        "remote-host.launch",
+        "remote-host.ack",
+        "clone.local",
+        "clone.remote",
+        "clone.cancel",
+        "remote-host.consent.grant",
+        "remote-host.consent.revoke",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
@@ -2300,6 +2314,43 @@ fn initialize_and_list_match_the_clap_tree() {
     );
     for name in expected {
         assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
+    }
+    for advertised in [
+        "repo.identity",
+        "repo.state",
+        "graph",
+        "graph.index-status",
+        "graph.range",
+        "job.progress",
+        "job.cancel",
+        "agent.lease.list",
+        "agent.lease.break",
+        "remote-host.hosts",
+        "remote-host.directory",
+        "remote-host.specs",
+        "remote-host.worker-profiles",
+        "remote-host.output",
+    ] {
+        assert!(actual.iter().any(|tool| tool["name"] == advertised), "{advertised}");
+    }
+    let output = actual.iter().find(|tool| tool["name"] == "remote-host.output").unwrap();
+    assert!(output["inputSchema"]["required"].as_array().unwrap().contains(&json!("subscription")));
+    assert!(output["inputSchema"]["properties"]["profile_id"].is_null());
+    assert!(output["inputSchema"]["properties"]["input"].is_null());
+    for omitted in [
+        "repo.grant.revoke",
+        "repo.settings.show",
+        "repo.settings.set",
+        "remote-host.connect",
+        "remote-host.launch",
+        "remote-host.ack",
+        "clone.local",
+        "clone.remote",
+        "clone.cancel",
+        "remote-host.consent.grant",
+        "remote-host.consent.revoke",
+    ] {
+        assert!(!actual.iter().any(|tool| tool["name"] == omitted), "{omitted}");
     }
     assert!(actual.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false));
     assert!(actual.iter().all(|tool| tool["inputSchema"]["properties"]["argv"].is_null()));
@@ -2323,7 +2374,7 @@ fn initialize_and_list_match_the_clap_tree() {
 
 #[test]
 fn agent_interaction_tools_advertise_only_approved_operations() {
-    const EXPECTED_AGENT_TOOLS: usize = 26;
+    const EXPECTED_AGENT_TOOLS: usize = 28;
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
@@ -2333,6 +2384,8 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
     let actual_agent_tools = names.iter().filter(|name| name.starts_with("agent.")).count();
     assert_eq!(actual_agent_tools, EXPECTED_AGENT_TOOLS);
     for name in [
+        "agent.lease.list",
+        "agent.lease.break",
         "agent.run.start",
         "agent.run.show",
         "agent.run.detail",
@@ -2616,6 +2669,28 @@ fn bus_inbox_i64_cursor_is_advertised_and_accepts_recent_and_next_sequence() {
         next["result"]["structuredContent"]["result"]["data"]["rows"].as_array().unwrap().len(),
         1
     );
+}
+
+#[test]
+fn graph_parent_remains_an_mcp_tool_alongside_index_subcommands() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 200, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
+    for name in ["graph", "graph.index-status", "graph.index-progress", "graph.range"] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    let graph = tools.iter().find(|tool| tool["name"] == "graph").unwrap();
+    assert_eq!(graph["inputSchema"]["properties"]["limit"]["type"], "integer");
+    let (exit, expected) = json_in(&fixture.path, ["graph", "--limit", "1"]);
+    assert_eq!(exit, 0, "{expected}");
+    let actual = server.send(&json!({
+        "jsonrpc": "2.0", "id": 201, "method": "tools/call",
+        "params": {"name": "graph", "arguments": {"limit": 1}}
+    }));
+    assert_eq!(actual["result"]["isError"], false, "{actual}");
+    assert_eq!(actual["result"]["structuredContent"], expected);
 }
 
 #[test]

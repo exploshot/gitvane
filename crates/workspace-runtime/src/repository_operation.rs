@@ -2,6 +2,7 @@ use crate::agent_run_remote::{AgentRunOperation, AgentRunResult};
 #[cfg(unix)]
 use crate::clone_operation::{CloneOperation, CloneResult};
 use crate::jobs::JobLane;
+use crate::live_control::{LiveOperation, LiveResult};
 use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 use crate::transport::{TransportOperation, TransportResult};
@@ -25,6 +26,7 @@ pub enum RepositoryOperation {
     LeaseControl(LeaseControlOperation),
     WorkerControl(WorkerControlOperation),
     AgentRun(AgentRunOperation),
+    LiveControl(LiveOperation),
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
@@ -37,6 +39,7 @@ pub enum RepositoryResult {
     LeaseControl(LeaseControlResult),
     WorkerControl(WorkerControlResult),
     AgentRun(AgentRunResult),
+    LiveControl(LiveResult),
 }
 impl RpcOperation for RepositoryOperation {
     fn method(&self) -> RpcMethod {
@@ -50,6 +53,7 @@ impl RpcOperation for RepositoryOperation {
             Self::LeaseControl(operation) => operation.method(),
             Self::WorkerControl(operation) => operation.method(),
             Self::AgentRun(_) => RpcMethod::RepositoryAgentRun,
+            Self::LiveControl(operation) => operation.method(),
         }
     }
     fn worker_control(&self) -> Option<&WorkerControlOperation> {
@@ -134,6 +138,9 @@ impl RepositoryResult {
                 result.matches(operation)
             }
             (Self::AgentRun(result), RepositoryOperation::AgentRun(operation)) => {
+                result.matches(operation)
+            }
+            (Self::LiveControl(result), RepositoryOperation::LiveControl(operation)) => {
                 result.matches(operation)
             }
             _ => false,

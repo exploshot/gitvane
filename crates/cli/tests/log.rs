@@ -1022,6 +1022,7 @@ async fn cursor_pagination_produces_disjoint_pages_covering_the_full_history() {
         repo: Some(fixture.path.clone()),
         json: false,
         remote: None,
+        daemon: None,
         grant: None,
         interactive_credentials: false,
     };

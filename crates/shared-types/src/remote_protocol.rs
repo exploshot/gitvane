@@ -145,6 +145,8 @@ pub enum RpcMethod {
     RepositoryMutation,
     #[serde(rename = "host.clone")]
     HostClone,
+    #[serde(rename = "host.liveControl")]
+    HostLiveControl,
     #[serde(rename = "repository.leaseControl")]
     RepositoryLeaseControl,
     #[serde(rename = "repository.workerControl")]

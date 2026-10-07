@@ -6,8 +6,8 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 234;
-const EXPECTED_CLASS_COUNT: usize = 8;
+const EXPECTED_ERROR_CODE_COUNT: usize = 269;
+const EXPECTED_CLASS_COUNT: usize = 9;
 const HELPER_MISSING: &str = "missing";
 
 #[test]
@@ -28,6 +28,11 @@ fn class_labels_are_unique() {
 #[test]
 fn representative_variants_carry_their_code_and_class() {
     let cases = [
+        (
+            Error::ProcessStateUnavailable { state: "job registry", owner: "GUI" },
+            "process_state_unavailable",
+            ErrorClass::Unavailable,
+        ),
         (Error::Validation { reason: "bad".into() }, "validation", ErrorClass::InvalidInput),
         (
             Error::RecordNotFound { table: "stack", detail: "missing".into() },
@@ -74,6 +79,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
+        (
+            Error::RemoteConnection { message: "consent missing".into() },
+            "remote_connect",
+            ErrorClass::Transport,
+        ),
         (Error::RepositoryScopeBusy, "repository_scope_busy", ErrorClass::Busy),
         (
             Error::Authentication { host: "h".into(), username: None },
@@ -160,6 +170,18 @@ fn dispatch_reports_the_source_code_and_class() {
     assert!(matches!(wrapped, Error::Dispatch { .. }));
     assert_eq!(wrapped.code(), source.code());
     assert_eq!(wrapped.class(), source.class());
+}
+
+#[test]
+fn remote_call_reports_the_validated_origin_code_and_class() {
+    let error = Error::RemoteCall {
+        code: "validation",
+        class: ErrorClass::InvalidInput,
+        message: "destination refused".into(),
+    };
+    assert_eq!(error.code(), "validation");
+    assert_eq!(error.class(), ErrorClass::InvalidInput);
+    assert_eq!(error.to_string(), "destination refused");
 }
 
 #[test]

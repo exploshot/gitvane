@@ -3,7 +3,7 @@ use std::future::{Future, poll_fn};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use serde::Serialize;
@@ -72,6 +72,15 @@ pub const RUNNING_MUTATION_NOT_INTERRUPTIBLE: &str =
 const CLOSED: &str = "Git command dispatcher is closed";
 const FAILED_WORKER: &str = "Git command worker did not complete";
 const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime";
+const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
+static JOB_SEQUENCE: AtomicU32 = AtomicU32::new(0);
+
+pub fn issue_job_sequence() -> Result<u32, Error> {
+    JOB_SEQUENCE
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sequence| sequence.checked_add(1))
+        .map(|sequence| sequence + 1)
+        .map_err(|_| Error::Validation { reason: JOB_SEQUENCE_EXHAUSTED.to_owned() })
+}
 
 #[derive(Debug, Clone)]
 pub struct SchedulerLimits {

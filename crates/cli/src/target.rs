@@ -6,18 +6,22 @@ use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCrede
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::parse_repository_endpoint;
+use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
 };
+use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobProgress};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::net::UnixStream;
 use workspace_runtime::{
     agent_run_remote::{AgentRunOperation, AgentRunResult},
     credential_settlement::settle_credentials_off_runtime,
     graph_cache::GraphCacheService,
+    history_index::HistoryIndexService,
     jobs::{GitScheduler, JobContext, MutationInterruption},
     lease_gate::LeaseMutationAdmission,
     mutations::{
@@ -72,8 +76,23 @@ const DAEMON_PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const DAEMON_PRIVATE_MODE_BITS: u32 = 0o7777;
 const CURRENT_DIRECTORY_PATHSPEC: &str = ".";
 const CURRENT_DIRECTORY_PREFIX: &str = "./";
+const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
+const JOB_REGISTRY: &str = "job registry";
+const HISTORY_SNAPSHOT_CHANGED: &str =
+    "history snapshot no longer matches the repository and filter";
+const HISTORY_FILTER_UNSUPPORTED: &str =
+    "remote history snapshot reads do not support --solo-ref or --hidden-ref";
+const HISTORY_SERVICE_MISSING: &str = "local history index service is unavailable";
+const HISTORY_SHUTDOWN_OPERATION: &str = "cli_history_shutdown";
+const HISTORY_PROGRESS_POLL: Duration = Duration::from_millis(25);
+const HISTORY_PROGRESS_STATE: &str = "history index progress";
+const HISTORY_PROGRESS_OWNER: &str =
+    "the process that started the history index (GUI or another gv process)";
+const GUI_PROCESS: &str = "the GitVane GUI process";
+const JOB_OWNER: &str = "the process that started the job (GUI or another gv process)";
+const REMOTE_JOB_OWNER: &str = "the gitvane-daemon process";
 
-type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
+pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 pub enum Target {
     Local(Local),
@@ -96,6 +115,7 @@ pub struct Local {
 pub struct Remote {
     client: Client,
     grant: RemoteGrantId,
+    repository_path: String,
 }
 
 pub struct TransportResponse {
@@ -175,6 +195,15 @@ impl Target {
         }
     }
 
+    pub fn repository_path(&self) -> Result<&str, Failure> {
+        match self {
+            Self::Local(local) => local.path.to_str().ok_or_else(|| {
+                Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
+            }),
+            Self::Remote(remote) => Ok(&remote.repository_path),
+        }
+    }
+
     pub fn path_argument(&self, value: &str) -> Result<String, Failure> {
         match self {
             Self::Local(local) => local.path_argument(value),
@@ -199,6 +228,36 @@ impl Target {
     pub fn worktree_path_argument(&self, value: &str) -> Result<String, Failure> {
         match self {
             Self::Local(local) => local.worktree_path_argument(value),
+            Self::Remote(_) => Ok(value.to_owned()),
+        }
+    }
+
+    pub fn worktree_read_path_argument(&self, value: &str) -> Result<String, Failure> {
+        match self {
+            Self::Local(local) => {
+                let supplied = Path::new(value);
+                let path = if supplied.is_absolute() {
+                    supplied.to_path_buf()
+                } else {
+                    local.invocation_directory.join(supplied)
+                };
+                let canonical = match path.canonicalize() {
+                    Ok(canonical) => canonical,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::NotFound | ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        canonicalize_argument_path(&path)?
+                    }
+                    Err(error) if error.kind() == ErrorKind::PermissionDenied => path,
+                    Err(_) => return Err(Error::RepositoryPathUnavailable { path }.into()),
+                };
+                canonical.to_str().map(str::to_owned).ok_or_else(|| {
+                    Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
+                })
+            }
             Self::Remote(_) => Ok(value.to_owned()),
         }
     }
@@ -246,6 +305,86 @@ impl Target {
                 }
             }
         }
+    }
+
+    pub async fn indexed_read(
+        &self,
+        operation: ReadOperation,
+        seed_filter: Option<shared_types::GraphSeedFilter>,
+    ) -> Result<ReadResult, Failure> {
+        match self {
+            Self::Local(local) => local.indexed_read(operation, seed_filter).await,
+            Self::Remote(_) => {
+                if seed_filter.is_some() {
+                    return Err(Error::Validation {
+                        reason: HISTORY_FILTER_UNSUPPORTED.to_owned(),
+                    }
+                    .into());
+                }
+                self.read(operation).await
+            }
+        }
+    }
+
+    pub async fn agent_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
+        match self {
+            Self::Local(_) => Err(Error::ProcessStateUnavailable {
+                state: AGENT_LEASE_REGISTRY,
+                owner: GUI_PROCESS,
+            }
+            .into()),
+            Self::Remote(remote) => {
+                match remote
+                    .request(RepositoryOperation::LeaseControl(LeaseControlOperation::List {}))
+                    .await?
+                {
+                    RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
+                        Ok(leases.leases().to_vec())
+                    }
+                    _ => Err(result_mismatch("agent.lease.list")),
+                }
+            }
+        }
+    }
+
+    pub async fn break_agent_lease(&self, lease_id: &str) -> Result<(), Failure> {
+        match self {
+            Self::Local(_) => Err(Error::ProcessStateUnavailable {
+                state: AGENT_LEASE_REGISTRY,
+                owner: GUI_PROCESS,
+            }
+            .into()),
+            Self::Remote(remote) => {
+                let lease_id = RemoteLeaseId::try_from(lease_id.to_owned())?;
+                match remote
+                    .request(RepositoryOperation::LeaseControl(LeaseControlOperation::Break {
+                        lease_id,
+                    }))
+                    .await?
+                {
+                    RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested {
+                        ..
+                    }) => Ok(()),
+                    _ => Err(result_mismatch("agent.lease.break")),
+                }
+            }
+        }
+    }
+
+    pub fn job_progress(&self, _job: &JobId) -> Result<JobProgress, Failure> {
+        let owner = match self {
+            Self::Local(_) => JOB_OWNER,
+            Self::Remote(_) => REMOTE_JOB_OWNER,
+        };
+        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner }.into())
+    }
+
+    pub fn cancel_job(&self, _request: &JobCancelRequest) -> Result<JobProgress, Failure> {
+        let owner = match self {
+            Self::Local(_) => JOB_OWNER,
+            Self::Remote(_) => REMOTE_JOB_OWNER,
+        };
+        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner }.into())
     }
 
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
@@ -331,7 +470,21 @@ impl Target {
 
     pub async fn close(self) -> Result<(), shared_errors::Error> {
         match self {
-            Self::Local(_) => Ok(()),
+            Self::Local(local) => {
+                let history = local
+                    .services
+                    .history_index
+                    .as_ref()
+                    .ok_or_else(|| Error::Ipc { detail: HISTORY_SERVICE_MISSING.to_owned() })?;
+                let history = Arc::clone(history);
+                tokio::task::spawn_blocking(move || history.shutdown()).await.map_err(|error| {
+                    Error::Repo {
+                        operation: HISTORY_SHUTDOWN_OPERATION,
+                        path: Some(local.path.clone()),
+                        detail: error.to_string(),
+                    }
+                })?
+            }
             Self::Remote(remote) => remote.client.shutdown().await,
         }
     }
@@ -403,11 +556,22 @@ impl Local {
         });
         let pages =
             git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
-        let graph_cache = GraphCacheService::new(Arc::new(store::open_in_memory()?))?;
+        let cache = Arc::new(store::open_in_memory()?);
+        let graph_cache = GraphCacheService::new(Arc::clone(&cache))?;
+        let scheduler = GitScheduler::default();
+        let runtime = tokio::runtime::Handle::try_current()
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        let history_index = HistoryIndexService::new(
+            cache,
+            Arc::clone(&scope),
+            scheduler.clone(),
+            runtime,
+            Arc::new(|_| Ok(())),
+        );
         let services = ReadServices {
             graph_cache: Some(Arc::new(graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(pages))),
-            history_index: None,
+            history_index: Some(Arc::new(history_index)),
         };
         let credential_source = Arc::new(GitConfigCredentialSource::with_interaction(
             canonical.clone(),
@@ -417,7 +581,7 @@ impl Local {
         Ok(Self {
             scope,
             common_directory,
-            scheduler: GitScheduler::default(),
+            scheduler,
             services,
             path: canonical,
             invocation_directory,
@@ -509,6 +673,62 @@ impl Local {
             git_engine::GitEnvironmentPolicy::HonourCaller,
         )
         .await?)
+    }
+
+    async fn indexed_read(
+        &self,
+        operation: ReadOperation,
+        seed_filter: Option<shared_types::GraphSeedFilter>,
+    ) -> Result<ReadResult, Failure> {
+        operation.validate_indexed_history()?;
+        if matches!(&operation, ReadOperation::CommitIndexProgress { .. }) {
+            return Err(Error::ProcessStateUnavailable {
+                state: HISTORY_PROGRESS_STATE,
+                owner: HISTORY_PROGRESS_OWNER,
+            }
+            .into());
+        }
+        if matches!(&operation, ReadOperation::CommitIndexStatus { .. }) {
+            let ReadResult::CommitIndexStatus(started) = self.read(operation).await? else {
+                return Err(result_mismatch(READ_COMMAND));
+            };
+            let completed = self.wait_history(&started.snapshot).await?;
+            return Ok(ReadResult::CommitIndexStatus(completed));
+        }
+        let snapshot = match &operation {
+            ReadOperation::CommitRange { snapshot, .. }
+            | ReadOperation::CommitPosition { snapshot, .. } => snapshot,
+            _ => return Err(result_mismatch(READ_COMMAND)),
+        };
+        let started = self
+            .read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false })
+            .await?;
+        let ReadResult::CommitIndexStatus(started) = started else {
+            return Err(result_mismatch(READ_COMMAND));
+        };
+        if started.snapshot != *snapshot {
+            return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
+        }
+        self.wait_history(snapshot).await?;
+        self.read(operation).await
+    }
+
+    async fn wait_history(
+        &self,
+        snapshot: &str,
+    ) -> Result<shared_types::HistoryIndexStatus, Failure> {
+        loop {
+            let result = self
+                .read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
+                .await?;
+            let ReadResult::CommitIndexProgress(progress) = result else {
+                return Err(result_mismatch(READ_COMMAND));
+            };
+            if progress.is_complete {
+                return Ok(progress);
+            }
+            tokio::time::sleep(HISTORY_PROGRESS_POLL).await;
+        }
     }
 
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
@@ -768,26 +988,21 @@ impl Remote {
     }
 
     async fn open(runtime: &Path, label: &str) -> Result<Self, Failure> {
-        let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
-        let stream =
-            UnixStream::connect(runtime.join(SOCKET_NAME)).await.map_err(|_| daemon_error())?;
-        let client =
-            Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())
-                .await?;
+        let client = open_host_client(runtime).await?;
         let mut matches = client
             .repository_grants()
             .repositories
             .iter()
             .filter(|entry| entry.label.as_str() == label)
-            .map(|entry| entry.grant_id.clone());
-        let grant = match (matches.next(), matches.next()) {
+            .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
+        let (grant, repository_path) = match (matches.next(), matches.next()) {
             (Some(grant), None) => grant,
             (None, _) => return Err(Error::Validation { reason: GRANT_MISSING.to_owned() }.into()),
             (Some(_), Some(_)) => {
                 return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
             }
         };
-        Ok(Self { client, grant })
+        Ok(Self { client, grant, repository_path })
     }
 
     async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult, Failure> {
@@ -823,6 +1038,14 @@ fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
         return Err(Error::Validation { reason: DAEMON_RUNTIME_UNTRUSTED.to_owned() }.into());
     }
     Ok(true)
+}
+
+pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> {
+    let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
+    let stream =
+        UnixStream::connect(runtime.join(SOCKET_NAME)).await.map_err(|_| daemon_error())?;
+    Ok(Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())
+        .await?)
 }
 
 fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {

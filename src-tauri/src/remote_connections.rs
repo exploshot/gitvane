@@ -1441,6 +1441,40 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "remote_transport" => Ok(IpcErrorCode::Transport),
+        "remote_connect" => Ok(IpcErrorCode::RemoteConnect),
+        "remote_connect_invalid_intent"
+        | "remote_connect_input_too_large"
+        | "remote_connect_unsupported_host"
+        | "remote_connect_consent_missing"
+        | "remote_connect_consent_artifact_unapproved"
+        | "remote_connect_consent_unreadable"
+        | "remote_connect_resource_bundle_unavailable"
+        | "remote_connect_invalid_ssh_port"
+        | "remote_connect_artifact_rejected"
+        | "remote_connect_preparation_failed"
+        | "remote_connect_tunnel_failed"
+        | "remote_connect_version_mismatch"
+        | "remote_connect_invalid_catalog"
+        | "remote_connect_invalid_event"
+        | "remote_connect_io_failed"
+        | "remote_connect_timed_out"
+        | "remote_connect_output_too_large"
+        | "remote_connect_process_exited"
+        | "remote_connect_host_key_changed"
+        | "remote_connect_host_key_unverified"
+        | "remote_connect_authentication_refused"
+        | "remote_connect_host_unreachable"
+        | "remote_connect_cancelled"
+        | "remote_connect_supervisor_stopped"
+        | "remote_connect_cleanup_retention_limit_reached" => Ok(IpcErrorCode::RemoteConnect),
+        "remote_invalid_request" => Ok(IpcErrorCode::Validation),
+        "remote_method_not_found" => Ok(IpcErrorCode::RemoteProtocol),
+        "remote_invalid_parameters" => Ok(IpcErrorCode::Validation),
+        "remote_execution_failed" => Ok(IpcErrorCode::Internal),
+        "remote_unauthorized" => Ok(IpcErrorCode::Credential),
+        "remote_outcome_unknown" => Ok(IpcErrorCode::RemoteProtocol),
+        "remote_worktree_occupied_by_agent" => Ok(IpcErrorCode::WorktreeOccupiedByAgent),
+        "remote_host_credential_unavailable" => Ok(IpcErrorCode::Credential),
         "remote_protocol" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_watch_retries_exhausted" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_cleanup_lock_poisoned" => Ok(IpcErrorCode::RemoteProtocol),
@@ -1498,6 +1532,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "review_analysis_cancelled" => Ok(IpcErrorCode::JobCancelled),
         "review_analysis_inventory_limit_exceeded" => Ok(IpcErrorCode::Refused),
         "job_not_found" => Ok(IpcErrorCode::JobNotFound),
+        "process_state_unavailable" => Ok(IpcErrorCode::Refused),
         "scheduler_saturated" => Ok(IpcErrorCode::SchedulerSaturated),
         "review_precompute_failed" => Ok(IpcErrorCode::ReviewPrecomputeFailed),
         "history_pin_retirement_overflow" => Ok(IpcErrorCode::HistoryPinRetirementOverflow),

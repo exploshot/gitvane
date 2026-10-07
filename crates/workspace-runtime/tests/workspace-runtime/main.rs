@@ -52,12 +52,18 @@ mod lease_gate;
 mod local_agent_review;
 #[path = "../local_checks.rs"]
 mod local_checks;
+#[path = "../local_clone.rs"]
+mod local_clone;
 #[path = "../microvm_launch.rs"]
 mod microvm_launch;
 #[path = "../mutations.rs"]
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]
 mod native_mutation_protocol;
+#[path = "../operational_repository.rs"]
+mod operational_repository;
+#[path = "../operational_settings.rs"]
+mod operational_settings;
 #[path = "../overlap.rs"]
 mod overlap;
 #[path = "../overlap_coalescing.rs"]

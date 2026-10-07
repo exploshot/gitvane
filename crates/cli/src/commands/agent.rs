@@ -104,6 +104,11 @@ const POOL_UNAVAILABLE: &str = "unavailable";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum AgentCommand {
+    #[command(about = LEASE_ABOUT)]
+    Lease {
+        #[command(subcommand)]
+        command: AgentLeaseCommand,
+    },
     #[command(about = RUN_ABOUT)]
     Run {
         #[command(subcommand)]
@@ -279,6 +284,7 @@ pub enum ModelCommand {
 pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failure> {
     let command = match command {
         AgentCommand::Run { command } => command,
+        AgentCommand::Lease { command } => return run_lease(command, target).await,
         AgentCommand::Tool { command } => return agent_tool::run(command, target).await,
         AgentCommand::Conflict { command } => return agent_conflict::run(command, target).await,
         AgentCommand::Bus { .. } | AgentCommand::Model { .. } => {
@@ -1211,4 +1217,43 @@ fn pool_text(pool: &ModelPoolObservability) -> String {
         )
     }));
     lines.join("\n")
+}
+
+const LEASE_LIST_COMMAND: &str = "agent.lease.list";
+const LEASE_BREAK_COMMAND: &str = "agent.lease.break";
+const LEASE_ABOUT: &str = "Inspect or break agent worktree leases on a remote daemon";
+const BREAK_REQUESTED: &str = "lease break requested\n";
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum AgentLeaseCommand {
+    List,
+    Break {
+        #[arg(value_parser = crate::parse_text)]
+        lease_id: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrokenLease {
+    lease_id: String,
+}
+
+async fn run_lease(command: AgentLeaseCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        AgentLeaseCommand::List => {
+            let leases = target.agent_leases().await?;
+            let text = leases
+                .iter()
+                .map(|lease| {
+                    format!("{} {} {}\n", lease.lease_id, lease.worktree_path, lease.owner)
+                })
+                .collect();
+            Output::new(LEASE_LIST_COMMAND, &leases, text)
+        }
+        AgentLeaseCommand::Break { lease_id } => {
+            target.break_agent_lease(&lease_id).await?;
+            Output::new(LEASE_BREAK_COMMAND, &BrokenLease { lease_id }, BREAK_REQUESTED.to_owned())
+        }
+    }
 }

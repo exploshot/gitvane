@@ -56,6 +56,7 @@ const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
 const EXPECTED_ERROR_VARIANT_COUNT: usize = 168;
+const REMOTE_CONNECT_FAILURE_CODE_COUNT: usize = 25;
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
 const CAUSE_SPLIT_ERROR_VARIANT: &str = "Transport";
 const TRANSPORT_CAUSE_ENUM: &str = "TransportCause";
@@ -205,6 +206,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             + agent_tooling_reason_count
             + agent_bus_reason_count
             + agent_history_reason_count
+            + REMOTE_CONNECT_FAILURE_CODE_COUNT
     );
     assert!(!ERROR_CODES.is_empty());
     assert!(ERROR_CODES.contains(&"agent_run_pool_no_accounts"));

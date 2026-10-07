@@ -114,6 +114,23 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 7] = [
     "agent.conflict.discard",
 ];
 const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.conflict.accept"];
+const EXECUTABLE_PARENT_TOOL: &str = "graph";
+const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
+    "repo.open",
+    "repo.store",
+    "repo.grant.list",
+    "repo.grant.revoke",
+    "repo.settings.show",
+    "repo.settings.set",
+];
+const EXCLUDED_OPERATOR_TOOLS: [&str; 6] = [
+    "remote-host.connect",
+    "remote-host.launch",
+    "remote-host.ack",
+    "remote-host.consent.grant",
+    "remote-host.consent.revoke",
+    "clone",
+];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const NESTED_MISSING: &str = "lease.take over MCP requires a trailing -- TOOL [ARGS...]";
 const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
@@ -413,31 +430,26 @@ fn collect_tools(
 ) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
-        let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
+        let name = path.join(".");
+        let excluded = name == EXCLUDED_TOOL
+            || EXCLUDED_REPOSITORY_TOOLS.contains(&name.as_str())
+            || EXCLUDED_OPERATOR_TOOLS.contains(&name.as_str());
         if !excluded {
-            if child.get_subcommands().next().is_some() {
-                if child.get_arguments().next().is_some() {
-                    let name = path.join(".");
-                    if tool_available(&name, global, authorize_conflict_operations) {
-                        result.push(Tool {
-                            input_schema: tool_schema(&name, child),
-                            name,
-                            description: child.get_about().map(ToString::to_string),
-                            command: child.clone(),
-                        });
-                    }
-                }
+            let has_subcommands = child.get_subcommands().next().is_some();
+            if (!has_subcommands
+                || child.get_arguments().next().is_some()
+                || name == EXECUTABLE_PARENT_TOOL)
+                && tool_available(&name, global, authorize_conflict_operations)
+            {
+                result.push(Tool {
+                    input_schema: tool_schema(&name, child),
+                    name,
+                    description: child.get_about().map(ToString::to_string),
+                    command: child.clone(),
+                });
+            }
+            if has_subcommands {
                 collect_tools(child, path, result, global, authorize_conflict_operations);
-            } else {
-                let name = path.join(".");
-                if tool_available(&name, global, authorize_conflict_operations) {
-                    result.push(Tool {
-                        input_schema: tool_schema(&name, child),
-                        name,
-                        description: child.get_about().map(ToString::to_string),
-                        command: child.clone(),
-                    });
-                }
             }
         }
         path.pop();

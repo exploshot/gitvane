@@ -13,6 +13,33 @@ const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 4;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
+fn live_remote_errors_map_to_typed_ipc_families() {
+    let connection = IpcError::from(Error::RemoteConnection {
+        message: "remote session unavailable".to_owned(),
+    });
+    assert_eq!(connection.code, IpcErrorCode::RemoteConnect);
+
+    let call = IpcError::from(Error::RemoteCall {
+        code: "remote_connect_consent_missing",
+        class: shared_errors::ErrorClass::Refused,
+        message: "remote session unavailable".to_owned(),
+    });
+    assert_eq!(call.code, IpcErrorCode::RemoteProtocol);
+}
+
+#[test]
+fn provider_admission_and_account_conflicts_keep_distinct_ipc_codes() {
+    let repository = IpcError::from(Error::ProviderRepositoryNotAdmitted {
+        repository: "owner/repository".to_owned(),
+    });
+    assert_eq!(repository.code, IpcErrorCode::RepositoryNotInSession);
+
+    let account =
+        IpcError::from(Error::ProviderAccountInUse { connection_id: "account".to_owned() });
+    assert_eq!(account.code, IpcErrorCode::AccountRegistry);
+}
+
+#[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
         (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),

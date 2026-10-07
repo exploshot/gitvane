@@ -14,7 +14,7 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
     let mut codes: Vec<_> = exits.iter().map(|entry| entry["code"].as_u64().unwrap()).collect();
     codes.sort_unstable();
     codes.dedup();
-    assert_eq!(codes, (0..=8).collect::<Vec<u64>>());
+    assert_eq!(codes, (0..=9).collect::<Vec<u64>>());
     let errors = reply["result"]["errorCodes"].as_array().unwrap();
     assert_eq!(errors.len(), shared_errors::ERROR_CODES.len() + 1);
     assert!(errors.len() >= 88);

@@ -1,5 +1,6 @@
 use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
+use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::remote_protocol::{RpcErrorResponse, RpcFailureCode};
@@ -15,6 +16,7 @@ pub const EXIT_CONFLICT: u8 = 5;
 pub const EXIT_BUSY: u8 = 6;
 pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
+pub const EXIT_UNAVAILABLE: u8 = 9;
 pub const EXIT_GIT_PATHSPEC_UNMATCHED: u8 = 128;
 pub const EXIT_GIT_MAINLINE_REQUIRED: u8 = 128;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
@@ -26,6 +28,24 @@ const TRUNCATED_GIT_STDOUT_MARKER: &str = "[git stdout truncated: bytes omitted]
 const TRUNCATED_GIT_STDERR_MARKER: &str = "[git stderr truncated: bytes omitted]";
 pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
 const INCOMPLETE_MESSAGE: &str = "command did not complete";
+const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
+
+pub fn settle_live<T>(
+    outcome: Result<T, Failure>,
+    cleanup: Result<(), Failure>,
+) -> Result<(T, Option<String>), Failure> {
+    match (outcome, cleanup) {
+        (Ok(value), Ok(())) => Ok((value, None)),
+        (Ok(value), Err(cleanup)) => {
+            Ok((value, Some(format!("{LIVE_CLEANUP_FAILED}: {}", cleanup.message()))))
+        }
+        (Err(primary), Ok(())) => Err(primary),
+        (Err(primary), Err(cleanup)) => Err(Failure::Settlement {
+            primary: Box::new(primary),
+            cleanup: Error::Ipc { detail: cleanup.message() },
+        }),
+    }
+}
 
 pub fn exit_code(class: ErrorClass) -> u8 {
     match class {
@@ -37,6 +57,7 @@ pub fn exit_code(class: ErrorClass) -> u8 {
         ErrorClass::Busy => EXIT_BUSY,
         ErrorClass::Credential => EXIT_CREDENTIAL,
         ErrorClass::Transport => EXIT_TRANSPORT,
+        ErrorClass::Unavailable => EXIT_UNAVAILABLE,
     }
 }
 
@@ -250,30 +271,6 @@ fn mark_truncated_git_output(mut output: String, truncated: bool, marker: &str) 
         output.push('\n');
     }
     output
-}
-
-fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {
-    match code {
-        RpcFailureCode::InvalidRequest => ("remote_invalid_request", ErrorClass::InvalidInput),
-        RpcFailureCode::MethodNotFound => ("remote_method_not_found", ErrorClass::InvalidInput),
-        RpcFailureCode::InvalidParameters => {
-            ("remote_invalid_parameters", ErrorClass::InvalidInput)
-        }
-        RpcFailureCode::ExecutionFailed => ("remote_execution_failed", ErrorClass::Internal),
-        RpcFailureCode::Unauthorized => ("remote_unauthorized", ErrorClass::Refused),
-        RpcFailureCode::OutcomeUnknown => ("remote_outcome_unknown", ErrorClass::Transport),
-        RpcFailureCode::WorktreeOccupiedByAgent => {
-            ("remote_worktree_occupied_by_agent", ErrorClass::Busy)
-        }
-        RpcFailureCode::RevertMainlineInvalid => {
-            ("revert_mainline_invalid", ErrorClass::InvalidInput)
-        }
-        RpcFailureCode::RevertMainlineRequired => ("revert_mainline_required", ErrorClass::Refused),
-        RpcFailureCode::HostCredentialUnavailable => {
-            ("remote_host_credential_unavailable", ErrorClass::Credential)
-        }
-        RpcFailureCode::GitExit => ("git_exit", ErrorClass::Internal),
-    }
 }
 
 pub fn result_mismatch(command: &'static str) -> Failure {

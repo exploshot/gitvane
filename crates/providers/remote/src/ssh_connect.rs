@@ -12,6 +12,7 @@ use shared_types::remote_consent::{MAX_REMOTE_CONSENT_ARTIFACTS, RemoteDeploymen
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcOperation,
 };
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,6 +59,9 @@ where
     pub fn client(&self) -> Result<&RemoteClient<P, R>> {
         Ok(&self.parts.as_ref().ok_or(Error::SupervisorStopped)?.client)
     }
+    pub fn client_mut(&mut self) -> Result<&mut RemoteClient<P, R>> {
+        Ok(&mut self.parts.as_mut().ok_or(Error::SupervisorStopped)?.client)
+    }
     pub fn into_parts(mut self) -> Result<RemoteConnectionParts<P, R>> {
         self.parts.take().ok_or(Error::SupervisorStopped)
     }
@@ -68,6 +72,11 @@ where
             .await
             .map_err(|_| Error::Timeout { phase: Phase::Shutdown })?
             .map_err(|_| Error::SupervisorStopped)?
+    }
+
+    pub async fn shutdown_complete(mut self) -> Result<()> {
+        let parts = self.parts.take().ok_or(Error::SupervisorStopped)?;
+        self.runtime.spawn(cleanup(parts, Ok(()))).await.map_err(|_| Error::SupervisorStopped)?
     }
 }
 impl<P, R> Drop for OwnedRemoteConnection<P, R>
@@ -365,9 +374,19 @@ where
     outcome = merge(outcome, tunnel.shutdown().await.map(|_| ()).map_err(Error::Tunnel));
     outcome = merge(outcome, daemon.shutdown().await.map(|_| ()));
     if retry {
-        outcome = merge(outcome, client.shutdown().await.map_err(Error::Protocol));
+        outcome = merge(outcome, bounded_shutdown_retry(client.shutdown(), CLIENT_GRACE).await);
     }
     outcome
+}
+
+pub async fn bounded_shutdown_retry<F>(retry: F, limit: Duration) -> Result<()>
+where
+    F: Future<Output = shared_errors::Result<()>>,
+{
+    tokio::time::timeout(limit, retry)
+        .await
+        .map_err(|_| Error::Timeout { phase: Phase::Shutdown })?
+        .map_err(Error::Protocol)
 }
 fn merge(primary: Result<()>, next: Result<()>) -> Result<()> {
     match (primary, next) {

@@ -1826,8 +1826,22 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
         assert_eq!(batched.status.head_sha, individual.status.head_sha);
         assert!(entry.error.is_none());
     }
+    let relative =
+        git_engine::get_worktree_states(repo_path(&fixture), &[FEATURE_WORKTREE_PATH.to_owned()])
+            .expect("relative registered worktree state must load");
+    assert_eq!(relative.len(), 1);
+    assert_eq!(relative[0].path, added.worktree.path);
+    assert_eq!(
+        relative[0].state.as_ref().expect("relative state must be available").worktree.path,
+        added.worktree.path
+    );
+    assert!(relative[0].error.is_none());
     assert!(states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].state.is_none());
     assert!(states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].error.is_some());
+    assert_eq!(
+        states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].unavailable_reason,
+        Some(shared_types::WorktreeUnavailableReason::Missing)
+    );
 }
 
 #[test]
@@ -1888,6 +1902,29 @@ fn batch_states_include_multiple_linked_worktrees_once_each() {
         assert_eq!(read.state.as_ref().expect("state must exist").worktree.path, *requested);
         assert!(read.error.is_none());
     }
+}
+
+#[test]
+fn batch_states_refuse_unregistered_paths_without_filesystem_reasons() {
+    let fixture = build_fixture("batch-unregistered-paths");
+    let parent = fixture.path.parent().expect("fixture parent");
+    let missing = parent.join("missing-unregistered-worktree");
+    let present = parent.join("present-unregistered-worktree");
+    std::fs::create_dir(&present).expect("present unrelated directory");
+    let paths = vec![
+        missing.to_str().expect("missing path").to_owned(),
+        present.to_str().expect("present path").to_owned(),
+    ];
+    assert_eq!(paths.len(), 2);
+    let reads = git_engine::get_worktree_states(repo_path(&fixture), &paths)
+        .expect("unknown paths have typed read results");
+    assert_eq!(reads.len(), paths.len());
+    for read in &reads {
+        assert!(read.state.is_none());
+        assert!(read.unavailable_reason.is_none());
+        assert!(read.error.as_deref().is_some_and(|error| error.contains("no worktree matches")));
+    }
+    assert_eq!(reads[0].error, reads[1].error);
 }
 
 #[test]

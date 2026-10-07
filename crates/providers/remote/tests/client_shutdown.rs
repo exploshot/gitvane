@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
-use providers_remote::shutdown_driver;
-use shared_errors::{Error, Result};
+use providers_remote::{bounded_shutdown_retry, shutdown_driver};
+use shared_errors::{Error, RemoteConnectError, RemoteConnectPhase, Result};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, mpsc, oneshot};
@@ -11,6 +11,18 @@ use tokio::time::timeout;
 type Driver = Arc<Mutex<Option<JoinHandle<Result<()>>>>>;
 type HeldDriver = (Driver, mpsc::Sender<()>, oneshot::Receiver<()>, oneshot::Sender<()>);
 const WAIT: Duration = Duration::from_secs(2);
+const RETRY_WAIT: Duration = Duration::from_millis(10);
+
+#[tokio::test]
+async fn second_client_shutdown_wait_has_a_deadline() {
+    let result = timeout(WAIT, bounded_shutdown_retry(std::future::pending(), RETRY_WAIT))
+        .await
+        .expect("bounded retry returned before the test limit");
+    assert!(matches!(
+        result,
+        Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown })
+    ));
+}
 
 fn held_driver() -> HeldDriver {
     let (sender, mut commands) = mpsc::channel(2);

@@ -13,6 +13,7 @@ pub mod branch_hygiene;
 pub mod branch_integration;
 pub mod conflict_agent;
 pub mod credential_settlement;
+pub mod data_dir;
 pub mod graph_cache;
 pub mod graph_layout;
 pub mod jobs;
@@ -20,6 +21,8 @@ pub mod lease_gate;
 pub mod local_agent_review;
 pub mod local_checks;
 pub mod mutations;
+pub mod operational_repository;
+pub mod operational_settings;
 pub mod overlap;
 pub mod overlap_watch;
 pub mod path_probe;
@@ -47,3 +50,6 @@ pub mod hunk_id;
 
 #[cfg(unix)]
 pub mod clone_operation;
+pub mod live_control;
+#[cfg(unix)]
+pub mod local_clone;

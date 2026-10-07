@@ -15,11 +15,12 @@ pub enum ErrorClass {
     Busy,
     Credential,
     Transport,
+    Unavailable,
     Internal,
 }
 
 impl ErrorClass {
-    pub const ALL: [ErrorClass; 8] = [
+    pub const ALL: [ErrorClass; 9] = [
         ErrorClass::InvalidInput,
         ErrorClass::NotFound,
         ErrorClass::Refused,
@@ -27,6 +28,7 @@ impl ErrorClass {
         ErrorClass::Busy,
         ErrorClass::Credential,
         ErrorClass::Transport,
+        ErrorClass::Unavailable,
         ErrorClass::Internal,
     ];
 
@@ -39,6 +41,7 @@ impl ErrorClass {
             ErrorClass::Busy => "busy",
             ErrorClass::Credential => "credential",
             ErrorClass::Transport => "transport",
+            ErrorClass::Unavailable => "unavailable",
             ErrorClass::Internal => "internal",
         }
     }
@@ -46,8 +49,78 @@ impl ErrorClass {
 
 macro_rules! define_error_codes {
     ($($pattern:pat => $code:expr, $class:ident,)+) => {
-        pub const ERROR_CODES: &[&str] = &[$($code,)+];
-        pub const ERROR_CLASSES: &[ErrorClass] = &[$(ErrorClass::$class,)+];
+        pub const ERROR_CODES: &[&str] = &[
+            $($code,)+
+            "remote_invalid_request",
+            "remote_method_not_found",
+            "remote_invalid_parameters",
+            "remote_execution_failed",
+            "remote_unauthorized",
+            "remote_outcome_unknown",
+            "remote_worktree_occupied_by_agent",
+            "remote_host_credential_unavailable",
+            "remote_connect_invalid_intent",
+            "remote_connect_input_too_large",
+            "remote_connect_unsupported_host",
+            "remote_connect_consent_missing",
+            "remote_connect_consent_artifact_unapproved",
+            "remote_connect_consent_unreadable",
+            "remote_connect_resource_bundle_unavailable",
+            "remote_connect_invalid_ssh_port",
+            "remote_connect_artifact_rejected",
+            "remote_connect_preparation_failed",
+            "remote_connect_tunnel_failed",
+            "remote_connect_version_mismatch",
+            "remote_connect_invalid_catalog",
+            "remote_connect_invalid_event",
+            "remote_connect_io_failed",
+            "remote_connect_timed_out",
+            "remote_connect_output_too_large",
+            "remote_connect_process_exited",
+            "remote_connect_host_key_changed",
+            "remote_connect_host_key_unverified",
+            "remote_connect_authentication_refused",
+            "remote_connect_host_unreachable",
+            "remote_connect_cancelled",
+            "remote_connect_supervisor_stopped",
+            "remote_connect_cleanup_retention_limit_reached",
+        ];
+        pub const ERROR_CLASSES: &[ErrorClass] = &[
+            $(ErrorClass::$class,)+
+            ErrorClass::InvalidInput,
+            ErrorClass::InvalidInput,
+            ErrorClass::InvalidInput,
+            ErrorClass::Internal,
+            ErrorClass::Refused,
+            ErrorClass::Transport,
+            ErrorClass::Busy,
+            ErrorClass::Credential,
+            ErrorClass::InvalidInput,
+            ErrorClass::InvalidInput,
+            ErrorClass::Refused,
+            ErrorClass::Refused,
+            ErrorClass::Refused,
+            ErrorClass::Unavailable,
+            ErrorClass::Unavailable,
+            ErrorClass::InvalidInput,
+            ErrorClass::Refused,
+            ErrorClass::Transport,
+            ErrorClass::Transport,
+            ErrorClass::Conflict,
+            ErrorClass::Refused,
+            ErrorClass::Refused,
+            ErrorClass::Transport,
+            ErrorClass::Transport,
+            ErrorClass::Refused,
+            ErrorClass::Transport,
+            ErrorClass::Credential,
+            ErrorClass::Credential,
+            ErrorClass::Credential,
+            ErrorClass::Transport,
+            ErrorClass::Refused,
+            ErrorClass::Unavailable,
+            ErrorClass::Unavailable,
+        ];
 
         pub fn error_class_for_code(code: &str) -> Option<ErrorClass> {
             ERROR_CODES.iter().zip(ERROR_CLASSES).find_map(|(candidate, class)| {
@@ -63,6 +136,7 @@ macro_rules! define_error_codes {
             pub fn code(&self) -> &'static str {
                 match self {
                     Error::Dispatch { source, .. } => source.code(),
+                    Error::RemoteCall { code, .. } => code,
                     $($pattern => $code,)+
                 }
             }
@@ -70,6 +144,7 @@ macro_rules! define_error_codes {
             pub fn class(&self) -> ErrorClass {
                 match self {
                     Error::Dispatch { source, .. } => source.class(),
+                    Error::RemoteCall { class, .. } => *class,
                     $($pattern => ErrorClass::$class,)+
                 }
             }
@@ -191,6 +266,7 @@ define_error_codes! {
     Error::RepositoryLeaseRandomUnavailable => "repository_lease_random_unavailable", Internal,
     Error::AgentLeaseNotFound { .. } => "agent_lease_not_found", NotFound,
     Error::RemoteTransport { .. } => "remote_transport", Transport,
+    Error::RemoteConnection { .. } => "remote_connect", Transport,
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,
     Error::RemoteCleanupLockPoisoned => "remote_cleanup_lock_poisoned", Internal,
@@ -255,6 +331,7 @@ define_error_codes! {
     Error::ReviewAnalysisCancelled => "review_analysis_cancelled", Refused,
     Error::ReviewAnalysisInventoryLimitExceeded { .. } => "review_analysis_inventory_limit_exceeded", Refused,
     Error::JobNotFound { .. } => "job_not_found", NotFound,
+    Error::ProcessStateUnavailable { .. } => "process_state_unavailable", Unavailable,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
     Error::HistoryPinRetirementOverflow { .. } => "history_pin_retirement_overflow", Internal,
     Error::ReviewPrecomputeCapacityBusy { .. } => "review_precompute_capacity_busy", Busy,

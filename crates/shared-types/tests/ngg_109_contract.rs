@@ -882,9 +882,10 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         WorktreeStateRead {
             path: "/tmp/worktree".into(),
             state: None,
-            error: Some("worktree is missing".into())
+            error: Some("worktree is missing".into()),
+            unavailable_reason: Some(WorktreeUnavailableReason::Missing),
         },
-        ["error", "path", "state"]
+        ["error", "path", "state", "unavailableReason"]
     );
     check!(WorktreeUnavailableReason, WorktreeUnavailableReason::PermissionDenied, []);
     assert_eq!(

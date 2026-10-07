@@ -273,6 +273,7 @@ fn register_remote_transport(
                 .resource_dir()
                 .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?,
         ),
+        store::DurableGrantee::Gui,
     ));
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
     // see NGG-273

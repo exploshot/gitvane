@@ -1,9 +1,11 @@
 use super::*;
 use crate::remote_connections::tests::{service_connector, service_window, window};
+use providers_remote::{DaemonDeploymentConsent, TransportLimits};
 use shared_types::remote_connect::decode_remote_connect_intent;
-use shared_types::remote_protocol::RpcResponse;
+use shared_types::remote_protocol::{ProtocolText, RpcResponse};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::Notify;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -36,7 +38,8 @@ fn ssh_discovery_skips_files_not_executable_by_the_current_process() {
         .unwrap();
     let search_path = std::env::join_paths([inaccessible_directory, executable_directory]).unwrap();
 
-    let discovered = discover_ssh_binary_in(&search_path).unwrap();
+    let discovered =
+        gitvane_core::remote_connections::discover_ssh_binary_in(&search_path).unwrap();
 
     assert_eq!(discovered, executable);
 }
@@ -46,7 +49,7 @@ fn ssh_discovery_propagates_unexpected_candidate_inspection_errors() {
     let first_candidate = PathBuf::from("first/ssh");
     let candidates: Vec<PathBuf> = vec![first_candidate.clone(), PathBuf::from("second/ssh")];
 
-    let result = discover_ssh_binary_from_candidates(
+    let result = gitvane_core::remote_connections::discover_ssh_binary_from_candidates(
         candidates,
         |candidate: &Path| -> std::io::Result<bool> {
             if candidate == first_candidate {
@@ -63,7 +66,7 @@ fn ssh_discovery_propagates_unexpected_candidate_inspection_errors() {
     assert!(matches!(
         result,
         Err(shared_errors::Error::Repo {
-            operation: SSH_CANDIDATE_INSPECTION_OPERATION,
+            operation: gitvane_core::remote_connections::SSH_CANDIDATE_INSPECTION_OPERATION,
             path: Some(path),
             ..
         }) if path == first_candidate
@@ -72,10 +75,15 @@ fn ssh_discovery_propagates_unexpected_candidate_inspection_errors() {
 
 #[test]
 fn ssh_executable_check_ignores_only_missing_or_inaccessible_candidates() {
-    let missing = executable_access_failure(std::io::Error::from_raw_os_error(libc::ENOENT));
-    let inaccessible = executable_access_failure(std::io::Error::from_raw_os_error(libc::EACCES));
-    let inspection_failure =
-        executable_access_failure(std::io::Error::from_raw_os_error(libc::EIO));
+    let missing = gitvane_core::remote_connections::executable_access_failure(
+        std::io::Error::from_raw_os_error(libc::ENOENT),
+    );
+    let inaccessible = gitvane_core::remote_connections::executable_access_failure(
+        std::io::Error::from_raw_os_error(libc::EACCES),
+    );
+    let inspection_failure = gitvane_core::remote_connections::executable_access_failure(
+        std::io::Error::from_raw_os_error(libc::EIO),
+    );
 
     assert!(matches!(missing, Ok(false)));
     assert!(matches!(inaccessible, Ok(false)));

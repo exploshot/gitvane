@@ -11,6 +11,7 @@ use shared_types::remote_consent::{
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -58,6 +59,7 @@ struct Harness {
     service: Arc<DeploymentConsentService>,
     digest_a: Arc<VerifiedDaemonArtifact>,
     digest_b: Arc<VerifiedDaemonArtifact>,
+    ssh_binary: std::path::PathBuf,
 }
 
 fn harness() -> Harness {
@@ -70,12 +72,22 @@ fn harness() -> Harness {
         "the harness must offer two distinct artifact digests"
     );
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let ssh_binary = root.path().join("ssh");
+    fs::write(
+        &ssh_binary,
+        format!(
+            "#!/bin/sh\nprintf 'hostname %s\\nuser %s\\nport %s\\n' '{HOST}' '{USER}' '{PORT}'\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&ssh_binary, fs::Permissions::from_mode(0o700)).unwrap();
     let service = Arc::new(DeploymentConsentService::new(
         Arc::clone(&database),
         vec![Arc::clone(&digest_a)],
         None,
+        store::DurableGrantee::Gui,
     ));
-    Harness { _root: root, database, service, digest_a, digest_b }
+    Harness { _root: root, database, service, digest_a, digest_b, ssh_binary }
 }
 
 fn request_for(
@@ -198,8 +210,8 @@ fn the_modal_request_states_the_destination_the_digest_and_the_remote_path() {
     let harness = harness();
     let request = harness
         .service
-        .request(target(HOST))
-        .unwrap_or_else(|error| panic!("building the consent request failed: {error}"));
+        .request(target(HOST), &harness.ssh_binary)
+        .unwrap_or_else(|error| panic!("building the consent request failed: {error:?}"));
     assert_eq!(request.host(), HOST);
     assert_eq!(request.user(), Some(USER));
     assert_eq!(request.port(), PORT);
@@ -216,10 +228,13 @@ fn the_modal_request_states_the_destination_the_digest_and_the_remote_path() {
 fn a_build_that_ships_no_artifact_cannot_produce_a_consent_request() {
     let root = tempfile::tempdir().unwrap();
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
-    let service = DeploymentConsentService::new(database, Vec::new(), None);
-    match service.request(target(HOST)) {
-        Err(shared_errors::Error::RemoteDaemonArtifactUnavailable) => {}
-        Err(other) => panic!("an empty artifact catalog must refuse, got {other}"),
+    let service =
+        DeploymentConsentService::new(database, Vec::new(), None, store::DurableGrantee::Gui);
+    match service.request(target(HOST), Path::new("/nonexistent-ssh")) {
+        Err(gitvane_core::remote_consent::ConsentPreviewFailure::Operation(
+            shared_errors::Error::RemoteDaemonArtifactUnavailable,
+        )) => {}
+        Err(other) => panic!("an empty artifact catalog must refuse, got {other:?}"),
         Ok(request) => panic!(
             "an empty artifact catalog must never yield a consent request, got {} artifacts",
             request.artifacts().len()

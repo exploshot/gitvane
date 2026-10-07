@@ -2361,41 +2361,95 @@ pub fn get_worktree_states(
     paths
         .iter()
         .map(|path| {
-            let result = match records.get(path) {
+            let resolved = match current.as_deref() {
+                Some(root) => resolve_state_read_path(Path::new(root), path),
+                None => PathBuf::from(path.as_str()),
+            };
+            let mut resolved = path_as_string(&resolved, STATE_OPERATION)?;
+            if records
+                .get(&resolved)
+                .is_some_and(|record| !record.prunable && record.unavailable_reason.is_none())
+            {
+                match Path::new(&resolved).canonicalize() {
+                    Ok(canonical) => resolved = path_as_string(&canonical, STATE_OPERATION)?,
+                    Err(error) => {
+                        return Ok(WorktreeStateRead {
+                            path: resolved.clone(),
+                            state: None,
+                            error: Some(
+                                worktree_err(STATE_OPERATION, &error.to_string()).to_string(),
+                            ),
+                            unavailable_reason: Some(worktree_unavailable_reason(Path::new(
+                                &resolved,
+                            ))),
+                        });
+                    }
+                }
+            }
+            let result = match records.get(&resolved) {
                 Some(record) => {
                     let status = if record.prunable || record.unavailable_reason.is_some() {
                         Ok(unavailable_status())
                     } else {
-                        directory_missing(Path::new(path), STATE_OPERATION).and_then(|missing| {
-                            if missing {
-                                Ok(unavailable_status())
-                            } else {
-                                with_admitted_worktree(Path::new(path), STATE_OPERATION, || {
-                                    get_repository_status(path)
-                                })
-                            }
-                        })
+                        directory_missing(Path::new(&resolved), STATE_OPERATION).and_then(
+                            |missing| {
+                                if missing {
+                                    Ok(unavailable_status())
+                                } else {
+                                    with_admitted_worktree(
+                                        Path::new(&resolved),
+                                        STATE_OPERATION,
+                                        || get_repository_status(&resolved),
+                                    )
+                                }
+                            },
+                        )
                     };
                     status.map(|status| WorktreeState {
                         worktree: record.clone(),
-                        is_current: current.as_deref() == Some(path.as_str()),
+                        is_current: current.as_deref() == Some(resolved.as_str()),
                         status,
                     })
                 }
                 None => Err(invalid_worktree(STATE_OPERATION, NO_MATCHING_WORKTREE)),
             };
             Ok(match result {
-                Ok(state) => {
-                    WorktreeStateRead { path: path.clone(), state: Some(state), error: None }
-                }
+                Ok(state) => WorktreeStateRead {
+                    path: resolved.clone(),
+                    state: Some(state),
+                    error: None,
+                    unavailable_reason: None,
+                },
                 Err(error) => WorktreeStateRead {
-                    path: path.clone(),
+                    path: resolved.clone(),
                     state: None,
                     error: Some(error.to_string()),
+                    unavailable_reason: records
+                        .contains_key(&resolved)
+                        .then(|| worktree_unavailable_reason(Path::new(&resolved))),
                 },
             })
         })
         .collect()
+}
+
+fn resolve_state_read_path(root: &Path, input: &str) -> PathBuf {
+    let path = Path::new(input);
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    let mut resolved = root.to_path_buf();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::Normal(segment) => resolved.push(segment),
+            Component::RootDir | Component::Prefix(_) => return path.to_path_buf(),
+        }
+    }
+    resolved
 }
 
 pub fn validate_worktree_state_paths(paths: &[String]) -> Result<(), Error> {

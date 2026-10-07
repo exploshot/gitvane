@@ -62,6 +62,7 @@ fn global_options_parse_before_or_after_the_subcommand() {
             repo: Some("repo with spaces".into()),
             json: true,
             remote: None,
+            daemon: None,
             grant: None,
         },
         command: Command::Worktree { command: WorktreeCommand::List },

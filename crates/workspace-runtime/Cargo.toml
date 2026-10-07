@@ -44,3 +44,7 @@ tempfile = { workspace = true }
 [[test]]
 name = "workspace_runtime_integration"
 path = "tests/workspace-runtime/main.rs"
+
+[[test]]
+name = "live_control"
+path = "tests/live_control.rs"

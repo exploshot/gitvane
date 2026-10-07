@@ -9,7 +9,7 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
@@ -94,7 +94,7 @@ beforeEach(() => {
     status: 'ok', data: await Promise.all(paths.map(async path => {
       const result = await commands.getWorktreeState(repo, path)
       return result.status === 'error'
-        ? { path, state: null, error: result.error.message }
+        ? { path, state: null, error: result.error.message, unavailableReason: 'missing' }
         : { path, state: result.data, error: null }
     })),
   }))
@@ -573,7 +573,7 @@ describe('GcWorktreeManager', () => {
     const rows = wrapper.findAll('[data-worktree-path]')
     expect(rows.length).toBeGreaterThan(0)
     for (const row of rows) {
-      expect(row.get('[role="alert"]').text()).toContain(failure.message)
+      expect(row.get('[role="alert"]').text()).toContain(WORKTREE_UNAVAILABLE_REASON_COPY.missing)
       expect(row.find('[data-worktree-remove]').exists()).toBe(false)
     }
     expect(button(wrapper, WORKTREE_COPY.prune).attributes('disabled')).toBeUndefined()

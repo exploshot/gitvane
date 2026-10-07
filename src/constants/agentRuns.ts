@@ -3,6 +3,8 @@ import type { AgentRun } from '@/types/generated/bindings'
 export const AGENT_RUN_PAGE_LIMIT = 100
 export const AGENT_HISTORY_CHUNK_MAX_BYTES = 64 * 1024
 export const AGENT_HISTORY_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
+export const AGENT_LOG_ARTIFACT_KIND = 'log'
+export const AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX = 'run-output-'
 export const AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS = 60_000
 export const AGENT_POOL_OBSERVABILITY_REFRESH_MS = 15_000
 export const AGENT_HISTORY_INVALID_CURSOR = 'Invalid agent history cursor or limit'
@@ -64,12 +66,14 @@ export const AGENT_WORKBENCH_COPY = {
   noWorktree: 'No available worktree',
   worktreeOpenFailed: 'The worktree could not be opened.',
   viewFlow: 'View flow execution',
-  outputUnavailable: 'Live output is unavailable for this run.',
+  logLoading: 'Loading recorded log.',
+  logUnavailable: 'Recorded log unavailable for this run.',
+  noRecordedLines: 'No recorded log lines.',
   commentsUnlinked: 'Messages are available in the Messages tab. They are not linked to a run.',
   noMatchingLines: 'No matching lines.',
   filterLog: 'Filter recorded lines',
-  source: 'Recorded steps',
-  sourceScope: 'The daemon has no live output stream for this run.',
+  source: 'Recorded log',
+  sourceScope: 'Recorded log artifacts for this run.',
   ownership: 'Worktree ownership',
   ownershipEmpty: 'No worktrees reported.',
   mapTitle: 'Orchestration map',
@@ -90,7 +94,7 @@ export const AGENT_WORKBENCH_COPY = {
   execution: 'Execution',
   definitionsUnavailable: 'Flow definitions are unavailable through the current IPC surface.',
   recordedPath: 'Recorded execution path',
-  ticketUnavailable: 'No ticket is linked to this run.',
+  ticketUnavailable: 'Ticket unavailable',
 } as const
 
 export const AGENT_WORKSPACE_COPY = {

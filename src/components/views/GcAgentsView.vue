@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { startAgentRun, getAgentAuthorArtifact } from '@/api/agentRuns'
+import { startAgentRun, getAgentAuthorArtifact, readAgentArtifactChunk } from '@/api/agentRuns'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -13,6 +13,8 @@ import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
 import {
   AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES, AGENT_AUTHOR_RUN_ID_PATTERN,
   AGENT_AUTHOR_TASK_PREFIX, AGENT_CONSOLE_TABS, AGENT_DATE_KEY_LENGTH, AGENT_DETAIL_TABS, AGENT_RAIL_GROUPS, AGENT_RUN_COPY,
+  AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_LOG_ARTIFACT_KIND,
+  AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX,
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
   AGENT_WORKBENCH_COPY, AGENT_MAP_NODE_GAP, AGENT_MAP_ZOOM_MAX, agentRunGroup,
   AGENT_MAP_ZOOM_MIN, AGENT_MAP_ZOOM_STEP, AGENT_METRICS_DAY_LIMIT,
@@ -78,6 +80,8 @@ const mapY = ref(0)
 let mapDrag: { x: number; y: number; left: number; top: number } | null = null
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
 const detail = computed(() => history.value.phase === 'ready' ? history.value.detail : null)
+const recordedLog = ref<{ phase: 'loading' | 'ready' | 'unavailable'; text: string }>({ phase: 'loading', text: '' })
+let logGeneration = 0
 const receipts = computed(() => agentBus.rows.filter(row => row.delivery !== null || row.receipts.length > 0))
 const completedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'succeeded').length ?? 0)
 const failedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'failed').length ?? 0)
@@ -95,12 +99,15 @@ const attentionCount = computed(() => agentRuns.groupedRuns.waiting.length + age
 const currentStep = computed(() => detail.value?.steps.at(-1) ?? null)
 const consoleLines = computed(() => {
   if (consoleTab.value === 'comments') return AGENT_WORKBENCH_COPY.commentsUnlinked
-  if (consoleTab.value === 'output') return AGENT_WORKBENCH_COPY.outputUnavailable
-  if (history.value.phase !== 'ready' || detail.value === null) return AGENT_WORKSPACE_COPY.unavailable
-  const lines = detail.value.steps.map(step => `${step.sequence}  ${step.kind} · ${step.runState} · ${step.state}`)
-  if (lines.length === 0) return AGENT_RUN_COPY.noSteps
+  if (selectedRunId.value === null) return AGENT_WORKBENCH_COPY.logUnavailable
+  if (history.value.phase === 'unavailable' || history.value.phase === 'error') return AGENT_WORKBENCH_COPY.logUnavailable
+  if (history.value.phase === 'loading') return AGENT_WORKBENCH_COPY.logLoading
+  if (recordedLog.value.phase === 'loading') return AGENT_WORKBENCH_COPY.logLoading
+  if (recordedLog.value.phase === 'unavailable') return AGENT_WORKBENCH_COPY.logUnavailable
+  if (recordedLog.value.text.length === 0) return AGENT_WORKBENCH_COPY.noRecordedLines
   const query = logQuery.value.trim().toLocaleLowerCase()
-  return lines.filter(line => line.toLocaleLowerCase().includes(query)).join('\n') || AGENT_WORKBENCH_COPY.noMatchingLines
+  if (query.length === 0) return recordedLog.value.text
+  return recordedLog.value.text.split(/\r?\n/).filter(line => line.toLocaleLowerCase().includes(query)).join('\n') || AGENT_WORKBENCH_COPY.noMatchingLines
 })
 const mapRuns = computed(() => runList.value.map((run, index) => ({ run, x: AGENT_MAP_NODE_GAP.runX, y: AGENT_MAP_NODE_GAP.top + index * AGENT_MAP_NODE_GAP.row })))
 const mapOwners = computed(() => agentRuns.owners.map((owner, index) => ({ owner, x: AGENT_MAP_NODE_GAP.worktreeX, y: AGENT_MAP_NODE_GAP.top + index * AGENT_MAP_NODE_GAP.row })))
@@ -155,10 +162,9 @@ watch(() => repository.repoPath, path => {
   instructions.value = ''
   authorTitle.value = ''
   if (path === null) void agentRuns.open(null)
-  else void backgroundTasks.track({ kind: 'agentRuns', repoPath: path }, () => agentRuns.open(path), {
-    outcome: () => agentRuns.phase === 'error' ? taskFailed(AGENT_RUN_COPY.failed) : TASK_SETTLED,
-  })
+  else loadAgentRuns(path)
 }, { immediate: true })
+watch(detail, value => { void loadRecordedLog(value) }, { immediate: true })
 watch(runList, runs => {
   const first = runs[0]
   if (selectedRunId.value === null && first !== undefined) selectRun(first.runId)
@@ -168,16 +174,62 @@ watch(() => shell.agentRunTarget, runId => {
   selectRun(runId)
   shell.agentRunTarget = null
 })
-onBeforeUnmount(() => { agentRuns.stop() })
+onBeforeUnmount(() => { logGeneration += 1; agentRuns.stop() })
 
-function selectRun(runId: AgentRunId | null): void {
-  if (selectedRunId.value === runId) {
-    surface.value = 'workbench'
-    detailTab.value = 'overview'
+function loadAgentRuns(path: string): void {
+  void backgroundTasks.track({ kind: 'agentRuns', repoPath: path }, () => agentRuns.open(path), {
+    outcome: () => agentRuns.phase === 'error' ? taskFailed(AGENT_RUN_COPY.failed) : TASK_SETTLED,
+  })
+}
+
+function retryAgentRuns(): void {
+  const path = repository.repoPath
+  if (path !== null) loadAgentRuns(path)
+}
+
+async function loadRecordedLog(value: AgentRunDetail | null): Promise<void> {
+  const generation = ++logGeneration
+  recordedLog.value = { phase: 'loading', text: '' }
+  if (value === null) return
+  const artifacts = value.artifacts
+    .filter(artifact => artifact.kind === AGENT_LOG_ARTIFACT_KIND
+      || artifact.kind.startsWith(AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX))
+    .sort((left, right) => left.createdAtMs - right.createdAtMs || left.id.localeCompare(right.id))
+  if (artifacts.length === 0) {
+    recordedLog.value = { phase: 'unavailable', text: '' }
     return
   }
+  try {
+    const totalBytes = artifacts.reduce((total, artifact) => total + artifact.sizeBytes, 0)
+    if (totalBytes > AGENT_HISTORY_MAX_ARTIFACT_BYTES) throw new RangeError(AGENT_WORKBENCH_COPY.logUnavailable)
+    const logs: string[] = []
+    const decoder = new TextDecoder('utf-8', { fatal: true })
+    for (const artifact of artifacts) {
+      const bytes: number[] = []
+      let offset = 0
+      while (offset < artifact.sizeBytes || offset === 0) {
+        const chunk = await readAgentArtifactChunk(artifact.id, offset, AGENT_HISTORY_CHUNK_MAX_BYTES)
+        if (chunk.bytes.length === 0 && offset < artifact.sizeBytes) throw new RangeError(AGENT_WORKBENCH_COPY.logUnavailable)
+        for (const byte of chunk.bytes) bytes.push(byte)
+        offset += chunk.bytes.length
+        if (offset > artifact.sizeBytes || chunk.eof !== (offset === artifact.sizeBytes)) {
+          throw new RangeError(AGENT_WORKBENCH_COPY.logUnavailable)
+        }
+        if (chunk.eof) break
+      }
+      logs.push(decoder.decode(new Uint8Array(bytes)))
+    }
+    if (generation === logGeneration) recordedLog.value = { phase: 'ready', text: logs.join('\n') }
+  } catch {
+    if (generation === logGeneration) recordedLog.value = { phase: 'unavailable', text: '' }
+  }
+}
+
+function selectRun(runId: AgentRunId | null): void {
+  if (selectedRunId.value === runId) return
+  logGeneration += 1
+  recordedLog.value = { phase: 'loading', text: '' }
   selectedRunId.value = runId
-  surface.value = 'workbench'
   detailTab.value = 'overview'
   consoleTab.value = 'output'
   history.value = { phase: 'loading', detail: null }
@@ -185,9 +237,9 @@ function selectRun(runId: AgentRunId | null): void {
   if (runId !== null) void nextTick(() => { if (selectedRunId.value === runId && viewElement.value !== null) viewElement.value.scrollTop = 0 })
 }
 
-function selectFromSurface(runId: AgentRunId): void {
-  selectRun(runId)
-  flowDesignerOpen.value = false
+function openSelectedInWorkbench(): void {
+  surface.value = 'workbench'
+  detailTab.value = 'overview'
 }
 
 function zoomMap(direction: -1 | 1): void {
@@ -488,7 +540,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 </p>
                 <GcButton
                   size="row"
-                  @click="agentRuns.open(repository.repoPath)"
+                  @click="retryAgentRuns"
                 >
                   {{ AGENT_RUN_COPY.retry }}
                 </GcButton>
@@ -1025,7 +1077,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   class="agents-map-node run"
                   :class="{ selected: selectedRunId === entry.run.runId }"
                   :style="{ left: `${entry.x}px`, top: `${entry.y}px` }"
-                  @click="selectFromSurface(entry.run.runId)"
+                  @click="selectRun(entry.run.runId)"
                 >
                   <small>
                     {{ AGENT_WORKSPACE_COPY.run }} · {{ entry.run.state }}
@@ -1094,7 +1146,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 </p>
                 <GcButton
                   size="row"
-                  @click="selectFromSurface(selectedRun.runId)"
+                  @click="openSelectedInWorkbench"
                 >
                   {{ AGENT_WORKBENCH_COPY.openWorkbench }}
                 </GcButton>
@@ -1367,7 +1419,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 :key="run.runId"
                 type="button"
                 :class="{ selected: selectedRunId === run.runId }"
-                @click="selectFromSurface(run.runId)"
+                @click="selectRun(run.runId)"
               >
                 {{ runTitle(run) }}
                 <small>
@@ -1382,6 +1434,14 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               <h4>
                 {{ flowDesignerOpen ? AGENT_WORKBENCH_COPY.designer : AGENT_WORKBENCH_COPY.recordedPath }}
               </h4>
+              <GcButton
+                v-if="selectedRun"
+                size="row"
+                data-ui="agent-workspace.flows.open-workbench"
+                @click="openSelectedInWorkbench"
+              >
+                {{ AGENT_WORKBENCH_COPY.openWorkbench }}
+              </GcButton>
               <template v-if="detail">
                 <ol
                   v-if="detail.steps.length > 0"

@@ -439,23 +439,108 @@ impl ProviderCommandSource for FakeSubmissionSource {
     }
 }
 
-#[tokio::test]
-async fn gv_provider_submit_calls_the_adapter_exactly_once_with_human_and_json_output() {
-    let source = FakeSubmissionSource { submissions: AtomicUsize::new(0) };
-    let request = ProviderReviewSubmit {
+struct LinkedSubmissionFixture {
+    _repository: common::Fixture,
+    sql: Arc<store::SqlStore>,
+    local: gitvane_cli::target::Local,
+    link: store::RepositoryProviderLinkRecord,
+    provider_repository: store::ProviderRepositoryRecord,
+}
+
+async fn linked_submission_fixture() -> LinkedSubmissionFixture {
+    let fixture = common::repository();
+    let sql =
+        Arc::new(store::open_app_sql_store(&fixture.temp.path().join("app-data")).expect("store"));
+    let local = gitvane_cli::target::Local::open(
+        fixture.path.clone(),
+        fixture.path.clone(),
+        fixture.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("local checkout");
+    let local_id = store::RecordId::generate().expect("local id");
+    let account_id = store::RecordId::generate().expect("account id");
+    let first_id = store::RecordId::generate().expect("provider repository id");
+    sql.upsert_provider_account(store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").expect("host"),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "fixture".to_owned(),
+        credential_reference: store::CredentialReference::parse("keychain:fixture")
+            .expect("credential reference"),
+        login: Some("fixture".to_owned()),
+    })
+    .await
+    .expect("account stored");
+    let first = store::ProviderRepositoryRecord {
+        id: first_id,
+        provider_account_id: account_id.clone(),
+        remote_repository_id: "42".to_owned(),
+        display_name: "first".to_owned(),
+        full_path: "owner/first".to_owned(),
+    };
+    sql.upsert_provider_repository(first.clone()).await.expect("first repository");
+    let common = local.admission().expect("admission").common().to_path_buf();
+    let repository = store::RepositoryRecord {
+        id: local_id,
+        canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().expect("git dir"))
+            .expect("local path"),
+        display_name: "fixture".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    let expected = match sql
+        .persist_repository_provider_link(repository, first.clone(), 1)
+        .await
+        .expect("initial link")
+    {
+        store::RepositoryProviderLinkOutcome::Linked(link) => link,
+        other => panic!("unexpected initial link: {other:?}"),
+    };
+    LinkedSubmissionFixture {
+        _repository: fixture,
+        sql,
+        local,
+        link: expected,
+        provider_repository: first,
+    }
+}
+
+fn submission_request(repository: &store::ProviderRepositoryRecord) -> ProviderReviewSubmit {
+    ProviderReviewSubmit {
         repository: ProviderRepository {
             connection_id: "fixture".to_owned(),
-            remote_id: "repository".to_owned(),
-            full_path: "owner/repository".to_owned(),
-            web_url: "https://example.invalid/owner/repository".to_owned(),
+            remote_id: repository.remote_repository_id.clone(),
+            full_path: repository.full_path.clone(),
+            web_url: "https://example.invalid/owner/first".to_owned(),
             can_write: true,
         },
         number: 7,
         expected_head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
         action: ProviderReviewAction::Comment,
         body: "review body".to_owned(),
-    };
-    let output = submit_confirmed(&source, request).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn gv_provider_submit_calls_the_adapter_exactly_once_with_human_and_json_output() {
+    let fixture = linked_submission_fixture().await;
+    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0) });
+    let request = submission_request(&fixture.provider_repository);
+    let output = submit_confirmed(
+        Arc::clone(&source),
+        Arc::clone(&fixture.sql),
+        &fixture.local,
+        fixture.link,
+        fixture.provider_repository,
+        request,
+    )
+    .await
+    .expect("admitted submission");
     assert_eq!(output.command, "review.provider.submit");
     assert_eq!(output.result["confirmed"], true);
     assert_eq!(output.result["receiptId"], "fake-review");
@@ -465,6 +550,66 @@ async fn gv_provider_submit_calls_the_adapter_exactly_once_with_human_and_json_o
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["result"], output.result);
     assert_eq!(source.submissions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn gv_provider_submit_rechecks_the_link_after_provider_read() {
+    let fixture = linked_submission_fixture().await;
+    let second = store::ProviderRepositoryRecord {
+        id: store::RecordId::generate().expect("second repository id"),
+        provider_account_id: fixture.provider_repository.provider_account_id.clone(),
+        remote_repository_id: "43".to_owned(),
+        display_name: "second".to_owned(),
+        full_path: "owner/second".to_owned(),
+    };
+    fixture.sql.upsert_provider_repository(second.clone()).await.expect("second repository");
+    let repository = fixture
+        .sql
+        .find_repository(fixture.link.local_repository_id.clone())
+        .await
+        .expect("local repository lookup")
+        .expect("local repository");
+    fixture
+        .sql
+        .relink_repository_provider_link(repository, second, 2)
+        .await
+        .expect("concurrent relink");
+    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0) });
+    let request = submission_request(&fixture.provider_repository);
+    let result = submit_confirmed(
+        Arc::clone(&source),
+        fixture.sql,
+        &fixture.local,
+        fixture.link,
+        fixture.provider_repository,
+        request,
+    )
+    .await;
+    assert!(matches!(result, Err(gitvane_cli::Failure::Local(Error::Validation { .. }))));
+    assert_eq!(source.submissions.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn gv_provider_submit_requires_repository_mutation_admission() {
+    let fixture = linked_submission_fixture().await;
+    std::fs::rename(
+        fixture._repository.path.join(".git"),
+        fixture._repository.path.join(".git-unavailable"),
+    )
+    .expect("make checkout unavailable");
+    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0) });
+    let request = submission_request(&fixture.provider_repository);
+    let result = submit_confirmed(
+        Arc::clone(&source),
+        fixture.sql,
+        &fixture.local,
+        fixture.link,
+        fixture.provider_repository,
+        request,
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(source.submissions.load(Ordering::SeqCst), 0);
 }
 
 #[test]

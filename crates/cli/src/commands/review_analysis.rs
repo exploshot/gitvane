@@ -8,9 +8,12 @@ use gitvane_core::review_analysis::{
 };
 use shared_errors::Error;
 use shared_types::{ReviewAnalysisScope, WorkspaceReview};
+use workspace_runtime::repository_scope::RepositoryScope;
 
+use crate::GlobalArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
+use crate::target::Target;
 use crate::views;
 
 use super::review::parse_payload;
@@ -19,6 +22,7 @@ const INVALID_REVIEW: &str = "review identity is invalid";
 const INVALID_SCOPE: &str = "review analysis scope is invalid";
 const DIFF_UNAVAILABLE: &str = "review diff is unavailable\n";
 const PROGRESS_UNAVAILABLE: &str = "review precompute progress is unavailable";
+const CURRENT_DIRECTORY_OPERATION: &str = "review_analysis_current_directory";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum AnalysisCommand {
@@ -67,12 +71,42 @@ fn service(
     gitvane_core::provider_service::ProviderService::new(Arc::clone(sql), Arc::clone(sql))
 }
 
-pub async fn run_global(command: AnalysisCommand) -> Result<Output, Failure> {
+async fn repository_scope(global: &GlobalArgs) -> Result<Arc<RepositoryScope>, Failure> {
+    if global.remote.is_some() {
+        return Ok(Arc::new(RepositoryScope::default()));
+    }
+    if global.repo.is_none() {
+        let current = std::env::current_dir().map_err(|error| Error::Repo {
+            operation: CURRENT_DIRECTORY_OPERATION,
+            path: None,
+            detail: error.to_string(),
+        })?;
+        match git_engine::discover_repository_root(&current, true) {
+            Ok(_) => {}
+            Err(Error::RepositoryNotFound { .. }) => {
+                return Ok(Arc::new(RepositoryScope::default()));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let target = Target::open(global).await?;
+    let scope = target.local()?.scope();
+    target.close().await?;
+    Ok(scope)
+}
+
+pub async fn run_global(command: AnalysisCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     let app_data_dir = data_dir::app_data_dir()?;
     let sql = Arc::new(store::open_peer_sql_store(&app_data_dir)?);
     let service = service(&sql)?;
     service.restore().await?;
-    run_with_context(command, app_data_dir, &sql, &service).await
+    let scope =
+        if matches!(&command, AnalysisCommand::Start { .. } | AnalysisCommand::FileDiff { .. }) {
+            repository_scope(global).await?
+        } else {
+            Arc::new(RepositoryScope::default())
+        };
+    run_with_context(command, app_data_dir, &sql, &service, scope).await
 }
 
 pub async fn run_with_context(
@@ -80,6 +114,7 @@ pub async fn run_with_context(
     app_data_dir: PathBuf,
     sql: &Arc<store::SqlStore>,
     service: &gitvane_core::provider_service::ProviderService,
+    repository_scope: Arc<RepositoryScope>,
 ) -> Result<Output, Failure> {
     match command {
         AnalysisCommand::Start { review } => {
@@ -89,6 +124,7 @@ pub async fn run_with_context(
                 app_data_dir,
                 sql,
                 service,
+                repository_scope,
                 Arc::new(|_| Ok(())),
                 None,
             )
@@ -163,7 +199,7 @@ pub async fn run_with_context(
                 app_data_dir,
                 sql,
                 service,
-                Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
+                repository_scope,
                 Arc::new(|| Ok(())),
             )
             .await?;

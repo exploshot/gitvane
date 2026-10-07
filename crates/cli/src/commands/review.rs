@@ -7,6 +7,7 @@ use shared_errors::Error;
 use shared_types::review_draft_ipc::{SaveReviewDraftRequest, SubmitReviewDraftRequest};
 use workspace_runtime::jobs::MutationInterruption;
 
+use crate::GlobalArgs;
 use crate::commands::pr::linked_account;
 use crate::commands::review_analysis::{self, AnalysisCommand};
 use crate::commands::review_lifecycle::{self, DraftLifecycleCommand};
@@ -251,10 +252,10 @@ impl ReviewCommand {
     }
 }
 
-pub async fn run_global(command: ReviewCommand) -> Result<Output, Failure> {
+pub async fn run_global(command: ReviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match command {
         ReviewCommand::Mark { command } => review_mark::run(command).await,
-        ReviewCommand::Analysis { command } => review_analysis::run_global(command).await,
+        ReviewCommand::Analysis { command } => review_analysis::run_global(command, global).await,
         ReviewCommand::Provider { command } if command.detached() => {
             review_provider::run_global(command).await
         }
@@ -262,11 +263,15 @@ pub async fn run_global(command: ReviewCommand) -> Result<Output, Failure> {
     }
 }
 
-pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(
+    command: ReviewCommand,
+    target: &Target,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
     let command = match command {
         ReviewCommand::Mark { command } => return review_mark::run(command).await,
         ReviewCommand::Analysis { command } if command.detached() => {
-            return review_analysis::run_global(command).await;
+            return review_analysis::run_global(command, global).await;
         }
         ReviewCommand::Provider { command } if command.detached() => {
             return review_provider::run_global(command).await;
@@ -449,6 +454,6 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
         }
         ReviewCommand::Provider { command } => review_provider::run(command, target).await,
         ReviewCommand::Mark { command } => review_mark::run(command).await,
-        ReviewCommand::Analysis { command } => review_analysis::run_global(command).await,
+        ReviewCommand::Analysis { command } => review_analysis::run_global(command, global).await,
     }
 }

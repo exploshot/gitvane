@@ -622,10 +622,67 @@ async fn github_ceiling_with_linked_repository_returns_a_complete_manifest() {
         format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
         "/repositories/42/pulls/7".to_owned(),
     ]);
+    let file_id = manifest.file_ids.first().expect("linked review file").clone();
+    let diff = gitvane_cli::commands::review_analysis::run_with_context(
+        gitvane_cli::commands::review_analysis::AnalysisCommand::FileDiff {
+            scope: serde_json::to_string(&manifest.scope).expect("analysis scope"),
+            file_id,
+        },
+        directory.path().join("app"),
+        &store,
+        &provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+    )
+    .await
+    .expect("gv linked review diff");
+    assert_eq!(diff.command, "review.analysis.file-diff");
+    assert!(!diff.result.is_null());
     std::fs::remove_file(worktree.join(".git").join(HEAD_FILE)).unwrap();
     let unavailable =
         crate::review_repository::linked_repository(&store, &target.repository.id).await;
     assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
+}
+
+#[tokio::test]
+async fn gv_start_uses_linked_checkout_for_incomplete_provider_inventory() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).expect("worktree directory");
+    let (base, head) = committed_large_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("store"));
+    let target = target_with_head(head.clone());
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+    ]);
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&scope(), Arc::clone(&transport)),
+    )
+    .await;
+    let output = gitvane_cli::commands::review_analysis::run_with_context(
+        gitvane_cli::commands::review_analysis::AnalysisCommand::Start {
+            review: serde_json::to_string(&workspace_review()).expect("review"),
+        },
+        directory.path().join("app"),
+        &store,
+        &provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+    )
+    .await
+    .expect("gv linked analysis");
+    assert_eq!(output.command, "review.analysis.start");
+    assert_eq!(output.result["scope"]["baseOid"], base);
+    assert_eq!(output.result["scope"]["headOid"], head);
+    assert_eq!(output.result["fileIds"].as_array().expect("files").len(), LARGE_REVIEW_FILE_COUNT);
+    assert!(!directory.path().join("app").join(MANAGED_FIXTURE_PATH).exists());
 }
 
 async fn link_admitted_repository(
@@ -1859,6 +1916,7 @@ async fn shared_start_publishes_cached_review_without_analysis() {
         fixture.directory.path().join("app"),
         &fixture.store,
         &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
         Arc::new(|_| Ok(())),
         None,
     )
@@ -1880,6 +1938,7 @@ async fn gv_start_analyzes_cached_review_without_a_manifest() {
         fixture.directory.path().join("app"),
         &fixture.store,
         &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
     )
     .await
     .expect("gv analysis start");
@@ -1918,6 +1977,7 @@ async fn gv_cached_review_manifest_page_diff_and_marks_have_human_and_json_resul
         app_dir.clone(),
         &fixture.store,
         &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
     )
     .await
     .expect("CLI manifest");
@@ -1930,6 +1990,7 @@ async fn gv_cached_review_manifest_page_diff_and_marks_have_human_and_json_resul
         app_dir.clone(),
         &fixture.store,
         &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
     )
     .await
     .expect("CLI page");
@@ -1943,6 +2004,7 @@ async fn gv_cached_review_manifest_page_diff_and_marks_have_human_and_json_resul
         app_dir,
         &fixture.store,
         &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
     )
     .await
     .expect("CLI diff");
@@ -2035,6 +2097,7 @@ async fn managed_file_diff_survives_a_link_without_a_recorded_worktree() {
         fixture.directory.path().join("app"),
         &fixture.store,
         &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
     )
     .await
     .expect("CLI review file diff");

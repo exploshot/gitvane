@@ -397,7 +397,7 @@ pub(crate) async fn run_with_placement(
         Command::Feedback { command } => return feedback::run(command).await,
         Command::Pr { command } if command.detached() => return pr::run_global(command).await,
         Command::Review { command } if command.detached() => {
-            return review::run_global(command).await;
+            return review::run_global(command, global).await;
         }
         Command::Pr { command: pr::PrCommand::Link { command: pr::LinkCommand::Resolve } } => {
             return pr::run_resolve(global).await;
@@ -424,7 +424,7 @@ async fn dispatch(
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }
         Command::Pr { command } => pr::run(command, target).await,
-        Command::Review { command } => review::run(command, target).await,
+        Command::Review { command } => review::run(command, target, global).await,
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target, placement).await,

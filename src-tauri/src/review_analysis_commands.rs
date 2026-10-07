@@ -1149,6 +1149,7 @@ pub(crate) async fn review_precompute_work(
             service.app_data_dir().to_path_buf(),
             &store,
             &provider,
+            crate::ipc::dispatch::repository_scope_handle(),
             progress,
             Some(&cancellation),
         )

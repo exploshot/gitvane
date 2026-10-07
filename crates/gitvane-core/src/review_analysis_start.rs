@@ -23,14 +23,17 @@ use shared_types::{
     ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewOrderRuleTable,
     ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress, WorkspaceReview,
 };
+use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 use workspace_runtime::review_inventory::{
-    ReviewInventoryFence, ReviewInventorySnapshot, select_review_inventory,
+    ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
+    select_review_inventory,
 };
 use workspace_runtime::review_precompute::ReviewPrecomputeCancellation;
 
 use crate::provider_service::{Connection, ProviderService};
 use crate::review_analysis::{
-    managed_review_identity, managed_review_request, resolve_review_record,
+    admitted_linked_review_repository, managed_review_identity, managed_review_request,
+    resolve_review_record,
 };
 
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
@@ -56,6 +59,19 @@ struct ReviewTarget {
     account: store::ProviderAccountRecord,
     repository: store::ProviderRepositoryRecord,
     pull_request: store::PullRequestRecord,
+}
+
+enum PreparedRepository {
+    Linked {
+        admission: RepositoryAdmission,
+        scope: Arc<RepositoryScope>,
+        link: store::RepositoryProviderLinkRecord,
+    },
+    Managed {
+        root: git_engine::ManagedReviewRoot,
+        request: git_engine::ManagedReviewRequest,
+        lease: git_engine::ManagedReviewLease,
+    },
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -343,6 +359,7 @@ fn review_capture(
     target: &ReviewTarget,
     connection: &Connection,
     captured: &CapturedReview,
+    prefer_local: bool,
 ) -> Result<(ProviderReviewCapture, store::ReviewComparisonCapture), Error> {
     captured_identity(target, connection, captured)?;
     if captured.before.head_oid != target.pull_request.head_oid.as_str() {
@@ -393,7 +410,7 @@ fn review_capture(
         expected_file_count: captured.inventory_provenance.expected_file_count,
         observed_file_count: captured.inventory_provenance.observed_file_count,
         terminal_page_observed: captured.inventory_provenance.terminal_page_observed,
-        prefer_local: false,
+        prefer_local,
         files,
     };
     let comparison = store::ReviewComparisonCapture {
@@ -416,15 +433,22 @@ async fn publish(
     connection: &Connection,
     table: &ReviewOrderRuleTable,
     table_source: &ReviewOrderRuleSource,
-    root: git_engine::ManagedReviewRoot,
-    request: git_engine::ManagedReviewRequest,
-    lease: git_engine::ManagedReviewLease,
+    repository: PreparedRepository,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     sink: &ReviewProgressSink,
     cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<ReviewAnalysisScope, Error> {
-    let (capture, comparison) = review_capture(target, connection, captured)?;
+    let expected_link = match &repository {
+        PreparedRepository::Linked { link, .. } => Some(link.clone()),
+        PreparedRepository::Managed { .. } => None,
+    };
+    let (capture, comparison) = review_capture(
+        target,
+        connection,
+        captured,
+        matches!(&repository, PreparedRepository::Linked { .. }),
+    )?;
     let mut completed_comparison = comparison.clone();
     let baseline = store.snapshot_review_publication(selector(target)).await?;
     let saved_at = SystemClock.unix_seconds()?;
@@ -436,8 +460,7 @@ async fn publish(
     let worker_cancellation = cancellation.cloned();
     checkpoint(cancellation)?;
     let (scope, generation, reconciliation_digest) = tokio::task::spawn_blocking(move || {
-        let _lease = lease;
-        git_engine::managed_review::with_managed_review_repository(&root, &request, false, |path| {
+        let analyze = |path: &std::path::Path| {
             checkpoint(worker_cancellation.as_ref())?;
             let workdir =
                 path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
@@ -549,7 +572,23 @@ async fn publish(
             let generation =
                 generation.ok_or_else(|| invalid(REVIEW_PUBLICATION_GENERATION_MISSING))?;
             Ok((analysis.scope, generation, comparison.reconciliation_digest))
-        })
+        };
+        match repository {
+            PreparedRepository::Linked { admission, scope, .. } => {
+                scope.validate_repository_admission(&admission)?;
+                admission.with_binding(|| {
+                    let result = analyze(admission.canonical());
+                    scope.validate_repository_admission(&admission)?;
+                    result
+                })
+            }
+            PreparedRepository::Managed { root, request, lease } => {
+                let _lease = lease;
+                git_engine::managed_review::with_managed_review_repository(
+                    &root, &request, false, analyze,
+                )
+            }
+        }
     })
     .await
     .map_err(|_| Error::Ipc { detail: REVIEW_ANALYSIS_TASK_ENDED.to_owned() })??;
@@ -562,6 +601,16 @@ async fn publish(
         || current.account != target.account
     {
         return Err(rejected(ReviewCaptureRejection::HeadMoved));
+    }
+    if let Some(expected_link) = expected_link {
+        let current_link = store
+            .find_repository_provider_link_by_provider_repository(target.repository.id.clone())
+            .await?;
+        if current_link.as_ref() != Some(&expected_link) {
+            return Err(Error::ReviewRepository {
+                reason: ReviewRepositoryRejection::IdentityMismatch,
+            });
+        }
     }
     completed_comparison.reconciliation_digest = reconciliation_digest;
     store
@@ -669,11 +718,31 @@ async fn mark_analyzed(
     .map_err(|_| interrupted())?
 }
 
+async fn revalidate_link(
+    repository: &PreparedRepository,
+    target: &ReviewTarget,
+    store: &store::SqlStore,
+) -> Result<(), Error> {
+    if let PreparedRepository::Linked { admission, scope, link } = repository {
+        scope.validate_repository_admission(admission)?;
+        let current = store
+            .find_repository_provider_link_by_provider_repository(target.repository.id.clone())
+            .await?;
+        if current.as_ref() != Some(link) {
+            return Err(Error::ReviewRepository {
+                reason: ReviewRepositoryRejection::IdentityMismatch,
+            });
+        }
+    }
+    Ok(())
+}
+
 pub async fn start_review_analysis(
     review: WorkspaceReview,
     app_data_dir: PathBuf,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
+    repository_scope: Arc<RepositoryScope>,
     sink: ReviewProgressSink,
     cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<ReviewAnalysisManifest, Error> {
@@ -681,8 +750,35 @@ pub async fn start_review_analysis(
     progress(&sink, ReviewRepositoryPhase::Resolving)?;
     let connection = provider.review_capture_connection(&review.connection_id).await?;
     let (target, captured) = capture(&review, store, provider, &connection, cancellation).await?;
-    let _selection = select_review_inventory(&inventory_fence(&captured), None)?;
-    let (capture, _) = review_capture(&target, &connection, &captured)?;
+    let linked =
+        admitted_linked_review_repository(&target.repository.id, store, &repository_scope).await?;
+    let selection = if let Some((_, admission)) = linked.as_ref() {
+        let fence = inventory_fence(&captured);
+        let admission = admission.clone();
+        let scope = Arc::clone(&repository_scope);
+        tokio::task::spawn_blocking(move || {
+            scope.validate_repository_admission(&admission)?;
+            admission.with_binding(|| {
+                let path = admission
+                    .canonical()
+                    .to_str()
+                    .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
+                let selection = select_review_inventory(&fence, Some(path))?;
+                scope.validate_repository_admission(&admission)?;
+                Ok(selection)
+            })
+        })
+        .await
+        .map_err(|_| interrupted())??
+    } else {
+        select_review_inventory(&inventory_fence(&captured), None)?
+    };
+    let (capture, _) = review_capture(
+        &target,
+        &connection,
+        &captured,
+        matches!(selection, ReviewInventorySelection::Local { .. }),
+    )?;
     let scope = capture.scope;
     let order_settings_store = Arc::clone(store);
     let order_settings =
@@ -695,9 +791,22 @@ pub async fn start_review_analysis(
     };
     let (table, table_source) = rules.resolve(&target.repository.remote_repository_id);
     progress(&sink, ReviewRepositoryPhase::PreparingRepository)?;
-    let (root, request, lease) =
-        prepare_repository(app_data_dir, &target, &scope, &connection, cancellation).await?;
+    let repository = match (selection, linked) {
+        (ReviewInventorySelection::Local { .. }, Some((link, admission))) => {
+            PreparedRepository::Linked { admission, scope: repository_scope, link }
+        }
+        (ReviewInventorySelection::Provider, _) => {
+            let (root, request, lease) =
+                prepare_repository(app_data_dir, &target, &scope, &connection, cancellation)
+                    .await?;
+            PreparedRepository::Managed { root, request, lease }
+        }
+        (ReviewInventorySelection::Local { .. }, None) => {
+            return Err(rejected(ReviewCaptureRejection::LocalRepositoryRequired));
+        }
+    };
     checkpoint(cancellation)?;
+    revalidate_link(&repository, &target, store).await?;
     let current = resolve_target(&review, store, provider).await?;
     same_target(&target, &current)?;
     if current.pull_request.head_oid != target.pull_request.head_oid
@@ -725,13 +834,20 @@ pub async fn start_review_analysis(
         && current_scope.base_oid == captured.comparison_candidate.oid
     {
         checkpoint(cancellation)?;
-        drop(lease);
-        mark_analyzed(root, request).await?;
+        match repository {
+            PreparedRepository::Managed { root, request, lease } => {
+                drop(lease);
+                mark_analyzed(root, request).await?;
+            }
+            PreparedRepository::Linked { .. } => {}
+        }
         progress(&sink, ReviewRepositoryPhase::Complete)?;
         return Ok(manifest);
     }
-    let mark_root = root.clone();
-    let mark_request = request.clone();
+    let mark_managed = match &repository {
+        PreparedRepository::Managed { root, request, .. } => Some((root.clone(), request.clone())),
+        PreparedRepository::Linked { .. } => None,
+    };
     let scope = publish(
         &review,
         &target,
@@ -739,16 +855,16 @@ pub async fn start_review_analysis(
         &connection,
         &table,
         &table_source,
-        root,
-        request,
-        lease,
+        repository,
         store,
         provider,
         &sink,
         cancellation,
     )
     .await?;
-    mark_analyzed(mark_root, mark_request).await?;
+    if let Some((root, request)) = mark_managed {
+        mark_analyzed(root, request).await?;
+    }
     checkpoint(cancellation)?;
     let manifest =
         store.get_review_analysis_manifest(scope).await?.ok_or_else(|| Error::RecordNotFound {

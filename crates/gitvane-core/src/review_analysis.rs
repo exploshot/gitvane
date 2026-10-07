@@ -131,6 +131,23 @@ fn admitted_linked_repository(
     }
 }
 
+pub async fn admitted_linked_review_repository(
+    repository_id: &store::RecordId,
+    store: &store::SqlStore,
+    repository_scope: &RepositoryScope,
+) -> Result<Option<(store::RepositoryProviderLinkRecord, RepositoryAdmission)>, Error> {
+    let Some(link) =
+        store.find_repository_provider_link_by_provider_repository(repository_id.clone()).await?
+    else {
+        return Ok(None);
+    };
+    let Some(local) = store.find_repository(link.local_repository_id.clone()).await? else {
+        return Ok(None);
+    };
+    let common = PathBuf::from(local.canonical_git_dir.as_str());
+    Ok(admitted_linked_repository(repository_scope, &common)?.map(|admission| (link, admission)))
+}
+
 pub async fn resolve_review_file_repository(
     scope: &ReviewAnalysisScope,
     repository: &store::ProviderRepositoryRecord,
@@ -141,18 +158,10 @@ pub async fn resolve_review_file_repository(
     repository_scope: Arc<RepositoryScope>,
 ) -> Result<Option<ReviewFileRepository>, Error> {
     let repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
-    if let Some(link) =
-        store.find_repository_provider_link_by_provider_repository(repository_id).await?
+    if let Some((_, admission)) =
+        admitted_linked_review_repository(&repository_id, store, &repository_scope).await?
     {
-        if let Some(local) = store.find_repository(link.local_repository_id.clone()).await? {
-            let common = PathBuf::from(local.canonical_git_dir.as_str());
-            if let Some(admission) = admitted_linked_repository(&repository_scope, &common)? {
-                return Ok(Some(ReviewFileRepository::Linked {
-                    admission,
-                    scope: repository_scope,
-                }));
-            }
-        }
+        return Ok(Some(ReviewFileRepository::Linked { admission, scope: repository_scope }));
     }
     let account_id = store::RecordId::parse(&scope.provider_account_id)?;
     let account = store.find_provider_account(account_id.clone()).await?.ok_or_else(missing)?;

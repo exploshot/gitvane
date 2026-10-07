@@ -16,8 +16,9 @@ use shared_types::provider::{
 use crate::commands::pr::linked_account;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::Target;
+use crate::target::{Local, Target};
 use crate::views;
+use workspace_runtime::jobs::MutationInterruption;
 
 use super::review::parse_payload;
 
@@ -163,16 +164,48 @@ async fn require_current_submission(
     Ok(detail)
 }
 
-pub async fn submit_confirmed(
-    source: &impl ProviderCommandSource,
-    request: ProviderReviewSubmit,
+fn submission_output(
+    receipt: shared_types::provider::ProviderReviewReceipt,
 ) -> Result<Output, Failure> {
-    let receipt = submit_provider_review_impl(source, request).await?;
     Output::new(
         "review.provider.submit",
         &receipt,
         format!("{}\n", views::sanitize(&receipt.detail)),
     )
+}
+
+pub async fn submit_confirmed<S: ProviderCommandSource + 'static>(
+    source: Arc<S>,
+    sql: Arc<store::SqlStore>,
+    local: &Local,
+    expected_link: store::RepositoryProviderLinkRecord,
+    cached: store::ProviderRepositoryRecord,
+    request: ProviderReviewSubmit,
+) -> Result<Output, Failure> {
+    let receipt = local
+        .stack_mutation(MutationInterruption::Unsupported, move |_, context| {
+            context.checkpoint()?;
+            let current_link = gitvane_core::stack_journal::block_on(
+                sql.find_repository_provider_link_by_local_repository(
+                    expected_link.local_repository_id.clone(),
+                ),
+            )?;
+            let current_repository = gitvane_core::stack_journal::block_on(
+                sql.find_provider_repository(expected_link.provider_repository_id.clone()),
+            )?;
+            if current_link.as_ref() != Some(&expected_link)
+                || current_repository.as_ref() != Some(&cached)
+            {
+                return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
+            }
+            context.checkpoint()?;
+            gitvane_core::stack_journal::block_on(submit_provider_review_impl(
+                source.as_ref(),
+                request,
+            ))
+        })
+        .await?;
+    submission_output(receipt)
 }
 
 pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Output, Failure> {
@@ -181,10 +214,12 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
         require_confirmation(token, &request)?;
     }
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let service =
-        gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?;
+    let service = Arc::new(gitvane_core::provider_service::ProviderService::new(
+        Arc::clone(&sql),
+        Arc::clone(&sql),
+    )?);
     service.restore().await?;
-    run_with_service(command, target, &service, &sql).await
+    run_with_service(command, target, service, &sql).await
 }
 
 pub async fn run_global(command: ProviderReviewCommand) -> Result<Output, Failure> {
@@ -265,11 +300,11 @@ async fn run_read(
 async fn run_with_service(
     command: ProviderReviewCommand,
     target: &Target,
-    service: &gitvane_core::provider_service::ProviderService,
+    service: Arc<gitvane_core::provider_service::ProviderService>,
     sql: &Arc<store::SqlStore>,
 ) -> Result<Output, Failure> {
     if command.detached() {
-        return run_read(command, service).await;
+        return run_read(command, &service).await;
     }
     let local = target.local()?;
     let linked = linked_account(sql, local).await?;
@@ -278,9 +313,26 @@ async fn run_with_service(
         ProviderReviewCommand::Submit { payload, confirm } => {
             let request: ProviderReviewSubmit = parse_payload(&payload, INVALID_SUBMISSION)?;
             require_repository(&request.repository, &linked, &cached)?;
+            let admission = local.admission()?;
+            let expected_link = sql
+                .find_repository_provider_link_by_provider_repository(cached.id.clone())
+                .await?
+                .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
+            let expected_local = sql
+                .find_repository(expected_link.local_repository_id.clone())
+                .await?
+                .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
+            if expected_local.canonical_git_dir.as_str()
+                != admission
+                    .common()
+                    .to_str()
+                    .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?
+            {
+                return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());
+            }
             match confirm {
                 None => {
-                    let detail = require_current_submission(service, &request).await?;
+                    let detail = require_current_submission(&service, &request).await?;
                     let token = confirmation_token(&request)?;
                     let preview = ProviderReviewPreview { request, confirmation_token: token };
                     Output::new(
@@ -295,11 +347,19 @@ async fn run_with_service(
                     )
                 }
                 Some(_) => {
-                    require_current_submission(service, &request).await?;
-                    submit_confirmed(service, request).await
+                    require_current_submission(&service, &request).await?;
+                    submit_confirmed(
+                        service,
+                        Arc::clone(sql),
+                        local,
+                        expected_link,
+                        cached,
+                        request,
+                    )
+                    .await
                 }
             }
         }
-        other => run_read(other, service).await,
+        other => run_read(other, &service).await,
     }
 }

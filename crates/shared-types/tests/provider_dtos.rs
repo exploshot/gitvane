@@ -1,4 +1,19 @@
-use shared_types::provider::{ProviderConnectRequest, ProviderKind, ProviderReviewPage};
+use shared_types::provider::{
+    ProviderConnectRequest, ProviderIssue, ProviderKind, ProviderReviewPage,
+};
+
+#[test]
+fn provider_issue_contract_preserves_intake_fields() {
+    let wire = serde_json::json!({"number":17,"id":"17","title":"Review","author":"alice",
+        "state":"open","assignee":null,"assignees":[],"labels":[],"source":"gitHub",
+        "webUrl":"https://github.com/acme/repo/issues/17","updatedAtMillis":1791365400000_i64,
+        "description":"Details","commentCount":4});
+    let issue: ProviderIssue = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(issue.updated_at_millis, Some(1_791_365_400_000));
+    assert_eq!(issue.description.as_deref(), Some("Details"));
+    assert_eq!(issue.comment_count, Some(4));
+    assert_eq!(serde_json::to_value(issue).unwrap(), wire);
+}
 
 #[test]
 fn provider_connection_request_rejects_unknown_secret_fields() {

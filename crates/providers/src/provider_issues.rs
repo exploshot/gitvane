@@ -4,6 +4,7 @@ use shared_errors::Result;
 use shared_types::provider::{ProviderIssue, ProviderRequestState};
 
 use crate::contract::identity::{ProviderInstance, ProviderKind, RepositoryLocator};
+use crate::contract::time::Timestamp;
 use crate::wire;
 
 const MIN_ISSUE_NUMBER: u64 = 1;
@@ -13,6 +14,7 @@ const GITLAB_ISSUE_SEPARATOR: &str = "-";
 const ISSUE_OPEN: &str = "open";
 const ISSUE_OPENED: &str = "opened";
 const ISSUE_CLOSED: &str = "closed";
+const MILLISECONDS_PER_SECOND: i64 = 1_000;
 
 pub fn issue_browser_url(
     instance: &ProviderInstance,
@@ -108,6 +110,11 @@ fn issue(
         (_, ISSUE_CLOSED) => ProviderRequestState::Closed,
         _ => return Err(wire::rejected("state")),
     };
+    let description_field =
+        if instance.kind() == ProviderKind::GitHub { "body" } else { "description" };
+    let comment_field =
+        if instance.kind() == ProviderKind::GitHub { "comments" } else { "user_notes_count" };
+    let description = wire::prose(value, description_field)?;
     Ok(ProviderIssue {
         number,
         id: number.to_string(),
@@ -119,5 +126,9 @@ fn issue(
         labels,
         source: instance.kind(),
         web_url,
+        updated_at_millis: Timestamp::optional_from_field(value, "updated_at")?
+            .map(|timestamp| timestamp.epoch_seconds() * MILLISECONDS_PER_SECOND),
+        description: (!description.is_empty()).then_some(description),
+        comment_count: wire::optional_count(value, comment_field)?,
     })
 }

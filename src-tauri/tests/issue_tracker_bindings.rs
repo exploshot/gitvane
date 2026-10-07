@@ -12,11 +12,13 @@ fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
         "RepositoryTrackerBinding",
         "TrackerIssueOutcome",
         "TrackerIssuePreview",
+        "TrackerStateCategory",
         "TrackerColor",
         "TrackerAssignee",
         "TrackerLinkedIssue",
         "TrackerSubtaskProgress",
         "TrackerLatestComment",
+        "ProviderIssue",
     ] {
         assert_eq!(
             declarations
@@ -49,6 +51,7 @@ fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
     assert!(issue.contains("reporter: TrackerAssignee | null"));
     assert!(issue.contains("createdAtMillis: number | null"));
     assert!(issue.contains("updatedAtMillis: number | null"));
+    assert!(issue.contains("stateCategory: TrackerStateCategory"));
     assert!(issue.contains("linkedIssues: TrackerLinkedIssue[]"));
     assert!(issue.contains("subtaskProgress: TrackerSubtaskProgress | null"));
     assert!(issue.contains("estimateMinutes: number | null"));
@@ -60,4 +63,9 @@ fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
         .find(|line| line.starts_with("export type TrackerLatestComment ="))
         .unwrap();
     assert!(latest_comment.contains("author: TrackerAssignee | null"));
+    let provider_issue =
+        declarations.iter().find(|line| line.starts_with("export type ProviderIssue =")).unwrap();
+    assert!(provider_issue.contains("updatedAtMillis: number | null"));
+    assert!(provider_issue.contains("description: string | null"));
+    assert!(provider_issue.contains("commentCount: number | null"));
 }

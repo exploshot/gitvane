@@ -153,6 +153,9 @@ pub struct ProviderIssue {
     pub labels: Vec<String>,
     pub source: ProviderKind,
     pub web_url: String,
+    pub updated_at_millis: Option<i64>,
+    pub description: Option<String>,
+    pub comment_count: Option<u64>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

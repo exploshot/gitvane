@@ -8,7 +8,6 @@ export const ISSUE_SYNC_FAILURE_BACKOFF_MS = 600_000
 export const ISSUE_SYNC_MINIMUM_DELAY_MS = 1_000
 export const ISSUE_TIME_UNIT_MS = 1_000
 export const ISSUE_AVATAR_INITIALS_LENGTH = 2
-export const ISSUE_IN_PROGRESS_STATE_NAMES = new Set(['in progress', 'in review', 'doing'])
 export const ISSUE_STATE_IDS = { open: 'open', inProgress: 'inProgress', closed: 'closed' } as const
 export const ISSUE_STATE_OPTIONS = [
   { id: ISSUE_STATE_IDS.open, label: 'Open' },
@@ -58,9 +57,9 @@ export const REPOSITORY_ISSUES_COPY = {
   searchLabel: 'Search issues', searchPlaceholder: 'Search issues…',
   stateFilter: 'Filter issues by state', sort: 'Sort issues',
   synced: (age: string) => `Synced ${age}`, partialSync: (age: string) => `Partially synced ${age}`, notSynced: 'Not synced yet',
-  details: 'Issue details', description: 'Description', comments: 'Comments',
+  details: 'Issue details', description: 'Description', comments: 'Comments', linkedPullRequests: 'Linked PRs',
   branches: 'Linked branches', linkedIssues: 'Linked issues', noDescription: 'No description available.',
-  noBranches: 'No linked branches.', noComments: 'Comments unavailable', noUpdated: '—',
+  noBranches: 'No linked branches.', noComments: 'Comments unavailable', noLinkedPullRequests: 'No matching open review tabs.', noUpdated: '—',
   noPriority: '—', noAssignee: 'Unassigned', noAssigneeInitials: '?', noResults: 'No issues match these filters.',
   closedLimited: 'Closed issues are shown when referenced by a branch.',
   contextActions: 'Issue actions', dismissDetails: 'Close issue details',

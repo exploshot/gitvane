@@ -1369,7 +1369,7 @@ pub use issue_tracker::{
     TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection, TrackerField,
     TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview,
     TrackerLatestComment, TrackerLinkedIssue, TrackerProject, TrackerProjectLookupFailure,
-    TrackerSubtaskProgress, TrackerUnavailableReason,
+    TrackerStateCategory, TrackerSubtaskProgress, TrackerUnavailableReason,
 };
 
 mod repository_provider_link;

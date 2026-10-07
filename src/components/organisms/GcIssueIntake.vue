@@ -18,13 +18,14 @@ import {
   trackerFailureDetail,
 } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
-import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_IN_PROGRESS_STATE_NAMES, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings'
 
@@ -81,12 +82,10 @@ function entryId(entry: VisibleIssue): string { return entry.kind === 'provider'
 function entryTitle(entry: VisibleIssue): string { return entry.kind === 'provider' ? entry.issue.title : entry.issue.summary }
 function entryState(entry: VisibleIssue): typeof ISSUE_STATE_IDS[keyof typeof ISSUE_STATE_IDS] {
   if (entry.kind === 'provider') return entry.issue.state === 'closed' ? ISSUE_STATE_IDS.closed : ISSUE_STATE_IDS.open
-  if (entry.issue.resolvedAtMillis !== null) return ISSUE_STATE_IDS.closed
-  return entry.issue.state !== null && ISSUE_IN_PROGRESS_STATE_NAMES.has(entry.issue.state.name.toLowerCase())
-    ? ISSUE_STATE_IDS.inProgress : ISSUE_STATE_IDS.open
+  return entry.issue.stateCategory
 }
 function entryTime(entry: VisibleIssue): number | null {
-  return entry.kind === 'tracker' ? entry.issue.updatedAtMillis : null
+  return entry.issue.updatedAtMillis
 }
 const displayIssues = computed(() => visibleIssues.value.filter(entry => {
   const query = search.value.trim().toLocaleLowerCase()
@@ -114,8 +113,10 @@ const starting = ref(false)
 const background = useBackgroundTasksStore()
 const shell = useShellStore()
 const toasts = useToastStore()
+const workspace = useWorkspaceStore()
 let repository: ProviderRepository | null = null
 let generation = 0
+let active = true
 let trackerRequest = 0
 let mentionRequest = 0
 let issueLookupRequest = 0
@@ -125,7 +126,7 @@ let nextSyncAt = 0
 function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
 function scheduleSync(): void {
   clearSyncTimer()
-  if (props.repoPath === null || document.visibilityState === 'hidden' || (state.value.kind !== 'ready' && trackerBindings.value.length === 0)) return
+  if (!active || props.repoPath === null || document.visibilityState === 'hidden' || (state.value.kind !== 'ready' && trackerBindings.value.length === 0)) return
   syncTimer = setTimeout(() => {
     syncTimer = undefined
     if (document.visibilityState === 'hidden') return
@@ -134,7 +135,7 @@ function scheduleSync(): void {
   }, Math.max(nextSyncAt - Date.now(), ISSUE_SYNC_MINIMUM_DELAY_MS))
 }
 function onFocus(): void {
-  if (props.repoPath === null || (state.value.kind !== 'ready' && trackerBindings.value.length === 0)) return
+  if (!active || props.repoPath === null || (state.value.kind !== 'ready' && trackerBindings.value.length === 0)) return
   if (Date.now() >= nextSyncAt && !loading.value && !trackerLoading.value) refresh()
   else scheduleSync()
 }
@@ -614,6 +615,11 @@ onMounted(() => {
   scheduleSync()
 })
 onBeforeUnmount(() => {
+  active = false
+  generation += 1
+  trackerRequest += 1
+  mentionRequest += 1
+  issueLookupRequest += 1
   clearSyncTimer()
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('focus', onFocus)
@@ -658,6 +664,15 @@ function linkedBranches(entry: VisibleIssue): string[] {
     && referenceMatchesRepository(key.slice(0, -id.length), target.fullPath))
     .flatMap(([, names]) => names)
   return [...new Set([...exact, ...qualified])]
+}
+function linkedPullRequests(entry: VisibleIssue): { key: string; label: string }[] {
+  const target = repository
+  if (target === null) return []
+  return workspace.tabs.filter(tab => tab.kind === 'review' && tab.reviewSource === 'provider' && tab.available
+    && tab.review.connectionId === target.connectionId && tab.review.fullPath === target.fullPath
+    && parseIssueReferences(tab.label).some(reference => reference.kind === entry.kind
+      && reference.issueId === entryId(entry) && referenceMatchesRepository(reference.repository, target.fullPath)))
+    .map(tab => ({ key: tab.id, label: tab.label }))
 }
 function updatedLabel(entry: VisibleIssue): string {
   const time = entryTime(entry)
@@ -778,9 +793,10 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
           </header>
           <div class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
-            <section><h3>{{ copy.description }}</h3><div v-if="selected.kind === 'tracker' && selected.issue.descriptionExcerpt" v-html="renderSafeMarkdown(selected.issue.descriptionExcerpt)" /><p v-else>{{ copy.noDescription }}</p></section>
-            <section><h3>{{ copy.comments }}</h3><p>{{ selected.kind === 'tracker' ? selected.issue.commentCount ?? copy.noComments : copy.noComments }}</p></section>
+            <section><h3>{{ copy.description }}</h3><div v-if="selected.kind === 'tracker' && selected.issue.descriptionExcerpt" v-html="renderSafeMarkdown(selected.issue.descriptionExcerpt)" /><div v-else-if="selected.kind === 'provider' && selected.issue.description" v-html="renderSafeMarkdown(selected.issue.description)" /><p v-else>{{ copy.noDescription }}</p></section>
+            <section><h3>{{ copy.comments }}</h3><p>{{ selected.issue.commentCount ?? copy.noComments }}</p></section>
             <section><h3>{{ copy.branches }}</h3><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><p v-else>{{ copy.noBranches }}</p></section>
+            <section><h3>{{ copy.linkedPullRequests }}</h3><ul v-if="linkedPullRequests(selected).length"><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><p v-else>{{ copy.noLinkedPullRequests }}</p></section>
             <section v-if="selected.kind === 'tracker' && selected.issue.linkedIssues.length"><h3>{{ copy.linkedIssues }}</h3><ul><li v-for="link in selected.issue.linkedIssues" :key="`${link.linkType}:${link.issueId}`">{{ link.linkType }} · {{ link.issueId }} {{ link.summary }}</li></ul></section>
             <div class="issue-detail-actions"><button type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</button><button type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</button></div>
           </div>

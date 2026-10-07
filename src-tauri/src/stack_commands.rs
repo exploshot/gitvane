@@ -41,7 +41,7 @@ const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
 impl StackImportProviderSource for ProviderService {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
         Box::pin(async move {
-            let listing = ProviderService::accounts(self).await?;
+            let listing = std::ops::Deref::deref(self).accounts().await?;
             let mut accounts = Vec::new();
             for account in listing.accounts {
                 let origin = InstanceOrigin::parse(&account.web_origin)?;

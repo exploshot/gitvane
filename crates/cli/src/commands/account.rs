@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use clap::Subcommand;
 use shared_errors::Error;
 use shared_types::provider::{
@@ -159,6 +161,11 @@ fn provider_store() -> Result<store::SqlStore, Failure> {
     Ok(store::open_peer_sql_store(&data_dir::app_data_dir()?)?)
 }
 
+fn provider_service() -> Result<gitvane_core::provider_service::ProviderService, Failure> {
+    let store = Arc::new(provider_store()?);
+    Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(&store), store)?)
+}
+
 fn trusted_root(path: std::path::PathBuf) -> Result<String, Error> {
     use std::io::Read;
 
@@ -250,7 +257,6 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
             proxy,
             trusted_root_pem_file,
         } => {
-            let store = provider_store()?;
             let secret = token(&token_env, &api_origin)?;
             let trusted_root_pem = trusted_root_pem_file.map(trusted_root).transpose()?;
             let request = ProviderConnectRequest {
@@ -263,7 +269,9 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 proxy,
                 trusted_root_pem,
             };
-            let account = gitvane_core::provider_accounts::connect(&store, request).await?;
+            let service = provider_service()?;
+            let transport = gitvane_core::provider_accounts::connect_transport(&request)?;
+            let account = service.connect_with_transport(request, transport).await?;
             Output::new(
                 "account.provider.connect",
                 &account,
@@ -271,14 +279,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
             )
         }
         ProviderAccountCommand::Disconnect { connection_id } => {
-            let store = provider_store()?;
-            store.delete_conditional_validators_for_scope(connection_id.clone()).await?;
-            gitvane_core::provider_accounts::disconnect_profile(
-                &store,
-                &connection_id,
-                &providers::contract::auth::OsApiCredentialStore,
-                &providers::oauth::secret::OsOAuthCredentialStore,
-            )?;
+            provider_service()?.disconnect(&connection_id).await?;
             Output::new(
                 "account.provider.disconnect",
                 &connection_id,

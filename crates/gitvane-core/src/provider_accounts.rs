@@ -17,13 +17,13 @@ use providers::transport::{
 };
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderAccount, ProviderAccountView, ProviderConnectRequest, ProviderIssue, ProviderIssuePage,
-    ProviderProfile, ProviderRepository, ProviderTokenKind,
+    ProviderAccount, ProviderConnectRequest, ProviderIssue, ProviderIssuePage, ProviderProfile,
+    ProviderRepository, ProviderTokenKind,
 };
 
 use crate::provider_adapter::{
-    Adapter, AdapterCredential, SessionDependencies, account_registration, headless_token,
-    oauth_refresh_limiter, restore_adapter,
+    Adapter, AdapterCredential, SessionDependencies, headless_token, oauth_refresh_limiter,
+    restore_adapter,
 };
 use crate::provider_commands::{profile_scope, repository_dto, repository_identity};
 
@@ -303,27 +303,6 @@ pub fn disconnect_profile(
             "Credential removed, but profile removal failed; retry disconnect: {error}"
         ),
     })
-}
-
-pub async fn connect(
-    database: &store::SqlStore,
-    request: ProviderConnectRequest,
-) -> Result<ProviderAccountView> {
-    let transport = connect_transport(&request)?;
-    let prepared = prepare_connection(request, transport).await?;
-    persist_pat_profile_with_credential(
-        database,
-        &prepared.profile,
-        &providers::oauth::secret::OsOAuthCredentialStore,
-        || prepared.adapter.save(&OsApiCredentialStore),
-    )?;
-    let record = database
-        .register_provider_account(account_registration(
-            prepared.adapter.scope(),
-            &prepared.account,
-        )?)
-        .await?;
-    Ok(ProviderAccountView::new(prepared.account, record.id.as_str().to_owned()))
 }
 
 #[derive(Debug, serde::Serialize)]

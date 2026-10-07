@@ -28,7 +28,7 @@ impl ReviewDraftProvider for ProviderService {
         &'a self,
         connection_id: &'a str,
     ) -> ReviewProviderFuture<'a, ConnectedAccountIdentity> {
-        Box::pin(ProviderService::connected_account_identity_from_connection(self, connection_id))
+        Box::pin(self.connected_account_identity_from_connection(connection_id))
     }
 
     fn submit_review(

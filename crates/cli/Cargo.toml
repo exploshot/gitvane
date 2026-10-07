@@ -35,6 +35,7 @@ workspace-runtime = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true }
+openssl = { workspace = true }
 reqwest = { workspace = true }
 tempfile = { workspace = true }
 workspace-runtime = { workspace = true, features = ["lease-test-support"] }

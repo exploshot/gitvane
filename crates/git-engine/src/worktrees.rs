@@ -178,7 +178,8 @@ fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<
         seen_names.insert(name.to_string());
         if admin_worktree_access_denied(repo, name)? {
             let admin_path = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
-            let record = unavailable_admin_record(&admin_path)?;
+            let record =
+                unavailable_admin_record(&admin_path, WorktreeUnavailableReason::PermissionDenied)?;
             if seen.insert(record.path.clone()) {
                 linked.push(record);
             }
@@ -206,10 +207,15 @@ fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<
                 let name = name
                     .to_str()
                     .ok_or_else(|| invalid_worktree(LIST_OPERATION, INVALID_WORKTREE_NAME))?;
-                if seen_names.contains(name) || !admin_worktree_access_denied(repo, name)? {
+                if seen_names.contains(name) {
                     continue;
                 }
-                let record = unavailable_admin_record(&entry.path())?;
+                let reason = if admin_worktree_access_denied(repo, name)? {
+                    WorktreeUnavailableReason::PermissionDenied
+                } else {
+                    WorktreeUnavailableReason::InvalidRepository
+                };
+                let record = unavailable_admin_record(&entry.path(), reason)?;
                 if seen.insert(record.path.clone()) {
                     linked.push(record);
                 }
@@ -226,7 +232,10 @@ fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<
     Ok(worktrees)
 }
 
-fn unavailable_admin_record(admin_path: &Path) -> Result<Worktree, Error> {
+fn unavailable_admin_record(
+    admin_path: &Path,
+    reason: WorktreeUnavailableReason,
+) -> Result<Worktree, Error> {
     Ok(Worktree {
         path: path_as_string(admin_path, LIST_OPERATION)?,
         branch_name: None,
@@ -234,7 +243,7 @@ fn unavailable_admin_record(admin_path: &Path) -> Result<Worktree, Error> {
         locked: false,
         lock_reason: None,
         prunable: false,
-        unavailable_reason: Some(WorktreeUnavailableReason::PermissionDenied),
+        unavailable_reason: Some(reason),
     })
 }
 

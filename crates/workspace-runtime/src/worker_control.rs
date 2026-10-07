@@ -9,6 +9,8 @@ use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
+use std::thread;
+use std::time::{Duration, Instant};
 
 const ADVISORY: &str = "gitvane-lease.json";
 const ADVISORY_LOCK: &str = "gitvane-lease.lock";
@@ -20,6 +22,8 @@ const STATE_UNAVAILABLE: &str = "remote worker control is unavailable";
 const STOP_REQUEST_INVALID: &str = "remote worker stop request is malformed";
 const STOP_REQUEST_BYTES: usize = 32;
 const OWNER_LEASE_ID_BYTES: usize = STOP_REQUEST_BYTES;
+const PUBLICATION_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
+const PUBLICATION_LOCK_RETRY: Duration = Duration::from_millis(10);
 
 pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
     let directory = worker_metadata_directory(admission)?;
@@ -37,11 +41,7 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
     if !publication_lock.metadata().map_err(|_| unavailable())?.is_file() {
         return Err(unavailable());
     }
-    match flock(&publication_lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => {}
-        Err(Errno::WOULDBLOCK) => return Ok(None),
-        Err(_) => return Err(unavailable()),
-    }
+    lock_publication(&publication_lock)?;
     let owner = match openat(
         &directory,
         OWNER_LOCK,
@@ -106,6 +106,23 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
         remaining_ms: 0,
         status,
     }))
+}
+
+fn lock_publication(file: &File) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        match flock(file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(Errno::WOULDBLOCK) => {
+                let remaining = PUBLICATION_LOCK_TIMEOUT.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    return Err(unavailable());
+                }
+                thread::sleep(PUBLICATION_LOCK_RETRY.min(remaining));
+            }
+            Err(_) => return Err(unavailable()),
+        }
+    }
 }
 
 pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> Result<()> {

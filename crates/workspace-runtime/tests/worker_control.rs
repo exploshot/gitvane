@@ -19,6 +19,29 @@ const ADVISORY_LOCK_FILE: &str = "gitvane-lease.lock";
 const OWNER_LOCK_FILE: &str = "gitvane-lease.owner.lock";
 const WORKER_OWNER: &str = "AgentQ: worker";
 const WORKER_TASK: &str = "task";
+const WORKER_CONTROL_UNAVAILABLE: &str = "remote worker control is unavailable";
+
+#[test]
+fn listed_worker_reports_unavailable_while_publication_lock_is_held() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repository");
+    git2::Repository::init(&repository_path).unwrap();
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&repository_path).unwrap();
+    scope.grant_repository_identity(identity, &repository_path, GrantSource::UserDialog).unwrap();
+    let admission = scope.admit(&repository_path).unwrap();
+    let metadata_path =
+        git_engine::worktree_metadata_directory(repository_path.to_str().unwrap()).unwrap();
+    let lock_path = metadata_path.join(ADVISORY_LOCK_FILE);
+    std::fs::write(&lock_path, b"").unwrap();
+    let publication = std::fs::File::options().read(true).write(true).open(lock_path).unwrap();
+    rustix::fs::flock(&publication, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+
+    assert!(matches!(
+        listed_worker(&admission),
+        Err(Error::Validation { reason }) if reason == WORKER_CONTROL_UNAVAILABLE
+    ));
+}
 
 #[test]
 fn listed_worker_rejects_stale_advisory_after_new_owner_takes_lock() {

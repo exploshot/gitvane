@@ -79,6 +79,10 @@ const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 const DIFFERENT_WORKTREE_DIRECTORY: &str = "checkout-with-different-name";
 const SAVED_ADMIN_DIRECTORY: &str = "saved-registration";
 #[cfg(unix)]
+const INDEX_FILE: &str = "index";
+#[cfg(unix)]
+const REPLACED_ADMIN_CONTENT: &str = "substituted index\n";
+#[cfg(unix)]
 const ACTUAL_CHECKOUT_EXTENSION: &str = "actual";
 const ESCAPE_LINK: &str = "escape-link";
 const ESCAPE_TARGET: &str = "escape-target";
@@ -1041,6 +1045,39 @@ fn list_worktrees_keeps_a_registered_worktree_with_corrupt_head() {
         Some(shared_types::WorktreeUnavailableReason::InvalidRepository)
     );
     assert!(state.status.entries.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn list_worktrees_reports_replaced_admin_directory_as_unavailable() {
+    let fixture = build_fixture("replaced-linked-admin");
+    git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let saved = fixture.path.join(SAVED_ADMIN_DIRECTORY);
+    std::fs::rename(&admin, saved).expect("admin directory must be movable");
+    std::fs::create_dir(&admin).expect("replacement admin directory must be creatable");
+    std::fs::write(admin.join(INDEX_FILE), REPLACED_ADMIN_CONTENT)
+        .expect("replacement content must be writable");
+
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+    let replaced = worktrees
+        .iter()
+        .find(|worktree| worktree.path == admin.to_str().expect("admin path must be UTF-8"))
+        .expect("replaced admin directory must remain visible");
+    assert_eq!(replaced.branch_name, None);
+    assert_eq!(replaced.unavailable_reason, Some(WorktreeUnavailableReason::InvalidRepository));
 }
 
 #[test]

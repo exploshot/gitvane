@@ -6802,6 +6802,12 @@ fn run_refresh_directory_swap(swap_admin: bool) {
     let (scenario, operation, _) = completed_linear_restack(name);
     let linked = link_worktree(&scenario, BRANCH_C);
     revert_ref(&scenario, BRANCH_C);
+    assert!(matches!(
+        restore(&scenario, &scenario.validated, &operation),
+        Err(Error::Stack {
+            reason: StackRejection::CheckedOutBranchStale { branch_name, .. }
+        }) if branch_name == BRANCH_C
+    ));
     let workdir = linked.workdir().unwrap().to_path_buf();
     let admin = linked.path().to_path_buf();
     let swapped_path = if swap_admin { &admin } else { &workdir };

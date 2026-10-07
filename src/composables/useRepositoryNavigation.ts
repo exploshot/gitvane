@@ -26,6 +26,7 @@ export type OpenRepositoryPathResult =
 type SavedSelection = Pick<RepositoryTabState, 'selectedSha' | 'selectedPath' | 'workingDiffPath' | 'historySelection'>
 type RetainedSelection = { repoPath: string; selection: SavedSelection; restoring: boolean }
 
+const COMMIT_LOOKUP_RANGE_SIZE = 1
 const savedSelections = new WeakMap<object, Map<TabId, RetainedSelection>>()
 
 function selectionsFor(store: object): Map<TabId, RetainedSelection> {
@@ -122,6 +123,11 @@ export function useRepositoryNavigation() {
     let workingPending = false
     let selectedPending = false
     let historyPending = false
+    const settleSelection = () => {
+      if (saving === null || saved.get(tabId) !== saving || workingPending || selectedPending || historyPending) return
+      if (retainSelection) saving.restoring = false
+      else saved.delete(tabId)
+    }
     try {
       const loaded = await repository.loadRepository(repoPath, tabId)
       if (loaded.status === 'unavailable') {
@@ -152,7 +158,10 @@ export function useRepositoryNavigation() {
           let lookupFailed = false
           const failLookup = (error: IpcError, current: typeof restorableSelection): null => {
             const live = current()
-            if (live !== null) live.state.commitIndexError = error
+            if (live !== null) {
+              live.state.commitIndexError = error
+              retainSelection = true
+            }
             lookupFailed = true
             return null
           }
@@ -179,11 +188,11 @@ export function useRepositoryNavigation() {
                   if (!Number.isSafeInteger(position.data) || position.data < 0) {
                     return failLookup({ code: 'validation', message: INDEX_COPY.invalidPosition }, current)
                   }
-                  const range = await commands.getCommitRange(repoPath, index.token, position.data, 1, null)
+                  const range = await commands.getCommitRange(repoPath, index.token, position.data, COMMIT_LOOKUP_RANGE_SIZE, null)
                   if (current() === null) return null
                   if (range.status === 'error') return failLookup(range.error, current)
                   if (range.data?.snapshot !== index.token || range.data.start !== position.data
-                    || !isCommitNodeArray(range.data.nodes) || range.data.nodes.length !== 1) {
+                    || !isCommitNodeArray(range.data.nodes) || range.data.nodes.length !== COMMIT_LOOKUP_RANGE_SIZE) {
                     return failLookup({ code: 'validation', message: INDEX_COPY.invalidRange }, current)
                   }
                   const node = range.data.nodes[0]
@@ -215,7 +224,7 @@ export function useRepositoryNavigation() {
               }
             }).finally(() => {
               workingPending = false
-              if (saving !== null && saved.get(tabId) === saving && !selectedPending && !historyPending) saved.delete(tabId)
+              settleSelection()
             })
           }
           const restoreSelected = async () => {
@@ -267,7 +276,7 @@ export function useRepositoryNavigation() {
                   if (live !== null) live.state.commitIndexError = toIpcError(reason, SHELL_COPY.ipcFailed)
                 }).finally(() => {
                   historyPending = false
-                  if (saving !== null && saved.get(tabId) === saving && !workingPending && !selectedPending) saved.delete(tabId)
+                  settleSelection()
                 })
               }
             }
@@ -279,7 +288,7 @@ export function useRepositoryNavigation() {
               if (live !== null) live.state.commitDiffError = toIpcError(reason, SHELL_COPY.ipcFailed)
             }).finally(() => {
               selectedPending = false
-              if (saving !== null && saved.get(tabId) === saving && !workingPending && !historyPending) saved.delete(tabId)
+              settleSelection()
             })
           } else await restoreSelected()
         }
@@ -288,10 +297,7 @@ export function useRepositoryNavigation() {
       if (settled?.state.repoPath === repoPath && settled.state.loadState === 'ready') return { status: 'opened' }
       return { status: 'unavailable', error: settled?.state.repoPath === repoPath ? settled.state.error : null }
     } finally {
-      if (saving !== null && saved.get(tabId) === saving && !workingPending && !selectedPending && !historyPending) {
-        if (retainSelection) saving.restoring = false
-        else saved.delete(tabId)
-      }
+      settleSelection()
     }
   }
 

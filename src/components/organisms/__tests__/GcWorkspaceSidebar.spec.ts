@@ -228,8 +228,8 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
   })
 
-  it.each(['graph', 'branches', 'repository'] as const)('issues one worktree list request when checkout %s reload fails', async failure => {
-    const { pinia, store } = mountSidebar(true)
+  it.each(['graph', 'branches', 'repository'] as const)('lists worktrees only while checkout %s reload keeps the repository available', async failure => {
+    const { pinia, store, wrapper } = mountSidebar(true)
     useWorkspaceStore(pinia).openRepositoryTab(REPO_PATH)
     await flushPromises()
     commands.listWorktrees.mockClear()
@@ -252,10 +252,33 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(await store.checkoutBranch(checkoutFeature.fullName)).toBe(false)
     await flushPromises()
 
-    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
-    expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(failure === 'repository' ? 0 : 1)
+    if (failure === 'repository') {
+      expect(wrapper.findAll(ui('explorer-worktree'))).toHaveLength(0)
+      expect(sectionCount(wrapper, 'worktrees')).toBe(EXPLORER_COPY.countUnknown)
+      expect(wrapper.get('[data-tree-key="section:worktrees/note:error"]').text()).toBe(EXPLORER_COPY.repositoryUnavailable)
+    } else expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
     expect(store.branchCheckoutPending).toBe(false)
-    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeLoadState).toBe(failure === 'repository' ? 'idle' : 'ready')
+  })
+
+  it('hides worktree rows when a list succeeds after the repository becomes unavailable', async () => {
+    const pendingList: { resolve: ((value: { status: 'ok'; data: Worktree[] }) => void) | null } = { resolve: null }
+    commands.listWorktrees.mockImplementationOnce(() => new Promise(resolve => { pendingList.resolve = resolve }))
+    const { store, wrapper } = mountSidebar(true)
+    await vi.waitFor(() => expect(commands.listWorktrees).toHaveBeenCalledOnce())
+
+    store.loadState = 'error'
+    const resolveList = pendingList.resolve
+    if (resolveList === null) throw new Error('The worktree list request must be pending')
+    resolveList({ status: 'ok', data: worktrees })
+    await flushPromises()
+
+    expect(store.worktreeRows).toHaveLength(worktrees.length)
+    expect(wrapper.findAll(ui('explorer-worktree'))).toHaveLength(0)
+    expect(wrapper.findAll(ui('explorer-worktree-badge'))).toHaveLength(0)
+    expect(sectionCount(wrapper, 'worktrees')).toBe(EXPLORER_COPY.countUnknown)
+    expect(wrapper.get('[data-tree-key="section:worktrees/note:error"]').text()).toBe(EXPLORER_COPY.repositoryUnavailable)
   })
 
   it('puts each section action on its own header instead of a separate nav row or footer', async () => {

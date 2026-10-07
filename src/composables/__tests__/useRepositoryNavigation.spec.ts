@@ -785,6 +785,41 @@ describe('useRepositoryNavigation', () => {
     },
   )
 
+  it('retries a saved commit after a transient index lookup failure on grant renewal', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const indexError: IpcError = { code: 'git', message: 'Index lookup failed' }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit], selectedSha: childCommit.sha })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, commitGraph: [], commitIndexError: null })
+      return { status: 'ready' }
+    })
+    vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
+      status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true },
+    })
+    vi.spyOn(commands, 'getCommitPosition').mockResolvedValue({ status: 'ok', data: 0 })
+    const range = vi.spyOn(commands, 'getCommitRange')
+      .mockResolvedValueOnce({ status: 'error', error: indexError })
+      .mockResolvedValueOnce({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, start: 0,
+        nodes: [childCommit], layout: [], indexedCount: 1, isComplete: true, layoutPending: false } })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.selectedSha = sha
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(repository.commitIndexError).toEqual(indexError))
+    expect(repository.selectedSha).toBeNull()
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+    await vi.waitFor(() => expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(range).toHaveBeenCalledTimes(2)
+    expect(range).toHaveBeenCalledWith(SLOW_REPO, INDEX_SNAPSHOT, 0, 1, null)
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.commitIndexError).toBeNull()
+  })
+
   it('keeps the commit but drops a selected file missing after grant renewal', async () => {
     useWorkspaceStore().openRepositoryTab(SLOW_REPO)
     const repository = useRepositoryStore()

@@ -578,15 +578,16 @@ fn two_requeues_read_back_as_one_package_with_three_bindings_after_restart() {
     .bind::<Text, _>(run.to_hex())
     .execute(&mut connection)
     .expect("terminal run");
-    let released = diesel::sql_query(
-        "UPDATE model_pool_bindings SET released_at_ms = ? WHERE run_id = ? AND released_at_ms IS NULL",
-    )
-    .bind::<BigInt, _>(OBSERVED_AT_MS)
-    .bind::<Text, _>(run.to_hex())
-    .execute(&mut connection)
-    .expect("release final binding");
-    assert_eq!(released, 1);
     drop(connection);
+    assert!(
+        reopened
+            .compare_model_account_pool_state_observed(
+                Some(previous),
+                state(None, &[], run),
+                Some(context(OBSERVED_AT_MS + EXPECTED_BINDINGS as i64, None, None)),
+            )
+            .expect("release final binding")
+    );
     let swept = runtime
         .block_on(reopened.sweep_agent_retention(
             directory.path(),
@@ -1098,6 +1099,137 @@ fn default_run_retention_prunes_terminal_run_with_unreleased_binding() {
             .get_result(&mut connection)
             .expect("remaining binding");
     assert_eq!(remaining_bindings.count, 0);
+}
+
+fn assert_terminal_sweep_waits_for_pool_settlement(
+    now_ms: i64,
+    expected_run_count: i64,
+    expected_binding_count: i64,
+) {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    drop(connection);
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(AccountProfile {
+                id: account(ACCOUNT_IDS[0]),
+                tool: AccountToolKind::ClaudeCode,
+                label: "pool account".to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                concurrency_cap: 1,
+                created_at_unix_seconds: 1,
+                updated_at_unix_seconds: 1,
+            }),
+        )
+        .expect("registered account");
+    let idle = state(None, &[], run);
+    assert!(store.compare_model_account_pool_state(None, idle.clone()).expect("idle pool"));
+    let leased = state(Some((0, LEASE_GENERATION as u64)), &[], run);
+    assert!(
+        store
+            .compare_model_account_pool_state_observed(
+                Some(idle),
+                leased.clone(),
+                Some(context(OBSERVED_AT_MS, None, Some(MODEL))),
+            )
+            .expect("held pool lease")
+    );
+    let mut connection = open_in(directory.path());
+    diesel::sql_query("UPDATE agent_runs SET state = 'completed' WHERE run_id = ?")
+        .bind::<Text, _>(run.to_hex())
+        .execute(&mut connection)
+        .expect("terminal run before pool settlement");
+    drop(connection);
+
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let first = runtime
+        .block_on(store.sweep_configured_agent_retention(directory.path(), now_ms, 1))
+        .expect("sweep between terminal state and lease settlement");
+    assert_eq!(first.removed_runs, 0);
+    let mut connection = open_in(directory.path());
+    let binding: CountRow = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ? AND generation = ? AND released_at_ms IS NULL",
+    )
+    .bind::<Text, _>(run.to_hex())
+    .bind::<BigInt, _>(LEASE_GENERATION)
+    .get_result(&mut connection)
+    .expect("held binding after sweep");
+    assert_eq!(binding.count, EXPECTED_SINGLE_ROW_COUNT);
+    let retained_run: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("run retained until settlement");
+    assert_eq!(retained_run.count, EXPECTED_SINGLE_ROW_COUNT);
+    drop(connection);
+
+    assert!(
+        store
+            .compare_model_account_pool_state_observed(
+                Some(leased),
+                state(None, &[], run),
+                Some(context(now_ms + 1, None, None)),
+            )
+            .expect("settle held pool lease")
+    );
+    let mut connection = open_in(directory.path());
+    let settled: CountRow = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ? AND generation = ? AND released_at_ms = ?",
+    )
+    .bind::<Text, _>(run.to_hex())
+    .bind::<BigInt, _>(LEASE_GENERATION)
+    .bind::<BigInt, _>(now_ms + 1)
+    .get_result(&mut connection)
+    .expect("settled binding");
+    assert_eq!(settled.count, EXPECTED_SINGLE_ROW_COUNT);
+    let held: CountRow = diesel::sql_query(
+        "SELECT json_extract(state_json, '$.accounts[0].held') AS count FROM model_account_pool_state",
+    )
+    .get_result(&mut connection)
+    .expect("released pool slot");
+    assert_eq!(held.count, 0);
+    drop(connection);
+
+    runtime
+        .block_on(store.sweep_configured_agent_retention(directory.path(), now_ms + 2, 1))
+        .expect("sweep after pool settlement");
+    let mut connection = open_in(directory.path());
+    let bindings: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("binding pruned after settlement");
+    assert_eq!(bindings.count, expected_binding_count);
+    let runs: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("run retained according to age");
+    assert_eq!(runs.count, expected_run_count);
+}
+
+#[test]
+fn terminal_binding_sweep_preserves_held_lease_until_settlement() {
+    assert_terminal_sweep_waits_for_pool_settlement(
+        OBSERVED_AT_MS,
+        EXPECTED_SINGLE_ROW_COUNT,
+        EXPECTED_SINGLE_ROW_COUNT,
+    );
+}
+
+#[test]
+fn terminal_run_sweep_preserves_held_lease_until_settlement() {
+    assert_terminal_sweep_waits_for_pool_settlement(
+        OBSERVED_AT_MS + DEFAULT_POOL_HISTORY_RETENTION.terminal_run_age_ms + 1,
+        0,
+        0,
+    );
 }
 
 #[test]

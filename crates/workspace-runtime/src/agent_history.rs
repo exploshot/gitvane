@@ -27,6 +27,23 @@ pub async fn configure_pool_history_retention(
     app_data_dir: Result<PathBuf>,
     settings: PoolHistoryRetentionSettings,
 ) -> Result<PoolHistoryRetentionOutcome> {
+    configure_retention(store, app_data_dir, settings, false).await
+}
+
+pub async fn configure_pool_history_retention_and_wait(
+    store: Arc<SqlStore>,
+    app_data_dir: Result<PathBuf>,
+    settings: PoolHistoryRetentionSettings,
+) -> Result<PoolHistoryRetentionOutcome> {
+    configure_retention(store, app_data_dir, settings, true).await
+}
+
+async fn configure_retention(
+    store: Arc<SqlStore>,
+    app_data_dir: Result<PathBuf>,
+    settings: PoolHistoryRetentionSettings,
+    wait_for_completion: bool,
+) -> Result<PoolHistoryRetentionOutcome> {
     let root = app_data_dir?;
     let (applied, generation) = store.begin_pool_history_retention_sweep(settings)?;
     let (sweep, continues) = match AgentHistoryService::new(Arc::clone(&store), root.clone())
@@ -40,23 +57,32 @@ pub async fn configure_pool_history_retention(
         }
     };
     store.finish_pool_history_retention_sweep(generation, sweep.clone())?;
+    if continues && wait_for_completion {
+        let service = AgentHistoryService::new(store, root);
+        let sweep = finish_retention_continuations(&service, generation).await?;
+        return Ok(PoolHistoryRetentionOutcome { settings: applied, sweep });
+    }
     if continues {
         tokio::spawn(async move {
             let service = AgentHistoryService::new(store, root);
-            let status = match service.run_retention_continuations().await {
-                Ok(()) => PoolHistoryRetentionSweepStatus::Completed,
-                Err(error) => {
-                    PoolHistoryRetentionSweepStatus::Failed { reason: error.code().to_owned() }
-                }
-            };
-            if let Err(error) =
-                service.store.finish_pool_history_retention_sweep(generation, status)
-            {
+            if let Err(error) = finish_retention_continuations(&service, generation).await {
                 eprintln!("agent history retention status update failed: {error}");
             }
         });
     }
     Ok(PoolHistoryRetentionOutcome { settings: applied, sweep })
+}
+
+async fn finish_retention_continuations(
+    service: &AgentHistoryService,
+    generation: u64,
+) -> Result<PoolHistoryRetentionSweepStatus> {
+    let status = match service.run_retention_continuations().await {
+        Ok(()) => PoolHistoryRetentionSweepStatus::Completed,
+        Err(error) => PoolHistoryRetentionSweepStatus::Failed { reason: error.code().to_owned() },
+    };
+    service.store.finish_pool_history_retention_sweep(generation, status.clone())?;
+    Ok(status)
 }
 
 impl AgentHistoryService {

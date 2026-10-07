@@ -32,6 +32,7 @@ async fn run() -> Result<ExitCode, Error> {
     cli.preserve_diff_path_separator(&arguments);
     if let commands::Command::Mcp {
         authorize_conflict_operations,
+        authorize_retention_set,
         allow_network,
         allow_path_inspection,
     } = &cli.command
@@ -39,6 +40,7 @@ async fn run() -> Result<ExitCode, Error> {
         gitvane_cli::mcp::serve(
             &cli.global,
             *authorize_conflict_operations,
+            *authorize_retention_set,
             *allow_network,
             *allow_path_inspection,
         )

@@ -125,6 +125,7 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 7] = [
 ];
 const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.conflict.accept"];
 const PATH_INSPECTION_TOOLS: [&str; 2] = ["repo.path.canonicalize", "repo.path.probe"];
+const AUTHORIZED_RETENTION_TOOL: &str = "agent.model.retention.set";
 const EXECUTABLE_PARENT_TOOL: &str = "graph";
 const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
     "repo.open",
@@ -403,6 +404,7 @@ fn empty_arguments() -> Value {
 pub async fn serve(
     global: &GlobalArgs,
     authorize_conflict_operations: bool,
+    authorize_retention_set: bool,
     host_network_allowed: bool,
     allow_path_inspection: bool,
 ) -> Result<(), Error> {
@@ -410,7 +412,12 @@ pub async fn serve(
     let stdout = std::io::stdout();
     let mut input = stdin.lock();
     let mut output = stdout.lock();
-    let tools = tools(global, authorize_conflict_operations, allow_path_inspection);
+    let tools = tools(
+        global,
+        authorize_conflict_operations,
+        allow_path_inspection,
+        authorize_retention_set,
+    );
     let mut receipts = PreviewReceipts::default();
     let conflict_host = OnceCell::new();
     while let Some(frame) = read_frame(&mut input)? {
@@ -433,6 +440,7 @@ fn tools(
     global: &GlobalArgs,
     authorize_conflict_operations: bool,
     allow_path_inspection: bool,
+    authorize_retention_set: bool,
 ) -> Vec<Tool> {
     let mut result = Vec::new();
     collect_tools(
@@ -442,6 +450,7 @@ fn tools(
         global,
         authorize_conflict_operations,
         allow_path_inspection,
+        authorize_retention_set,
     );
     result
 }
@@ -453,6 +462,7 @@ fn collect_tools(
     global: &GlobalArgs,
     authorize_conflict_operations: bool,
     allow_path_inspection: bool,
+    authorize_retention_set: bool,
 ) {
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
@@ -470,6 +480,7 @@ fn collect_tools(
                     global,
                     authorize_conflict_operations,
                     allow_path_inspection,
+                    authorize_retention_set,
                 )
             {
                 result.push(Tool {
@@ -487,6 +498,7 @@ fn collect_tools(
                     global,
                     authorize_conflict_operations,
                     allow_path_inspection,
+                    authorize_retention_set,
                 );
             }
         }
@@ -499,12 +511,14 @@ fn tool_available(
     global: &GlobalArgs,
     authorize_conflict_operations: bool,
     allow_path_inspection: bool,
+    authorize_retention_set: bool,
 ) -> bool {
     !EXCLUDED_AGENT_MODEL_TOOLS.contains(&name)
         && !EXCLUDED_AGENT_INTERACTION_TOOLS.contains(&name)
         && (authorize_conflict_operations || !AUTHORIZED_CONFLICT_TOOLS.contains(&name))
         && (!PATH_INSPECTION_TOOLS.contains(&name)
             || (allow_path_inspection && global.remote.is_none()))
+        && (authorize_retention_set || name != AUTHORIZED_RETENTION_TOOL)
         && !OPERATOR_ONLY_TOOLS.contains(&name)
         && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())

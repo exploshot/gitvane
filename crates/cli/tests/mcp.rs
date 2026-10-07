@@ -1306,6 +1306,7 @@ impl Server {
             false,
             false,
             false,
+            false,
         )
     }
 
@@ -1321,6 +1322,7 @@ impl Server {
             allow_network,
             false,
             false,
+            false,
         )
     }
 
@@ -1328,7 +1330,15 @@ impl Server {
         repository: &std::path::Path,
         data_dir: &std::path::Path,
     ) -> Self {
-        Self::start_with_options_and_network(repository, None, Some(data_dir), false, false, true)
+        Self::start_with_options_and_network(
+            repository,
+            None,
+            Some(data_dir),
+            false,
+            false,
+            true,
+            false,
+        )
     }
 
     fn start_with_options_and_network(
@@ -1338,6 +1348,7 @@ impl Server {
         allow_network: bool,
         authorize_conflict_operations: bool,
         allow_path_inspection: bool,
+        authorize_retention_set: bool,
     ) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
         command.arg("--repo").arg(repository).arg("mcp");
@@ -1349,6 +1360,9 @@ impl Server {
         }
         if allow_path_inspection {
             command.arg("--allow-path-inspection");
+        }
+        if authorize_retention_set {
+            command.arg("--authorize-retention-set");
         }
         if let Some(current_directory) = current_directory {
             command.current_dir(current_directory);
@@ -1401,7 +1415,22 @@ impl Server {
         repository: &std::path::Path,
         data_dir: Option<&std::path::Path>,
     ) -> Self {
-        Self::start_with_options_and_network(repository, None, data_dir, false, true, false)
+        Self::start_with_options_and_network(repository, None, data_dir, false, true, false, false)
+    }
+
+    fn start_with_retention_authorization(
+        repository: &std::path::Path,
+        data_dir: &std::path::Path,
+    ) -> Self {
+        Self::start_with_options_and_network(
+            repository,
+            None,
+            Some(data_dir),
+            false,
+            false,
+            false,
+            true,
+        )
     }
 
     fn send(&mut self, request: &Value) -> Value {
@@ -2505,6 +2534,7 @@ fn initialize_and_list_match_the_clap_tree() {
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
         "mcp",
+        "agent.model.retention.set",
         "agent.model.add",
         "agent.model.remove",
         "agent.model.reorder",
@@ -2689,7 +2719,7 @@ fn remote_mcp_hides_repository_path_tools_even_with_path_inspection_permission()
 
 #[test]
 fn agent_interaction_tools_advertise_only_approved_operations() {
-    const EXPECTED_AGENT_TOOLS: usize = 33;
+    const EXPECTED_AGENT_TOOLS: usize = 34;
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
@@ -2717,6 +2747,7 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
         "agent.run.resume",
         "agent.model.snapshot",
         "agent.model.pool",
+        "agent.model.retention.show",
         "agent.bus.inbox",
         "agent.bus.read",
         "agent.bus.send",
@@ -2749,6 +2780,7 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
     );
     assert_eq!(owner_field["inputSchema"]["properties"]["offset"]["type"], "integer");
     for name in [
+        "agent.model.retention.set",
         "agent.model.add",
         "agent.model.remove",
         "agent.model.reorder",
@@ -2785,17 +2817,64 @@ fn conflict_mutation_tools_require_explicit_mcp_operator_authorization() {
     for name in AUTHORIZED_TOOLS {
         assert!(names.contains(name), "authorized tool missing: {name}");
     }
-    for name in ["agent.tool.grant-approve", "agent.tool.scope", "agent.tool.server"] {
+    for name in [
+        "agent.tool.grant-approve",
+        "agent.tool.scope",
+        "agent.tool.server",
+        "agent.model.retention.set",
+    ] {
         assert!(!names.contains(name), "privileged tooling mutation advertised: {name}");
     }
+}
+
+#[test]
+fn retention_set_mcp_requires_operator_authorization_and_preserves_settings_on_refusal() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("retention-mcp-data");
+    let store = store::open_app_sql_store(&root).unwrap();
+    let original = store.load_pool_history_retention_outcome().unwrap();
+    let changed = shared_types::agent_history::PoolHistoryRetentionSettings {
+        max_terminal_runs: original.settings.max_terminal_runs - 1,
+        ..original.settings
+    };
+    let settings = serde_json::to_string(&changed).unwrap();
+    let mut server = Server::start_with_data_dir(&fixture.path, &root);
+    let refused =
+        call_tool(&mut server, 1220, "agent.model.retention.set", json!({"settings": settings}));
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    assert_eq!(store.load_pool_history_retention_outcome().unwrap(), original);
+    drop(server);
+
+    let mut authorized = Server::start_with_retention_authorization(&fixture.path, &root);
+    let listed = authorized.send(&json!({"jsonrpc": "2.0", "id": 1221, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let retention_set =
+        tools.iter().find(|tool| tool["name"] == "agent.model.retention.set").unwrap();
+    assert_eq!(retention_set["inputSchema"]["required"], json!(["settings"]));
+    assert_eq!(retention_set["inputSchema"]["properties"]["settings"]["type"], "string");
+    let applied = call_tool(
+        &mut authorized,
+        1222,
+        "agent.model.retention.set",
+        json!({"settings": settings}),
+    );
+    assert_eq!(applied["result"]["isError"], false, "{applied}");
+    assert_eq!(store.load_pool_history_retention_outcome().unwrap().settings, changed);
 }
 
 #[test]
 fn mcp_host_can_select_conflict_authorization_and_network_access_together() {
     let fixture = common::repository();
     let data = fixture.temp.path().join("mcp-combined-host-options");
-    let mut server =
-        Server::start_with_options_and_network(&fixture.path, None, Some(&data), true, true, false);
+    let mut server = Server::start_with_options_and_network(
+        &fixture.path,
+        None,
+        Some(&data),
+        true,
+        true,
+        false,
+        false,
+    );
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 122, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty());

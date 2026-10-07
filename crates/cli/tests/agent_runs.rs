@@ -56,7 +56,13 @@ const OWNERS_FIELD_REVISION: &str =
 const REQUEST: &str = "{}";
 const PROFILE: &str = "{}";
 const ACCOUNT_IDS: &str = "[]";
-const AGENT_COMMAND_COUNT: usize = 20;
+const RETENTION_SETTINGS: &str = "{}";
+const AGENT_COMMAND_COUNT: usize = 22;
+const UPDATED_MAX_TERMINAL_RUNS: u32 = 17;
+const RETENTION_SAMPLE_COUNT: u32 = store::AGENT_RETENTION_BATCH_MAX
+    * workspace_runtime::agent_history::AGENT_HISTORY_SWEEP_BATCHES_PER_TICK
+    + 2;
+const RETAINED_SAMPLE_COUNT: i64 = 1;
 const TASK_REF: &str = "cli-agent-run";
 const TEST_PROGRAM: &str = "/bin/sh";
 const TEST_PROGRAM_ARGUMENT: &str =
@@ -970,6 +976,8 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "run", "resume", RUN_ID, "--revision", REVISION],
         &["agent", "model", "snapshot"],
         &["agent", "model", "pool", RUN_ID],
+        &["agent", "model", "retention", "show"],
+        &["agent", "model", "retention", "set", "--settings", RETENTION_SETTINGS],
         &["agent", "model", "add", "--profile", PROFILE, "--revision", REVISION],
         &["agent", "model", "remove", ACCOUNT_ID, "--revision", REVISION],
         &["agent", "model", "reorder", "--account-ids", ACCOUNT_IDS, "--revision", REVISION],
@@ -1521,6 +1529,201 @@ fn model_snapshot_works_without_a_repository() {
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["command"], "agent.model.snapshot");
     assert!(reply["result"]["accounts"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn model_retention_set_and_show_use_the_cli_envelope_without_a_repository() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("app-data");
+    let settings = shared_types::agent_history::PoolHistoryRetentionSettings {
+        max_terminal_runs: UPDATED_MAX_TERMINAL_RUNS,
+        ..store::DEFAULT_POOL_HISTORY_RETENTION
+    };
+    let input = serde_json::to_string(&settings).unwrap();
+    let set = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "agent", "model", "retention", "set", "--settings", &input])
+        .current_dir(directory.path())
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(set.status.success(), "{}", String::from_utf8_lossy(&set.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&set.stdout).unwrap();
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["schemaVersion"], 1);
+    assert_eq!(reply["command"], "agent.model.retention.set");
+    assert_eq!(reply["result"]["settings"], json!(settings));
+    assert_eq!(reply["result"]["sweep"]["status"], "completed");
+
+    let show = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "agent", "model", "retention", "show"])
+        .current_dir(directory.path())
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(show.status.success(), "{}", String::from_utf8_lossy(&show.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "agent.model.retention.show");
+    assert_eq!(reply["result"]["settings"], json!(settings));
+
+    let human = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["agent", "model", "retention", "show"])
+        .current_dir(directory.path())
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains(&format!("maxTerminalRuns\t{UPDATED_MAX_TERMINAL_RUNS}")));
+    assert!(text.contains("sweep\tcompleted"));
+
+    let human_set = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["agent", "model", "retention", "set", "--settings", &input])
+        .current_dir(directory.path())
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(human_set.status.success(), "{}", String::from_utf8_lossy(&human_set.stderr));
+    let text = String::from_utf8(human_set.stdout).unwrap();
+    assert!(text.contains(&format!("maxTerminalRuns\t{UPDATED_MAX_TERMINAL_RUNS}")));
+    assert!(text.contains("sweep\tcompleted"));
+}
+
+#[derive(QueryableByName)]
+struct RetentionSampleCount {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+#[test]
+fn model_retention_set_waits_until_more_than_one_tick_of_history_is_deleted() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("app-data");
+    let store = open_app_sql_store(&root).unwrap();
+    drop(store);
+    let database = store::sql_database_path(&root);
+    let mut connection =
+        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
+    diesel::sql_query(
+        "WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM samples WHERE id < ?) INSERT INTO model_pool_capacity_samples (observed_at_ms, eligible_slots, cooling_slots) SELECT id, 1, 0 FROM samples",
+    )
+    .bind::<BigInt, _>(i64::from(RETENTION_SAMPLE_COUNT))
+    .execute(&mut connection)
+    .unwrap();
+    let seeded: RetentionSampleCount =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .unwrap();
+    assert_eq!(seeded.count, i64::from(RETENTION_SAMPLE_COUNT));
+    drop(connection);
+
+    let settings = shared_types::agent_history::PoolHistoryRetentionSettings {
+        capacity_sample_limit: RETAINED_SAMPLE_COUNT as u32,
+        ..store::DEFAULT_POOL_HISTORY_RETENTION
+    };
+    let input = serde_json::to_string(&settings).unwrap();
+    let set = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "agent", "model", "retention", "set", "--settings", &input])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(set.status.success(), "{}", String::from_utf8_lossy(&set.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&set.stdout).unwrap();
+    assert_eq!(reply["result"]["sweep"]["status"], "completed");
+
+    let mut connection =
+        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
+    let retained: RetentionSampleCount =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .unwrap();
+    assert_eq!(retained.count, RETAINED_SAMPLE_COUNT);
+}
+
+#[test]
+fn model_retention_show_reads_failed_sweep_from_a_fresh_store() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("app-data");
+    let store = open_app_sql_store(&root).unwrap();
+    let settings = store.load_pool_history_retention().unwrap();
+    let (_, generation) = store.begin_pool_history_retention_sweep(settings).unwrap();
+    store
+        .finish_pool_history_retention_sweep(
+            generation,
+            shared_types::agent_history::PoolHistoryRetentionSweepStatus::Failed {
+                reason: "agent_history_storage_unavailable".to_owned(),
+            },
+        )
+        .unwrap();
+    drop(store);
+
+    let show = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "agent", "model", "retention", "show"])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(show.status.success(), "{}", String::from_utf8_lossy(&show.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(reply["result"]["sweep"]["status"], "failed");
+    assert_eq!(reply["result"]["sweep"]["reason"], "agent_history_storage_unavailable");
+}
+
+#[test]
+fn model_retention_set_rejects_invalid_settings_without_changing_the_policy() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("app-data");
+    let invalid = shared_types::agent_history::PoolHistoryRetentionSettings {
+        max_terminal_runs: 0,
+        ..store::DEFAULT_POOL_HISTORY_RETENTION
+    };
+    let input = serde_json::to_string(&invalid).unwrap();
+    let set = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "agent", "model", "retention", "set", "--settings", &input])
+        .current_dir(directory.path())
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(!set.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&set.stdout).unwrap();
+    assert_failure(&reply, "agent_history_invalid_retention_settings", "invalid_input");
+
+    let show = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--json", "agent", "model", "retention", "show"])
+        .current_dir(directory.path())
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(show.status.success(), "{}", String::from_utf8_lossy(&show.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(reply["result"]["settings"], json!(store::DEFAULT_POOL_HISTORY_RETENTION));
+}
+
+#[test]
+fn model_retention_set_refuses_a_remote_target_before_opening_local_storage() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("app-data");
+    let settings = serde_json::to_string(&store::DEFAULT_POOL_HISTORY_RETENTION).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--remote")
+        .arg(directory.path())
+        .args([
+            "--grant",
+            "fixture",
+            "--json",
+            "agent",
+            "model",
+            "retention",
+            "set",
+            "--settings",
+            &settings,
+        ])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &root)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
+    assert!(!root.exists());
 }
 
 #[test]

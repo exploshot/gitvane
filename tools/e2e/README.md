@@ -88,13 +88,19 @@ child subreaper containment. It runs the Incus scale fixture check, boots a
 headless Ubuntu 24.04 QEMU VM with a cloud-init SSH key, copies the local bare
 scale repository into QEMU, and verifies its manifest, HEAD, references, and
 commit count against the Incus fixture before checking
-release daemon push event timing. It then runs the debug UI scale seek and
-audits guest processes, staging directories, and QEMU run state during teardown.
+release daemon push event timing. It then runs the focused `live_remote`
+provider test and the debug UI scale seek. The provider test confirms a real
+stage path exists before launch and checks its removal after launch. It verifies
+the daemon process exits before guest teardown. The runner then audits guest processes,
+staging directories, and QEMU run state during teardown.
 It retains the QEMU port reservation if cleanup fails. Set the Incus variables
 above, `E2E_SCALE_REPOSITORY` to a local bare repository with a matching
 `gitvane-e2e-fixture.json` manifest and Git references,
 `E2E_APP_BINARY` to a Dagger-built debug QA MCP executable,
-`E2E_DAEMON_BUNDLE` to a release Linux daemon bundle. The QEMU runner uses `tools/remote-vm/vm` and
+`E2E_DAEMON_BUNDLE` to a release Linux daemon bundle, and
+`E2E_LIVE_TEST_BINARY` to the exported Linux `live_remote` test executable
+(default `dist/live-remote/live_remote`). Export it with `make remote-live-testbin`
+before running the scale target. The QEMU runner uses `tools/remote-vm/vm` and
 its pinned image, key injection, and SSH host key. It requires the matching
 QEMU, SSH, and cloud-init seed tools on the host.
 

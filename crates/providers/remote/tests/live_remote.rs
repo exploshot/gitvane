@@ -4,7 +4,8 @@
 
 use providers_remote::{
     RemoteClient, RemoteConnectionParts, SshConnectConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact, connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle,
+    VerifiedDaemonArtifact, connect_owned_remote, discover_ssh_host, prepare_and_launch,
+    stage_daemon, verify_daemon_artifact_bundle,
 };
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -55,6 +56,8 @@ const FIXTURE_ANNOTATED_TAG_REF: &str = "refs/tags/v1.0.0";
 
 const STAGE_LEFTOVER_PATTERN: &str = "^\\.gitvane-stage-";
 const STAGE_LEFTOVER_CONTROL_NAME: &str = ".gitvane-stage-live-remote-control";
+const DAEMON_PROCESS_QUERY: &str = "pgrep -x gitvane-daemon || true";
+const STOP_SSH_AGENT: &str = "GITVANE_LIVE_STOP_SSH_AGENT";
 
 struct LiveEnv {
     host: String,
@@ -138,10 +141,12 @@ fn load_identity_once(key: &Path) {
     }
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     let sock = parse_agent_line(&text, "SSH_AUTH_SOCK");
+    let pid = parse_agent_line(&text, "SSH_AGENT_PID");
     // Safety: runs at most once per process (OnceLock), before any child ssh
     // process spawned by this suite or the crate under test reads the var.
     unsafe {
         std::env::set_var("SSH_AUTH_SOCK", &sock);
+        std::env::set_var("SSH_AGENT_PID", &pid);
     }
     let added = std::process::Command::new("ssh-add")
         .arg(key)
@@ -150,6 +155,19 @@ fn load_identity_once(key: &Path) {
         .unwrap_or_else(|error| panic!("live_remote: failed to spawn ssh-add: {error}"));
     if !added.success() {
         panic!("live_remote: `ssh-add {key:?}` exited with {added:?}");
+    }
+}
+
+struct StopSshAgent;
+
+impl Drop for StopSshAgent {
+    fn drop(&mut self) {
+        if std::env::var_os(STOP_SSH_AGENT).is_some() {
+            match std::process::Command::new("ssh-agent").arg("-k").status() {
+                Ok(status) if status.success() => {}
+                result => eprintln!("live_remote: ssh-agent cleanup failed: {result:?}"),
+            }
+        }
     }
 }
 
@@ -911,6 +929,69 @@ async fn each_connect_reprovisions_from_scratch_so_a_deleted_daemon_binary_canno
         .into_parts()
         .unwrap_or_else(|error| panic!("live_remote: second into_parts() failed: {error:?}"));
     shutdown_parts(recovered_parts).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn consented_stage_lifecycle_cleans_remote_resources() {
+    let env = live_env();
+    ensure_identity_loaded(&env.ssh_key);
+    let _stop_ssh_agent = StopSshAgent;
+    let ssh_binary = discover_ssh_binary();
+    let artifacts = verify_artifacts(&env.daemon_bundle);
+    let intent = intent_for(&env);
+    let consent_artifact = artifacts
+        .first()
+        .unwrap_or_else(|| panic!("live_remote: {DAEMON_BUNDLE} has no verified artifacts"));
+    let consent = live_consent_token(&intent, consent_artifact);
+    let staging = SshStagingConfig {
+        ssh_binary: ssh_binary.clone(),
+        known_hosts: env.known_hosts.clone(),
+        intent: intent.clone(),
+        pinned_host: None,
+        pinned_proxy_command: None,
+        pinned_proxy_jump: None,
+    };
+    let capabilities = discover_ssh_host(&staging, &consent)
+        .await
+        .unwrap_or_else(|error| panic!("live_remote: consented discovery failed: {error:?}"));
+    let artifact = artifacts
+        .iter()
+        .find(|artifact| artifact.manifest().target() == capabilities.target())
+        .cloned()
+        .unwrap_or_else(|| panic!("live_remote: no artifact matches the discovered host"));
+    let staged = stage_daemon(staging, capabilities, artifact, &consent)
+        .await
+        .unwrap_or_else(|error| panic!("live_remote: consented staging failed: {error:?}"));
+    let executable = staged
+        .executable_path()
+        .unwrap_or_else(|error| panic!("live_remote: staged executable unavailable: {error:?}"));
+    let stage_path = Path::new(&executable)
+        .parent()
+        .unwrap_or_else(|| panic!("live_remote: staged executable has no parent: {executable}"));
+    let stage_check = format!(
+        "test -d {} && echo present || echo absent",
+        shell_quote(&stage_path.display().to_string())
+    );
+    assert_eq!(ssh_exec(&env, &ssh_binary, &stage_check).await, "present");
+    assert_eq!(count_stage_leftovers(&env, &ssh_binary).await, "1");
+    assert!(ssh_exec(&env, &ssh_binary, DAEMON_PROCESS_QUERY).await.is_empty());
+
+    let daemon = prepare_and_launch(staged, intent)
+        .await
+        .unwrap_or_else(|error| panic!("live_remote: consented launch failed: {error:?}"));
+    assert!(daemon.is_running(), "live_remote: launched daemon is not running");
+    assert!(!ssh_exec(&env, &ssh_binary, DAEMON_PROCESS_QUERY).await.is_empty());
+    assert_eq!(ssh_exec(&env, &ssh_binary, &stage_check).await, "absent");
+    assert_eq!(count_stage_leftovers(&env, &ssh_binary).await, "0");
+
+    daemon
+        .shutdown()
+        .await
+        .unwrap_or_else(|error| panic!("live_remote: daemon shutdown failed: {error:?}"));
+    assert!(ssh_exec(&env, &ssh_binary, DAEMON_PROCESS_QUERY).await.is_empty());
+    assert_eq!(ssh_exec(&env, &ssh_binary, &stage_check).await, "absent");
+    assert_eq!(count_stage_leftovers(&env, &ssh_binary).await, "0");
 }
 
 #[tokio::test]

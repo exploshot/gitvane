@@ -216,6 +216,7 @@ impl Target {
                     {
                         canonicalize_argument_path(&path)?
                     }
+                    Err(error) if error.kind() == ErrorKind::PermissionDenied => path,
                     Err(_) => return Err(Error::RepositoryPathUnavailable { path }.into()),
                 };
                 canonical.to_str().map(str::to_owned).ok_or_else(|| {

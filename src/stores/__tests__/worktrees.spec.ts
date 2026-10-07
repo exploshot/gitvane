@@ -2,7 +2,7 @@ import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { worktreeError } from '@/composables/useWorktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree, WorktreeState } from '@/types/generated/bindings'
@@ -159,7 +159,7 @@ describe('repository worktree slice', () => {
     commands.listWorktrees.mockResolvedValue({ status: 'ok', data: pending })
     commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({
       status: 'ok', data: paths.map(path => {
-        if (path === pending[0]!.path) return { path, state: null, error: failure.message }
+        if (path === pending[0]!.path) return { path, state: null, error: failure.message, unavailableReason: 'missing' }
         if (path === pending[1]!.path) return { path, state: {}, error: null }
         const worktree = pending.find(row => row.path === path)
         if (worktree === undefined) throw new Error(`Missing fixture: ${path}`)
@@ -171,7 +171,7 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.length).toBeGreaterThan(1)
     await store.loadLazyWorktreeStatuses()
     expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
-    expect(store.worktreeRows[0]?.error).toEqual(failure)
+    expect(store.worktreeRows[0]?.error).toEqual({ code: 'worktree', message: WORKTREE_UNAVAILABLE_REASON_COPY.missing })
     expect(store.worktreeRows[1]?.error?.code).toBe('validation')
     expect(store.worktreeRows.slice(2).every(row => row.state !== null)).toBe(true)
   })

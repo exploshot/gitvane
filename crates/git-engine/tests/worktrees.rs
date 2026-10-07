@@ -905,6 +905,10 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
     }
     assert!(states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].state.is_none());
     assert!(states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].error.is_some());
+    assert_eq!(
+        states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].unavailable_reason,
+        Some(shared_types::WorktreeUnavailableReason::Missing)
+    );
 }
 
 #[test]

@@ -1503,13 +1503,17 @@ pub fn get_worktree_states(
                 None => Err(invalid_worktree(STATE_OPERATION, NO_MATCHING_WORKTREE)),
             };
             Ok(match result {
-                Ok(state) => {
-                    WorktreeStateRead { path: path.clone(), state: Some(state), error: None }
-                }
+                Ok(state) => WorktreeStateRead {
+                    path: path.clone(),
+                    state: Some(state),
+                    error: None,
+                    unavailable_reason: None,
+                },
                 Err(error) => WorktreeStateRead {
                     path: path.clone(),
                     state: None,
                     error: Some(error.to_string()),
+                    unavailable_reason: Some(worktree_unavailable_reason(Path::new(path))),
                 },
             })
         })

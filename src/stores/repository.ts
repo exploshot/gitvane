@@ -14,7 +14,7 @@ import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
 import type { HunkLineSelection } from '@/types/generated/bindings'
 import type { DiscardConfirmation, FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { commands } from '@/types/generated/bindings'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
@@ -57,8 +57,9 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[]): Promi
         return worktrees.map(worktree => ({ worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } }))
       }
       const worktree = requested.get(item.path)!
-      if (typeof item.error === 'string' && item.state === null) {
-        results.set(item.path, { worktree, state: null, error: { code: 'worktree', message: item.error } })
+      if (typeof item.error === 'string' && item.state === null
+        && (item.unavailableReason === 'missing' || item.unavailableReason === 'invalidRepository' || item.unavailableReason === 'permissionDenied')) {
+        results.set(item.path, { worktree, state: null, error: { code: 'worktree', message: WORKTREE_UNAVAILABLE_REASON_COPY[item.unavailableReason] } })
       } else if (isWorktreeState(item.state) && item.state.worktree.path === item.path && item.error === null) {
         results.set(item.path, { worktree, state: item.state, error: null })
       } else {

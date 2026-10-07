@@ -120,7 +120,7 @@ function seedWorktrees(records: readonly Worktree[]): void {
     status: 'ok', data: await Promise.all(paths.map(async path => {
       const result = await commands.getWorktreeState(repo, path)
       return result.status === 'error'
-        ? { path, state: null, error: result.error.message }
+        ? { path, state: null, error: result.error.message, unavailableReason: 'missing' }
         : { path, state: result.data, error: null }
     })),
   }))

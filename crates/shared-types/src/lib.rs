@@ -717,6 +717,9 @@ pub struct WorktreeStateRead {
     pub path: String,
     pub state: Option<WorktreeState>,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub unavailable_reason: Option<WorktreeUnavailableReason>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

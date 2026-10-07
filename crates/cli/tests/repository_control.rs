@@ -1,9 +1,14 @@
 use crate::common;
 use serde_json::Value;
 use shared_types::{AppSettings, BranchIntegrationDefault, RepositoryUnavailableReason};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
+
+#[cfg(unix)]
+const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
 
 fn gv(data: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -128,9 +133,66 @@ fn identity_worktree_state_and_human_output_are_available() {
     assert_eq!(unavailable["status"], "success", "{unavailable}");
     assert!(unavailable["result"][0]["state"].is_null());
     assert!(unavailable["result"][0]["error"].as_str().is_some());
+    assert_eq!(unavailable["result"][0]["unavailableReason"], "missing");
     let human = gv(data.path(), &["--repo", path, "repo", "state"]);
     assert!(human.status.success());
     assert!(String::from_utf8_lossy(&human.stdout).contains("available"));
+}
+
+#[test]
+fn unknown_worktree_paths_report_distinct_typed_unavailable_reasons() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let missing = data.path().join("missing");
+    let invalid = data.path().join("invalid");
+    std::fs::create_dir(&invalid).expect("invalid directory");
+    let paths = [missing.to_str().expect("missing path"), invalid.to_str().expect("invalid path")];
+    let result =
+        json(data.path(), &["--repo", path, "--json", "repo", "state", paths[0], paths[1]]);
+    assert_eq!(result["status"], "success", "{result}");
+    let reads = result["result"].as_array().expect("state reads");
+    assert_eq!(reads.len(), paths.len());
+    for (read, expected) in reads.iter().zip(["missing", "invalidRepository"]) {
+        assert!(read["state"].is_null());
+        assert!(read["error"].as_str().is_some());
+        assert_eq!(read["unavailableReason"], expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn inaccessible_worktree_path_reports_typed_permission_denied_reason() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let parent = data.path().join("inaccessible");
+    std::fs::create_dir(&parent).expect("parent directory");
+    let path = parent.join("worktree");
+    let permissions = std::fs::metadata(&parent).expect("parent metadata").permissions();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(UNREADABLE_DIRECTORY_MODE))
+        .expect("restrict directory");
+    let denied = matches!(
+        std::fs::metadata(&path),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied
+    );
+    let result = json(
+        data.path(),
+        &[
+            "--repo",
+            fixture.path.to_str().expect("repo path"),
+            "--json",
+            "repo",
+            "state",
+            path.to_str().expect("worktree path"),
+        ],
+    );
+    std::fs::set_permissions(&parent, permissions).expect("restore directory");
+    assert_eq!(result["status"], "success", "{result}");
+    assert!(result["result"][0]["state"].is_null());
+    assert_eq!(
+        result["result"][0]["unavailableReason"],
+        if denied { "permissionDenied" } else { "missing" }
+    );
 }
 
 #[test]
@@ -324,6 +386,37 @@ fn settings_save_and_reload_review_dependency_and_branch_values() {
     assert_eq!(store["status"], "success", "{store}");
     assert!(store["result"]["schemaVersion"].as_u64().is_some());
     assert_eq!(store["result"]["appSettingsRows"], 1);
+}
+
+#[test]
+fn settings_set_rejects_partial_top_level_and_nested_objects_without_resetting_saved_values() {
+    let data = tempfile::tempdir().expect("data");
+    let mut settings = AppSettings::default();
+    settings.review_order.global.maximum_symbol_fanout += 1;
+    settings.dependency_insights.online_scan_enabled = true;
+    settings.dependency_insights.offline_only = false;
+    settings.branch_integration.default_operation = BranchIntegrationDefault::Rebase;
+    let complete = serde_json::to_string(&settings).expect("complete settings");
+    let saved = json(data.path(), &["--json", "repo", "settings", "set", &complete]);
+    assert_eq!(saved["status"], "success", "{saved}");
+    let patches = [
+        serde_json::json!({"branchIntegration": {"defaultOperation": "merge"}}),
+        serde_json::json!({
+            "general": settings.general,
+            "appearance": settings.appearance,
+            "reviewOrder": settings.review_order,
+            "dependencyInsights": settings.dependency_insights,
+            "branchIntegration": {"defaultOperation": "merge"},
+        }),
+    ];
+    for patch in patches {
+        let encoded = serde_json::to_string(&patch).expect("partial settings");
+        let rejected = json(data.path(), &["--json", "repo", "settings", "set", &encoded]);
+        assert_eq!(rejected["status"], "failure", "{rejected}");
+        assert_eq!(rejected["code"], "validation");
+        let loaded = json(data.path(), &["--json", "repo", "settings", "show"]);
+        assert_eq!(loaded["result"], saved["result"]);
+    }
 }
 
 #[test]

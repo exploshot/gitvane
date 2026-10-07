@@ -8,6 +8,7 @@ import { effectScope, markRaw } from 'vue'
 import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
+import { WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { workingListScope } from '@/composables/useDiffTarget'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -345,14 +346,15 @@ describe('repository refresh reconciliation', () => {
     expect(store.refreshRevision).toBe(0)
   })
 
-  it('records unavailable worktree status explicitly instead of inventing a clean snapshot', async () => {
+  it.each(['missing', 'invalidRepository', 'permissionDenied'] as const)('records %s worktree unavailability from its typed reason', async (reason) => {
     const store = ready()
-    commands.getWorktreeStates.mockResolvedValue({ status: 'ok', data: [{ path: linked.path, state: null, error: 'Missing worktree' }] })
+    commands.getWorktreeStates.mockResolvedValue({ status: 'ok', data: [{ path: linked.path, state: null, error: 'untrusted diagnostic', unavailableReason: reason }] })
     expect(await store.refreshRepository()).toBe(true)
     expect(store.worktreeRows).toHaveLength(2)
     const failedRows = store.worktreeRows.filter(row => row.worktree.path !== repoPath)
     expect(failedRows.length).toBeGreaterThan(0)
-    expect(failedRows.every(row => row.state === null && row.error?.code === 'worktree')).toBe(true)
+    expect(failedRows.every(row => row.state === null && row.error?.code === 'worktree'
+      && row.error?.message === WORKTREE_UNAVAILABLE_REASON_COPY[reason])).toBe(true)
     expect(store.worktreeRows.find(row => row.worktree.path === repoPath)?.state?.status).toEqual(clean)
   })
 

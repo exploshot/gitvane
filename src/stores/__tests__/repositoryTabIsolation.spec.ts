@@ -102,7 +102,7 @@ function gatedRefresh(plans: Record<string, RefreshPlan>) {
     if (plan === undefined) return { status: 'error', error: { code: 'repo', message: repoPath } }
     return { status: 'ok', data: paths.map(path => {
       const worktree = plan.worktrees.find(candidate => candidate.path === path)
-      if (worktree === undefined) return { path, state: null, error: path }
+      if (worktree === undefined) return { path, state: null, error: path, unavailableReason: 'missing' }
       return { path, state: { worktree, isCurrent: path === repoPath, status: plan.status }, error: null }
     }) }
   })

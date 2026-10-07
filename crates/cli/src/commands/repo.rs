@@ -5,6 +5,7 @@ use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
+use serde_json::Value;
 use shared_errors::Error;
 use shared_types::{AppSettings, CommitIdentity, RepositoryEndpoint, RepositoryUnavailableReason};
 use std::path::PathBuf;
@@ -33,7 +34,7 @@ const STATE_ABOUT: &str = "Read one or more worktree states";
 const WATCH_ABOUT: &str = "Wait for a repository change";
 const GRANT_ABOUT: &str = "Inspect and revoke repository grants";
 const SETTINGS_ABOUT: &str = "Inspect and save application settings";
-const SETTINGS_INVALID: &str = "settings must be a valid AppSettings JSON object";
+const SETTINGS_INVALID: &str = "settings must be a complete AppSettings JSON object";
 const GRANT_REVOKED: &str = "grant record removed; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
 const GRANT_ABSENT: &str = "grant absent in store; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
 const AVAILABLE: &str = "available";
@@ -225,13 +226,32 @@ pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, F
                 Output::new(SETTINGS_SHOW_COMMAND, &settings, settings_text(&settings))
             }
             SettingsCommand::Set { settings } => {
-                let parsed: AppSettings = serde_json::from_str(&settings)
+                let value: Value = serde_json::from_str(&settings)
+                    .map_err(|_| Error::Validation { reason: SETTINGS_INVALID.to_owned() })?;
+                let expected = serde_json::to_value(AppSettings::default())
+                    .map_err(|_| Error::Validation { reason: SETTINGS_INVALID.to_owned() })?;
+                if !settings_fields_complete(&value, &expected) {
+                    return Err(Error::Validation { reason: SETTINGS_INVALID.to_owned() }.into());
+                }
+                let parsed: AppSettings = serde_json::from_value(value)
                     .map_err(|_| Error::Validation { reason: SETTINGS_INVALID.to_owned() })?;
                 operational_settings::save_app_settings(&store, &parsed)?;
                 Output::new(SETTINGS_SET_COMMAND, &parsed, settings_text(&parsed))
             }
         },
         _ => Err(result_mismatch("repo")),
+    }
+}
+
+fn settings_fields_complete(value: &Value, expected: &Value) -> bool {
+    match expected {
+        Value::Object(fields) => match value {
+            Value::Object(given) => fields.iter().all(|(key, expected_value)| {
+                given.get(key).is_some_and(|value| settings_fields_complete(value, expected_value))
+            }),
+            _ => false,
+        },
+        _ => true,
     }
 }
 

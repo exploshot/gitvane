@@ -32,7 +32,7 @@ pub fn stage_local_check_git_revision(
         let source =
             Repository::open_bare(&path).map_err(|error| cache_error(&path, error.to_string()))?;
         let remote = source.find_remote(ORIGIN);
-        if !remote.is_ok_and(|remote| remote.url() == Some(source_url)) {
+        if !remote.is_ok_and(|remote| remote.url().is_ok_and(|url| url == source_url)) {
             continue;
         }
         if source.find_commit(oid).is_err() {
@@ -49,7 +49,7 @@ pub fn stage_local_check_git_revision(
         }
         .map_err(|error| cache_error(&target, error.to_string()))?;
         match staged.find_remote(ORIGIN) {
-            Ok(remote) if remote.url() == Some(source_url) => {}
+            Ok(remote) if remote.url().is_ok_and(|url| url == source_url) => {}
             Ok(_) => return Err(cache_error(&target, CACHE_MISSING)),
             Err(_) => {
                 staged
@@ -68,7 +68,7 @@ pub fn stage_local_check_git_revision(
             if reference.target() != Some(oid) {
                 continue;
             }
-            let name = reference.name().ok_or_else(|| cache_error(&path, CACHE_MISSING))?;
+            let name = reference.name().map_err(|error| cache_error(&path, error.to_string()))?;
             staged
                 .reference(name, oid, true, OPERATION)
                 .map_err(|error| cache_error(&target, error.to_string()))?;

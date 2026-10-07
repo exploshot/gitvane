@@ -1208,12 +1208,10 @@ impl DaemonReadBinding {
             && worker_repository_lease(&view)
             && (view.worktree_path.as_path() == admission.canonical()
                 || worker_owner_present(&admission)?)
+            && let Some(worker) = listed_worker(&admission)?
+            && worker.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
         {
-            if let Some(worker) = listed_worker(&admission)?
-                && worker.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
-            {
-                listed.push(worker);
-            }
+            listed.push(worker);
         }
         Ok(listed)
     }

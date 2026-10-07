@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
-import { prInboxFilterFromFields } from '@/stores/pullRequestInbox'
+import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
@@ -37,6 +37,7 @@ const rows = [
   inboxRow(13, { connectionId: 'gitlab|account-2', repositoryFullPath: 'group/sub/tools', repositoryRemoteId: 'remote-repository-3' }, 'Tool change'),
 ]
 const emptyRanking = { policyVersion: 1, evaluatedAt: 1, accounts: [], truncated: false, rows: [] }
+const SCROLL_TOP_PX = 44
 const statuses: PrInboxAccountStatus[] = [
   { connectionId: 'github|restored', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
   { connectionId: 'gitlab|restored', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
@@ -472,6 +473,51 @@ describe('GcPullRequestInbox', () => {
     const alerts = wrapper.findAll('[data-ui="pr-inbox.sync-error"]')
     expect(alerts).toHaveLength(1)
     expect(alerts.at(0)?.text()).toBe(PR_INBOX_COPY.syncFailed(PR_INBOX_COPY.operationFailed))
+  })
+
+  it('keeps the scroll container and offset during a background account-status refresh', async () => {
+    const wrapper = await mountInbox()
+    const container = wrapper.get<HTMLElement>('[data-ui="pr-inbox.scroll"]').element
+    container.scrollTop = SCROLL_TOP_PX
+    container.dispatchEvent(new Event('scroll'))
+    let finish!: (value: unknown) => void
+    mockCommands.listPullRequestInbox.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+
+    const refreshing = usePullRequestInboxStore().refreshAccountStatuses()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="pr-inbox.scroll"]').element).toBe(container)
+    expect(container.scrollTop).toBe(SCROLL_TOP_PX)
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(rows.length)
+    expect(wrapper.find('[data-ui="pr-inbox.load-error"]').exists()).toBe(false)
+
+    finish(ok(inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'failed', reason: 'authentication' } })])))
+    await refreshing
+    await flushPromises()
+    expect(wrapper.get('[data-ui="pr-inbox.scroll"]').element).toBe(container)
+    expect(container.scrollTop).toBe(SCROLL_TOP_PX)
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(rows.length)
+  })
+
+  it('keeps a persistence error visible after a successful account-status refresh', async () => {
+    const wrapper = await mountInbox()
+    const store = usePullRequestInboxStore()
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce({
+      status: 'error', error: { code: 'provider', message: 'Status unavailable' },
+    })
+
+    await store.refreshAccountStatuses()
+    await flushPromises()
+    expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
+    expect(wrapper.get('[data-ui="pr-inbox.error"]').text()).toBe(PR_INBOX_COPY.operationFailed)
+
+    mockCommands.setPrInboxLastUsedFilter.mockRejectedValueOnce(new Error('Persistence unavailable'))
+    await store.rememberFilter()
+    await store.refreshAccountStatuses()
+    await flushPromises()
+
+    expect(store.statusRefreshError).toBeNull()
+    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
+    expect(wrapper.get('[data-ui="pr-inbox.error"]').text()).toBe(PR_INBOX_COPY.operationFailed)
   })
 
   it('labels only provider update times, never the local fetch time', async () => {

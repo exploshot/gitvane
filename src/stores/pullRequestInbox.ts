@@ -61,6 +61,7 @@ interface PullRequestInboxState {
   nextPollAt: number
   pollIntervalMs: number
   error: string | null
+  statusRefreshError: string | null
   syncError: string | null
   unfilteredCounts: Record<PrInboxBucket, number> | null
   unfilteredAllCount: number | null
@@ -118,6 +119,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     nextPollAt: PR_INBOX_POLL.immediateAt,
     pollIntervalMs: PR_INBOX_POLL.floorMs,
     error: null,
+    statusRefreshError: null,
     syncError: null,
     unfilteredCounts: null,
     unfilteredAllCount: null,
@@ -315,6 +317,30 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         }
       } finally {
         if (generation === this.generation) this.loading = false
+      }
+    },
+    async refreshAccountStatuses(): Promise<void> {
+      const generation = this.generation
+      const bucket = this.bucket
+      const filter = this.filter
+      const buckets = bucket === null ? PR_INBOX_BUCKETS : [bucket]
+      if (buckets.some(selected => this.pages[selected] === null)) return
+      try {
+        const pages = await Promise.all(buckets.map(selected =>
+          listPullRequestInbox({ bucket: selected, filter, limit: PR_INBOX_COUNT_ONLY_LIMIT })))
+        if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
+        const nextPages = { ...this.pages }
+        for (const page of pages) {
+          const current = nextPages[page.bucket]
+          if (current === null) return
+          nextPages[page.bucket] = { ...current, accounts: page.accounts }
+        }
+        this.pages = nextPages
+        this.statusRefreshError = null
+      } catch (reason: unknown) {
+        if (generation !== this.generation || bucket !== this.bucket || filter !== this.filter) return
+        this.statusRefreshError = reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
+          ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
       }
     },
     async sweep(): Promise<void> {

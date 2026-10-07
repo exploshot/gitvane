@@ -11,6 +11,7 @@ import { PR_INBOX_CHANGED_EVENT, PR_INBOX_COPY, PR_INBOX_POLL } from '@/constant
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 
 type ChangedHandler = (event: { payload: unknown }) => void
 
@@ -19,7 +20,11 @@ const tauri = vi.hoisted(() => ({
   listen: vi.fn(),
   unlisten: vi.fn(),
 }))
-const mockCommands = vi.hoisted(() => ({ pollPullRequestInbox: vi.fn() }))
+const mockCommands = vi.hoisted(() => ({
+  pollPullRequestInbox: vi.fn(),
+  listPullRequestInbox: vi.fn(),
+  rankPullRequestInbox: vi.fn(),
+}))
 const dashboardApi = vi.hoisted(() => ({ listCachedPullRequests: vi.fn(), syncPullRequests: vi.fn() }))
 
 vi.mock('@tauri-apps/api/core', async (importOriginal) => ({ ...(await importOriginal<typeof import('@tauri-apps/api/core')>()), isTauri: tauri.isTauri }))
@@ -59,6 +64,8 @@ beforeEach(() => {
     return tauri.unlisten
   })
   mockCommands.pollPullRequestInbox.mockReset().mockResolvedValue(pollOutcome(false, PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond))
+  mockCommands.listPullRequestInbox.mockReset()
+  mockCommands.rankPullRequestInbox.mockReset()
   dashboardApi.listCachedPullRequests.mockReset().mockResolvedValue({
     items: [], page: 0, limit: 50, returned: 0, truncated: false,
     freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_INBOX_POLL.millisecondsPerSecond) },
@@ -271,7 +278,7 @@ describe('pull request inbox auto refresh', () => {
     emitChanged({ connectionIds: [OTHER_CONNECTION_ID], repositories: [] })
     await flushPromises()
 
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(3)
     finishPoll(pollOutcome(false, SECONDS_ABOVE_FLOOR))
     await flushPromises()
   })
@@ -297,12 +304,12 @@ describe('pull request inbox auto refresh', () => {
     tauri.isTauri.mockReturnValue(true)
     const { load } = await setup()
     expect(tauri.listen).toHaveBeenCalledTimes(1)
-    expect(load).toHaveBeenCalledTimes(0)
+    expect(load).toHaveBeenCalledTimes(1)
 
     mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(true, SECONDS_ABOVE_FLOOR))
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
 
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(2)
   })
 
   it('reloads and syncs once when a poll emits its changed event before returning', async () => {
@@ -342,7 +349,7 @@ describe('pull request inbox auto refresh', () => {
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
     await flushPromises()
 
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(2)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
@@ -379,7 +386,7 @@ describe('pull request inbox auto refresh', () => {
     emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
     await flushPromises()
 
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(2)
   })
 
   it('reloads the selected view and its match count when an inbox change arrives', async () => {
@@ -394,7 +401,7 @@ describe('pull request inbox auto refresh', () => {
 
     emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
 
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(2)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
@@ -457,18 +464,44 @@ describe('pull request inbox auto refresh', () => {
 
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
 
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(2)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
 
-  it('reloads zero times for a quiet sweep', async () => {
+  it('shows a failed provider account after an unchanged poll without replacing its cached rows', async () => {
+    const { store, load } = await setup()
+    load.mockRestore()
+    const row = inboxRow(1)
+    const complete = inboxAccountStatus({ state: { kind: 'complete' } })
+    const failed = inboxAccountStatus({ state: { kind: 'failed', reason: 'authentication' } })
+    mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [row], [complete])))
+      .mockResolvedValueOnce(ok(inboxPage('authored', [row], [failed])))
+    mockCommands.rankPullRequestInbox.mockResolvedValue(ok({
+      policyVersion: 1, evaluatedAt: 1, rows: [], accounts: [], truncated: false,
+    }))
+    await store.load()
+    expect(store.accountStatuses[0]?.state.kind).toBe('complete')
+    expect(store.rows).toHaveLength(1)
+
+    mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(false, SECONDS_BELOW_FLOOR))
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(store.failedAccounts).toEqual([failed])
+    expect(store.rows).toEqual([row])
+  })
+
+  it('refreshes account status without reloading the inbox or dashboard for a quiet sweep', async () => {
     tauri.isTauri.mockReturnValue(true)
-    const { load, pinia } = await setup()
+    const { load, pinia, store } = await setup()
+    const refreshAccountStatuses = vi.spyOn(store, 'refreshAccountStatuses')
     const dashboard = usePullRequestDashboardStore(pinia)
     const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(refreshAccountStatuses).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
     expect(reload).toHaveBeenCalledTimes(0)
   })

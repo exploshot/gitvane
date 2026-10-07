@@ -27,21 +27,6 @@ const PUBLICATION_LOCK_RETRY: Duration = Duration::from_millis(10);
 
 pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
     let directory = worker_metadata_directory(admission)?;
-    let publication_descriptor = match openat(
-        &directory,
-        ADVISORY_LOCK,
-        OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(descriptor) => descriptor,
-        Err(Errno::NOENT) => return Ok(None),
-        Err(_) => return Err(unavailable()),
-    };
-    let publication_lock = File::from(publication_descriptor);
-    if !publication_lock.metadata().map_err(|_| unavailable())?.is_file() {
-        return Err(unavailable());
-    }
-    lock_publication(&publication_lock)?;
     let owner = match openat(
         &directory,
         OWNER_LOCK,
@@ -55,6 +40,23 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
     if !owner.metadata().map_err(|_| unavailable())?.is_file() {
         return Err(unavailable());
     }
+    match flock(&owner, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => return Ok(None),
+        Err(Errno::WOULDBLOCK) => {}
+        Err(_) => return Err(unavailable()),
+    }
+    let publication_descriptor = openat(
+        &directory,
+        ADVISORY_LOCK,
+        OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| unavailable())?;
+    let publication_lock = File::from(publication_descriptor);
+    if !publication_lock.metadata().map_err(|_| unavailable())?.is_file() {
+        return Err(unavailable());
+    }
+    lock_publication(&publication_lock)?;
     match flock(&owner, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => return Ok(None),
         Err(Errno::WOULDBLOCK) => {}

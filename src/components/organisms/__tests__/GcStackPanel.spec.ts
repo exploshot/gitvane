@@ -425,9 +425,14 @@ async function importPreviewPanel(preview: StackImportPreview) {
     ok(tool === GRAPHITE_TOOL ? preview : null),
   )
   const mounted = panel()
+  await vi.waitFor(() => {
+    expect(mounted.store.stateFor(repoPath).importDetection.kind).toBe('importable')
+    expect(mounted.store.stateFor(repoPath).importDetectionBusy).toBe(false)
+  })
   await flushPromises()
   await mounted.wrapper.get('[data-stack-open-import-preview]').trigger('click')
   await flushPromises()
+  expect(mounted.wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(true)
   return mounted
 }
 

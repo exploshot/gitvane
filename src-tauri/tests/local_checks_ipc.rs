@@ -840,12 +840,12 @@ async fn cancelling_local_check_command_stops_before_next_check() {
         .await
         .expect("first check started");
     running.abort();
+    assert!(running.await.expect_err("cancelled command").is_cancelled());
     {
         let (lock, wake) = &*release;
         *lock.lock().expect("release lock") = true;
         wake.notify_one();
     }
-    assert!(running.await.expect_err("cancelled command").is_cancelled());
     tokio::time::timeout(Duration::from_secs(COMMAND_WAIT_SECS), finished.notified())
         .await
         .expect("check worker finished");

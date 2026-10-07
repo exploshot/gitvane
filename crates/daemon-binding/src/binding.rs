@@ -96,6 +96,7 @@ const RANDOM_FAILED: &str = "remote authority identifier generation failed";
 const DUPLICATE_JOB: &str = "remote request is already executing";
 const CANCELLED: &str = "remote request was cancelled";
 const INDEX_JOIN_FAILED: &str = "remote history index did not stop";
+const LEASE_CONTROL_JOIN_FAILED: &str = "remote worker control did not finish";
 const WATCH_FAILED: &str = "remote watcher failed";
 const WATCH_RESTARTED: &str = "watcher repeatedly requested a restart";
 const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
@@ -2095,9 +2096,14 @@ impl ReadHandler for DaemonReadBinding {
             RepositoryOperation::LeaseControl(operation) => {
                 stop.checkpoint()?;
                 let bound = BoundRepository { session, grant };
-                return self
-                    .lease_control(&bound, operation, &stop)
-                    .map(RepositoryResult::LeaseControl);
+                let binding = self.clone();
+                return tokio::task::spawn_blocking(move || {
+                    let _operation_guard = operation_guard;
+                    binding.lease_control(&bound, operation, &stop)
+                })
+                .await
+                .map_err(|_| refusal(LEASE_CONTROL_JOIN_FAILED))?
+                .map(RepositoryResult::LeaseControl);
             }
             RepositoryOperation::WorkerControl(operation) => {
                 stop.checkpoint()?;

@@ -1017,6 +1017,7 @@ dependencies = [
  "git2",
  "gitvane-core",
  "providers-remote",
+ "rustix",
  "serde",
  "shared-errors",
  "shared-types",

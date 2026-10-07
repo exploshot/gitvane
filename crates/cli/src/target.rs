@@ -3,7 +3,7 @@ use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
-use gitvane_core::conflict_host::HostClient;
+use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::{Error, RemoteProtocolRefusal};
@@ -721,11 +721,16 @@ impl Local {
             let status = host
                 .commit_index_progress(self.path.clone(), snapshot.clone())
                 .await
-                .map_err(|_| history_progress_unavailable())?;
+                .map_err(|error| match error {
+                    HostDispatchError::Unavailable(_) => history_progress_unavailable(),
+                    HostDispatchError::Failure(failure) => Failure::Host {
+                        code: failure.code,
+                        class: failure.class.into(),
+                        message: failure.message,
+                    },
+                })?;
             let result = ReadResult::CommitIndexProgress(status);
-            result
-                .validate_indexed_history(&operation)
-                .map_err(|_| history_progress_unavailable())?;
+            result.validate_indexed_history(&operation)?;
             return Ok(result);
         }
         if matches!(&operation, ReadOperation::CommitIndexStatus { .. }) {

@@ -836,6 +836,10 @@ impl HistoryIndexService {
         }
     }
 
+    pub fn scheduler(&self) -> GitScheduler {
+        self.scheduler.clone()
+    }
+
     fn validate(&self, admission: &HistoryAdmission) -> Result<()> {
         if self.stopped.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));

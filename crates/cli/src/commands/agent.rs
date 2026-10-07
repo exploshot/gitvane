@@ -237,7 +237,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
     }
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
-    match &command {
+    let queued_cancel = match &command {
         RunCommand::Resume { run_id, .. } => {
             admit_run(local, store.as_ref(), run_id_value(run_id.clone())?).await?;
             return Err(host_unavailable());
@@ -250,9 +250,10 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
             {
                 return Err(host_unavailable());
             }
+            Some(record)
         }
-        _ => {}
-    }
+        _ => None,
+    };
     let registry = store.load_configured_account_registry()?;
     let leases = agents::LeaseService::new(
         DEFAULT_RUN_CAPACITY,
@@ -279,7 +280,36 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         )?
     }
     .with_history_root(root.clone());
+    if let (Some(record), RunCommand::Cancel { revision, .. }) = (queued_cancel, &command) {
+        let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
+        return run_output(CANCEL_COMMAND, &run);
+    }
     run_with_services(command, local, store, root, &services).await
+}
+
+pub async fn cancel_headless_queued(
+    record: store::AgentRunRecord,
+    store: &SqlStore,
+    services: &RunServices,
+    revision: u64,
+) -> Result<AgentRun, Failure> {
+    if record.run.state != RunState::Queued || record.owner_instance_id.is_some() {
+        return Err(host_unavailable());
+    }
+    let run_id = record.run.run_id;
+    match services.cancel(run_id, revision).await {
+        Ok(run) => Ok(run),
+        Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
+        | Err(error @ Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+            let current = store.get_agent_run(run_id).await?;
+            if current.owner_instance_id.is_some() {
+                Err(host_unavailable())
+            } else {
+                Err(error.into())
+            }
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub async fn run_with_services(
@@ -368,7 +398,10 @@ pub async fn run_with_services(
         }
         RunCommand::Author { run_id } => {
             let run_id = run_id_value(run_id)?;
-            admit_run(local, store.as_ref(), run_id).await?;
+            let record = store.get_agent_run(run_id).await?;
+            if Path::new(&record.run.repository_id) != local.common_directory() {
+                return Err(Error::RepositoryNotInSession { path: None }.into());
+            }
             let artifact = services.get_author_artifact(run_id).await?;
             bounded_output(AUTHOR_COMMAND, &artifact, field(&format!("{artifact:?}")))
         }

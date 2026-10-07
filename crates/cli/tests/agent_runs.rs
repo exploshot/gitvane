@@ -10,7 +10,9 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use gitvane_cli::{
     Cli,
-    commands::agent::{ModelCommand, RunCommand, model_with_store, run_with_services},
+    commands::agent::{
+        ModelCommand, RunCommand, cancel_headless_queued, model_with_store, run_with_services,
+    },
     target::Local,
 };
 use shared_types::account_registry::{
@@ -29,6 +31,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use store::{open_app_sql_store, open_peer_sql_store};
+use workspace_runtime::agent_author::{AuthorArtifact, AuthorArtifactUnavailableReason};
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
@@ -66,6 +69,9 @@ const PAGED_ARTIFACT_RUN_SEED: u8 = 42;
 const LIVE_OWNER_RUN_SEED: u8 = 43;
 const QUEUED_CANCEL_RUN_SEED: u8 = 44;
 const NO_ACCOUNTS_RUN_SEED: u8 = 45;
+const UNAVAILABLE_AUTHOR_RUN_SEED: u8 = 46;
+const CLAIMED_CANCEL_RUN_SEED: u8 = 47;
+const MOVED_REPOSITORY: &str = "moved-repository";
 
 struct RunFixture {
     repository: common::Fixture,
@@ -511,6 +517,64 @@ async fn run_scoped_commands_refuse_another_repository_before_read_or_control() 
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_failure(&reply, "repository_not_in_session", "refused");
     assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run, queued);
+}
+
+#[tokio::test]
+async fn author_returns_repository_unavailable_after_selected_repository_disappears() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([UNAVAILABLE_AUTHOR_RUN_SEED; 16]);
+    fixture.services.admit_queued_for_test(request_for(&fixture, run_id)).await.unwrap();
+    std::fs::rename(
+        &fixture.repository.path,
+        fixture.repository.temp.path().join(MOVED_REPOSITORY),
+    )
+    .unwrap();
+    let output = run_command(&fixture, RunCommand::Author { run_id: run_id.to_hex() }).await;
+    let artifact: AuthorArtifact = serde_json::from_value(output.result).unwrap();
+    assert_eq!(
+        artifact,
+        AuthorArtifact::Unavailable {
+            reason: AuthorArtifactUnavailableReason::RepositoryUnavailable,
+        }
+    );
+}
+
+#[tokio::test]
+async fn headless_cancel_maps_foreign_claim_conflicts_to_host_unavailable() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([CLAIMED_CANCEL_RUN_SEED; 16]);
+    let queued =
+        fixture.services.admit_queued_for_test(request_for(&fixture, run_id)).await.unwrap();
+    let admitted = fixture.store.get_agent_run(run_id).await.unwrap();
+    assert_eq!(admitted.run.state, RunState::Queued);
+    assert!(admitted.owner_instance_id.is_none());
+    let running = fixture.services.submit(request_for(&fixture, run_id)).await.unwrap();
+    assert_eq!(running.state, RunState::Running);
+    assert!(fixture.store.get_agent_run(run_id).await.unwrap().owner_instance_id.is_some());
+    let headless = RunServices::new_isolated_no_accounts(
+        fixture.local.scope(),
+        Arc::clone(&fixture.store),
+        GitScheduler::default(),
+        Arc::new(
+            agents::LeaseService::new(
+                DEFAULT_RUN_CAPACITY,
+                Arc::new(agents::SystemLeaseClock::default()),
+            )
+            .unwrap(),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        RunLaunchConfig::from_host_environment(),
+    )
+    .unwrap();
+    for revision in [queued.revision, running.revision] {
+        let error =
+            cancel_headless_queued(admitted.clone(), fixture.store.as_ref(), &headless, revision)
+                .await
+                .unwrap_err();
+        assert_eq!(error.code(), "agent_run_isolation_unavailable");
+        assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run, running);
+    }
+    fixture.services.cancel(run_id, running.revision).await.unwrap();
 }
 
 #[tokio::test]

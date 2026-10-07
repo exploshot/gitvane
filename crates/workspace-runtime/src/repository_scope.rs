@@ -914,6 +914,11 @@ impl RepositoryAdmission {
     pub fn identity(&self) -> &RepositoryIdentity {
         &self.grant.identity
     }
+    pub fn same_grant(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.authority, &other.authority)
+            && self.grant == other.grant
+            && self.canonical == other.canonical
+    }
     pub fn common(&self) -> &Path {
         self.metadata.common()
     }

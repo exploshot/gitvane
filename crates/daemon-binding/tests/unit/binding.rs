@@ -1979,3 +1979,76 @@ async fn remote_job_identity_survives_its_session_and_is_scoped_to_its_worktree(
         Err(Error::JobNotFound { .. })
     ));
 }
+
+#[tokio::test]
+async fn remote_job_control_refuses_missing_and_replaced_repository_admissions() {
+    for replaced in [false, true] {
+        let (root, _, _, binding) = fixture();
+        let origin = welcome("job-admission-origin-session");
+        binding.session_opened(&origin).unwrap();
+        let grant = binding.grant_repository(&origin.session_id, root.path()).await.unwrap();
+        assert!(matches!(
+            binding.execute(request(&origin, grant.clone(), 31), Cancellation::default()).await,
+            Ok(RepositoryResult::Read(_))
+        ));
+        let job = job_id(&binding.session(&origin.session_id).unwrap(), "31");
+        std::fs::rename(root.path().join(".git"), root.path().join(".git-parked")).unwrap();
+        if replaced {
+            git2::Repository::init(root.path()).unwrap();
+        }
+        let mut progress = request(&origin, grant.clone(), 32);
+        progress.method = RpcMethod::RepositoryJobProgress;
+        progress.params = RepositoryOperation::JobProgress(job.clone());
+        assert!(matches!(
+            binding.execute(progress, Cancellation::default()).await,
+            Err(Error::RepositoryPathUnavailable { .. })
+        ));
+        let mut cancel = request(&origin, grant, 33);
+        cancel.method = RpcMethod::RepositoryJobCancel;
+        cancel.params = RepositoryOperation::JobCancel(JobCancelRequest {
+            job,
+            reason: JobCancellationReason::RequestedByUser,
+        });
+        assert!(matches!(
+            binding.execute(cancel, Cancellation::default()).await,
+            Err(Error::RepositoryPathUnavailable { .. })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn remote_job_control_refuses_a_new_grant_at_the_same_worktree_path() {
+    let (root, scope, _, binding) = fixture();
+    let origin = welcome("job-generation-origin-session");
+    binding.session_opened(&origin).unwrap();
+    let original = binding.grant_repository(&origin.session_id, root.path()).await.unwrap();
+    assert!(matches!(
+        binding.execute(request(&origin, original, 41), Cancellation::default()).await,
+        Ok(RepositoryResult::Read(_))
+    ));
+    let job = job_id(&binding.session(&origin.session_id).unwrap(), "41");
+    let identity = repository_identity_from_directory(root.path()).unwrap();
+    assert!(scope.remove(&identity).unwrap().is_some());
+    enroll(&scope, root.path());
+
+    let observer = welcome("job-generation-observer-session");
+    binding.session_opened(&observer).unwrap();
+    let replacement = binding.grant_repository(&observer.session_id, root.path()).await.unwrap();
+    let mut progress = request(&observer, replacement.clone(), 42);
+    progress.method = RpcMethod::RepositoryJobProgress;
+    progress.params = RepositoryOperation::JobProgress(job.clone());
+    assert!(matches!(
+        binding.execute(progress, Cancellation::default()).await,
+        Err(Error::JobNotFound { .. })
+    ));
+    let mut cancel = request(&observer, replacement, 43);
+    cancel.method = RpcMethod::RepositoryJobCancel;
+    cancel.params = RepositoryOperation::JobCancel(JobCancelRequest {
+        job,
+        reason: JobCancellationReason::RequestedByUser,
+    });
+    assert!(matches!(
+        binding.execute(cancel, Cancellation::default()).await,
+        Err(Error::JobNotFound { .. })
+    ));
+}

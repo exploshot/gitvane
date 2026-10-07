@@ -23,7 +23,7 @@ export type OpenRepositoryPathResult =
   | { status: 'pending' }
   | { status: 'unavailable'; error: IpcError | null }
 
-type SavedSelection = Pick<RepositoryTabState, 'selectedSha' | 'selectedPath' | 'historySelection'>
+type SavedSelection = Pick<RepositoryTabState, 'selectedSha' | 'selectedPath' | 'workingDiffPath' | 'historySelection'>
 type RetainedSelection = { repoPath: string; selection: SavedSelection; restoring: boolean }
 
 const savedSelections = new WeakMap<object, Map<TabId, RetainedSelection>>()
@@ -98,6 +98,7 @@ export function useRepositoryNavigation() {
     const selection = retained?.repoPath === repoPath ? retained.selection : opened || renewing ? {
       selectedSha: target.state.selectedSha,
       selectedPath: target.state.selectedPath,
+      workingDiffPath: target.state.workingDiffPath,
       historySelection: target.state.historySelection,
     } : null
     const resuming = opened || busy || renewing || selection !== null
@@ -118,6 +119,8 @@ export function useRepositoryNavigation() {
     if (saving !== null) saved.set(tabId, saving)
     const loadGeneration = target.handles.loadGeneration
     let retainSelection = false
+    let workingPending = false
+    let selectedPending = false
     let historyPending = false
     try {
       const loaded = await repository.loadRepository(repoPath, tabId)
@@ -202,63 +205,90 @@ export function useRepositoryNavigation() {
             }
             return null
           }
-          const selectedNode = selection.selectedSha === null ? null : await renewedNode(selection.selectedSha, restorableSelection)
-          const selectedTab = restorableSelection()
-          let restoreHistoryAllowed = selectedTab !== null
-          if (selectedNode !== null && selectedTab !== null) {
-            if (!selectedTab.state.commitGraph.some(node => node.sha === selectedNode.sha)) {
-              repository.rememberIndexedCommit(selectedNode, tabId)
-            }
-            const fileSelectionGeneration = selectedTab.handles.pathSelectionGeneration
-            await repository.selectCommit(selectedNode.sha, tabId)
-            const selected = repository.resolveTab(tabId)
-            if (selected === null || selected.state.selectedSha !== selectedNode.sha
-              || selected.handles.pathSelectionGeneration !== fileSelectionGeneration) restoreHistoryAllowed = false
-            if (selected !== null && selected.state.repoPath === repoPath && selected.state.loadState === 'ready'
-              && selected.handles.loadGeneration === restoredGeneration
-              && selected.handles.pathSelectionGeneration === fileSelectionGeneration
-              && selected.state.selectedSha === selectedNode.sha && selection.selectedPath !== null
-              && selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {
-              await repository.selectPath(selection.selectedPath, tabId)
-              if (repository.resolveTab(tabId)?.state.selectedPath !== selection.selectedPath) restoreHistoryAllowed = false
-            }
-          }
-          const historyTab = stillCurrent()
-          if (history?.repoPath === repoPath && historyTab !== null && restoreHistoryAllowed) {
-            const selectedSha = historyTab.state.selectedSha
-            const selectedPath = historyTab.state.selectedPath
-            const expectedHistory = historyTab.state.historySelection
-            const diffGeneration = historyTab.handles.commitDiffGeneration
-            const historyCurrent = () => {
+          if (selection.workingDiffPath !== null && stillCurrent() !== null) {
+            workingPending = true
+            void repository.loadDiff(false, tabId, selection.workingDiffPath).catch(reason => {
               const live = stillCurrent()
-              return live !== null && live.state.selectedSha === selectedSha && live.state.selectedPath === selectedPath
-                && live.state.historySelection === expectedHistory
-                && live.handles.commitDiffGeneration === diffGeneration ? live : null
+              if (live !== null) {
+                live.state.diffLoadState = 'error'
+                live.state.diffError = toIpcError(reason, SHELL_COPY.ipcFailed)
+              }
+            }).finally(() => {
+              workingPending = false
+              if (saving !== null && saved.get(tabId) === saving && !selectedPending && !historyPending) saved.delete(tabId)
+            })
+          }
+          const restoreSelected = async () => {
+            const selectedNode = selection.selectedSha === null ? null : await renewedNode(selection.selectedSha, restorableSelection)
+            const selectedTab = restorableSelection()
+            let restoreHistoryAllowed = selectedTab !== null
+            if (selectedNode !== null && selectedTab !== null) {
+              if (!selectedTab.state.commitGraph.some(node => node.sha === selectedNode.sha)) {
+                repository.rememberIndexedCommit(selectedNode, tabId)
+              }
+              const fileSelectionGeneration = selectedTab.handles.pathSelectionGeneration
+              await repository.selectCommit(selectedNode.sha, tabId)
+              const selected = repository.resolveTab(tabId)
+              if (selected === null || selected.state.selectedSha !== selectedNode.sha
+                || selected.handles.pathSelectionGeneration !== fileSelectionGeneration) restoreHistoryAllowed = false
+              if (selected !== null && selected.state.repoPath === repoPath && selected.state.loadState === 'ready'
+                && selected.handles.loadGeneration === restoredGeneration
+                && selected.handles.pathSelectionGeneration === fileSelectionGeneration
+                && selected.state.selectedSha === selectedNode.sha && selection.selectedPath !== null
+                && selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {
+                await repository.selectPath(selection.selectedPath, tabId)
+                if (repository.resolveTab(tabId)?.state.selectedPath !== selection.selectedPath) restoreHistoryAllowed = false
+              }
             }
-            const restoreHistory = async () => {
-              try {
+            const historyTab = stillCurrent()
+            if (history?.repoPath === repoPath && historyTab !== null && restoreHistoryAllowed) {
+              const selectedSha = historyTab.state.selectedSha
+              const selectedPath = historyTab.state.selectedPath
+              const expectedHistory = historyTab.state.historySelection
+              const diffGeneration = historyTab.handles.commitDiffGeneration
+              const historyCurrent = () => {
+                const live = stillCurrent()
+                return live !== null && live.state.selectedSha === selectedSha && live.state.selectedPath === selectedPath
+                  && live.state.historySelection === expectedHistory
+                  && live.handles.commitDiffGeneration === diffGeneration ? live : null
+              }
+              const restoreHistory = async () => {
                 const node = await renewedNode(history.sha, historyCurrent)
                 const live = historyCurrent()
                 if (node !== null && live !== null) {
                   live.state.historySelection = { ...history, loadGeneration: restoredGeneration, node }
                 }
-              } finally {
-                if (saving !== null && saved.get(tabId) === saving) saved.delete(tabId)
+              }
+              if (historyTab.state.commitGraph.some(node => node.sha === history.sha)) await restoreHistory()
+              else {
+                historyPending = true
+                void restoreHistory().catch(reason => {
+                  const live = historyCurrent()
+                  if (live !== null) live.state.commitIndexError = toIpcError(reason, SHELL_COPY.ipcFailed)
+                }).finally(() => {
+                  historyPending = false
+                  if (saving !== null && saved.get(tabId) === saving && !workingPending && !selectedPending) saved.delete(tabId)
+                })
               }
             }
-            if (historyTab.state.commitGraph.some(node => node.sha === history.sha)) await restoreHistory()
-            else {
-              historyPending = true
-              void restoreHistory()
-            }
           }
+          if (selection.selectedSha !== null && !reloaded.state.commitGraph.some(node => node.sha === selection.selectedSha)) {
+            selectedPending = true
+            void restoreSelected().catch(reason => {
+              const live = stillCurrent()
+              if (live !== null) live.state.commitDiffError = toIpcError(reason, SHELL_COPY.ipcFailed)
+            }).finally(() => {
+              selectedPending = false
+              if (saving !== null && saved.get(tabId) === saving && !workingPending && !historyPending) saved.delete(tabId)
+            })
+          } else await restoreSelected()
         }
       }
       const settled = repository.resolveTab(tabId)
       if (settled?.state.repoPath === repoPath && settled.state.loadState === 'ready') return { status: 'opened' }
       return { status: 'unavailable', error: settled?.state.repoPath === repoPath ? settled.state.error : null }
     } finally {
-      if (saving !== null && saved.get(tabId) === saving && !historyPending) {
+      if (saving !== null && saved.get(tabId) === saving && !workingPending && !selectedPending && !historyPending) {
         if (retainSelection) saving.restoring = false
         else saved.delete(tabId)
       }

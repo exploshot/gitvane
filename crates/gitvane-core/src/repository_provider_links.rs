@@ -13,6 +13,7 @@ use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, UnrecognizedRemote,
 };
+use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "repository_provider_link_clock";
@@ -679,6 +680,50 @@ pub fn checked_repository_link_discovery(
     repository_link_discovery(repo_path, canonical_git_dir)
 }
 
+pub fn checked_admitted_repository_link_discovery(
+    scope: &RepositoryScope,
+    admission: &RepositoryAdmission,
+    expected_git_dir: &Path,
+) -> shared_errors::Result<RepositoryLinkDiscovery> {
+    validate_relink_admission(scope, admission)?;
+    let discovery = admission.with_binding(|| {
+        let repo_path = admission.canonical();
+        let path = repo_path
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
+        let identity = git_engine::repository_identity(path)?;
+        checked_repository_link_discovery(repo_path, &identity, expected_git_dir)
+    });
+    validate_relink_admission(scope, admission)?;
+    discovery
+}
+
+pub fn checked_relink_repository_link_discovery(
+    scope: &RepositoryScope,
+    repo_path: &Path,
+    expected_git_dir: &Path,
+) -> shared_errors::Result<RepositoryLinkDiscovery> {
+    let admission = scope.admit(repo_path).map_err(|error| match error {
+        Error::Validation { .. } => {
+            Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() }
+        }
+        other => other,
+    })?;
+    checked_admitted_repository_link_discovery(scope, &admission, expected_git_dir)
+}
+
+fn validate_relink_admission(
+    scope: &RepositoryScope,
+    admission: &RepositoryAdmission,
+) -> shared_errors::Result<()> {
+    scope.validate_repository_admission(admission).map_err(|error| match error {
+        Error::Validation { .. } => {
+            Error::RepositoryPathUnavailable { path: admission.local().to_path_buf() }
+        }
+        other => other,
+    })
+}
+
 pub async fn resolve_forward_link_for_local(
     store: &store::SqlStore,
     repo_path: &Path,
@@ -1046,6 +1091,9 @@ async fn review_tab_link_validity(
                     false,
                 )),
                 Err(Error::Repo { .. } | Error::RepositoryNotFound { .. }) => Ok((false, false)),
+                Err(
+                    Error::RepositoryNotInSession { .. } | Error::RepositoryPathUnavailable { .. },
+                ) => Ok((false, true)),
                 Err(error) => Err(error),
             }
         }

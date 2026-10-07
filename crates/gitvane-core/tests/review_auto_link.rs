@@ -32,6 +32,8 @@ const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FAILED_DISCOVERY_OPERATION: &str = "test_review_tab_discovery";
 const FAILED_DISCOVERY_DETAIL: &str = "candidate remotes unavailable";
 const LINK_RACE_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_HTTPS_PORT: u16 = 443;
+const RELINK_TIMESTAMP: i64 = 2;
 
 struct TestReviewTabAdmission<F>(F);
 
@@ -84,6 +86,61 @@ impl ReviewTabRepositoryAdmission for ObservedReviewTabAdmission {
 
 struct FailingDiscoveryAdmission {
     failed_git_dir: String,
+}
+
+struct UnavailableRelinkAdmission;
+
+impl ReviewTabRepositoryAdmission for UnavailableRelinkAdmission {
+    fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
+        granted_worktree(git_dir)
+    }
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        Box::pin(
+            async move { repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir)) },
+        )
+    }
+
+    fn discover_for_relink(
+        &self,
+        repo_path: String,
+        _git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        Box::pin(async move {
+            Err(shared_errors::Error::RepositoryNotInSession {
+                path: Some(PathBuf::from(repo_path)),
+            })
+        })
+    }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        host: String,
+        port: u16,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(async move {
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &host,
+                port,
+                updated_at,
+            )
+            .await
+        })
+    }
 }
 
 struct RestoringGrantAdmission {
@@ -997,6 +1054,49 @@ async fn linked_clone_with_changed_remote_is_replaced_by_matching_clone() {
         .await
         .expect("replacement link lookup")
         .expect("replacement link");
+    assert_eq!(link.local_repository_id, replacement_id);
+}
+
+#[tokio::test]
+async fn relink_recheck_treats_lost_admission_as_unavailable() {
+    let (root, store, identity, provider_id) = fixture().await;
+    known_clone(&store, &root, "old", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "old").await;
+    let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
+    let original_link = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    let replacement = store
+        .find_repository(replacement_id.clone())
+        .await
+        .expect("replacement lookup")
+        .expect("replacement repository");
+    let provider_repository = store
+        .find_provider_repository(provider_id.clone())
+        .await
+        .expect("provider repository lookup")
+        .expect("provider repository");
+
+    persist_review_tab_link(
+        &store,
+        &UnavailableRelinkAdmission,
+        replacement,
+        provider_repository,
+        Some(original_link),
+        HOST,
+        DEFAULT_HTTPS_PORT,
+        RELINK_TIMESTAMP,
+    )
+    .await
+    .expect("relink succeeds after old admission disappears");
+
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("relinked lookup")
+        .expect("relinked repository");
     assert_eq!(link.local_repository_id, replacement_id);
 }
 

@@ -105,12 +105,12 @@ interface RepositoryRefreshEntry {
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
 const repositoryDiffReads = new WeakMap<object, ReturnType<typeof createLatestReadQueue<symbol>>>()
 const repositoryLoads = new WeakMap<object, Map<TabId, Promise<RepositoryLoadResult>>>()
-const worktreeLoads = new WeakMap<object, Map<string, Promise<void>>>()
+const worktreeLoads = new WeakMap<object, Map<string, Promise<Result<Worktree[], IpcError>>>>()
 
-function worktreeLoadEntries(store: object): Map<string, Promise<void>> {
+function worktreeLoadEntries(store: object): Map<string, Promise<Result<Worktree[], IpcError>>> {
   const existing = worktreeLoads.get(store)
   if (existing !== undefined) return existing
-  const created = new Map<string, Promise<void>>()
+  const created = new Map<string, Promise<Result<Worktree[], IpcError>>>()
   worktreeLoads.set(store, created)
   return created
 }
@@ -1125,17 +1125,17 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       const entries = worktreeLoadEntries(toRaw(this))
       const pending = entries.get(repoPath)
-      if (pending !== undefined) return pending
-      const result = this.performWorktreeLoad(scope, lazy)
+      if (pending !== undefined) return this.performWorktreeLoad(scope, lazy, pending)
+      const result = (async () => commands.listWorktrees(repoPath))()
       entries.set(repoPath, result)
       void result.then(() => {
         if (entries.get(repoPath) === result) entries.delete(repoPath)
       }, () => {
         if (entries.get(repoPath) === result) entries.delete(repoPath)
       })
-      return result
+      return this.performWorktreeLoad(scope, lazy, result)
     },
-    async performWorktreeLoad(scope: TabId | null, lazy: boolean): Promise<void> {
+    async performWorktreeLoad(scope: TabId | null, lazy: boolean, listing: Promise<Result<Worktree[], IpcError>>): Promise<void> {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       const repoPath = tab.state.repoPath
@@ -1150,7 +1150,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.worktreeLoadState = 'loading'
       try {
-        const result = await commands.listWorktrees(repoPath)
+        const result = await listing
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return
         if (result.status === 'error') {

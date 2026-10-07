@@ -125,7 +125,6 @@ export function useRepositoryNavigation() {
       return opened ? { status: 'opened' } : { status: 'pending' }
     }
     if (opened && !options.reloadGranted) {
-      forgetSelection(repository, tabId)
       return { status: 'opened' }
     }
     if (busy) return { status: 'pending' }
@@ -134,7 +133,7 @@ export function useRepositoryNavigation() {
       repoPath, selection, restoring: true, loading: true, applying: false, stop: null,
     }
     if (saving !== null) {
-      forgetSelection(repository, tabId)
+      if (retained?.repoPath === repoPath) retained.stop?.()
       saved.set(tabId, saving)
       saving.stop = watch(() => {
         const live = repository.resolveTab(tabId)
@@ -163,20 +162,17 @@ export function useRepositoryNavigation() {
       finally { saving.applying = false }
     }
     const loadGeneration = target.handles.loadGeneration
-    let retainSelection = false
     let workingPending = false
     let selectedPending = false
     let historyPending = false
     const settleSelection = () => {
       if (saving === null || saved.get(tabId) !== saving || workingPending || selectedPending || historyPending) return
-      if (retainSelection) saving.restoring = false
-      else forgetSelection(repository, tabId)
+      saving.restoring = false
     }
     try {
       const loaded = await repository.loadRepository(repoPath, tabId)
       if (saving !== null) saving.loading = false
       if (loaded.status === 'unavailable') {
-        retainSelection = true
         return loaded
       }
       const reloaded = repository.resolveTab(tabId)
@@ -206,7 +202,6 @@ export function useRepositoryNavigation() {
             const live = current()
             if (live !== null) {
               live.state.commitIndexError = error
-              retainSelection = true
             }
             lookupFailed = true
             return null

@@ -275,6 +275,51 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.getComponent(GcWorktreeManager).findAll('[data-worktree-path]')).toHaveLength(worktrees.length)
   })
 
+  it('waits for sibling states when the mounted sidebar starts the shared list before the manager', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.$patch({ repoPath: REPO_PATH, loadState: 'ready', status,
+      branchesLoaded: true, remoteEntriesLoaded: true })
+    let finishList: ((value: { status: 'ok'; data: Worktree[] }) => void) | undefined
+    let finishStates: ((value: { status: 'ok'; data: { path: string; state: WorktreeState; error: null }[] }) => void) | undefined
+    commands.listWorktrees.mockImplementationOnce(() => new Promise<{ status: 'ok'; data: Worktree[] }>(
+      resolve => { finishList = resolve },
+    ))
+    commands.getWorktreeStates.mockImplementationOnce(() => new Promise<{
+      status: 'ok'; data: { path: string; state: WorktreeState; error: null }[]
+    }>(resolve => { finishStates = resolve }))
+
+    const sidebar = mount(GcWorkspaceSidebar, {
+      props: { now: NOW }, global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    const manager = mount(GcWorktreeManager, {
+      global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    finishList?.({ status: 'ok', data: worktrees })
+    await flushPromises()
+
+    expect(commands.getWorktreeStates).toHaveBeenCalledOnce()
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(REPO_PATH, worktrees.map(worktree => worktree.path))
+    expect(store.worktreeLoadState).toBe('loading')
+    expect(manager.get('[role="status"]').text()).toBe(WORKTREE_COPY.loading)
+    expect(manager.findAll('[data-worktree-path]')).toHaveLength(0)
+
+    finishStates?.({ status: 'ok', data: worktrees.map(worktree => ({
+      path: worktree.path,
+      state: { worktree, isCurrent: worktree.path === REPO_PATH,
+        status: worktree.path === REPO_PATH ? status : linkedStatus },
+      error: null,
+    })) })
+    await flushPromises()
+
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows.every(row => row.state !== null)).toBe(true)
+    expect(sidebar.findAll(ui('explorer-worktree'))).toHaveLength(worktrees.length)
+    expect(manager.findAll('[data-worktree-path]')).toHaveLength(worktrees.length)
+  })
+
   it.each(['graph', 'branches'] as const)('keeps one list owner with both views mounted after a %s reload error', async failure => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)

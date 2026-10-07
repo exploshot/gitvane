@@ -33,10 +33,12 @@ class ProcessIdentity:
 
 
 class HostProcessOrphans(RuntimeError):
-    def __init__(self, processes):
+    def __init__(self, processes, group=None):
         self.processes = tuple(processes)
-        details = ', '.join(f'PID {process.pid}: {process.command}' for process in self.processes)
-        super().__init__(f'E2E host process orphans: {details}')
+        self.group = group
+        details = [f'process group {group} survived SIGKILL'] if group is not None else []
+        details.extend(f'PID {process.pid}: {process.command}' for process in self.processes)
+        super().__init__(f'E2E host process orphans: {", ".join(details)}')
 
 
 class Termination:
@@ -169,41 +171,15 @@ def wait_for_process_group(process, pgid, deadline):
         time.sleep(min(POLL_SECONDS, remaining))
 
 
-def signal_owned_processes(token, identities, signum):
-    for identity in identities:
-        current = scan_runner_processes(token)
-        if not any(process.pid == identity.pid and process.started == identity.started
-                   for process in current):
-            continue
-        try:
-            os.kill(identity.pid, signum)
-        except ProcessLookupError:
-            continue
-
-
-def wait_for_owned_processes(token, deadline):
-    while True:
-        remaining = scan_runner_processes(token)
-        remaining_seconds = deadline - time.monotonic()
-        if not remaining or remaining_seconds <= 0:
-            return remaining
-        time.sleep(min(POLL_SECONDS, remaining_seconds))
-
-
-def audit_host_processes(token):
+def audit_host_processes(token, remaining_group=None):
     orphans = scan_runner_processes(token)
-    if orphans:
-        signal_owned_processes(token, orphans, signal.SIGTERM)
-        orphans = wait_for_owned_processes(token, time.monotonic() + SHUTDOWN_SECONDS)
-    if orphans:
-        signal_owned_processes(token, orphans, signal.SIGKILL)
-        orphans = wait_for_owned_processes(token, time.monotonic() + SHUTDOWN_SECONDS)
-    if orphans:
-        raise HostProcessOrphans(orphans)
+    if orphans or remaining_group is not None:
+        raise HostProcessOrphans(orphans, remaining_group)
     return []
 
 
 def stop_app(process, pgid, token):
+    group_remains = False
     try:
         try:
             os.killpg(pgid, signal.SIGTERM)
@@ -214,7 +190,7 @@ def stop_app(process, pgid, token):
                 os.killpg(pgid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            wait_for_process_group(process, pgid, time.monotonic() + SHUTDOWN_SECONDS)
+            group_remains = wait_for_process_group(process, pgid, time.monotonic() + SHUTDOWN_SECONDS)
         process.wait(timeout=SHUTDOWN_SECONDS)
     finally:
-        audit_host_processes(token)
+        audit_host_processes(token, pgid if group_remains else None)

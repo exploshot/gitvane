@@ -28,6 +28,7 @@ providers-remote = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true }
+sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
@@ -37,14 +38,9 @@ workspace-runtime = { workspace = true }
 [dev-dependencies]
 git2 = { workspace = true }
 reqwest = { workspace = true }
-sha2 = { workspace = true }
 tempfile = { workspace = true }
 workspace-runtime = { workspace = true, features = ["lease-test-support"] }
 
 [[test]]
 name = "gitvane_cli_integration"
 path = "tests/cli/main.rs"
-
-[[test]]
-name = "stack_recovery"
-path = "tests/stack_recovery.rs"

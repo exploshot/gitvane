@@ -58,6 +58,8 @@ mod schema;
 mod show;
 #[path = "../stack.rs"]
 mod stack;
+#[path = "../stack_recovery.rs"]
+mod stack_recovery;
 #[path = "../stage.rs"]
 mod stage;
 #[path = "../stage_differential.rs"]

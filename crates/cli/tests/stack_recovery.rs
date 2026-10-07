@@ -1,9 +1,11 @@
-mod common;
-
-use common::{assert_failure, assert_success};
+use super::common;
+use super::common::{assert_failure, assert_success};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use shared_types::NewDroppedEntityChange;
+use shared_types::{
+    NewDroppedEntityChange, OverlapTruncated, OverlapUnavailable, OverlapUnavailableReason,
+    WorktreeOverlapReport,
+};
 use std::path::Path;
 use std::process::Command;
 
@@ -13,6 +15,10 @@ const DROPPED_TEXT: &str = "dropped body";
 const DROPPED_OPERATION: &str = "dropped-operation";
 const DROP_RECORDED_AT: i64 = 1_000;
 const IMPORT_PR_NUMBER: u64 = 7;
+const LARGE_IMPORT_STACKS: usize = 700;
+const PREVIOUS_TOKEN_MAX_BYTES: usize = 262_144;
+const BOUNDED_IMPORT_TOKEN_BYTES: usize = 256;
+const PROVIDER_CONNECTION_ID: &str = "github|https://api.github.com:443|1";
 
 fn invoke(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -116,6 +122,30 @@ fn recovery_reads_return_typed_json_and_human_summaries() {
     assert_eq!(exit, 0);
     assert_eq!(branches["result"]["data"].as_array().unwrap().len(), 1);
     assert_eq!(branches["result"]["data"][0]["branchName"], FEATURE_BRANCH);
+}
+
+#[test]
+fn overlap_human_output_names_unavailable_and_truncated_worktrees() {
+    let report = WorktreeOverlapReport {
+        generation: "fixture".to_owned(),
+        overlaps: Vec::new(),
+        unavailable: vec![OverlapUnavailable {
+            owner: "missing-worktree".to_owned(),
+            reason: OverlapUnavailableReason::Missing,
+        }],
+        truncated: vec![OverlapTruncated {
+            owner: "large-worktree".to_owned(),
+            files: true,
+            paths: vec!["src/main.rs".to_owned()],
+        }],
+    };
+    let rendered = gitvane_cli::views::stack::overlaps(&report);
+    assert!(rendered.contains("Unavailable worktrees"));
+    assert!(rendered.contains("missing-worktree"));
+    assert!(rendered.contains("Missing"));
+    assert!(rendered.contains("Truncated worktrees"));
+    assert!(rendered.contains("large-worktree"));
+    assert!(rendered.contains("src/main.rs"));
 }
 
 #[test]
@@ -363,6 +393,150 @@ fn import_preview_confirmation_and_stale_snapshot_are_enforced() {
         invoke(data.path(), &repository.path, &["stack", "import", "--confirm", token]);
     assert_ne!(exit, 0, "{stale}");
     assert_failure(&stale, "stack", "refused");
+}
+
+fn provider_import_fixture(
+    linked_account: bool,
+    oauth: bool,
+) -> (common::Fixture, tempfile::TempDir) {
+    use shared_types::provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderOAuthGrant,
+        ProviderOAuthGrantRecord, ProviderProfile, ProviderTokenKind,
+    };
+
+    let repository = common::repository();
+    repository.repo.remote("origin", "https://github.com/octo/fixture.git").unwrap();
+    let parent = repository.repo.find_commit(repository.head).unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    repository
+        .repo
+        .commit(Some("refs/heads/feature"), &signature, &signature, "feature", &tree, &[&parent])
+        .unwrap();
+    let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let document = json!({"schemaVersion": 1, "repository": "octo/fixture", "stacks": [{
+        "trunk": {"branch": trunk}, "branches": [{"branch": FEATURE_BRANCH,
+            "pullRequest": {"number": IMPORT_PR_NUMBER}}],
+    }]});
+    std::fs::write(repository.path.join(".git/gh-stack"), serde_json::to_vec(&document).unwrap())
+        .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(data.path()).unwrap();
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: PROVIDER_CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "tester".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: if oauth {
+            ProviderTokenKind::OAuth
+        } else {
+            ProviderTokenKind::PersonalAccess
+        },
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: oauth.then(|| ProviderOAuthGrantRecord {
+            grant: ProviderOAuthGrant::DeviceCode,
+            client_id: "fixture-client".to_owned(),
+            scopes: vec!["repo".to_owned()],
+            expires_at: None,
+            refreshable: true,
+        }),
+    };
+    store::put_provider_profile(&sql, &profile).unwrap();
+    if linked_account {
+        let scope = gitvane_core::provider_commands::profile_scope(&profile).unwrap();
+        let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
+            .reference()
+            .unwrap();
+        let registration = store::PullRequestCacheRegistration {
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").unwrap(),
+            origin: "https://github.com:443".to_owned(),
+            remote_account_id: "1".to_owned(),
+            credential_reference: store::CredentialReference::parse(&reference).unwrap(),
+            login: Some("tester".to_owned()),
+            remote_repository_id: "42".to_owned(),
+            display_name: "octo/fixture".to_owned(),
+            full_path: "octo/fixture".to_owned(),
+        };
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(sql.register_pull_request_cache(registration))
+            .unwrap();
+    }
+    drop(sql);
+    (repository, data)
+}
+
+fn assert_provider_unavailable_import(repository: &common::Fixture, data: &tempfile::TempDir) {
+    let (exit, preview) =
+        invoke(data.path(), &repository.path, &["stack", "import-preview", "gh-stack"]);
+    assert_eq!(exit, 0, "{preview}");
+    let token = preview["result"]["data"]["confirmationToken"].as_str().unwrap();
+    let (exit, imported) =
+        invoke(data.path(), &repository.path, &["stack", "import", "--confirm", token]);
+    assert_eq!(exit, 0, "{imported}");
+    assert_success(&imported, "stack.import", "import");
+    assert_eq!(imported["result"]["data"]["importedStacks"].as_array().unwrap().len(), 1);
+    let issues = imported["result"]["data"]["verificationIssues"].as_array().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["reason"], "providerUnavailable");
+}
+
+#[test]
+fn import_with_unlinked_connected_account_reports_provider_unavailable() {
+    let (repository, data) = provider_import_fixture(false, false);
+    assert_provider_unavailable_import(&repository, &data);
+}
+
+#[test]
+fn import_with_linked_oauth_account_without_headless_token_reports_provider_unavailable() {
+    let (repository, data) = provider_import_fixture(true, true);
+    assert_provider_unavailable_import(&repository, &data);
+}
+
+#[test]
+fn large_import_preview_has_bounded_token_and_can_be_confirmed() {
+    let repository = common::repository();
+    let data = tempfile::tempdir().unwrap();
+    drop(store::open_app_sql_store(data.path()).unwrap());
+    let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let commit = repository.repo.find_commit(repository.head).unwrap();
+    let mut stacks = Vec::new();
+    for index in 0..LARGE_IMPORT_STACKS {
+        let branch = format!("feature-{index}");
+        repository.repo.branch(&branch, &commit, false).unwrap();
+        stacks.push(json!({
+            "trunk": {"branch": trunk},
+            "branches": [{"branch": branch}],
+        }));
+    }
+    assert_eq!(stacks.len(), LARGE_IMPORT_STACKS);
+    let document = json!({"schemaVersion": 1, "stacks": stacks});
+    std::fs::write(repository.path.join(".git/gh-stack"), serde_json::to_vec(&document).unwrap())
+        .unwrap();
+    let (exit, preview) =
+        invoke(data.path(), &repository.path, &["stack", "import-preview", "gh-stack"]);
+    assert_eq!(exit, 0, "{preview}");
+    let payload = &preview["result"]["data"]["preview"];
+    assert_eq!(payload["stacks"].as_array().unwrap().len(), LARGE_IMPORT_STACKS);
+    assert!(serde_json::to_vec(payload).unwrap().len() > PREVIOUS_TOKEN_MAX_BYTES);
+    let token = preview["result"]["data"]["confirmationToken"].as_str().unwrap();
+    assert!(token.len() < BOUNDED_IMPORT_TOKEN_BYTES);
+    let (exit, imported) =
+        invoke(data.path(), &repository.path, &["stack", "import", "--confirm", token]);
+    assert_eq!(exit, 0, "{imported}");
+    assert_eq!(
+        imported["result"]["data"]["importedStacks"].as_array().unwrap().len(),
+        LARGE_IMPORT_STACKS
+    );
 }
 
 #[test]

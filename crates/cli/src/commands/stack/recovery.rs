@@ -10,11 +10,12 @@ use providers::contract::dto::ChangeRequest;
 use providers::contract::identity::{RepositoryIdentity, RepositoryLocator};
 use providers::transport::origin::InstanceOrigin;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use shared_types::{
     DroppedEntityChange, ForeignStackTool, StackBackupRestore, StackBranchSummary,
     StackCheckoutRefresh, StackEdge, StackImportOutcome, StackImportPreview, StackMembershipChoice,
-    StackMergeDetection, StackMergeProviderHint, StackNavigationView, StackProviderProjection,
-    WorktreeOverlapReport,
+    StackMergeDetection, StackMergeProviderHint, StackNavigationView, StackProvenance,
+    StackProviderProjection, WorktreeOverlapReport,
 };
 
 const OVERLAPS_COMMAND: &str = "stack.overlaps";
@@ -34,6 +35,8 @@ const REPARENT_COMMAND: &str = "stack.reparent";
 const REFRESH_RESTORE_COMMAND: &str = "stack.refresh-restore";
 const RESTORE_BACKUP_COMMAND: &str = "stack.restore-backup";
 const TOKEN_VERSION: u32 = 1;
+const IMPORT_TOKEN_VERSION: u32 = 2;
+const PREVIEW_DIGEST_TIMESTAMP: i64 = 0;
 const INVALID_CONFIRMATION: &str = "invalid stack recovery confirmation token";
 const STALE_CONFIRMATION: &str = "stack recovery confirmation no longer matches the repository";
 const INVALID_EDGE: &str = "invalid stack edge JSON";
@@ -41,41 +44,74 @@ const INVALID_CHOICES: &str = "invalid stack membership choices JSON";
 const RESTORE_POINT_MISSING: &str = "stack restore point is unavailable";
 const RESTORE_POINT_REFUSED: &str = "stack restore point is not restorable";
 const CONFIRMATION_LABEL: &str = "Confirmation token: ";
-const IMPORT_ACCOUNT_MISSING: &str = "no connected provider account is available for import";
+const IMPORT_SESSION_UNAVAILABLE: &str = "provider session is unavailable for import";
+const GH_STACK_TOOL_LABEL: &str = "gh-stack";
+const GRAPHITE_TOOL_LABEL: &str = "graphite";
+const GIT_BUTLER_TOOL_LABEL: &str = "git-butler";
 
 struct CliImportSource {
-    account: Option<shared_types::provider::ProviderAccountView>,
-    connection: Option<Arc<HeadlessConnection>>,
+    accounts: Vec<CliImportAccount>,
+}
+
+struct CliImportAccount {
+    account: StackImportProviderAccount,
+    session: ImportSession,
+}
+
+enum ImportSession {
+    Available(Arc<HeadlessConnection>),
+    Unavailable,
 }
 
 impl CliImportSource {
-    async fn open(local: &Local, store: &store::SqlStore) -> Result<Self, Failure> {
-        let linked = match crate::commands::pr::linked_account(store, local).await {
-            Ok(linked) => linked,
-            Err(Failure::Local(Error::RecordNotFound { table, .. }))
-                if table == store::PROVIDER_ACCOUNT_TABLE =>
-            {
-                return Ok(Self { account: None, connection: None });
-            }
-            Err(error) => return Err(error),
-        };
-        let token = TokenArgs::default().provider_token(&linked.profile)?;
-        let connection = Arc::new(linked.connect(token)?);
-        let account = shared_types::provider::ProviderAccountView::new(
-            linked.profile.account,
-            linked.account.id.as_str().to_owned(),
-        );
-        Ok(Self { account: Some(account), connection: Some(connection) })
+    async fn open(store: &store::SqlStore) -> Result<Self, Failure> {
+        let profiles = store::list_provider_profiles(store)?;
+        let mut accounts = Vec::new();
+        for profile in profiles.profiles {
+            let scope = gitvane_core::provider_commands::profile_scope(&profile)?;
+            let identity = gitvane_core::provider_adapter::scope_identity(&scope)?;
+            let record = store
+                .find_provider_account_by_natural_key(
+                    identity.provider_kind,
+                    identity.host,
+                    identity.origin.canonical(),
+                    identity.remote_account_id,
+                )
+                .await?;
+            let origin = InstanceOrigin::parse(&profile.account.web_origin)?;
+            let session = match &record {
+                Some(_) => match HeadlessConnection::open(&profile, None) {
+                    Ok(connection) => ImportSession::Available(Arc::new(connection)),
+                    Err(_) => ImportSession::Unavailable,
+                },
+                None => ImportSession::Unavailable,
+            };
+            accounts.push(CliImportAccount {
+                account: StackImportProviderAccount {
+                    connection_id: profile.account.connection_id,
+                    provider: profile.account.kind,
+                    account_id: record
+                        .map_or_else(String::new, |record| record.id.as_str().to_owned()),
+                    host: origin.host().to_owned(),
+                    origin_port: origin.port(),
+                },
+                session,
+            });
+        }
+        Ok(Self { accounts })
     }
 
     fn connection(&self, connection_id: &str) -> shared_errors::Result<&HeadlessConnection> {
-        match (&self.account, &self.connection) {
-            (Some(account), Some(connection)) if account.connection_id == connection_id => {
+        match self.accounts.iter().find(|entry| entry.account.connection_id == connection_id) {
+            Some(CliImportAccount { session: ImportSession::Available(connection), .. }) => {
                 Ok(connection.as_ref())
             }
-            _ => Err(Error::RecordNotFound {
+            Some(entry) => {
+                Err(Error::MissingCredential { host: entry.account.host.clone(), username: None })
+            }
+            None => Err(Error::RecordNotFound {
                 table: store::PROVIDER_ACCOUNT_TABLE,
-                detail: IMPORT_ACCOUNT_MISSING.to_owned(),
+                detail: IMPORT_SESSION_UNAVAILABLE.to_owned(),
             }),
         }
     }
@@ -83,21 +119,9 @@ impl CliImportSource {
 
 impl StackImportProviderSource for CliImportSource {
     fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
-        Box::pin(async move {
-            match &self.account {
-                Some(account) => {
-                    let origin = InstanceOrigin::parse(&account.web_origin)?;
-                    Ok(vec![StackImportProviderAccount {
-                        connection_id: account.connection_id.clone(),
-                        provider: account.kind,
-                        account_id: account.provider_account_id.clone(),
-                        host: origin.host().to_owned(),
-                        origin_port: origin.port(),
-                    }])
-                }
-                None => Ok(Vec::new()),
-            }
-        })
+        Box::pin(
+            async move { Ok(self.accounts.iter().map(|entry| entry.account.clone()).collect()) },
+        )
     }
 
     fn repository<'a>(
@@ -155,9 +179,8 @@ enum RecoveryResult {
 #[derive(Serialize, Deserialize)]
 struct ImportConfirmation {
     version: u32,
-    repository_identity: String,
     tool: ForeignStackTool,
-    preview: StackImportPreview,
+    preview_digest: String,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -200,6 +223,26 @@ fn encode<T: Serialize>(value: &T) -> Result<String, Failure> {
     })?))
 }
 
+fn preview_digest(
+    repository_identity: &str,
+    preview: &StackImportPreview,
+) -> Result<String, Failure> {
+    let mut stable = preview.clone();
+    for stack in &mut stable.stacks {
+        if let StackProvenance::Imported { record } = &mut stack.provenance {
+            record.imported_at_unix_ms = PREVIEW_DIGEST_TIMESTAMP;
+        }
+    }
+    let bytes = serde_json::to_vec(&stable).map_err(|error| Error::Validation {
+        reason: format!("{INVALID_CONFIRMATION}: {error}"),
+    })?;
+    let mut digest = Sha256::new();
+    digest.update(repository_identity.len().to_le_bytes());
+    digest.update(repository_identity.as_bytes());
+    digest.update(bytes);
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 fn decode<T: serde::de::DeserializeOwned>(token: &str) -> Result<T, Failure> {
     let bytes = URL_SAFE_NO_PAD
         .decode(token)
@@ -217,6 +260,15 @@ fn stale() -> Failure {
 
 fn stale_error() -> Error {
     Error::Validation { reason: STALE_CONFIRMATION.to_owned() }
+}
+
+fn stale_import(tool: ForeignStackTool) -> Failure {
+    let label = match tool {
+        ForeignStackTool::GhStack => GH_STACK_TOOL_LABEL,
+        ForeignStackTool::Graphite => GRAPHITE_TOOL_LABEL,
+        ForeignStackTool::GitButler => GIT_BUTLER_TOOL_LABEL,
+    };
+    Error::Stack { reason: StackRejection::ForeignStateChanged { tool: label.to_owned() } }.into()
 }
 
 fn identity(local: &Local) -> Result<String, Failure> {
@@ -257,14 +309,7 @@ pub async fn overlaps(local: &Local) -> Result<Output, Failure> {
             .assess_overlaps(&path, &worktrees, &stacks)
     })
     .await?;
-    let rows = report
-        .overlaps
-        .iter()
-        .map(|overlap| {
-            [sanitize(&overlap.left_owner), sanitize(&overlap.right_owner), sanitize(&overlap.path)]
-        })
-        .collect();
-    let text = table("Worktree overlaps", ["LEFT", "RIGHT", "PATH"], rows);
+    let text = views::stack::overlaps(&report);
     Output::new(OVERLAPS_COMMAND, &RecoveryResult::Overlaps(report), text)
 }
 
@@ -397,10 +442,9 @@ pub async fn import_preview(local: &Local, tool: ForeignToolArg) -> Result<Outpu
         .as_ref()
         .map(|preview| {
             encode(&ImportConfirmation {
-                version: TOKEN_VERSION,
-                repository_identity,
+                version: IMPORT_TOKEN_VERSION,
                 tool,
-                preview: preview.clone(),
+                preview_digest: preview_digest(&repository_identity, preview)?,
             })
         })
         .transpose()?;
@@ -425,32 +469,48 @@ pub async fn import(
     choices: Option<String>,
 ) -> Result<Output, Failure> {
     let confirmation: ImportConfirmation = decode(&confirm)?;
-    if confirmation.version != TOKEN_VERSION || confirmation.repository_identity != identity(local)?
-    {
+    if confirmation.version != IMPORT_TOKEN_VERSION {
         return Err(stale());
+    }
+    let store = open_store().await?;
+    let path = repo_path_string(local)?;
+    let tool = confirmation.tool;
+    let preview_store = Arc::clone(&store);
+    let identity_path = identity_path(local)?;
+    let preview = blocking(move || {
+        stack_commands::preview_stack_import_impl(
+            &STACK_SERVICES,
+            preview_store,
+            path,
+            tool,
+            identity_path,
+        )
+    })
+    .await?
+    .ok_or_else(|| stale_import(tool))?;
+    if preview_digest(&identity(local)?, &preview)? != confirmation.preview_digest {
+        return Err(stale_import(tool));
     }
     let choices: Vec<StackMembershipChoice> = match choices {
         Some(choices) => serde_json::from_str(&choices)
             .map_err(|error| Error::Validation { reason: format!("{INVALID_CHOICES}: {error}") })?,
-        None => confirmation.preview.membership_choices.clone(),
+        None => preview.membership_choices.clone(),
     };
-    let store = open_store().await?;
     let path = repo_path_string(local)?;
     let remotes = blocking(move || git_engine::list_remotes(&path)).await?;
-    let source = if confirmation.preview.binding_hints.is_empty() || remotes.is_empty() {
-        CliImportSource { account: None, connection: None }
+    let source = if preview.binding_hints.is_empty() || remotes.is_empty() {
+        CliImportSource { accounts: Vec::new() }
     } else {
-        CliImportSource::open(local, &store).await?
+        CliImportSource::open(&store).await?
     };
     let observations =
-        import_provider_observations(&source, &remotes, confirmation.tool, &confirmation.preview)
-            .await?;
+        import_provider_observations(&source, &remotes, confirmation.tool, &preview).await?;
     let outcome = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
             stack_commands::confirm_stack_import_impl(
                 StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 confirmation.tool,
-                confirmation.preview,
+                preview,
                 choices,
                 observations,
             )

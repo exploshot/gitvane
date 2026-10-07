@@ -5,8 +5,53 @@ use shared_types::provider::ProviderRequestState;
 use shared_types::{
     Stack, StackBackupRestore, StackNodePreviewVerdict, StackOperation, StackOperationState,
     StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus, StackStepState,
-    StackSubmissionAction, StackSubmissionPreview, StackSubmissionReceipt,
+    StackSubmissionAction, StackSubmissionPreview, StackSubmissionReceipt, WorktreeOverlapReport,
 };
+
+const OVERLAP_TITLE: &str = "Worktree overlaps";
+const OVERLAP_HEADERS: [&str; 3] = ["LEFT", "RIGHT", "PATH"];
+const OVERLAP_UNAVAILABLE_TITLE: &str = "Unavailable worktrees";
+const OVERLAP_UNAVAILABLE_HEADERS: [&str; 2] = ["WORKTREE", "REASON"];
+const OVERLAP_TRUNCATED_TITLE: &str = "Truncated worktrees";
+const OVERLAP_TRUNCATED_HEADERS: [&str; 3] = ["WORKTREE", "FILES", "PATHS"];
+
+pub fn overlaps(report: &WorktreeOverlapReport) -> String {
+    let rows = report
+        .overlaps
+        .iter()
+        .map(|overlap| {
+            [sanitize(&overlap.left_owner), sanitize(&overlap.right_owner), sanitize(&overlap.path)]
+        })
+        .collect();
+    let mut text = render_table(OVERLAP_TITLE, OVERLAP_HEADERS, rows);
+    if !report.unavailable.is_empty() {
+        let unavailable = report
+            .unavailable
+            .iter()
+            .map(|entry| [sanitize(&entry.owner), format!("{:?}", entry.reason)])
+            .collect();
+        text.push_str(&render_table(
+            OVERLAP_UNAVAILABLE_TITLE,
+            OVERLAP_UNAVAILABLE_HEADERS,
+            unavailable,
+        ));
+    }
+    if !report.truncated.is_empty() {
+        let truncated = report
+            .truncated
+            .iter()
+            .map(|entry| {
+                [
+                    sanitize(&entry.owner),
+                    entry.files.to_string(),
+                    entry.paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", "),
+                ]
+            })
+            .collect();
+        text.push_str(&render_table(OVERLAP_TRUNCATED_TITLE, OVERLAP_TRUNCATED_HEADERS, truncated));
+    }
+    text
+}
 
 const LIST_TITLE: &str = "Stacks";
 const LIST_HEADERS: [&str; 3] = ["ID", "TRUNK", "NODES"];

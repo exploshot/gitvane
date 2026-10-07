@@ -18,7 +18,6 @@ class AutoFastAcceptance(unittest.TestCase):
                                       str(auto_fast_full.REPOSITORY / 'dist/e2e/e2e_fixtures')))
         started = time.monotonic()
         result = auto_fast_full.run_fast(fixture.resolve(), app)
-        elapsed = time.monotonic() - started
         self.assertEqual(set(result['manifests']), set(auto_fast.EXPECTED_FIXTURES))
         self.assertEqual(len(result['manifests']), len(auto_fast.EXPECTED_FIXTURES))
         for scale, expected in auto_fast.EXPECTED_FIXTURES.items():
@@ -28,7 +27,7 @@ class AutoFastAcceptance(unittest.TestCase):
             self.assertEqual({key: manifest[key] for key in expected}, expected)
         self.assertEqual(result['ui']['selected'], list(auto_fast.EXPECTED_FIXTURES))
         self.assertLess(result['elapsedSeconds'], auto_fast_full.RUNTIME_BUDGET_SECONDS)
-        self.assertLess(elapsed, auto_fast_full.RUNTIME_BUDGET_SECONDS)
         self.assertEqual(result['orphans'], [])
         self.assertEqual(auto_fast_full.audit_container(
             result['containerName'], time.monotonic() + auto_fast_full.COMMAND_LIMIT_SECONDS), [])
+        self.assertLess(time.monotonic() - started, auto_fast_full.RUNTIME_BUDGET_SECONDS)

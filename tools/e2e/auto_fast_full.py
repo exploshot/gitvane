@@ -49,6 +49,14 @@ MAC_PS_IDENTITY_FIELDS = 7
 class ProcessIdentity:
     pid: int
     started: str
+    command: str = ''
+
+
+class HostProcessOrphans(RuntimeError):
+    def __init__(self, processes):
+        self.processes = tuple(processes)
+        details = ', '.join(f'PID {process.pid}: {process.command}' for process in self.processes)
+        super().__init__(f'E2E host process orphans: {details}')
 
 
 def command(argv, deadline, check=True):
@@ -201,6 +209,15 @@ def wait_for_bridge(bridge, token, process, deadline):
 
 
 def stop_app(process):
+    if sys.platform == 'darwin':
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=SHUTDOWN_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=SHUTDOWN_SECONDS)
+        return
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -321,7 +338,8 @@ def scan_runner_processes(token):
             parts = line.strip().split(maxsplit=MAC_PS_IDENTITY_FIELDS - 1)
             if len(parts) == MAC_PS_IDENTITY_FIELDS and parts[0].isdecimal() and int(parts[0]) != own_pid:
                 if assignment.search(parts[-1]):
-                    offenders.append(ProcessIdentity(int(parts[0]), ' '.join(parts[1:-1])))
+                    command_line = assignment.sub(f'{RUN_TOKEN_ENV}=<redacted>', parts[-1])
+                    offenders.append(ProcessIdentity(int(parts[0]), ' '.join(parts[1:-1]), command_line))
         return sorted(offenders)
     raise RuntimeError(f'unsupported host process audit platform: {sys.platform}')
 
@@ -344,15 +362,15 @@ def signal_runner_process(identity, token, signum):
         finally:
             os.close(descriptor)
         return
-    if identity not in scan_runner_processes(token):
-        return
-    try:
-        os.kill(identity.pid, signum)
-    except ProcessLookupError:
-        return
+    raise RuntimeError('identity-bound process signaling is unavailable on this host')
 
 
 def audit_host_processes(token, deadline):
+    if sys.platform == 'darwin':
+        orphans = scan_runner_processes(token)
+        if orphans:
+            raise HostProcessOrphans(orphans)
+        return []
     observed = set()
 
     def owned_processes():
@@ -382,8 +400,28 @@ def audit_host_processes(token, deadline):
 
 def remove_container(name, deadline):
     result = command(['docker', 'rm', '--force', name], deadline, check=False)
-    if result.returncode and result.stderr.strip() != f'Error response from daemon: No such container: {name}':
+    if not result.returncode:
+        return True
+    if result.stderr.strip() != f'Error response from daemon: No such container: {name}':
         raise RuntimeError(f'docker could not remove E2E container {name}: {result.stderr.strip()}')
+    return False
+
+
+def cleanup_container(name, deadline):
+    if remove_container(name, deadline):
+        return audit_container(name, deadline)
+    while time.monotonic() < deadline:
+        if audit_container(name, deadline):
+            remove_container(name, deadline)
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(POLL_SECONDS, remaining))
+    final_deadline = time.monotonic() + COMMAND_LIMIT_SECONDS
+    remaining = audit_container(name, final_deadline)
+    if remaining:
+        remove_container(name, final_deadline)
+        return audit_container(name, final_deadline)
+    return remaining
 
 
 def assert_acceptance(manifests, elapsed, orphans):
@@ -473,13 +511,12 @@ def run_fast_owned(fixture_binary, app_binary, image, termination, token):
                 cleanup_deadline = time.monotonic() + CLEANUP_BUDGET_SECONDS
                 try:
                     if launched:
-                        remove_container(name, cleanup_deadline)
-                finally:
-                    try:
+                        containers = cleanup_container(name, cleanup_deadline)
+                    else:
                         containers = audit_container(name, cleanup_deadline)
-                    finally:
-                        processes = audit_host_processes(token, cleanup_deadline)
-                    orphans = containers + processes
+                finally:
+                    processes = audit_host_processes(token, cleanup_deadline)
+                orphans = containers + processes
     elapsed = time.monotonic() - started
     assert_acceptance(manifests, elapsed, orphans)
     return {'containerName': name, 'manifests': manifests, 'ui': ui,

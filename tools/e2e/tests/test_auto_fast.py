@@ -31,6 +31,8 @@ SIGNAL_TEST_TIMEOUT_SECONDS = 5
 SIGNAL_TEST_POLL_SECONDS = 0.02
 FAKE_FIXTURE_DELAY_SECONDS = 0.2
 ELAPSED_TOLERANCE_SECONDS = 0.5
+LATE_CONTAINER_TEST_SECONDS = 0.03
+LATE_CONTAINER_POLL_SECONDS = 0.005
 FAKE_EXECUTABLE = '''import json
 import os
 import shutil
@@ -445,7 +447,8 @@ else:
                 with patch.object(auto_fast_full.subprocess, 'run',
                                   return_value=SimpleNamespace(stdout=output)) as process:
                     self.assertEqual(auto_fast_full.scan_runner_processes(token),
-                                     [auto_fast_full.ProcessIdentity(110, started)])
+                                     [auto_fast_full.ProcessIdentity(
+                                         110, started, 'app GITVANE_E2E_RUN_TOKEN=<redacted>')])
         self.assertNotIn(auto_fast_full.RUN_TOKEN_ENV, process.call_args.kwargs['env'])
         self.assertEqual(process.call_args.args[0][:2], ['ps', '-Ewwx'])
 
@@ -484,23 +487,37 @@ else:
         first = auto_fast_full.ProcessIdentity(42, 'first')
         second = auto_fast_full.ProcessIdentity(43, 'second')
         observed = [[first], [first, second], [first, second], [first, second], []]
-        with patch.object(auto_fast_full, 'scan_runner_processes', side_effect=observed):
-            with patch.object(auto_fast_full, 'SHUTDOWN_SECONDS', 0):
-                with patch.object(auto_fast_full, 'signal_runner_process') as send:
-                    orphans = auto_fast_full.audit_host_processes(token, time.monotonic() + 1)
+        with patch.object(auto_fast_full.sys, 'platform', 'linux'):
+            with patch.object(auto_fast_full, 'scan_runner_processes', side_effect=observed):
+                with patch.object(auto_fast_full, 'SHUTDOWN_SECONDS', 0):
+                    with patch.object(auto_fast_full, 'signal_runner_process') as send:
+                        orphans = auto_fast_full.audit_host_processes(token, time.monotonic() + 1)
         self.assertEqual(orphans, ['process:42', 'process:43'])
         self.assertEqual({call.args for call in send.call_args_list},
                          {(first, token, signal.SIGTERM), (second, token, signal.SIGTERM),
                           (first, token, signal.SIGKILL), (second, token, signal.SIGKILL)})
 
-    def test_reused_mac_pid_is_not_signaled_after_identity_changes(self):
+    def test_mac_process_audit_reports_pid_and_command_without_signaling(self):
         token = 'a' * (2 * auto_fast_full.RUN_TOKEN_BYTES)
-        original = auto_fast_full.ProcessIdentity(42, 'Wed Oct 7 12:00:00 2026')
-        replacement = auto_fast_full.ProcessIdentity(42, 'Wed Oct 7 12:00:01 2026')
+        orphan = auto_fast_full.ProcessIdentity(42, 'Wed Oct 7 12:00:00 2026', 'ssh -N example.test')
         with patch.object(auto_fast_full.sys, 'platform', 'darwin'):
-            with patch.object(auto_fast_full, 'scan_runner_processes', return_value=[replacement]):
+            with patch.object(auto_fast_full, 'scan_runner_processes', return_value=[orphan]):
                 with patch.object(auto_fast_full.os, 'kill') as kill:
-                    auto_fast_full.signal_runner_process(original, token, signal.SIGTERM)
+                    with patch.object(auto_fast_full.os, 'killpg') as killpg:
+                        with self.assertRaises(auto_fast_full.HostProcessOrphans) as caught:
+                            auto_fast_full.audit_host_processes(token, time.monotonic() + 1)
+        kill.assert_not_called()
+        killpg.assert_not_called()
+        self.assertEqual(caught.exception.processes, (orphan,))
+        self.assertIn('PID 42: ssh -N example.test', str(caught.exception))
+
+    def test_mac_scanned_pid_cannot_be_signaled_even_if_identity_still_matches(self):
+        identity = auto_fast_full.ProcessIdentity(42, 'Wed Oct 7 12:00:00 2026', 'ssh -N example.test')
+        with patch.object(auto_fast_full.sys, 'platform', 'darwin'):
+            with patch.object(auto_fast_full, 'scan_runner_processes', return_value=[identity]):
+                with patch.object(auto_fast_full.os, 'kill') as kill:
+                    with self.assertRaisesRegex(RuntimeError, 'identity-bound process signaling is unavailable'):
+                        auto_fast_full.signal_runner_process(identity, 'token', signal.SIGTERM)
         kill.assert_not_called()
 
     def test_linux_pidfd_rechecks_identity_and_signals_only_original_process(self):
@@ -529,17 +546,20 @@ else:
                         auto_fast_full.signal_runner_process(identity, 'token', signal.SIGTERM)
         kill.assert_not_called()
 
-    def test_runner_reports_detached_child_and_cleans_it(self):
+    def test_runner_reports_detached_child_and_respects_host_signal_boundary(self):
         with tempfile.TemporaryDirectory() as directory:
             environment, fixture, app, state = self.fake_runner(directory)
-            child_code = (
-                'import os, signal, sys; from pathlib import Path; '
-                'state=Path(os.environ["FAKE_E2E_STATE"]); '
-                'state.joinpath("child-token").write_text(os.environ["GITVANE_E2E_RUN_TOKEN"]); '
+            child_code = '\n'.join([
+                'import os, signal, sys, time',
+                'from pathlib import Path',
+                'state=Path(os.environ["FAKE_E2E_STATE"])',
+                'state.joinpath("child-token").write_text(os.environ["GITVANE_E2E_RUN_TOKEN"])',
                 'signal.signal(signal.SIGTERM, lambda *_: '
-                '(state.joinpath("detached-exited").write_text("yes"), sys.exit(0))); '
-                'signal.pause()'
-            )
+                '(state.joinpath("detached-exited").write_text("yes"), sys.exit(0)))',
+                'while not state.joinpath("release-detached").exists():',
+                f'    time.sleep({SIGNAL_TEST_POLL_SECONDS})',
+                'state.joinpath("detached-exited").write_text("yes")',
+            ])
             app.write_text(
                 f'#!{sys.executable}\nimport os, signal, subprocess, sys\nfrom pathlib import Path\n'
                 f'state = Path(os.environ["FAKE_E2E_STATE"])\n'
@@ -561,10 +581,22 @@ else:
                 with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
                     with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
                         with patch.object(auto_fast_full, 'wait_for_bridge', side_effect=wait_for_child):
-                            with self.assertRaisesRegex(RuntimeError, 'process:') as caught:
-                                auto_fast_full.run_fast(fixture, app)
-            self.assertIn(f'process:{(state / "detached").read_text()}', str(caught.exception))
+                            try:
+                                if sys.platform == 'darwin':
+                                    with self.assertRaises(auto_fast_full.HostProcessOrphans) as caught:
+                                        auto_fast_full.run_fast(fixture, app)
+                                    self.assertIn(f'PID {(state / "detached").read_text()}', str(caught.exception))
+                                    self.assertFalse((state / 'detached-exited').exists())
+                                else:
+                                    with self.assertRaisesRegex(RuntimeError, 'process:') as caught:
+                                        auto_fast_full.run_fast(fixture, app)
+                                    self.assertIn(f'process:{(state / "detached").read_text()}', str(caught.exception))
+                            finally:
+                                (state / 'release-detached').touch()
             self.assertEqual((state / 'child-token').read_text(), (state / 'detached-token').read_text())
+            deadline = time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS
+            while not (state / 'detached-exited').exists() and time.monotonic() < deadline:
+                time.sleep(SIGNAL_TEST_POLL_SECONDS)
             self.assertTrue((state / 'detached-exited').exists())
 
     def test_make_fast_target_quotes_app_binary_from_environment(self):
@@ -624,11 +656,68 @@ else:
         missing = SimpleNamespace(returncode=1, stderr=f'Error response from daemon: No such container: {name}')
         failed = SimpleNamespace(returncode=1, stderr='Docker daemon unavailable')
         with patch.object(auto_fast_full, 'command', return_value=missing) as command:
-            auto_fast_full.remove_container(name, 100)
+            self.assertFalse(auto_fast_full.remove_container(name, 100))
         command.assert_called_once_with(['docker', 'rm', '--force', name], 100, check=False)
         with patch.object(auto_fast_full, 'command', return_value=failed):
             with self.assertRaisesRegex(RuntimeError, 'Docker daemon unavailable'):
                 auto_fast_full.remove_container(name, 100)
+
+    def test_container_cleanup_removes_name_created_after_missing_remove(self):
+        name = 'gitvane-e2e-012345abcdef'
+        deadline = time.monotonic() + LATE_CONTAINER_TEST_SECONDS
+        audits = []
+
+        def audit(container, budget):
+            audits.append(container)
+            return [name] if len(audits) == 2 else []
+
+        with patch.object(auto_fast_full, 'remove_container', side_effect=[False, True]) as remove:
+            with patch.object(auto_fast_full, 'audit_container', side_effect=audit):
+                with patch.object(auto_fast_full, 'POLL_SECONDS', LATE_CONTAINER_POLL_SECONDS):
+                    self.assertEqual(auto_fast_full.cleanup_container(name, deadline), [])
+        self.assertEqual(remove.call_count, 2)
+        self.assertGreaterEqual(len(audits), 3)
+        self.assertGreaterEqual(time.monotonic(), deadline)
+
+    def test_container_cleanup_removes_name_first_seen_by_final_audit(self):
+        name = 'gitvane-e2e-012345abcdef'
+        deadline = time.monotonic() + LATE_CONTAINER_TEST_SECONDS
+        final_audits = []
+
+        def audit(container, budget):
+            if budget > deadline:
+                final_audits.append(container)
+                return [name] if len(final_audits) == 1 else []
+            return []
+
+        with patch.object(auto_fast_full, 'remove_container', side_effect=[False, True]) as remove:
+            with patch.object(auto_fast_full, 'audit_container', side_effect=audit):
+                with patch.object(auto_fast_full, 'POLL_SECONDS', LATE_CONTAINER_POLL_SECONDS):
+                    self.assertEqual(auto_fast_full.cleanup_container(name, deadline), [])
+        self.assertEqual(remove.call_count, 2)
+        self.assertEqual(len(final_audits), 2)
+
+    def test_acceptance_budget_includes_final_container_audit(self):
+        source = FULL_SOURCE.with_name('auto_fast_acceptance.py')
+        spec = importlib.util.spec_from_file_location('auto_fast_acceptance_regression', source)
+        acceptance = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(acceptance)
+        manifests = {name: {'scale': name, 'head': 'a' * 40, **fields}
+                     for name, fields in auto_fast.EXPECTED_FIXTURES.items()}
+        result = {'manifests': manifests, 'ui': {'selected': list(auto_fast.EXPECTED_FIXTURES)},
+                  'elapsedSeconds': auto_fast_full.RUNTIME_BUDGET_SECONDS - 1,
+                  'orphans': [], 'containerName': 'gitvane-e2e-012345abcdef'}
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / 'app'
+            app.touch(mode=0o700)
+            with patch.dict(os.environ, {'E2E_APP_BINARY': str(app)}):
+                with patch.object(acceptance.auto_fast_full, 'run_fast', return_value=result):
+                    with patch.object(acceptance.auto_fast_full, 'audit_container', return_value=[]):
+                        with patch.object(acceptance.time, 'monotonic', side_effect=[0, 59, 61]):
+                            with self.assertRaises(AssertionError):
+                                acceptance.AutoFastAcceptance(
+                                    'test_auto_fast_completes_both_scales_under_60_seconds'
+                                ).test_auto_fast_completes_both_scales_under_60_seconds()
 
     def test_fixture_ssh_pins_the_injected_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -870,21 +959,22 @@ else:
         process.wait.side_effect = wait
         bridge, connection, driver = self.fake_bridge()
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(auto_fast_full.os, 'killpg', side_effect=killpg):
-                with patch.object(auto_fast_full, 'command', return_value=SimpleNamespace(stdout='', returncode=0)) as command:
-                    with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
-                        with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
-                            with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process):
-                                with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
-                                    with self.assertRaises(SystemExit) as exited:
-                                        with auto_fast_full.termination_cleanup() as termination:
-                                            try:
-                                                auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
-                                                                      time.monotonic() + 1, termination)
-                                            finally:
-                                                auto_fast_full.remove_container(name, 100)
-                                                auto_fast_full.audit_container(name, 100)
-                                                calls.append('audit finished')
+            with patch.object(auto_fast_full.sys, 'platform', 'linux'):
+                with patch.object(auto_fast_full.os, 'killpg', side_effect=killpg):
+                    with patch.object(auto_fast_full, 'command', return_value=SimpleNamespace(stdout='', returncode=0)) as command:
+                        with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                            with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                                with patch.object(auto_fast_full.subprocess, 'Popen', return_value=process):
+                                    with patch.object(auto_fast_full, 'wait_for_bridge', return_value=(connection, driver)):
+                                        with self.assertRaises(SystemExit) as exited:
+                                            with auto_fast_full.termination_cleanup() as termination:
+                                                try:
+                                                    auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
+                                                                          time.monotonic() + 1, termination)
+                                                finally:
+                                                    auto_fast_full.remove_container(name, 100)
+                                                    auto_fast_full.audit_container(name, 100)
+                                                    calls.append('audit finished')
         self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
         self.assertEqual(calls, [signal.SIGTERM, 'wait entered', signal.SIGKILL,
                                  'wait entered', 0, 'audit finished'])
@@ -916,11 +1006,26 @@ else:
 
     def test_stop_app_accepts_group_exit_before_final_kill(self):
         process = Mock(pid=42)
-        with patch.object(auto_fast_full.os, 'killpg', side_effect=[None, None, ProcessLookupError]) as killpg:
-            auto_fast_full.stop_app(process)
+        with patch.object(auto_fast_full.sys, 'platform', 'linux'):
+            with patch.object(auto_fast_full.os, 'killpg', side_effect=[None, None, ProcessLookupError]) as killpg:
+                auto_fast_full.stop_app(process)
         process.wait.assert_called_once_with(timeout=auto_fast_full.SHUTDOWN_SECONDS)
         self.assertEqual([call.args[1] for call in killpg.call_args_list],
                          [signal.SIGTERM, 0, signal.SIGKILL])
+
+    def test_mac_stop_app_signals_only_live_popen_handle(self):
+        process = Mock(pid=42)
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired('app', auto_fast_full.SHUTDOWN_SECONDS), 0]
+        with patch.object(auto_fast_full.sys, 'platform', 'darwin'):
+            with patch.object(auto_fast_full.os, 'killpg') as killpg:
+                with patch.object(auto_fast_full.os, 'kill') as kill:
+                    auto_fast_full.stop_app(process)
+        process.terminate.assert_called_once_with()
+        process.kill.assert_called_once_with()
+        self.assertEqual(process.wait.call_count, 2)
+        killpg.assert_not_called()
+        kill.assert_not_called()
 
     def test_sigterm_stops_started_app(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -65,9 +65,36 @@ host's nixpkgs repository and Linux fixture binary read only, snapshots at least
 processes and staging paths, then deletes the VM. Set `E2E_INCUS_SOURCE` and
 `E2E_INCUS_FIXTURE_BINARY` to absolute paths on the Incus host, alongside the
 Incus endpoint, public key, CA, certificate and key variables above.
-The fixture and UI probes remain separate checks. The full NGG-280 fast and
-scale acceptance targets still require release daemon push event timing,
-actual remote staging operations, and one runner that combines the checks.
+`make test-e2e-auto-scale` runs the Incus scale fixture check, boots a
+headless Ubuntu 24.04 QEMU VM with a cloud-init SSH key, checks release daemon
+push event timing, runs the debug UI scale seek, and audits guest processes,
+staging directories, and QEMU run state during teardown. It always attempts
+VM shutdown and the host audit after a failure. Set the Incus variables above,
+`E2E_SCALE_REPOSITORY` to a local million-commit repository,
+`E2E_APP_BINARY` to a Dagger-built debug QA MCP executable,
+`E2E_DAEMON_BUNDLE` to a release Linux daemon bundle, and `E2E_PUSH_PROBE` to
+an executable live push probe. The QEMU runner uses `tools/remote-vm/vm` and
+its pinned image, key injection, and SSH host key. It requires the matching
+QEMU, SSH, and cloud-init seed tools on the host.
+
+The push probe receives `GITVANE_LIVE_SSH_HOST`, `GITVANE_LIVE_SSH_PORT`,
+`GITVANE_LIVE_SSH_USER`, `GITVANE_LIVE_SSH_KEY`,
+`GITVANE_LIVE_SSH_KNOWN_HOSTS`, `GITVANE_LIVE_REPO_PATH`, and
+`GITVANE_LIVE_DAEMON_BUNDLE`. It must deploy and start that bundle's release
+daemon in the VM, push at least seven commits to the watched repository, wait
+for the matching client invalidation after each push, stop the daemon, and
+write one JSON object to stdout:
+
+```json
+{"profile":"release","daemonSha256":"<bundle sha256>","pushToEventMs":[100,101,102,103,104,105,106]}
+```
+
+The combined runner verifies the bundle manifest and digest, checks every
+sample is finite and at most 150 ms, and rejects missing or debug-profile
+measurements. The probe is supplied externally because the live VM timing
+measurement has not been run in this worktree. The Incus fixture, local UI
+repository, and QEMU push repository are independently provisioned; their
+checks do not imply that the debug UI opened the guest's repository.
 
 ## Guarded forge runs
 

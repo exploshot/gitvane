@@ -228,6 +228,36 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
   })
 
+  it.each(['graph', 'branches', 'repository'] as const)('issues one worktree list request when checkout %s reload fails', async failure => {
+    const { pinia, store } = mountSidebar(true)
+    useWorkspaceStore(pinia).openRepositoryTab(REPO_PATH)
+    await flushPromises()
+    commands.listWorktrees.mockClear()
+    const checkoutFeature = { ...feature, fullName: `refs/heads/${LINKED_BRANCH}` }
+    store.$patch({ branches: [head, checkoutFeature] })
+    commands.checkoutBranch.mockResolvedValue({
+      status: 'ok', data: { headOid: FEATURE_SHA, branchName: LINKED_BRANCH, refusalReason: null },
+    })
+    vi.spyOn(store, 'loadRepository').mockImplementation(async path => {
+      store.$patch({ repoPath: path, loadGeneration: store.loadGeneration + 1,
+        loadState: failure === 'repository' ? 'error' : 'ready',
+        graphLoadError: failure === 'graph' ? { code: 'git', message: 'Graph unavailable' } : null,
+        branchLoadError: failure === 'branches' ? { code: 'git', message: 'Branches unavailable' } : null,
+        worktreeRows: [], worktreeLoadState: 'idle' })
+      return failure === 'repository'
+        ? { status: 'unavailable', error: { code: 'repository_not_in_session', message: 'Repository unavailable' } }
+        : { status: 'ready' }
+    })
+
+    expect(await store.checkoutBranch(checkoutFeature.fullName)).toBe(false)
+    await flushPromises()
+
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
+    expect(store.branchCheckoutPending).toBe(false)
+    expect(store.worktreeLoadState).toBe('ready')
+  })
+
   it('puts each section action on its own header instead of a separate nav row or footer', async () => {
     const { wrapper } = mountSidebar(true)
     await flushPromises()

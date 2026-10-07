@@ -381,7 +381,7 @@ pub async fn run_global(
         let sql = sql_store()?;
         let service = provider_service(&sql)?;
         service.restore().await?;
-        let identity = service.connected_account_identity_from_connection(&connection_id).await?;
+        let identity = service.connected_account_identity_from_connection(connection_id).await?;
         let local = Local::open(
             repo_path.clone(),
             repo_path.clone(),
@@ -394,8 +394,8 @@ pub async fn run_global(
             &sql,
             &local,
             &identity,
-            &connection_id,
-            &remote_id,
+            connection_id,
+            remote_id,
             selected.as_ref().map(|selected| selected.common.as_path()),
         )
         .await;
@@ -410,12 +410,12 @@ pub async fn run_global(
         let sql = sql_store()?;
         let service = provider_service(&sql)?;
         service.restore().await?;
-        let identity = service.connected_account_identity_from_connection(&connection_id).await?;
+        let identity = service.connected_account_identity_from_connection(connection_id).await?;
         return resolve_review_tab_repository_scoped(
             &sql,
             &identity,
-            &connection_id,
-            &remote_id,
+            connection_id,
+            remote_id,
             selected.as_ref(),
         )
         .await;

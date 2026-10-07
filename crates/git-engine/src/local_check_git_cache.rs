@@ -5,7 +5,9 @@ use std::path::Path;
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 
-use crate::repository::open_local_check_cache_repository;
+use crate::repository::{
+    open_local_check_cache_repository, open_or_create_local_check_cache_repository,
+};
 
 const OPERATION: &str = "stage_local_check_git_revision";
 const CACHE_MISSING: &str = "locked Git revision is not in the local Cargo cache";
@@ -32,7 +34,7 @@ pub fn stage_local_check_git_revision(
             continue;
         }
         let source = open_local_check_cache_repository(&path)?;
-        source.attach_pinned_object_database()?;
+        source.attach_pinned_read_database()?;
         let remote = source.repository.find_remote(ORIGIN);
         if !remote.is_ok_and(|remote| remote.url().is_ok_and(|url| url == source_url)) {
             continue;
@@ -41,26 +43,18 @@ pub fn stage_local_check_git_revision(
             continue;
         }
         let name = path.file_name().ok_or_else(|| cache_error(&path, CACHE_MISSING))?;
-        let target = destination.join(name);
-        fs::create_dir_all(destination)
-            .map_err(|error| cache_error(destination, error.to_string()))?;
-        if !target.exists() {
-            Repository::init_bare(&target)
-                .map_err(|error| cache_error(&target, error.to_string()))?;
-        }
-        let staged = open_local_check_cache_repository(&target)?;
-        staged.attach_pinned_object_database()?;
+        let staged = open_or_create_local_check_cache_repository(destination, name)?;
         staged.verify()?;
         match staged.repository.find_remote(ORIGIN) {
             Ok(remote) if remote.url().is_ok_and(|url| url == source_url) => {}
-            Ok(_) => return Err(cache_error(&target, CACHE_MISSING)),
+            Ok(_) => return Err(cache_error(&staged.path, CACHE_MISSING)),
             Err(_) => staged.add_remote(source_url)?,
         }
         let mut seen = BTreeSet::new();
         let mut bytes = 0;
         copy_object(
             &source.repository,
-            &staged.repository,
+            &staged,
             oid,
             &mut seen,
             &mut bytes,
@@ -93,7 +87,7 @@ pub fn stage_local_check_git_revision(
 
 fn copy_object(
     source: &Repository,
-    destination: &Repository,
+    destination: &crate::repository::LocalCheckCacheRepository,
     oid: Oid,
     seen: &mut BTreeSet<String>,
     bytes: &mut u64,
@@ -160,13 +154,9 @@ fn copy_object(
         ObjectType::Blob => {}
         _ => return Err(cache_error(source.path(), CACHE_MISSING)),
     }
-    let target_odb =
-        destination.odb().map_err(|error| cache_error(destination.path(), error.to_string()))?;
-    let written = target_odb
-        .write(object.kind(), object.data())
-        .map_err(|error| cache_error(destination.path(), error.to_string()))?;
+    let written = destination.write_pinned_object(object.kind(), object.data())?;
     if written != oid {
-        return Err(cache_error(destination.path(), CACHE_MISSING));
+        return Err(cache_error(&destination.path, CACHE_MISSING));
     }
     Ok(())
 }

@@ -16,6 +16,7 @@ path = "src/bin/gitvane-structural-helper.rs"
 [dependencies]
 getrandom = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }
+flate2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 tempfile = { workspace = true }

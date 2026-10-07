@@ -20,6 +20,8 @@ const OBJECT_ID_DIRECTORY_HEX_LENGTH: usize = 2;
 #[cfg(unix)]
 const LOCAL_CHECK_PINNED_BLOB: &[u8] = b"pinned cache object";
 #[cfg(unix)]
+const LOCAL_CHECK_NEW_BLOB: &[u8] = b"new cache object";
+#[cfg(unix)]
 const LOCAL_CHECK_TEST_REF: &str = "refs/remotes/origin/HEAD";
 #[cfg(unix)]
 const LOCAL_CHECK_TEST_URL: &str = "file:///pinned-cache";
@@ -85,25 +87,57 @@ fn local_check_cache_open_refuses_a_symlink_swap_after_pin() {
 
 #[cfg(unix)]
 #[test]
-fn local_check_cache_staging_keeps_object_writes_pinned_and_ref_updates_guarded() {
+fn local_check_cache_init_writes_to_pinned_target_after_symlink_swap() {
+    let root = tempfile::tempdir().expect("cache root");
+    let destination = root.path().join("staged");
+    let target = destination.join("fixture-abcdef");
+    let displaced = root.path().join("displaced");
+    let outside = root.path().join("outside");
+    std::fs::create_dir(&outside).expect("outside directory");
+
+    let result = super::open_or_create_local_check_cache_repository_with(
+        &destination,
+        std::ffi::OsStr::new("fixture-abcdef"),
+        || {
+            std::fs::rename(&target, &displaced).expect("displace target");
+            std::os::unix::fs::symlink(&outside, &target).expect("redirect target");
+        },
+    );
+
+    assert!(matches!(
+        result,
+        Err(Error::Repo { operation, .. }) if operation == super::LOCAL_CHECK_CACHE_OPERATION
+    ));
+    assert_eq!(std::fs::read_dir(&outside).expect("outside entries").count(), 0);
+    assert!(displaced.join("HEAD").is_file());
+    assert!(displaced.join("config").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn local_check_cache_read_database_stays_pinned_and_ref_updates_guarded() {
     let root = tempfile::tempdir().expect("cache root");
     let cache = root.path().join("cache");
     let displaced = root.path().join("displaced");
     let outside = root.path().join("outside");
-    git2::Repository::init_bare(&cache).expect("cache repository");
+    let original = git2::Repository::init_bare(&cache).expect("cache repository");
     git2::Repository::init_bare(&outside).expect("outside repository");
+    let oid = original.blob(LOCAL_CHECK_PINNED_BLOB).expect("original blob");
     let guarded = super::open_local_check_cache_repository(&cache).expect("guarded repository");
-    guarded.attach_pinned_object_database().expect("pinned objects");
+    guarded.attach_pinned_read_database().expect("pinned objects");
 
     std::fs::rename(&cache, &displaced).expect("displace cache repository");
     std::os::unix::fs::symlink(&outside, &cache).expect("swap cache path");
 
-    let oid = guarded
-        .repository
-        .odb()
-        .expect("object database")
-        .write(git2::ObjectType::Blob, LOCAL_CHECK_PINNED_BLOB)
-        .expect("pinned object write");
+    assert!(guarded.repository.find_blob(oid).is_ok());
+    assert!(
+        guarded
+            .repository
+            .odb()
+            .expect("object database")
+            .write(git2::ObjectType::Blob, LOCAL_CHECK_NEW_BLOB)
+            .is_err()
+    );
     let original = git2::Repository::open_bare(&displaced).expect("original repository");
     let redirected = git2::Repository::open_bare(&outside).expect("redirected repository");
     assert!(original.find_blob(oid).is_ok());

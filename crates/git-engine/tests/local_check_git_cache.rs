@@ -145,3 +145,44 @@ fn staged_cache_refuses_symlinked_reference_directory() {
     assert!(result.is_err(), "redirected reference directory must be refused");
     assert!(outside_repository.find_reference("refs/remotes/origin/HEAD").is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn staged_cache_refuses_symlinked_object_fanout_before_writing() {
+    let root = tempfile::tempdir().expect("cache root");
+    let cache = root.path().join("cache");
+    let destination = root.path().join("staged");
+    fs::create_dir(&cache).expect("cache directory");
+    let source_path = cache.join("fixture-abcdef");
+    let source = Repository::init_bare(&source_path).expect("source repository");
+    source.remote("origin", SOURCE_URL).expect("source remote");
+    let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
+    let blob = source.blob(b"fanout target").expect("source blob");
+    let mut tree = source.treebuilder(None).expect("tree builder");
+    tree.insert("lib.rs", blob, 0o100644).expect("tree entry");
+    let tree = source.find_tree(tree.write().expect("tree id")).expect("tree");
+    let revision = source
+        .commit(Some("refs/remotes/origin/HEAD"), &signature, &signature, "source", &tree, &[])
+        .expect("source commit");
+    let target = destination.join("fixture-abcdef");
+    Repository::init_bare(&target).expect("staged repository");
+    let outside = root.path().join("outside");
+    fs::create_dir(&outside).expect("outside directory");
+    let blob_hex = blob.to_string();
+    let (prefix, suffix) = blob_hex.split_at(2);
+    std::os::unix::fs::symlink(&outside, target.join("objects").join(prefix))
+        .expect("fanout redirect");
+
+    let result = stage_local_check_git_revision(
+        &cache,
+        &destination,
+        SOURCE_URL,
+        &revision.to_string(),
+        MAX_OBJECTS,
+        MAX_BYTES,
+    );
+
+    assert!(result.is_err(), "redirected object fanout must be refused");
+    assert!(!outside.join(suffix).exists());
+    assert_eq!(fs::read_dir(&outside).expect("outside entries").count(), 0);
+}

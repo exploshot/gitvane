@@ -394,9 +394,10 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
 
 async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Failure> {
     let (name, operation) = match command {
-        RunCommand::Start { request } => {
-            (START_COMMAND, AgentRunOperation::Start(parse_payload(&request, REQUEST_INVALID)?))
-        }
+        RunCommand::Start { request } => (
+            START_COMMAND,
+            AgentRunOperation::Start(Box::new(parse_payload(&request, REQUEST_INVALID)?)),
+        ),
         RunCommand::Show { run_id } => {
             (SHOW_COMMAND, AgentRunOperation::Show { run_id: run_id_value(run_id)? })
         }

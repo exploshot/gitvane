@@ -57,10 +57,9 @@ pub fn configured_pool(
     Err(Error::AgentRun { reason: AgentRunError::Persistence })
 }
 
-pub fn initialize_model_pool(
-    store: &Arc<SqlStore>,
-    app_data_dir: &Path,
-) -> Result<(AccountRegistry, Option<Arc<AccountPool>>, Option<Arc<LaneDispatcher>>)> {
+pub type ModelPool = (AccountRegistry, Option<Arc<AccountPool>>, Option<Arc<LaneDispatcher>>);
+
+pub fn initialize_model_pool(store: &Arc<SqlStore>, app_data_dir: &Path) -> Result<ModelPool> {
     let (registry, pool) = configured_pool(store, |registry, revision| {
         AccountPool::new_durable_at_revision(
             registry,

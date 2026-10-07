@@ -638,6 +638,7 @@ where
     .await
 }
 
+#[expect(clippy::too_many_arguments, reason = "an admitted read carries its lane and checkpoint")]
 pub async fn execute_admitted_read_in_lane<F>(
     authority: ReadAuthority,
     scheduler: &GitScheduler,

@@ -12,7 +12,7 @@ pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentRunOperation {
-    Start(AgentRunRequest),
+    Start(Box<AgentRunRequest>),
     Show { run_id: AgentRunId },
     List { cursor: Option<String>, limit: u32 },
     Replay { since_sequence: u64 },
@@ -53,7 +53,7 @@ fn repository_path(admission: &RepositoryAdmission) -> Result<String> {
         .canonical()
         .to_str()
         .map(str::to_owned)
-        .ok_or_else(|| Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        .ok_or(Error::AgentRun { reason: AgentRunError::InvalidRequest })
 }
 
 async fn admitted_run(
@@ -78,7 +78,7 @@ pub async fn execute(
             if Path::new(&request.repository_path) != admission.canonical() {
                 return Err(refused());
             }
-            services.submit_external(request).await.map(AgentRunResult::Run)
+            services.submit_external(*request).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Show { run_id } => {
             admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)

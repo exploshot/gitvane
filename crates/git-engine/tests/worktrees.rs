@@ -915,6 +915,7 @@ fn remove_worktree_waits_for_repository_lease() {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(fixture.repo.commondir().join(CHECKOUT_LEASE_FILE))
         .unwrap();
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();

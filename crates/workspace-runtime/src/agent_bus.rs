@@ -660,17 +660,17 @@ impl BusService {
 
     fn notify(&self, recipient: &str) -> Result<()> {
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
-        if let Some(signal) = signals.recipients.get_mut(recipient) {
-            if !signal.revision.send_if_modified(|revision| {
+        if let Some(signal) = signals.recipients.get_mut(recipient)
+            && !signal.revision.send_if_modified(|revision| {
                 if let Some(next) = revision.checked_add(1) {
                     *revision = next;
                     true
                 } else {
                     false
                 }
-            }) {
-                return Err(storage_error());
-            }
+            })
+        {
+            return Err(storage_error());
         }
         Ok(())
     }

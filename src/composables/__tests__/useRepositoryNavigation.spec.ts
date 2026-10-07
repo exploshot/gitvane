@@ -12,12 +12,14 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
 import type { RepositoryTabViewRecord } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { WorktreeState } from '@/types/generated/bindings'
+import type { IpcError, WorktreeState } from '@/types/generated/bindings'
 
 const SLOW_REPO = '/repos/slow'
 const SECOND_REPO = '/repos/second'
 const PARENT_REPO_PATH = '/repos/parent'
 const LINKED_WORKTREE_PATH = '/Volumes/data/Development/next-git-gui-dashboard-workspace/.claude/worktrees/stash-backend'
+const ALTERNATE_FILE_PATH = 'alternate.ts'
+const INDEX_SNAPSHOT = 'renewed-index'
 
 function validWorktreeState(): WorktreeState {
   return {
@@ -197,6 +199,39 @@ describe('useRepositoryNavigation', () => {
     expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
     expect(shell.repositorySurface).toBe('rebase')
     expect(shell.managingWorktrees).toBe(true)
+  })
+
+  it('preserves a newer file choice while the restored commit diff is loading', async () => {
+    const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const alternateFile = { ...diffFile, oldPath: ALTERNATE_FILE_PATH, newPath: ALTERNATE_FILE_PATH }
+    repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+      selectedSha: childCommit.sha, selectedPath: diffFile.newPath })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, commitGraph: [childCommit] })
+      return { status: 'ready' }
+    })
+    const pendingDiff: { resolve: (() => void) | null } = { resolve: null }
+    vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, selectedPath: diffFile.newPath,
+        commitDiffFileSummaries: [diffFile, alternateFile] })
+      await new Promise<void>(resolve => { pendingDiff.resolve = resolve })
+    })
+    vi.spyOn(repository, 'hydrateDiffFile').mockResolvedValue(undefined)
+    const selectPath = vi.spyOn(repository, 'selectPath')
+
+    const opening = useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })
+    await vi.waitFor(() => expect(repository.selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
+    await repository.selectPath(ALTERNATE_FILE_PATH, tabId)
+    const finishDiff = pendingDiff.resolve
+    if (finishDiff === null) throw new Error('The commit diff must be pending')
+    finishDiff()
+    expect(await opening).toEqual({ status: 'opened' })
+
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe(ALTERNATE_FILE_PATH)
+    expect(selectPath).toHaveBeenCalledTimes(1)
   })
 
   it('restores validated selections and the worktree view when renewing a failed grant', async () => {
@@ -443,7 +478,41 @@ describe('useRepositoryNavigation', () => {
     expect(repository.selectedSha).toBeNull()
     expect(repository.selectedPath).toBeNull()
     expect(repository.historySelection).toBeNull()
+    expect(repository.commitIndexError).toBeNull()
   })
+
+  it.each(['status', 'position', 'range', 'rejection'] as const)(
+    'surfaces a %s index lookup failure after reload instead of treating the saved commit as absent',
+    async failure => {
+      useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+      const repository = useRepositoryStore()
+      const indexError: IpcError = { code: 'git', message: 'Index lookup failed' }
+      repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+        selectedSha: childCommit.sha })
+      vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+        repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+          selectedSha: null, commitGraph: [] })
+        return { status: 'ready' }
+      })
+      vi.spyOn(commands, 'getCommitIndexStatus').mockImplementation(async () => failure === 'status'
+        ? { status: 'error', error: indexError }
+        : { status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
+      vi.spyOn(commands, 'getCommitPosition').mockImplementation(async () => {
+        if (failure === 'rejection') throw new Error(indexError.message)
+        return failure === 'position' ? { status: 'error', error: indexError } : { status: 'ok', data: 0 }
+      })
+      vi.spyOn(commands, 'getCommitRange').mockImplementation(async () => failure === 'range'
+        ? { status: 'error', error: indexError }
+        : { status: 'ok', data: { snapshot: INDEX_SNAPSHOT, start: 0, nodes: [childCommit], layout: [],
+          indexedCount: 1, isComplete: true, layoutPending: false } })
+
+      expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+      expect(repository.commitIndexError).toEqual(failure === 'rejection'
+        ? { code: 'ipc', message: indexError.message } : indexError)
+      expect(repository.selectedSha).toBeNull()
+    },
+  )
 
   it('keeps the commit but drops a selected file missing after grant renewal', async () => {
     useWorkspaceStore().openRepositoryTab(SLOW_REPO)

@@ -206,6 +206,7 @@ export interface RepositoryTabHandles {
   agentWorktreeLeaseGeneration: number
   diffFileGeneration: number
   commitDiffFileGeneration: number
+  pathSelectionGeneration: number
   diffGeneration: number
   commitDiffGeneration: number
   loadGeneration: number
@@ -299,6 +300,7 @@ function initialTabHandles(): RepositoryTabHandles {
     agentWorktreeLeaseGeneration: 0,
     diffFileGeneration: 0,
     commitDiffFileGeneration: 0,
+    pathSelectionGeneration: 0,
     diffGeneration: 0,
     commitDiffGeneration: 0,
     loadGeneration: 0,
@@ -370,6 +372,7 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     agentWorktreeLeaseGeneration: source.agentWorktreeLeaseGeneration,
     diffFileGeneration: source.diffFileGeneration,
     commitDiffFileGeneration: source.commitDiffFileGeneration,
+    pathSelectionGeneration: source.pathSelectionGeneration,
     diffGeneration: source.diffGeneration,
     commitDiffGeneration: source.commitDiffGeneration,
     loadGeneration: source.loadGeneration,
@@ -1469,6 +1472,7 @@ export const useRepositoryStore = defineStore('repository', {
         tab.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
         return
       }
+      ++tab.handles.pathSelectionGeneration
       tab.state.selectedPath = path
       await this.hydrateDiffFile('commit', scope)
     },

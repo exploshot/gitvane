@@ -4,7 +4,9 @@ import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import { INDEX_POLL_MS } from '@/composables/useIndexedHistory'
+import { INDEX_COPY } from '@/constants/indexedHistory'
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { SHELL_COPY } from '@/constants/copy'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { isCommitNodeArray, useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -13,6 +15,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError } from '@/types/generated/bindings'
+import { toIpcError } from '@/utils/ipcError'
 
 export type OpenRepositoryPathResult =
   | { status: 'opened' }
@@ -111,40 +114,60 @@ export function useRepositoryNavigation() {
             && live.state.historySelection === expectedHistory
             && live.handles.commitDiffGeneration === reloadedDiffGeneration ? live : null
         }
-        let snapshot: Promise<{ token: string; complete: boolean } | null> | null = null
+        let snapshot: ReturnType<typeof commands.getCommitIndexStatus> | null = null
+        let lookupFailed = false
+        const failLookup = (error: IpcError): null => {
+          const live = restorableSelection()
+          if (live !== null) live.state.commitIndexError = error
+          lookupFailed = true
+          return null
+        }
         const renewedNode = async (sha: string) => {
           const live = restorableSelection()
           if (live === null) return null
           const graphNode = live.state.commitGraph.find(node => node.sha === sha)
           if (graphNode !== undefined) return graphNode
+          if (lookupFailed) return null
           try {
-            snapshot ??= commands.getCommitIndexStatus(repoPath, null, false).then(result =>
-              result.status === 'ok' && typeof result.data?.snapshot === 'string'
-                && typeof result.data.isComplete === 'boolean'
-                ? { token: result.data.snapshot, complete: result.data.isComplete } : null)
-            let index = await snapshot
-            while (index !== null && restorableSelection() !== null) {
+            snapshot ??= commands.getCommitIndexStatus(repoPath, null, false)
+            const status = await snapshot
+            if (restorableSelection() === null) return null
+            if (status.status === 'error') return failLookup(status.error)
+            if (typeof status.data?.snapshot !== 'string' || typeof status.data.isComplete !== 'boolean') {
+              return failLookup({ code: 'validation', message: INDEX_COPY.invalidStatus })
+            }
+            let index = { token: status.data.snapshot, complete: status.data.isComplete }
+            while (restorableSelection() !== null) {
               const position = await commands.getCommitPosition(repoPath, index.token, sha)
-              if (position.status === 'error' || restorableSelection() === null) return null
+              if (restorableSelection() === null) return null
+              if (position.status === 'error') return failLookup(position.error)
               if (position.data !== null) {
-                if (!Number.isSafeInteger(position.data) || position.data < 0) return null
+                if (!Number.isSafeInteger(position.data) || position.data < 0) {
+                  return failLookup({ code: 'validation', message: INDEX_COPY.invalidPosition })
+                }
                 const range = await commands.getCommitRange(repoPath, index.token, position.data, 1, null)
-                if (range.status === 'error' || restorableSelection() === null || range.data.snapshot !== index.token
-                  || range.data.start !== position.data || !isCommitNodeArray(range.data.nodes)
-                  || range.data.nodes.length !== 1) return null
+                if (restorableSelection() === null) return null
+                if (range.status === 'error') return failLookup(range.error)
+                if (range.data?.snapshot !== index.token || range.data.start !== position.data
+                  || !isCommitNodeArray(range.data.nodes) || range.data.nodes.length !== 1) {
+                  return failLookup({ code: 'validation', message: INDEX_COPY.invalidRange })
+                }
                 const node = range.data.nodes[0]
-                return node?.sha === sha ? node : null
+                return node?.sha === sha ? node : failLookup({ code: 'validation', message: INDEX_COPY.invalidRange })
               }
               if (index.complete) return null
               await new Promise<void>(resolve => setTimeout(resolve, INDEX_POLL_MS))
               if (restorableSelection() === null) return null
               const progress = await commands.getCommitIndexProgress(repoPath, index.token)
-              if (progress.status === 'error' || restorableSelection() === null
-                || progress.data.snapshot !== index.token || typeof progress.data.isComplete !== 'boolean') return null
+              if (restorableSelection() === null) return null
+              if (progress.status === 'error') return failLookup(progress.error)
+              if (progress.data?.snapshot !== index.token || typeof progress.data.isComplete !== 'boolean') {
+                return failLookup({ code: 'validation', message: INDEX_COPY.invalidStatus })
+              }
               index = { token: index.token, complete: progress.data.isComplete }
             }
-          } catch {
-            return null
+          } catch (reason: unknown) {
+            return failLookup(toIpcError(reason, SHELL_COPY.ipcFailed))
           }
           return null
         }
@@ -160,10 +183,12 @@ export function useRepositoryNavigation() {
           if (!selectedTab.state.commitGraph.some(node => node.sha === selectedNode.sha)) {
             repository.rememberIndexedCommit(selectedNode, tabId)
           }
+          const fileSelectionGeneration = selectedTab.handles.pathSelectionGeneration
           await repository.selectCommit(selectedNode.sha, tabId)
           const selected = repository.resolveTab(tabId)
           if (selected !== null && selected.state.repoPath === repoPath && selected.state.loadState === 'ready'
             && selected.handles.loadGeneration === restoredGeneration
+            && selected.handles.pathSelectionGeneration === fileSelectionGeneration
             && selected.state.selectedSha === selectedNode.sha && selection.selectedPath !== null
             && selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {
             await repository.selectPath(selection.selectedPath, tabId)

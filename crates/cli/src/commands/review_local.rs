@@ -390,16 +390,20 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
         }
         LocalCommand::Agent { command: AgentReviewCommand::Start { request, resource_dir } } => {
             let request: StartLocalAgentReviewRequest = parse(&request)?;
-            check_repository(local, &request.repository_path)?;
-            let sql = sql()?;
-            let services = services(local, Arc::clone(&sql), resource_dir)?;
-            let result = if services.local_reviewer_available() {
-                services.reconcile().await?;
-                start_admitted_local_agent_review(local, services.as_ref(), sql, request).await?
+            let result = if let Err(error) = check_repository(local, &request.repository_path) {
+                unavailable_review_admission(error)?
             } else {
-                LocalAgentReviewOutcome::Unavailable(
-                    LocalAgentReviewAvailability::RuntimeUnavailable,
-                )
+                let sql = sql()?;
+                let services = services(local, Arc::clone(&sql), resource_dir)?;
+                if services.local_reviewer_available() {
+                    services.reconcile().await?;
+                    start_admitted_local_agent_review(local, services.as_ref(), sql, request)
+                        .await?
+                } else {
+                    LocalAgentReviewOutcome::Unavailable(
+                        LocalAgentReviewAvailability::RuntimeUnavailable,
+                    )
+                }
             };
             output(AGENT_START_COMMAND, "agentStart", &result)
         }

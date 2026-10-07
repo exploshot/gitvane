@@ -120,3 +120,23 @@ fn bound_open_refuses_repository_path_redirected_to_another_checkout() {
     });
     assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
 }
+
+#[test]
+fn bound_open_refuses_replaced_repository_through_canonical_equivalent_path() {
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).unwrap();
+    let admitted = git_engine::repository_metadata(checkout.to_str().unwrap()).unwrap();
+    let equivalent = root.path().join("equivalent");
+    std::os::unix::fs::symlink(&checkout, &equivalent).unwrap();
+
+    std::fs::rename(checkout.join(".git"), root.path().join("parked.git")).unwrap();
+    let replacement = root.path().join("replacement");
+    git2::Repository::init(&replacement).unwrap();
+    std::fs::rename(replacement.join(".git"), checkout.join(".git")).unwrap();
+
+    let result = git_engine::with_repository_binding(&checkout, &admitted, || {
+        git_engine::repository_metadata(equivalent.join(".").to_str().unwrap())
+    });
+    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+}

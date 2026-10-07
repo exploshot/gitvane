@@ -220,6 +220,32 @@ async fn local_agent_review_reports_unavailable_when_repository_path_disappears_
 
 #[cfg(unix)]
 #[tokio::test]
+async fn local_review_agent_start_command_reports_unavailable_when_open_repository_disappears() {
+    let fixture = common::repository();
+    let request = admitted_review_request(&fixture);
+    let local = local_target(&fixture);
+    std::fs::rename(&fixture.path, fixture.temp.path().join("parked-repository"))
+        .expect("park original repository");
+    let command = gitvane_cli::commands::review_local::LocalCommand::Agent {
+        command: gitvane_cli::commands::review_local::AgentReviewCommand::Start {
+            request: serde_json::to_string(&request).expect("request JSON"),
+            resource_dir: None,
+        },
+    };
+    let output = gitvane_cli::commands::review_local::run(
+        command,
+        &gitvane_cli::target::Target::Local(local),
+    )
+    .await
+    .expect("typed command outcome");
+    assert_eq!(output.command, "review.local.agent.start");
+    assert_eq!(output.result["operation"], "agentStart");
+    assert_eq!(output.result["data"]["kind"], "unavailable");
+    assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn local_agent_review_rejects_replaced_repository_before_completion() {
     let fixture = common::repository();
     let request = admitted_review_request(&fixture);

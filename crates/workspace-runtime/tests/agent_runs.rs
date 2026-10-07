@@ -2144,6 +2144,68 @@ async fn running_guest_gets_doorbell_from_separate_bus_service_and_can_page_dura
     assert!(!format!("{revision}").contains(INBOX_TEST_BODY));
 }
 
+#[tokio::test]
+async fn mailbox_mode_write_during_guest_startup_rings_durable_doorbell() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_before_inbox_observe_for_test(Arc::clone(&gate))
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure: None }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("inbox observer startup");
+    let stored = fixture.store.get_agent_run(running.run_id).await.expect("stored run");
+    let fence = stored.lease_fence.expect("run fence");
+    bus.bind_run(running.run_id, fence).await.expect("run principal");
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query(
+        "INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', ?)",
+    )
+    .bind::<Text, _>(INBOX_TEST_SENDER)
+    .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+    .execute(&mut connection)
+    .expect("human principal");
+    let peer_store =
+        Arc::new(store::open_cli_bus_sql_store(fixture._scratch.path()).expect("peer bus store"));
+    let peer_bus = BusService::new(peer_store.bus().expect("peer bus handle"));
+    peer_bus
+        .set_mailbox_mode_by_human(
+            BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
+            BusPrincipalId(running.run_id.to_hex()),
+            MailboxMode::Hold,
+        )
+        .await
+        .expect("CLI mailbox mode write");
+    assert!(received.try_recv().is_err());
+    gate.release.notify_one();
+    let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
+        .await
+        .expect("startup mailbox mode deadline")
+        .expect("startup mailbox mode doorbell");
+    assert!(revision > 0);
+}
+
 async fn subscription_inbox_wake_reaches_driver(
     tool: AccountToolKind,
     missing_session: bool,

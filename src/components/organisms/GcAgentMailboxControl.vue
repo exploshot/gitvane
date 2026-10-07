@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AgentBusApiError, getAgentBusMailboxes, listAgentBusHeldDeliveries,
   releaseAgentBusHeldDelivery, setAgentBusMailboxMode,
@@ -7,7 +7,7 @@ import {
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import {
-  AGENT_BUS_COPY, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES,
+  AGENT_BUS_COPY, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_MAILBOX_POLL_MS, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES,
 } from '@/constants/agentBus'
 import type { AgentRunId, BusDeliveryId, BusMailbox, BusPage, MailboxMode } from '@/types/generated/bindings'
 
@@ -21,15 +21,17 @@ const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 let generation = 0
 let writeRunId: AgentRunId | null = null
 let refreshAfterWrite = false
+let checking = false
+let mailboxPoll: ReturnType<typeof setInterval> | null = null
 
-async function refresh(runId: AgentRunId): Promise<void> {
+async function refresh(runId: AgentRunId, snapshot?: BusMailbox[]): Promise<void> {
   const current = ++generation
   mailboxes.value = []
   heldPages.value = {}
   loading.value = true
   failure.value = null
   try {
-    const loaded = await getAgentBusMailboxes(runId)
+    const loaded = snapshot ?? await getAgentBusMailboxes(runId)
     if (generation !== current) return
     mailboxes.value = loaded
     const pages = await Promise.allSettled(loaded.map(async mailbox => [mailbox.principalId, await listAgentBusHeldDeliveries(runId, {
@@ -53,6 +55,39 @@ async function refresh(runId: AgentRunId): Promise<void> {
     if (generation === current) loading.value = false
   }
 }
+
+async function pollMailboxRevisions(): Promise<void> {
+  if (checking || loading.value || pending.value !== null) return
+  checking = true
+  const runId = props.runId
+  const current = generation
+  try {
+    const loaded = await getAgentBusMailboxes(runId)
+    if (generation !== current || props.runId !== runId) return
+    const changed = loaded.length !== mailboxes.value.length || loaded.some((mailbox, index) => {
+      const displayed = mailboxes.value[index]
+      return displayed === undefined || displayed.principalId !== mailbox.principalId || displayed.mode !== mailbox.mode
+        || displayed.revision !== mailbox.revision
+    })
+    if (changed) await refresh(runId, loaded)
+  } catch (reason) {
+    if (generation === current && props.runId === runId) {
+      failure.value = failureText(reason)
+      if (reason instanceof AgentBusApiError && isUnavailable(reason)) {
+        mailboxes.value = []
+        heldPages.value = {}
+      }
+    }
+  } finally {
+    checking = false
+  }
+}
+
+onMounted(() => { mailboxPoll = setInterval(() => { void pollMailboxRevisions() }, AGENT_BUS_MAILBOX_POLL_MS) })
+onBeforeUnmount(() => {
+  generation += 1
+  if (mailboxPoll !== null) clearInterval(mailboxPoll)
+})
 
 watch(() => [props.runId, props.runRevision] as const, ([runId]) => {
   if (pending.value !== null && writeRunId === runId) {

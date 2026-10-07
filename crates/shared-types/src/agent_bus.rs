@@ -65,6 +65,7 @@ pub struct BusMailbox {
     pub principal_id: BusPrincipalId,
     pub kind: BusPrincipalKind,
     pub mode: MailboxMode,
+    pub revision: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -4,7 +4,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AgentBusApiError } from '@/api/agentBus'
-import { AGENT_BUS_COPY } from '@/constants/agentBus'
+import { AGENT_BUS_COPY, AGENT_BUS_MAILBOX_POLL_MS } from '@/constants/agentBus'
 import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_RUN_COPY, AGENT_RUN_PAGE_LIMIT, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
@@ -242,6 +242,33 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(2)
     expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('hold')
+  })
+
+  it('refreshes an open run inbox after a CLI mailbox revision without a run revision', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const runId = agentRun().runId
+    let persisted = { principalId: runId, kind: 'agentRun', mode: 'accept', revision: 1 }
+    busMocks.getAgentBusMailboxes.mockImplementation(async () => [persisted])
+    const { wrapper, pinia } = mountView()
+    try {
+      await flushPromises()
+      await wrapper.get(`[data-ui="agent-workspace.run.${runId}"]`).trigger('click')
+      await wrapper.get('[data-ui="agent-workspace.detail.messages"]').trigger('click')
+      await flushPromises()
+      const runRevision = useAgentRunsStore(pinia).runs[runId]?.revision
+      expect(wrapper.get('[data-ui="agent-workspace.messages"]').attributes('style')).not.toContain('display: none')
+      expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
+      persisted = { ...persisted, mode: 'hold', revision: 2 }
+      await vi.advanceTimersByTimeAsync(AGENT_BUS_MAILBOX_POLL_MS)
+      await flushPromises()
+      expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(2)
+      expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('hold')
+      expect(useAgentRunsStore(pinia).runs[runId]?.revision).toBe(runRevision)
+      expect(busMocks.setAgentBusMailboxMode).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('clears selected inboxes when a mode write finds the repository unavailable', async () => {

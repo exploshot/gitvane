@@ -351,6 +351,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     before_store_admission: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
     #[cfg(feature = "test-support")]
+    before_inbox_observe: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
     before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
@@ -520,6 +522,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             before_store_admission: None,
             #[cfg(feature = "test-support")]
+            before_inbox_observe: None,
+            #[cfg(feature = "test-support")]
             before_queued_cancel_transition: None,
             #[cfg(feature = "test-support")]
             state_notify: Arc::new(Notify::new()),
@@ -561,6 +565,12 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_before_store_admission_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_store_admission = Some(Arc::new(AsyncMutex::new(Some(gate))));
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_before_inbox_observe_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.before_inbox_observe = Some(gate);
         self
     }
 
@@ -1674,6 +1684,11 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
+        let observed_mailboxes = if let Some(bus) = &self.bus {
+            bus.run_mailbox_revisions(&BusPrincipalId(run_id.to_hex())).await?
+        } else {
+            Vec::new()
+        };
         let prepared = match self
             .lifecycle
             .prepare(
@@ -1727,13 +1742,20 @@ impl RunServices {
                     let bus = bus.clone();
                     let inbox_handle = Arc::clone(&handle);
                     let fence_value = mcp_grant.fence();
+                    #[cfg(feature = "test-support")]
+                    let before_inbox_observe = self.before_inbox_observe.clone();
                     tokio::spawn(async move {
                         let result = async {
+                            #[cfg(feature = "test-support")]
+                            if let Some(gate) = before_inbox_observe {
+                                gate.reached.notify_one();
+                                gate.release.notified().await;
+                            }
                             let fence = RepositoryLeaseFence::new(fence_value).map_err(|_| {
                                 Error::AgentTooling { reason: AgentToolingRejection::StaleGrant }
                             })?;
                             let recipient = BusPrincipalId(run_id.to_hex());
-                            let mut observed_mailboxes = bus.run_mailbox_revisions(&recipient).await?;
+                            let mut observed_mailboxes = observed_mailboxes;
                             let (subscription, mut changes, mut stopped) = bus
                                 .subscribe_recipient(recipient.clone(), INBOX_START_SEQUENCE)?;
                             let delivery = async {

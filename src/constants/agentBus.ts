@@ -3,6 +3,7 @@ export const AGENT_BUS_PROBE_LIMIT = 1
 export const AGENT_BUS_RECENT_SEQUENCE = -1
 export const AGENT_BUS_INITIAL_SEQUENCE = 0
 export const AGENT_BUS_FOCUS_PAGE_BUDGET = 20
+export const AGENT_BUS_MAILBOX_POLL_MS = 1_000
 export const AGENT_BUS_UNAVAILABLE_CODES = new Set([
   'agent_bus_storage_unavailable', 'agent_bus_unknown_principal',
   'agent_run_not_found', 'agent_run_session_unavailable', 'agent_run_worktree_changed',

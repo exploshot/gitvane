@@ -294,6 +294,7 @@ async fn run_and_session_mailbox_opt_out_survives_reopen() {
     service.register_gui_human().await.expect("GUI principal");
     let mailboxes = service.run_mailboxes(run_id).await.expect("run mailboxes");
     assert_eq!(mailboxes.len(), 2);
+    assert!(mailboxes.iter().all(|mailbox| mailbox.revision == 0));
     for mailbox in &mailboxes {
         service
             .set_run_mailbox_mode(run_id, mailbox.principal_id.clone(), MailboxMode::Refuse)
@@ -315,6 +316,7 @@ async fn run_and_session_mailbox_opt_out_survives_reopen() {
     let persisted = service.run_mailboxes(run_id).await.expect("persisted modes");
     assert_eq!(persisted.len(), 2);
     assert!(persisted.iter().all(|mailbox| mailbox.mode == MailboxMode::Refuse));
+    assert!(persisted.iter().all(|mailbox| mailbox.revision == 1));
     for mailbox in &persisted {
         let receipt = service
             .send(
@@ -333,6 +335,8 @@ async fn run_and_session_mailbox_opt_out_survives_reopen() {
     let final_modes = service.run_mailboxes(run_id).await.expect("independent modes");
     assert_eq!(final_modes[0].mode, MailboxMode::Accept);
     assert_eq!(final_modes[1].mode, MailboxMode::Refuse);
+    assert_eq!(final_modes[0].revision, 2);
+    assert_eq!(final_modes[1].revision, 1);
     let accepted = service
         .send(principal(SENDER), request(&final_modes[0].principal_id.0, "accepted-again"))
         .await

@@ -124,6 +124,7 @@ fn packaged_resource_directory() -> Result<Option<PathBuf>> {
         override_dir.as_deref(),
         appdir.as_deref(),
         home.as_deref(),
+        None,
     ))
 }
 

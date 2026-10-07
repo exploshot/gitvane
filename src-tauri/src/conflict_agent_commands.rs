@@ -120,6 +120,7 @@ pub async fn dispatch_conflict_agent(
         PausedNodeTarget { repository: &repository, operation_id, branch_name: &branch_name },
         account_id,
         model_id,
+        || repository.validate(),
     )
     .await
     .map_err(map_core_error)

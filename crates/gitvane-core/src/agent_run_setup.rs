@@ -34,6 +34,7 @@ pub fn packaged_cli_resource_directory(
     override_directory: Option<&Path>,
     appdir: Option<&Path>,
     home: Option<&Path>,
+    gui_resources: Option<&Path>,
 ) -> Option<PathBuf> {
     if let Some(directory) = override_directory {
         return Some(directory.to_path_buf());
@@ -52,10 +53,15 @@ pub fn packaged_cli_resource_directory(
             .filter(|path| path.is_absolute())
             .map(|path| path.join(MACOS_APP_RESOURCE_DIRECTORY));
         let system_installation = Path::new("/").join(MACOS_APP_RESOURCE_DIRECTORY);
-        return [adjacent, user_installation, Some(system_installation)]
-            .into_iter()
-            .flatten()
-            .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file());
+        return [
+            adjacent,
+            gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
+            user_installation,
+            Some(system_installation),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file());
     }
     #[cfg(target_os = "linux")]
     {
@@ -65,14 +71,19 @@ pub fn packaged_cli_resource_directory(
             .filter(|root| root.is_absolute())
             .map(|root| root.join("usr/lib").join(LINUX_RESOURCE_DIRECTORY));
         let installed = Path::new("/usr/lib").join(LINUX_RESOURCE_DIRECTORY);
-        return [Some(adjacent), app_image, Some(installed)]
-            .into_iter()
-            .flatten()
-            .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file());
+        return [
+            Some(adjacent),
+            app_image,
+            gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
+            Some(installed),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file());
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
-        let _ = (executable_directory, appdir, home);
+        let _ = (executable_directory, appdir, home, gui_resources);
         None
     }
 }

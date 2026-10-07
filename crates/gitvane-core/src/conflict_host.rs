@@ -1,0 +1,358 @@
+use crate::conflict_agent::{self, PausedNodeTarget};
+use serde::{Deserialize, Serialize};
+use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass, Result};
+use shared_types::agent_runtime::AgentRun;
+use std::io::ErrorKind;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use store::SqlStore;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
+use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::repository_scope::RepositoryScope;
+
+const SOCKET_NAME: &str = "conflict-agent-host.sock";
+const HOST_REQUIRED: &str = "persistent conflict agent run host";
+const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+const MESSAGE_OVERFLOW_BYTES: u64 = MAX_MESSAGE_BYTES as u64 + 1;
+const IO_TIMEOUT: Duration = Duration::from_secs(30);
+const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
+const DIRECTORY_PERMISSION_MASK: u32 = 0o777;
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "camelCase")]
+enum HostRequest {
+    Dispatch {
+        repository: PathBuf,
+        operation_id: String,
+        branch_name: String,
+        account_id: String,
+        model_id: String,
+    },
+    ResourceDirectory,
+    Ping,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "status", content = "value", rename_all = "camelCase")]
+enum HostResponse {
+    Run(AgentRun),
+    ResourceDirectory(Option<PathBuf>),
+    Alive,
+    Failed(HostFailure),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HostErrorClass {
+    Internal,
+    InvalidInput,
+    NotFound,
+    Refused,
+    Conflict,
+    Busy,
+    Credential,
+    Transport,
+}
+
+impl From<ErrorClass> for HostErrorClass {
+    fn from(class: ErrorClass) -> Self {
+        match class {
+            ErrorClass::Internal => Self::Internal,
+            ErrorClass::InvalidInput => Self::InvalidInput,
+            ErrorClass::NotFound => Self::NotFound,
+            ErrorClass::Refused => Self::Refused,
+            ErrorClass::Conflict => Self::Conflict,
+            ErrorClass::Busy => Self::Busy,
+            ErrorClass::Credential => Self::Credential,
+            ErrorClass::Transport => Self::Transport,
+        }
+    }
+}
+
+impl From<HostErrorClass> for ErrorClass {
+    fn from(class: HostErrorClass) -> Self {
+        match class {
+            HostErrorClass::Internal => Self::Internal,
+            HostErrorClass::InvalidInput => Self::InvalidInput,
+            HostErrorClass::NotFound => Self::NotFound,
+            HostErrorClass::Refused => Self::Refused,
+            HostErrorClass::Conflict => Self::Conflict,
+            HostErrorClass::Busy => Self::Busy,
+            HostErrorClass::Credential => Self::Credential,
+            HostErrorClass::Transport => Self::Transport,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct HostFailure {
+    pub code: String,
+    pub class: HostErrorClass,
+    pub message: String,
+}
+
+impl From<Error> for HostFailure {
+    fn from(error: Error) -> Self {
+        Self {
+            code: error.code().to_owned(),
+            class: error.class().into(),
+            message: error.to_string(),
+        }
+    }
+}
+
+pub struct HostHandle {
+    path: PathBuf,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for HostHandle {
+    fn drop(&mut self) {
+        self.task.abort();
+        if let Err(error) = std::fs::remove_file(&self.path)
+            && error.kind() != ErrorKind::NotFound
+        {
+            eprintln!("conflict agent host socket cleanup failed: {error}");
+        }
+    }
+}
+
+pub fn start(
+    runtime: &tokio::runtime::Handle,
+    data_dir: &Path,
+    resource_dir: Option<PathBuf>,
+    store: Arc<SqlStore>,
+    services: Arc<RunServices>,
+    scope: Arc<RepositoryScope>,
+) -> Result<HostHandle> {
+    private_directory(data_dir)?;
+    let path = data_dir.join(SOCKET_NAME);
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_socket() => {
+            match std::os::unix::net::UnixStream::connect(&path) {
+                Ok(_) => return Err(unavailable()),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::ConnectionRefused | ErrorKind::NotFound
+                    ) =>
+                {
+                    std::fs::remove_file(&path).map_err(|_| unavailable())?
+                }
+                Err(_) => return Err(unavailable()),
+            }
+        }
+        Ok(_) => return Err(unavailable()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(unavailable()),
+    }
+    let listener = std::os::unix::net::UnixListener::bind(&path).map_err(|_| unavailable())?;
+    listener.set_nonblocking(true).map_err(|_| unavailable())?;
+    let task = runtime.spawn(async move {
+        let listener = match UnixListener::from_std(listener) {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!("conflict agent host listener unavailable: {error}");
+                return;
+            }
+        };
+        loop {
+            let (stream, _) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    eprintln!("conflict agent host listener stopped: {error}");
+                    return;
+                }
+            };
+            let store = Arc::clone(&store);
+            let services = Arc::clone(&services);
+            let scope = Arc::clone(&scope);
+            let resource_dir = resource_dir.clone();
+            tokio::spawn(async move {
+                if let Err(error) = serve(stream, resource_dir, store, services, scope).await {
+                    eprintln!("conflict agent host request unavailable: {error}");
+                }
+            });
+        }
+    });
+    Ok(HostHandle { path, task })
+}
+
+fn private_directory(path: &Path) -> Result<()> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| unavailable())?;
+    if !path.is_absolute()
+        || !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & DIRECTORY_PERMISSION_MASK != PRIVATE_DIRECTORY_MODE
+    {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+
+async fn serve(
+    mut stream: UnixStream,
+    resource_dir: Option<PathBuf>,
+    store: Arc<SqlStore>,
+    services: Arc<RunServices>,
+    scope: Arc<RepositoryScope>,
+) -> Result<()> {
+    let request: HostRequest = read_message(&mut stream).await?;
+    let response = match request {
+        HostRequest::Dispatch { repository, operation_id, branch_name, account_id, model_id } => {
+            let dispatched = async {
+                let admission = scope.admit(&repository).map_err(|_| {
+                    Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable }
+                })?;
+                let admission = workspace_runtime::conflict_agent::ConflictAgentAdmission::new(
+                    scope, admission,
+                )?;
+                conflict_agent::dispatch(
+                    store.as_ref(),
+                    services.as_ref(),
+                    PausedNodeTarget {
+                        repository: &admission,
+                        operation_id,
+                        branch_name: &branch_name,
+                    },
+                    account_id,
+                    model_id,
+                    || admission.validate(),
+                )
+                .await
+            }
+            .await;
+            match dispatched {
+                Ok(run) => HostResponse::Run(run),
+                Err(error) => HostResponse::Failed(error.into()),
+            }
+        }
+        HostRequest::ResourceDirectory => HostResponse::ResourceDirectory(resource_dir),
+        HostRequest::Ping => HostResponse::Alive,
+    };
+    write_message(&mut stream, &response).await
+}
+
+pub struct HostClient {
+    data_dir: PathBuf,
+}
+
+impl HostClient {
+    pub async fn discover(data_dir: PathBuf) -> Result<Option<Self>> {
+        match std::fs::symlink_metadata(&data_dir) {
+            Ok(_) => private_directory(&data_dir)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(unavailable()),
+        }
+        match std::fs::symlink_metadata(data_dir.join(SOCKET_NAME)) {
+            Ok(metadata) if metadata.file_type().is_socket() => {}
+            Ok(_) => return Err(unavailable()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(unavailable()),
+        }
+        let client = Self { data_dir };
+        match client.ping().await {
+            Ok(()) => Ok(Some(client)),
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn ping(&self) -> Result<()> {
+        match self.exchange(&HostRequest::Ping).await? {
+            HostResponse::Alive => Ok(()),
+            _ => Err(unavailable()),
+        }
+    }
+
+    pub async fn resource_directory(&self) -> Result<Option<PathBuf>> {
+        match self.exchange(&HostRequest::ResourceDirectory).await? {
+            HostResponse::ResourceDirectory(path) => Ok(path),
+            _ => Err(unavailable()),
+        }
+    }
+
+    pub async fn dispatch(
+        &self,
+        repository: PathBuf,
+        operation_id: String,
+        branch_name: String,
+        account_id: String,
+        model_id: String,
+    ) -> std::result::Result<AgentRun, HostDispatchError> {
+        let request =
+            HostRequest::Dispatch { repository, operation_id, branch_name, account_id, model_id };
+        match self.exchange(&request).await.map_err(HostDispatchError::Unavailable)? {
+            HostResponse::Run(run) => Ok(run),
+            HostResponse::Failed(failure) => Err(HostDispatchError::Failure(failure)),
+            _ => Err(HostDispatchError::Unavailable(unavailable())),
+        }
+    }
+
+    async fn exchange(&self, request: &HostRequest) -> Result<HostResponse> {
+        private_directory(&self.data_dir)?;
+        let path = self.data_dir.join(SOCKET_NAME);
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| unavailable())?;
+        if !metadata.file_type().is_socket() || metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(unavailable());
+        }
+        let mut stream = tokio::time::timeout(IO_TIMEOUT, UnixStream::connect(path))
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())?;
+        write_message(&mut stream, request).await?;
+        read_message(&mut stream).await
+    }
+}
+
+pub async fn discover_resource_directory(data_dir: PathBuf) -> Result<Option<PathBuf>> {
+    let Some(client) = HostClient::discover(data_dir).await? else {
+        return Ok(None);
+    };
+    match client.resource_directory().await {
+        Ok(directory) => Ok(directory),
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub enum HostDispatchError {
+    Unavailable(Error),
+    Failure(HostFailure),
+}
+
+async fn read_message<T: for<'de> Deserialize<'de>>(stream: &mut UnixStream) -> Result<T> {
+    let mut bytes = Vec::new();
+    tokio::time::timeout(IO_TIMEOUT, stream.take(MESSAGE_OVERFLOW_BYTES).read_to_end(&mut bytes))
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|_| unavailable())?;
+    if bytes.len() > MAX_MESSAGE_BYTES {
+        return Err(unavailable());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| unavailable())
+}
+
+async fn write_message<T: Serialize>(stream: &mut UnixStream, message: &T) -> Result<()> {
+    let bytes = serde_json::to_vec(message).map_err(|_| unavailable())?;
+    if bytes.len() > MAX_MESSAGE_BYTES {
+        return Err(unavailable());
+    }
+    tokio::time::timeout(IO_TIMEOUT, async {
+        stream.write_all(&bytes).await?;
+        stream.shutdown().await
+    })
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())
+}
+
+fn unavailable() -> Error {
+    Error::AgentRun {
+        reason: AgentRunError::IsolationUnavailable { required: HOST_REQUIRED.to_owned() },
+    }
+}

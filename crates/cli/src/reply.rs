@@ -46,6 +46,7 @@ pub enum Failure {
     LocalWithWarning { error: Box<Error>, warning: String },
     GitProcess { error: Box<Error>, exit_code: u8, stdout: String, stderr: String },
     Remote { code: &'static str, class: ErrorClass, message: String },
+    Host { code: String, class: ErrorClass, message: String },
     Settlement { primary: Box<Failure>, cleanup: Error },
     PushUpstream { source: Box<Failure> },
     PartialActions { source: Box<Failure>, actions: String },
@@ -103,6 +104,7 @@ impl Failure {
             Self::LocalWithWarning { error, .. } => error.code(),
             Self::GitProcess { error, .. } => error.code(),
             Self::Remote { code, .. } => code,
+            Self::Host { code, .. } => code,
             Self::Settlement { primary, .. } => primary.code(),
             Self::PushUpstream { source } => source.code(),
             Self::PartialActions { source, .. } => source.code(),
@@ -115,6 +117,7 @@ impl Failure {
             Self::LocalWithWarning { error, .. } => error.class(),
             Self::GitProcess { error, .. } => error.class(),
             Self::Remote { class, .. } => *class,
+            Self::Host { class, .. } => *class,
             Self::Settlement { primary, .. } => primary.class(),
             Self::PushUpstream { source } => source.class(),
             Self::PartialActions { source, .. } => source.class(),
@@ -127,6 +130,7 @@ impl Failure {
             Self::LocalWithWarning { error, .. } => error.to_string(),
             Self::GitProcess { error, .. } => error.to_string(),
             Self::Remote { message, .. } => message.clone(),
+            Self::Host { message, .. } => message.clone(),
             Self::Settlement { primary, cleanup } => {
                 format!("{}; cleanup failed: {cleanup}", primary.message())
             }
@@ -165,7 +169,7 @@ impl Failure {
         match self {
             Self::LocalWithWarning { warning, .. } => Some(warning),
             Self::GitProcess { .. } => None,
-            Self::Local(_) | Self::Remote { .. } => None,
+            Self::Local(_) | Self::Remote { .. } | Self::Host { .. } => None,
             Self::Settlement { primary, .. } => primary.warning(),
             Self::PushUpstream { source } => source.warning(),
             Self::PartialActions { source, .. } => source.warning(),

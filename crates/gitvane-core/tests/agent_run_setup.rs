@@ -41,12 +41,12 @@ fn cli_resources_follow_macos_bundle_and_explicit_override() {
     std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, None),
+        packaged_cli_resource_directory(&executable, None, None, None, None),
         Some(resources.clone())
     );
     let override_directory = directory.path().join("override");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, Some(&override_directory), None, None),
+        packaged_cli_resource_directory(&executable, Some(&override_directory), None, None, None),
         Some(override_directory)
     );
     std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
@@ -56,7 +56,7 @@ fn cli_resources_follow_macos_bundle_and_explicit_override() {
     std::fs::write(installed.join("guest-image/manifest.json"), b"fixture")
         .expect("installed guest manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, Some(&home)),
+        packaged_cli_resource_directory(&executable, None, None, Some(&home), None),
         Some(installed)
     );
 }
@@ -71,7 +71,7 @@ fn cli_resources_follow_linux_bundle_and_appimage_layout() {
     std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, None),
+        packaged_cli_resource_directory(&executable, None, None, None, None),
         Some(executable.parent().expect("bin directory").join("../lib/GitVane"))
     );
     let appdir = directory.path().join("appdir");
@@ -81,7 +81,7 @@ fn cli_resources_follow_linux_bundle_and_appimage_layout() {
         .expect("appimage guest manifest");
     std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, Some(&appdir), None),
+        packaged_cli_resource_directory(&executable, None, Some(&appdir), None, None),
         Some(app_resources)
     );
     let override_directory = directory.path().join("override");
@@ -90,9 +90,25 @@ fn cli_resources_follow_linux_bundle_and_appimage_layout() {
             &executable,
             Some(&override_directory),
             Some(&appdir),
+            None,
             None
         ),
         Some(override_directory)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn standalone_cli_finds_running_gui_appimage_resources_without_appdir() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let executable = directory.path().join("standalone/gv");
+    let resources = directory.path().join("mounted-appimage/usr/lib/GitVane");
+    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
+    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
+        .expect("guest manifest");
+    assert_eq!(
+        packaged_cli_resource_directory(&executable, None, None, None, Some(&resources)),
+        Some(resources)
     );
 }
 

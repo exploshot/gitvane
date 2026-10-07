@@ -4,6 +4,7 @@ use gitvane_cli::commands::agent_conflict::{
     wait_for_run_settlement,
 };
 use gitvane_cli::target::Local;
+use gitvane_core::conflict_host::{HostClient, start as start_conflict_host};
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::agent_runtime::{
@@ -284,6 +285,9 @@ async fn recorded_proposal(
     resolution_path: &str,
 ) -> AgentRunId {
     let root = fixture.temp.path().join("app-data");
+    let resources = fixture.temp.path().join("mounted-appimage/usr/lib/GitVane");
+    std::fs::create_dir_all(resources.join("guest-image")).unwrap();
+    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture").unwrap();
     let store = store::open_app_sql_store(&root).unwrap();
     let run_id = AgentRunId::from_bytes([seed; 16]);
     let identity = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
@@ -527,6 +531,65 @@ async fn standalone_conflict_dispatch_skips_stale_runtime_and_reports_paused_sta
     assert!(fixture.temp.path().join("app-data").exists());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_conflict_dispatch_returns_unavailable_after_daemon_disconnects() {
+    let fixture = common::repository();
+    let runtime = fixture.temp.path().join("gv-1-live");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(DAEMON_RUNTIME_MODE))
+        .unwrap();
+    std::fs::write(runtime.join("token"), DAEMON_TOKEN).unwrap();
+    let listener = UnixListener::bind(runtime.join("gitvane.sock")).unwrap();
+    let root = fixture.temp.path().join("app-data");
+    let store = store::open_app_sql_store(&root).unwrap();
+    let record = queued_record(&fixture, DAEMON_RUN_SEED);
+    store.insert_agent_run(record.clone()).await.unwrap();
+    let dispatched_signal = Arc::new(tokio::sync::Notify::new());
+    let server = RemoteServer::new(
+        ConflictHost {
+            repository: fixture.path.clone(),
+            run: record.run,
+            dispatched: Arc::clone(&dispatched_signal),
+        },
+        AuthSecret::from_bytes(DAEMON_TOKEN),
+        RemoteIncarnationId::try_from(DAEMON_INSTANCE.to_owned()).unwrap(),
+        ProtocolText::try_from(DAEMON_VERSION.to_owned()).unwrap(),
+        TransportLimits::default(),
+    )
+    .unwrap();
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        server.serve_private_stream(stream).await
+    });
+    let repository = fixture.path.clone();
+    let runtime_base = fixture.temp.path().to_path_buf();
+    let dispatched = std::thread::spawn(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(repository)
+            .arg("--json")
+            .args(["agent", "conflict", "dispatch", OPERATION_ID, BRANCH_NAME, "account", "model"])
+            .env("GITVANE_DAEMON_RUNTIME_BASE", runtime_base)
+            .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
+            .env("GITVANE_DATA_DIR", root)
+            .output()
+            .unwrap()
+    });
+    tokio::time::timeout(SETTLEMENT_DEADLINE, dispatched_signal.notified()).await.unwrap();
+    serving.abort();
+    tokio::time::timeout(SETTLEMENT_DEADLINE, async {
+        while !dispatched.is_finished() {
+            tokio::time::sleep(SETTLEMENT_CHECK_INTERVAL).await;
+        }
+    })
+    .await
+    .unwrap();
+    let output = dispatched.join().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(reply(&output)["code"], "agent_run_isolation_unavailable");
+    assert_eq!(reply(&output)["class"], "refused");
+}
+
 #[tokio::test]
 async fn conflict_host_ignores_unfinished_run_from_another_repository() {
     let fixture = common::repository();
@@ -544,6 +607,75 @@ async fn conflict_host_ignores_unfinished_run_from_another_repository() {
     assert!(!dispatch.status.success());
     assert_eq!(reply(&dispatch)["code"], "remote_transport");
     assert_eq!(store.get_agent_run(run_id).await.unwrap().run.state, RunState::Queued);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("app-data");
+    let store = Arc::new(store::open_app_sql_store(&root).unwrap());
+    let path = fixture.path.clone();
+    let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
+    let scope = local.scope();
+    let leases = Arc::new(
+        agents::LeaseService::new(
+            DEFAULT_RUN_CAPACITY,
+            Arc::new(agents::SystemLeaseClock::default()),
+        )
+        .unwrap(),
+    );
+    let services = Arc::new(
+        RunServices::new_isolated_no_accounts(
+            Arc::clone(&scope),
+            Arc::clone(&store),
+            GitScheduler::default(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::default(),
+        )
+        .unwrap(),
+    );
+    let host = start_conflict_host(
+        &tokio::runtime::Handle::current(),
+        &root,
+        Some(resources.clone()),
+        store,
+        services,
+        scope,
+    )
+    .unwrap();
+    let client = HostClient::discover(root.clone()).await.unwrap().unwrap();
+    assert!(client.ping().await.is_ok());
+    assert_eq!(client.resource_directory().await.unwrap(), Some(resources));
+    let output =
+        command(&fixture, &["dispatch", OPERATION_ID, BRANCH_NAME, "account", "model"], true);
+    assert!(!output.status.success());
+    assert_eq!(reply(&output)["code"], CONFLICT_REFUSED_CODE);
+    assert_eq!(reply(&output)["class"], "refused");
+    drop(host);
+    assert!(HostClient::discover(root).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn persistent_dispatch_returns_typed_unavailable_when_host_disappears() {
+    let fixture = common::repository();
+    let path = fixture.path.clone();
+    let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
+    let store = store::open_app_sql_store(&fixture.temp.path().join("app-data")).unwrap();
+    let record = queued_record(&fixture, SETTLEMENT_RUN_SEED);
+    let run_id = record.run.run_id;
+    store.insert_agent_run(record).await.unwrap();
+    let failure = tokio::time::timeout(
+        SETTLEMENT_DEADLINE,
+        wait_for_persisted_run_settlement(&store, &local, run_id, async {
+            tokio::time::sleep(SETTLEMENT_CHECK_INTERVAL).await;
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(failure.code(), "agent_run_isolation_unavailable");
+    assert_eq!(failure.class().as_str(), "refused");
 }
 
 #[tokio::test]
@@ -731,7 +863,7 @@ async fn assert_suspended_settlement(state: RunState, seed: u8, failure: Option<
     assert_ne!(output.exit_code(), 0);
     let persistent = tokio::time::timeout(
         SETTLEMENT_DEADLINE,
-        wait_for_persisted_run_settlement(store.as_ref(), &local, run_id),
+        wait_for_persisted_run_settlement(store.as_ref(), &local, run_id, std::future::pending()),
     )
     .await
     .unwrap()

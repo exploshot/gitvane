@@ -5,6 +5,7 @@ pub mod branch_hygiene;
 pub mod branch_integration;
 pub mod cli_provider;
 pub mod conflict_agent;
+pub mod conflict_host;
 pub mod inbox_filters;
 pub mod issue_trackers;
 pub mod model_providers;

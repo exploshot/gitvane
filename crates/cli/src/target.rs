@@ -262,18 +262,7 @@ impl Target {
         let Self::Remote(remote) = self else {
             return Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into());
         };
-        match remote
-            .request(RepositoryOperation::ConflictDispatch {
-                operation_id,
-                branch_name,
-                account_id,
-                model_id,
-            })
-            .await?
-        {
-            RepositoryResult::ConflictDispatch(run) => Ok(run),
-            _ => Err(result_mismatch(CONFLICT_DISPATCH_COMMAND)),
-        }
+        remote.conflict_dispatch(operation_id, branch_name, account_id, model_id).await
     }
 
     pub async fn close(self) -> Result<(), shared_errors::Error> {
@@ -600,6 +589,31 @@ pub async fn settle_transport_result(
 }
 
 impl Remote {
+    pub async fn disconnected(&self) {
+        self.client.clone_progress_disconnected().await;
+    }
+
+    pub async fn conflict_dispatch(
+        &self,
+        operation_id: String,
+        branch_name: String,
+        account_id: String,
+        model_id: String,
+    ) -> Result<AgentRun, Failure> {
+        match self
+            .request(RepositoryOperation::ConflictDispatch {
+                operation_id,
+                branch_name,
+                account_id,
+                model_id,
+            })
+            .await?
+        {
+            RepositoryResult::ConflictDispatch(run) => Ok(run),
+            _ => Err(result_mismatch(CONFLICT_DISPATCH_COMMAND)),
+        }
+    }
+
     pub async fn discover_for_repository(repository: &Path) -> Result<Option<Self>, Failure> {
         let explicit = std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV);
         let candidates = match explicit.as_ref() {

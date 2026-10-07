@@ -6,6 +6,7 @@ use crate::views;
 use clap::Subcommand;
 use gitvane_core::agent_tooling::{SharedMcpHost, tooling_service};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
+use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::model_providers::{self, MODEL_PROVIDER_PROFILE_DIRECTORY};
 use serde::Serialize;
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass};
@@ -139,15 +140,48 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
                     return dispatch_output(&run);
                 }
                 Target::Local(local) => {
+                    let root = data_dir::app_data_dir()?;
+                    if let Some(host) = HostClient::discover(root.clone()).await? {
+                        let run = host
+                            .dispatch(
+                                local.path().to_path_buf(),
+                                operation_id,
+                                branch_name,
+                                account_id,
+                                model_id,
+                            )
+                            .await
+                            .map_err(host_dispatch_error)?;
+                        let store = store::open_peer_sql_store(&root).map_err(|_| unavailable())?;
+                        return wait_for_persisted_run_settlement(
+                            &store,
+                            local,
+                            run.run_id,
+                            async {
+                                loop {
+                                    tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
+                                    if host.ping().await.is_err() {
+                                        return;
+                                    }
+                                }
+                            },
+                        )
+                        .await;
+                    }
                     let remote = Remote::discover_for_repository(local.path())
                         .await?
                         .ok_or_else(|| Error::RemoteTransport { reason: DAEMON_HOST_MISSING })?;
-                    let run = Target::Remote(Box::new(remote))
+                    let run = remote
                         .conflict_dispatch(operation_id, branch_name, account_id, model_id)
                         .await?;
-                    let root = data_dir::app_data_dir()?;
                     let store = store::open_peer_sql_store(&root).map_err(|_| unavailable())?;
-                    return wait_for_persisted_run_settlement(&store, local, run.run_id).await;
+                    return wait_for_persisted_run_settlement(
+                        &store,
+                        local,
+                        run.run_id,
+                        remote.disconnected(),
+                    )
+                    .await;
                 }
             }
         }
@@ -207,7 +241,7 @@ pub async fn run_with_services(
                 },
                 account_id,
                 model_id,
-                || Ok(()),
+                || repository.validate(),
             )
             .await?;
             respond_to_dispatch(services, run, response).await
@@ -335,8 +369,10 @@ pub async fn wait_for_persisted_run_settlement(
     store: &SqlStore,
     local: &Local,
     run_id: AgentRunId,
+    host_lost: impl std::future::Future<Output = ()>,
 ) -> Result<Output, Failure> {
     let repository_id = local.common_directory().to_str().ok_or_else(unavailable)?;
+    tokio::pin!(host_lost);
     loop {
         local.scope().admit(local.path()).map_err(|_| unavailable())?;
         let run = store.get_agent_run(run_id).await.map_err(|_| unavailable())?.run;
@@ -346,7 +382,10 @@ pub async fn wait_for_persisted_run_settlement(
         if settled(&run) {
             return settled_dispatch_output(&run);
         }
-        tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
+        tokio::select! {
+            () = &mut host_lost => return Err(host_unavailable()),
+            () = tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL) => {}
+        }
     }
 }
 
@@ -430,11 +469,14 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
     let home = std::env::var_os(HOME_ENV).map(std::path::PathBuf::from);
     #[cfg(not(target_os = "macos"))]
     let home: Option<std::path::PathBuf> = None;
+    let gui_resources =
+        gitvane_core::conflict_host::discover_resource_directory(root.clone()).await?;
     let resource_dir = gitvane_core::agent_run_setup::packaged_cli_resource_directory(
         &executable,
         override_dir.as_deref(),
         appdir.as_deref(),
         home.as_deref(),
+        gui_resources.as_deref(),
     );
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         store,
@@ -459,6 +501,17 @@ fn host_unavailable() -> Failure {
         reason: AgentRunError::IsolationUnavailable { required: HEADLESS_HOST.to_owned() },
     }
     .into()
+}
+
+fn host_dispatch_error(error: HostDispatchError) -> Failure {
+    match error {
+        HostDispatchError::Unavailable(error) => error.into(),
+        HostDispatchError::Failure(failure) => Failure::Host {
+            code: failure.code,
+            class: failure.class.into(),
+            message: failure.message,
+        },
+    }
 }
 
 fn admit(local: &Local) -> Result<ConflictAgentAdmission, Failure> {

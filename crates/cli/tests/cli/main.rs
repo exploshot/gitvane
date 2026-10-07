@@ -50,6 +50,10 @@ mod graph;
 mod help;
 #[path = "../history.rs"]
 mod history;
+#[path = "../job.rs"]
+mod job;
+#[path = "../job_remote.rs"]
+mod job_remote;
 #[path = "../lease.rs"]
 mod lease;
 #[path = "../local_review_quality.rs"]

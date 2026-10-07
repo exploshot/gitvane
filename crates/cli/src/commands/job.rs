@@ -37,21 +37,23 @@ fn text(progress: &JobProgress) -> String {
     }
 }
 
-pub fn run(command: JobCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(command: JobCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         JobCommand::Issue => {
             let sequence = workspace_runtime::jobs::issue_job_sequence()?;
             Output::new(ISSUE_COMMAND, &sequence, format!("{sequence}\n"))
         }
         JobCommand::Progress { query_key, sequence } => {
-            let progress = target.job_progress(&JobId { query_key, sequence })?;
+            let progress = target.job_progress(&JobId { query_key, sequence }).await?;
             Output::new(PROGRESS_COMMAND, &progress, text(&progress))
         }
         JobCommand::Cancel { query_key, sequence } => {
-            let progress = target.cancel_job(&JobCancelRequest {
-                job: JobId { query_key, sequence },
-                reason: JobCancellationReason::RequestedByUser,
-            })?;
+            let progress = target
+                .cancel_job(&JobCancelRequest {
+                    job: JobId { query_key, sequence },
+                    reason: JobCancellationReason::RequestedByUser,
+                })
+                .await?;
             Output::new(CANCEL_COMMAND, &progress, text(&progress))
         }
     }

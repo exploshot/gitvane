@@ -1922,3 +1922,60 @@ async fn repository_transport_uses_exact_session_grant_and_real_fetch() {
     assert!(binding.revoke_grant(&first.session_id, &grant).await.unwrap());
     assert!(binding.execute(transport_request(&first, 4), Cancellation::default()).await.is_err());
 }
+
+#[tokio::test]
+async fn remote_job_identity_survives_its_session_and_is_scoped_to_its_worktree() {
+    let (root, _, _, binding) = fixture();
+    let repository = git2::Repository::open(root.path()).unwrap();
+    commit_subtree_fixture(&repository, root.path(), "linked worktree fixture");
+    let linked_parent = tempfile::tempdir().unwrap();
+    let linked = linked_parent.path().join("linked-checkout");
+    repository.worktree("linked", &linked, None).unwrap();
+
+    let origin = welcome("job-origin-session-0001");
+    binding.session_opened(&origin).unwrap();
+    let origin_grant = binding.grant_repository(&origin.session_id, root.path()).await.unwrap();
+    let submitted = request(&origin, origin_grant, 17);
+    assert!(matches!(
+        binding.execute(submitted, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Read(_)
+    ));
+    let job = job_id(&binding.session(&origin.session_id).unwrap(), "17");
+    assert_eq!(job.query_key, format!("remote:{}:17", origin.session_id.as_str()));
+    binding.close_session(&origin.session_id).unwrap();
+
+    let observer = welcome("job-observer-session-0001");
+    binding.session_opened(&observer).unwrap();
+    let same = binding.grant_repository(&observer.session_id, root.path()).await.unwrap();
+    let other = binding.grant_repository(&observer.session_id, &linked).await.unwrap();
+    let same_admission = binding.grant(&request(&observer, same.clone(), 18)).unwrap().1;
+    let other_admission = binding.grant(&request(&observer, other.clone(), 19)).unwrap().1;
+    assert_eq!(same_admission.admission.common(), other_admission.admission.common());
+
+    let mut progress = request(&observer, same, 20);
+    progress.method = RpcMethod::RepositoryJobProgress;
+    progress.params = RepositoryOperation::JobProgress(job.clone());
+    assert!(matches!(
+        binding.execute(progress, Cancellation::default()).await.unwrap(),
+        RepositoryResult::JobProgress(value) if value.job == job
+    ));
+
+    let mut foreign = request(&observer, other.clone(), 21);
+    foreign.method = RpcMethod::RepositoryJobProgress;
+    foreign.params = RepositoryOperation::JobProgress(job.clone());
+    assert!(matches!(
+        binding.execute(foreign, Cancellation::default()).await,
+        Err(Error::JobNotFound { .. })
+    ));
+
+    let mut cancel = request(&observer, other, 22);
+    cancel.method = RpcMethod::RepositoryJobCancel;
+    cancel.params = RepositoryOperation::JobCancel(JobCancelRequest {
+        job,
+        reason: JobCancellationReason::RequestedByUser,
+    });
+    assert!(matches!(
+        binding.execute(cancel, Cancellation::default()).await,
+        Err(Error::JobNotFound { .. })
+    ));
+}

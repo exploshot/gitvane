@@ -574,7 +574,7 @@ async fn dispatch(
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }
         Command::Agent { command } => agent::run(command, target).await,
-        Command::Job { command } => job::run(command, target),
+        Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
         Command::Pr { command } => pr::run(command, target).await,
         Command::Review { command } => review::run(command, target, global).await,

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::{Future, poll_fn};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -156,6 +156,7 @@ struct RecordState {
 }
 struct Record {
     state: Mutex<RecordState>,
+    repository: Option<PathBuf>,
     kind: GitOperationKind,
     lane: JobLane,
     interruption: MutationInterruption,
@@ -342,6 +343,15 @@ impl GitScheduler {
         Ok(progress)
     }
 
+    pub fn poll_for_repository(
+        &self,
+        job: &JobId,
+        repository: &Path,
+    ) -> Result<JobProgress, Error> {
+        let record = self.record_for_repository(job, repository)?;
+        Ok(lock(&record.state)?.progress.clone())
+    }
+
     pub fn retained_sequence_count(&self) -> Result<usize, Error> {
         Ok(lock(&self.inner.state)?.latest_sequences.len())
     }
@@ -365,6 +375,17 @@ impl GitScheduler {
         })
     }
 
+    fn record_for_repository(&self, job: &JobId, repository: &Path) -> Result<Arc<Record>, Error> {
+        let record = self.record(job)?;
+        if record.repository.as_deref() != Some(repository) {
+            return Err(Error::JobNotFound {
+                query_key: job.query_key.clone(),
+                sequence: job.sequence,
+            });
+        }
+        Ok(record)
+    }
+
     pub fn cancel(&self, request: &JobCancelRequest) -> Result<JobProgress, Error> {
         if request.reason != JobCancellationReason::RequestedByUser {
             return Err(invalid("only user-requested cancellation may be submitted"));
@@ -372,6 +393,19 @@ impl GitScheduler {
         let record = self.record(&request.job)?;
         request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
         self.poll(&request.job)
+    }
+
+    pub fn cancel_for_repository(
+        &self,
+        request: &JobCancelRequest,
+        repository: &Path,
+    ) -> Result<JobProgress, Error> {
+        if request.reason != JobCancellationReason::RequestedByUser {
+            return Err(invalid("only user-requested cancellation may be submitted"));
+        }
+        let record = self.record_for_repository(&request.job, repository)?;
+        request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
+        Ok(lock(&record.state)?.progress.clone())
     }
 
     pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
@@ -778,6 +812,7 @@ impl GitScheduler {
             evict_sequence_mark(&mut state)?;
         }
         let record = Arc::new(Record {
+            repository: repository.clone(),
             kind,
             lane,
             interruption,

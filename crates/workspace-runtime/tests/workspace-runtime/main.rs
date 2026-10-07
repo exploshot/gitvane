@@ -82,6 +82,8 @@ mod reads;
 mod remote_codec;
 #[path = "../remote_control_wrapper.rs"]
 mod remote_control_wrapper;
+#[path = "../remote_job_control.rs"]
+mod remote_job_control;
 #[path = "../remote_transport_contract.rs"]
 mod remote_transport_contract;
 #[path = "../remote_watch.rs"]

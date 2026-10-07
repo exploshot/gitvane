@@ -28,6 +28,34 @@ const EVICTION_RESULT_BYTES: usize = 1024;
 const SEQUENCE_MARK_CAPACITY: usize = 256;
 const PREVIOUS_LEDGER_MARK_CAPACITY: usize = 65_536;
 const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
+const SCOPED_QUERY: &str = "gitvane:scoped-job";
+
+#[tokio::test]
+async fn job_registry_restricts_progress_and_cancellation_to_the_owning_repository() {
+    let scheduler = GitScheduler::default();
+    let owner = PathBuf::from("/repository/owner");
+    let other = PathBuf::from("/repository/other");
+    let job = JobId { query_key: SCOPED_QUERY.to_owned(), sequence: 1 };
+    scheduler
+        .run(GitOperationKind::Read, Some(owner.clone()), Some(job.clone()), |_| Ok(()))
+        .await
+        .unwrap();
+    let request =
+        JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser };
+    assert!(matches!(scheduler.poll_for_repository(&job, &other), Err(Error::JobNotFound { .. })));
+    assert!(matches!(
+        scheduler.cancel_for_repository(&request, &other),
+        Err(Error::JobNotFound { .. })
+    ));
+    assert!(matches!(
+        scheduler.poll_for_repository(&job, &owner),
+        Ok(progress) if progress.phase == JobPhase::Succeeded
+    ));
+    assert!(matches!(
+        scheduler.cancel_for_repository(&request, &owner),
+        Ok(progress) if progress.phase == JobPhase::Succeeded
+    ));
+}
 
 #[tokio::test]
 async fn mutation_marks_remain_memory_bounded_without_replay() {

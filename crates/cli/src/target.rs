@@ -34,7 +34,7 @@ use workspace_runtime::{
     },
     reads::{ReadOperation, ReadResult, ReadServices, execute_read},
     repository_leases::RepositoryLeaseHandoff,
-    repository_operation::{RepositoryOperation, RepositoryResult},
+    repository_operation::{REMOTE_JOB_KEY_PREFIX, RepositoryOperation, RepositoryResult},
     repository_scope::{
         GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
     },
@@ -63,6 +63,8 @@ const READ_COMMAND: &str = "read";
 const TRANSPORT_COMMAND: &str = "transport";
 const AGENT_RUN_COMMAND: &str = "agent run";
 const CONFLICT_DISPATCH_COMMAND: &str = "agent conflict dispatch";
+const JOB_PROGRESS_COMMAND: &str = "job.progress";
+const JOB_CANCEL_COMMAND: &str = "job.cancel";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
@@ -83,7 +85,6 @@ const DAEMON_PRIVATE_MODE_BITS: u32 = 0o7777;
 const CURRENT_DIRECTORY_PATHSPEC: &str = ".";
 const CURRENT_DIRECTORY_PREFIX: &str = "./";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
-const JOB_REGISTRY: &str = "job registry";
 const HISTORY_SNAPSHOT_CHANGED: &str =
     "history snapshot no longer matches the repository and filter";
 const HISTORY_FILTER_UNSUPPORTED: &str =
@@ -93,8 +94,9 @@ const HISTORY_SHUTDOWN_OPERATION: &str = "cli_history_shutdown";
 const HISTORY_PROGRESS_POLL: Duration = Duration::from_millis(25);
 const HISTORY_INDEX_STATE: &str = "commit index progress";
 const GUI_PROCESS: &str = "the GitVane GUI process";
-const JOB_OWNER: &str = "the process that started the job (GUI or another gv process)";
-const REMOTE_JOB_OWNER: &str = "the gitvane-daemon process";
+const JOB_STATE: &str = "live job registry";
+const JOB_OWNER: &str =
+    "the GitVane GUI or a reachable gitvane-daemon; select its runtime with --daemon";
 
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -111,6 +113,7 @@ pub struct Local {
     path: PathBuf,
     invocation_directory: PathBuf,
     display_directory: PathBuf,
+    owner_runtime: Option<PathBuf>,
     gate: Arc<dyn MutationAdmission>,
     credential_source: Arc<GitConfigCredentialSource>,
     _credential_guard: CredentialOperationGuard,
@@ -180,14 +183,16 @@ impl Target {
             (_, _, lease) => {
                 let (repository, invocation_directory, display_directory) =
                     repository_directory(global)?;
-                Ok(Self::Local(Local::open(
+                let mut local = Local::open(
                     repository,
                     invocation_directory,
                     display_directory,
                     global.interactive_credentials,
                     global.repo.is_none(),
                     lease,
-                )?))
+                )?;
+                local.owner_runtime = global.daemon.clone();
+                Ok(Self::Local(local))
             }
         }
     }
@@ -376,20 +381,44 @@ impl Target {
         }
     }
 
-    pub fn job_progress(&self, _job: &JobId) -> Result<JobProgress, Failure> {
-        let owner = match self {
-            Self::Local(_) => JOB_OWNER,
-            Self::Remote(_) => REMOTE_JOB_OWNER,
-        };
-        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner }.into())
+    pub async fn job_progress(&self, job: &JobId) -> Result<JobProgress, Failure> {
+        match self {
+            Self::Local(local) => {
+                let remote = local.job_owner(job).await?;
+                match remote.request(RepositoryOperation::JobProgress(job.clone())).await? {
+                    RepositoryResult::JobProgress(progress) if &progress.job == job => Ok(progress),
+                    _ => Err(result_mismatch(JOB_PROGRESS_COMMAND)),
+                }
+            }
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::JobProgress(job.clone())).await? {
+                    RepositoryResult::JobProgress(progress) if &progress.job == job => Ok(progress),
+                    _ => Err(result_mismatch(JOB_PROGRESS_COMMAND)),
+                }
+            }
+        }
     }
 
-    pub fn cancel_job(&self, _request: &JobCancelRequest) -> Result<JobProgress, Failure> {
-        let owner = match self {
-            Self::Local(_) => JOB_OWNER,
-            Self::Remote(_) => REMOTE_JOB_OWNER,
-        };
-        Err(Error::ProcessStateUnavailable { state: JOB_REGISTRY, owner }.into())
+    pub async fn cancel_job(&self, request: &JobCancelRequest) -> Result<JobProgress, Failure> {
+        match self {
+            Self::Local(local) => {
+                let remote = local.job_owner(&request.job).await?;
+                match remote.request(RepositoryOperation::JobCancel(request.clone())).await? {
+                    RepositoryResult::JobCancel(progress) if progress.job == request.job => {
+                        Ok(progress)
+                    }
+                    _ => Err(result_mismatch(JOB_CANCEL_COMMAND)),
+                }
+            }
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::JobCancel(request.clone())).await? {
+                    RepositoryResult::JobCancel(progress) if progress.job == request.job => {
+                        Ok(progress)
+                    }
+                    _ => Err(result_mismatch(JOB_CANCEL_COMMAND)),
+                }
+            }
+        }
     }
 
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
@@ -572,6 +601,10 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
 }
 
 impl Local {
+    pub fn scheduler(&self) -> &GitScheduler {
+        &self.scheduler
+    }
+
     pub fn open(
         repository: PathBuf,
         invocation_directory: PathBuf,
@@ -627,6 +660,7 @@ impl Local {
             path: canonical,
             invocation_directory,
             display_directory,
+            owner_runtime: None,
             gate,
             credential_source,
             _credential_guard: credential_guard,
@@ -639,6 +673,16 @@ impl Local {
 
     pub fn common_directory(&self) -> &Path {
         &self.common_directory
+    }
+
+    async fn job_owner(&self, job: &JobId) -> Result<Remote, Failure> {
+        if !job.query_key.starts_with(REMOTE_JOB_KEY_PREFIX) {
+            return Err(job_owner_unavailable());
+        }
+        Remote::discover_for_repository_at(&self.path, self.owner_runtime.as_deref())
+            .await
+            .map_err(|_| job_owner_unavailable())?
+            .ok_or_else(job_owner_unavailable)
     }
 
     fn path_argument(&self, value: &str) -> Result<String, Failure> {
@@ -993,7 +1037,16 @@ impl Remote {
     }
 
     pub async fn discover_for_repository(repository: &Path) -> Result<Option<Self>, Failure> {
-        let explicit = std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV);
+        Self::discover_for_repository_at(repository, None).await
+    }
+
+    async fn discover_for_repository_at(
+        repository: &Path,
+        runtime: Option<&Path>,
+    ) -> Result<Option<Self>, Failure> {
+        let explicit = runtime
+            .map(|path| path.as_os_str().to_owned())
+            .or_else(|| std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV));
         let candidates = match explicit.as_ref() {
             Some(runtime) => vec![PathBuf::from(runtime)],
             None => {
@@ -1171,6 +1224,10 @@ fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {
 
 fn daemon_error() -> Failure {
     Failure::Local(Error::RemoteTransport { reason: DAEMON_UNREACHABLE })
+}
+
+fn job_owner_unavailable() -> Failure {
+    Error::ProcessStateUnavailable { state: JOB_STATE, owner: JOB_OWNER }.into()
 }
 
 fn hello() -> Result<ClientHello, Failure> {

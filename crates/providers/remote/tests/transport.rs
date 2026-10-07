@@ -633,7 +633,7 @@ async fn oversized_or_interrupted_request_chunks_never_execute() -> TestResult {
         let state = Arc::new(State::default());
         let mut bounded = limits();
         bounded.request_bytes = MAX_REQUEST_BYTES;
-        bounded.buffered_bytes = bounded.request_bytes * 2 + bounded.response_bytes;
+        bounded.buffered_bytes = MAX_CHUNKED_REQUEST_WIRE_BYTES * 2 + bounded.response_bytes;
         let request_bytes = bounded.request_bytes;
         let (mut socket, welcome, task) = raw(server(Arc::clone(&state), bounded)?).await?;
         if interrupted {

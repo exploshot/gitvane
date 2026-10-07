@@ -12,11 +12,12 @@ const loading = ref(true)
 const failure = ref<string | null>(null)
 const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 let generation = 0
+let writeRunId: AgentRunId | null = null
+let refreshAfterWrite = false
 
-watch(() => [props.runId, props.runRevision] as const, async ([runId]) => {
+async function refresh(runId: AgentRunId): Promise<void> {
   const current = ++generation
   mailboxes.value = []
-  pending.value = null
   loading.value = true
   failure.value = null
   try {
@@ -27,6 +28,14 @@ watch(() => [props.runId, props.runRevision] as const, async ([runId]) => {
   } finally {
     if (generation === current) loading.value = false
   }
+}
+
+watch(() => [props.runId, props.runRevision] as const, ([runId]) => {
+  if (pending.value !== null && writeRunId === runId) {
+    refreshAfterWrite = true
+    return
+  }
+  void refresh(runId)
 }, { immediate: true })
 
 function failureText(reason: unknown): string {
@@ -45,19 +54,33 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
   const mode = select.value
   if (mode !== 'accept' && mode !== 'hold' && mode !== 'refuse') return
   const runId = props.runId
-  const current = generation
+  const current = ++generation
+  writeRunId = runId
   pending.value = mailbox.principalId
   failure.value = null
   try {
     await setAgentBusMailboxMode(runId, mailbox.principalId, mode)
-    if (generation === current) mailbox.mode = mode
+    if (generation === current) {
+      pending.value = null
+      refreshAfterWrite = false
+      await refresh(runId)
+    }
   } catch (reason) {
     if (generation === current) {
       select.value = mailbox.mode
       failure.value = failureText(reason)
+      if (reason instanceof AgentBusApiError && AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)) {
+        mailboxes.value = []
+      }
     }
   } finally {
-    if (generation === current) pending.value = null
+    if (writeRunId === runId) {
+      writeRunId = null
+      pending.value = null
+    }
+    const shouldRefresh = refreshAfterWrite && props.runId === runId && mailboxes.value.length > 0
+    refreshAfterWrite = false
+    if (shouldRefresh) void refresh(runId)
   }
 }
 </script>
@@ -70,7 +93,7 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
     <p v-if="mailboxes.length === 0 && failure === null && !loading" role="status" data-ui="agent-mailboxes.unavailable">{{ AGENT_BUS_COPY.noRunMailbox }}</p>
     <label v-for="mailbox in mailboxes" :key="mailbox.principalId" class="block text-gc-12 text-tx2">
       {{ mailbox.kind === 'agentRun' ? AGENT_BUS_COPY.runMailbox : AGENT_BUS_COPY.sessionMailbox }}
-      <select :value="mailbox.mode" :disabled="pending !== null" :data-ui="`agent-mailboxes.mode.${mailbox.kind}`"
+      <select :value="mailbox.mode" :disabled="pending !== null || loading" :data-ui="`agent-mailboxes.mode.${mailbox.kind}`"
         @change="changeMode(mailbox, $event)">
         <option v-for="mode in modes" :key="mode" :value="mode">{{ AGENT_BUS_COPY[mode] }}</option>
       </select>

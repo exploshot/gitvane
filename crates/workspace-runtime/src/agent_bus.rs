@@ -39,6 +39,7 @@ const BUS_ID_BYTES: usize = 16;
 const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const INITIAL_REVISION: u64 = 0;
 const INITIAL_SUBSCRIPTION_ID: u64 = 0;
+const BUS_PAGE_PROBE: u32 = 1;
 
 struct BusSignals {
     next_subscription_id: u64,
@@ -193,7 +194,7 @@ impl BusService {
                 self.clock.now_ms()?,
             )
             .await?;
-        self.notify(&principal.0)
+        self.notify_with_run(&principal.0).await
     }
 
     pub async fn read_gui_delivery(&self, delivery_id: BusDeliveryId) -> Result<BusDelivery> {
@@ -283,7 +284,7 @@ impl BusService {
             .await?;
         if !outcome.duplicate {
             for recipient in notified {
-                self.notify(&recipient)?;
+                self.notify_with_run(&recipient).await?;
             }
         }
         Ok(outcome)
@@ -311,6 +312,44 @@ impl BusService {
         }
         self.notify_gui_if_registered()?;
         Ok(claimed)
+    }
+
+    pub async fn run_inbox_page(
+        &self,
+        run_id: AgentRunId,
+        owner_instance: String,
+        fence: u64,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<BusPage> {
+        validate_page(&BusPageRequest {
+            recipient: BusPrincipalId(run_id.to_hex()),
+            after_seq,
+            limit,
+        })?;
+        let rows = self
+            .store
+            .run_bus_page(run_id.to_hex(), owner_instance, fence, after_seq, limit + BUS_PAGE_PROBE)
+            .await?;
+        page_from_rows(rows, after_seq, limit)
+    }
+
+    pub async fn run_inbox_delivery_recipient(
+        &self,
+        run_id: AgentRunId,
+        owner_instance: String,
+        fence: u64,
+        delivery_id: &BusDeliveryId,
+    ) -> Result<BusPrincipalId> {
+        self.store
+            .run_inbox_delivery_recipient(
+                run_id.to_hex(),
+                owner_instance,
+                fence,
+                delivery_id.0.clone(),
+            )
+            .await
+            .map(BusPrincipalId)
     }
 
     pub async fn delivery_body_bytes(
@@ -349,7 +388,7 @@ impl BusService {
     ) -> Result<bool> {
         let released = self.store.release_held_bus_delivery(human.0, delivery_id.0).await?;
         if let Some(recipient) = &released {
-            self.notify(recipient)?;
+            self.notify_with_run(recipient).await?;
         }
         Ok(released.is_some())
     }
@@ -369,7 +408,7 @@ impl BusService {
                 self.clock.now_ms()?,
             )
             .await?;
-        self.notify(&principal.0)
+        self.notify_with_run(&principal.0).await
     }
 
     pub async fn grant_thread_by_human(
@@ -458,7 +497,7 @@ impl BusService {
             self.clock.now_ms()?.checked_sub(BUS_RETENTION_MS).ok_or_else(storage_error)?;
         let swept = self.store.sweep_bus_retention(cutoff_ms).await?;
         for recipient in &swept.recipients {
-            self.notify(recipient)?;
+            self.notify_with_run(recipient).await?;
         }
         Ok(swept.deleted)
     }
@@ -555,6 +594,14 @@ impl BusService {
         if let Some(signal) = signals.recipients.get_mut(recipient) {
             let next = signal.revision.borrow().checked_add(1).ok_or_else(storage_error)?;
             signal.revision.send_replace(next);
+        }
+        Ok(())
+    }
+
+    async fn notify_with_run(&self, recipient: &str) -> Result<()> {
+        self.notify(recipient)?;
+        if let Some(run_id) = self.store.current_session_run_id(recipient.to_owned()).await? {
+            self.notify(&run_id)?;
         }
         Ok(())
     }

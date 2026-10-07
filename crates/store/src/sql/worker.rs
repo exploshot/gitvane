@@ -490,6 +490,56 @@ impl GuiBusStore {
             .await
     }
 
+    pub async fn run_bus_page(
+        &self,
+        run_id: String,
+        owner_instance: String,
+        fence: u64,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::run_bus_page(
+                    state.connection()?,
+                    &run_id,
+                    &owner_instance,
+                    fence,
+                    after_seq,
+                    limit,
+                )
+            })
+            .await
+    }
+
+    pub async fn run_inbox_delivery_recipient(
+        &self,
+        run_id: String,
+        owner_instance: String,
+        fence: u64,
+        delivery_id: String,
+    ) -> Result<String> {
+        self.store
+            .with_state(move |state| {
+                bus::run_inbox_delivery_recipient(
+                    state.connection()?,
+                    &run_id,
+                    &owner_instance,
+                    fence,
+                    &delivery_id,
+                )
+            })
+            .await
+    }
+
+    pub async fn current_session_run_id(&self, recipient_id: String) -> Result<Option<String>> {
+        self.store
+            .with_state(move |state| {
+                bus::current_session_run_id(state.connection()?, &recipient_id)
+            })
+            .await
+    }
+
     pub async fn close(&self) -> Result<()> {
         self.store.close().await
     }

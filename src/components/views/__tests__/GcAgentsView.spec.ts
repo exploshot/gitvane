@@ -97,6 +97,50 @@ describe('GcAgentsView', () => {
     expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('accept')
   })
 
+  it('reloads the persisted mailbox mode after a revision arrives during a write', async () => {
+    const runId = agentRun().runId
+    let finishWrite: (() => void) | undefined
+    busMocks.getAgentBusMailboxes
+      .mockResolvedValueOnce([{ principalId: runId, kind: 'agentRun', mode: 'accept' }])
+      .mockResolvedValueOnce([{ principalId: runId, kind: 'agentRun', mode: 'hold' }])
+    busMocks.setAgentBusMailboxMode.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      finishWrite = resolve
+    }))
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
+    const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    receive(agentEvent({ state: 'running', revision: 5, sequence: 1 }))
+    await flushPromises()
+    expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').attributes('disabled')).toBeDefined()
+    expect(finishWrite).toBeDefined()
+    finishWrite?.()
+    await flushPromises()
+    expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(2)
+    expect((wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element as HTMLSelectElement).value).toBe('hold')
+  })
+
+  it('clears selected inboxes when a mode write finds the repository unavailable', async () => {
+    const runId = agentRun().runId
+    busMocks.getAgentBusMailboxes.mockResolvedValue([
+      { principalId: runId, kind: 'agentRun', mode: 'accept' },
+    ])
+    busMocks.setAgentBusMailboxMode.mockRejectedValueOnce(new AgentBusApiError({
+      code: 'repository_not_in_session', message: 'repository unavailable',
+    }))
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
+  })
+
   it('refreshes selected run inboxes when a session is created or retired', async () => {
     const runId = agentRun().runId
     const runMailbox = { principalId: runId, kind: 'agentRun', mode: 'accept' }

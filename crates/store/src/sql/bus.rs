@@ -29,6 +29,7 @@ const BODY_SIZE_OPERATION: &str = "store_bus_delivery_body_size";
 const GUI_PRINCIPAL_OPERATION: &str = "store_gui_bus_principal";
 const REVIEW_BRIDGE_OPERATION: &str = "store_review_bus_bridge";
 const READ_OPERATION: &str = "store_read_bus_delivery";
+const RUN_INBOX_OPERATION: &str = "store_run_bus_inbox";
 const GUI_ACK_OPERATION: &str = "store_ack_gui_bus_delivery";
 const GUI_PRINCIPAL_ID: &str = "gui-human";
 const REVIEW_REFERENCE_MAX_BYTES: usize = 512;
@@ -789,6 +790,64 @@ struct RecipientIdRow {
 }
 
 #[derive(QueryableByName)]
+struct RunIdRow {
+    #[diesel(sql_type = Text)]
+    run_id: String,
+}
+
+pub(crate) fn run_bus_page(
+    connection: &mut SqliteConnection,
+    run_id: &str,
+    owner_instance: &str,
+    fence: u64,
+    after_seq: i64,
+    limit: u32,
+) -> Result<Vec<StoredBusPageRow>> {
+    let fence = i64::try_from(fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+    let rows = diesel::sql_query("SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.kind, d.state, m.sent_at_ms, m.seq FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id JOIN bus_principals p ON p.id = d.recipient_id JOIN agent_runs r ON r.run_id = p.run_id WHERE r.run_id = ? AND r.state = 'running' AND r.owner_instance_id = ? AND r.lease_fence = ? AND p.owner_instance = r.owner_instance_id AND p.owner_fence = r.lease_fence AND p.retired_at_ms IS NULL AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) AND m.seq > ? AND d.state != 'held' ORDER BY m.seq LIMIT ?")
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(owner_instance)
+        .bind::<BigInt, _>(fence)
+        .bind::<BigInt, _>(after_seq)
+        .bind::<BigInt, _>(i64::from(limit))
+        .load::<PageRow>(connection)
+        .map_err(sql_err(RUN_INBOX_OPERATION, SQL_DATABASE_SUBJECT))?;
+    rows.into_iter().map(stored_page_row).collect()
+}
+
+pub(crate) fn run_inbox_delivery_recipient(
+    connection: &mut SqliteConnection,
+    run_id: &str,
+    owner_instance: &str,
+    fence: u64,
+    delivery_id: &str,
+) -> Result<String> {
+    let fence = i64::try_from(fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+    diesel::sql_query("SELECT p.id AS recipient_id FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id JOIN agent_runs r ON r.run_id = p.run_id WHERE d.id = ? AND r.run_id = ? AND r.state = 'running' AND r.owner_instance_id = ? AND r.lease_fence = ? AND p.owner_instance = r.owner_instance_id AND p.owner_fence = r.lease_fence AND p.retired_at_ms IS NULL AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id))")
+        .bind::<Text, _>(delivery_id)
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(owner_instance)
+        .bind::<BigInt, _>(fence)
+        .get_result::<RecipientIdRow>(connection)
+        .optional()
+        .map_err(sql_err(RUN_INBOX_OPERATION, SQL_DATABASE_SUBJECT))?
+        .map(|row| row.recipient_id)
+        .ok_or(Error::AgentBus { reason: AgentBusRejection::InvalidReference })
+}
+
+pub(crate) fn current_session_run_id(
+    connection: &mut SqliteConnection,
+    recipient_id: &str,
+) -> Result<Option<String>> {
+    diesel::sql_query("SELECT p.run_id FROM bus_principals p JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = ? AND p.kind = 'agent_session' AND p.session_id = r.resume_session_id AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled')")
+        .bind::<Text, _>(recipient_id)
+        .get_result::<RunIdRow>(connection)
+        .optional()
+        .map(|row| row.map(|row| row.run_id))
+        .map_err(sql_err(RUN_INBOX_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+#[derive(QueryableByName)]
 struct RefusalRow {
     #[diesel(sql_type = Text)]
     recipient_id: String,
@@ -936,7 +995,7 @@ pub(crate) fn claim_bus_delivery(
             i64::try_from(claim.lease_ms).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
         let leased_until_ms =
             now_ms.checked_add(lease_ms).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP))?;
-        let owner = diesel::sql_query("SELECT owner_instance, owner_fence FROM bus_principals WHERE id = ? AND retired_at_ms IS NULL")
+        let owner = diesel::sql_query("SELECT p.owner_instance, p.owner_fence FROM bus_principals p LEFT JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = ? AND p.retired_at_ms IS NULL AND (p.kind != 'agent_session' OR (r.state = 'running' AND p.session_id = r.resume_session_id AND p.owner_instance = r.owner_instance_id AND p.owner_fence = r.lease_fence))")
             .bind::<Text, _>(&claim.recipient_id)
             .get_result::<OwnerRow>(connection)
             .optional()?;
@@ -1069,7 +1128,7 @@ fn leased_delivery(
     connection: &mut SqliteConnection,
     receipt: &StoredBusAck,
 ) -> core::result::Result<ClaimTimeRow, SqlTransactionError> {
-    let row = diesel::sql_query("SELECT d.claimed_at_ms, d.leased_until_ms FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id WHERE d.id = ? AND d.recipient_id = ? AND d.state = 'leased' AND d.lease_owner = ? AND d.lease_fence = ? AND d.claim_generation = ? AND p.owner_instance = ? AND p.owner_fence = ? AND p.retired_at_ms IS NULL")
+    let row = diesel::sql_query("SELECT d.claimed_at_ms, d.leased_until_ms FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id LEFT JOIN agent_runs r ON r.run_id = p.run_id WHERE d.id = ? AND d.recipient_id = ? AND d.state = 'leased' AND d.lease_owner = ? AND d.lease_fence = ? AND d.claim_generation = ? AND p.owner_instance = ? AND p.owner_fence = ? AND p.retired_at_ms IS NULL AND (p.kind != 'agent_session' OR (r.state = 'running' AND p.session_id = r.resume_session_id AND p.owner_instance = r.owner_instance_id AND p.owner_fence = r.lease_fence))")
         .bind::<Text, _>(&receipt.delivery_id)
         .bind::<Text, _>(&receipt.recipient_id)
         .bind::<Text, _>(&receipt.owner_instance)
@@ -1285,7 +1344,8 @@ pub(crate) fn newest_pending_bus_delivery(
     connection: &mut SqliteConnection,
     recipient_id: &str,
 ) -> Result<Option<i64>> {
-    let row = diesel::sql_query("SELECT MAX(message_seq) AS latest_seq FROM bus_deliveries WHERE recipient_id = ? AND state = 'pending'")
+    let row = diesel::sql_query("SELECT MAX(d.message_seq) AS latest_seq FROM bus_deliveries d WHERE d.state = 'pending' AND (d.recipient_id = ? OR EXISTS (SELECT 1 FROM bus_principals p JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = d.recipient_id AND p.kind = 'agent_session' AND p.run_id = ? AND p.session_id = r.resume_session_id AND p.retired_at_ms IS NULL))")
+        .bind::<Text, _>(recipient_id)
         .bind::<Text, _>(recipient_id)
         .get_result::<PendingRow>(connection)
         .map_err(sql_err(PENDING_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -1319,20 +1379,20 @@ fn load_bus_page(
         .bind::<BigInt, _>(i64::from(limit))
         .load::<PageRow>(connection)
         .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(StoredBusPageRow {
-                delivery_id: row.delivery_id,
-                message_id: row.message_id,
-                thread_id: row.thread_id,
-                sender_id: row.sender_id,
-                kind: parse_kind(&row.kind)?,
-                state: row.state,
-                sent_at_ms: row.sent_at_ms,
-                seq: row.seq,
-            })
-        })
-        .collect()
+    rows.into_iter().map(stored_page_row).collect()
+}
+
+fn stored_page_row(row: PageRow) -> Result<StoredBusPageRow> {
+    Ok(StoredBusPageRow {
+        delivery_id: row.delivery_id,
+        message_id: row.message_id,
+        thread_id: row.thread_id,
+        sender_id: row.sender_id,
+        kind: parse_kind(&row.kind)?,
+        state: row.state,
+        sent_at_ms: row.sent_at_ms,
+        seq: row.seq,
+    })
 }
 
 pub(crate) fn release_held_bus_delivery(

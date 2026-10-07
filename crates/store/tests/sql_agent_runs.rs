@@ -68,6 +68,8 @@ const SINGLE_ORPHAN_SCAN_BATCH: u32 = 1;
 const ARTIFACT_ID_HEX_BYTES: usize = 32;
 const WAITING_RESET_AT_MS: i64 = 100;
 const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+const SESSION_WAKE_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+const SESSION_WAKE_DELIVERY_ID: &str = "session-wake-delivery";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 
 #[test]
@@ -188,8 +190,8 @@ fn agent_session_inbox_migration_88_backfills_without_resetting_modes() {
         .bind::<Text, _>(&run_id)
         .execute(&mut connection)
         .expect("pre-migration run principal");
-    let applied = connection.run_next_migration(MIGRATIONS).expect("session inbox migration");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    let applied = connection.run_pending_migrations(MIGRATIONS).expect("session inbox migrations");
+    assert!(applied.iter().any(|migration| migration.to_string() == LATEST_VERSION));
     let active: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.session_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'accept'")
         .bind::<Text, _>(&run_id)
         .bind::<Text, _>(RESUME_SESSION_ID)
@@ -208,13 +210,48 @@ fn agent_session_inbox_migration_88_backfills_without_resetting_modes() {
         .execute(&mut connection)
         .expect("change persisted mode");
     connection.revert_last_migration(MIGRATIONS).expect("revert session index");
-    connection.run_next_migration(MIGRATIONS).expect("reapply session migration");
+    let reapplied =
+        connection.run_pending_migrations(MIGRATIONS).expect("reapply session migration");
+    assert!(reapplied.iter().any(|migration| migration.to_string() == LATEST_VERSION));
     let persisted: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'refuse'")
         .bind::<Text, _>(&run_id)
         .get_result::<RowCount>(&mut connection)
         .expect("persisted inbox population")
         .count;
     assert_eq!(persisted, 1);
+}
+
+#[test]
+fn pending_idle_wake_includes_only_the_current_session_inbox() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'idle', 'direct_process', 0, 0, 'none', 1, 1, 'session-one'); INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'agent_run', '0123456789abcdef0123456789abcdef', NULL, 1), ('current-session', 'agent_session', '0123456789abcdef0123456789abcdef', 'session-one', 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('wake-thread', 'note', 1); INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('wake-message', 'wake-thread', '0123456789abcdef0123456789abcdef', 'agent', 'note', 'wake', 'digest', 'wake-key', 0, 1); INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'session-wake-delivery', id, seq, 'current-session', 'pending' FROM bus_messages WHERE id = 'wake-message';")
+        .expect("session delivery population");
+    drop(connection);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    let run_id = AgentRunId::try_from(SESSION_WAKE_RUN_ID.to_owned()).expect("run id");
+    let pending =
+        runtime.block_on(store.pending_agent_run_inbox_wake(run_id, 0)).expect("pending wake");
+    assert_eq!(pending.as_deref(), Some(SESSION_WAKE_DELIVERY_ID));
+    let bus = store.bus().expect("bus");
+    let pending_signal = runtime
+        .block_on(bus.newest_pending_bus_delivery(SESSION_WAKE_RUN_ID.to_owned()))
+        .expect("pending signal");
+    assert!(pending_signal.is_some());
+    runtime.block_on(store.close()).expect("close store");
+    let mut connection = open_in(directory.path());
+    connection.batch_execute("UPDATE agent_runs SET resume_session_id = 'session-two' WHERE run_id = '0123456789abcdef0123456789abcdef'").expect("replace session");
+    drop(connection);
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("reopen store"));
+    let stale =
+        runtime.block_on(store.pending_agent_run_inbox_wake(run_id, 0)).expect("stale wake");
+    assert!(stale.is_none());
+    let bus = store.bus().expect("reopened bus");
+    let stale_signal = runtime
+        .block_on(bus.newest_pending_bus_delivery(SESSION_WAKE_RUN_ID.to_owned()))
+        .expect("stale signal");
+    assert!(stale_signal.is_none());
 }
 
 #[derive(QueryableByName)]

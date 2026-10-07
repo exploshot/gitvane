@@ -57,6 +57,11 @@ const RUN_BINDING_BATCH_LIMIT: u32 = 2;
 const RUN_BINDING_HISTORY_COUNT: i64 = 5;
 const RUN_LIMIT_BEFORE_DECREASE: u32 = 2;
 const RUN_LIMIT_AFTER_DECREASE: u32 = 1;
+const MISSING_RUN_SEED: u8 = 65;
+const MISSING_RUN_BINDING_COUNT: i64 = 3;
+const MISSING_RUN_STALE_BINDINGS: i64 = 2;
+const MISSING_RUN_RETAINED_COUNT: u32 = 1;
+const MISSING_RUN_BATCH_LIMIT: u32 = 1;
 
 fn configured_settings() -> PoolHistoryRetentionSettings {
     PoolHistoryRetentionSettings {
@@ -162,6 +167,62 @@ fn assert_recent_and_live_bindings(connection: &mut diesel::SqliteConnection, ru
     );
 }
 
+fn assert_missing_run_bindings_pruned_in_batches(settings: PoolHistoryRetentionSettings) {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let missing = AgentRunId::from_bytes([MISSING_RUN_SEED; 16]);
+    let mut connection = open_in(directory.path());
+    for (generation, released_at_ms) in [
+        (LEASE_GENERATION, BINDING_TIMES[0]),
+        (LEASE_GENERATION + 1, BINDING_TIMES[1]),
+        (LEASE_GENERATION + 2, BINDING_TIMES[3]),
+    ] {
+        diesel::sql_query("INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms, released_at_ms) VALUES (?, ?, ?, ?, ?)")
+            .bind::<Text, _>(missing.to_hex())
+            .bind::<BigInt, _>(generation)
+            .bind::<Text, _>(ACCOUNT_IDS[0])
+            .bind::<BigInt, _>(OBSERVED_AT_MS)
+            .bind::<BigInt, _>(released_at_ms)
+            .execute(&mut connection)
+            .expect("binding without run");
+    }
+    let seeded: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+            .bind::<Text, _>(missing.to_hex())
+            .get_result(&mut connection)
+            .expect("seeded binding count");
+    assert_eq!(seeded.count, MISSING_RUN_BINDING_COUNT);
+    let runs: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+            .bind::<Text, _>(missing.to_hex())
+            .get_result(&mut connection)
+            .expect("missing run count");
+    assert_eq!(runs.count, 0);
+    drop(connection);
+    store.set_pool_history_retention(settings).expect("retention settings");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    for removed in 1..=MISSING_RUN_STALE_BINDINGS {
+        let sweep = runtime
+            .block_on(store.sweep_configured_agent_retention(
+                directory.path(),
+                CONFIGURED_NOW_MS,
+                MISSING_RUN_BATCH_LIMIT,
+            ))
+            .expect("missing run binding sweep");
+        assert_eq!(sweep.removed_runs, 0);
+        assert_eq!(sweep.has_more, removed < MISSING_RUN_STALE_BINDINGS);
+        let mut connection = open_in(directory.path());
+        let remaining: Vec<GenerationRow> = diesel::sql_query(
+            "SELECT generation FROM model_pool_bindings WHERE run_id = ? ORDER BY generation",
+        )
+        .bind::<Text, _>(missing.to_hex())
+        .load(&mut connection)
+        .expect("remaining missing run bindings");
+        assert_eq!(remaining.len() as i64, MISSING_RUN_BINDING_COUNT - removed);
+        assert_eq!(remaining[0].generation, LEASE_GENERATION + removed);
+    }
+}
+
 fn apply_retention_migration<S: MigrationSource<diesel::sqlite::Sqlite>>(
     connection: &mut diesel::SqliteConnection,
     migrations: impl Fn() -> S,
@@ -220,6 +281,55 @@ fn migration_84_adds_pool_history_without_changing_existing_runs() {
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert");
     assert_eq!(reverted.to_string(), MODEL_POOL_MIGRATION);
     assert_eq!(user_table_names(&mut connection), before);
+}
+
+#[test]
+fn migration_84_binding_without_run_is_pruned_by_default_retention() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, PREVIOUS_MIGRATION);
+    let missing = AgentRunId::from_bytes([MISSING_RUN_SEED; 16]);
+    let legacy = state(Some((0, 1)), &[], missing);
+    diesel::sql_query(
+        "INSERT INTO model_account_pool_state (record_key, state_json) VALUES (1, ?)",
+    )
+    .bind::<Text, _>(legacy)
+    .execute(&mut connection)
+    .expect("pool lease without run");
+    let applied = connection.run_next_migration(MIGRATIONS).expect("migration");
+    assert_eq!(applied.to_string(), MODEL_POOL_MIGRATION);
+    let backfilled: CountRow = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ? AND released_at_ms IS NULL",
+    )
+    .bind::<Text, _>(missing.to_hex())
+    .get_result(&mut connection)
+    .expect("backfilled binding without run");
+    assert_eq!(backfilled.count, EXPECTED_SINGLE_ROW_COUNT);
+    let runs: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+            .bind::<Text, _>(missing.to_hex())
+            .get_result(&mut connection)
+            .expect("missing run count");
+    assert_eq!(runs.count, 0);
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let sweep = runtime
+        .block_on(store.sweep_configured_agent_retention(
+            directory.path(),
+            OBSERVED_AT_MS,
+            MISSING_RUN_BATCH_LIMIT,
+        ))
+        .expect("migrated binding sweep");
+    assert_eq!(sweep.removed_runs, 0);
+    assert!(!sweep.has_more);
+    let mut connection = open_in(directory.path());
+    let remaining: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+            .bind::<Text, _>(missing.to_hex())
+            .get_result(&mut connection)
+            .expect("remaining migrated bindings");
+    assert_eq!(remaining.count, 0);
 }
 
 #[test]
@@ -767,6 +877,21 @@ fn age_only_retention_prunes_released_active_bindings_but_preserves_live_binding
     assert!(!sweep.has_more);
     let mut connection = open_in(directory.path());
     assert_recent_and_live_bindings(&mut connection, active);
+}
+
+#[test]
+fn age_only_retention_prunes_released_bindings_without_runs_in_batches() {
+    let mut settings = configured_settings();
+    settings.max_bindings = None;
+    assert_missing_run_bindings_pruned_in_batches(settings);
+}
+
+#[test]
+fn count_only_retention_prunes_released_bindings_without_runs_in_batches() {
+    let mut settings = configured_settings();
+    settings.binding_age_ms = None;
+    settings.max_bindings = Some(MISSING_RUN_RETAINED_COUNT);
+    assert_missing_run_bindings_pruned_in_batches(settings);
 }
 
 #[test]

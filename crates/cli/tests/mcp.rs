@@ -1835,6 +1835,27 @@ fn worktree_remove_double_force_removes_a_locked_worktree() {
 }
 
 #[test]
+fn worktree_prune_mcp_reports_recovery_fields_in_structured_json() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 106, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let prune = tools.iter().find(|tool| tool["name"] == "worktree.prune").unwrap();
+    assert!(schema_accepts(&prune["inputSchema"], &json!({})));
+
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 107, "method": "tools/call",
+        "params": {"name": "worktree.prune", "arguments": {}}
+    }));
+
+    assert!(response["error"].is_null(), "{response}");
+    let data = &response["result"]["structuredContent"]["result"]["data"];
+    assert_eq!(data["recoveredStagedPaths"], json!([]));
+    assert_eq!(data["unrecoveredStagedPaths"], json!([]));
+}
+
+#[test]
 fn optional_empty_ref_array_matches_clap_and_mcp_dispatch() {
     let fixture = common::repository();
     let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();

@@ -12,7 +12,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const LIST_ABOUT: &str = "List worktrees";
 const ADD_ABOUT: &str = "Add a linked worktree";
 const REMOVE_ABOUT: &str = "Remove a linked worktree";
-const PRUNE_ABOUT: &str = "Prune administrative files for missing worktrees";
+const PRUNE_ABOUT: &str = "Prune missing worktrees and recover recorded removals";
 const LOCK_ABOUT: &str = "Lock a worktree against removal";
 const UNLOCK_ABOUT: &str = "Unlock a worktree";
 
@@ -20,7 +20,8 @@ const LIST_COMMAND: &str = "worktree.list";
 const ADD_COMMAND: &str = "worktree.add";
 const REMOVE_COMMAND: &str = "worktree.remove";
 const PRUNE_COMMAND: &str = "worktree.prune";
-const UNRECOVERED_STAGED_DIRECTORY: &str = "Unrecovered staged directory";
+const UNRECOVERED_STAGING_PATH: &str = "Unrecovered staging path";
+const RECOVERED_STAGED_DIRECTORY: &str = "Recovered staged directory";
 const LOCK_COMMAND: &str = "worktree.lock";
 const UNLOCK_COMMAND: &str = "worktree.unlock";
 
@@ -256,8 +257,11 @@ async fn prune(target: &Target) -> Result<Output, Failure> {
         return Err(result_mismatch(PRUNE_COMMAND));
     };
     let mut human = views::worktrees(&pruned.pruned_registrations);
+    for path in &pruned.recovered_staged_paths {
+        human.push_str(&format!("{RECOVERED_STAGED_DIRECTORY} {}\n", views::sanitize(path)));
+    }
     for path in &pruned.unrecovered_staged_paths {
-        human.push_str(&format!("{UNRECOVERED_STAGED_DIRECTORY} {}\n", views::sanitize(path)));
+        human.push_str(&format!("{UNRECOVERED_STAGING_PATH} {}\n", views::sanitize(path)));
     }
     Output::new(PRUNE_COMMAND, &result, human)
 }

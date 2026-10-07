@@ -602,6 +602,7 @@ fn worktree_prune_lists_unrecovered_staging_without_deleting_it() {
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
     let data = &reply["result"]["data"];
     assert_eq!(data["prunedRegistrations"], serde_json::json!([]));
+    assert_eq!(data["recoveredStagedPaths"], serde_json::json!([]));
     assert_eq!(data["unrecoveredStagedPaths"], serde_json::json!([legacy, staging_dir]));
     assert!(legacy.join(STAGED_FILE).exists());
     assert!(staging_dir.join(STAGED_FILE).exists());
@@ -609,10 +610,121 @@ fn worktree_prune_lists_unrecovered_staging_without_deleting_it() {
     let output = gv_in(&fixture.path, ["worktree", "prune"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let human = String::from_utf8(output.stdout).unwrap();
-    assert!(human.contains(&format!("Unrecovered staged directory {}", legacy.display())));
-    assert!(human.contains(&format!("Unrecovered staged directory {}", staging_dir.display())));
+    assert!(human.contains(&format!("Unrecovered staging path {}", legacy.display())));
+    assert!(human.contains(&format!("Unrecovered staging path {}", staging_dir.display())));
     assert!(legacy.join(STAGED_FILE).exists());
     assert!(staging_dir.join(STAGED_FILE).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_prune_reports_unreadable_record_path_in_json_and_human_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+    const RECORD_PREFIX: &str = "gitvane-worktree-removal-";
+    const UNREADABLE_MODE: u32 = 0o000;
+
+    let fixture = common::repository();
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let recovery = repo.commondir().join(RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(format!("{RECORD_PREFIX}unreadable"));
+    std::fs::write(&marker, b"unreadable record").unwrap();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(UNREADABLE_MODE)).unwrap();
+    assert!(std::fs::File::open(&marker).is_err());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    assert_eq!(reply["result"]["data"]["unrecoveredStagedPaths"], serde_json::json!([marker]));
+    assert!(marker.exists());
+
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let human = String::from_utf8(output.stdout).unwrap();
+    assert!(human.contains(&format!("Unrecovered staging path {}", marker.display())));
+    assert!(marker.exists());
+}
+
+#[cfg(unix)]
+fn staged_recorded_cli_removal(fixture: &common::Fixture, name: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::MetadataExt;
+
+    const CHECKOUT_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+    const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
+    const STAGING_ROOT: &str = "gitvane-worktree-removal-staging";
+    const RECOVERY_ROOT: &str = "gitvane-worktree-removal-recovery";
+    const RECORD_VERSION: u8 = 1;
+
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", name]);
+    let checkout =
+        std::path::PathBuf::from(added["result"]["data"]["worktree"]["path"].as_str().unwrap());
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let admin = repo.commondir().join("worktrees").join(name);
+    let root = checkout.parent().unwrap().join(STAGING_ROOT);
+    std::fs::create_dir_all(&root).unwrap();
+    let staging =
+        tempfile::Builder::new().prefix(CHECKOUT_STAGING_PREFIX).tempdir_in(&root).unwrap().keep();
+    let admin_temp =
+        tempfile::Builder::new().prefix(ADMIN_STAGING_PREFIX).tempdir_in(repo.commondir()).unwrap();
+    let staged_admin = admin_temp.path().to_path_buf();
+    admin_temp.close().unwrap();
+    let identity = |path: &Path| {
+        let metadata = std::fs::symlink_metadata(path).unwrap();
+        serde_json::json!({"device": metadata.dev(), "inode": metadata.ino()})
+    };
+    let record = serde_json::json!({
+        "version": RECORD_VERSION,
+        "checkout": checkout,
+        "staging": staging,
+        "admin": admin,
+        "staged_admin": staged_admin,
+        "checkout_identity": identity(&checkout),
+        "staging_identity": identity(&staging),
+        "admin_identity": identity(&admin),
+    });
+    let recovery = repo.commondir().join(RECOVERY_ROOT);
+    std::fs::create_dir_all(&recovery).unwrap();
+    std::fs::write(
+        recovery.join(staging.file_name().unwrap()),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    std::fs::rename(&checkout, staging.join("checkout")).unwrap();
+    std::fs::rename(&admin, &staged_admin).unwrap();
+    staging
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_prune_json_reports_repository_recorded_recovery() {
+    let fixture = common::repository();
+    let staging = staged_recorded_cli_removal(&fixture, "wt-recorded-json");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["recoveredStagedPaths"], serde_json::json!([staging]));
+    assert_eq!(data["unrecoveredStagedPaths"], serde_json::json!([]));
+    assert!(!staging.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_prune_human_output_names_repository_recorded_recovery() {
+    let fixture = common::repository();
+    let staging = staged_recorded_cli_removal(&fixture, "wt-recorded-human");
+
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let human = String::from_utf8(output.stdout).unwrap();
+    assert!(human.contains(&format!("Recovered staged directory {}", staging.display())));
+    assert!(!staging.exists());
 }
 
 #[test]

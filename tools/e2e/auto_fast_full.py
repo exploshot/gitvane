@@ -99,16 +99,19 @@ def bridge_ownership(bridge):
 @contextmanager
 def termination_cleanup():
     previous = signal.getsignal(signal.SIGTERM)
+    terminated = None
 
     def terminate(signum, frame):
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        raise SystemExit(SIGNAL_EXIT_BASE + signum)
+        nonlocal terminated
+        terminated = signum
 
     signal.signal(signal.SIGTERM, terminate)
     try:
         yield
     finally:
         signal.signal(signal.SIGTERM, previous)
+        if terminated is not None:
+            raise SystemExit(SIGNAL_EXIT_BASE + terminated)
 
 
 def assert_listing(listing, path, names):
@@ -157,7 +160,10 @@ def stop_app(process):
         os.killpg(process.pid, 0)
     except ProcessLookupError:
         return
-    os.killpg(process.pid, signal.SIGKILL)
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
     deadline = time.monotonic() + SHUTDOWN_SECONDS
     while time.monotonic() < deadline:
         try:
@@ -224,6 +230,17 @@ def audit_container(name, deadline):
     return offenders
 
 
+def assert_acceptance(manifests, elapsed, orphans):
+    if set(manifests) != set(auto_fast.EXPECTED_FIXTURES):
+        raise RuntimeError('fast E2E did not populate both repositories')
+    for name in auto_fast.EXPECTED_FIXTURES:
+        auto_fast.assert_manifest(name, json.dumps(manifests[name]))
+    if elapsed >= RUNTIME_BUDGET_SECONDS:
+        raise RuntimeError(f'fast E2E took {elapsed:.3f}s, budget {RUNTIME_BUDGET_SECONDS}s')
+    if orphans != []:
+        raise RuntimeError(f'E2E containers remain: {orphans}')
+
+
 def run_fast(fixture_binary, app_binary, image=IMAGE):
     with termination_cleanup():
         return run_fast_owned(fixture_binary, app_binary, image)
@@ -276,11 +293,7 @@ def run_fast_owned(fixture_binary, app_binary, image):
             finally:
                 orphans = audit_container(name, deadline)
     elapsed = time.monotonic() - started
-    if set(manifests) != set(auto_fast.EXPECTED_FIXTURES) or not all(
-            manifest['commits'] > 0 for manifest in manifests.values()):
-        raise RuntimeError('fast E2E did not populate both repositories')
-    if elapsed >= RUNTIME_BUDGET_SECONDS:
-        raise RuntimeError(f'fast E2E took {elapsed:.3f}s, budget {RUNTIME_BUDGET_SECONDS}s')
+    assert_acceptance(manifests, elapsed, orphans)
     return {'containerName': name, 'manifests': manifests, 'ui': ui,
             'elapsedSeconds': elapsed, 'orphans': orphans}
 

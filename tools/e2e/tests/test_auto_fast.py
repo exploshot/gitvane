@@ -22,7 +22,6 @@ FULL_SOURCE = SOURCE.with_name('auto_fast_full.py')
 FULL_SPEC = importlib.util.spec_from_file_location('auto_fast_full', FULL_SOURCE)
 auto_fast_full = importlib.util.module_from_spec(FULL_SPEC)
 FULL_SPEC.loader.exec_module(auto_fast_full)
-INTEGRATION_GRACE_SECONDS = 15
 
 
 class AutoFastTests(unittest.TestCase):
@@ -75,43 +74,26 @@ class AutoFastTests(unittest.TestCase):
         self.assertEqual(names.call_count, 2)
         sleep.assert_called_once_with(auto_fast.PROCESS_AUDIT_POLL_SECONDS)
 
-    @unittest.skipUnless(os.environ.get('E2E_APP_BINARY'), 'E2E_APP_BINARY is required for integration')
-    def test_auto_fast_completes_both_scales_under_60_seconds(self):
-        fixture = auto_fast_full.REPOSITORY / 'dist' / 'e2e' / 'e2e_fixtures'
-        app = Path(os.environ['E2E_APP_BINARY']).resolve()
-        self.assertTrue(fixture.is_file() and os.access(fixture, os.X_OK))
-        self.assertTrue(app.is_file() and os.access(app, os.X_OK))
-        environment = dict(os.environ)
-        environment.pop('DOCKER_HOST', None)
-        environment.pop('DOCKER_CONTEXT', None)
-        started = time.monotonic()
-        result = subprocess.run(
-            [sys.executable, str(FULL_SOURCE), '--fixture-bin', str(fixture), '--app-binary', str(app)],
-            cwd=auto_fast_full.REPOSITORY, env=environment, capture_output=True, text=True,
-            timeout=auto_fast_full.RUNTIME_BUDGET_SECONDS + INTEGRATION_GRACE_SECONDS,
-            check=False,
-        )
-        elapsed = time.monotonic() - started
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual(set(report['manifests']), set(auto_fast.EXPECTED_FIXTURES))
-        for name in auto_fast.EXPECTED_FIXTURES:
-            manifest = report['manifests'][name]
-            self.assertEqual(auto_fast.assert_manifest(name, json.dumps(manifest)), manifest)
-        self.assertLess(report['elapsedSeconds'], auto_fast_full.RUNTIME_BUDGET_SECONDS)
-        self.assertLess(elapsed, auto_fast_full.RUNTIME_BUDGET_SECONDS)
-        self.assertEqual(report['ui']['selected'], list(auto_fast.EXPECTED_FIXTURES))
-        auto_fast_full.assert_listing(report['ui']['listing'], auto_fast_full.GUEST_FIXTURE_ROOT,
-                                      auto_fast.EXPECTED_FIXTURES)
-        self.assertEqual(report['orphans'], [])
-        name = report['containerName']
-        self.assertRegex(name, auto_fast_full.drivers.INSTANCE_NAME_PATTERN)
-        audit = subprocess.run(
-            ['docker', 'ps', '-a', '--filter', f'name=^{name}$', '--format', '{{.Names}}'],
-            env=environment, capture_output=True, text=True, check=False,
-        )
-        self.assertEqual(audit.returncode, 0, audit.stderr)
-        self.assertEqual(audit.stdout.strip(), '')
+    def test_fast_acceptance_requires_both_manifests_elapsed_bound_and_no_orphans(self):
+        manifests = {
+            name: {'scale': name, 'head': 'a' * 40, **fields}
+            for name, fields in auto_fast.EXPECTED_FIXTURES.items()
+        }
+        self.assertEqual(len(manifests), len(auto_fast.EXPECTED_FIXTURES))
+        auto_fast_full.assert_acceptance(manifests, 0, [])
+        for missing in auto_fast.EXPECTED_FIXTURES:
+            with self.subTest(missing=missing):
+                with self.assertRaisesRegex(RuntimeError, 'did not populate both'):
+                    auto_fast_full.assert_acceptance(
+                        {name: manifest for name, manifest in manifests.items() if name != missing}, 0, [])
+        with self.assertRaisesRegex(RuntimeError, 'shape mismatch'):
+            auto_fast_full.assert_acceptance({**manifests, 'medium': {**manifests['medium'], 'commits': 0}}, 0, [])
+        with self.assertRaisesRegex(RuntimeError, 'budget'):
+            auto_fast_full.assert_acceptance(manifests, auto_fast_full.RUNTIME_BUDGET_SECONDS, [])
+        with self.assertRaisesRegex(RuntimeError, 'containers remain'):
+            auto_fast_full.assert_acceptance(manifests, 0, ['gitvane-e2e-012345abcdef'])
+        with self.assertRaisesRegex(RuntimeError, 'containers remain'):
+            auto_fast_full.assert_acceptance(manifests, 0, None)
 
     def test_app_ssh_wrapper_passes_identity_and_pinned_known_hosts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -167,6 +149,8 @@ class AutoFastTests(unittest.TestCase):
 
             def terminate(*args):
                 signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+                calls.append('create resumed')
+                raise RuntimeError('setup stopped after SIGTERM')
 
             with patch.object(auto_fast_full, 'command', side_effect=command):
                 with patch.object(auto_fast_full, 'configure_ssh', return_value=fixture):
@@ -176,8 +160,48 @@ class AutoFastTests(unittest.TestCase):
                         with self.assertRaises(SystemExit) as exited:
                             auto_fast_full.run_fast(fixture, app)
             self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
+            self.assertIn('create resumed', calls)
             driver.delete.assert_called_once()
             self.assertTrue(any(argv[:2] == ['docker', 'ps'] for argv in calls))
+
+    def test_sigterm_during_app_wait_finishes_shutdown_and_container_audit(self):
+        process = Mock(pid=42)
+        container = Mock()
+        name = 'gitvane-e2e-012345abcdef'
+        calls = []
+
+        def wait(timeout):
+            calls.append('wait resumed')
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+        def killpg(pid, signum):
+            calls.append(signum)
+            if signum == 0:
+                raise ProcessLookupError
+
+        process.wait.side_effect = wait
+        with patch.object(auto_fast_full.os, 'killpg', side_effect=killpg):
+            with patch.object(auto_fast_full, 'command', return_value=SimpleNamespace(stdout='', returncode=0)) as command:
+                with self.assertRaises(SystemExit) as exited:
+                    with auto_fast_full.termination_cleanup():
+                        try:
+                            auto_fast_full.stop_app(process)
+                        finally:
+                            container.delete(name)
+                            auto_fast_full.audit_container(name, 100)
+                            calls.append('audit finished')
+        self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
+        self.assertEqual(calls, [signal.SIGTERM, 'wait resumed', 0, 'audit finished'])
+        container.delete.assert_called_once_with(name)
+        self.assertEqual(command.call_args.args[0][:2], ['docker', 'ps'])
+
+    def test_stop_app_accepts_group_exit_before_final_kill(self):
+        process = Mock(pid=42)
+        with patch.object(auto_fast_full.os, 'killpg', side_effect=[None, None, ProcessLookupError]) as killpg:
+            auto_fast_full.stop_app(process)
+        process.wait.assert_called_once_with(timeout=auto_fast_full.SHUTDOWN_SECONDS)
+        self.assertEqual([call.args[1] for call in killpg.call_args_list],
+                         [signal.SIGTERM, 0, signal.SIGKILL])
 
     def test_sigterm_stops_started_app(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -37,7 +37,7 @@ pub const REVIEW_TAB_SELECTED_REMOTE_MISMATCH: &str =
     "selected local repository does not match the pull request repository";
 const REVIEW_TAB_STALE_LINK_CHANGED: &str = "stale repository provider link changed during removal";
 const REVIEW_TAB_RELINK_CHANGED: &str = "repository provider link changed during automatic relink";
-const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
+pub const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
     "review tab repository identity changed during inspection";
 const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
 const DEFAULT_SSH_PORT: u16 = 22;

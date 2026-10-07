@@ -120,7 +120,8 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                 let identity = git_engine::repository_identity(repository_path_str(&canonical)?)?;
                 if identity.as_path() != Path::new(repository.canonical_git_dir.as_str()) {
                     return Err(Error::Validation {
-                        reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_owned(),
+                        reason: gitvane_core::repository_provider_links::REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED
+                            .to_owned(),
                     });
                 }
                 let outcome = gitvane_core::stack_journal::block_on(

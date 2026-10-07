@@ -48,6 +48,8 @@ mod indexed_history_reads;
 mod jobs;
 #[path = "../lease_gate.rs"]
 mod lease_gate;
+#[path = "../live_control.rs"]
+mod live_control;
 #[path = "../local_agent_review.rs"]
 mod local_agent_review;
 #[path = "../local_checks.rs"]
@@ -114,5 +116,3 @@ mod worker_control;
 mod worktree_placement;
 #[path = "../worktree_registry.rs"]
 mod worktree_registry;
-#[path = "../live_control.rs"]
-mod live_control;

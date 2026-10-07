@@ -8,6 +8,8 @@ mod agent_run_retention;
 mod agent_run_subscription;
 #[path = "../agent_tooling_ipc.rs"]
 mod agent_tooling_ipc;
+#[path = "../app_data_path_contract.rs"]
+mod app_data_path_contract;
 #[path = "../blocking_ipc.rs"]
 mod blocking_ipc;
 #[path = "../branch_upstream_contract.rs"]
@@ -163,5 +165,3 @@ mod unused_ipc_commands;
 mod worker_channel_bindings;
 #[path = "../worktree_rollback_error.rs"]
 mod worktree_rollback_error;
-#[path = "../app_data_path_contract.rs"]
-mod app_data_path_contract;

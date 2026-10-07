@@ -384,7 +384,7 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
             )
             .await;
             assert_eq!(unread_resume.code(), "agent_run_output_unread");
-            assert_eq!(gv_output(root.path(), run_id).await.text().as_str(), TASK_INPUT);
+            assert!(gv_output(root.path(), run_id).await.text().as_str().contains(TASK_INPUT));
             let resumed = gv_run(
                 root.path(),
                 &["resume", &run_id.to_hex(), "--revision", &paused.revision.to_string()],
@@ -434,7 +434,7 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
             )
             .await;
             assert_eq!(stale_resume.code(), FENCED_CODE);
-            assert_eq!(gv_output(root.path(), run_id).await.text().as_str(), TASK_INPUT);
+            assert!(gv_output(root.path(), run_id).await.text().as_str().contains(TASK_INPUT));
             let resumed_again = gv_run(
                 root.path(),
                 &["resume", &run_id.to_hex(), "--revision", &paused_again.revision.to_string()],

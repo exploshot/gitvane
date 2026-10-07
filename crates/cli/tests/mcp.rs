@@ -116,6 +116,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "issue.tracker.connections",
         "issue.tracker.bindings",
         "issue.tracker.preview",
+        "issue.tracker.asset",
         "issue.tracker.assigned",
         "issue.tracker.open",
         "feedback.kinds",
@@ -169,6 +170,7 @@ fn mcp_with_a_remote_grant_selector_advertises_only_routable_provider_and_tracke
     for name in [
         "issue.tracker.bindings",
         "issue.tracker.preview",
+        "issue.tracker.asset",
         "issue.tracker.assigned",
         "issue.tracker.open",
     ] {
@@ -816,6 +818,9 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.provider.connect",
         "account.provider.disconnect",
         "account.provider.oauth.availability",
+        "account.provider.oauth.begin",
+        "account.provider.oauth.poll",
+        "account.provider.oauth.cancel",
         "account.provider.map",
         "issue.provider.list",
         "issue.provider.show",

@@ -1,10 +1,14 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
-use gitvane_core::provider_accounts::{admit_provider_issue_repository, refuse_oauth_replacement};
+use gitvane_core::provider_accounts::{
+    admit_provider_issue_repository, persist_pat_profile_with_credential, refuse_oauth_replacement,
+};
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::profile_scope;
+use gitvane_core::provider_service::ProviderService;
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::contract::time::Clock;
@@ -26,6 +30,8 @@ const REFRESH: &str = "ngg-1538-refresh";
 const NOW: i64 = 100;
 const FUTURE: i64 = NOW + 3600;
 const PAST: i64 = NOW - 1;
+const LOCK_WAIT: Duration = Duration::from_millis(100);
+const LOCK_READY_WAIT: Duration = Duration::from_secs(1);
 
 fn profile(oauth: bool) -> ProviderProfile {
     ProviderProfile {
@@ -69,6 +75,41 @@ impl ApiCredentialStore for NoApiCredentials {
 
     fn disconnect(&self, _: &AccountScope) -> Result<()> {
         Err(Error::Validation { reason: "API credential must not be removed".to_owned() })
+    }
+}
+
+#[derive(Default)]
+struct CountingApiCredentials {
+    removals: AtomicUsize,
+    lock_probe: Option<store::ProviderRefreshLock>,
+    probe_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl ApiCredentialStore for CountingApiCredentials {
+    fn load(&self, _: &AccountScope) -> Result<ApiToken> {
+        Err(Error::Validation { reason: "API credential must not be read".to_owned() })
+    }
+
+    fn save(&self, _: &AccountScope, _: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        if let Some(lock) = &self.lock_probe {
+            let lock = lock.clone();
+            let (acquired, receipt) = std::sync::mpsc::channel();
+            let (started, ready) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                started.send(()).unwrap();
+                let _held = lock.acquire(CONNECTION_ID).unwrap();
+                acquired.send(()).unwrap();
+            });
+            ready.recv_timeout(LOCK_READY_WAIT).unwrap();
+            assert!(receipt.recv_timeout(LOCK_WAIT).is_err());
+            *self.probe_worker.lock().unwrap() = Some(worker);
+        }
+        self.removals.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -213,7 +254,6 @@ fn cli_oauth_replacement_refuses_an_existing_gui_credential() {
     );
 }
 
-#[test]
 #[tokio::test]
 async fn cli_oauth_profile_maps_and_reads_issues_without_a_supplied_token() {
     let directory = tempfile::tempdir().unwrap();
@@ -337,4 +377,98 @@ async fn expired_cli_oauth_sessions_share_the_gui_account_refresh_lock() {
     assert!(second.is_ok());
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
     assert_eq!(saved.writes.load(Ordering::SeqCst), 1);
+}
+
+async fn disconnect_waits_for_refresh_lock(live: bool) {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    store::put_provider_profile(&database, &profile(true)).unwrap();
+    let credentials = Arc::new(CountingApiCredentials {
+        lock_probe: live.then(|| database.provider_refresh_lock()),
+        ..Default::default()
+    });
+    let oauth = Arc::new(saved_oauth(FUTURE));
+    let service = if live {
+        ProviderService::with_dependencies(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            credentials.clone(),
+            oauth.clone(),
+            Arc::new(OAuthHttpFactory),
+        )
+        .unwrap()
+    } else {
+        ProviderService::deferred_with_dependencies(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            credentials.clone(),
+            oauth.clone(),
+            Arc::new(OAuthHttpFactory),
+        )
+        .unwrap()
+    };
+    let held = database.provider_refresh_lock().acquire(CONNECTION_ID).unwrap();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let mut removing = tokio::spawn(async move {
+        started.send(()).unwrap();
+        service.disconnect(CONNECTION_ID).await
+    });
+    ready.await.unwrap();
+    assert!(tokio::time::timeout(LOCK_WAIT, &mut removing).await.is_err());
+    assert_eq!(credentials.removals.load(Ordering::SeqCst), 0);
+    assert_eq!(oauth.writes.load(Ordering::SeqCst), 0);
+    assert!(store::get_provider_profile(&database, CONNECTION_ID).unwrap().is_some());
+    drop(held);
+    removing.await.unwrap().unwrap();
+    if live {
+        credentials.probe_worker.lock().unwrap().take().unwrap().join().unwrap();
+    }
+    assert_eq!(credentials.removals.load(Ordering::SeqCst), 1);
+    assert_eq!(oauth.writes.load(Ordering::SeqCst), 1);
+    assert!(store::get_provider_profile(&database, CONNECTION_ID).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn deferred_disconnect_holds_refresh_lock_through_credential_and_profile_removal() {
+    disconnect_waits_for_refresh_lock(false).await;
+}
+
+#[tokio::test]
+async fn live_disconnect_holds_refresh_lock_through_credential_and_profile_removal() {
+    disconnect_waits_for_refresh_lock(true).await;
+}
+
+#[tokio::test]
+async fn oauth_to_token_replacement_waits_for_refresh_lock() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    store::put_provider_profile(&database, &profile(true)).unwrap();
+    let oauth = Arc::new(saved_oauth(FUTURE));
+    let saves = Arc::new(AtomicUsize::new(0));
+    let held = database.provider_refresh_lock().acquire(CONNECTION_ID).unwrap();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let saved = Arc::clone(&saves);
+    let stored = Arc::clone(&database);
+    let oauth_store = Arc::clone(&oauth);
+    let mut replacing = tokio::task::spawn_blocking(move || {
+        started.send(()).unwrap();
+        persist_pat_profile_with_credential(&stored, &profile(false), oauth_store.as_ref(), || {
+            saved.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+    });
+    ready.await.unwrap();
+    assert!(tokio::time::timeout(LOCK_WAIT, &mut replacing).await.is_err());
+    assert_eq!(saves.load(Ordering::SeqCst), 0);
+    assert_eq!(oauth.writes.load(Ordering::SeqCst), 0);
+    assert!(
+        store::get_provider_profile(&database, CONNECTION_ID).unwrap().unwrap().oauth.is_some()
+    );
+    drop(held);
+    replacing.await.unwrap().unwrap();
+    assert_eq!(saves.load(Ordering::SeqCst), 1);
+    assert_eq!(oauth.writes.load(Ordering::SeqCst), 1);
+    assert!(
+        store::get_provider_profile(&database, CONNECTION_ID).unwrap().unwrap().oauth.is_none()
+    );
 }

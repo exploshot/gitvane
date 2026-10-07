@@ -324,22 +324,33 @@ pub fn persist_pat_profile_with_credential(
     oauth_credentials: &dyn OAuthCredentialStore,
     save_credential: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let previous = store::get_provider_profile(database, &profile.account.connection_id)?;
-    let previous_scope = match previous.filter(|value| value.oauth.is_some()) {
-        Some(value) => Some(profile_scope(&value)?),
-        None => None,
-    };
-    persist_profile_with_credential(database, profile, || {
-        save_credential()?;
-        if let Some(scope) = previous_scope {
-            oauth_credentials.disconnect(&scope).map_err(|_| Error::Store {
-                operation: "replace_oauth_credential",
-                table: PROFILE_TABLE.into(),
-                detail: "New credential saved, but previous OAuth credential removal failed; reconnect or disconnect to retry".into(),
-            })?;
-        }
-        Ok(())
+    with_account_refresh_lock(database, &profile.account.connection_id, || {
+        let previous = store::get_provider_profile(database, &profile.account.connection_id)?;
+        let previous_scope = match previous.filter(|value| value.oauth.is_some()) {
+            Some(value) => Some(profile_scope(&value)?),
+            None => None,
+        };
+        persist_profile_with_credential(database, profile, || {
+            save_credential()?;
+            if let Some(scope) = previous_scope {
+                oauth_credentials.disconnect(&scope).map_err(|_| Error::Store {
+                    operation: "replace_oauth_credential",
+                    table: PROFILE_TABLE.into(),
+                    detail: "New credential saved, but previous OAuth credential removal failed; reconnect or disconnect to retry".into(),
+                })?;
+            }
+            Ok(())
+        })
     })
+}
+
+fn with_account_refresh_lock<T>(
+    database: &store::SqlStore,
+    id: &str,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let _lock = database.provider_refresh_lock().acquire(id)?;
+    operation()
 }
 
 pub fn persist_profile_with_credential(
@@ -364,19 +375,21 @@ pub fn disconnect_profile(
     credentials: &dyn ApiCredentialStore,
     oauth_credentials: &dyn OAuthCredentialStore,
 ) -> Result<()> {
-    let profile = store::get_provider_profile(database, id)?
-        .ok_or_else(|| Error::Validation { reason: PROFILE_MISSING.to_owned() })?;
-    let scope = profile_scope(&profile)?;
-    credentials.disconnect(&scope)?;
-    if profile.oauth.is_some() {
-        oauth_credentials.disconnect(&scope)?;
-    }
-    store::remove_provider_profile(database, id).map_err(|error| Error::Store {
-        operation: "remove_provider_profile_after_credential",
-        table: PROFILE_TABLE.into(),
-        detail: format!(
-            "Credential removed, but profile removal failed; retry disconnect: {error}"
-        ),
+    with_account_refresh_lock(database, id, || {
+        let profile = store::get_provider_profile(database, id)?
+            .ok_or_else(|| Error::Validation { reason: PROFILE_MISSING.to_owned() })?;
+        let scope = profile_scope(&profile)?;
+        credentials.disconnect(&scope)?;
+        if profile.oauth.is_some() {
+            oauth_credentials.disconnect(&scope)?;
+        }
+        store::remove_provider_profile(database, id).map_err(|error| Error::Store {
+            operation: "remove_provider_profile_after_credential",
+            table: PROFILE_TABLE.into(),
+            detail: format!(
+                "Credential removed, but profile removal failed; retry disconnect: {error}"
+            ),
+        })
     })
 }
 

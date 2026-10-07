@@ -1013,7 +1013,7 @@ impl ProviderService {
         let provider_account_id = state.account_ids.get(id).cloned();
         if let Some(connection) = state.connections.get(id)
             && let Some(session) = &connection.session
-            && let Err(error) = session.disconnect().await
+            && let Err(error) = session.retire().await
         {
             return Err(error);
         }

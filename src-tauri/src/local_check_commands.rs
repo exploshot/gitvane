@@ -6,14 +6,16 @@ use shared_types::{
     LocalCommitOid, LocalRepositoryIdentity, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, Runtime, State};
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{
-    GitOperationKind, run_custom_repository_mutation, run_repository_identity_operation,
+    GitOperationKind, repository_scope, run_custom_repository_mutation,
+    run_repository_identity_operation,
 };
 use gitvane_core::stack_journal::block_on;
 use workspace_runtime::local_checks::LocalCheckGuest;
@@ -23,6 +25,14 @@ const CORRUPT_LOCAL_PULL_REQUEST: &str = "local pull request data is corrupt";
 const LOCAL_CHECK_VM_UNAVAILABLE: &str = "local check microVM unavailable";
 const GUEST_SHELL_NAME: &str = "sh";
 const GUEST_SHELL_PATH: &str = "/bin/sh";
+
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
 
 fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<dyn ContainedWorkerBackend>> {
     let bundle = app
@@ -96,6 +106,17 @@ pub fn run_local_checks_impl(
     request: RunLocalChecksRequest,
     guest: Option<&dyn LocalCheckGuest>,
 ) -> Result<RunLocalChecksOutcome, Error> {
+    run_local_checks_impl_with_checkpoint(path, store, request, guest, &|| Ok(()))
+}
+
+fn run_local_checks_impl_with_checkpoint(
+    path: &Path,
+    store: &store::SqlStore,
+    request: RunLocalChecksRequest,
+    guest: Option<&dyn LocalCheckGuest>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<RunLocalChecksOutcome, Error> {
+    checkpoint()?;
     let repository_identity = identity(path)?;
     let path = path
         .to_str()
@@ -119,13 +140,17 @@ pub fn run_local_checks_impl(
         }
     }
     let definitions = block_on(store.list_local_check_definitions(repository_identity.clone()))?;
-    let outcome = block_on(workspace_runtime::local_checks::run_review_check_suite_contained(
-        path,
-        request.id.as_str(),
-        request.expected_head_oid.as_str(),
-        definitions,
-        guest,
-    ))?;
+    let outcome = block_on(
+        workspace_runtime::local_checks::run_review_check_suite_contained_with_checkpoint(
+            path,
+            request.id.as_str(),
+            request.expected_head_oid.as_str(),
+            definitions,
+            guest,
+            checkpoint,
+        ),
+    )?;
+    checkpoint()?;
     if let RunLocalChecksOutcome::Started { run } = &outcome
         && recordable_local_check_run(run)
     {
@@ -156,44 +181,110 @@ pub async fn run_local_checks_with_runtime<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<RunLocalChecksOutcome, IpcError> {
     let repo_path = request.repository_path.clone();
-    let store = std::sync::Arc::clone(store.inner());
-    let store_for_run = Arc::clone(&store);
-    let unavailable_request = request.clone();
-    let vm_available = vm.0.is_some();
-    let outcome = run_custom_repository_mutation(repo_path.clone(), move |path, checkpoint| {
+    let outcome = run_custom_repository_mutation(repo_path, move |path, checkpoint| {
         checkpoint()?;
-        let guest = if vm_available {
-            local_check_backend(&app).map(|backend| VmLocalCheckGuest { backend })
-        } else {
-            None
-        };
-        run_local_checks_impl(
-            &path,
-            store_for_run.as_ref(),
-            request,
-            guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest),
-        )
+        Ok(path)
     })
     .await;
+    let guest = if vm.0.is_some() && outcome.is_ok() {
+        local_check_backend(&app)
+            .map(|backend| Arc::new(VmLocalCheckGuest { backend }) as Arc<dyn LocalCheckGuest>)
+    } else {
+        None
+    };
+    run_admitted_local_checks(request, Arc::clone(store.inner()), guest, outcome).await
+}
+
+pub async fn run_admitted_local_checks(
+    request: RunLocalChecksRequest,
+    store: Arc<store::SqlStore>,
+    guest: Option<Arc<dyn LocalCheckGuest>>,
+    outcome: Result<PathBuf, IpcError>,
+) -> Result<RunLocalChecksOutcome, IpcError> {
     match outcome {
-        Ok(outcome) => Ok(outcome),
-        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
-            let definitions = store
-                .list_local_check_definitions(LocalRepositoryIdentity::new(&repo_path))
-                .await
-                .map_err(IpcError::from)?;
-            workspace_runtime::local_checks::run_review_check_suite_contained(
-                &repo_path,
-                unavailable_request.id.as_str(),
-                unavailable_request.expected_head_oid.as_str(),
-                definitions,
-                None,
-            )
+        Ok(path) => {
+            let cancellation = Arc::new(AtomicBool::new(false));
+            let _cancel_on_drop = CancelOnDrop(Arc::clone(&cancellation));
+            let run_request = request.clone();
+            let run_store = Arc::clone(&store);
+            let runtime = tokio::runtime::Handle::try_current()
+                .map_err(|error| IpcError::from(Error::Ipc { detail: error.to_string() }))?;
+            let result = tokio::task::spawn_blocking(move || {
+                let _runtime = runtime.enter();
+                let admission = match repository_scope().admit(&path) {
+                    Ok(admission) => admission,
+                    Err(
+                        Error::RepositoryPathUnavailable { .. }
+                        | Error::RepositoryNotInSession { .. }
+                        | Error::Repo { .. },
+                    ) => return Err(Error::RepositoryPathUnavailable { path }),
+                    Err(error) => return Err(error),
+                };
+                let result = admission.with_binding(|| {
+                    run_local_checks_impl_with_checkpoint(
+                        &path,
+                        run_store.as_ref(),
+                        run_request,
+                        guest.as_deref(),
+                        &|| {
+                            if cancellation.load(Ordering::Acquire) {
+                                return Err(Error::ReviewAnalysisCancelled);
+                            }
+                            match repository_scope().validate_repository_admission(&admission) {
+                                Ok(()) => Ok(()),
+                                Err(
+                                    Error::RepositoryPathUnavailable { .. }
+                                    | Error::RepositoryNotInSession { .. }
+                                    | Error::Repo { .. }
+                                    | Error::Validation { .. },
+                                ) => Err(Error::RepositoryPathUnavailable { path: path.clone() }),
+                                Err(error) => Err(error),
+                            }
+                        },
+                    )
+                });
+                match repository_scope().validate_repository_admission(&admission) {
+                    Ok(()) => result,
+                    Err(
+                        Error::RepositoryPathUnavailable { .. }
+                        | Error::RepositoryNotInSession { .. }
+                        | Error::Repo { .. }
+                        | Error::Validation { .. },
+                    ) => Err(Error::RepositoryPathUnavailable { path }),
+                    Err(error) => Err(error),
+                }
+            })
             .await
-            .map_err(IpcError::from)
+            .map_err(|error| IpcError::from(Error::Ipc { detail: error.to_string() }))?;
+            match result {
+                Ok(outcome) => Ok(outcome),
+                Err(Error::RepositoryPathUnavailable { .. }) => {
+                    unavailable_local_check_report(&store, &request).await
+                }
+                Err(error) => Err(IpcError::from(error)),
+            }
+        }
+        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => {
+            unavailable_local_check_report(&store, &request).await
         }
         Err(error) => Err(error),
     }
+}
+
+async fn unavailable_local_check_report(
+    store: &store::SqlStore,
+    request: &RunLocalChecksRequest,
+) -> Result<RunLocalChecksOutcome, IpcError> {
+    let definitions = store
+        .list_local_check_definitions(LocalRepositoryIdentity::new(&request.repository_path))
+        .await
+        .map_err(IpcError::from)?;
+    workspace_runtime::local_checks::unavailable_review_check_suite(
+        request.id.as_str(),
+        request.expected_head_oid.as_str(),
+        definitions,
+    )
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

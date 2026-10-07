@@ -22,7 +22,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
@@ -31,6 +31,7 @@ use workspace_runtime::local_checks::{
     finish_check, resolve_local_check_programs, run_local_check_suite,
     run_local_check_suite_contained, run_local_check_suite_with_backend,
     run_review_check_suite_contained, run_review_check_suite_with_sources,
+    run_review_check_suite_with_sources_and_checkpoint, unavailable_review_check_suite,
 };
 
 const PR_ID: &str = "fixture-pr";
@@ -858,6 +859,59 @@ async fn missing_repository_reports_unavailable_checks() {
     );
     assert_eq!(fixture.worktree_count(), 0);
     assert!(guest.launches.lock().expect("launches").is_empty());
+}
+
+#[test]
+fn unavailable_report_does_not_inspect_replacement_repository() {
+    let fixture = Fixture::with_files(&[(
+        "Cargo.toml",
+        "[package]\nname = 'replacement'\nversion = '1.0.0'\n",
+    )]);
+    let outcome = unavailable_review_check_suite(
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.script_definition("custom", "true", NORMAL_TIMEOUT_SECS)],
+    )
+    .expect("unavailable report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected unavailable report");
+    };
+    assert_eq!(run.checks.len(), BUILTIN_LOCAL_CHECK_RESULTS + 1);
+    assert!(run.checks.iter().all(|check| {
+        matches!(check.status, LocalCheckStatus::Unavailable { .. })
+            && check.output_excerpt.is_empty()
+    }));
+}
+
+#[tokio::test]
+async fn review_checks_cancel_between_configured_checks() {
+    let fixture = Fixture::new();
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let calls = AtomicUsize::new(0);
+    let sources = ReviewDependencySources::new(None, fixture.path().to_path_buf());
+    let outcome = run_review_check_suite_with_sources_and_checkpoint(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![
+            fixture.script_definition("first", "true", NORMAL_TIMEOUT_SECS),
+            fixture.script_definition("second", "true", NORMAL_TIMEOUT_SECS),
+        ],
+        Some(&guest),
+        &sources,
+        &|| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(())
+            } else {
+                Err(Error::ReviewAnalysisCancelled)
+            }
+        },
+    )
+    .await;
+    assert!(matches!(outcome, Err(Error::ReviewAnalysisCancelled)));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(guest.launches.lock().expect("launches").len(), 1);
+    assert_eq!(fixture.worktree_count(), 0);
 }
 
 #[derive(Clone, Copy)]

@@ -3,6 +3,7 @@
 let
   lib = pkgs.lib;
   busybox = pkgs.busybox;
+  cc = pkgs.stdenv.cc;
   git = pkgs.gitMinimal;
   nodejs = pkgs.nodejs_22;
   python3 = pkgs.python3;
@@ -83,6 +84,7 @@ let
   inodeHeadroom = 4096;
   runtimes = [
     { name = "busybox"; package = busybox; }
+    { name = "cc"; package = cc; }
     { name = "git"; package = git; }
     { name = "nodejs"; package = nodejs; }
     { name = "python3"; package = python3; }
@@ -168,6 +170,7 @@ PY
       ln -s ${rustToolchain}/bin/cargo-clippy root/bin/cargo-clippy
       ln -s ${rustToolchain}/bin/clippy-driver root/bin/clippy-driver
       ln -s ${rustToolchain}/bin/rustc root/bin/rustc
+      ln -s ${cc}/bin/cc root/bin/cc
       find root -exec touch -h -d @${sourceDateEpoch} {} +
       bytes=$(du -sb root | cut -f1)
       blocks=$(( (bytes + ${toString filesystemHeadroomBytes} + ${toString (filesystemBlockBytes - 1)}) / ${toString filesystemBlockBytes} ))

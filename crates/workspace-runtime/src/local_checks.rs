@@ -332,9 +332,55 @@ pub async fn run_review_check_suite_contained(
     definitions: Vec<LocalCheckDefinition>,
     guest: Option<&dyn LocalCheckGuest>,
 ) -> Result<RunLocalChecksOutcome, Error> {
+    run_review_check_suite_contained_with_checkpoint(
+        repo_path,
+        pr_id,
+        head_oid,
+        definitions,
+        guest,
+        &|| Ok(()),
+    )
+    .await
+}
+
+pub async fn run_review_check_suite_contained_with_checkpoint(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Option<&dyn LocalCheckGuest>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<RunLocalChecksOutcome, Error> {
     let sources = ReviewDependencySources::from_environment(repo_path);
-    run_review_check_suite_with_sources(repo_path, pr_id, head_oid, definitions, guest, &sources)
-        .await
+    run_review_check_suite_with_sources_and_checkpoint(
+        repo_path,
+        pr_id,
+        head_oid,
+        definitions,
+        guest,
+        &sources,
+        checkpoint,
+    )
+    .await
+}
+
+pub fn unavailable_review_check_suite(
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+) -> Result<RunLocalChecksOutcome, Error> {
+    validate_review_definitions(pr_id, head_oid, &definitions)?;
+    let started_at = timestamp()?;
+    let mut results = Vec::with_capacity(BUILTIN_LOCAL_CHECK_RESULTS + definitions.len());
+    for ecosystem in DEPENDENCY_ECOSYSTEMS {
+        let (dependency_name, lint_name, _) = review_check_names(ecosystem);
+        results.push(unavailable(dependency_name, REVIEW_SOURCE_UNAVAILABLE));
+        results.push(unavailable(lint_name, REVIEW_SOURCE_UNAVAILABLE));
+    }
+    for definition in definitions {
+        results.push(unavailable(&definition.name, REVIEW_SOURCE_UNAVAILABLE));
+    }
+    Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
 }
 
 pub async fn run_review_check_suite_with_sources(
@@ -345,29 +391,30 @@ pub async fn run_review_check_suite_with_sources(
     guest: Option<&dyn LocalCheckGuest>,
     sources: &ReviewDependencySources,
 ) -> Result<RunLocalChecksOutcome, Error> {
-    if pr_id.is_empty()
-        || pr_id.len() > MAX_PULL_REQUEST_ID_BYTES
-        || head_oid.len() != COMMIT_OID_BYTES
-        || !head_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS
-    {
-        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
-    }
-    let mut names = BTreeSet::new();
-    for name in [CARGO_DEPENDENCY_CHECK, NPM_DEPENDENCY_CHECK, CARGO_LINT_CHECK, NPM_LINT_CHECK] {
-        names.insert(name.to_owned());
-    }
-    if names.len() != BUILTIN_LOCAL_CHECK_RESULTS {
-        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
-    }
-    for definition in &definitions {
-        store::validate_local_check_definition(definition)?;
-        if !names.insert(definition.name.clone()) {
-            return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
-        }
-    }
+    run_review_check_suite_with_sources_and_checkpoint(
+        repo_path,
+        pr_id,
+        head_oid,
+        definitions,
+        guest,
+        sources,
+        &|| Ok(()),
+    )
+    .await
+}
+
+pub async fn run_review_check_suite_with_sources_and_checkpoint(
+    repo_path: &str,
+    pr_id: &str,
+    head_oid: &str,
+    definitions: Vec<LocalCheckDefinition>,
+    guest: Option<&dyn LocalCheckGuest>,
+    sources: &ReviewDependencySources,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<RunLocalChecksOutcome, Error> {
+    validate_review_definitions(pr_id, head_oid, &definitions)?;
     let started_at = timestamp()?;
-    let mut results = Vec::with_capacity(names.len());
+    let mut results = Vec::with_capacity(BUILTIN_LOCAL_CHECK_RESULTS + definitions.len());
     let source_available = match review_documents(repo_path, head_oid) {
         Ok(documents) => {
             for ecosystem in DEPENDENCY_ECOSYSTEMS {
@@ -404,6 +451,7 @@ pub async fn run_review_check_suite_with_sources(
                     output_excerpt: String::new(),
                 };
                 for manifest in manifests {
+                    checkpoint()?;
                     let directory = manifest.rsplit_once('/').map_or(".", |(parent, _)| parent);
                     let source = needs.get(manifest).copied().ok_or_else(|| Error::Validation {
                         reason: INVALID_DEFINITIONS.to_owned(),
@@ -437,6 +485,7 @@ pub async fn run_review_check_suite_with_sources(
         }
     };
     for definition in definitions {
+        checkpoint()?;
         let name = definition.name.clone();
         if !source_available {
             results.push(unavailable(&name, REVIEW_SOURCE_UNAVAILABLE));
@@ -457,6 +506,35 @@ pub async fn run_review_check_suite_with_sources(
         results.push(run_one(repo_path, head_oid, definition, program, guest, None, None).await?);
     }
     Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
+}
+
+fn validate_review_definitions(
+    pr_id: &str,
+    head_oid: &str,
+    definitions: &[LocalCheckDefinition],
+) -> Result<(), Error> {
+    if pr_id.is_empty()
+        || pr_id.len() > MAX_PULL_REQUEST_ID_BYTES
+        || head_oid.len() != COMMIT_OID_BYTES
+        || !head_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS
+    {
+        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+    }
+    let mut names = BTreeSet::new();
+    for name in [CARGO_DEPENDENCY_CHECK, NPM_DEPENDENCY_CHECK, CARGO_LINT_CHECK, NPM_LINT_CHECK] {
+        names.insert(name.to_owned());
+    }
+    if names.len() != BUILTIN_LOCAL_CHECK_RESULTS {
+        return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+    }
+    for definition in definitions {
+        store::validate_local_check_definition(definition)?;
+        if !names.insert(definition.name.clone()) {
+            return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+        }
+    }
+    Ok(())
 }
 
 fn review_documents(repo_path: &str, head_oid: &str) -> Result<BTreeMap<String, Vec<u8>>, Error> {

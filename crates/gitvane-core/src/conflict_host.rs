@@ -1,6 +1,8 @@
 use crate::conflict_agent::{self, PausedNodeTarget};
+use agents::LeaseService;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, ErrorClass, Result};
+use shared_types::AgentWorktreeLease;
 use shared_types::agent_runtime::AgentRun;
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -32,6 +34,13 @@ enum HostRequest {
         model_id: String,
     },
     ResourceDirectory,
+    AgentLeases {
+        repository: PathBuf,
+    },
+    BreakAgentLease {
+        repository: PathBuf,
+        lease_id: String,
+    },
     Ping,
 }
 
@@ -40,6 +49,8 @@ enum HostRequest {
 enum HostResponse {
     Run(AgentRun),
     ResourceDirectory(Option<PathBuf>),
+    AgentLeases(Vec<AgentWorktreeLease>),
+    AgentLeaseBroken,
     Alive,
     Failed(HostFailure),
 }
@@ -130,6 +141,7 @@ pub fn start(
     store: Arc<SqlStore>,
     services: Arc<RunServices>,
     scope: Arc<RepositoryScope>,
+    leases: Arc<LeaseService>,
 ) -> Result<HostHandle> {
     private_directory(data_dir)?;
     let path = data_dir.join(SOCKET_NAME);
@@ -173,9 +185,12 @@ pub fn start(
             let store = Arc::clone(&store);
             let services = Arc::clone(&services);
             let scope = Arc::clone(&scope);
+            let leases = Arc::clone(&leases);
             let resource_dir = resource_dir.clone();
             tokio::spawn(async move {
-                if let Err(error) = serve(stream, resource_dir, store, services, scope).await {
+                if let Err(error) =
+                    serve(stream, resource_dir, store, services, scope, leases).await
+                {
                     eprintln!("conflict agent host request unavailable: {error}");
                 }
             });
@@ -203,6 +218,7 @@ async fn serve(
     store: Arc<SqlStore>,
     services: Arc<RunServices>,
     scope: Arc<RepositoryScope>,
+    leases: Arc<LeaseService>,
 ) -> Result<()> {
     let request: HostRequest = read_message(&mut stream).await?;
     let response = match request {
@@ -235,6 +251,37 @@ async fn serve(
             }
         }
         HostRequest::ResourceDirectory => HostResponse::ResourceDirectory(resource_dir),
+        HostRequest::AgentLeases { repository } => {
+            let listed = (|| {
+                let admission = scope.admit(&repository)?;
+                let path = admission.canonical().to_str().ok_or_else(unavailable)?;
+                scope.with_valid_admission(&admission, || {
+                    admission.with_binding(|| {
+                        workspace_runtime::agent_leases::list_repository_leases(path, &leases)
+                    })
+                })
+            })();
+            match listed {
+                Ok(leases) => HostResponse::AgentLeases(leases),
+                Err(error) => HostResponse::Failed(error.into()),
+            }
+        }
+        HostRequest::BreakAgentLease { repository, lease_id } => {
+            let broken = (|| {
+                let admission = scope.admit(&repository)?;
+                scope.with_valid_admission(&admission, || {
+                    workspace_runtime::agent_leases::break_agent_lease(
+                        admission.common(),
+                        &lease_id,
+                        &leases,
+                    )
+                })
+            })();
+            match broken {
+                Ok(()) => HostResponse::AgentLeaseBroken,
+                Err(error) => HostResponse::Failed(error.into()),
+            }
+        }
         HostRequest::Ping => HostResponse::Alive,
     };
     write_message(&mut stream, &response).await
@@ -276,6 +323,31 @@ impl HostClient {
         match self.exchange(&HostRequest::ResourceDirectory).await? {
             HostResponse::ResourceDirectory(path) => Ok(path),
             _ => Err(unavailable()),
+        }
+    }
+
+    pub async fn agent_leases(
+        &self,
+        repository: PathBuf,
+    ) -> std::result::Result<Vec<AgentWorktreeLease>, HostDispatchError> {
+        match self.exchange(&HostRequest::AgentLeases { repository }).await {
+            Ok(HostResponse::AgentLeases(leases)) => Ok(leases),
+            Ok(HostResponse::Failed(failure)) => Err(HostDispatchError::Failure(failure)),
+            Ok(_) => Err(HostDispatchError::Unavailable(unavailable())),
+            Err(error) => Err(HostDispatchError::Unavailable(error)),
+        }
+    }
+
+    pub async fn break_agent_lease(
+        &self,
+        repository: PathBuf,
+        lease_id: String,
+    ) -> std::result::Result<(), HostDispatchError> {
+        match self.exchange(&HostRequest::BreakAgentLease { repository, lease_id }).await {
+            Ok(HostResponse::AgentLeaseBroken) => Ok(()),
+            Ok(HostResponse::Failed(failure)) => Err(HostDispatchError::Failure(failure)),
+            Ok(_) => Err(HostDispatchError::Unavailable(unavailable())),
+            Err(error) => Err(HostDispatchError::Unavailable(error)),
         }
     }
 

@@ -633,7 +633,7 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
             Arc::clone(&scope),
             Arc::clone(&store),
             GitScheduler::default(),
-            leases,
+            Arc::clone(&leases),
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::default(),
         )
@@ -646,6 +646,7 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
         store,
         services,
         scope,
+        leases,
     )
     .unwrap();
     let client = HostClient::discover(root.clone()).await.unwrap().unwrap();

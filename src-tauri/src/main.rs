@@ -304,7 +304,8 @@ fn register_remote_transport(
 
 fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     ngg::ipc::dispatch::initialize_credential_warnings(app.handle().clone())?;
-    app.manage(ngg::desktop_workers::initialize()?);
+    let desktop_workers = ngg::desktop_workers::initialize()?;
+    app.manage(Arc::clone(&desktop_workers));
     let app_data_dir = workspace_runtime::app_data::app_data_dir()?;
     app.manage(Arc::new(ngg::review_repository::ReviewRepositoryService::new(
         app_data_dir.clone(),
@@ -469,6 +470,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         Arc::clone(&sql_store),
         Arc::clone(&run_services),
         ngg::ipc::dispatch::repository_scope_handle(),
+        desktop_workers.leases(),
     ) {
         Ok(host) => {
             app.manage(host);

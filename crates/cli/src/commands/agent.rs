@@ -1247,7 +1247,7 @@ fn pool_text(pool: &ModelPoolObservability) -> String {
 
 const LEASE_LIST_COMMAND: &str = "agent.lease.list";
 const LEASE_BREAK_COMMAND: &str = "agent.lease.break";
-const LEASE_ABOUT: &str = "Inspect or break agent worktree leases on a remote daemon";
+const LEASE_ABOUT: &str = "Inspect or break local and remote agent worktree leases";
 const BREAK_REQUESTED: &str = "lease break requested\n";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]

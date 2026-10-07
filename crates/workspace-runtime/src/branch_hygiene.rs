@@ -21,7 +21,12 @@ pub fn worktree_logical_bytes(path: &Path) -> SharedResult<u64> {
     while let Some(current) = pending.pop() {
         let metadata = match std::fs::symlink_metadata(&current) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Error::Worktree {
+                    operation: MEASURE_OPERATION,
+                    detail: format!("{}: {error}", current.display()),
+                });
+            }
             Err(error) => {
                 return Err(Error::Worktree {
                     operation: MEASURE_OPERATION,
@@ -59,7 +64,6 @@ pub enum BranchCleanupSkipReason {
     Locked,
     Dirty,
     Ignored(Vec<String>),
-    MeasurementUnavailable(String),
     StatusUnavailable,
     MultipleWorktrees,
     TipUnavailable,
@@ -76,7 +80,6 @@ impl fmt::Display for BranchCleanupSkipReason {
             Self::Locked => "locked",
             Self::Dirty => "dirty",
             Self::Ignored(_) => "ignored",
-            Self::MeasurementUnavailable(_) => "measurement unavailable",
             Self::StatusUnavailable => "status unavailable",
             Self::MultipleWorktrees => "multiple worktrees",
             Self::TipUnavailable => "tip unavailable",
@@ -96,7 +99,6 @@ impl BranchCleanupSkipReason {
             Self::Locked => "locked",
             Self::Dirty => "dirty",
             Self::Ignored(_) => "ignoredContent",
-            Self::MeasurementUnavailable(_) => "measurementUnavailable",
             Self::StatusUnavailable => "statusUnavailable",
             Self::MultipleWorktrees => "multipleWorktrees",
             Self::TipUnavailable => "tipUnavailable",
@@ -205,22 +207,8 @@ where
                     actions.push(BranchCleanupAction::WouldRemoveBranch { branch_name });
                     continue;
                 }
-                if let Some(path) = &worktree_path {
-                    match measure(Path::new(path)) {
-                        Ok(bytes) => {
-                            worktree_logical_bytes.insert(path.clone(), bytes);
-                        }
-                        Err(error) => {
-                            actions.push(BranchCleanupAction::Skip {
-                                branch_name,
-                                reason: BranchCleanupSkipReason::MeasurementUnavailable(
-                                    error.to_string(),
-                                ),
-                            });
-                            continue;
-                        }
-                    }
-                }
+                let measured_bytes =
+                    worktree_path.as_deref().and_then(|path| measure(Path::new(path)).ok());
                 let operation = MutationOperation::CleanupBranch {
                     candidate: MergeCleanupCandidate { branch_name: branch_name.clone(), tip_oid },
                     condition: BranchCleanupCondition::Hygiene {
@@ -233,6 +221,11 @@ where
                 match mutate(operation).await {
                     Ok(outcome) => {
                         if let Some(path) = outcome.worktree_removed {
+                            if worktree_path.as_deref() == Some(path.as_str())
+                                && let Some(bytes) = measured_bytes
+                            {
+                                worktree_logical_bytes.insert(path.clone(), bytes);
+                            }
                             actions
                                 .push(BranchCleanupAction::RemovedWorktree { worktree_path: path });
                         }

@@ -47,6 +47,18 @@ fn binding(cleanliness: BranchWorktreeCleanliness, locked: bool) -> BranchWorktr
     }
 }
 
+#[test]
+fn missing_worktree_byte_measurement_reports_unavailable() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let missing = root.path().join("missing-worktree");
+    let error = workspace_runtime::branch_hygiene::worktree_logical_bytes(&missing)
+        .expect_err("missing worktree bytes are unavailable");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Worktree { operation: "measure_worktree_bytes", .. }
+    ));
+}
+
 #[tokio::test]
 async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_entries() {
     let mut main = binding(BranchWorktreeCleanliness::Clean, false);
@@ -207,7 +219,10 @@ async fn cleanup_records_a_refusal_and_processes_the_next_branch() {
         base_ref: "main".to_owned(),
         base_ref_name: "refs/heads/main".to_owned(),
         base_tip_oid: "base-tip".to_owned(),
-        entries: vec![entry("refused", false, None), entry("next", false, None)],
+        entries: vec![
+            entry("refused", false, Some(binding(BranchWorktreeCleanliness::Clean, false))),
+            entry("next", false, None),
+        ],
     };
     assert!(report.entries.len() >= 2);
     let mut calls = 0;
@@ -239,10 +254,11 @@ async fn cleanup_records_a_refusal_and_processes_the_next_branch() {
     assert!(run.actions.len() >= 2);
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "refused" && reason == &BranchCleanupSkipReason::Refused("tip moved".to_owned()))));
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "next")));
+    assert!(!run.worktree_logical_bytes.contains_key("/tmp/worktree"));
 }
 
 #[tokio::test]
-async fn cleanup_skips_unmeasurable_worktree_and_removes_independent_candidate() {
+async fn cleanup_removes_unmeasurable_worktree_and_independent_candidate() {
     let mut unreadable = binding(BranchWorktreeCleanliness::Clean, false);
     unreadable.path = "/tmp/unreadable-worktree".to_owned();
     let mut readable = binding(BranchWorktreeCleanliness::Clean, false);
@@ -273,11 +289,18 @@ async fn cleanup_skips_unmeasurable_worktree_and_removes_independent_candidate()
             }
         },
         |operation| {
+            let removed_path = match &operation {
+                workspace_runtime::mutations::MutationOperation::CleanupBranch {
+                    candidate,
+                    ..
+                } if candidate.branch_name == "unreadable" => "/tmp/unreadable-worktree",
+                _ => "/tmp/readable-worktree",
+            };
             mutations.push(operation);
-            async {
+            async move {
                 Ok::<_, ()>(shared_types::MergeCleanup {
                     branch_deleted: true,
-                    worktree_removed: Some("/tmp/readable-worktree".to_owned()),
+                    worktree_removed: Some(removed_path.to_owned()),
                     skipped_reason: None,
                 })
             }
@@ -286,12 +309,10 @@ async fn cleanup_skips_unmeasurable_worktree_and_removes_independent_candidate()
     )
     .await;
     assert!(run.error.is_none());
-    assert_eq!(mutations.len(), 1);
-    assert!(
-        matches!(&mutations[0], workspace_runtime::mutations::MutationOperation::CleanupBranch { candidate, condition: git_engine::BranchCleanupCondition::Hygiene { include_ignored: false, .. } } if candidate.branch_name == "readable")
-    );
-    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason: BranchCleanupSkipReason::MeasurementUnavailable(_) } if branch_name == "unreadable")));
-    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "unreadable" && reason.code() == "measurementUnavailable")));
+    assert_eq!(mutations.len(), 2);
+    assert!(mutations.iter().any(|operation| matches!(operation, workspace_runtime::mutations::MutationOperation::CleanupBranch { candidate, condition: git_engine::BranchCleanupCondition::Hygiene { include_ignored: false, .. } } if candidate.branch_name == "unreadable")));
+    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedWorktree { worktree_path } if worktree_path == "/tmp/unreadable-worktree")));
+    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "unreadable")));
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "readable")));
     assert_eq!(run.worktree_logical_bytes.get("/tmp/readable-worktree"), Some(&42));
     assert!(!run.worktree_logical_bytes.contains_key("/tmp/unreadable-worktree"));

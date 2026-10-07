@@ -60,6 +60,10 @@ const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
 #[cfg(unix)]
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 
+#[cfg(test)]
+#[path = "../tests/unit/merge_cleanup.rs"]
+mod tests;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MergeCleanupCandidate {
@@ -316,19 +320,8 @@ fn copy_checkout(
     Ok(entries)
 }
 
-fn remove_snapshot_checkout(
-    root: &std::path::Path,
-    entries: &[SnapshotEntry],
-) -> Result<(), Error> {
-    for entry in entries.iter().rev() {
-        let path = root.join(&entry.relative);
-        let result = match entry.kind {
-            SnapshotKind::Directory => std::fs::remove_dir(path),
-            SnapshotKind::File | SnapshotKind::Symlink => std::fs::remove_file(path),
-        };
-        result.map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    }
-    std::fs::remove_dir(root)
+fn remove_snapshot_checkout(root: &std::path::Path) -> Result<(), Error> {
+    crate::staged_directory_removal::remove_staged_directory_with(root, std::fs::remove_dir_all)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
@@ -974,7 +967,7 @@ pub fn cleanup_branch(
             return Err(error);
         }
         let removal = (|| -> Result<(), Error> {
-            remove_snapshot_checkout(&recovery, &entries)?;
+            remove_snapshot_checkout(&recovery)?;
             let directory = recovery.parent().ok_or_else(|| Error::Git {
                 operation: OPERATION,
                 detail: OPERATION_ACTIVE.to_owned(),

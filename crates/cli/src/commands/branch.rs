@@ -41,7 +41,7 @@ enum CleanupChange {
     Worktree {
         #[serde(rename = "worktreePath")]
         worktree_path: String,
-        #[serde(rename = "logicalBytesEstimate", skip_serializing_if = "Option::is_none")]
+        #[serde(rename = "logicalBytesEstimate")]
         logical_bytes_estimate: Option<u64>,
     },
     Branch {
@@ -56,8 +56,6 @@ struct CleanupSkip {
     branch_name: String,
     code: &'static str,
     reason: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ignored_paths: Option<Vec<String>>,
 }
@@ -94,17 +92,10 @@ impl HygieneCleanupResult {
                         BranchCleanupSkipReason::Ignored(paths) => Some(paths.clone()),
                         _ => None,
                     };
-                    let detail = match &reason {
-                        BranchCleanupSkipReason::MeasurementUnavailable(detail) => {
-                            Some(detail.clone())
-                        }
-                        _ => None,
-                    };
                     result.skipped.push(CleanupSkip {
                         branch_name,
                         code: reason.code(),
                         reason: reason.to_string(),
-                        detail,
                         ignored_paths,
                     })
                 }

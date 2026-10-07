@@ -484,6 +484,35 @@ fn branch_hygiene_cleanup_requires_ignored_opt_in_and_reports_logical_byte_estim
 }
 
 #[test]
+fn branch_hygiene_cleanup_reports_unavailable_bytes_for_missing_worktree() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-missing", &head_commit, false).unwrap();
+    let worktree = fixture.temp.path().join("landed-missing-worktree");
+    let worktree_text = worktree.to_str().unwrap();
+    let (add_exit, add_reply) =
+        json_in(&fixture.path, ["worktree", "add", worktree_text, "--branch", "landed-missing"]);
+    assert_eq!(add_exit, 0, "{add_reply}");
+    std::fs::remove_dir_all(&worktree).unwrap();
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+
+    let (exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    let removed = reply["result"]["removed"].as_array().unwrap();
+    assert!(removed.len() >= 2);
+    assert!(removed.iter().any(|change| change["kind"] == "worktree"
+        && change["worktreePath"] == worktree_text
+        && change.get("logicalBytesEstimate") == Some(&serde_json::Value::Null)));
+    assert!(
+        removed
+            .iter()
+            .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-missing")
+    );
+    assert!(fixture.repo.find_branch("landed-missing", BranchType::Local).is_err());
+}
+
+#[test]
 fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();

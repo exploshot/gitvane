@@ -1016,6 +1016,7 @@ dependencies = [
  "git-engine",
  "git2",
  "providers-remote",
+ "rustix",
  "serde",
  "shared-errors",
  "shared-types",

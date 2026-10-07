@@ -19,7 +19,7 @@ pub fn repository_watch_paths(repo_path: &str) -> Result<Vec<PathBuf>, Error> {
     insert(&mut directories, common.clone())?;
     let mut entries = 0;
     for worktree in crate::list_worktrees(repo_path)? {
-        if worktree.prunable {
+        if worktree.prunable || worktree.unavailable_reason.is_some() {
             continue;
         }
         let repo = open_repository(&worktree.path)?;
@@ -193,7 +193,7 @@ pub fn repository_watch_relevance(repo_path: &str) -> Result<RepositoryWatchRele
     let mut git_dirs = vec![crate::repository_identity(repo_path)?];
     let mut worktrees = Vec::new();
     for worktree in crate::list_worktrees(repo_path)? {
-        if worktree.prunable {
+        if worktree.prunable || worktree.unavailable_reason.is_some() {
             continue;
         }
         let repository = open_repository(&worktree.path)?;
@@ -209,7 +209,7 @@ pub fn repository_watch_relevance(repo_path: &str) -> Result<RepositoryWatchRele
 pub fn repository_recovery_watch_roots(repo_path: &str) -> Result<Vec<PathBuf>, Error> {
     let mut roots = BTreeSet::new();
     for worktree in crate::list_worktrees(repo_path)? {
-        if worktree.prunable {
+        if worktree.prunable || worktree.unavailable_reason.is_some() {
             continue;
         }
         let repo = open_repository(&worktree.path)?;

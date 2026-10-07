@@ -199,25 +199,18 @@ fn a_stray_directory_under_git_worktrees_is_not_trusted_as_a_registered_worktree
     let stray = git_dir.join("worktrees").join("not-a-real-worktree");
     std::fs::create_dir_all(&stray).expect("stray directory must be creatable");
 
-    // A malformed entry under .git/worktrees is either a typed registry
-    // refusal (list/find) or must leave the trusted root set unchanged;
-    // it must never mint roots.
-    match git_engine::repository_recovery_watch_roots(repo_path) {
-        Ok(after) => {
-            assert_eq!(
-                after, before,
-                "an unregistered directory under .git/worktrees must not mint roots"
-            );
-            assert!(!after.iter().any(|root| root.starts_with(&stray)));
-        }
-        Err(shared_errors::Error::Git { operation, .. })
-            if operation == "find" || operation == "list" => {}
-        Err(error) => {
-            panic!(
-                "a stray worktree directory must surface a typed find/list refusal, got {error:?}"
-            );
-        }
-    }
+    let unavailable = git_engine::list_worktrees(repo_path).expect("worktrees must list");
+    assert!(unavailable.iter().any(|worktree| {
+        Path::new(&worktree.path).canonicalize().is_ok_and(|path| path == stray)
+            && worktree.unavailable_reason
+                == Some(shared_types::WorktreeUnavailableReason::InvalidRepository)
+    }));
+    let after = git_engine::repository_recovery_watch_roots(repo_path)
+        .expect("unavailable worktree is skipped");
+    assert_eq!(after, before, "an unregistered directory must not mint roots");
+    assert!(!after.iter().any(|root| root.starts_with(&stray)));
+    git_engine::repository_watch_relevance(repo_path).expect("unavailable worktree is skipped");
+    git_engine::repository_watch_paths(repo_path).expect("unavailable worktree is skipped");
 }
 
 #[derive(Default)]

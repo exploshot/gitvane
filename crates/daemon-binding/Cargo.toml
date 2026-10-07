@@ -21,5 +21,6 @@ getrandom = { workspace = true }
 [dev-dependencies]
 daemon-binding = { path = ".", features = ["test-support"] }
 git2 = { workspace = true }
+rustix = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

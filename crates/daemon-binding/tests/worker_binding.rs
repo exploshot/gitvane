@@ -49,6 +49,8 @@ const WAIT: Duration = Duration::from_secs(10);
 const TTL: Duration = Duration::from_secs(20);
 const HEARTBEAT: Duration = Duration::from_secs(3);
 const OUTPUT_QUEUE_FILL: Duration = Duration::from_millis(500);
+const PUBLICATION_LOCK_RETRY: Duration = Duration::from_millis(10);
+const PUBLICATION_RELEASE_DELAY: Duration = Duration::from_millis(50);
 const FENCE_WAIT: Duration = Duration::from_secs(2);
 const LEASE_CAPACITY: usize = 8;
 const SHELL: &str = "/bin/sh";
@@ -68,6 +70,7 @@ const RELEASE_MARKER: &str = "release-now";
 const STREAM_MARKER: &str = "stream-now";
 const FRAME: &str = "frame\n";
 const ADVISORY_FILE: &str = "gitvane-lease.json";
+const ADVISORY_LOCK_FILE: &str = "gitvane-lease.lock";
 const RELEASE_EXIT_CODE: u8 = 0;
 const FAST_TEXT: &str = "fast\n";
 const READY: &str = "ready\n";
@@ -592,6 +595,59 @@ async fn worker_blocks_an_independent_desktop_mutation_until_process_exit() -> T
     assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: RELEASE_EXIT_CODE });
     let guard = gate.acquire(admission)?;
     guard.release()?;
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn lease_list_waits_for_publication_without_blocking_the_runtime() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLEEPER, "task-publication", "publication").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let (other, _) = binding(&daemon.repository, daemon.markers.path())?;
+    let welcome = welcome("session-publication-wait")?;
+    other.session_opened(&welcome)?;
+    let grant = agent_grant(&other, &welcome)?;
+    let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
+    let metadata = git_engine::worktree_metadata_directory(worktree)?;
+    let publication =
+        std::fs::File::options().read(true).write(true).open(metadata.join(ADVISORY_LOCK_FILE))?;
+    timeout(WAIT, async {
+        loop {
+            match rustix::fs::flock(
+                &publication,
+                rustix::fs::FlockOperation::NonBlockingLockExclusive,
+            ) {
+                Ok(()) => return Ok(()),
+                Err(rustix::io::Errno::WOULDBLOCK) => {
+                    tokio::time::sleep(PUBLICATION_LOCK_RETRY).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    })
+    .await??;
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(PUBLICATION_RELEASE_DELAY).await;
+        drop(publication);
+    });
+    let listing = request(
+        &welcome,
+        grant,
+        1,
+        RepositoryOperation::LeaseControl(LeaseControlOperation::List {}),
+    )?;
+    let listed = match other.execute(listing, Cancellation::default()).await? {
+        RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
+            leases.leases().to_vec()
+        }
+        result => return Err(format!("unexpected list {result:?}").into()),
+    };
+    release.await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].lease_id, lease.as_str());
+    other.close_session(&welcome.session_id)?;
+    timeout(WAIT, other.shutdown_and_drain()).await??;
     daemon.disconnect_and_drain().await
 }
 

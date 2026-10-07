@@ -19,6 +19,8 @@ RUNTIME_BUDGET_SECONDS = 60
 COMMAND_LIMIT_SECONDS = 15
 POLL_SECONDS = 0.1
 CLEANUP_BUDGET_SECONDS = 10
+FINAL_CLEANUP_RESERVE_SECONDS = 2
+CONFIRMING_AUDIT_RESERVE_SECONDS = 1
 LOCAL_DOCKER_CONTEXT = 'default'
 LOCAL_DOCKER_ENDPOINT_PREFIX = 'unix:///'
 SSH_USER = 'root'
@@ -172,30 +174,42 @@ def remove_container(name, deadline):
 
 
 def cleanup_container(name, deadline):
+    remaining_budget = max(0, deadline - time.monotonic())
+    final_cleanup_budget = min(FINAL_CLEANUP_RESERVE_SECONDS, remaining_budget / 2)
+    retry_deadline = deadline - final_cleanup_budget
+    removal_deadline = deadline - min(CONFIRMING_AUDIT_RESERVE_SECONDS, final_cleanup_budget / 2)
+    removed = False
     try:
-        if remove_container(name, deadline):
-            remaining = audit_container(name, deadline)
+        removed = remove_container(name, retry_deadline)
+        if removed:
+            remaining = audit_container(name, retry_deadline)
             if not remaining:
                 return remaining
     except (OSError, RuntimeError, subprocess.TimeoutExpired):
         pass
-    while time.monotonic() < deadline:
+    while time.monotonic() < retry_deadline:
         try:
-            if audit_container(name, deadline):
-                remove_container(name, deadline)
+            remaining = audit_container(name, retry_deadline)
+            if not remaining and removed:
+                return remaining
+            if remaining:
+                removed = remove_container(name, retry_deadline)
+                if removed:
+                    remaining = audit_container(name, retry_deadline)
+                    if not remaining:
+                        return remaining
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
             pass
-        remaining = deadline - time.monotonic()
+        remaining = retry_deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(POLL_SECONDS, remaining))
-    final_deadline = time.monotonic() + COMMAND_LIMIT_SECONDS
-    remaining = audit_container(name, final_deadline)
+    remaining = audit_container(name, removal_deadline)
     if remaining:
         try:
-            remove_container(name, final_deadline)
+            remove_container(name, removal_deadline)
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
             pass
-        remaining = audit_container(name, final_deadline)
+        remaining = audit_container(name, deadline)
     if remaining:
         raise RuntimeError(f'E2E container remains after cleanup: {remaining}')
     return remaining
@@ -286,13 +300,22 @@ def run_fast_owned(fixture_binary, app_binary, image, termination, token):
         finally:
             with termination.deferred():
                 cleanup_deadline = time.monotonic() + CLEANUP_BUDGET_SECONDS
+                container_error = None
                 try:
                     if launched:
                         containers = cleanup_container(name, cleanup_deadline)
                     else:
                         containers = audit_container(name, cleanup_deadline)
-                finally:
+                except Exception as error:
+                    container_error = error
+                try:
                     processes = app_runner.audit_host_processes(token)
+                except Exception as error:
+                    if container_error is not None:
+                        raise ExceptionGroup('E2E cleanup failed', [container_error, error]) from None
+                    raise
+                if container_error is not None:
+                    raise container_error
                 orphans = containers + processes
     elapsed = time.monotonic() - started
     assert_acceptance(manifests, elapsed, orphans)

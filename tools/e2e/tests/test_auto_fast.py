@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -35,6 +35,7 @@ FAKE_FIXTURE_DELAY_SECONDS = 0.2
 ELAPSED_TOLERANCE_SECONDS = 0.5
 LATE_CONTAINER_TEST_SECONDS = 0.03
 LATE_CONTAINER_POLL_SECONDS = 0.005
+PROMPT_CLEANUP_TEST_SECONDS = 0.25
 CHILD_SHUTDOWN_TEST_SECONDS = 0.5
 FAKE_EXECUTABLE = '''import json
 import os
@@ -816,6 +817,40 @@ else:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
 
+    def test_make_fast_target_second_signal_keeps_cleanup_and_lock_release_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, release, bin_directory = self.fake_fast_recipe(directory)
+            app = root / 'app'
+            app.write_text('')
+            app.chmod(0o700)
+            environment = dict(os.environ, PATH=f'{bin_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
+                               E2E_APP_BINARY=str(app))
+            process = subprocess.Popen(
+                ['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe(release)],
+                cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, start_new_session=True,
+            )
+            try:
+                deadline = time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS
+                while not (state / 'ready').exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(SIGNAL_TEST_POLL_SECONDS)
+                self.assertTrue((state / 'ready').exists())
+                process.send_signal(signal.SIGINT)
+                while not (state / 'received').exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(SIGNAL_TEST_POLL_SECONDS)
+                self.assertTrue((state / 'received').exists())
+                process.send_signal(signal.SIGINT)
+                process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+                self.assertEqual(process.returncode, app_runner.SIGNAL_EXIT_BASE + signal.SIGINT)
+                self.assertTrue((state / 'cleaned').exists())
+                self.assertTrue((state / 'released').exists())
+                self.assertFalse((state / 'released_early').exists())
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+
     def test_make_fast_target_defers_signal_before_runner_pid_is_recorded(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -890,7 +925,7 @@ else:
 
     def test_container_cleanup_retries_transient_removal_and_audit_errors(self):
         name = 'gitvane-e2e-012345abcdef'
-        deadline = time.monotonic() + LATE_CONTAINER_TEST_SECONDS
+        deadline = time.monotonic() + PROMPT_CLEANUP_TEST_SECONDS
         present = True
         attempts = 0
         audits = 0
@@ -917,6 +952,7 @@ else:
         self.assertGreaterEqual(attempts, 2)
         self.assertGreaterEqual(audits, 2)
         self.assertFalse(present)
+        self.assertLess(time.monotonic(), deadline)
 
     def test_container_cleanup_retries_audit_error_after_successful_removal(self):
         name = 'gitvane-e2e-012345abcdef'
@@ -934,7 +970,9 @@ else:
             with patch.object(auto_fast_full, 'audit_container', side_effect=audit):
                 with patch.object(auto_fast_full, 'POLL_SECONDS', LATE_CONTAINER_POLL_SECONDS):
                     self.assertEqual(auto_fast_full.cleanup_container(name, deadline), [])
-        remove.assert_called_once_with(name, deadline)
+        remove.assert_called_once()
+        self.assertEqual(remove.call_args.args[0], name)
+        self.assertLess(remove.call_args.args[1], deadline)
         self.assertGreaterEqual(audits, 2)
 
     def test_container_cleanup_reports_container_after_persistent_removal_failure(self):
@@ -963,15 +1001,17 @@ else:
                     self.assertEqual(auto_fast_full.cleanup_container(name, deadline), [])
         self.assertEqual(remove.call_count, 2)
         self.assertGreaterEqual(len(audits), 3)
-        self.assertGreaterEqual(time.monotonic(), deadline)
+        self.assertLess(time.monotonic(), deadline)
 
     def test_container_cleanup_removes_name_first_seen_by_final_audit(self):
         name = 'gitvane-e2e-012345abcdef'
         deadline = time.monotonic() + LATE_CONTAINER_TEST_SECONDS
         final_audits = []
+        audit_deadlines = []
 
         def audit(container, budget):
-            if budget > deadline:
+            audit_deadlines.append(budget)
+            if budget > audit_deadlines[0]:
                 final_audits.append(container)
                 return [name] if len(final_audits) == 1 else []
             return []
@@ -982,6 +1022,63 @@ else:
                     self.assertEqual(auto_fast_full.cleanup_container(name, deadline), [])
         self.assertEqual(remove.call_count, 2)
         self.assertEqual(len(final_audits), 2)
+        self.assertLess(remove.call_args_list[0].args[1], deadline)
+        self.assertTrue(all(budget <= deadline for budget in audit_deadlines))
+
+    def test_container_cleanup_reserves_confirmation_after_slow_final_removal(self):
+        name = 'gitvane-e2e-012345abcdef'
+        clock = [0.0]
+        deadline = auto_fast_full.CLEANUP_BUDGET_SECONDS
+        removal_deadlines = []
+        audit_deadlines = []
+        present = [True]
+
+        def remove(container, budget):
+            removal_deadlines.append(budget)
+            if len(removal_deadlines) == 1:
+                return False
+            clock[0] = budget
+            present[0] = False
+            return True
+
+        def audit(container, budget):
+            audit_deadlines.append(budget)
+            if clock[0] >= budget:
+                raise RuntimeError('confirmation exceeded its budget')
+            if budget == removal_deadlines[0]:
+                return []
+            return [name] if present[0] else []
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        with patch.object(auto_fast_full.time, 'monotonic', side_effect=lambda: clock[0]):
+            with patch.object(auto_fast_full.time, 'sleep', side_effect=advance):
+                with patch.object(auto_fast_full, 'POLL_SECONDS', deadline):
+                    with patch.object(auto_fast_full, 'remove_container', side_effect=remove):
+                        with patch.object(auto_fast_full, 'audit_container', side_effect=audit):
+                            self.assertEqual(auto_fast_full.cleanup_container(name, deadline), [])
+        self.assertEqual(len(removal_deadlines), 2)
+        self.assertLess(removal_deadlines[0], removal_deadlines[1])
+        self.assertLess(removal_deadlines[1], deadline)
+        self.assertEqual(audit_deadlines[-2:], [removal_deadlines[1], deadline])
+
+    def test_cleanup_reports_container_and_host_audit_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / 'fixture'
+            app = Path(directory) / 'app'
+            fixture.touch(mode=0o700)
+            app.touch(mode=0o700)
+            termination = Mock()
+            termination.deferred.return_value = nullcontext()
+            with patch.object(auto_fast_full, 'verify_local_docker_context', side_effect=RuntimeError('setup failed')):
+                with patch.object(auto_fast_full, 'audit_container', side_effect=RuntimeError('container audit failed')):
+                    with patch.object(app_runner, 'audit_host_processes', side_effect=RuntimeError('host audit failed')):
+                        with self.assertRaises(ExceptionGroup) as caught:
+                            auto_fast_full.run_fast_owned(fixture, app, auto_fast_full.IMAGE,
+                                                          termination, TEST_RUN_TOKEN)
+            self.assertEqual([str(error) for error in caught.exception.exceptions],
+                             ['container audit failed', 'host audit failed'])
 
     def test_acceptance_budget_includes_final_container_audit(self):
         source = FULL_SOURCE.with_name('auto_fast_acceptance.py')

@@ -55,6 +55,7 @@ pub struct RepositoryMetadata {
     common: PathBuf,
     gitdir_identity: RepositoryFileIdentity,
     common_identity: RepositoryFileIdentity,
+    workdir_identity: Option<RepositoryFileIdentity>,
 }
 
 impl RepositoryMetadata {
@@ -98,6 +99,9 @@ pub fn with_repository_binding<T>(
         .canonicalize()
         .map_err(|_| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?;
     let workdir_identity = directory_identity(workdir)?;
+    if metadata.workdir_identity != Some(workdir_identity) {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
     let current = RepositoryBinding {
         workdir: workdir.to_path_buf(),
         resolved_workdir,
@@ -167,6 +171,7 @@ fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata,
         Ok(RepositoryMetadata {
             gitdir_identity: directory_identity(&gitdir)?,
             common_identity: directory_identity(&common)?,
+            workdir_identity: repository.workdir().map(directory_identity).transpose()?,
             gitdir,
             common,
         })
@@ -199,6 +204,7 @@ fn repository_directories_with_common_pin(
     let metadata = RepositoryMetadata {
         gitdir_identity: file_identity(&gitdir_file)?,
         common_identity: file_identity(&common_file)?,
+        workdir_identity: repository.workdir().map(directory_identity).transpose()?,
         gitdir,
         common,
     };

@@ -1179,7 +1179,6 @@ pub fn reconcile_staged_directory_quarantine_with(
     }
     let mut moved_staged = false;
     let mut moved_provenance = false;
-    let mut moved_sidecar = false;
     for entry in Dir::read_from(&quarantine_dir).map_err(io::Error::from)? {
         let entry = entry.map_err(io::Error::from)?;
         let name = entry.file_name();
@@ -1195,20 +1194,9 @@ pub fn reconcile_staged_directory_quarantine_with(
             moved_staged = true;
         } else if name == OsStr::new(provenance_name) && file_type.is_file() {
             moved_provenance = true;
-        } else if name == OsStr::new(sidecar_name) && file_type.is_file() {
-            if expected.sidecar != Some((metadata.st_dev, metadata.st_ino)) {
-                return Ok(QuarantineReconciliation::Unrecovered);
-            }
-            moved_sidecar = true;
-        } else if name != OsStr::new(QUARANTINE_STAGE_TOKEN_FILE) || !file_type.is_file() {
+        } else if name == OsStr::new(sidecar_name) {
             return Ok(QuarantineReconciliation::Unrecovered);
-        }
-    }
-    if moved_sidecar {
-        let stage_token = snapshot_stat(&quarantine_dir, OsStr::new(QUARANTINE_STAGE_TOKEN_FILE))?;
-        if expected.stage_token != Some((stage_token.st_dev, stage_token.st_ino))
-            || !FileType::from_raw_mode(stage_token.st_mode).is_file()
-        {
+        } else if name != OsStr::new(QUARANTINE_STAGE_TOKEN_FILE) || !file_type.is_file() {
             return Ok(QuarantineReconciliation::Unrecovered);
         }
     }
@@ -1241,31 +1229,6 @@ pub fn reconcile_staged_directory_quarantine_with(
             )
             .is_err()
             {
-                return Ok(QuarantineReconciliation::Unrecovered);
-            }
-        }
-        if moved_sidecar {
-            if statat(stage_dir, sidecar_name, AtFlags::SYMLINK_NOFOLLOW).is_ok()
-                || restore_snapshot_entry(
-                    &quarantine_dir,
-                    OsStr::new(sidecar_name),
-                    stage_dir,
-                    OsStr::new(sidecar_name),
-                    quarantine,
-                )
-                .is_err()
-            {
-                return Ok(QuarantineReconciliation::Unrecovered);
-            }
-            let restored_sidecar = snapshot_stat(stage_dir, OsStr::new(sidecar_name))?;
-            if expected.sidecar != Some((restored_sidecar.st_dev, restored_sidecar.st_ino)) {
-                restore_snapshot_entry(
-                    stage_dir,
-                    OsStr::new(sidecar_name),
-                    &quarantine_dir,
-                    OsStr::new(sidecar_name),
-                    quarantine,
-                )?;
                 return Ok(QuarantineReconciliation::Unrecovered);
             }
         }

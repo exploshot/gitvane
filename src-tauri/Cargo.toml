@@ -77,7 +77,3 @@ rusqlite = { workspace = true }
 [[test]]
 name = "ngg_integration"
 path = "tests/ngg/main.rs"
-
-[[test]]
-name = "app_data_path_contract"
-path = "tests/app_data_path_contract.rs"

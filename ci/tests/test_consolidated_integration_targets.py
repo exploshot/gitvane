@@ -37,11 +37,10 @@ REPIN_SPEC.loader.exec_module(repin)
 
 class ConsolidatedIntegrationTargets(unittest.TestCase):
     def test_stack_recovery_uses_the_pinned_cli_target(self):
-        crate = ROOT / 'crates/cli'
-        manifest = (crate / 'Cargo.toml').read_text()
+        manifest = (ROOT / 'crates/cli/Cargo.toml').read_text()
         self.assertEqual(manifest.count('[[test]]'), 1)
         self.assertIn('path = "tests/cli/main.rs"', manifest)
-        names = repin.source_tests(crate / 'tests/cli/main.rs')
+        names = repin.source_tests(ROOT / 'crates/cli/tests/cli/main.rs')
         recovery = [name for name in names if name.startswith('stack_recovery::')]
         self.assertGreaterEqual(len(recovery), 6)
         self.assertEqual(len(names), population.CONSOLIDATED_TESTS['gitvane-cli'][1])

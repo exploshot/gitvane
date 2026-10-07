@@ -163,3 +163,5 @@ mod unused_ipc_commands;
 mod worker_channel_bindings;
 #[path = "../worktree_rollback_error.rs"]
 mod worktree_rollback_error;
+#[path = "../app_data_path_contract.rs"]
+mod app_data_path_contract;

@@ -737,15 +737,14 @@ pub async fn get_worktree_overlaps(
     repo_path: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<WorktreeOverlapReport, IpcError> {
-    let sequence = overlap_coordinator().begin(&repo_path).map_err(IpcError::from)?;
+    let pending = overlap_coordinator().begin(&repo_path).map_err(IpcError::from)?;
     let (identity, stacks) = list_stacks_with_identity(
         store.inner(),
         repo_path.clone(),
         GitOperationKind::BackgroundRead,
     )
     .await?;
-    let request =
-        overlap_coordinator().request(&repo_path, identity, sequence).map_err(IpcError::from)?;
+    let request = pending.request(&repo_path, identity).map_err(IpcError::from)?;
     let _assessment = request.enter().await.map_err(IpcError::from)?;
     let path = repo_path.clone();
     dispatch::run_repository_operation(repo_path, GitOperationKind::BackgroundRead, move || {
@@ -759,15 +758,14 @@ pub async fn evaluate_worktree_overlaps(
     repo_path: String,
     store: Arc<store::SqlStore>,
 ) -> Result<WorktreeOverlapReport, IpcError> {
-    let sequence = overlap_coordinator().begin(&repo_path).map_err(IpcError::from)?;
+    let pending = overlap_coordinator().begin(&repo_path).map_err(IpcError::from)?;
     let (identity, stacks) = list_stacks_with_identity(
         store.as_ref(),
         repo_path.clone(),
         GitOperationKind::BackgroundRead,
     )
     .await?;
-    let request =
-        overlap_coordinator().request(&repo_path, identity, sequence).map_err(IpcError::from)?;
+    let request = pending.request(&repo_path, identity).map_err(IpcError::from)?;
     let _assessment = request.enter().await.map_err(IpcError::from)?;
     dispatch::run_repository_workdir_operation(
         repo_path,

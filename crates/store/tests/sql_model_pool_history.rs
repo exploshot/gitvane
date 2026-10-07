@@ -87,6 +87,75 @@ const MISSING_RUN_RETAINED_COUNT: u32 = 1;
 const MISSING_RUN_BATCH_LIMIT: u32 = 1;
 const MISSING_RUN_RELEASED_AT_MS: i64 = CONFIGURED_NOW_MS + 1;
 const MISSING_RUN_PRUNE_AT_MS: i64 = MISSING_RUN_RELEASED_AT_MS + CONFIGURED_BINDING_AGE_MS + 1;
+const LATE_SWEEP_FAILURE_REASON: &str = "late_recovery_failure";
+
+#[test]
+fn pending_pool_history_retention_generation_is_available_after_reopen() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let settings = store.load_pool_history_retention().expect("default settings");
+    let (_, generation) = store.begin_pool_history_retention_sweep(settings).expect("start sweep");
+    drop(store);
+
+    let reopened = open_app_sql_store(directory.path()).expect("reopened store");
+    assert_eq!(
+        reopened.pending_pool_history_retention_generation().expect("pending generation"),
+        Some(generation)
+    );
+    reopened
+        .finish_pool_history_retention_sweep(generation, PoolHistoryRetentionSweepStatus::Completed)
+        .expect("finish sweep");
+    assert_eq!(
+        reopened.pending_pool_history_retention_generation().expect("finished generation"),
+        None
+    );
+}
+
+#[test]
+fn terminal_pool_history_retention_status_ignores_late_recovery_writes() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let settings = store.load_pool_history_retention().expect("settings");
+    let (_, completed_generation) =
+        store.begin_pool_history_retention_sweep(settings).expect("completed generation");
+    store
+        .finish_pool_history_retention_sweep(
+            completed_generation,
+            PoolHistoryRetentionSweepStatus::Completed,
+        )
+        .expect("peer completion");
+    store
+        .finish_pool_history_retention_sweep(
+            completed_generation,
+            PoolHistoryRetentionSweepStatus::Failed {
+                reason: LATE_SWEEP_FAILURE_REASON.to_owned(),
+            },
+        )
+        .expect("late recovery failure");
+    assert_eq!(
+        store.load_pool_history_retention_outcome().expect("completed outcome").sweep,
+        PoolHistoryRetentionSweepStatus::Completed
+    );
+
+    let (_, failed_generation) =
+        store.begin_pool_history_retention_sweep(settings).expect("failed generation");
+    let failure =
+        PoolHistoryRetentionSweepStatus::Failed { reason: LATE_SWEEP_FAILURE_REASON.to_owned() };
+    store
+        .finish_pool_history_retention_sweep(failed_generation, failure.clone())
+        .expect("peer failure");
+    store
+        .finish_pool_history_retention_sweep(
+            failed_generation,
+            PoolHistoryRetentionSweepStatus::Completed,
+        )
+        .expect("late recovery completion");
+    assert_eq!(store.load_pool_history_retention_outcome().expect("failed outcome").sweep, failure);
+    assert_eq!(
+        store.pending_pool_history_retention_generation().expect("terminal generation"),
+        None
+    );
+}
 
 #[test]
 fn pool_history_retention_sweep_status_survives_reopen_and_ignores_stale_completion() {

@@ -145,3 +145,54 @@ fn bound_repository_admits_registered_linked_worktree() {
     });
     assert!(matches!(mismatch, Err(Error::Validation { .. })));
 }
+
+#[cfg(unix)]
+#[test]
+fn bound_repository_open_admits_registered_checkouts_and_refuses_other_paths() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let main = root.path().join("main");
+    let repository = git2::Repository::init(&main).expect("main repository");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("empty tree");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
+    repository
+        .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .expect("initial commit");
+    let linked = root.path().join("linked");
+    repository.worktree("linked", &linked, None).expect("linked worktree");
+    let main_metadata = repository_directories(&repository).expect("main metadata");
+    let linked_repository = git2::Repository::open(&linked).expect("linked repository");
+    let linked_metadata = repository_directories(&linked_repository).expect("linked metadata");
+
+    let opened_linked = with_repository_binding(&main, &main_metadata, || {
+        super::open_repository(linked.to_str().expect("linked path"))
+    })
+    .expect("registered linked checkout");
+    assert_eq!(opened_linked.workdir(), Some(linked.as_path()));
+    let opened_main = with_repository_binding(&linked, &linked_metadata, || {
+        super::open_repository(main.to_str().expect("main path"))
+    })
+    .expect("registered main checkout");
+    assert_eq!(opened_main.workdir(), Some(main.as_path()));
+
+    let alias = root.path().join("linked-alias");
+    std::os::unix::fs::symlink(&linked, &alias).expect("linked alias");
+    let alias_result = with_repository_binding(&main, &main_metadata, || {
+        super::open_repository(alias.to_str().expect("alias path"))
+    });
+    assert!(matches!(alias_result, Err(Error::Validation { .. })));
+
+    let main_alias = root.path().join("main-alias");
+    std::os::unix::fs::symlink(&main, &main_alias).expect("main alias");
+    let main_alias_result = with_repository_binding(&main, &main_metadata, || {
+        super::open_repository(main_alias.to_str().expect("main alias path"))
+    });
+    assert!(matches!(main_alias_result, Err(Error::Validation { .. })));
+
+    let foreign = root.path().join("foreign");
+    git2::Repository::init(&foreign).expect("foreign repository");
+    let foreign_result = with_repository_binding(&main, &main_metadata, || {
+        super::open_repository(foreign.to_str().expect("foreign path"))
+    });
+    assert!(matches!(foreign_result, Err(Error::Validation { .. })));
+}

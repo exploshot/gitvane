@@ -1483,8 +1483,7 @@ fn retained_recovery(
 
     let path = validate_sequencer_path(source, sequencer_path)
         .map_err(unavailable(RebaseRecoveryUnavailableReason::RegistrationInvalid))?;
-    let repository = path_to_str(&path)
-        .and_then(open_repository)
+    let repository = open_sequencer_repository(&path, OPEN_SEQUENCER_OPERATION)
         .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionUnreadable))?;
     let initial = read_rebase_session(&repository)
         .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionUnreadable))?;

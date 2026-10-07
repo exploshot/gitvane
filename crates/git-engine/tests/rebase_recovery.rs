@@ -143,6 +143,22 @@ fn recovery_entries(repo_path: &str) -> Vec<shared_types::RebaseRecoveryEntry> {
     git_engine::list_rebase_recoveries(repo_path).unwrap().entries
 }
 
+#[test]
+fn bound_rebase_recovery_keeps_registered_sequencer_available() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let metadata = git_engine::repository_metadata(fixture.path()).unwrap();
+    let listing = git_engine::with_repository_binding(fixture.directory.path(), &metadata, || {
+        git_engine::list_rebase_recoveries(fixture.path())
+    })
+    .unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let shared_types::RebaseRecoveryEntry::Available(recovery) = &listing.entries[0] else {
+        panic!("registered sequencer must remain available under source binding")
+    };
+    assert_eq!(recovery.execution.pause.as_ref(), Some(&pause));
+}
+
 fn available_recoveries(
     repo_path: &str,
 ) -> Result<Vec<shared_types::RebaseRecovery>, shared_errors::Error> {

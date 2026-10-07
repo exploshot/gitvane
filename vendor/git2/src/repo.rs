@@ -128,6 +128,7 @@ pub struct RepositoryInitOptions {
 }
 
 impl Repository {
+    /// Opens a config-only repository context for `gitdir` and `head`.
     #[cfg(target_os = "macos")]
     pub fn config_context(gitdir: &Path, head: &str) -> Result<Repository, Error> {
         crate::init();

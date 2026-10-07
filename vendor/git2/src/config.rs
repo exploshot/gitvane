@@ -161,6 +161,7 @@ impl Config {
         }
     }
 
+    /// Adds an on-disk config file, resolving includes against `repository`.
     pub fn add_file_with_repo(
         &mut self,
         path: &Path,

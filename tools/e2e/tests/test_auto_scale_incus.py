@@ -204,7 +204,7 @@ class AutoScaleIncusTests(unittest.TestCase):
         self.assertEqual(environment['GITVANE_LIVE_SSH_KNOWN_HOSTS'], '/tmp/known_hosts')
         self.assertEqual(environment['GITVANE_LIVE_REPO_PATH'], '/home/gitvane/fixture-repo')
         self.assertEqual(environment['GITVANE_LIVE_DAEMON_BUNDLE'], '/tmp/bundle')
-        self.assertEqual(environment['GITVANE_LIVE_STOP_SSH_AGENT'], '1')
+        self.assertNotIn('GITVANE_LIVE_STOP_SSH_AGENT', environment)
         runner.command.return_value = 'running 0 tests\ntest result: ok. 0 passed; 0 failed;'
         with self.assertRaisesRegex(RuntimeError, 'did not run exactly once'):
             runner.consented_stage_lifecycle()

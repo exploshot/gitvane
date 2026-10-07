@@ -430,8 +430,7 @@ class ScaleRunner:
                            GITVANE_LIVE_SSH_KEY=metadata['ssh_key'],
                            GITVANE_LIVE_SSH_KNOWN_HOSTS=metadata['known_hosts'],
                            GITVANE_LIVE_REPO_PATH=metadata['repo_path'],
-                           GITVANE_LIVE_DAEMON_BUNDLE=str(self.args.daemon_bundle),
-                           GITVANE_LIVE_STOP_SSH_AGENT='1')
+                           GITVANE_LIVE_DAEMON_BUNDLE=str(self.args.daemon_bundle))
         output = self.command([str(self.args.live_test_binary), '--ignored', '--exact',
                                STAGE_LIFECYCLE_TEST], STAGE_LIFECYCLE_TIMEOUT_SECONDS,
                               environment=environment, track_process_group=True)

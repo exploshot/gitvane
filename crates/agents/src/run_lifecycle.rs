@@ -1524,7 +1524,18 @@ impl RunLifecycle {
                 )
                 .await;
         }
-        self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await
+        let cancelled =
+            self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await?;
+        if handle.is_some_and(|handle| handle.isolation() == IsolationClass::DirectProcess) {
+            self.runner
+                .complete_recovery(RunnerStopProof::owned_process_exited(
+                    run_id,
+                    current.run.attempt,
+                    permit.grant().record().fence(),
+                ))
+                .await?;
+        }
+        Ok(cancelled)
     }
 
     pub async fn pause<P: RepositoryLeasePermit>(
@@ -1604,7 +1615,18 @@ impl RunLifecycle {
                 )
                 .await;
         }
-        self.transition(run_id, intent.run.revision, RunTransition::Paused, now_ms).await
+        let paused =
+            self.transition(run_id, intent.run.revision, RunTransition::Paused, now_ms).await?;
+        if handle.isolation() == IsolationClass::DirectProcess {
+            self.runner
+                .complete_recovery(RunnerStopProof::owned_process_exited(
+                    run_id,
+                    current.run.attempt,
+                    permit.grant().record().fence(),
+                ))
+                .await?;
+        }
+        Ok(paused)
     }
 
     pub async fn resume<P: RepositoryLeasePermit + Sync + 'static>(

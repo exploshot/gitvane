@@ -307,6 +307,7 @@ pub struct RunServices {
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     terminal_recovery: Arc<AsyncMutex<HashSet<AgentRunId>>>,
+    pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
@@ -455,6 +456,7 @@ impl RunServices {
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashSet::new())),
+            pending_recovery_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
@@ -623,6 +625,18 @@ impl RunServices {
     async fn hand_off_terminal_recovery(&self, run_id: AgentRunId) {
         self.terminal_recovery.lock().await.insert(run_id);
         self.queue_notify.notify_one();
+    }
+
+    async fn retry_pending_recovery_proofs(&self) {
+        let pending = self.pending_recovery_proofs.lock().await.clone();
+        for (run_id, proof) in pending {
+            match self.runner.complete_recovery(proof).await {
+                Ok(()) => {
+                    self.pending_recovery_proofs.lock().await.remove(&run_id);
+                }
+                Err(error) => eprintln!("agent run recovery completion unavailable: {error}"),
+            }
+        }
     }
 
     #[cfg(feature = "test-support")]
@@ -2860,6 +2874,7 @@ impl RunServices {
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
         if self.reconciled.load(Ordering::Acquire) {
             self.reconcile_terminal_recovery().await;
+            self.retry_pending_recovery_proofs().await;
         }
         let mut cursor = None;
         let mut report = agents::ReconcileReport::default();
@@ -2971,7 +2986,7 @@ impl RunServices {
                 } else {
                     None
                 };
-                let mut stopped = match (stop, recovery_permit.as_ref(), record.lease_fence) {
+                let stopped = match (stop, recovery_permit.as_ref(), record.lease_fence) {
                     (Some(proof), Some(permit), Some(old_fence)) => {
                         let old_fence =
                             RepositoryLeaseFence::new(old_fence).map_err(|_| persistence())?;
@@ -2984,13 +2999,6 @@ impl RunServices {
                     }
                     _ => false,
                 };
-                if stopped
-                    && let Some(proof) = stop
-                    && let Err(error) = self.runner.complete_recovery(proof).await
-                {
-                    eprintln!("agent run recovery completion unavailable: {error}");
-                    stopped = false;
-                }
                 let transition = if unavailable {
                     match record.run.state {
                         RunState::RecoveryBlocked
@@ -3048,14 +3056,20 @@ impl RunServices {
                 };
                 let mut settled = match transition {
                     Some(transition) => {
-                        let next =
-                            transition_record_async(self.store.as_ref(), &record, transition)
-                                .await?;
+                        let next = self.terminal_transition(&record, transition).await?;
                         report.settled = report.settled.checked_add(1).ok_or_else(persistence)?;
                         next
                     }
                     None => record.run,
                 };
+                if stopped
+                    && matches!(settled.state, RunState::Failed | RunState::Cancelled)
+                    && let Some(proof) = stop
+                    && let Err(error) = self.runner.complete_recovery(proof).await
+                {
+                    eprintln!("agent run recovery completion unavailable: {error}");
+                    self.pending_recovery_proofs.lock().await.insert(settled.run_id, proof);
+                }
                 if matches!(settled.state, RunState::Failed | RunState::Cancelled)
                     && settled.worktree_id.is_some()
                     && settled.disposition == WorktreeDisposition::Active
@@ -3103,7 +3117,7 @@ impl RunServices {
                     self.reconciled.store(true, Ordering::Release);
                     #[cfg(feature = "test-support")]
                     self.state_notify.notify_waiters();
-                    if queued || waiting {
+                    if queued || waiting || !self.pending_recovery_proofs.lock().await.is_empty() {
                         self.start_queue_worker();
                         self.queue_notify.notify_one();
                     }
@@ -3124,6 +3138,7 @@ impl RunServices {
                     break;
                 }
                 services.reconcile_terminal_recovery().await;
+                services.retry_pending_recovery_proofs().await;
                 let interval = match services.drain_queue().await {
                     Ok(true) => QUEUE_RETRY_INTERVAL,
                     Ok(false) => QUEUE_IDLE_INTERVAL,

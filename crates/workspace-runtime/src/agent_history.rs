@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentRetentionPolicy, AgentRetentionSweep, AgentRunDetail,
+    PoolHistoryRetentionSettings,
 };
 use shared_types::agent_runtime::AgentRunId;
 use store::{AGENT_RETENTION_BATCH_MAX, AGENT_RUN_PAGE_LIMIT, SqlStore};
@@ -18,6 +19,17 @@ const RUN_OUTPUT_READ_BYTES: u32 = 64 * 1024;
 pub struct AgentHistoryService {
     store: Arc<SqlStore>,
     app_data_dir: PathBuf,
+}
+
+pub async fn configure_pool_history_retention(
+    store: Arc<SqlStore>,
+    app_data_dir: Result<PathBuf>,
+    settings: PoolHistoryRetentionSettings,
+) -> Result<PoolHistoryRetentionSettings> {
+    let root = app_data_dir?;
+    let applied = store.set_pool_history_retention(settings)?;
+    AgentHistoryService::new(store, root).sweep_configured_tick().await?;
+    Ok(applied)
 }
 
 impl AgentHistoryService {

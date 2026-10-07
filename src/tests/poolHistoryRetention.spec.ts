@@ -24,10 +24,10 @@ describe('pool history retention IPC', () => {
     await expect(getPoolHistoryRetention()).resolves.toEqual(settings)
   })
 
-  it('passes a structured settings DTO to IPC', async () => {
+  it('passes serialized settings to IPC', async () => {
     vi.mocked(commands.setPoolHistoryRetention).mockResolvedValue({ status: 'ok', data: settings })
     await expect(setPoolHistoryRetention(settings)).resolves.toEqual(settings)
-    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(settings)
+    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(JSON.stringify(settings))
   })
 
   it('keeps typed invalid setting errors', async () => {
@@ -38,6 +38,16 @@ describe('pool history retention IPC', () => {
       .rejects.toMatchObject({
         ipcError: { code: 'agent_history_invalid_retention_settings' },
       })
-    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith({ ...settings, maxBindings: 0 })
+    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(JSON.stringify({ ...settings, maxBindings: 0 }))
+  })
+
+  it('reports a typed unavailable state when the immediate sweep fails', async () => {
+    vi.mocked(commands.setPoolHistoryRetention).mockResolvedValue({ status: 'error', error: {
+      code: 'agent_history_storage_unavailable', message: 'sweep unavailable',
+    } } as never)
+    await expect(setPoolHistoryRetention(settings)).rejects.toMatchObject({
+      ipcError: { code: 'agent_history_storage_unavailable' },
+    })
+    expect(commands.setPoolHistoryRetention).toHaveBeenCalledWith(JSON.stringify(settings))
   })
 })

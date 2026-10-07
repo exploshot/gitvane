@@ -1,12 +1,14 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
+use shared_errors::{AgentHistoryRejection, Error};
 use shared_types::agent_history::PoolHistoryRetentionSettings;
 use tokio::sync::watch;
-use workspace_runtime::agent_history::AgentHistoryService;
+use workspace_runtime::agent_history::{AgentHistoryService, configure_pool_history_retention};
 
 const SWEEP_INTERVAL: Duration = Duration::from_millis(10);
 const STARTUP_DEADLINE: Duration = Duration::from_secs(2);
@@ -14,6 +16,42 @@ const POLL_INTERVAL: Duration = Duration::from_millis(1);
 const RUN_SEEDS: [u8; 2] = [71, 72];
 const RUN_ID_BYTES: usize = 16;
 const EXPECTED_RETAINED_RUNS: i64 = 1;
+const CHANGED_MAX_TERMINAL_RUNS: u32 = 3;
+
+#[tokio::test]
+async fn retention_setting_does_not_save_when_app_data_path_is_unavailable() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    let previous = store.load_pool_history_retention().expect("previous setting");
+    let proposed =
+        PoolHistoryRetentionSettings { max_terminal_runs: CHANGED_MAX_TERMINAL_RUNS, ..previous };
+    let unavailable: shared_errors::Result<PathBuf> =
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
+    let result = configure_pool_history_retention(Arc::clone(&store), unavailable, proposed).await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
+    ));
+    assert_eq!(store.load_pool_history_retention().expect("unchanged setting"), previous);
+}
+
+#[tokio::test]
+async fn retention_setting_reports_sweep_failure_after_saving() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    let previous = store.load_pool_history_retention().expect("previous setting");
+    let proposed =
+        PoolHistoryRetentionSettings { max_terminal_runs: CHANGED_MAX_TERMINAL_RUNS, ..previous };
+    let blocked_root = directory.path().join("blocked-root");
+    std::fs::write(&blocked_root, b"").expect("blocked root file");
+    let result =
+        configure_pool_history_retention(Arc::clone(&store), Ok(blocked_root), proposed).await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
+    ));
+    assert_eq!(store.load_pool_history_retention().expect("saved setting"), proposed);
+}
 
 #[derive(QueryableByName)]
 struct RunCount {

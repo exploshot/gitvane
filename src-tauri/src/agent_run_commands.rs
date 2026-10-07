@@ -85,21 +85,17 @@ pub struct AgentRunLifecycleEvent {
 #[derive(serde::Deserialize, specta::Type)]
 #[serde(transparent)]
 #[specta(transparent)]
-pub struct PoolHistoryRetentionInput(
-    #[specta(type = PoolHistoryRetentionSettings)] serde_json::Value,
-);
+pub struct PoolHistoryRetentionInput(String);
 
 impl PoolHistoryRetentionInput {
     pub fn into_settings(self) -> Result<PoolHistoryRetentionSettings> {
         let invalid = || Error::AgentHistory {
             reason: shared_errors::AgentHistoryRejection::InvalidRetentionSettings,
         };
-        if serde_json::to_vec(&self.0).map_err(|_| invalid())?.len()
-            > POOL_HISTORY_RETENTION_INPUT_MAX_BYTES
-        {
+        if self.0.len() > POOL_HISTORY_RETENTION_INPUT_MAX_BYTES {
             return Err(invalid());
         }
-        serde_json::from_value(self.0).map_err(|_| invalid())
+        serde_json::from_str(&self.0).map_err(|_| invalid())
     }
 }
 
@@ -279,16 +275,17 @@ pub async fn set_pool_history_retention(
     app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> std::result::Result<PoolHistoryRetentionSettings, IpcError> {
-    let applied = store
-        .set_pool_history_retention(settings.into_settings().map_err(IpcError::from)?)
-        .map_err(IpcError::from)?;
-    if let Ok(root) = app.path().app_data_dir()
-        && let Err(error) =
-            AgentHistoryService::new(Arc::clone(store.inner()), root).sweep_configured_tick().await
-    {
-        eprintln!("agent history retention sweep unavailable: {error}");
-    }
-    Ok(applied)
+    let settings = settings.into_settings().map_err(IpcError::from)?;
+    let root = app.path().app_data_dir().map_err(|_| Error::AgentHistory {
+        reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
+    });
+    workspace_runtime::agent_history::configure_pool_history_retention(
+        Arc::clone(store.inner()),
+        root,
+        settings,
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

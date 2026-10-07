@@ -1,6 +1,7 @@
+use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
-use diesel_migrations::MigrationHarness;
+use diesel_migrations::{FileBasedMigrations, MigrationHarness};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
@@ -48,6 +49,7 @@ const RECENT_RUN_SEED: u8 = 63;
 const INVALID_RETENTION_CASE_COUNT: usize = 10;
 const RETENTION_PREVIOUS_MIGRATION: &str = "00000000000086";
 const RETENTION_MIGRATION: &str = "00000000000089";
+const RESERVED_MIGRATIONS: [&str; 2] = ["00000000000087", "00000000000088"];
 
 fn configured_settings() -> PoolHistoryRetentionSettings {
     PoolHistoryRetentionSettings {
@@ -116,6 +118,28 @@ fn seed_run(connection: &mut diesel::SqliteConnection, run: AgentRunId) {
     .expect("seed run");
 }
 
+fn apply_retention_migration<S: MigrationSource<diesel::sqlite::Sqlite>>(
+    connection: &mut diesel::SqliteConnection,
+    migrations: impl Fn() -> S,
+) {
+    let pending = connection.pending_migrations(migrations()).expect("pending migrations");
+    let pending_versions: Vec<String> =
+        pending.iter().map(|migration| migration.name().version().to_string()).collect();
+    assert!(!pending_versions.is_empty());
+    assert!(pending_versions.iter().any(|version| version == RETENTION_MIGRATION));
+    for version in pending_versions.iter().filter(|version| version.as_str() < RETENTION_MIGRATION)
+    {
+        let applied = connection.run_next_migration(migrations()).expect("preceding migration");
+        assert_eq!(applied.to_string(), *version);
+    }
+    let before = user_table_names(connection);
+    assert!(!before.is_empty());
+    let applied = connection.run_next_migration(migrations()).expect("retention migration");
+    assert_eq!(applied.to_string(), RETENTION_MIGRATION);
+    let after = user_table_names(connection);
+    assert_eq!(after.len(), before.len() + 1);
+}
+
 #[test]
 fn migration_84_adds_pool_history_without_changing_existing_runs() {
     let directory = scratch();
@@ -161,12 +185,7 @@ fn migration_89_adds_retention_setting_without_changing_existing_history() {
     revert_after(&mut connection, RETENTION_PREVIOUS_MIGRATION);
     let run = AgentRunId::from_bytes([RUN_SEED; 16]);
     seed_run(&mut connection, run);
-    let before = user_table_names(&mut connection);
-    assert!(!before.is_empty());
-    let applied = connection.run_next_migration(MIGRATIONS).expect("migration");
-    assert_eq!(applied.to_string(), RETENTION_MIGRATION);
-    let after = user_table_names(&mut connection);
-    assert_eq!(after.len(), before.len() + 1);
+    apply_retention_migration(&mut connection, || MIGRATIONS);
     let runs: CountRow =
         diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
             .bind::<Text, _>(run.to_hex())
@@ -179,6 +198,33 @@ fn migration_89_adds_retention_setting_without_changing_existing_history() {
         store.load_pool_history_retention().expect("default"),
         DEFAULT_POOL_HISTORY_RETENTION
     );
+}
+
+#[test]
+fn migration_89_advances_past_reserved_migrations() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, RETENTION_PREVIOUS_MIGRATION);
+    let migrations_dir = directory.path().join("future-migrations");
+    for version in RESERVED_MIGRATIONS {
+        let path = migrations_dir.join(format!("{version}_reserved"));
+        std::fs::create_dir_all(&path).expect("reserved migration directory");
+        std::fs::write(path.join("up.sql"), "SELECT 1;").expect("reserved migration script");
+    }
+    let retention_dir =
+        migrations_dir.join(format!("{RETENTION_MIGRATION}_pool_history_retention"));
+    std::fs::create_dir_all(&retention_dir).expect("retention migration directory");
+    std::fs::write(
+        retention_dir.join("up.sql"),
+        include_str!("../migrations/00000000000089_pool_history_retention/up.sql"),
+    )
+    .expect("retention migration script");
+    let source = FileBasedMigrations::from_path(&migrations_dir).expect("future migrations");
+    let pending = connection.pending_migrations(source).expect("fixture migrations");
+    assert_eq!(pending.len(), RESERVED_MIGRATIONS.len() + 1);
+    apply_retention_migration(&mut connection, || {
+        FileBasedMigrations::from_path(&migrations_dir).expect("future migrations")
+    });
 }
 
 #[test]

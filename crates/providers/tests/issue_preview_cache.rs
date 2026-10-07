@@ -89,6 +89,7 @@ fn found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
             project: TrackerProject { key: "NGG".into(), name: "Project".into(), icon: None },
             issue_type: None,
             state: None,
+            state_category: shared_types::TrackerStateCategory::Open,
             priority: None,
             assignees: vec![],
             labels: vec![],

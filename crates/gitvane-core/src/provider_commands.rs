@@ -41,6 +41,7 @@ pub trait ProviderCommandConnection: Send + Sync {
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         cursor: PageCursor,
+        state: ProviderIssueState,
     ) -> ProviderFuture<'a, Page<ProviderIssue>>;
     fn issue<'a>(
         &'a self,
@@ -222,10 +223,11 @@ pub async fn list_provider_issues_impl(
     source: &impl ProviderCommandSource,
     repository: ProviderRepository,
     cursor: Option<String>,
+    state: ProviderIssueState,
 ) -> Result<ProviderIssuePage, Error> {
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
-    let page = connection.issues(&identity, page_cursor(cursor)?).await?;
+    let page = connection.issues(&identity, page_cursor(cursor)?, state).await?;
     let records = page.items.iter().map(providers::issue_sources::provider).collect();
     Ok(ProviderIssuePage {
         items: page.items,

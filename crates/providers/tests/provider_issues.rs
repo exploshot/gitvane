@@ -155,3 +155,49 @@ fn closed_issue_outside_first_page_preserves_state_and_assignee() {
     assert_eq!(github_issue.assignee.as_deref(), Some("bob"));
     assert_eq!(gitlab_issue.assignee.as_deref(), Some("bob"));
 }
+
+#[test]
+fn provider_issue_preserves_update_description_and_comment_count() {
+    let cases = [
+        (
+            ProviderKind::GitHub,
+            json!({"number": 17, "state": "open", "title": "Review", "user": {"login": "alice"},
+            "html_url": "https://github.com/acme/repo/issues/17", "updated_at": "2026-10-07T09:30:00Z",
+            "body": "Github **details**", "comments": 4}),
+            "Github **details**",
+            4,
+        ),
+        (
+            ProviderKind::GitLab,
+            json!({"iid": 17, "state": "opened", "title": "Review", "author": {"username": "alice"},
+            "web_url": "https://gitlab.com/acme/repo/-/issues/17", "updated_at": "2026-10-07T09:30:00Z",
+            "description": "GitLab **details**", "user_notes_count": 6}),
+            "GitLab **details**",
+            6,
+        ),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (kind, row, description, count) in cases {
+        let provider = instance(kind);
+        let locator = RepositoryLocator::parse("acme/repo").unwrap();
+        let issue = match kind {
+            ProviderKind::GitHub => github_issue(&row, &provider, &locator).unwrap().unwrap(),
+            ProviderKind::GitLab => gitlab_issue(&row, &provider, &locator).unwrap(),
+        };
+        assert_eq!(issue.updated_at_millis, Some(1_791_365_400_000));
+        assert_eq!(issue.description.as_deref(), Some(description));
+        assert_eq!(issue.comment_count, Some(count));
+    }
+}
+
+#[test]
+fn provider_issue_rejects_invalid_update_and_comment_count() {
+    let provider = instance(ProviderKind::GitHub);
+    let locator = RepositoryLocator::parse("acme/repo").unwrap();
+    let mut row = json!({"number": 17, "state": "open", "title": "Review", "user": {"login": "alice"},
+        "html_url": "https://github.com/acme/repo/issues/17", "updated_at": "invalid", "comments": 1});
+    assert!(github_issue(&row, &provider, &locator).is_err());
+    row["updated_at"] = json!("2026-10-07T09:30:00Z");
+    row["comments"] = json!(-1);
+    assert!(github_issue(&row, &provider, &locator).is_err());
+}

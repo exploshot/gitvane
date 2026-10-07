@@ -116,8 +116,9 @@ impl ProviderCommandConnection for Connection {
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         cursor: PageCursor,
+        state: ProviderIssueState,
     ) -> ProviderFuture<'a, providers::transport::pagination::Page<ProviderIssue>> {
-        Box::pin(self.adapter.list_issues(repository, cursor))
+        Box::pin(self.adapter.list_issues(repository, cursor, state))
     }
 
     fn issue<'a>(
@@ -1468,8 +1469,11 @@ pub async fn list_provider_issues(
     state: State<'_, Arc<ProviderService>>,
     repository: ProviderRepository,
     cursor: Option<String>,
+    issue_state: ProviderIssueState,
 ) -> Result<ProviderIssuePage, IpcError> {
-    core::list_provider_issues_impl(&**state, repository, cursor).await.map_err(IpcError::from)
+    core::list_provider_issues_impl(&**state, repository, cursor, issue_state)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

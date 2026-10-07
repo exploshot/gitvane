@@ -41,7 +41,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
-use shared_types::provider::ProviderOAuthGrant;
+use shared_types::provider::{ProviderIssueState, ProviderOAuthGrant};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -248,6 +248,52 @@ async fn single_issue_endpoints_read_closed_issues_without_page_scans() {
 }
 
 #[tokio::test]
+async fn issue_lists_request_closed_state_from_both_providers() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let github_transport = ScriptedTransport::new(vec![
+        response(github_repository(github_scope.instance())),
+        response(json!([{"number": 973, "state": "closed", "title": "Closed GitHub issue",
+            "user": {"login": "author"},
+            "html_url": "https://github.com/group/project/issues/973"}])),
+    ]);
+    let github =
+        GithubAdapter::new(client(github_scope.clone(), github_transport.clone())).unwrap();
+    let github_page = github
+        .list_issues(&identity(&github_scope), PageCursor::First, ProviderIssueState::Closed)
+        .await
+        .unwrap();
+    assert_eq!(github_page.items.len(), 1);
+    assert_eq!(github_page.items[0].state, shared_types::provider::ProviderRequestState::Closed);
+    github_transport.assert_exhausted(2);
+    let github_requests = github_transport.requests.lock().unwrap();
+    assert_eq!(
+        github_requests[1].url().query_pairs().find(|(key, _)| key == "state").unwrap().1,
+        "closed"
+    );
+
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let gitlab_transport = ScriptedTransport::new(vec![response(json!([{
+        "iid": 973, "state": "closed", "title": "Closed GitLab issue",
+        "author": {"username": "author"},
+        "web_url": "https://gitlab.com/group/project/-/issues/973"
+    }]))]);
+    let gitlab =
+        GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_transport.clone())).unwrap();
+    let gitlab_page = gitlab
+        .list_issues(&identity(&gitlab_scope), PageCursor::First, ProviderIssueState::Closed)
+        .await
+        .unwrap();
+    assert_eq!(gitlab_page.items.len(), 1);
+    assert_eq!(gitlab_page.items[0].state, shared_types::provider::ProviderRequestState::Closed);
+    gitlab_transport.assert_exhausted(1);
+    let gitlab_requests = gitlab_transport.requests.lock().unwrap();
+    assert_eq!(
+        gitlab_requests[0].url().query_pairs().find(|(key, _)| key == "state").unwrap().1,
+        "closed"
+    );
+}
+
+#[tokio::test]
 async fn github_single_issue_rejects_a_response_for_a_different_number() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![
@@ -295,13 +341,20 @@ async fn github_issue_scan_preserves_the_next_page_after_a_pull_request_only_bud
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
 
-    let first = adapter.list_issues(&identity(&scope), PageCursor::First).await.unwrap();
+    let first = adapter
+        .list_issues(&identity(&scope), PageCursor::First, ProviderIssueState::Open)
+        .await
+        .unwrap();
     assert!(first.items.is_empty());
     let next = first.next.as_ref().expect("scan budget must retain the next cursor");
     assert!(next.as_str().ends_with(&format!("page={}", MAX_GITHUB_ISSUE_SCAN_PAGES + 1)));
 
     let following = adapter
-        .list_issues(&identity(&scope), PageCursor::from_next(next.as_str()).unwrap())
+        .list_issues(
+            &identity(&scope),
+            PageCursor::from_next(next.as_str()).unwrap(),
+            ProviderIssueState::Open,
+        )
         .await
         .unwrap();
     assert_eq!(following.items.len(), 1);

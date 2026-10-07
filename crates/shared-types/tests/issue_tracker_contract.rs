@@ -12,6 +12,7 @@ fn issue_wire() -> Value {
         "project": { "key": "PROJECT_KEY", "name": "Project", "icon": null },
         "issueType": null,
         "state": { "name": "In Progress", "color": { "red": 12, "green": 34, "blue": 56 } },
+        "stateCategory": "inProgress",
         "priority": null,
         "assignees": [
             { "login": "alice", "name": "Alice", "avatar": { "assetId": "asset-1" } },

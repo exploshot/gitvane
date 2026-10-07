@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import GcCard from '@/components/atoms/GcCard.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
+import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
+import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
+import { relativeShort } from '@/composables/useRelativeTime'
+import { useClock } from '@/composables/useClock'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
@@ -9,19 +18,20 @@ import {
   trackerFailureDetail,
 } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
-import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 type State = { kind: 'loading' } | Exclude<RepositoryProviderLink, { kind: 'connected' }> | { kind: 'ready' }
-type Navigation = 'initial' | 'refresh' | 'next' | 'previous'
+type Navigation = 'initial' | 'refresh' | 'sync' | 'state' | 'next' | 'previous'
 const state = ref<State>({ kind: 'loading' })
 const issues = ref<ProviderIssue[]>([])
 const trackerIssues = ref<TrackerIssuePreview[]>([])
@@ -30,7 +40,9 @@ const mentionedTrackerIssues = ref<Map<string, TrackerIssuePreview>>(new Map())
 const lookupFailures = ref<Map<string, string>>(new Map())
 const trackerBindings = ref<RepositoryTrackerBinding[]>([])
 const trackerLoading = ref(false)
+const trackerError = ref<string | null>(null)
 const trackerOffsets = ref<Map<string, number | null>>(new Map())
+const trackerPages = ref<Map<string, number[]>>(new Map())
 const trackerHosts = ref<Map<string, string>>(new Map())
 const mentioned = ref<Set<string>>(new Set())
 const mentionsReady = ref(false)
@@ -38,6 +50,15 @@ const providerListReady = ref(false)
 const trackerListReady = ref(false)
 const source = ref<typeof ISSUE_SOURCE_IDS[keyof typeof ISSUE_SOURCE_IDS]>(ISSUE_SOURCE_IDS.all)
 const filter = ref<typeof ISSUE_FILTER_IDS[keyof typeof ISSUE_FILTER_IDS]>(ISSUE_FILTER_IDS.open)
+const issueState = ref<typeof ISSUE_STATE_IDS[keyof typeof ISSUE_STATE_IDS]>(ISSUE_STATE_IDS.open)
+const sort = ref<typeof ISSUE_SORT_IDS[keyof typeof ISSUE_SORT_IDS]>(ISSUE_SORT_IDS.updated)
+const search = ref('')
+const selectedKey = ref<string | null>(null)
+const menuKey = ref<string | null>(null)
+const listElement = ref<HTMLElement | null>(null)
+const lastSyncedAt = ref<number | null>(null)
+const now = useClock()
+const branchLinks = ref<Map<string, string[]>>(new Map())
 const providerSource = ref<typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab>(ISSUE_SOURCE_IDS.github)
 const providerLogin = ref<string | null>(null)
 const providerIssues = computed(() => [...new Map([...issues.value, ...mentionedProviderIssues.value.values()]
@@ -45,12 +66,12 @@ const providerIssues = computed(() => [...new Map([...issues.value, ...mentioned
 const allTrackerIssues = computed(() => [...new Map([...trackerIssues.value, ...mentionedTrackerIssues.value.values()]
   .map(issue => [`${issue.connectionId}:${issue.issueId}`, issue] as const)).values()])
 const visibleProvider = computed(() => source.value !== ISSUE_SOURCE_IDS.youtrack && (source.value === ISSUE_SOURCE_IDS.all || source.value === providerSource.value)
-  ? (filter.value === ISSUE_FILTER_IDS.mentioned ? providerIssues.value : issues.value).filter(issue => filter.value === ISSUE_FILTER_IDS.open || filter.value === ISSUE_FILTER_IDS.assigned
+  ? (filter.value === ISSUE_FILTER_IDS.mentioned || issueState.value === ISSUE_STATE_IDS.closed ? providerIssues.value : issues.value).filter(issue => filter.value === ISSUE_FILTER_IDS.open || filter.value === ISSUE_FILTER_IDS.assigned
     ? filter.value === ISSUE_FILTER_IDS.open || (providerLogin.value !== null && issue.assignees.some(assignee => assignee.toLowerCase() === providerLogin.value?.toLowerCase()))
     : mentioned.value.has(`#${issue.number}`) || (repository !== null && [...mentioned.value].some(reference => reference.endsWith(`#${issue.number}`)
       && referenceMatchesRepository(reference.slice(0, -`#${issue.number}`.length), repository?.fullPath ?? '')))) : [])
 const visibleTracker = computed(() => source.value === ISSUE_SOURCE_IDS.all || source.value === ISSUE_SOURCE_IDS.youtrack
-  ? (filter.value === ISSUE_FILTER_IDS.mentioned ? allTrackerIssues.value : trackerIssues.value)
+  ? (filter.value === ISSUE_FILTER_IDS.mentioned || (issueState.value === ISSUE_STATE_IDS.closed && filter.value !== ISSUE_FILTER_IDS.assigned) ? allTrackerIssues.value : trackerIssues.value)
     .filter(issue => filter.value !== ISSUE_FILTER_IDS.mentioned || mentioned.value.has(issue.issueId)) : [])
 type VisibleIssue = { kind: 'provider'; key: string; issue: ProviderIssue; source: typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab }
   | { kind: 'tracker'; key: string; issue: TrackerIssuePreview; source: typeof ISSUE_SOURCE_IDS.youtrack }
@@ -58,6 +79,31 @@ const visibleIssues = computed<VisibleIssue[]>(() => [
   ...visibleProvider.value.map(issue => ({ kind: 'provider' as const, key: `${providerSource.value}:${issue.number}`, issue, source: providerSource.value })),
   ...visibleTracker.value.map(issue => ({ kind: 'tracker' as const, key: `${issue.connectionId}:${issue.issueId}`, issue, source: ISSUE_SOURCE_IDS.youtrack })),
 ])
+function entryId(entry: VisibleIssue): string { return entry.kind === 'provider' ? `#${entry.issue.number}` : entry.issue.issueId }
+function entryTitle(entry: VisibleIssue): string { return entry.kind === 'provider' ? entry.issue.title : entry.issue.summary }
+function entryState(entry: VisibleIssue): typeof ISSUE_STATE_IDS[keyof typeof ISSUE_STATE_IDS] {
+  if (entry.kind === 'provider') return entry.issue.state === 'closed' ? ISSUE_STATE_IDS.closed : ISSUE_STATE_IDS.open
+  return entry.issue.stateCategory
+}
+function entryTime(entry: VisibleIssue): number | null {
+  return entry.issue.updatedAtMillis
+}
+const displayIssues = computed(() => visibleIssues.value.filter(entry => {
+  const query = search.value.trim().toLocaleLowerCase()
+  return entryState(entry) === issueState.value
+    && (query.length === 0 || `${entryId(entry)} ${entryTitle(entry)}`.toLocaleLowerCase().includes(query))
+}).sort((left, right) => {
+  if (sort.value === ISSUE_SORT_IDS.title) return entryTitle(left).localeCompare(entryTitle(right))
+  if (sort.value === ISSUE_SORT_IDS.id) return entryId(left).localeCompare(entryId(right))
+  return (entryTime(right) ?? 0) - (entryTime(left) ?? 0) || entryId(right).localeCompare(entryId(left))
+}))
+const selected = computed(() => displayIssues.value.find(entry => entry.key === selectedKey.value) ?? null)
+const syncedLabel = computed(() => {
+  if (lastSyncedAt.value === null) return copy.notSynced
+  const age = relativeShort(Math.floor(lastSyncedAt.value / ISSUE_TIME_UNIT_MS), now.value)
+  return loadError.value !== null || trackerError.value !== null ? copy.partialSync(age) : copy.synced(age)
+})
+const hasTrackerPages = computed(() => [...trackerOffsets.value.values()].some(offset => offset !== null))
 const nextCursor = ref<string | null>(null)
 const cursor = ref<string | null>(null)
 const history = ref<(string | null)[]>([])
@@ -68,29 +114,90 @@ const starting = ref(false)
 const background = useBackgroundTasksStore()
 const shell = useShellStore()
 const toasts = useToastStore()
+const workspace = useWorkspaceStore()
 let repository: ProviderRepository | null = null
 let generation = 0
+let active = true
 let trackerRequest = 0
 let mentionRequest = 0
 let issueLookupRequest = 0
+let providerRequest = 0
+let syncTimer: ReturnType<typeof setTimeout> | undefined
+let nextSyncAt = 0
 
-function failure(path: string): void {
-  toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
+function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
+function scheduleSync(): void {
+  clearSyncTimer()
+  if (!active || props.repoPath === null || document.visibilityState === 'hidden' || (state.value.kind !== 'ready' && trackerBindings.value.length === 0)) return
+  syncTimer = setTimeout(() => {
+    syncTimer = undefined
+    if (document.visibilityState === 'hidden') return
+    if (loading.value || trackerLoading.value) { scheduleSync(); return }
+    refresh(true)
+  }, Math.max(nextSyncAt - Date.now(), ISSUE_SYNC_MINIMUM_DELAY_MS))
+}
+function onFocus(): void {
+  if (!active || props.repoPath === null || (state.value.kind !== 'ready' && trackerBindings.value.length === 0)) return
+  if (Date.now() >= nextSyncAt && !loading.value && !trackerLoading.value) refresh(true)
+  else scheduleSync()
+}
+function onVisibility(): void {
+  if (document.visibilityState === 'hidden') clearSyncTimer()
+  else onFocus()
 }
 
-function unavailableRemoteSession(): void {
+function failure(path: string, automatic = false): void {
+  if (automatic) {
+    loadError.value = copy.loadFailed
+    background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.branches, identityKey: path }, copy.loadFailed, null)
+  } else toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
+}
+
+function unavailableRepository(): void {
+  if (props.repoPath !== null) background.abandonOwner(props.repoPath, ['issues'])
   generation += 1
+  providerRequest += 1
+  trackerRequest += 1
+  mentionRequest += 1
+  issueLookupRequest += 1
+  clearSyncTimer()
   repository = null
+  providerLogin.value = null
   issues.value = []
+  trackerIssues.value = []
+  trackerBindings.value = []
+  trackerOffsets.value = new Map()
+  trackerPages.value = new Map()
+  trackerHosts.value = new Map()
   mentionedProviderIssues.value = new Map()
+  mentionedTrackerIssues.value = new Map()
   mentioned.value = new Set()
+  mentionsReady.value = false
+  providerListReady.value = false
+  trackerListReady.value = false
+  lookupFailures.value = new Map()
+  branchLinks.value = new Map()
+  history.value = []
+  cursor.value = null
   nextCursor.value = null
+  lastSyncedAt.value = null
   loading.value = false
+  trackerLoading.value = false
+  loadError.value = null
+  trackerError.value = null
+  selectedKey.value = null
+  menuKey.value = null
   state.value = { kind: 'notLinked', reason: 'unavailable' }
 }
 
-function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure): void {
-  toasts.show({ key: trackerIssueToastKey(path, connectionId),
+function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure, automatic = false): void {
+  trackerError.value = reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason)
+  if (typeof reason === 'object' && 'rateLimited' in reason) {
+    nextSyncAt = Math.max(nextSyncAt, Date.now() + reason.rateLimited.retryAfterSeconds * ISSUE_TIME_UNIT_MS)
+  } else nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
+  scheduleSync()
+  if (automatic) background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path }, copy.trackerFailed, null)
+  if (!automatic) toasts.show({ key: trackerIssueToastKey(path, connectionId),
     kind: 'error', message: copy.trackerFailed,
     details: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
 }
@@ -98,9 +205,9 @@ function trackerFailure(path: string, connectionId: string, reason?: TrackerIssu
 type MentionLookup = { kind: 'provider'; number: number; key: string }
   | { kind: 'tracker'; connectionId: string; issueId: string; key: string }
 
-async function loadMentionedIssues(path: string, owner: number): Promise<void> {
+async function loadMentionedIssues(path: string, owner: number, automatic = false): Promise<void> {
   const requestId = ++issueLookupRequest
-  if (filter.value !== ISSUE_FILTER_IDS.mentioned || !mentionsReady.value || !providerListReady.value || !trackerListReady.value) return
+  if ((filter.value !== ISSUE_FILTER_IDS.mentioned && issueState.value !== ISSUE_STATE_IDS.closed) || !mentionsReady.value || !providerListReady.value || !trackerListReady.value) return
   const target = repository
   const pending: MentionLookup[] = []
   for (const reference of mentioned.value) {
@@ -123,7 +230,8 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
     }
   }
   if (pending.length > ISSUE_MENTION_LOOKUP_LIMIT) {
-    toasts.show({ key: `repository-issues:mentions:${path}`, kind: 'error', message: copy.loadFailed, details: copy.mentionLimit })
+    if (automatic) failure(path, true)
+    else toasts.show({ key: `repository-issues:mentions:${path}`, kind: 'error', message: copy.loadFailed, details: copy.mentionLimit })
   }
   const selected = pending.slice(0, ISSUE_MENTION_LOOKUP_LIMIT)
   const results = await Promise.allSettled(selected.map(async lookup => {
@@ -133,7 +241,7 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
     }
     return { kind: 'tracker' as const, lookup, result: await commands.getIssueTrackerPreview(path, lookup.connectionId, lookup.issueId) }
   }))
-  if (owner !== generation || requestId !== issueLookupRequest || filter.value !== ISSUE_FILTER_IDS.mentioned) return
+  if (owner !== generation || requestId !== issueLookupRequest || (filter.value !== ISSUE_FILTER_IDS.mentioned && issueState.value !== ISSUE_STATE_IDS.closed)) return
   const providerFound = new Map(mentionedProviderIssues.value)
   const trackerFound = new Map(mentionedTrackerIssues.value)
   const failures = new Map(lookupFailures.value)
@@ -142,8 +250,8 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
       const attempted = selected[index]
       if (attempted === undefined) continue
       failures.set(attempted.key, attempted.kind === 'provider' ? copy.providerUnavailable : copy.connectionUnavailable)
-      if (attempted.kind === 'provider') failure(path)
-      else trackerFailure(path, attempted.connectionId)
+      if (attempted.kind === 'provider') failure(path, automatic)
+      else trackerFailure(path, attempted.connectionId, undefined, automatic)
       continue
     }
     const resolved = settled.value
@@ -153,28 +261,32 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
         providerFound.set(lookup.number, resolved.result.data)
       } else {
         failures.set(lookup.key, copy.providerUnavailable)
-        failure(path)
+        failure(path, automatic)
       }
       continue
     }
     const { lookup } = resolved
     if (resolved.result.status === 'error') {
       failures.set(lookup.key, copy.connectionUnavailable)
-      trackerFailure(path, lookup.connectionId)
+      trackerFailure(path, lookup.connectionId, undefined, automatic)
       continue
     }
     const outcome = resolved.result.data
     const identity = outcome.kind === 'found' ? outcome.issue : outcome
     if (identity.connectionId !== lookup.connectionId || identity.issueId !== lookup.issueId) {
       failures.set(lookup.key, copy.invalidResponse)
-      trackerFailure(path, lookup.connectionId, 'invalidResponse')
+      trackerFailure(path, lookup.connectionId, 'invalidResponse', automatic)
     } else if (outcome.kind === 'found') {
       trackerFound.set(lookup.key, outcome.issue)
     } else {
       const detail = outcome.kind === 'notFound' ? copy.issueNotFound
         : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason)
       failures.set(lookup.key, detail)
-      toasts.show({ key: trackerIssueToastKey(path, lookup.connectionId), kind: 'error', message: copy.trackerFailed, details: detail })
+      if (automatic) {
+        trackerError.value = detail
+        background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path }, copy.trackerFailed, null)
+      }
+      else toasts.show({ key: trackerIssueToastKey(path, lookup.connectionId), kind: 'error', message: copy.trackerFailed, details: detail })
     }
   }
   mentionedProviderIssues.value = providerFound
@@ -182,27 +294,40 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
   lookupFailures.value = failures
 }
 
-async function loadTrackers(path: string, owner: number, more = false, refresh = false): Promise<void> {
+async function loadTrackers(path: string, owner: number, more = false, refresh = false, automatic = false): Promise<void> {
   const requestId = ++trackerRequest
   if (isRemoteRepository(path)) {
     trackerBindings.value = []
     trackerIssues.value = []
     trackerLoading.value = false
     trackerListReady.value = true
-    void loadMentionedIssues(path, owner)
+    void loadMentionedIssues(path, owner, automatic)
     return
   }
   const assigned = filter.value === ISSUE_FILTER_IDS.assigned
   trackerLoading.value = true
-  if (!more) { trackerListReady.value = false; trackerIssues.value = []; trackerOffsets.value = new Map() }
+  trackerError.value = null
+  const taskId = background.begin({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path })
+  let failed = false
+  let unavailable = false
+  if (!more) {
+    trackerListReady.value = false
+    if (!refresh) trackerIssues.value = []
+    if (!automatic) {
+      trackerOffsets.value = new Map()
+      trackerPages.value = new Map()
+    }
+  }
   try {
     const [connections, bindings] = await Promise.all([
       useIssueTrackerStore().listConnections(), commands.getIssueTrackerBindings(path, refresh),
     ])
     if (owner !== generation || requestId !== trackerRequest) return
-    if (connections.status === 'error') { trackerFailure(path, 'connections'); return }
+    if (connections.status === 'error') { failed = true; trackerFailure(path, 'connections', undefined, automatic); return }
     if (bindings.status === 'error') {
-      if (!isUnavailableRepositoryError(bindings.error)) trackerFailure(path, 'bindings')
+      unavailable = isUnavailableRepositoryError(bindings.error)
+      if (unavailable) unavailableRepository()
+      else { failed = true; trackerFailure(path, 'bindings', undefined, automatic) }
       return
     }
     trackerHosts.value = new Map(connections.data.map(connection => [connection.connectionId, new URL(connection.baseUrl).host]))
@@ -212,21 +337,30 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     const reportFailure = (connectionId: string, reason?: TrackerIssueListFailure): void => {
       if (reportedFailures.has(connectionId)) return
       reportedFailures.add(connectionId)
-      trackerFailure(path, connectionId, reason)
+      failed = true
+      trackerFailure(path, connectionId, reason, automatic)
     }
     for (const lookup of bindings.data.lookupFailures) {
       if (connected.has(lookup.connectionId)) reportFailure(lookup.connectionId, lookup.reason)
     }
     const requests = bindings.data.bindings.filter(binding => connected.has(binding.connectionId))
       .flatMap(binding => binding.prefixes.map(prefix => ({ connectionId: binding.connectionId, prefix, key: `${binding.connectionId}:${prefix}` })))
-      .filter(request => !more || trackerOffsets.value.get(request.key) !== undefined && trackerOffsets.value.get(request.key) !== null)
+      .flatMap(request => {
+        if (more) {
+          const offset = trackerOffsets.value.get(request.key)
+          return offset === undefined || offset === null ? [] : [{ ...request, offset }]
+        }
+        return (automatic && refresh ? trackerPages.value.get(request.key) ?? [ISSUE_TRACKER_FIRST_OFFSET] : [ISSUE_TRACKER_FIRST_OFFSET])
+          .map(offset => ({ ...request, offset }))
+      })
     const results = await Promise.allSettled(requests.map(async request => ({ request,
-      result: await (assigned ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, more ? trackerOffsets.value.get(request.key)! : 0)
-        : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, more ? trackerOffsets.value.get(request.key)! : 0)),
+      result: await (assigned ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)
+        : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)),
     })))
     if (owner !== generation || requestId !== trackerRequest) return
     const found = new Map<string, TrackerIssuePreview>((more ? trackerIssues.value : []).map(issue => [`${issue.connectionId}:${issue.issueId}`, issue] as const))
     const offsets = new Map(trackerOffsets.value)
+    const pages = new Map(trackerPages.value)
     for (const [index, settled] of results.entries()) {
       const request = requests[index]
       if (request === undefined) continue
@@ -238,26 +372,52 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
       }
       if (outcome.data.kind === 'fresh' || outcome.data.kind === 'stale') {
         for (const issue of outcome.data.issues) found.set(`${issue.connectionId}:${issue.issueId}`, issue)
-        if (outcome.data.kind === 'fresh') offsets.set(request.key, outcome.data.nextOffset)
+        if (outcome.data.kind === 'fresh') {
+          offsets.set(request.key, outcome.data.nextOffset)
+          const loaded = request.offset === ISSUE_TRACKER_FIRST_OFFSET ? [ISSUE_TRACKER_FIRST_OFFSET] : pages.get(request.key) ?? [ISSUE_TRACKER_FIRST_OFFSET]
+          pages.set(request.key, loaded.includes(request.offset) ? loaded : [...loaded, request.offset])
+        }
       }
       if (outcome.data.kind === 'stale' || outcome.data.kind === 'unavailable') {
         reportFailure(request.connectionId, outcome.data.reason)
       }
     }
-    trackerIssues.value = [...found.values()]
+    if (refresh) {
+      for (const issue of trackerIssues.value) {
+        if (reportedFailures.has(issue.connectionId) && !found.has(`${issue.connectionId}:${issue.issueId}`)) {
+          found.set(`${issue.connectionId}:${issue.issueId}`, issue)
+        }
+      }
+    }
+    if (!failed || found.size > 0) trackerIssues.value = [...found.values()]
     trackerOffsets.value = offsets
-  } catch {
-    if (owner === generation && requestId === trackerRequest) trackerFailure(path, 'connections')
+    trackerPages.value = pages
+    if (!failed) {
+      lastSyncedAt.value = Date.now()
+      nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_INTERVAL_MS)
+      scheduleSync()
+    }
+  } catch (error) {
+    if (owner === generation && requestId === trackerRequest) {
+      if (isUnavailableRepositoryError(error)) { unavailable = true; unavailableRepository() }
+      else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
+    }
   } finally {
+    if (owner !== generation || requestId !== trackerRequest || unavailable) background.abandon(taskId)
+    else if (failed) background.fail(taskId, copy.trackerFailed, {
+      available: () => owner === generation && path === props.repoPath,
+      run: () => { void loadTrackers(path, generation, more, true) },
+    })
+    else background.settle(taskId)
     if (owner === generation && requestId === trackerRequest) {
       trackerLoading.value = false
       trackerListReady.value = true
-      void loadMentionedIssues(path, owner)
+      void loadMentionedIssues(path, owner, automatic)
     }
   }
 }
 
-async function loadMentions(path: string, owner: number): Promise<void> {
+async function loadMentions(path: string, owner: number, automatic = false): Promise<void> {
   const requestId = ++mentionRequest
   try {
     const branches = await commands.listBranches(path)
@@ -266,77 +426,96 @@ async function loadMentions(path: string, owner: number): Promise<void> {
       const unavailable = isRemoteRepository(path)
         ? isUnavailableRemoteSessionError(branches.error)
         : isUnavailableRepositoryError(branches.error)
-      if (unavailable && isRemoteRepository(path)) unavailableRemoteSession()
-      else if (!unavailable) failure(path)
+      if (unavailable) unavailableRepository()
+      else failure(path, automatic)
       return
     }
     const references = new Set<string>()
+    const links = new Map<string, string[]>()
     for (const branch of branches.data) {
       if (branch.kind !== 'localBranch' && branch.kind !== 'remoteBranch') continue
       for (const reference of parseBranchIssueReferences(branch)) {
         if (reference.kind === 'mergeRequest') continue
-        references.add(reference.repository === null ? reference.issueId : `${reference.repository.toLowerCase()}${reference.issueId}`)
+        const id = reference.repository === null ? reference.issueId : `${reference.repository.toLowerCase()}${reference.issueId}`
+        references.add(id)
+        const names = links.get(id) ?? []
+        if (!names.includes(branch.name)) links.set(id, [...names, branch.name])
       }
     }
     mentioned.value = references
+    branchLinks.value = links
     mentionsReady.value = true
-    void loadMentionedIssues(path, owner)
+    void loadMentionedIssues(path, owner, automatic)
   } catch (error) {
-    const unavailable = isRemoteRepository(path) && isUnavailableRemoteSessionError(error)
+    const unavailable = isRemoteRepository(path)
+      ? isUnavailableRemoteSessionError(error) : isUnavailableRepositoryError(error)
     if (owner === generation && requestId === mentionRequest) {
-      if (unavailable) unavailableRemoteSession()
-      else failure(path)
+      if (unavailable) unavailableRepository()
+      else failure(path, automatic)
     }
   }
 }
 
-async function loadPage(pageCursor: string | null, owner = generation, navigation: Navigation = 'initial'): Promise<void> {
+async function loadPage(pageCursor: string | null, owner = generation, navigation: Navigation = 'initial', automatic = false): Promise<void> {
   const target = repository
   const path = props.repoPath
   if (target === null || path === null || loading.value) return
+  const requestId = ++providerRequest
   const sourceCursor = cursor.value
+  const requestedState = issueState.value === ISSUE_STATE_IDS.closed ? ISSUE_STATE_IDS.closed : ISSUE_STATE_IDS.open
   loading.value = true
   loadError.value = null
   try {
     const result = await background.track(
-      { kind: 'issues', repoPath: path, subject: target.fullPath },
-      () => commands.listProviderIssues(target, pageCursor),
+      { kind: 'issues', repoPath: path, subject: target.fullPath, identityKey: path },
+      () => commands.listProviderIssues(target, pageCursor, requestedState),
       {
-        outcome: response => owner !== generation || path !== props.repoPath ? TASK_ABANDONED
+        outcome: response => owner !== generation || requestId !== providerRequest || path !== props.repoPath
+          || response.status === 'error' && isUnavailableRepositoryError(response.error) ? TASK_ABANDONED
           : response.status === 'error' ? taskFailed(copy.loadFailed) : TASK_SETTLED,
-        retry: { available: () => path === props.repoPath && repository === target && cursor.value === sourceCursor,
+        retry: { available: () => path === props.repoPath && repository === target && cursor.value === sourceCursor && issueState.value === requestedState,
           run: () => { void loadPage(pageCursor, generation, navigation) } },
       },
     )
-    if (owner !== generation || path !== props.repoPath) return
+    if (owner !== generation || requestId !== providerRequest || path !== props.repoPath) return
     if (result.status === 'error') {
+      if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
       loadError.value = copy.loadFailed
-      failure(path)
+      nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
+      scheduleSync()
+      if (!automatic) failure(path)
       return
     }
     issues.value = result.data.items
+    lastSyncedAt.value = Date.now()
+    nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_INTERVAL_MS)
+    scheduleSync()
     nextCursor.value = result.data.nextCursor
     cursor.value = pageCursor
-    if (navigation === 'refresh') history.value = []
+    if (navigation === 'refresh' || navigation === 'state') history.value = []
     if (navigation === 'next') history.value.push(sourceCursor)
     if (navigation === 'previous') history.value.pop()
     toasts.remove(`repository-issues:${path}`)
-  } catch {
-    if (owner === generation && path === props.repoPath) {
+  } catch (error) {
+    if (owner === generation && requestId === providerRequest && path === props.repoPath) {
+      if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
       loadError.value = copy.loadFailed
-      failure(path)
+      nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
+      scheduleSync()
+      if (!automatic) failure(path)
     }
   } finally {
-    if (owner === generation) {
+    if (owner === generation && requestId === providerRequest) {
       loading.value = false
       providerListReady.value = true
-      void loadMentionedIssues(path, owner)
+      void loadMentionedIssues(path, owner, automatic)
     }
   }
 }
 
 async function resolve(path: string | null): Promise<void> {
   const owner = ++generation
+  providerRequest += 1
   repository = null
   providerLogin.value = null
   issues.value = []
@@ -353,17 +532,26 @@ async function resolve(path: string | null): Promise<void> {
   nextCursor.value = null
   loading.value = false
   loadError.value = null
+  trackerError.value = null
+  selectedKey.value = null
+  menuKey.value = null
+  lastSyncedAt.value = null
+  branchLinks.value = new Map()
+  nextSyncAt = Date.now() + ISSUE_SYNC_INTERVAL_MS
+  clearSyncTimer()
   if (path === null) { trackerRequest += 1; mentionRequest += 1; trackerIssues.value = []; trackerLoading.value = false; state.value = { kind: 'notLinked', reason: 'noRepository' }; return }
+  state.value = { kind: 'loading' }
   trackerIssues.value = []
   trackerOffsets.value = new Map()
+  trackerPages.value = new Map()
   mentioned.value = new Set()
   void loadTrackers(path, owner)
   if (!isRemoteRepository(path)) void loadMentions(path, owner)
-  state.value = { kind: 'loading' }
   try {
     const link = await resolveRepositoryIssueProviderLink(path)
     if (owner !== generation) return
     if (link.kind !== 'connected') {
+      if (link.kind === 'notLinked' && link.reason === 'unavailable') { unavailableRepository(); return }
       state.value = link
       if (link.kind === 'error') failure(path)
       providerListReady.value = true
@@ -373,6 +561,7 @@ async function resolve(path: string | null): Promise<void> {
     const mapped = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
     if (owner !== generation) return
     if (mapped.status === 'error') {
+      if (isUnavailableRepositoryError(mapped.error)) { unavailableRepository(); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path)
       providerListReady.value = true
@@ -386,8 +575,9 @@ async function resolve(path: string | null): Promise<void> {
     state.value = { kind: 'ready' }
     await loadPage(null, owner)
     if (owner === generation && isRemoteRepository(path)) void loadMentions(path, owner)
-  } catch {
+  } catch (error) {
     if (owner === generation) {
+      if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path)
       providerListReady.value = true
@@ -396,8 +586,11 @@ async function resolve(path: string | null): Promise<void> {
   }
 }
 
-function refresh(): void {
-  if (loading.value) return
+function refresh(automatic = false): void {
+  if (loading.value || trackerLoading.value || props.repoPath === null) return
+  if (state.value.kind !== 'ready' && trackerBindings.value.length === 0) { void resolve(props.repoPath); return }
+  nextSyncAt = Date.now() + ISSUE_SYNC_INTERVAL_MS
+  scheduleSync()
   lookupFailures.value = new Map()
   mentionedProviderIssues.value = new Map()
   mentionedTrackerIssues.value = new Map()
@@ -405,11 +598,11 @@ function refresh(): void {
   issueLookupRequest += 1
   if (props.repoPath !== null) {
     mentionsReady.value = false
-    void loadMentions(props.repoPath, generation)
-    void loadTrackers(props.repoPath, generation, false, true)
+    void loadMentions(props.repoPath, generation, automatic)
+    void loadTrackers(props.repoPath, generation, false, true, automatic)
   }
-  if (repository === null) providerListReady.value = true
-  else void loadPage(null, generation, 'refresh')
+  if (repository === null || source.value === ISSUE_SOURCE_IDS.youtrack) providerListReady.value = true
+  else void loadPage(automatic ? cursor.value : null, generation, automatic ? 'sync' : 'refresh', automatic)
 }
 
 async function startWork(id: string, title: string): Promise<void> {
@@ -422,13 +615,15 @@ async function startWork(id: string, title: string): Promise<void> {
     const branchName = issueWorkBranchName(id, slug)
     if (branchName === null) { toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed, details: copy.invalidIssueId }); return }
     const result = await commands.createBranch(path, { branchName, startPoint: ISSUE_WORK_START_POINT })
-    if (owner !== generation || path !== props.repoPath) return
+    if (owner !== generation || path !== props.repoPath || !active) return
     if (result.status === 'error') { toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed }); return }
     toasts.show({ key: `issue-branch:${path}`, kind: 'success', message: copy.branchCreated })
     mentionRequest += 1
     mentioned.value = new Set([...mentioned.value, ...parseIssueReferences(branchName).map(reference => reference.issueId)])
     void loadMentionedIssues(path, owner)
     await useRepositoryStore().refreshRepository()
+    if (owner !== generation || path !== props.repoPath || !active) return
+    refresh()
   } catch {
     if (owner === generation && path === props.repoPath) {
       toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed })
@@ -475,6 +670,15 @@ async function openTracker(issue: TrackerIssuePreview): Promise<void> {
   } finally { opening.value = false }
 }
 
+function resetProviderPage(): void {
+  providerRequest += 1
+  loading.value = false
+  issues.value = []
+  cursor.value = null
+  nextCursor.value = null
+  history.value = []
+}
+
 watch(() => props.repoPath, path => { void resolve(path) }, { immediate: true })
 watch(filter, (current, previous) => {
   issueLookupRequest += 1
@@ -482,75 +686,280 @@ watch(filter, (current, previous) => {
   if (current === ISSUE_FILTER_IDS.assigned || previous === ISSUE_FILTER_IDS.assigned) void loadTrackers(props.repoPath, generation)
   else if (current === ISSUE_FILTER_IDS.mentioned) void loadMentionedIssues(props.repoPath, generation)
 })
+watch(issueState, current => {
+  issueLookupRequest += 1
+  if (current === ISSUE_STATE_IDS.open || current === ISSUE_STATE_IDS.closed) {
+    if (repository !== null) {
+      resetProviderPage()
+      if (source.value !== ISSUE_SOURCE_IDS.youtrack) void loadPage(null, generation, 'state')
+    }
+  }
+  if (current === ISSUE_STATE_IDS.closed && props.repoPath !== null) void loadMentionedIssues(props.repoPath, generation)
+})
+watch(source, (current, previous) => {
+  if (previous === ISSUE_SOURCE_IDS.youtrack && current !== ISSUE_SOURCE_IDS.youtrack
+    && repository !== null && issueState.value !== ISSUE_STATE_IDS.inProgress) {
+    resetProviderPage()
+    void loadPage(null, generation, 'state')
+  }
+})
+watch(displayIssues, entries => {
+  if (selectedKey.value !== null && !entries.some(entry => entry.key === selectedKey.value)) selectedKey.value = null
+})
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('focus', onFocus)
+  scheduleSync()
+})
+onBeforeUnmount(() => {
+  active = false
+  generation += 1
+  trackerRequest += 1
+  mentionRequest += 1
+  issueLookupRequest += 1
+  clearSyncTimer()
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('focus', onFocus)
+})
+
+function selectEntry(entry: VisibleIssue): void { selectedKey.value = entry.key; menuKey.value = null }
+function onRowClick(event: MouseEvent, entry: VisibleIssue): void {
+  selectEntry(entry)
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
+}
+function toggleMenu(entry: VisibleIssue): void {
+  const open = menuKey.value !== entry.key
+  selectEntry(entry)
+  menuKey.value = open ? entry.key : null
+}
+function openEntry(entry: VisibleIssue): void {
+  if (entry.kind === 'provider') void open(entry.issue)
+  else void openTracker(entry.issue)
+  menuKey.value = null
+}
+function startEntry(entry: VisibleIssue): void {
+  void startWork(entryId(entry), entryTitle(entry))
+  menuKey.value = null
+}
+function entryAssignee(entry: VisibleIssue): string | null {
+  return entry.kind === 'provider' ? entry.issue.assignees[0] ?? null
+    : entry.issue.assignees[0]?.name ?? entry.issue.assignees[0]?.login ?? null
+}
+function entryInitials(entry: VisibleIssue): string {
+  return entryAssignee(entry)?.slice(0, ISSUE_AVATAR_INITIALS_LENGTH).toLocaleUpperCase() ?? copy.noAssigneeInitials
+}
+function entryStateLabel(entry: VisibleIssue): string {
+  return entry.kind === 'tracker' ? entry.issue.state?.name ?? (entry.issue.resolvedAtMillis === null ? copy.allOpen : copy.closed)
+    : entry.issue.state
+}
+function linkedBranches(entry: VisibleIssue): string[] {
+  const id = entryId(entry)
+  const exact = branchLinks.value.get(id) ?? []
+  if (entry.kind === 'tracker') return exact
+  const target = repository
+  const qualified = [...branchLinks.value.entries()].filter(([key]) => target !== null && key.endsWith(id)
+    && referenceMatchesRepository(key.slice(0, -id.length), target.fullPath))
+    .flatMap(([, names]) => names)
+  return [...new Set([...exact, ...qualified])]
+}
+function linkedPullRequests(entry: VisibleIssue): { key: string; label: string }[] {
+  const target = repository
+  if (target === null) return []
+  return workspace.tabs.filter(tab => tab.kind === 'review' && tab.reviewSource === 'provider' && tab.available
+    && tab.review.connectionId === target.connectionId && tab.review.fullPath === target.fullPath
+    && parseIssueReferences(tab.label).some(reference => reference.kind === entry.kind
+      && reference.issueId === entryId(entry) && referenceMatchesRepository(reference.repository, target.fullPath)))
+    .map(tab => ({ key: tab.id, label: tab.label }))
+}
+function updatedLabel(entry: VisibleIssue): string {
+  const time = entryTime(entry)
+  return time === null ? copy.noUpdated : relativeShort(Math.floor(time / ISSUE_TIME_UNIT_MS), now.value)
+}
+function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number): void {
+  if (event.target instanceof HTMLButtonElement && event.key !== 'Escape') return
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    const offset = event.key === 'ArrowDown' ? 1 : -1
+    const next = displayIssues.value[Math.max(0, Math.min(displayIssues.value.length - 1, index + offset))]
+    if (next !== undefined) {
+      selectEntry(next)
+      void nextTick(() => [...(listElement.value?.querySelectorAll<HTMLElement>('[data-issue-key]') ?? [])]
+        .find(row => row.dataset.issueKey === next.key)?.focus())
+    }
+  } else if (event.key === 'Enter') { event.preventDefault(); selectEntry(entry) }
+  else if (event.key === 'Escape') { selectedKey.value = null; menuKey.value = null }
+  else if (event.key.toLowerCase() === 's') { event.preventDefault(); startEntry(entry) }
+  else if (event.key.toLowerCase() === 'o') { event.preventDefault(); openEntry(entry) }
+}
 </script>
 
 <template>
   <section class="issue-intake" :aria-label="copy.title" :data-issues-state="state.kind">
-    <h3>{{ copy.title }}</h3>
-    <button v-if="state.kind === 'ready' || trackerBindings.length > 0" data-ui="issues.refresh" type="button" :disabled="loading" @click="refresh">{{ copy.refresh }}</button>
-    <p v-if="state.kind === 'loading'" role="status">{{ copy.loading }}</p>
-    <template v-else-if="state.kind === 'notLinked'">
-      <p>{{ copy[state.reason] }}</p>
-      <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
-    </template>
-    <p v-else-if="state.kind === 'ambiguousRepositories'">{{ copy.ambiguous }}</p>
-    <p v-else-if="state.kind === 'error'" role="status">{{ copy.loadFailed }}</p>
-    <template v-else>
-      <p v-if="loading" role="status">{{ copy.loading }}</p>
-      <p v-if="loadError" role="status">{{ copy.loadFailed }}</p>
-      <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status">{{ copy.continue }}</p>
-    </template>
-    <div v-if="repoPath !== null" class="filters">
-      <label>{{ copy.source }}
+    <GcWorkspaceToolbar class="issue-toolbar">
+      <h1 class="issue-heading">{{ copy.title }}</h1>
+      <label class="issue-search">
+        <span class="sr-only">{{ copy.searchLabel }}</span>
+        <GcIcon name="search" size="control" class="text-tx3" />
+        <input v-model="search" type="search" :aria-label="copy.searchLabel" :placeholder="copy.searchPlaceholder">
+      </label>
+      <div class="issue-pills" role="group" :aria-label="copy.stateFilter">
+        <button v-for="option in ISSUE_STATE_OPTIONS" :key="option.id" type="button" class="issue-pill"
+          :class="issueState === option.id ? 'issue-pill-active' : ''" :aria-pressed="issueState === option.id"
+          @click="issueState = option.id">{{ option.label }}</button>
+      </div>
+      <label class="issue-select"><span class="sr-only">{{ copy.source }}</span>
         <select v-model="source" :aria-label="copy.source">
-          <option :value="ISSUE_SOURCE_IDS.all">{{ copy.allSources }}</option><option :value="ISSUE_SOURCE_IDS.github">{{ copy.github }}</option>
-          <option :value="ISSUE_SOURCE_IDS.gitlab">{{ copy.gitlab }}</option><option :value="ISSUE_SOURCE_IDS.youtrack">{{ copy.youtrack }}</option>
+          <option :value="ISSUE_SOURCE_IDS.all">{{ copy.allSources }}</option>
+          <option :value="ISSUE_SOURCE_IDS.github">{{ copy.github }}</option>
+          <option :value="ISSUE_SOURCE_IDS.gitlab">{{ copy.gitlab }}</option>
+          <option :value="ISSUE_SOURCE_IDS.youtrack">{{ copy.youtrack }}</option>
         </select>
       </label>
-      <label>{{ copy.filter }}
+      <label class="issue-select"><span class="sr-only">{{ copy.filter }}</span>
         <select v-model="filter" :aria-label="copy.filter">
-          <option :value="ISSUE_FILTER_IDS.open">{{ copy.allOpen }}</option><option :value="ISSUE_FILTER_IDS.assigned">{{ copy.assigned }}</option>
+          <option :value="ISSUE_FILTER_IDS.open">{{ copy.allOpen }}</option>
+          <option :value="ISSUE_FILTER_IDS.assigned">{{ copy.assigned }}</option>
           <option :value="ISSUE_FILTER_IDS.mentioned">{{ copy.mentioned }}</option>
         </select>
       </label>
+      <label class="issue-select"><span class="sr-only">{{ copy.sort }}</span>
+        <select v-model="sort" :aria-label="copy.sort">
+          <option v-for="option in ISSUE_SORT_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
+        </select>
+      </label>
+      <div class="issue-sync">
+        <span data-ui="issues.synced" class="text-gc-11 text-tx3">{{ syncedLabel }}</span>
+        <button v-if="repoPath !== null" data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" @click="refresh()">
+          <GcIcon name="spinner" size="control" :class="loading || trackerLoading ? 'issue-spin' : ''" />
+          {{ copy.refresh }}
+        </button>
+      </div>
+    </GcWorkspaceToolbar>
+    <div class="issue-content">
+      <GcCard class="issue-card">
+        <div class="issue-main">
+          <div v-if="state.kind === 'notLinked'" class="issue-message">
+            <GcEmptyState icon="warning" :line="copy[state.reason]" />
+            <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
+          </div>
+          <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="warning" :line="copy.ambiguous" />
+          <div v-else-if="state.kind === 'error'" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
+          <div v-if="loadError" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
+          <div v-if="trackerError" role="status"><GcEmptyState icon="warning" :line="copy.trackerFailed" :detail="trackerError" /></div>
+          <p v-if="repoPath !== null && (state.kind === 'ready' || trackerBindings.length > 0) && issueState === ISSUE_STATE_IDS.closed && (source === ISSUE_SOURCE_IDS.all || source === ISSUE_SOURCE_IDS.youtrack)" role="note" class="issue-notice">{{ copy.closedLimited }}</p>
+          <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>
+          <ul v-if="displayIssues.length" ref="listElement" class="issue-rows" role="listbox" :aria-label="copy.title">
+            <li v-for="(entry, index) in displayIssues" :key="entry.key" :data-source="entry.source" :data-issue-key="entry.key"
+              role="option" :aria-selected="selectedKey === entry.key" :tabindex="selectedKey === entry.key || selectedKey === null && index === 0 ? 0 : -1"
+              class="issue-row group" :class="selectedKey === entry.key ? 'issue-row-selected' : ''"
+              :style="{ height: `${ISSUE_ROW_HEIGHT_PX}px` }" @click="onRowClick($event, entry)" @keydown="onRowKeydown($event, entry, index)"
+              @contextmenu.prevent="selectEntry(entry); menuKey = entry.key">
+              <span class="issue-id">{{ entryId(entry) }}</span>
+              <span class="issue-title" :title="entryTitle(entry)">{{ entryTitle(entry) }}</span>
+              <span class="issue-state" :class="`issue-state-${entryState(entry)}`">{{ entryStateLabel(entry) }}</span>
+              <span class="issue-priority" :title="entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority">{{ entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority }}</span>
+              <GcUserAvatar v-if="entryAssignee(entry) !== null" :initials="entryInitials(entry)" :label="entryAssignee(entry) ?? copy.noAssignee" size="row" />
+              <span v-else class="issue-avatar-empty" :title="copy.noAssignee">{{ copy.noAssigneeInitials }}</span>
+              <span class="issue-source" :title="copy[entry.source]" :aria-label="copy[entry.source]">
+                <GcIssueTrackerAvatar v-if="entry.kind === 'tracker'" :asset="entry.issue.project.icon" :label="entry.issue.project.key" :reference="{ connectionId: entry.issue.connectionId, issueId: entry.issue.issueId }" />
+                <GcIcon v-else :name="entry.source === ISSUE_SOURCE_IDS.github ? 'repository' : 'remote'" size="utility" />
+              </span>
+              <span class="issue-updated">{{ updatedLabel(entry) }}</span>
+              <span class="issue-actions">
+                <button type="button" data-ui="issue.open" :aria-label="copy.open" :title="copy.open" :disabled="opening" @click.stop="openEntry(entry)"><GcIcon name="externalLink" size="utility" /></button>
+                <button type="button" data-ui="issue.start" :aria-label="copy.startWork" :title="copy.startWork" :disabled="starting" @click.stop="startEntry(entry)"><GcIcon name="branch" size="utility" /></button>
+                <button type="button" data-ui="issue.menu" :aria-label="copy.contextActions" :title="copy.contextActions" @click.stop="toggleMenu(entry)"><GcIcon name="moreHorizontal" size="utility" /></button>
+              </span>
+              <div v-if="menuKey === entry.key" class="issue-menu" role="menu" :aria-label="copy.contextActions">
+                <button role="menuitem" type="button" @click.stop="startEntry(entry)">{{ copy.startWork }}</button>
+                <button role="menuitem" type="button" @click.stop="openEntry(entry)">{{ copy.open }}</button>
+              </div>
+            </li>
+          </ul>
+          <div v-else-if="state.kind === 'ready' && source === ISSUE_SOURCE_IDS.youtrack && trackerListReady && !trackerLoading && trackerBindings.length === 0 && trackerError === null" class="issue-message">
+            <GcEmptyState icon="warning" :line="copy.trackerUnconfigured" />
+            <button type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
+          </div>
+          <GcEmptyState v-else-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && trackerError === null && nextCursor === null"
+            icon="search" :line="visibleIssues.length || issueState !== ISSUE_STATE_IDS.open ? copy.noResults : copy.empty" />
+          <div v-if="state.kind === 'ready' && (issues.length || history.length || nextCursor !== null)" class="pages">
+            <button type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</button>
+            <button type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</button>
+          </div>
+          <button v-if="hasTrackerPages" type="button" class="issue-more" :disabled="trackerLoading" @click="moreTrackers">{{ copy.loadMore }}</button>
+        </div>
+        <aside v-if="selected" class="issue-detail" :aria-label="copy.details">
+          <header class="issue-detail-header">
+            <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ entryTitle(selected) }}</h2></div>
+            <button type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></button>
+          </header>
+          <div class="issue-detail-body">
+            <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
+            <section><h3>{{ copy.description }}</h3><div v-if="selected.kind === 'tracker' && selected.issue.descriptionExcerpt" v-html="renderSafeMarkdown(selected.issue.descriptionExcerpt)" /><div v-else-if="selected.kind === 'provider' && selected.issue.description" v-html="renderSafeMarkdown(selected.issue.description)" /><p v-else>{{ copy.noDescription }}</p></section>
+            <section><h3>{{ copy.comments }}</h3><p>{{ selected.issue.commentCount ?? copy.noComments }}</p></section>
+            <section><h3>{{ copy.branches }}</h3><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><p v-else>{{ copy.noBranches }}</p></section>
+            <section><h3>{{ copy.linkedPullRequests }}</h3><ul v-if="linkedPullRequests(selected).length"><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><p v-else>{{ copy.noLinkedPullRequests }}</p></section>
+            <section v-if="selected.kind === 'tracker' && selected.issue.linkedIssues.length"><h3>{{ copy.linkedIssues }}</h3><ul><li v-for="link in selected.issue.linkedIssues" :key="`${link.linkType}:${link.issueId}`">{{ link.linkType }} · {{ link.issueId }} {{ link.summary }}</li></ul></section>
+            <div class="issue-detail-actions"><button type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</button><button type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</button></div>
+          </div>
+        </aside>
+      </GcCard>
+      <p class="issue-shortcuts">{{ copy.shortcutHint }}</p>
     </div>
-    <p v-if="trackerLoading" role="status">{{ copy.loading }}</p>
-    <ul v-if="visibleIssues.length">
-      <li v-for="entry in visibleIssues" :key="entry.key" :data-source="entry.source">
-          <span class="source">{{ copy[entry.source] }}{{ entry.kind === 'tracker' ? ` · ${trackerHosts.get(entry.issue.connectionId) ?? entry.issue.connectionId}` : '' }}</span>
-        <template v-if="entry.kind === 'provider'">
-          <strong>#{{ entry.issue.number }} {{ entry.issue.title }}</strong>
-          <span>{{ entry.issue.state }} · {{ entry.issue.author }}</span>
-          <span v-if="entry.issue.labels.length">{{ entry.issue.labels.join(', ') }}</span>
-          <button type="button" :disabled="opening" @click="open(entry.issue)">{{ copy.open }}</button>
-          <button type="button" :disabled="starting" @click="startWork(`#${entry.issue.number}`, entry.issue.title)">{{ copy.startWork }}</button>
-        </template>
-        <template v-else>
-          <strong>{{ entry.issue.issueId }} {{ entry.issue.summary }}</strong>
-          <span>{{ entry.issue.state?.name ?? (entry.issue.resolvedAtMillis === null ? copy.allOpen : copy.closed) }} · {{ entry.issue.assignees.map(assignee => assignee.name ?? assignee.login).join(', ') }}</span>
-          <span v-if="entry.issue.labels.length">{{ entry.issue.labels.join(', ') }}</span>
-          <button type="button" :disabled="opening" @click="openTracker(entry.issue)">{{ copy.open }}</button>
-          <button type="button" :disabled="starting" @click="startWork(entry.issue.issueId, entry.issue.summary)">{{ copy.startWork }}</button>
-        </template>
-      </li>
-    </ul>
-    <div v-if="state.kind === 'ready' && (issues.length || history.length || nextCursor !== null)" class="pages">
-      <button type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</button>
-      <button type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</button>
-    </div>
-    <button v-if="[...trackerOffsets.values()].some(offset => offset !== null)" type="button" :disabled="trackerLoading" @click="moreTrackers">{{ copy.loadMore }}</button>
-    <p v-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && visibleIssues.length === 0 && nextCursor === null">{{ copy.empty }}</p>
   </section>
 </template>
 
 <style scoped>
-.issue-intake { display: grid; gap: 10px; margin-top: 20px; max-width: 620px; }
-ul { list-style: none; padding: 0; margin: 0; }
-li { display: grid; gap: 7px; padding: 10px 0; border-top: 1px solid var(--gc-bd); overflow-wrap: anywhere; }
-.pages { display: flex; gap: 8px; }
-button { width: fit-content; padding: 5px 8px; border: 1px solid var(--gc-bd); border-radius: 4px; }
+.issue-intake { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; gap: var(--gc-island-gap); }
+.issue-toolbar { flex-wrap: wrap; }
+.issue-heading { font-size: var(--gc-size-13); font-weight: 650; white-space: nowrap; }
+.issue-search { display: flex; align-items: center; flex: 1; min-width: 160px; gap: 6px; border: 1px solid var(--gc-bd); border-radius: 7px; padding: 4px 10px; background: var(--gc-panel); }
+.issue-search input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--gc-tx); background: transparent; }
+.issue-pills { display: flex; gap: 6px; }
+.issue-pill { white-space: nowrap; border: 1px solid var(--gc-bd); border-radius: 20px; padding: 4px 12px; color: var(--gc-tx3); font-size: 12px; }
+.issue-pill-active { border-color: var(--gc-ac); color: var(--gc-tx); background: var(--gc-acbg); }
+.issue-select select { max-width: 150px; border: 1px solid var(--gc-bd); border-radius: 7px; padding: 5px 8px; color: var(--gc-tx); background: var(--gc-panel); font-size: 12px; }
+.issue-sync { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
+.issue-sync-button, .issue-link-button, .pages button, .issue-more, .issue-detail-actions button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 5px 8px; font-size: 12px; }
+.issue-content { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; gap: var(--gc-island-gap); overflow: hidden; }
+.issue-card { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.issue-main { flex: 1; min-width: 0; overflow-y: auto; }
+.issue-message { display: flex; align-items: center; }
+.issue-notice { padding: 8px 14px; color: var(--gc-tx3); font-size: 12px; }
+.issue-rows { list-style: none; margin: 0; padding: 0; }
+.issue-row { display: flex; position: relative; align-items: center; gap: 10px; min-width: 0; border-bottom: 1px solid var(--gc-bd); padding: 0 14px; cursor: pointer; font-size: 12px; }
+.issue-row:hover { background: var(--gc-elev); }
+.issue-row-selected { background: var(--gc-acbg); }
+.issue-row:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
+.issue-id { width: 72px; flex: none; overflow: hidden; color: var(--gc-tx3); font-family: monospace; text-overflow: ellipsis; white-space: nowrap; }
+.issue-title { min-width: 0; flex: 1; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.issue-state { max-width: 100px; flex: none; overflow: hidden; border-radius: 20px; padding: 2px 8px; color: var(--gc-tx2); background: var(--gc-elev); text-overflow: ellipsis; white-space: nowrap; }
+.issue-state-inProgress { color: var(--gc-ac2); background: var(--gc-acbg); }
+.issue-state-closed { color: var(--gc-tx3); }
+.issue-priority { width: 70px; flex: none; overflow: hidden; color: var(--gc-tx2); text-overflow: ellipsis; white-space: nowrap; }
+.issue-avatar-empty, .issue-source { display: inline-flex; width: 22px; height: 22px; flex: none; align-items: center; justify-content: center; border-radius: 50%; color: var(--gc-tx3); background: var(--gc-elev); font-size: 11px; }
+.issue-source { color: var(--gc-ac2); }
+.issue-updated { width: 52px; flex: none; color: var(--gc-tx3); text-align: right; white-space: nowrap; }
+.issue-actions { display: flex; width: 78px; flex: none; justify-content: flex-end; opacity: 0; }
+.issue-row:hover .issue-actions, .issue-row-selected .issue-actions, .issue-row:focus-within .issue-actions { opacity: 1; }
+.issue-actions button, .issue-detail-header button { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; border-radius: 4px; color: var(--gc-tx3); }
+.issue-actions button:hover, .issue-detail-header button:hover { color: var(--gc-tx); background: var(--gc-elev); }
+.issue-menu { position: absolute; z-index: 10; top: 32px; right: 10px; display: grid; min-width: 150px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 4px; background: var(--gc-panel); box-shadow: 0 8px 20px #0003; }
+.issue-menu button { padding: 6px 8px; border-radius: 4px; text-align: left; }
+.issue-menu button:hover { background: var(--gc-elev); }
+.issue-detail { width: min(38%, 420px); min-width: 280px; overflow-y: auto; border-left: 1px solid var(--gc-bd); background: var(--gc-panel); }
+.issue-detail-header { display: flex; gap: 8px; align-items: flex-start; border-bottom: 1px solid var(--gc-bd); padding: 14px; }
+.issue-detail-header h2 { overflow-wrap: anywhere; }
+.issue-detail-body { display: grid; gap: 18px; padding: 14px; font-size: 12px; overflow-wrap: anywhere; }
+.issue-detail-body h3 { margin-bottom: 6px; color: var(--gc-tx3); font-size: 11px; }
+.issue-detail-body p, .issue-detail-body li { color: var(--gc-tx2); }
+.issue-detail-meta, .issue-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; color: var(--gc-tx3); }
+.issue-branch { display: flex; align-items: center; gap: 6px; }
+.pages { display: flex; gap: 8px; padding: 8px 14px; }
+.issue-more { margin: 8px 14px; }
+.issue-shortcuts { padding: 0 12px; color: var(--gc-tx3); font-size: 11px; }
 button:disabled { opacity: .5; }
-.filters { display: flex; gap: 10px; }
-.filters label { display: grid; gap: 4px; }
-.source { color: var(--gc-ac2); font-size: 12px; }
+.issue-spin { animation: issue-spin 1s linear infinite; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@keyframes issue-spin { to { transform: rotate(360deg); } }
 </style>

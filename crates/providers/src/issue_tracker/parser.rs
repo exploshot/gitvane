@@ -4,7 +4,7 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{
     TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview, TrackerLatestComment,
-    TrackerLinkedIssue, TrackerProject, TrackerSubtaskProgress,
+    TrackerLinkedIssue, TrackerProject, TrackerStateCategory, TrackerSubtaskProgress,
 };
 use std::collections::HashSet;
 
@@ -61,6 +61,7 @@ pub fn parse_issue_preview(
         },
         issue_type: None,
         state: None,
+        state_category: TrackerStateCategory::Open,
         priority: None,
         assignees: Vec::new(),
         labels: bounded_optional_list(value, "tags", MAX_TAGS)?
@@ -97,7 +98,11 @@ pub fn parse_issue_preview(
         let value = optional_value(field, "value");
         let value_path = format!("{path}.value");
         match name.as_str() {
-            STATE => result.state = bundle_field(value, &value_path)?,
+            STATE => {
+                result.state = bundle_field(value, &value_path)?;
+                result.state_category =
+                    state_category(field, value, &path, result.resolved_at_millis)?;
+            }
             PRIORITY => result.priority = bundle_field(value, &value_path)?,
             ISSUE_TYPE => result.issue_type = bundle_field(value, &value_path)?,
             ASSIGNEE => result.assignees = assignees(value, &value_path)?,
@@ -107,7 +112,49 @@ pub fn parse_issue_preview(
             _ => return Err(wire::rejected("customFields")),
         }
     }
+    if result.resolved_at_millis.is_some() {
+        result.state_category = TrackerStateCategory::Closed;
+    }
     Ok(result)
+}
+
+fn state_category(
+    field: &Value,
+    value: &Value,
+    path: &str,
+    resolved_at_millis: Option<i64>,
+) -> Result<TrackerStateCategory> {
+    if resolved_at_millis.is_some()
+        || at(wire::optional_flag(value, "isResolved"), &format!("{path}.value.isResolved"))?
+            == Some(true)
+    {
+        return Ok(TrackerStateCategory::Closed);
+    }
+    if value.is_null() {
+        return Ok(TrackerStateCategory::Open);
+    }
+    let Some(project_field) = at(
+        wire::optional_object(field, "projectCustomField"),
+        &format!("{path}.projectCustomField"),
+    )?
+    else {
+        return Ok(TrackerStateCategory::Open);
+    };
+    let defaults = optional_list(project_field, "defaultValues")?;
+    if defaults.is_empty() {
+        return Ok(TrackerStateCategory::Open);
+    }
+    let id = at(wire::text(value, "id"), &format!("{path}.value.id"))?;
+    for (index, default) in defaults.iter().enumerate() {
+        let default_id = at(
+            wire::text(default, "id"),
+            &format!("{path}.projectCustomField.defaultValues[{index}].id"),
+        )?;
+        if id == default_id {
+            return Ok(TrackerStateCategory::Open);
+        }
+    }
+    Ok(TrackerStateCategory::InProgress)
 }
 
 fn bounded_optional_list<'a>(value: &'a Value, field: &str, limit: usize) -> Result<&'a [Value]> {

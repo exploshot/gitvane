@@ -153,6 +153,9 @@ pub struct ProviderIssue {
     pub labels: Vec<String>,
     pub source: ProviderKind,
     pub web_url: String,
+    pub updated_at_millis: Option<i64>,
+    pub description: Option<String>,
+    pub comment_count: Option<u64>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -161,6 +164,13 @@ pub struct ProviderIssuePage {
     pub items: Vec<ProviderIssue>,
     pub records: Vec<crate::ConnectedIssue>,
     pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderIssueState {
+    Open,
+    Closed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

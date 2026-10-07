@@ -70,6 +70,30 @@ fn hovercard_description_reporter_and_epoch_millis_are_bounded() {
 }
 
 #[test]
+fn project_default_state_separates_custom_active_states_from_open_and_resolved() {
+    let mut value = issue();
+    let state = &mut value["customFields"][0];
+    state["projectCustomField"] = json!({"defaultValues": [{"id": "state-open"}]});
+    state["value"]["id"] = json!("state-open");
+    state["value"]["isResolved"] = json!(false);
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
+        shared_types::TrackerStateCategory::Open
+    );
+    value["customFields"][0]["value"]["id"] = json!("state-active");
+    value["customFields"][0]["value"]["name"] = json!("Implementation");
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
+        shared_types::TrackerStateCategory::InProgress
+    );
+    value["customFields"][0]["value"]["isResolved"] = json!(true);
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
+        shared_types::TrackerStateCategory::Closed
+    );
+}
+
+#[test]
 fn hovercard_links_subtasks_periods_and_comments_are_parsed() {
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &issue()).unwrap();
     assert_eq!(preview.linked_issues.len(), 1);

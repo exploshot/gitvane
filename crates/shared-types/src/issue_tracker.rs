@@ -96,6 +96,7 @@ pub struct TrackerIssuePreview {
     pub project: TrackerProject,
     pub issue_type: Option<TrackerField>,
     pub state: Option<TrackerField>,
+    pub state_category: TrackerStateCategory,
     pub priority: Option<TrackerField>,
     pub assignees: Vec<TrackerAssignee>,
     pub labels: Vec<String>,
@@ -111,6 +112,14 @@ pub struct TrackerIssuePreview {
     pub spent_minutes: Option<u64>,
     pub comment_count: Option<u64>,
     pub latest_comment: Option<TrackerLatestComment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackerStateCategory {
+    Open,
+    InProgress,
+    Closed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

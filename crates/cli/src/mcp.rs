@@ -131,6 +131,15 @@ fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut V
         let excluded = path.len() == 1 && path[0] == EXCLUDED_TOOL;
         if !excluded {
             if child.get_subcommands().next().is_some() {
+                if child.get_arguments().next().is_some() {
+                    let name = path.join(".");
+                    result.push(Tool {
+                        input_schema: tool_schema(&name, child),
+                        name,
+                        description: child.get_about().map(ToString::to_string),
+                        command: child.clone(),
+                    });
+                }
                 collect_tools(child, path, result);
             } else {
                 let name = path.join(".");

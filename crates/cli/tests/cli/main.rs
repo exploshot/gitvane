@@ -22,6 +22,8 @@ mod diff;
 mod diff_git_parity;
 #[path = "../e2e_guard.rs"]
 mod e2e_guard;
+#[path = "../git_editing.rs"]
+mod git_editing;
 #[path = "../graph.rs"]
 mod graph;
 #[path = "../help.rs"]

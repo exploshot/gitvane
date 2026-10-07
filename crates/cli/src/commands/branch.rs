@@ -4,8 +4,8 @@ use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_types::{
-    BranchCreateRequest, BranchDeleteRequest, BranchFastForwardRequest, BranchRenameRequest,
-    BranchUpstreamRequest,
+    BranchCreateRequest, BranchDeleteRequest, BranchFastForwardRequest, BranchRemovalRequest,
+    BranchRenameRequest, BranchUpstreamRequest,
 };
 use workspace_runtime::branch_hygiene::{BranchCleanupAction, BranchCleanupSkipReason};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -19,6 +19,16 @@ const UPSTREAM_ABOUT: &str = "Set a branch's upstream reference";
 const FAST_FORWARD_ABOUT: &str = "Fast-forward a local branch to its upstream or a target";
 const HYGIENE_ABOUT: &str = "Classify local branches against a base reference";
 const HYGIENE_COMMAND: &str = "branch.hygiene";
+const HYGIENE_REMOVE_COMMAND: &str = "branch.hygiene.remove";
+const HYGIENE_UNDO_COMMAND: &str = "branch.hygiene.undo";
+const HYGIENE_REMOVE_ABOUT: &str = "Remove a classified branch and its worktree";
+const HYGIENE_UNDO_ABOUT: &str = "Restore a branch from its removal backup";
+const REMOVAL_REQUEST_HELP: &str = "JSON request from a branch hygiene report";
+const REMOVAL_BASE_HELP: &str = "Base reference used by the report";
+const REMOVAL_BRANCH_HELP: &str = "Branch name to restore";
+const REMOVAL_CONFIRM_HELP: &str = "Confirm after reviewing the branch hygiene report";
+const CONFIRM_REQUIRED: &str = "branch removal requires --yes after reviewing branch hygiene";
+const INVALID_REMOVAL_REQUEST: &str = "invalid branch removal request";
 const DEFAULT_HYGIENE_BASE: &str = "HEAD";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const WORKTREE_REMOVE_IGNORED_CODE: &str = "worktree_remove_ignored";
@@ -140,6 +150,8 @@ impl CleanupChange {
 pub enum BranchCommand {
     #[command(about = HYGIENE_ABOUT)]
     Hygiene {
+        #[command(subcommand)]
+        command: Option<HygieneCommand>,
         #[arg(help = "Base revision used to classify branches", long, value_parser = crate::parse_text, default_value = DEFAULT_HYGIENE_BASE)]
         base: String,
         #[arg(help = "Remove landed and superseded branches", long)]
@@ -188,9 +200,32 @@ pub enum BranchCommand {
     },
 }
 
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum HygieneCommand {
+    #[command(about = HYGIENE_REMOVE_ABOUT)]
+    Remove {
+        #[arg(help = REMOVAL_BASE_HELP, value_parser = crate::parse_text)]
+        base_ref: String,
+        #[arg(help = REMOVAL_REQUEST_HELP, value_parser = crate::parse_text)]
+        request: String,
+        #[arg(long, help = REMOVAL_CONFIRM_HELP)]
+        yes: bool,
+    },
+    #[command(about = HYGIENE_UNDO_ABOUT)]
+    Undo {
+        #[arg(help = REMOVAL_BRANCH_HELP, value_parser = crate::parse_text)]
+        branch_name: String,
+        #[arg(long, help = REMOVAL_CONFIRM_HELP)]
+        yes: bool,
+    },
+}
+
 pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        BranchCommand::Hygiene { base, cleanup, dry_run } => {
+        BranchCommand::Hygiene { command: Some(command), .. } => {
+            hygiene_mutation(command, target).await
+        }
+        BranchCommand::Hygiene { command: None, base, cleanup, dry_run } => {
             let local = target.local()?;
             let path = local.path().to_str().ok_or_else(|| shared_errors::Error::Validation {
                 reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
@@ -211,6 +246,56 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
         BranchCommand::Upstream { name, upstream } => set_upstream(target, name, upstream).await,
         BranchCommand::FastForward { name, target: revision } => {
             fast_forward(target, name, revision).await
+        }
+    }
+}
+
+async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        HygieneCommand::Remove { base_ref, request, yes } => {
+            if !yes {
+                return Err(shared_errors::Error::Validation {
+                    reason: CONFIRM_REQUIRED.to_owned(),
+                }
+                .into());
+            }
+            let request: BranchRemovalRequest =
+                serde_json::from_str(&request).map_err(|error| {
+                    shared_errors::Error::Validation {
+                        reason: format!("{INVALID_REMOVAL_REQUEST}: {error}"),
+                    }
+                })?;
+            let result = target
+                .mutate(MutationOperation::RemoveBranchAndWorktree { base_ref, request })
+                .await?;
+            let MutationResult::RemoveBranchAndWorktree(outcome) = result else {
+                return Err(result_mismatch(HYGIENE_REMOVE_COMMAND));
+            };
+            let mut text = format!("Removed branch {}\n", views::sanitize(&outcome.branch_name));
+            if let Some(path) = &outcome.removed_worktree_path {
+                text.push_str(&format!("Removed worktree {}\n", views::sanitize(path)));
+            }
+            text.push_str(&format!("Backup ref {}\n", views::sanitize(&outcome.backup_ref)));
+            Output::new(HYGIENE_REMOVE_COMMAND, &outcome, text)
+        }
+        HygieneCommand::Undo { branch_name, yes } => {
+            if !yes {
+                return Err(shared_errors::Error::Validation {
+                    reason: CONFIRM_REQUIRED.to_owned(),
+                }
+                .into());
+            }
+            let result =
+                target.mutate(MutationOperation::UndoBranchRemoval { branch_name }).await?;
+            let MutationResult::UndoBranchRemoval(outcome) = result else {
+                return Err(result_mismatch(HYGIENE_UNDO_COMMAND));
+            };
+            let text = format!(
+                "Restored branch {} at {}\n",
+                views::sanitize(&outcome.branch_name),
+                views::sanitize(&outcome.restored_tip_oid)
+            );
+            Output::new(HYGIENE_UNDO_COMMAND, &outcome, text)
         }
     }
 }

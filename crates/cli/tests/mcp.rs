@@ -73,6 +73,9 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
     for child in command.get_subcommands() {
         path.push(child.get_name().to_owned());
         if child.get_subcommands().next().is_some() {
+            if child.get_arguments().next().is_some() {
+                names.push(path.join("."));
+            }
             leaf_names(child, path, names);
         } else {
             names.push(path.join("."));
@@ -1102,6 +1105,51 @@ fn tools_list_includes_lease_take() {
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "expected at least 1 tool, got {}", tools.len());
     assert!(tools.iter().any(|tool| tool["name"] == "lease.take"), "{tools:?}");
+}
+
+#[test]
+fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1542, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let expected = [
+        "git.file.read",
+        "git.file.save",
+        "git.file.ignore",
+        "git.patch.apply",
+        "git.patch.from-commit",
+        "git.diff.context",
+        "git.diff.wip",
+        "git.diff.merge-base",
+        "git.hunk.discard",
+        "git.history-edit.apply",
+        "git.history-edit.preview",
+        "git.rebase.parse",
+        "git.rebase.execute",
+        "git.rebase.continue-plan",
+        "git.conflicts.resolve-plan",
+        "branch.hygiene",
+        "branch.hygiene.remove",
+        "branch.hygiene.undo",
+    ];
+    for &name in &expected {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+    }
+    let advertised = tools
+        .iter()
+        .filter(|tool| tool["name"].as_str().is_some_and(|name| expected.contains(&name)))
+        .count();
+    assert_eq!(advertised, expected.len());
+    let patch = tools.iter().find(|tool| tool["name"] == "git.patch.apply").unwrap();
+    assert_eq!(patch["inputSchema"]["properties"]["yes"]["type"], "boolean");
+    let refused = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"patch": "invalid"}}
+    }));
+    assert_eq!(refused["result"]["isError"], true);
+    assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
 }
 
 // NGG-598

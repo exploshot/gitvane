@@ -227,8 +227,8 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "list",
     ),
 ];
-const MUTATION_REGISTRY_COMMANDS: usize = 43;
-const MUTATION_REGISTRY_VARIANTS: usize = 65;
+const MUTATION_REGISTRY_COMMANDS: usize = 45;
+const MUTATION_REGISTRY_VARIANTS: usize = 67;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -241,6 +241,8 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "AbortNativeRebase",
     "ContinueRebase",
     "ResolveConflicts",
+    "RemoveBranchAndWorktree",
+    "UndoBranchRemoval",
     "AbortRebase",
     "StartMerge",
     "ContinueMerge",

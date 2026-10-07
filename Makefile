@@ -316,6 +316,23 @@ test-e2e-auto-fast-fixtures: gate-lock-acquire
 	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
 	$(DAGGER_RUN) e2e-auto-fast-fixtures --source=. --fixture-bin=dist/e2e/e2e_fixtures
 
+.PHONY: test-e2e-auto-fast
+test-e2e-auto-fast: export E2E_APP_BINARY
+test-e2e-auto-fast: gate-lock-acquire
+	@runner=; forward_signal=; \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
+		if [ -n "$$runner" ]; then \
+			if [ -n "$$forward_signal" ]; then kill -s "$$forward_signal" "$$runner" 2>/dev/null || :; fi; \
+			wait "$$runner" || :; \
+		fi; \
+		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+	trap cleanup EXIT; trap 'forward_signal=INT; exit 130' INT; \
+	trap 'forward_signal=TERM; exit 143' TERM; trap 'forward_signal=HUP; exit 129' HUP; \
+	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
+	test -n "$${E2E_APP_BINARY:-}" && test -x "$$E2E_APP_BINARY" || { echo 'Set E2E_APP_BINARY to a Dagger-built debug QA MCP executable' >&2; exit 1; }; \
+	env -u DOCKER_HOST DOCKER_CONTEXT=default python3 -m unittest discover -s tools/e2e -p auto_fast_acceptance.py & runner=$$!; \
+	status=0; wait "$$runner" || status=$$?; runner=; exit "$$status"
+
 .PHONY: test-e2e-auto-scale-ui
 test-e2e-auto-scale-ui:
 	@test -n "$(E2E_APP_BINARY)" && test -x "$(E2E_APP_BINARY)" || { echo 'Set E2E_APP_BINARY to a Dagger-built debug QA MCP executable' >&2; exit 1; }

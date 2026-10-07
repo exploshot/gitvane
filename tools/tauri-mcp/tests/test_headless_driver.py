@@ -1,6 +1,9 @@
 import json
 import importlib.util
+import socket
+import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,12 +12,14 @@ DRIVER_PATH = Path(__file__).resolve().parents[1] / "headless_driver.py"
 SPEC = importlib.util.spec_from_file_location("headless_driver", DRIVER_PATH)
 headless_driver = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(headless_driver)
+BRIDGE_DEADLINE_TEST_SECONDS = 0.05
 
 
 class FakeConnection:
     def __init__(self, data):
         self.data = data
         self.sent = []
+        self.timeouts = []
 
     def recv(self, count):
         chunk, self.data = self.data[:count], self.data[count:]
@@ -22,6 +27,9 @@ class FakeConnection:
 
     def sendall(self, data):
         self.sent.append(data)
+
+    def settimeout(self, timeout):
+        self.timeouts.append(timeout)
 
 
 class DriverTests(unittest.TestCase):
@@ -83,6 +91,25 @@ class DriverTests(unittest.TestCase):
         script = request["args"]["script"]
         self.assertIn(json.dumps(value), script)
         self.assertIn("nativeMcpDriver.ts", script)
+
+    def test_request_deadline_expires_while_discarding_unmatched_frames(self):
+        response = b'{"id":"unmatched","success":true,"data":null}'
+        connection = FakeConnection(bytes((0x81, len(response))) + response)
+        with patch.object(headless_driver.time, "monotonic", side_effect=[0, 0.4, 0.8, 1.01]):
+            with self.assertRaisesRegex(TimeoutError, "deadline"):
+                headless_driver.Driver(connection).request("snapshot", deadline=1)
+        self.assertEqual(len(connection.timeouts), 3)
+        for actual, expected in zip(connection.timeouts, [1, 0.6, 0.2]):
+            self.assertAlmostEqual(actual, expected)
+        self.assertEqual(len(connection.sent), 1)
+
+    def test_request_deadline_limits_blocked_socket_read(self):
+        connection, peer = socket.socketpair()
+        with closing(connection), closing(peer):
+            started = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                headless_driver.Driver(connection).request("snapshot", deadline=started + BRIDGE_DEADLINE_TEST_SECONDS)
+            self.assertLess(time.monotonic() - started, 1)
 
 
 if __name__ == "__main__":

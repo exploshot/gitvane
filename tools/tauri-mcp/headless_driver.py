@@ -7,6 +7,7 @@ import secrets
 import socket
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -39,10 +40,21 @@ def read_token(repository):
         os.close(descriptor)
 
 
-def read_exact(connection, count):
+def remaining_timeout(deadline):
+    if deadline is None:
+        return TIMEOUT_SECONDS
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("MCP bridge request exceeded its deadline")
+    return min(TIMEOUT_SECONDS, remaining)
+
+
+def read_exact(connection, count, deadline=None):
     chunks = []
     remaining = count
     while remaining:
+        if deadline is not None:
+            connection.settimeout(remaining_timeout(deadline))
         chunk = connection.recv(remaining)
         if not chunk:
             raise ConnectionError("MCP bridge closed the connection")
@@ -65,23 +77,23 @@ def frame(payload, opcode=1):
     return header + mask + bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
 
 
-def read_frame(connection):
-    first, second = read_exact(connection, 2)
+def read_frame(connection, deadline=None):
+    first, second = read_exact(connection, 2, deadline)
     if first & 0x70 or not first & 0x80 or second & 0x80:
         raise ValueError("Unsupported MCP WebSocket frame")
     size = second & 0x7F
     if size == 126:
-        size = int.from_bytes(read_exact(connection, 2), "big")
+        size = int.from_bytes(read_exact(connection, 2, deadline), "big")
     elif size == 127:
-        size = int.from_bytes(read_exact(connection, 8), "big")
+        size = int.from_bytes(read_exact(connection, 8, deadline), "big")
     if size > MAX_MESSAGE_BYTES:
         raise ValueError("MCP response exceeds size limit")
-    return first & 0x0F, read_exact(connection, size)
+    return first & 0x0F, read_exact(connection, size, deadline)
 
 
-def connect(token):
-    connection = socket.create_connection((HOST, PORT), TIMEOUT_SECONDS)
-    connection.settimeout(TIMEOUT_SECONDS)
+def connect(token, deadline=None):
+    connection = socket.create_connection((HOST, PORT), remaining_timeout(deadline))
+    connection.settimeout(remaining_timeout(deadline))
     key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
     request = (
         f"GET / HTTP/1.1\r\nHost: {HOST}:{PORT}\r\nUpgrade: websocket\r\n"
@@ -92,7 +104,7 @@ def connect(token):
         connection.sendall(request.encode("ascii"))
         response = bytearray()
         while not response.endswith(b"\r\n\r\n"):
-            response.extend(read_exact(connection, 1))
+            response.extend(read_exact(connection, 1, deadline))
             if len(response) > 8192:
                 raise ValueError("MCP handshake exceeds size limit")
         lines = response.decode("ascii").split("\r\n")
@@ -113,14 +125,18 @@ class Driver:
         self.connection = connection
         self.next_id = 1
 
-    def request(self, command, args=None):
+    def request(self, command, args=None, deadline=None):
         request_id = str(self.next_id)
         self.next_id += 1
         payload = json.dumps({"id": request_id, "command": command, "args": args or {}}, separators=(",", ":")).encode("utf8")
+        if deadline is not None:
+            self.connection.settimeout(remaining_timeout(deadline))
         self.connection.sendall(frame(payload))
         while True:
-            opcode, response = read_frame(self.connection)
+            opcode, response = read_frame(self.connection, deadline)
             if opcode == 9:
+                if deadline is not None:
+                    self.connection.settimeout(remaining_timeout(deadline))
                 self.connection.sendall(frame(response, opcode=10))
                 continue
             if opcode == 8:
@@ -134,16 +150,16 @@ class Driver:
                 raise RuntimeError(str(message.get("error", "MCP command failed")))
             return message.get("data")
 
-    def verify_repository(self, repository):
-        state = self.request("invoke_tauri", {"command": "plugin:mcp-bridge|get_backend_state", "args": {}})
+    def verify_repository(self, repository, deadline=None):
+        state = self.request("invoke_tauri", {"command": "plugin:mcp-bridge|get_backend_state", "args": {}}, deadline=deadline)
         cwd = state.get("cwd") if isinstance(state, dict) else None
         if not isinstance(cwd, str) or not Path(cwd).is_absolute():
             raise RuntimeError("MCP bridge did not report an absolute backend directory")
         try:
-            worktree = subprocess.check_output(
-                ["git", "rev-parse", "--show-toplevel"], cwd=cwd, text=True,
-                stderr=subprocess.DEVNULL,
-            ).strip()
+            options = {"cwd": cwd, "text": True, "stderr": subprocess.DEVNULL}
+            if deadline is not None:
+                options["timeout"] = remaining_timeout(deadline)
+            worktree = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], **options).strip()
         except (OSError, subprocess.CalledProcessError) as error:
             raise RuntimeError("MCP bridge backend is outside a Git worktree") from error
         environment = state.get("environment")

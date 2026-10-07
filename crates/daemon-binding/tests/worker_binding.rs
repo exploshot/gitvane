@@ -850,6 +850,10 @@ async fn another_worktree_does_not_inherit_the_shared_worker_lease() -> TestResu
     let shared_id = RemoteLeaseId::try_from(shared.lease_id)?;
     let refused = failure(daemon.break_lease(&other, &shared_id).await?)?;
     assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
+    assert_eq!(
+        refused.typed.as_ref().ok_or("missing typed failure")?.code()?,
+        Error::AgentLeaseNotFound { lease_id: shared_id.as_str().to_owned() }.code()
+    );
     assert_eq!(daemon.listed(&first).await?.len(), 1);
     daemon.disconnect_and_drain().await
 }
@@ -871,6 +875,11 @@ async fn unrelated_worktree_publication_lock_does_not_block_worker_list() -> Tes
 
     assert!(daemon.listed(&other).await?.is_empty());
     assert_eq!(daemon.listed(&first).await?.len(), 1);
+    let refused = failure(daemon.break_lease(&other, &lease).await?)?;
+    assert_eq!(
+        refused.typed.as_ref().ok_or("missing typed failure")?.code()?,
+        Error::AgentLeaseNotFound { lease_id: lease.as_str().to_owned() }.code()
+    );
 
     drop(publication);
     daemon.disconnect_and_drain().await

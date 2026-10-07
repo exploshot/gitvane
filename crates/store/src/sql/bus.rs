@@ -45,6 +45,11 @@ const CLOCK_SINGLETON: i32 = 1;
 const RETENTION_CURSOR_SINGLETON: i32 = 1;
 const RETENTION_CURSOR_START_SENT_AT_MS: i64 = i64::MIN;
 const RETENTION_CURSOR_START_SEQ: i64 = 0;
+const RETENTION_SCAN_PHASE: &str = "scan";
+const RETENTION_DELETE_PHASE: &str = "delete";
+const RETENTION_ELIGIBLE: i32 = 1;
+const RETENTION_INELIGIBLE: i32 = 0;
+const RETENTION_RECEIPT_LOOKAHEAD: u32 = 1;
 pub const BUS_DELIVERY_MAX_ATTEMPTS: u32 = 5;
 pub(crate) const BUS_CLAIM_EXPIRY_BATCH_SIZE: u32 = 256;
 pub const BUS_MESSAGE_MAX_BODY_BYTES: usize = 1_000_000;
@@ -735,7 +740,41 @@ struct RetentionReceiptRow {
 }
 
 #[derive(QueryableByName)]
+struct RetentionMessageReceiptRow {
+    #[diesel(sql_type = BigInt)]
+    sent_at_ms: i64,
+    #[diesel(sql_type = BigInt)]
+    seq: i64,
+    #[diesel(sql_type = Text)]
+    state: String,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    acked_at_ms: Option<i64>,
+}
+
+#[derive(QueryableByName)]
+struct RetentionDeliveryRow {
+    #[diesel(sql_type = Text)]
+    id: String,
+    #[diesel(sql_type = Text)]
+    recipient_id: String,
+    #[diesel(sql_type = Text)]
+    state: String,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    acked_at_ms: Option<i64>,
+}
+
+#[derive(QueryableByName)]
 struct RetentionCursorRow {
+    #[diesel(sql_type = BigInt)]
+    sent_at_ms: i64,
+    #[diesel(sql_type = BigInt)]
+    seq: i64,
+}
+
+#[derive(QueryableByName)]
+struct RetentionCandidateRow {
+    #[diesel(sql_type = Text)]
+    id: String,
     #[diesel(sql_type = BigInt)]
     sent_at_ms: i64,
     #[diesel(sql_type = BigInt)]
@@ -752,6 +791,14 @@ struct RetentionCycleRow {
     high_water_sent_at_ms: Option<i64>,
     #[diesel(sql_type = Nullable<BigInt>)]
     high_water_seq: Option<i64>,
+    #[diesel(sql_type = Nullable<Text>)]
+    receipt_message_id: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    receipt_id: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    receipt_phase: Option<String>,
+    #[diesel(sql_type = Integer)]
+    receipt_eligible: i32,
 }
 
 #[derive(QueryableByName)]
@@ -1418,10 +1465,19 @@ pub(crate) fn sweep_bus_retention(
     cutoff_ms: i64,
 ) -> Result<StoredBusRetentionOutcome> {
     write_transaction(connection, RETENTION_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
-        let cursor = diesel::sql_query("SELECT sent_at_ms, seq, high_water_sent_at_ms, high_water_seq FROM bus_retention_cursor WHERE singleton = ?")
+        let cursor = diesel::sql_query("SELECT sent_at_ms, seq, high_water_sent_at_ms, high_water_seq, receipt_message_id, receipt_id, receipt_phase, receipt_eligible FROM bus_retention_cursor WHERE singleton = ?")
         .bind::<Integer, _>(RETENTION_CURSOR_SINGLETON)
         .get_result::<RetentionCycleRow>(connection)
         .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
+        if cursor.receipt_phase.is_some() {
+            return sweep_large_retention_message(connection, cutoff_ms, &cursor);
+        }
+        if cursor.receipt_message_id.is_some()
+            || cursor.receipt_id.is_some()
+            || cursor.receipt_eligible != RETENTION_ELIGIBLE
+        {
+            return Err(retention_cursor_error());
+        }
         let mut start = (cursor.sent_at_ms, cursor.seq);
         let mut high_water = match (cursor.high_water_sent_at_ms, cursor.high_water_seq) {
             (Some(sent_at_ms), Some(seq)) => (sent_at_ms, seq),
@@ -1437,7 +1493,7 @@ pub(crate) fn sweep_bus_retention(
                     }
                 }
             }
-            _ => return Err(bus_storage_error(INVALID_RETENTION_CURSOR)),
+            _ => return Err(retention_cursor_error()),
         };
         let mut candidates = retention_candidates(connection, cutoff_ms, start, high_water)?;
         if candidates.is_empty() {
@@ -1450,26 +1506,54 @@ pub(crate) fn sweep_bus_retention(
             };
             candidates = retention_candidates(connection, cutoff_ms, start, high_water)?;
         }
-        let Some(end) = candidates.last() else {
+        let Some(last) = candidates.last() else {
             return Ok(StoredBusRetentionOutcome { deleted: 0, recipients: Vec::new() });
         };
-        let end = (end.sent_at_ms, end.seq);
-        let receipts = diesel::sql_query("SELECT d.recipient_id, d.state, d.acked_at_ms FROM bus_messages m CROSS JOIN bus_deliveries d ON d.message_id = m.id WHERE (m.sent_at_ms, m.seq) > (?, ?) AND (m.sent_at_ms, m.seq) <= (?, ?)")
+        let limit = i64::from(BUS_RETENTION_BATCH_SIZE + RETENTION_RECEIPT_LOOKAHEAD);
+        let receipts = diesel::sql_query("SELECT m.sent_at_ms, m.seq, d.state, d.acked_at_ms FROM bus_messages m CROSS JOIN bus_deliveries d ON d.message_id = m.id WHERE (m.sent_at_ms, m.seq) > (?, ?) AND (m.sent_at_ms, m.seq) <= (?, ?) ORDER BY m.sent_at_ms, m.seq, d.id LIMIT ?")
             .bind::<BigInt, _>(start.0)
             .bind::<BigInt, _>(start.1)
-            .bind::<BigInt, _>(end.0)
-            .bind::<BigInt, _>(end.1)
-            .load::<RetentionReceiptRow>(connection)
+            .bind::<BigInt, _>(last.sent_at_ms)
+            .bind::<BigInt, _>(last.seq)
+            .bind::<BigInt, _>(limit)
+            .load::<RetentionMessageReceiptRow>(connection)
             .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
-        for receipt in receipts {
+        let end = if let Some(overflow) = receipts.get(BUS_RETENTION_BATCH_SIZE as usize) {
+            match candidates
+                .iter()
+                .take_while(|candidate| {
+                    (candidate.sent_at_ms, candidate.seq) < (overflow.sent_at_ms, overflow.seq)
+                })
+                .last()
+            {
+                Some(candidate) => (candidate.sent_at_ms, candidate.seq),
+                None => {
+                    let first = candidates.first().ok_or_else(retention_cursor_error)?;
+                    update_retention_cursor(
+                        connection,
+                        start,
+                        Some(high_water),
+                        Some(&first.id),
+                        None,
+                        Some(RETENTION_SCAN_PHASE),
+                        RETENTION_ELIGIBLE,
+                    )?;
+                    return Ok(StoredBusRetentionOutcome { deleted: 0, recipients: Vec::new() });
+                }
+            }
+        } else {
+            (last.sent_at_ms, last.seq)
+        };
+        for receipt in receipts.iter().filter(|receipt| (receipt.sent_at_ms, receipt.seq) <= end) {
             validate_delivery_receipt(&receipt.state, receipt.acked_at_ms, RETENTION_OPERATION)?;
         }
-        let receipts = diesel::sql_query("SELECT d.recipient_id, d.state, d.acked_at_ms FROM bus_messages m CROSS JOIN bus_deliveries d ON d.message_id = m.id WHERE (m.sent_at_ms, m.seq) > (?, ?) AND (m.sent_at_ms, m.seq) <= (?, ?) AND NOT EXISTS (SELECT 1 FROM bus_deliveries held WHERE held.message_id = m.id AND (held.state IN ('pending', 'held', 'leased', 'dead') OR (held.state = 'acked' AND held.acked_at_ms >= ?))) AND NOT EXISTS (SELECT 1 FROM bus_messages child WHERE child.parent_message_id = m.id)")
+        let receipts = diesel::sql_query("SELECT d.recipient_id, d.state, d.acked_at_ms FROM bus_messages m CROSS JOIN bus_deliveries d ON d.message_id = m.id WHERE (m.sent_at_ms, m.seq) > (?, ?) AND (m.sent_at_ms, m.seq) <= (?, ?) AND NOT EXISTS (SELECT 1 FROM bus_deliveries held WHERE held.message_id = m.id AND (held.state IN ('pending', 'held', 'leased', 'dead') OR (held.state = 'acked' AND held.acked_at_ms >= ?))) AND NOT EXISTS (SELECT 1 FROM bus_messages child WHERE child.parent_message_id = m.id) LIMIT ?")
         .bind::<BigInt, _>(start.0)
         .bind::<BigInt, _>(start.1)
         .bind::<BigInt, _>(end.0)
         .bind::<BigInt, _>(end.1)
         .bind::<BigInt, _>(cutoff_ms)
+        .bind::<BigInt, _>(limit)
         .load::<RetentionReceiptRow>(connection)
         .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
         let mut recipients = BTreeSet::new();
@@ -1490,21 +1574,15 @@ pub(crate) fn sweep_bus_retention(
         } else {
             (end, Some(high_water))
         };
-        let updated = diesel::sql_query("UPDATE bus_retention_cursor SET sent_at_ms = ?, seq = ?, high_water_sent_at_ms = ?, high_water_seq = ? WHERE singleton = ?")
-        .bind::<BigInt, _>(next_start.0)
-        .bind::<BigInt, _>(next_start.1)
-        .bind::<Nullable<BigInt>, _>(next_high_water.map(|boundary| boundary.0))
-        .bind::<Nullable<BigInt>, _>(next_high_water.map(|boundary| boundary.1))
-        .bind::<Integer, _>(RETENTION_CURSOR_SINGLETON)
-        .execute(connection)
-        .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
-        if updated != RETENTION_CURSOR_ROW_COUNT {
-            return Err(sql_failure(
-                RETENTION_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                "bus retention cursor changed during sweep".to_owned(),
-            ));
-        }
+        update_retention_cursor(
+            connection,
+            next_start,
+            next_high_water,
+            None,
+            None,
+            None,
+            RETENTION_ELIGIBLE,
+        )?;
         Ok(StoredBusRetentionOutcome {
             deleted: u32::try_from(changed).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?,
             recipients: recipients.into_iter().collect(),
@@ -1517,15 +1595,15 @@ fn retention_candidates(
     cutoff_ms: i64,
     start: (i64, i64),
     high_water: (i64, i64),
-) -> Result<Vec<RetentionCursorRow>> {
-    diesel::sql_query("SELECT sent_at_ms, seq FROM bus_messages WHERE (sent_at_ms, seq) > (?, ?) AND (sent_at_ms, seq) <= (?, ?) AND sent_at_ms < ? ORDER BY sent_at_ms, seq LIMIT ?")
+) -> Result<Vec<RetentionCandidateRow>> {
+    diesel::sql_query("SELECT id, sent_at_ms, seq FROM bus_messages WHERE (sent_at_ms, seq) > (?, ?) AND (sent_at_ms, seq) <= (?, ?) AND sent_at_ms < ? ORDER BY sent_at_ms, seq LIMIT ?")
         .bind::<BigInt, _>(start.0)
         .bind::<BigInt, _>(start.1)
         .bind::<BigInt, _>(high_water.0)
         .bind::<BigInt, _>(high_water.1)
         .bind::<BigInt, _>(cutoff_ms)
         .bind::<BigInt, _>(i64::from(BUS_RETENTION_BATCH_SIZE))
-        .load::<RetentionCursorRow>(connection)
+        .load::<RetentionCandidateRow>(connection)
         .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))
 }
 
@@ -1539,6 +1617,229 @@ fn retention_high_water(
         .optional()
         .map(|row| row.map(|row| (row.sent_at_ms, row.seq)))
         .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+fn retention_cursor_error() -> Error {
+    sql_failure(RETENTION_OPERATION, SQL_DATABASE_SUBJECT, INVALID_RETENTION_CURSOR.to_owned())
+}
+
+fn update_retention_cursor(
+    connection: &mut SqliteConnection,
+    start: (i64, i64),
+    high_water: Option<(i64, i64)>,
+    message_id: Option<&str>,
+    receipt_id: Option<&str>,
+    phase: Option<&str>,
+    eligible: i32,
+) -> Result<()> {
+    let updated = diesel::sql_query("UPDATE bus_retention_cursor SET sent_at_ms = ?, seq = ?, high_water_sent_at_ms = ?, high_water_seq = ?, receipt_message_id = ?, receipt_id = ?, receipt_phase = ?, receipt_eligible = ? WHERE singleton = ?")
+        .bind::<BigInt, _>(start.0)
+        .bind::<BigInt, _>(start.1)
+        .bind::<Nullable<BigInt>, _>(high_water.map(|boundary| boundary.0))
+        .bind::<Nullable<BigInt>, _>(high_water.map(|boundary| boundary.1))
+        .bind::<Nullable<Text>, _>(message_id)
+        .bind::<Nullable<Text>, _>(receipt_id)
+        .bind::<Nullable<Text>, _>(phase)
+        .bind::<Integer, _>(eligible)
+        .bind::<Integer, _>(RETENTION_CURSOR_SINGLETON)
+        .execute(connection)
+        .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    if updated != RETENTION_CURSOR_ROW_COUNT {
+        return Err(sql_failure(
+            RETENTION_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            "bus retention cursor changed during sweep".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn advance_retention_cursor(
+    connection: &mut SqliteConnection,
+    end: (i64, i64),
+    high_water: (i64, i64),
+) -> Result<()> {
+    let (start, high_water) = if end == high_water {
+        ((RETENTION_CURSOR_START_SENT_AT_MS, RETENTION_CURSOR_START_SEQ), None)
+    } else {
+        (end, Some(high_water))
+    };
+    update_retention_cursor(connection, start, high_water, None, None, None, RETENTION_ELIGIBLE)
+}
+
+fn retention_delivery_page(
+    connection: &mut SqliteConnection,
+    message_id: &str,
+    after_id: Option<&str>,
+    limit: u32,
+) -> Result<Vec<RetentionDeliveryRow>> {
+    match after_id {
+        Some(after_id) => diesel::sql_query("SELECT id, recipient_id, state, acked_at_ms FROM bus_deliveries WHERE message_id = ? AND id > ? ORDER BY id LIMIT ?")
+            .bind::<Text, _>(message_id)
+            .bind::<Text, _>(after_id)
+            .bind::<BigInt, _>(i64::from(limit))
+            .load::<RetentionDeliveryRow>(connection),
+        None => diesel::sql_query("SELECT id, recipient_id, state, acked_at_ms FROM bus_deliveries WHERE message_id = ? ORDER BY id LIMIT ?")
+            .bind::<Text, _>(message_id)
+            .bind::<BigInt, _>(i64::from(limit))
+            .load::<RetentionDeliveryRow>(connection),
+    }
+    .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+fn retention_receipt_eligible(receipt: &RetentionDeliveryRow, cutoff_ms: i64) -> bool {
+    receipt.state == "refused"
+        || (receipt.state == "acked" && receipt.acked_at_ms.is_some_and(|at_ms| at_ms < cutoff_ms))
+}
+
+fn retention_has_children(connection: &mut SqliteConnection, message_id: &str) -> Result<bool> {
+    let row = diesel::sql_query(
+        "SELECT EXISTS(SELECT 1 FROM bus_messages WHERE parent_message_id = ? LIMIT 1) AS count",
+    )
+    .bind::<Text, _>(message_id)
+    .get_result::<CountRow>(connection)
+    .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    Ok(row.count != 0)
+}
+
+fn sweep_large_retention_message(
+    connection: &mut SqliteConnection,
+    cutoff_ms: i64,
+    cursor: &RetentionCycleRow,
+) -> Result<StoredBusRetentionOutcome> {
+    let message_id = cursor.receipt_message_id.as_deref().ok_or_else(retention_cursor_error)?;
+    let high_water = match (cursor.high_water_sent_at_ms, cursor.high_water_seq) {
+        (Some(sent_at_ms), Some(seq)) => (sent_at_ms, seq),
+        _ => return Err(retention_cursor_error()),
+    };
+    if cursor.receipt_eligible != RETENTION_ELIGIBLE
+        && cursor.receipt_eligible != RETENTION_INELIGIBLE
+    {
+        return Err(retention_cursor_error());
+    }
+    let message = diesel::sql_query("SELECT sent_at_ms, seq FROM bus_messages WHERE id = ?")
+        .bind::<Text, _>(message_id)
+        .get_result::<RetentionCursorRow>(connection)
+        .optional()
+        .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let Some(message) = message else {
+        update_retention_cursor(
+            connection,
+            (cursor.sent_at_ms, cursor.seq),
+            Some(high_water),
+            None,
+            None,
+            None,
+            RETENTION_ELIGIBLE,
+        )?;
+        return Ok(StoredBusRetentionOutcome { deleted: 0, recipients: Vec::new() });
+    };
+    let end = (message.sent_at_ms, message.seq);
+    if end <= (cursor.sent_at_ms, cursor.seq) || end > high_water || message.sent_at_ms >= cutoff_ms
+    {
+        return Err(retention_cursor_error());
+    }
+    match cursor.receipt_phase.as_deref() {
+        Some(RETENTION_SCAN_PHASE) => {
+            let receipts = retention_delivery_page(
+                connection,
+                message_id,
+                cursor.receipt_id.as_deref(),
+                BUS_RETENTION_BATCH_SIZE + RETENTION_RECEIPT_LOOKAHEAD,
+            )?;
+            let batch = &receipts[..receipts.len().min(BUS_RETENTION_BATCH_SIZE as usize)];
+            let mut eligible = cursor.receipt_eligible == RETENTION_ELIGIBLE;
+            for receipt in batch {
+                validate_delivery_receipt(
+                    &receipt.state,
+                    receipt.acked_at_ms,
+                    RETENTION_OPERATION,
+                )?;
+                eligible &= retention_receipt_eligible(receipt, cutoff_ms);
+            }
+            if receipts.len() > BUS_RETENTION_BATCH_SIZE as usize {
+                let last = batch.last().ok_or_else(retention_cursor_error)?;
+                update_retention_cursor(
+                    connection,
+                    (cursor.sent_at_ms, cursor.seq),
+                    Some(high_water),
+                    Some(message_id),
+                    Some(&last.id),
+                    Some(RETENTION_SCAN_PHASE),
+                    if eligible { RETENTION_ELIGIBLE } else { RETENTION_INELIGIBLE },
+                )?;
+            } else if eligible && !retention_has_children(connection, message_id)? {
+                update_retention_cursor(
+                    connection,
+                    (cursor.sent_at_ms, cursor.seq),
+                    Some(high_water),
+                    Some(message_id),
+                    None,
+                    Some(RETENTION_DELETE_PHASE),
+                    RETENTION_ELIGIBLE,
+                )?;
+            } else {
+                advance_retention_cursor(connection, end, high_water)?;
+            }
+            Ok(StoredBusRetentionOutcome { deleted: 0, recipients: Vec::new() })
+        }
+        Some(RETENTION_DELETE_PHASE)
+            if cursor.receipt_id.is_none() && cursor.receipt_eligible == RETENTION_ELIGIBLE =>
+        {
+            let receipts =
+                retention_delivery_page(connection, message_id, None, BUS_RETENTION_BATCH_SIZE)?;
+            for receipt in &receipts {
+                validate_delivery_receipt(
+                    &receipt.state,
+                    receipt.acked_at_ms,
+                    RETENTION_OPERATION,
+                )?;
+            }
+            if receipts.iter().any(|receipt| !retention_receipt_eligible(receipt, cutoff_ms))
+                || retention_has_children(connection, message_id)?
+            {
+                advance_retention_cursor(connection, end, high_water)?;
+                return Ok(StoredBusRetentionOutcome { deleted: 0, recipients: Vec::new() });
+            }
+            let mut recipients = BTreeSet::new();
+            if let Some(last) = receipts.last() {
+                for receipt in &receipts {
+                    recipients.insert(receipt.recipient_id.clone());
+                }
+                let changed = diesel::sql_query(
+                    "DELETE FROM bus_deliveries WHERE message_id = ? AND id <= ?",
+                )
+                .bind::<Text, _>(message_id)
+                .bind::<Text, _>(&last.id)
+                .execute(connection)
+                .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
+                if changed != receipts.len() {
+                    return Err(retention_cursor_error());
+                }
+            }
+            let remaining = diesel::sql_query(
+                "SELECT EXISTS(SELECT 1 FROM bus_deliveries WHERE message_id = ? LIMIT 1) AS count",
+            )
+            .bind::<Text, _>(message_id)
+            .get_result::<CountRow>(connection)
+            .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
+            let deleted = if remaining.count == 0 {
+                let changed = diesel::sql_query("DELETE FROM bus_messages WHERE id = ?")
+                    .bind::<Text, _>(message_id)
+                    .execute(connection)
+                    .map_err(sql_err(RETENTION_OPERATION, SQL_DATABASE_SUBJECT))?;
+                if changed != RETENTION_CURSOR_ROW_COUNT {
+                    return Err(retention_cursor_error());
+                }
+                advance_retention_cursor(connection, end, high_water)?;
+                1
+            } else {
+                0
+            };
+            Ok(StoredBusRetentionOutcome { deleted, recipients: recipients.into_iter().collect() })
+        }
+        _ => Err(retention_cursor_error()),
+    }
 }
 
 fn expire_in_transaction(

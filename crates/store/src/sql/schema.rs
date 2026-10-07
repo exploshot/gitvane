@@ -227,6 +227,10 @@ diesel::table! {
         seq -> BigInt,
         high_water_sent_at_ms -> Nullable<BigInt>,
         high_water_seq -> Nullable<BigInt>,
+        receipt_message_id -> Nullable<Text>,
+        receipt_id -> Nullable<Text>,
+        receipt_phase -> Nullable<Text>,
+        receipt_eligible -> Integer,
     }
 }
 

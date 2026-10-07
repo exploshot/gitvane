@@ -1,4 +1,6 @@
-use crate::commands::git::{ConflictPlanCommand, FileCommand, GitCommand, PatchCommand};
+use crate::commands::git::{
+    ConflictPlanCommand, FileCommand, GitCommand, PatchCommand, RebasePlanCommand,
+};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -454,10 +456,11 @@ async fn call(
     };
     let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
         Ok(mut output) => {
-            if bound_output(&mut output)? {
+            let is_error = output.is_error();
+            if is_error && bound_output(&mut output)? {
                 output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
             }
-            (Reply::from_output(&output), output.is_error())
+            (Reply::from_output(&output), is_error)
         }
         Err(failure) => (Reply::failure(&failure), true),
     };
@@ -469,7 +472,7 @@ pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
     bound_failure_reply_to_budget(reply, MCP_OUTPUT_BUDGET_BYTES)
 }
 
-fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, Error> {
+fn tool_response(id: Value, mut reply: Reply, mut is_error: bool) -> Result<Value, Error> {
     let mut budget = MCP_OUTPUT_BUDGET_BYTES;
     loop {
         let text = reply.to_json()?;
@@ -486,6 +489,13 @@ fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, E
         let response_bytes = serde_json::to_vec(&response).map_err(json_error)?.len();
         if response_bytes <= MCP_OUTPUT_BUDGET_BYTES {
             return Ok(response);
+        }
+        if !is_error {
+            reply = Reply::failure(&Failure::from(Error::Validation {
+                reason: MCP_RESPONSE_TOO_LARGE.to_owned(),
+            }));
+            is_error = true;
+            continue;
         }
         budget = budget.saturating_sub(
             (response_bytes - MCP_OUTPUT_BUDGET_BYTES) / MCP_EMBEDDED_REPLY_COPIES + 1,
@@ -881,6 +891,12 @@ fn nested_stdin_input(command: &Command) -> bool {
         }
         | Command::Git {
             command: GitCommand::Patch { command: PatchCommand::Apply { input_file, .. } },
+        }
+        | Command::Git {
+            command: GitCommand::Rebase { command: RebasePlanCommand::Parse { input_file, .. } },
+        }
+        | Command::Git {
+            command: GitCommand::Rebase { command: RebasePlanCommand::Execute { input_file, .. } },
         }
         | Command::Git {
             command:

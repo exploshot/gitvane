@@ -13,6 +13,8 @@ const CHANGED: &str = "two\n";
 const RESOLVED: &str = "resolved\n";
 const EXPECTED_IPC_COMMANDS: usize = 17;
 const LARGE_INPUT_BYTES: usize = 300 * 1024;
+const LARGE_REBASE_PLAN_BYTES: usize = 512 * 1024;
+const OVERSIZED_REBASE_PLAN_BYTES: u64 = (6 * git_engine::MAX_EDIT_BYTES + 1024 * 1024 + 1) as u64;
 
 fn json_from_directory(directory: &Path, arguments: &[&str]) -> (i32, Value) {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
@@ -332,6 +334,68 @@ fn stale_rebase_plan_is_refused_without_changing_head() {
         json_in(&fixture.path, ["git", "rebase", "execute", &plan_json, "--yes"]);
     assert_ne!(execute_exit, 0, "{refused}");
     assert_eq!(fixture.repo.head().unwrap().target(), Some(moved));
+}
+
+#[test]
+fn rebase_parse_reads_large_plan_from_file_and_execute_reads_it_from_stdin() {
+    let fixture = common::repository();
+    configure_committer(&fixture);
+    let head = commit(&fixture, CHANGED, "second");
+    let mut plan = git_engine::build_rebase_plan(
+        fixture.path.to_str().unwrap(),
+        &fixture.head.to_string(),
+        &head.to_string(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    let message = format!("reworded\n{}", "x".repeat(LARGE_REBASE_PLAN_BYTES));
+    plan.steps[0].action = RebaseAction::Reword;
+    plan.steps[0].message = Some(message.clone());
+    let plan_json = serde_json::to_string(&plan).unwrap();
+    assert!(plan_json.len() > LARGE_REBASE_PLAN_BYTES);
+    let input = fixture.path.join("large-rebase-plan.json");
+    fs::write(&input, &plan_json).unwrap();
+
+    let (parse_exit, parsed) =
+        json_in(&fixture.path, ["git", "rebase", "parse", "--input-file", input.to_str().unwrap()]);
+    assert_eq!(parse_exit, 0, "{parsed}");
+    assert_eq!(parsed["result"], serde_json::to_value(&plan).unwrap());
+
+    let mut child = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&fixture.path)
+        .args(["--json", "git", "rebase", "execute", "--input-file", "-", "--yes"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(plan_json.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    let executed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{executed}");
+    assert_eq!(executed["result"]["appliedStepCount"], 1);
+    assert_eq!(
+        fixture.repo.head().unwrap().peel_to_commit().unwrap().message(),
+        Some(message.as_str())
+    );
+}
+
+#[test]
+fn rebase_plan_file_input_refuses_data_over_the_bound() {
+    let fixture = common::repository();
+    let input = fixture.temp.path().join("oversized-rebase-plan.json");
+    fs::File::create(&input).unwrap().set_len(OVERSIZED_REBASE_PLAN_BYTES).unwrap();
+    for (command, yes) in [("parse", false), ("execute", true)] {
+        let mut arguments = vec!["git", "rebase", command, "--input-file", input.to_str().unwrap()];
+        if yes {
+            arguments.push("--yes");
+        }
+        let (exit, reply) = json_in(&fixture.path, arguments);
+        assert_eq!(exit, 2, "{reply}");
+        common::assert_failure(&reply, "validation", "invalid_input");
+        assert!(reply["message"].as_str().unwrap().contains("command limit"));
+    }
 }
 
 #[test]

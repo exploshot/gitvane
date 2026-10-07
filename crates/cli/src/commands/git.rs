@@ -78,6 +78,8 @@ const JSON_STRING_ESCAPE_MULTIPLIER: usize = 6;
 const JSON_BYTE_ARRAY_MULTIPLIER: usize = 4;
 const FILE_SAVE_INPUT_BYTES: usize =
     JSON_STRING_ESCAPE_MULTIPLIER * git_engine::MAX_EDIT_BYTES + JSON_OVERHEAD_BYTES;
+const REBASE_PLAN_INPUT_BYTES: usize =
+    JSON_STRING_ESCAPE_MULTIPLIER * git_engine::MAX_EDIT_BYTES + JSON_OVERHEAD_BYTES;
 const CONFLICT_INPUT_BYTES: usize =
     JSON_BYTE_ARRAY_MULTIPLIER * git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES + JSON_OVERHEAD_BYTES;
 const STDIN_PATH: &str = "-";
@@ -212,13 +214,17 @@ pub enum HistoryEditCommand {
 pub enum RebasePlanCommand {
     #[command(about = REBASE_PARSE_ABOUT)]
     Parse {
-        #[arg(help = JSON_HELP, value_parser = parse_text)]
-        plan: String,
+        #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        plan: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "plan", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
     },
     #[command(about = REBASE_EXECUTE_ABOUT)]
     Execute {
-        #[arg(help = JSON_HELP, value_parser = parse_text)]
-        plan: String,
+        #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        plan: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "plan", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
         #[arg(long, help = CONFIRM_HELP)]
         yes: bool,
     },
@@ -415,7 +421,7 @@ pub async fn run(
         GitCommand::Diff { command } => diff(command, target).await,
         GitCommand::Hunk { command } => hunk(command, target).await,
         GitCommand::HistoryEdit { command } => history_edit(command, target).await,
-        GitCommand::Rebase { command } => rebase(command, target).await,
+        GitCommand::Rebase { command } => rebase(command, target, mcp_input_scope).await,
         GitCommand::Conflicts { command } => conflicts(command, target, mcp_input_scope).await,
     }
 }
@@ -573,9 +579,15 @@ async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Ou
     }
 }
 
-async fn rebase(command: RebasePlanCommand, target: &Target) -> Result<Output, Failure> {
+async fn rebase(
+    command: RebasePlanCommand,
+    target: &Target,
+    mcp_input_scope: bool,
+) -> Result<Output, Failure> {
     match command {
-        RebasePlanCommand::Parse { plan } => {
+        RebasePlanCommand::Parse { plan, input_file } => {
+            let plan =
+                read_input(plan, input_file, REBASE_PLAN_INPUT_BYTES, target, mcp_input_scope)?;
             let plan: RebasePlan = json_request(&plan)?;
             let result = target.read(ReadOperation::ParseRebase { plan }).await?;
             let ReadResult::ParseRebase(plan) = result else {
@@ -584,8 +596,10 @@ async fn rebase(command: RebasePlanCommand, target: &Target) -> Result<Output, F
             let text = views::rebase_plan(&plan);
             Output::new(REBASE_PARSE, &plan, text)
         }
-        RebasePlanCommand::Execute { plan, yes } => {
+        RebasePlanCommand::Execute { plan, input_file, yes } => {
             confirmed(yes)?;
+            let plan =
+                read_input(plan, input_file, REBASE_PLAN_INPUT_BYTES, target, mcp_input_scope)?;
             let plan: RebasePlan = json_request(&plan)?;
             let result = target.mutate(MutationOperation::ExecuteRebase { plan }).await?;
             let MutationResult::ExecuteRebase(execution) = result else {

@@ -64,6 +64,8 @@ pub use worktrees::render_state as worktree_state;
 
 const ERROR_PREFIX: &str = "error: ";
 const COLUMN_GAP: &str = "  ";
+const REPORT_TRUNCATION_NOTICE: &str =
+    "\n[report truncated; use --json to inspect the structured result]\n";
 
 pub fn sanitize(value: &str) -> String {
     let mut safe = String::new();
@@ -81,6 +83,21 @@ pub fn sanitize(value: &str) -> String {
             value => safe.push(value),
         }
     }
+    safe
+}
+
+pub fn bounded_report(value: &str, limit_bytes: usize) -> String {
+    let mut safe = sanitize(value);
+    if safe.len() <= limit_bytes {
+        return safe;
+    }
+    let notice = &REPORT_TRUNCATION_NOTICE[..REPORT_TRUNCATION_NOTICE.len().min(limit_bytes)];
+    let mut end = limit_bytes - notice.len();
+    while !safe.is_char_boundary(end) {
+        end -= 1;
+    }
+    safe.truncate(end);
+    safe.push_str(notice);
     safe
 }
 

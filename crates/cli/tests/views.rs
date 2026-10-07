@@ -6,6 +6,20 @@ use shared_types::{DeleteRemoteBranchOutcome, PushOutcome, PushWarning, Worktree
 use std::process::Command as Process;
 use unicode_width::UnicodeWidthStr;
 
+const BOUNDED_REPORT_LIMIT_BYTES: usize = 80;
+const BOUNDED_REPORT_TRUNCATION_NOTICE: &str =
+    "[report truncated; use --json to inspect the structured result]";
+
+#[test]
+fn bounded_report_marks_truncation_without_splitting_unicode() {
+    let short = views::bounded_report("界", BOUNDED_REPORT_LIMIT_BYTES);
+    assert_eq!(short, "界");
+    let long =
+        views::bounded_report(&"界".repeat(BOUNDED_REPORT_LIMIT_BYTES), BOUNDED_REPORT_LIMIT_BYTES);
+    assert!(long.len() <= BOUNDED_REPORT_LIMIT_BYTES);
+    assert!(long.contains(BOUNDED_REPORT_TRUNCATION_NOTICE));
+}
+
 fn row(branch: &str, path: &str) -> Value {
     json!({"branchName": branch, "path": path, "headOid": "a".repeat(40), "locked": false, "prunable": false})
 }

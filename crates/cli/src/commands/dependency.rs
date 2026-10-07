@@ -201,7 +201,7 @@ fn text<T: Serialize>(value: &T) -> Result<String, Error> {
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
     let rendered = serde_json::to_string_pretty(&serialized)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
-    Ok(views::sanitize(&rendered).chars().take(REPORT_FIELD_LIMIT * REPORT_ROW_LIMIT).collect())
+    Ok(views::bounded_report(&rendered, REPORT_FIELD_LIMIT * REPORT_ROW_LIMIT))
 }
 
 pub async fn run(

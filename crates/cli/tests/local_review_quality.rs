@@ -32,6 +32,12 @@ const RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RUNNER_PROFILE: &str = r#"{"local-task":{"program":"/bin/sh","arguments":[],"environment_allowlist":[],"guest_program":"codex","guest_arguments":[],"guest_environment_names":[]}}"#;
 const EXPECTED_REVIEW_RUNS: i64 = 1;
+const OVERSIZED_REPORT_CONTENT_BYTES: usize = 64 * 1024;
+const OVERSIZED_REVIEW_LINE_COUNT: usize = 4 * 1024;
+const REVIEW_HUMAN_REPORT_LIMIT_BYTES: usize = 32_768;
+const DEPENDENCY_HUMAN_REPORT_LIMIT_BYTES: usize = 160 * 256;
+const HUMAN_REPORT_TRUNCATION_NOTICE: &str =
+    "[report truncated; use --json to inspect the structured result]";
 
 #[derive(QueryableByName)]
 struct RunCount {
@@ -307,6 +313,65 @@ fn scheduled_corpus_reads_persisted_gui_snapshot() {
     assert_eq!(code, 0, "{scheduled}");
     assert_eq!(scheduled["result"]["data"]["kind"], "available");
     assert_eq!(scheduled["result"]["data"]["data"]["snapshot"], snapshot);
+}
+
+#[test]
+fn dependency_scheduled_report_marks_human_truncation_and_keeps_json_complete() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("data");
+    let sql = store::open_app_sql_store(&data).expect("shared store");
+    let message = "界".repeat(OVERSIZED_REPORT_CONTENT_BYTES);
+    let snapshot = json!({
+        "generation": 1,
+        "outcome": null,
+        "error": {"code":"transport","message":message.clone(),"refusal":null}
+    });
+    store::put_scheduled_advisory_corpus_snapshot(&sql, &snapshot).expect("persist snapshot");
+    let human = command(&fixture.path, &data, &["dependency", "corpus", "scheduled"], false);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let text = String::from_utf8(human.stdout).expect("human report");
+    assert!(text.len() <= DEPENDENCY_HUMAN_REPORT_LIMIT_BYTES);
+    assert!(text.contains(HUMAN_REPORT_TRUNCATION_NOTICE));
+    let (code, complete) =
+        json_command(&fixture.path, &data, &["dependency", "corpus", "scheduled"]);
+    assert_eq!(code, 0, "{complete}");
+    assert_eq!(complete["result"]["data"]["data"]["snapshot"]["error"]["message"], message);
+}
+
+#[test]
+fn local_review_diff_marks_human_truncation_and_keeps_json_complete() {
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("data");
+    let content = format!("{}\n", "changed content\n".repeat(OVERSIZED_REVIEW_LINE_COUNT));
+    let head = detached_commit(&fixture, fixture.head, &content);
+    let base = fixture.repo.find_object(fixture.head, None).expect("base object");
+    fixture.repo.reset(&base, git2::ResetType::Hard, None).expect("clean target");
+    let base_text = fixture.head.to_string();
+    let head_text = head.to_string();
+    let (code, created) = json_command(
+        &fixture.path,
+        &data,
+        &[
+            "review", "create", REVIEW_ID, "--title", "Quality", "--base", &base_text, "--head",
+            &head_text,
+        ],
+    );
+    assert_eq!(code, 0, "{created}");
+    let revision = created["result"]["data"]["revisionOid"].as_str().expect("revision");
+    let diff = request(json!({
+        "repository_path": fixture.path.to_str().expect("UTF-8 repository"),
+        "id": REVIEW_ID,
+        "expected_revision_oid": revision,
+    }));
+    let args = ["review", "local", "diff", "--request", &diff];
+    let human = command(&fixture.path, &data, &args, false);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let text = String::from_utf8(human.stdout).expect("human report");
+    assert!(text.len() <= REVIEW_HUMAN_REPORT_LIMIT_BYTES);
+    assert!(text.contains(HUMAN_REPORT_TRUNCATION_NOTICE));
+    let (code, complete) = json_command(&fixture.path, &data, &args);
+    assert_eq!(code, 0, "{complete}");
+    assert!(complete["result"]["data"].to_string().len() > REVIEW_HUMAN_REPORT_LIMIT_BYTES);
 }
 
 #[tokio::test]

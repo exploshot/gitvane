@@ -137,7 +137,7 @@ fn output<T: Serialize>(
 ) -> Result<Output, Failure> {
     let text = serde_json::to_string_pretty(value)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
-    let text = views::sanitize(&text).chars().take(HUMAN_OUTPUT_BYTES).collect();
+    let text = views::bounded_report(&text, HUMAN_OUTPUT_BYTES);
     Output::new(command, &OperationResult { operation, data: value }, text)
 }
 

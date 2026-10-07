@@ -71,7 +71,7 @@ const visibleProvider = computed(() => source.value !== ISSUE_SOURCE_IDS.youtrac
     : mentioned.value.has(`#${issue.number}`) || (repository !== null && [...mentioned.value].some(reference => reference.endsWith(`#${issue.number}`)
       && referenceMatchesRepository(reference.slice(0, -`#${issue.number}`.length), repository?.fullPath ?? '')))) : [])
 const visibleTracker = computed(() => source.value === ISSUE_SOURCE_IDS.all || source.value === ISSUE_SOURCE_IDS.youtrack
-  ? (filter.value === ISSUE_FILTER_IDS.mentioned || (issueState.value === ISSUE_STATE_IDS.closed && filter.value !== ISSUE_FILTER_IDS.assigned) ? allTrackerIssues.value : trackerIssues.value)
+  ? (filter.value === ISSUE_FILTER_IDS.mentioned ? allTrackerIssues.value : trackerIssues.value)
     .filter(issue => filter.value !== ISSUE_FILTER_IDS.mentioned || mentioned.value.has(issue.issueId)) : [])
 type VisibleIssue = { kind: 'provider'; key: string; issue: ProviderIssue; source: typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab }
   | { kind: 'tracker'; key: string; issue: TrackerIssuePreview; source: typeof ISSUE_SOURCE_IDS.youtrack }
@@ -334,6 +334,7 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     const connected = new Set(connections.data.map(connection => connection.connectionId))
     trackerBindings.value = bindings.data.bindings.filter(binding => connected.has(binding.connectionId))
     const reportedFailures = new Set<string>()
+    const failedProjects = new Set<string>()
     const reportFailure = (connectionId: string, reason?: TrackerIssueListFailure): void => {
       if (reportedFailures.has(connectionId)) return
       reportedFailures.add(connectionId)
@@ -341,7 +342,10 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
       trackerFailure(path, connectionId, reason, automatic)
     }
     for (const lookup of bindings.data.lookupFailures) {
-      if (connected.has(lookup.connectionId)) reportFailure(lookup.connectionId, lookup.reason)
+      if (connected.has(lookup.connectionId)) {
+        failedProjects.add(`${lookup.connectionId}:${lookup.projectKey}`)
+        reportFailure(lookup.connectionId, lookup.reason)
+      }
     }
     const requests = bindings.data.bindings.filter(binding => connected.has(binding.connectionId))
       .flatMap(binding => binding.prefixes.map(prefix => ({ connectionId: binding.connectionId, prefix, key: `${binding.connectionId}:${prefix}` })))
@@ -364,10 +368,11 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     for (const [index, settled] of results.entries()) {
       const request = requests[index]
       if (request === undefined) continue
-      if (settled.status === 'rejected') { reportFailure(request.connectionId); continue }
+      if (settled.status === 'rejected') { failedProjects.add(request.key); reportFailure(request.connectionId); continue }
       const outcome = settled.value.result
-      if (outcome.status === 'error') { reportFailure(request.connectionId); continue }
+      if (outcome.status === 'error') { failedProjects.add(request.key); reportFailure(request.connectionId); continue }
       for (const failure of outcome.data.lookupFailures) {
+        failedProjects.add(`${failure.connectionId}:${failure.projectKey}`)
         reportFailure(failure.connectionId, failure.reason)
       }
       if (outcome.data.kind === 'fresh' || outcome.data.kind === 'stale') {
@@ -379,17 +384,18 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
         }
       }
       if (outcome.data.kind === 'stale' || outcome.data.kind === 'unavailable') {
+        failedProjects.add(request.key)
         reportFailure(request.connectionId, outcome.data.reason)
       }
     }
     if (refresh) {
       for (const issue of trackerIssues.value) {
-        if (reportedFailures.has(issue.connectionId) && !found.has(`${issue.connectionId}:${issue.issueId}`)) {
+        if (failedProjects.has(`${issue.connectionId}:${issue.project.key}`) && !found.has(`${issue.connectionId}:${issue.issueId}`)) {
           found.set(`${issue.connectionId}:${issue.issueId}`, issue)
         }
       }
     }
-    if (!failed || found.size > 0) trackerIssues.value = [...found.values()]
+    trackerIssues.value = [...found.values()]
     trackerOffsets.value = offsets
     trackerPages.value = pages
     if (!failed) {
@@ -697,6 +703,9 @@ watch(issueState, current => {
   if (current === ISSUE_STATE_IDS.closed && props.repoPath !== null) void loadMentionedIssues(props.repoPath, generation)
 })
 watch(source, (current, previous) => {
+  if (current === ISSUE_SOURCE_IDS.all || current === ISSUE_SOURCE_IDS.youtrack) {
+    if (issueState.value === ISSUE_STATE_IDS.closed) issueState.value = ISSUE_STATE_IDS.open
+  }
   if (previous === ISSUE_SOURCE_IDS.youtrack && current !== ISSUE_SOURCE_IDS.youtrack
     && repository !== null && issueState.value !== ISSUE_STATE_IDS.inProgress) {
     resetProviderPage()
@@ -805,6 +814,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
       <div class="issue-pills" role="group" :aria-label="copy.stateFilter">
         <button v-for="option in ISSUE_STATE_OPTIONS" :key="option.id" type="button" class="issue-pill"
           :class="issueState === option.id ? 'issue-pill-active' : ''" :aria-pressed="issueState === option.id"
+          :disabled="option.id === ISSUE_STATE_IDS.closed && (source === ISSUE_SOURCE_IDS.all || source === ISSUE_SOURCE_IDS.youtrack)"
           @click="issueState = option.id">{{ option.label }}</button>
       </div>
       <label class="issue-select"><span class="sr-only">{{ copy.source }}</span>
@@ -846,7 +856,6 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
           <div v-else-if="state.kind === 'error'" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
           <div v-if="loadError" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
           <div v-if="trackerError" role="status"><GcEmptyState icon="warning" :line="copy.trackerFailed" :detail="trackerError" /></div>
-          <p v-if="repoPath !== null && (state.kind === 'ready' || trackerBindings.length > 0) && issueState === ISSUE_STATE_IDS.closed && (source === ISSUE_SOURCE_IDS.all || source === ISSUE_SOURCE_IDS.youtrack)" role="note" class="issue-notice">{{ copy.closedLimited }}</p>
           <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>
           <ul v-if="displayIssues.length" ref="listElement" class="issue-rows" role="listbox" :aria-label="copy.title">
             <li v-for="(entry, index) in displayIssues" :key="entry.key" :data-source="entry.source" :data-issue-key="entry.key"
@@ -917,6 +926,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
 .issue-search input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--gc-tx); background: transparent; }
 .issue-pills { display: flex; gap: 6px; }
 .issue-pill { white-space: nowrap; border: 1px solid var(--gc-bd); border-radius: 20px; padding: 4px 12px; color: var(--gc-tx3); font-size: 12px; }
+.issue-pill:disabled { opacity: 0.5; cursor: not-allowed; }
 .issue-pill-active { border-color: var(--gc-ac); color: var(--gc-tx); background: var(--gc-acbg); }
 .issue-select select { max-width: 150px; border: 1px solid var(--gc-bd); border-radius: 7px; padding: 5px 8px; color: var(--gc-tx); background: var(--gc-panel); font-size: 12px; }
 .issue-sync { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }

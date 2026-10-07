@@ -20,6 +20,7 @@ const MAX_DESCRIPTION_BYTES: usize = 65_536;
 const MAX_DESCRIPTION_EXCERPT_BYTES: usize = 4_096;
 const DESCRIPTION_EXCERPT_LINES: usize = 3;
 const STATE: &str = "State";
+const OPEN_STATE_NAMES: &[&str] = &["Open", "Submitted", "New", "To do", "Reopened"];
 const PRIORITY: &str = "Priority";
 const ISSUE_TYPE: &str = "Type";
 const ASSIGNEE: &str = "Assignee";
@@ -101,7 +102,7 @@ pub fn parse_issue_preview(
             STATE => {
                 result.state = bundle_field(value, &value_path)?;
                 result.state_category =
-                    state_category(field, value, &path, result.resolved_at_millis)?;
+                    state_category(field, value, &value_path, result.resolved_at_millis)?;
             }
             PRIORITY => result.priority = bundle_field(value, &value_path)?,
             ISSUE_TYPE => result.issue_type = bundle_field(value, &value_path)?,
@@ -125,7 +126,7 @@ fn state_category(
     resolved_at_millis: Option<i64>,
 ) -> Result<TrackerStateCategory> {
     if resolved_at_millis.is_some()
-        || at(wire::optional_flag(value, "isResolved"), &format!("{path}.value.isResolved"))?
+        || at(wire::optional_flag(value, "isResolved"), &format!("{path}.isResolved"))?
             == Some(true)
     {
         return Ok(TrackerStateCategory::Closed);
@@ -133,28 +134,33 @@ fn state_category(
     if value.is_null() {
         return Ok(TrackerStateCategory::Open);
     }
-    let Some(project_field) = at(
+    let name = at(wire::text(value, "name"), &format!("{path}.name"))?;
+    let state_id = at(wire::optional_text(value, "id"), &format!("{path}.id"))?;
+    let project_field = at(
         wire::optional_object(field, "projectCustomField"),
         &format!("{path}.projectCustomField"),
-    )?
-    else {
-        return Ok(TrackerStateCategory::Open);
-    };
-    let defaults = optional_list(project_field, "defaultValues")?;
-    if defaults.is_empty() {
-        return Ok(TrackerStateCategory::Open);
-    }
-    let id = at(wire::text(value, "id"), &format!("{path}.value.id"))?;
-    for (index, default) in defaults.iter().enumerate() {
-        let default_id = at(
-            wire::text(default, "id"),
-            &format!("{path}.projectCustomField.defaultValues[{index}].id"),
-        )?;
-        if id == default_id {
-            return Ok(TrackerStateCategory::Open);
+    )?;
+    let mut is_default = false;
+    if let Some(project_field) = project_field {
+        for (index, default) in at(
+            optional_list(project_field, "defaultValues"),
+            &format!("{path}.projectCustomField.defaultValues"),
+        )?
+        .iter()
+        .enumerate()
+        {
+            let default_id = at(
+                wire::text(default, "id"),
+                &format!("{path}.projectCustomField.defaultValues[{index}].id"),
+            )?;
+            is_default |= state_id.as_deref() == Some(default_id.as_str());
         }
     }
-    Ok(TrackerStateCategory::InProgress)
+    Ok(if is_default || OPEN_STATE_NAMES.iter().any(|open| name.eq_ignore_ascii_case(open)) {
+        TrackerStateCategory::Open
+    } else {
+        TrackerStateCategory::InProgress
+    })
 }
 
 fn bounded_optional_list<'a>(value: &'a Value, field: &str, limit: usize) -> Result<&'a [Value]> {

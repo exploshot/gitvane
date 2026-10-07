@@ -748,7 +748,7 @@ fn pinned_list_remotes_refuses_replaced_git_directory_before_opening_it() {
 fn pinned_list_remotes_reports_unavailable_when_git_directory_vanishes() {
     let root = tempfile::tempdir().expect("temporary directory");
     let checkout = root.path().join("checkout");
-    let repository = git2::Repository::init(&checkout).expect("repository");
+    git2::Repository::init(&checkout).expect("repository");
     let metadata =
         repository_metadata(checkout.to_str().expect("checkout path")).expect("admitted metadata");
     let directory = fs::File::open(&checkout).expect("pinned checkout");

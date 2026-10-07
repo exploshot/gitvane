@@ -30,29 +30,32 @@ fn identity() -> ConnectedAccountIdentity {
     }
 }
 
+async fn cache_provider_repository(sql: &store::SqlStore) -> store::RegisteredPullRequestCache {
+    sql.register_pull_request_cache(store::PullRequestCacheRegistration {
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse(HOST).expect("provider host"),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: ACCOUNT_ID.to_owned(),
+        credential_reference: store::CredentialReference::parse("keychain:fixture")
+            .expect("credential reference"),
+        login: Some(ACCOUNT_ID.to_owned()),
+        remote_repository_id: REMOTE_ID.to_owned(),
+        display_name: FULL_PATH.to_owned(),
+        full_path: FULL_PATH.to_owned(),
+    })
+    .await
+    .expect("cached provider repository")
+}
+
 #[tokio::test]
-async fn review_tab_bind_and_resolve_require_an_admitted_matching_repository() {
+async fn review_tab_bind_and_resolve_admit_selected_repository_without_gui_grant() {
     let fixture = common::repository();
     fixture.repo.remote("origin", REMOTE_URL).expect("matching remote");
     let sql = Arc::new(
         store::open_app_sql_store(&fixture.temp.path().join("app-data")).expect("SQL store"),
     );
-    let registered = sql
-        .register_pull_request_cache(store::PullRequestCacheRegistration {
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse(HOST).expect("provider host"),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: ACCOUNT_ID.to_owned(),
-            credential_reference: store::CredentialReference::parse("keychain:fixture")
-                .expect("credential reference"),
-            login: Some(ACCOUNT_ID.to_owned()),
-            remote_repository_id: REMOTE_ID.to_owned(),
-            display_name: FULL_PATH.to_owned(),
-            full_path: FULL_PATH.to_owned(),
-        })
-        .await
-        .expect("cached provider repository");
+    let registered = cache_provider_repository(&sql).await;
     sql.upsert_provider_repository(store::ProviderRepositoryRecord {
         id: store::RecordId::generate().expect("second repository ID"),
         provider_account_id: registered.account.id,
@@ -68,6 +71,18 @@ async fn review_tab_bind_and_resolve_require_an_admitted_matching_repository() {
     assert!(matches!(cli.command, gitvane_cli::Command::Pr { .. }));
     Cli::try_parse_from(["gv", "pr", "link", "review-tab", CONNECTION_ID, REMOTE_ID])
         .expect("review tab command shape");
+    let selected_cli = Cli::try_parse_from([
+        "gv",
+        "--repo",
+        path,
+        "pr",
+        "link",
+        "review-tab",
+        CONNECTION_ID,
+        REMOTE_ID,
+    ])
+    .expect("selected review tab command shape");
+    assert_eq!(selected_cli.global.repo.as_deref(), Some(fixture.path.as_path()));
     let local = gitvane_cli::target::Local::open(
         fixture.path.clone(),
         fixture.path.clone(),
@@ -78,15 +93,21 @@ async fn review_tab_bind_and_resolve_require_an_admitted_matching_repository() {
     )
     .expect("admitted local repository");
     let identity = identity();
-    let wrong_remote =
-        bind_review_tab_repository(&sql, &local, &identity, CONNECTION_ID, MISMATCH_REMOTE_ID)
-            .await
-            .expect_err("nonmatching remote must be refused");
+    let wrong_remote = bind_review_tab_repository(
+        &sql,
+        &local,
+        &identity,
+        CONNECTION_ID,
+        MISMATCH_REMOTE_ID,
+        None,
+    )
+    .await
+    .expect_err("nonmatching remote must be refused");
     assert_eq!(wrong_remote.class(), ErrorClass::NotFound);
     assert!(wrong_remote.message().contains("selected local repository does not match"));
     let refused = serde_json::to_value(Reply::failure(&wrong_remote)).expect("failure envelope");
     assert_eq!(refused["class"], "not_found");
-    let bound = bind_review_tab_repository(&sql, &local, &identity, CONNECTION_ID, REMOTE_ID)
+    let bound = bind_review_tab_repository(&sql, &local, &identity, CONNECTION_ID, REMOTE_ID, None)
         .await
         .expect("bound review tab repository");
     assert_eq!(bound.text, "review tab repository linked\n");
@@ -94,10 +115,21 @@ async fn review_tab_bind_and_resolve_require_an_admitted_matching_repository() {
         serde_json::to_value(Reply::from_output(&bound)).expect("bind reply"),
         json!({"status": "success", "schemaVersion": 1, "command": "pr.link.bind", "result": true})
     );
-    let ungranted = resolve_review_tab_repository(&sql, &identity, CONNECTION_ID, REMOTE_ID)
+    let ungranted = resolve_review_tab_repository(&sql, &identity, CONNECTION_ID, REMOTE_ID, None)
         .await
         .expect_err("GUI grant required for resolution");
     assert_eq!(ungranted.class(), ErrorClass::Refused);
+    let selected = resolve_review_tab_repository(
+        &sql,
+        &identity,
+        CONNECTION_ID,
+        REMOTE_ID,
+        Some(&fixture.path),
+    )
+    .await
+    .expect("CLI selected repository resolves without GUI grant");
+    let selected_reply = serde_json::to_value(Reply::from_output(&selected)).expect("CLI reply");
+    assert_eq!(selected_reply["result"]["repoPath"], path);
     let git_dir = git_engine::repository_identity(path).expect("common directory");
     store::record_authorized_repository(
         &sql,
@@ -106,13 +138,112 @@ async fn review_tab_bind_and_resolve_require_an_admitted_matching_repository() {
         path,
     )
     .expect("GUI repository grant");
-    let resolved = resolve_review_tab_repository(&sql, &identity, CONNECTION_ID, REMOTE_ID)
+    let other = common::repository();
+    let wrong_selection =
+        resolve_review_tab_repository(&sql, &identity, CONNECTION_ID, REMOTE_ID, Some(&other.path))
+            .await
+            .expect_err("selected repository narrows GUI grants");
+    assert_eq!(wrong_selection.class(), ErrorClass::Refused);
+    let resolved = resolve_review_tab_repository(&sql, &identity, CONNECTION_ID, REMOTE_ID, None)
         .await
         .expect("resolved admitted repository");
     assert!(resolved.text.contains(path));
     let reply = serde_json::to_value(Reply::from_output(&resolved)).expect("resolution reply");
     assert_eq!(reply["command"], "pr.link.review-tab");
     assert_eq!(reply["result"]["repoPath"], path);
+    assert_eq!(reply["result"]["grantRecoveryCount"], 0);
+}
+
+#[tokio::test]
+async fn review_tab_mcp_bind_refuses_to_move_an_unadmitted_provider_link() {
+    let owner = common::repository();
+    let selected = common::repository();
+    owner.repo.remote("origin", REMOTE_URL).expect("owner remote");
+    selected.repo.remote("origin", REMOTE_URL).expect("selected remote");
+    let sql = Arc::new(
+        store::open_app_sql_store(&owner.temp.path().join("app-data")).expect("SQL store"),
+    );
+    let registered = cache_provider_repository(&sql).await;
+    let owner_local = gitvane_cli::target::Local::open(
+        owner.path.clone(),
+        owner.path.clone(),
+        owner.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("owner local repository");
+    let selected_local = gitvane_cli::target::Local::open(
+        selected.path.clone(),
+        selected.path.clone(),
+        selected.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("selected local repository");
+    let identity = identity();
+    bind_review_tab_repository(&sql, &owner_local, &identity, CONNECTION_ID, REMOTE_ID, None)
+        .await
+        .expect("initial owner link");
+    let initial = sql
+        .find_repository_provider_link_by_provider_repository(registered.repository.id.clone())
+        .await
+        .expect("initial link query")
+        .expect("initial link");
+    let selected_common =
+        git_engine::repository_identity(selected.path.to_str().expect("selected repository path"))
+            .expect("selected common directory");
+    let refused = bind_review_tab_repository(
+        &sql,
+        &selected_local,
+        &identity,
+        CONNECTION_ID,
+        REMOTE_ID,
+        Some(&selected_common),
+    )
+    .await
+    .expect_err("MCP must not take another repository's provider link");
+    assert_eq!(refused.class(), ErrorClass::Refused);
+    let current = sql
+        .find_repository_provider_link_by_provider_repository(registered.repository.id)
+        .await
+        .expect("current link query")
+        .expect("current link");
+    assert_eq!(current.local_repository_id, initial.local_repository_id);
+    assert_eq!(current.id, initial.id);
+}
+
+#[tokio::test]
+async fn review_tab_selected_repository_excludes_other_matching_gui_grants() {
+    let selected = common::repository();
+    let gui_granted = common::repository();
+    selected.repo.remote("origin", REMOTE_URL).expect("selected remote");
+    gui_granted.repo.remote("origin", REMOTE_URL).expect("GUI granted remote");
+    let sql = Arc::new(
+        store::open_app_sql_store(&selected.temp.path().join("app-data")).expect("SQL store"),
+    );
+    cache_provider_repository(&sql).await;
+    let gui_path = gui_granted.path.to_str().expect("GUI repository path");
+    let gui_common = git_engine::repository_identity(gui_path).expect("GUI common directory");
+    store::record_authorized_repository(
+        &sql,
+        store::DurableGrantee::Gui,
+        gui_common.to_str().expect("UTF-8 GUI common directory"),
+        gui_path,
+    )
+    .expect("GUI repository grant");
+    let resolved = resolve_review_tab_repository(
+        &sql,
+        &identity(),
+        CONNECTION_ID,
+        REMOTE_ID,
+        Some(&selected.path),
+    )
+    .await
+    .expect("CLI selected repository resolves without GUI grant");
+    let reply = serde_json::to_value(Reply::from_output(&resolved)).expect("resolution reply");
+    assert_eq!(reply["result"]["repoPath"], selected.path.to_str().expect("selected path"));
     assert_eq!(reply["result"]["grantRecoveryCount"], 0);
 }
 

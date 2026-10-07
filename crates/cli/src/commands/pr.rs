@@ -20,7 +20,9 @@ use shared_types::pull_request_inbox::{
 };
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use workspace_runtime::jobs::MutationInterruption;
-use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
@@ -326,11 +328,33 @@ fn provider_service(
     Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(sql), Arc::clone(sql))?)
 }
 
-async fn selected_mcp_repository(global: &GlobalArgs) -> Result<PathBuf, Failure> {
+struct SelectedRepository {
+    path: PathBuf,
+    common: PathBuf,
+}
+
+async fn selected_repository(global: &GlobalArgs) -> Result<SelectedRepository, Failure> {
     let target = Target::open(global).await?;
-    let selected = target.local()?.admission()?.common().to_path_buf();
+    let local = target.local()?;
+    let selected = SelectedRepository {
+        path: local.path().to_path_buf(),
+        common: local.admission()?.common().to_path_buf(),
+    };
     target.close().await?;
     Ok(selected)
+}
+
+async fn selected_review_tab_repository(
+    global: &GlobalArgs,
+    mcp: bool,
+) -> Result<Option<SelectedRepository>, Failure> {
+    match selected_repository(global).await {
+        Ok(selected) => Ok(Some(selected)),
+        Err(Failure::Local(Error::RepositoryNotFound { .. })) if !mcp && global.repo.is_none() => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub async fn run_global(
@@ -344,13 +368,13 @@ pub async fn run_global(
         if global.remote.is_some() {
             return Err(Error::Validation { reason: REVIEW_TAB_LOCAL_ONLY.to_owned() }.into());
         }
-        if mcp {
-            let selected = selected_mcp_repository(global).await?;
+        let selected = if mcp { Some(selected_repository(global).await?) } else { None };
+        if let Some(selected) = &selected {
             let requested =
                 git_engine::repository_identity(repo_path.to_str().ok_or_else(|| {
                     Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
                 })?)?;
-            if requested != selected {
+            if requested != selected.common {
                 return Err(Error::RepositoryNotInSession { path: Some(repo_path.clone()) }.into());
             }
         }
@@ -366,8 +390,15 @@ pub async fn run_global(
             false,
             None,
         )?;
-        return bind_review_tab_repository(&sql, &local, &identity, &connection_id, &remote_id)
-            .await;
+        return bind_review_tab_repository(
+            &sql,
+            &local,
+            &identity,
+            &connection_id,
+            &remote_id,
+            selected.as_ref().map(|selected| selected.common.as_path()),
+        )
+        .await;
     }
     if let PrCommand::Link { command: LinkCommand::ReviewTab { connection_id, remote_id } } =
         &command
@@ -375,7 +406,7 @@ pub async fn run_global(
         if global.remote.is_some() {
             return Err(Error::Validation { reason: REVIEW_TAB_LOCAL_ONLY.to_owned() }.into());
         }
-        let selected = if mcp { Some(selected_mcp_repository(global).await?) } else { None };
+        let selected = selected_review_tab_repository(global, mcp).await?;
         let sql = sql_store()?;
         let service = provider_service(&sql)?;
         service.restore().await?;
@@ -385,7 +416,7 @@ pub async fn run_global(
             &identity,
             &connection_id,
             &remote_id,
-            selected.as_deref(),
+            selected.as_ref(),
         )
         .await;
     }
@@ -720,6 +751,7 @@ pub async fn bind_review_tab_repository(
     identity: &gitvane_core::review_drafts::ConnectedAccountIdentity,
     connection_id: &str,
     remote_id: &str,
+    admitted_common: Option<&Path>,
 ) -> Result<Output, Failure> {
     let common = local.admission()?.common().to_path_buf();
     let sql = Arc::clone(sql);
@@ -732,6 +764,7 @@ pub async fn bind_review_tab_repository(
     };
     let connection_id = connection_id.to_owned();
     let remote_id = remote_id.to_owned();
+    let admitted_common = admitted_common.map(Path::to_path_buf);
     local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;
@@ -749,15 +782,27 @@ pub async fn bind_review_tab_repository(
                 &canonical,
                 &repository_identity,
             )?;
-            gitvane_core::stack_journal::block_on(
-                gitvane_core::repository_provider_links::link_review_tab_repository_impl(
-                    &sql,
-                    &identity,
-                    &connection_id,
-                    &remote_id,
-                    discovery,
+            match admitted_common.as_deref() {
+                Some(common) => gitvane_core::stack_journal::block_on(
+                    gitvane_core::repository_provider_links::link_review_tab_repository_admitted(
+                        &sql,
+                        &identity,
+                        &connection_id,
+                        &remote_id,
+                        discovery,
+                        common,
+                    ),
                 ),
-            )
+                None => gitvane_core::stack_journal::block_on(
+                    gitvane_core::repository_provider_links::link_review_tab_repository_impl(
+                        &sql,
+                        &identity,
+                        &connection_id,
+                        &remote_id,
+                        discovery,
+                    ),
+                ),
+            }
         })
         .await?;
     Output::new("pr.link.bind", &true, REVIEW_TAB_BIND_COMPLETE.to_owned())
@@ -766,9 +811,23 @@ pub async fn bind_review_tab_repository(
 struct ReviewTabAdmission {
     scope: Arc<RepositoryScope>,
     store: Arc<store::SqlStore>,
+    selected_common: Option<PathBuf>,
 }
 
 impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for ReviewTabAdmission {
+    fn candidate_git_dirs(&self) -> Result<Option<Vec<String>>, Error> {
+        match self.selected_common.as_deref() {
+            Some(path) => Ok(Some(vec![
+                path.to_str()
+                    .ok_or_else(|| Error::Validation {
+                        reason: REPOSITORY_PATH_INVALID.to_owned(),
+                    })?
+                    .to_owned(),
+            ])),
+            None => Ok(None),
+        }
+    }
+
     fn worktree(&self, git_dir: &Path) -> Result<Option<String>, Error> {
         match self.scope.admitted_worktree_for_common_directory(git_dir) {
             Ok(path) => Ok(Some(
@@ -842,6 +901,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                 .map_err(failure_to_error)?;
             let store = Arc::clone(&self.store);
             let scope = Arc::clone(&self.scope);
+            let selected_common = self.selected_common.clone();
             let outcome = local
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
@@ -858,7 +918,11 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                     let outcome = gitvane_core::stack_journal::block_on(
                         gitvane_core::repository_provider_links::persist_review_tab_link(
                             &store,
-                            &ReviewTabAdmission { scope, store: Arc::clone(&store) },
+                            &ReviewTabAdmission {
+                                scope,
+                                store: Arc::clone(&store),
+                                selected_common,
+                            },
                             repository,
                             provider_repository,
                             expected_link,
@@ -888,8 +952,20 @@ pub async fn resolve_review_tab_repository(
     identity: &gitvane_core::review_drafts::ConnectedAccountIdentity,
     connection_id: &str,
     remote_id: &str,
+    selected: Option<&Path>,
 ) -> Result<Output, Failure> {
-    resolve_review_tab_repository_scoped(sql, identity, connection_id, remote_id, None).await
+    let selected = selected
+        .map(|path| -> Result<SelectedRepository, Failure> {
+            Ok(SelectedRepository {
+                path: path.to_path_buf(),
+                common: git_engine::repository_identity(path.to_str().ok_or_else(|| {
+                    Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
+                })?)?,
+            })
+        })
+        .transpose()?;
+    resolve_review_tab_repository_scoped(sql, identity, connection_id, remote_id, selected.as_ref())
+        .await
 }
 
 async fn resolve_review_tab_repository_scoped(
@@ -897,15 +973,20 @@ async fn resolve_review_tab_repository_scoped(
     identity: &gitvane_core::review_drafts::ConnectedAccountIdentity,
     connection_id: &str,
     remote_id: &str,
-    selected: Option<&Path>,
+    selected: Option<&SelectedRepository>,
 ) -> Result<Output, Failure> {
     let scope = Arc::new(RepositoryScope::default());
-    let grants = store::load_authorized_repositories(sql, store::DurableGrantee::Gui)?;
-    for grant in grants.grants {
-        if selected.is_some_and(|common| common.to_str() != Some(grant.identity.as_str())) {
-            continue;
+    if let Some(selected) = selected {
+        scope.grant_repository_identity(
+            repository_identity_from_directory(&selected.path)?,
+            &selected.path,
+            GrantSource::HostConfiguration,
+        )?;
+    } else {
+        let grants = store::load_authorized_repositories(sql, store::DurableGrantee::Gui)?;
+        for grant in grants.grants {
+            scope.restore_repository_grant(&grant.identity, Path::new(&grant.canonical_path))?;
         }
-        scope.restore_repository_grant(&grant.identity, Path::new(&grant.canonical_path))?;
     }
     let (local_repository_id, canonical_git_dir, recoveries) =
         gitvane_core::repository_provider_links::resolve_review_tab_repository_impl(
@@ -913,7 +994,11 @@ async fn resolve_review_tab_repository_scoped(
             identity,
             connection_id,
             remote_id,
-            ReviewTabAdmission { scope: Arc::clone(&scope), store: Arc::clone(sql) },
+            ReviewTabAdmission {
+                scope: Arc::clone(&scope),
+                store: Arc::clone(sql),
+                selected_common: selected.map(|selected| selected.common.clone()),
+            },
         )
         .await?;
     let path = scope.admitted_worktree_for_common_directory(Path::new(&canonical_git_dir))?;

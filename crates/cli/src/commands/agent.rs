@@ -435,7 +435,8 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         | RunCommand::Artifact { .. }
         | RunCommand::Author { .. }
         | RunCommand::Session { .. }
-        | RunCommand::Owners { .. } => return Err(remote_unavailable()),
+        | RunCommand::Owners { .. }
+        | RunCommand::OwnerField { .. } => return Err(remote_unavailable()),
     };
     match target.agent_run(operation).await? {
         AgentRunResult::Run(run) => run_output(name, &run),

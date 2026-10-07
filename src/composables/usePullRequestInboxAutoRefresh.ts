@@ -32,12 +32,21 @@ export function usePullRequestInboxAutoRefresh(): void {
     const reload = (async (): Promise<void> => {
       do {
         reloadAgain = false
+        const repository = dashboard.activeView === null && dashboard.loadState === 'ready' ? dashboard.repository : null
+        const previousItems = repository === null ? null : JSON.stringify(dashboard.items)
         const updates = [store.load()]
         if (views.providerAccountId !== null) updates.push(views.refreshMatchCounts())
         if (dashboard.activeView !== null || dashboard.repository !== null) updates.push(dashboard.reload())
         const settled = await Promise.allSettled(updates)
         const failed = settled.find((result) => result.status === 'rejected')
         if (failed?.status === 'rejected' && (!reloadAgain || !alive)) throw failed.reason
+        const currentRepository = dashboard.repository
+        if (repository !== null && currentRepository !== null
+          && currentRepository.connectionId === repository.connectionId
+          && currentRepository.remoteId === repository.remoteId && dashboard.activeView === null
+          && dashboard.loadState === 'ready' && previousItems !== JSON.stringify(dashboard.items)) {
+          void dashboard.autoRefresh(true)
+        }
       } while (reloadAgain && alive)
     })()
     reloadPromise = reload
@@ -65,7 +74,6 @@ export function usePullRequestInboxAutoRefresh(): void {
       store.pollIntervalMs = delayMs
       dashboard.providerPollIntervalMs = delayMs
       if (alive && outcome.changed) {
-        if (dashboard.repository !== null) dashboard.onInboxChanged([dashboard.repository.connectionId])
         await reloadChangedCache()
       }
       else if (alive && !outcome.changed) await store.load()
@@ -90,7 +98,6 @@ export function usePullRequestInboxAutoRefresh(): void {
       void listen<unknown>(PR_INBOX_CHANGED_EVENT, (event) => {
         if (!alive) return
         if (!isPrInboxChangedEvent(event.payload)) { store.error = PR_INBOX_COPY.invalidPayload; return }
-        dashboard.onInboxChanged(event.payload.connectionIds)
         void reloadChangedCache().catch(() => {
           if (alive) store.error = PR_INBOX_COPY.pollFailed
         })

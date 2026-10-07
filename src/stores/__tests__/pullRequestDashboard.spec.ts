@@ -444,7 +444,7 @@ describe('pull request dashboard store', () => {
     expect(store.lastSyncSummary).toBeNull()
   })
 
-  it('coalesces inbox, post-fetch and manual triggers into one background sync', async () => {
+  it('coalesces post-fetch and manual triggers into one background sync', async () => {
     api.listCachedPullRequests.mockResolvedValue(page())
     let finish!: (value: unknown) => void
     api.syncPullRequests.mockImplementation(() => new Promise(resolve => { finish = resolve }))
@@ -452,10 +452,8 @@ describe('pull request dashboard store', () => {
     store.setRepository(repository, '/repo')
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
-    store.onInboxChanged([otherRepository.connectionId + '-other'])
     store.onRemoteTransport('/repo', 'git@github.com:group/other.git')
     expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
-    store.onInboxChanged([repository.connectionId])
     store.onRemoteTransport('/repo', 'git@github.com:group/project.git')
     const manual = store.refresh()
     expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
@@ -466,28 +464,30 @@ describe('pull request dashboard store', () => {
     expect(useBackgroundTasksStore().tasks).toHaveLength(0)
   })
 
-  it('backs off an automatic sync failure even when another inbox change arrives', async () => {
+  it('starts an empty cache automatically and backs off transport failures', async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
-      api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) } }))
-      api.syncPullRequests.mockRejectedValueOnce(new api.PullRequestApiError({ code: 'provider', message: 'rate limited' }))
+      api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'offline' } }))
+      api.syncPullRequests.mockRejectedValueOnce(new api.PullRequestApiError({ code: 'transport', message: 'offline' }))
       api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
       const store = usePullRequestDashboardStore()
       store.setRepository(repository)
       await Promise.resolve()
       await Promise.resolve()
       expect(store.loadState).toBe('ready')
+      expect(store.nextAutomaticSyncAt()).toBe(Date.now())
 
-      await store.autoRefresh(true)
+      await store.autoRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
-      store.onInboxChanged([repository.connectionId])
+      expect(store.nextAutomaticSyncAt()).toBe(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
+      await store.autoRefresh()
       await Promise.resolve()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
       expect(useBackgroundTasksStore().failures.map(task => task.kind)).toEqual(['pr-sync'])
       expect(useToastStore().items).toHaveLength(0)
       vi.setSystemTime(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
-      await store.autoRefresh(true)
+      await store.autoRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
     } finally { vi.useRealTimers() }

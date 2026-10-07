@@ -83,6 +83,8 @@ export interface PullRequestDashboardState {
   generation: number
   syncRequestId: number
   providerPollIntervalMs: number
+  initialSyncPending: boolean
+  initialSyncChecked: boolean
   lastSyncStartedAt: Record<string, number>
   retryAfterAt: Record<string, number>
 }
@@ -138,6 +140,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     generation: 0,
     syncRequestId: 0,
     providerPollIntervalMs: PR_AUTO_SYNC.minimumIntervalMs,
+    initialSyncPending: false,
+    initialSyncChecked: false,
     lastSyncStartedAt: {},
     retryAfterAt: {},
   }),
@@ -173,6 +177,10 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       if (!sameRepository) this.syncRequestId++
       this.repository = repository
       this.repoPath = repoPath
+      if (!sameRepository) {
+        this.initialSyncPending = false
+        this.initialSyncChecked = false
+      }
       this.viewRows = []
       this.items = []
       this.page = 0
@@ -188,6 +196,27 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         this.lastSyncSummary = null
       }
       void this.reload()
+    },
+    clearRepository(): void {
+      this.generation++
+      this.syncRequestId++
+      this.repository = null
+      this.repoPath = null
+      this.activeView = null
+      this.items = []
+      this.viewRows = []
+      this.freshness = null
+      this.page = 0
+      this.hasMore = false
+      this.truncated = false
+      this.loadState = 'idle'
+      this.listError = null
+      this.syncState = 'idle'
+      this.syncError = null
+      this.lastSyncSummary = null
+      this.initialSyncPending = false
+      this.initialSyncChecked = false
+      this.selectedIndex = 0
     },
     setFilter(filter: PrFilterPillId): void {
       if (this.filter === filter && this.activeView === null && useSavedPrViewsStore().selectedViewId === null) return
@@ -268,6 +297,12 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         if (generation !== this.generation) return
         this.items = page === 0 ? response.items : [...this.items, ...response.items]
         this.freshness = response.freshness
+        if (page === 0 && !this.initialSyncChecked) {
+          const fetchedAt = fetchedAtMs(response.freshness)
+          this.initialSyncPending = response.freshness.kind !== 'fresh'
+            || (fetchedAt !== null && fetchedAt + this.pollIntervalMs() <= Date.now())
+          this.initialSyncChecked = true
+        }
         if (response.freshness.kind === 'stale' && response.freshness.reason === 'rateLimited') {
           const key = repositoryKey(repository)
           if (this.retryAfterAt[key] === undefined && this.lastSyncStartedAt[key] === undefined) {
@@ -313,28 +348,19 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     },
     nextAutomaticSyncAt(): number | null {
       const repository = this.repository
-      if (repository === null || this.loadState !== 'ready' || this.freshness?.kind === 'offline'
+      if (repository === null || this.loadState !== 'ready' || this.syncState === 'syncing' || !this.initialSyncPending
         || this.lastSyncSummary?.kind === 'unsupported') return null
       const key = repositoryKey(repository)
       const now = Date.now()
-      const lastAttempt = this.lastSyncStartedAt[key]
-      const fetchedAt = fetchedAtMs(this.freshness)
-      const interval = this.pollIntervalMs()
-      let due = fetchedAt === null ? now : fetchedAt + interval
-      if (this.freshness?.kind === 'stale') due = now
-      if (lastAttempt !== undefined) due = lastAttempt + interval
-      return Math.max(due, this.retryAfterAt[key] ?? 0)
+      return Math.max(now, this.retryAfterAt[key] ?? 0)
     },
     autoRefresh(force = false): Promise<void> {
       const repository = this.repository
-      if (repository === null || this.loadState !== 'ready' || this.freshness?.kind === 'offline') return Promise.resolve()
+      if (repository === null || this.loadState !== 'ready') return Promise.resolve()
       const key = repositoryKey(repository)
       const due = this.nextAutomaticSyncAt()
-      if (due === null || Date.now() < (this.retryAfterAt[key] ?? 0) || (!force && Date.now() < due)) return Promise.resolve()
+      if (Date.now() < (this.retryAfterAt[key] ?? 0) || (!force && (due === null || Date.now() < due))) return Promise.resolve()
       return this.refresh(true)
-    },
-    onInboxChanged(connectionIds: readonly string[]): void {
-      if (this.repository !== null && connectionIds.includes(this.repository.connectionId)) void this.autoRefresh(true)
     },
     onRemoteTransport(repoPath: string, remoteUrl: string): void {
       const repository = this.repository
@@ -370,8 +396,9 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           )
           if (requestId !== this.syncRequestId) return
           this.lastSyncSummary = summary
+          this.initialSyncPending = summary.kind === 'synced' && summary.status === 'failed'
           await Promise.all([this.reload(), useSavedPrViewsStore().refreshMatchCounts()])
-          if (this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited') {
+          if (this.initialSyncPending || (this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited')) {
             this.retryAfterAt[key] = Date.now() + PR_AUTO_SYNC.failureBackoffMs
           } else delete this.retryAfterAt[key]
         } catch (reason: unknown) {

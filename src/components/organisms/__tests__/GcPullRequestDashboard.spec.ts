@@ -59,10 +59,10 @@ function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
   return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }, providerAccountId: 'account-1', needsFactRefresh: false, ...overrides }
 }
 
-function mountDashboard() {
+function mountDashboard(repoPath: string | null = null) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = mount(GcPullRequestDashboard, { props: { repository }, global: { plugins: [pinia] } })
+  const wrapper = mount(GcPullRequestDashboard, { props: { repository, repoPath }, global: { plugins: [pinia] } })
   return { wrapper, store: usePullRequestDashboardStore(pinia) }
 }
 
@@ -231,7 +231,7 @@ describe('GcPullRequestDashboard', () => {
     expect(wrapper.find('[data-pr-id]').exists()).toBe(true)
   })
 
-  it('syncs one stale repository on open and waits for the provider interval before the next timer', async () => {
+  it('syncs a stale repository once without repeating full syncs at the poll interval', async () => {
     vi.useFakeTimers()
     const now = new Date('2026-10-07T10:00:00Z')
     vi.setSystemTime(now)
@@ -248,17 +248,16 @@ describe('GcPullRequestDashboard', () => {
     await vi.advanceTimersByTimeAsync(interval - 1)
     expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
-    expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
-  it('syncs once on focus after the provider interval and ignores an early focus', async () => {
+  it('does not start a full sync on focus when a fresh cache has no repository change', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
     let visibility: 'visible' | 'hidden' = 'visible'
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
     api.listCachedPullRequests.mockResolvedValue(page())
-    api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
     const { wrapper } = mountDashboard()
     await flushPromises()
     window.dispatchEvent(new Event('focus'))
@@ -269,9 +268,54 @@ describe('GcPullRequestDashboard', () => {
     visibility = 'visible'
     window.dispatchEvent(new Event('focus'))
     await flushPromises()
-    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
     window.dispatchEvent(new Event('focus'))
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
+    wrapper.unmount()
+  })
+
+  it('starts the first sync for an empty cache on focus', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
+    api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'offline' } }))
+    api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
+    const { wrapper, store } = mountDashboard()
+    await flushPromises()
+    expect(store.loadState).toBe('ready')
+
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+
     expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
     wrapper.unmount()
+  })
+
+  it('starts the first sync for an empty cache on the timer', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
+    api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'offline' } }))
+    api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
+    const { wrapper, store } = mountDashboard()
+    await flushPromises()
+    expect(store.loadState).toBe('ready')
+
+    await vi.advanceTimersByTimeAsync(PR_AUTO_SYNC.initialDelayMs)
+
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('deactivates the repository on unmount so later triggers cannot sync the closed tab', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const { wrapper, store } = mountDashboard('/repo')
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    wrapper.unmount()
+    await store.autoRefresh(true)
+    store.onRemoteTransport('/repo', 'git@github.com:group/project.git')
+
+    expect(store.repository).toBeNull()
+    expect(store.loadState).toBe('idle')
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
   })
 })

@@ -19,6 +19,7 @@ const tauri = vi.hoisted(() => ({
   unlisten: vi.fn(),
 }))
 const mockCommands = vi.hoisted(() => ({ pollPullRequestInbox: vi.fn() }))
+const dashboardApi = vi.hoisted(() => ({ listCachedPullRequests: vi.fn(), syncPullRequests: vi.fn() }))
 
 vi.mock('@tauri-apps/api/core', async (importOriginal) => ({ ...(await importOriginal<typeof import('@tauri-apps/api/core')>()), isTauri: tauri.isTauri }))
 vi.mock('@tauri-apps/api/event', async (importOriginal) => ({ ...(await importOriginal<typeof import('@tauri-apps/api/event')>()), listen: tauri.listen }))
@@ -26,6 +27,7 @@ vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
   return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
 })
+vi.mock('@/api/pullRequests', () => ({ PullRequestApiError: class PullRequestApiError extends Error {}, ...dashboardApi }))
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const SECONDS_ABOVE_FLOOR = 120
@@ -46,6 +48,12 @@ beforeEach(() => {
     return tauri.unlisten
   })
   mockCommands.pollPullRequestInbox.mockReset().mockResolvedValue(ok({ changed: false, nextPollAfterSeconds: PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond }))
+  dashboardApi.listCachedPullRequests.mockReset().mockResolvedValue({
+    items: [], page: 0, limit: 50, returned: 0, truncated: false,
+    freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_INBOX_POLL.millisecondsPerSecond) },
+    providerAccountId: 'account-1', needsFactRefresh: false,
+  })
+  dashboardApi.syncPullRequests.mockReset().mockResolvedValue({ kind: 'unsupported' })
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); vi.useRealTimers() })
 
@@ -257,18 +265,31 @@ describe('pull request inbox auto refresh', () => {
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
 
-  it('forwards a changed provider connection to the repository sync once', async () => {
+  it('ignores same-account inbox changes until the open repository cache changes', async () => {
     tauri.isTauri.mockReturnValue(true)
     const { pinia } = await setup()
     const dashboard = usePullRequestDashboardStore(pinia)
-    dashboard.repository = { connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true }
-    vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
-    const autoRefresh = vi.spyOn(dashboard, 'autoRefresh').mockResolvedValue(undefined)
+    dashboard.setRepository({ connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true })
+    await flushPromises()
+    expect(dashboard.loadState).toBe('ready')
 
-    emitChanged({ connectionIds: ['github|another-account'] })
-    expect(autoRefresh).toHaveBeenCalledTimes(0)
     emitChanged({ connectionIds: ['github|account-1'] })
-    expect(autoRefresh).toHaveBeenCalledTimes(1)
+    await flushPromises()
+    expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(0)
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(0)
+
+    dashboardApi.listCachedPullRequests.mockResolvedValue({
+      items: [{ id: 'repo-pr', providerRepositoryId: 'repo-42', remotePullRequestId: '1', number: 1,
+        title: 'Updated PR', state: 'open', headOid: 'a'.repeat(40), fetchedAt: 1_700_000_000,
+        baseOid: null, author: 'octocat', labels: [], reviewDecision: null, providerUpdatedAt: 1_700_000_000 }],
+      page: 0, limit: 50, returned: 1, truncated: false,
+      freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_INBOX_POLL.millisecondsPerSecond) },
+      providerAccountId: 'account-1', needsFactRefresh: false,
+    })
+    emitChanged({ connectionIds: ['github|account-1'] })
+    await flushPromises()
+    expect(dashboardApi.syncPullRequests).toHaveBeenCalledTimes(1)
   })
 
   it('reloads the selected view and count when a changed poll has no event listener', async () => {

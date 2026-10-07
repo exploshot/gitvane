@@ -45,7 +45,7 @@ function scheduleAutomaticSync(): void {
   syncTimer = setTimeout(() => { syncTimer = undefined; void store.autoRefresh(); scheduleAutomaticSync() }, delay)
 }
 
-watch(() => [store.repository, store.loadState, store.freshness, store.lastSyncStartedAt, store.retryAfterAt, store.providerPollIntervalMs], scheduleAutomaticSync, { deep: true, flush: 'sync' })
+watch(() => [store.repository, store.loadState, store.freshness, store.syncState, store.initialSyncPending, store.retryAfterAt, store.providerPollIntervalMs], scheduleAutomaticSync, { deep: true, flush: 'sync' })
 
 function onFocus(): void { if (document.visibilityState !== 'hidden') void store.autoRefresh() }
 function onVisibility(): void { scheduleAutomaticSync(); onFocus() }
@@ -60,6 +60,7 @@ onBeforeUnmount(() => {
   if (syncTimer !== undefined) clearTimeout(syncTimer)
   window.removeEventListener('focus', onFocus)
   document.removeEventListener('visibilitychange', onVisibility)
+  store.clearRepository()
 })
 watch(activeView, (view) => {
   if (view === null) return

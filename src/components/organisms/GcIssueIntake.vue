@@ -382,6 +382,13 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
         reportFailure(request.connectionId, outcome.data.reason)
       }
     }
+    if (refresh) {
+      for (const issue of trackerIssues.value) {
+        if (reportedFailures.has(issue.connectionId) && !found.has(`${issue.connectionId}:${issue.issueId}`)) {
+          found.set(`${issue.connectionId}:${issue.issueId}`, issue)
+        }
+      }
+    }
     if (!failed || found.size > 0) trackerIssues.value = [...found.values()]
     trackerOffsets.value = offsets
     trackerPages.value = pages
@@ -608,13 +615,14 @@ async function startWork(id: string, title: string): Promise<void> {
     const branchName = issueWorkBranchName(id, slug)
     if (branchName === null) { toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed, details: copy.invalidIssueId }); return }
     const result = await commands.createBranch(path, { branchName, startPoint: ISSUE_WORK_START_POINT })
-    if (owner !== generation || path !== props.repoPath) return
+    if (owner !== generation || path !== props.repoPath || !active) return
     if (result.status === 'error') { toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed }); return }
     toasts.show({ key: `issue-branch:${path}`, kind: 'success', message: copy.branchCreated })
     mentionRequest += 1
     mentioned.value = new Set([...mentioned.value, ...parseIssueReferences(branchName).map(reference => reference.issueId)])
     void loadMentionedIssues(path, owner)
     await useRepositoryStore().refreshRepository()
+    if (owner !== generation || path !== props.repoPath || !active) return
     refresh()
   } catch {
     if (owner === generation && path === props.repoPath) {
@@ -835,6 +843,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
           <div v-else-if="state.kind === 'error'" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
           <div v-if="loadError" role="status"><GcEmptyState icon="failed" :line="copy.loadFailed" /></div>
           <div v-if="trackerError" role="status"><GcEmptyState icon="warning" :line="copy.trackerFailed" :detail="trackerError" /></div>
+          <p v-if="repoPath !== null && (state.kind === 'ready' || trackerBindings.length > 0) && issueState === ISSUE_STATE_IDS.closed && (source === ISSUE_SOURCE_IDS.all || source === ISSUE_SOURCE_IDS.youtrack)" role="note" class="issue-notice">{{ copy.closedLimited }}</p>
           <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>
           <ul v-if="displayIssues.length" ref="listElement" class="issue-rows" role="listbox" :aria-label="copy.title">
             <li v-for="(entry, index) in displayIssues" :key="entry.key" :data-source="entry.source" :data-issue-key="entry.key"
@@ -865,7 +874,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
             </li>
           </ul>
           <GcEmptyState v-else-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && trackerError === null && nextCursor === null"
-            icon="search" :line="visibleIssues.length || issueState !== ISSUE_STATE_IDS.open ? copy.noResults : copy.empty" :detail="issueState === ISSUE_STATE_IDS.closed && source === ISSUE_SOURCE_IDS.youtrack ? copy.closedLimited : undefined" />
+            icon="search" :line="visibleIssues.length || issueState !== ISSUE_STATE_IDS.open ? copy.noResults : copy.empty" />
           <div v-if="state.kind === 'ready' && (issues.length || history.length || nextCursor !== null)" class="pages">
             <button type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</button>
             <button type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</button>

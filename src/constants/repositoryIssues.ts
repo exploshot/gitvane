@@ -65,7 +65,7 @@ export const REPOSITORY_ISSUES_COPY = {
   branches: 'Linked branches', linkedIssues: 'Linked issues', noDescription: 'No description available.',
   noBranches: 'No linked branches.', noComments: 'Comments unavailable', noLinkedPullRequests: 'No matching open review tabs.', noUpdated: '—',
   noPriority: '—', noAssignee: 'Unassigned', noAssigneeInitials: '?', noResults: 'No issues match these filters.',
-  closedLimited: 'Closed issues are shown when referenced by a branch.',
+  closedLimited: 'Only branch-referenced closed YouTrack issues are listed.',
   contextActions: 'Issue actions', dismissDetails: 'Close issue details',
   shortcutHint: '↑/↓ select · Enter details · S start work · O open in provider · Esc close',
 } as const

@@ -41,6 +41,7 @@ const SECOND_TRANSITION_SEQUENCE: u64 = 3;
 const MIGRATION_READ_LIMIT: u32 = 10;
 const FIRST_MIGRATION_RUN_SEED: u8 = 1;
 const SECOND_MIGRATION_RUN_SEED: u8 = 2;
+const ADMISSION_ORDER_SEEDS: [u8; 3] = [3, 1, 2];
 const FIRST_MIGRATION_CREATED_AT_MS: i64 = 10;
 const SECOND_MIGRATION_CREATED_AT_MS: i64 = 20;
 const PRE_SOURCE_WORKTREE_RUN_INSERT: &str = "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
@@ -194,6 +195,23 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
         owner_instance_id: None,
         ended_at_ms: None,
     }
+}
+
+#[test]
+fn queued_runs_follow_durable_admission_order_when_timestamps_tie() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let created_at_ms = FIRST_MIGRATION_CREATED_AT_MS;
+    for seed in ADMISSION_ORDER_SEEDS {
+        AgentRunRepository::insert(&mut connection, &record(seed, REPOSITORY, created_at_ms))
+            .expect("insert queued run");
+    }
+    let queued = AgentRunRepository::list_queued_in_admission_order(&mut connection)
+        .expect("queued admission order");
+    assert_eq!(queued.len(), ADMISSION_ORDER_SEEDS.len());
+    let actual = queued.iter().map(|record| record.run.run_id).collect::<Vec<_>>();
+    let expected = ADMISSION_ORDER_SEEDS.map(|seed| AgentRunId::from_bytes([seed; 16]));
+    assert_eq!(actual, expected);
 }
 
 #[test]

@@ -898,6 +898,20 @@ impl AgentRunRepository {
         page_records(rows, limit)
     }
 
+    pub fn list_queued_in_admission_order(
+        connection: &mut SqliteConnection,
+    ) -> Result<Vec<AgentRunRecord>> {
+        let rows: Vec<DbAgentRun> = agent_runs::table
+            .inner_join(agent_run_steps::table)
+            .filter(agent_runs::state.eq(encode(&RunState::Queued)?))
+            .filter(agent_run_steps::sequence.eq(positive_i64(FIRST_STEP_SEQUENCE)?))
+            .order(agent_run_steps::event_sequence.asc())
+            .select(agent_runs::all_columns)
+            .load(connection)
+            .map_err(|_| persistence())?;
+        rows.into_iter().map(DbAgentRun::into_record).collect()
+    }
+
     pub fn steps_since(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
@@ -1128,6 +1142,12 @@ impl SqlStore {
         })
         .await
         .map_err(typed_store_error)
+    }
+
+    pub async fn list_queued_agent_runs_in_admission_order(&self) -> Result<Vec<AgentRunRecord>> {
+        self.call(AgentRunRepository::list_queued_in_admission_order)
+            .await
+            .map_err(typed_store_error)
     }
 
     pub async fn list_agent_run_steps(

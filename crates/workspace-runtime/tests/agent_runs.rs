@@ -4763,6 +4763,49 @@ async fn absent_and_unknown_launch_profiles_refuse_without_a_run_row() {
 }
 
 #[tokio::test]
+async fn first_reconciliation_blocks_handleless_active_states_with_live_owner() {
+    for (state, transition) in [
+        (RunState::Running, None),
+        (RunState::Pausing, Some(RunTransition::PauseRequested)),
+        (RunState::Cancelling, Some(RunTransition::CancelRequested)),
+    ] {
+        let fixture = live_fixture().await;
+        let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
+        assert_eq!(started.state, RunState::Running);
+        if let Some(transition) = transition {
+            let current = fixture.store.get_agent_run(started.run_id).await.expect("running row");
+            let (next, step) = apply_run_transition(&current, &transition, started.updated_at_ms)
+                .expect("active transition");
+            fixture
+                .store
+                .transition_agent_run(started.run_id, current.run.revision, next, step)
+                .await
+                .expect("persist active state");
+        }
+        let restarted = RunServices::new(
+            Arc::clone(&fixture.scope),
+            Arc::clone(&fixture.store),
+            fixture.scheduler.clone(),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("restart leases"),
+            ),
+            DEFAULT_RUN_CAPACITY,
+            process_config(PROCESS_ARGUMENT),
+        )
+        .expect("restarted services");
+        let before = fixture.store.get_agent_run(started.run_id).await.expect("active row");
+        assert_eq!(before.run.state, state);
+        let report = restarted.reconcile().await.expect("first reconciliation");
+        assert_eq!(report.examined, 1);
+        assert_eq!(report.blocked, 1);
+        let blocked = fixture.store.get_agent_run(started.run_id).await.expect("blocked row");
+        assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+        assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+    }
+}
+
+#[tokio::test]
 async fn lost_handle_with_unknown_liveness_stays_blocked() {
     let fixture = live_fixture().await;
     let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");

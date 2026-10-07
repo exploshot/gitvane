@@ -11,7 +11,10 @@ use agents::{
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use git_engine::AgentWorktreeIdentity;
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, WorkerError,
+    WorkerProcessWaitError,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunGroupId,
     RunKind, RunState, WorktreeDisposition, WorktreeId,
@@ -19,6 +22,7 @@ use shared_types::agent_runtime::{
 use shared_types::microvm::{
     EventBytes, GuestExit, MAX_SESSION_EVENT_BYTES, SessionEvent, TeardownReport,
 };
+use shared_types::remote_workers::WorkerOutcome;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -59,6 +63,7 @@ const RECOVERY_WAIT: Duration = Duration::from_secs(10);
 const REUSED_PID_SCRIPT: &str = "/bin/cat >/dev/null; /bin/sleep 30";
 const UNRELATED_SLEEP_SECONDS: &str = "30";
 const STALE_PROCESS_START_TIME: u64 = 1;
+const LEADER_EXIT_CODE: u8 = 0;
 const REPLACE_PROCESS_IDENTITY: &str = "UPDATE agent_run_process_identity SET identity_json = ? WHERE run_id = ? AND attempt = ? AND fence = ?";
 
 async fn prepare_direct_run(store: &SqlStore, context: &RunContext) {
@@ -590,6 +595,62 @@ async fn direct_runner_reused_pid_with_different_start_time_proves_old_attempt_s
         assert!(unrelated.try_wait().expect("unrelated status").is_none());
         unrelated.kill().expect("stop unrelated process");
         unrelated.wait().expect("reap unrelated process");
+        runner.stop(&handle).await.expect("stop direct run");
+    })
+    .await
+    .expect("recovery deadline");
+}
+
+#[tokio::test]
+async fn wait_error_with_leader_outcome_retains_live_process_identity() {
+    tokio::time::timeout(RECOVERY_WAIT, async {
+        let directory = tempfile::tempdir().expect("worktree");
+        let path = directory.path().canonicalize().expect("canonical worktree");
+        let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+        let service = Arc::new(
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("lease service"),
+        );
+        let mut context = context(&path, FIRST_INPUT, 8);
+        context.worktree_handle =
+            service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
+        context.required_isolation = IsolationClass::DirectProcess;
+        context.launch.profile = Arc::new(
+            WorkerProcessProfile::new(
+                PathBuf::from(EXECUTABLE),
+                vec![SHELL_COMMAND.into(), REUSED_PID_SCRIPT.into()],
+                Vec::new(),
+            )
+            .expect("profile"),
+        );
+        prepare_direct_run(&store, &context).await;
+        let run_id = context.run_id;
+        let attempt = context.attempt;
+        let fence = context.lease_fence;
+        let runner = DirectProcessRunner::new(service, Arc::clone(&store));
+        let handle = runner.start(context).await.expect("direct run");
+        let result = runner
+            .observe_wait_for_test(
+                run_id,
+                attempt,
+                fence,
+                Err(WorkerProcessWaitError {
+                    outcome: Some(WorkerOutcome::Exited { code: LEADER_EXIT_CODE }),
+                    error: WorkerError::Cancelled,
+                }),
+            )
+            .await;
+        assert_eq!(result, RunnerLiveness::Unknown);
+        let recorded = store
+            .get_agent_run_process_identity(run_id, attempt, fence.get())
+            .await
+            .expect("process identity lookup")
+            .expect("persisted identity");
+        assert!(!recorded.observed_exit);
+        assert!(recorded.identity_json.is_some());
+        assert!(
+            runner.recover_lost(run_id, attempt, fence).await.expect("live group probe").is_none()
+        );
         runner.stop(&handle).await.expect("stop direct run");
     })
     .await

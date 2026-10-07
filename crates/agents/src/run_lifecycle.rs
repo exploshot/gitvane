@@ -16,7 +16,7 @@ use git_engine::{
 };
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, LeaseError, MicroVmRefusal, MicroVmStage, Result,
-    WorkerError,
+    WorkerError, WorkerProcessWaitError,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
@@ -674,6 +674,38 @@ impl DirectProcessRunner {
         self.fail_start_after_exit = true;
         self
     }
+
+    #[cfg(feature = "test-support")]
+    pub async fn observe_wait_for_test(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+        result: std::result::Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>>,
+    ) -> RunnerLiveness {
+        observe_direct_process_wait(self.store.as_ref(), run_id, attempt, fence, result).await
+    }
+}
+
+async fn observe_direct_process_wait(
+    store: &SqlStore,
+    run_id: AgentRunId,
+    attempt: RunAttempt,
+    fence: RepositoryLeaseFence,
+    result: std::result::Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>>,
+) -> RunnerLiveness {
+    let settled = match result {
+        Ok(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
+        Ok(outcome) => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
+        Err(_) => RunnerLiveness::Unknown,
+    };
+    if matches!(settled, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced) {
+        if let Err(error) = store.record_agent_run_process_exit(run_id, attempt, fence.get()).await
+        {
+            eprintln!("agent run exit proof unavailable: {error}");
+        }
+    }
+    settled
 }
 
 impl AgentRunner for DirectProcessRunner {
@@ -780,27 +812,14 @@ impl AgentRunner for DirectProcessRunner {
             let (_publication_sender, publication) = watch::channel(PublicationState::Inactive);
             let monitored = Arc::clone(&process);
             tokio::spawn(async move {
-                let settled = match monitored.wait().await {
-                    Ok(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
-                    Ok(outcome) => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
-                    Err(error) if matches!(&error.error, WorkerError::Cancelled) => {
-                        match error.outcome {
-                            Some(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
-                            Some(outcome) => {
-                                RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome))
-                            }
-                            None => RunnerLiveness::Unknown,
-                        }
-                    }
-                    Err(_) => RunnerLiveness::Unknown,
-                };
-                if matches!(settled, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced) {
-                    if let Err(error) =
-                        store.record_agent_run_process_exit(run_id, attempt, fence.get()).await
-                    {
-                        eprintln!("agent run exit proof unavailable: {error}");
-                    }
-                }
+                let settled = observe_direct_process_wait(
+                    store.as_ref(),
+                    run_id,
+                    attempt,
+                    fence,
+                    monitored.wait().await,
+                )
+                .await;
                 status.send_replace(settled);
             });
             Ok(RunHandle {

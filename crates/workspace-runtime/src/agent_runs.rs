@@ -3003,9 +3003,11 @@ impl RunServices {
                 if owner_live {
                     live_agents.insert(record.run.run_id);
                 }
-                let lost_local_handle = self.reconciled.load(Ordering::Acquire)
-                    && owner_live
-                    && record.run.state == RunState::Running
+                let lost_local_handle = owner_live
+                    && matches!(
+                        record.run.state,
+                        RunState::Running | RunState::Pausing | RunState::Cancelling
+                    )
                     && !self.live.lock().await.contains_key(&record.run.run_id);
                 let mut recovery_refused = false;
                 if !unavailable

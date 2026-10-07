@@ -1,14 +1,53 @@
 use crate::mutations::MutationOperation;
 use git_engine::{BranchCleanupCondition, MergeCleanupCandidate};
+use shared_errors::Error;
 use shared_errors::Result as SharedResult;
 use shared_types::{
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchWorktreeCleanliness,
-    MergeCleanup,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchRemovalOutcome,
+    BranchRemovalRequest, BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup,
 };
 use std::fmt;
 use std::future::Future;
+use std::path::Path;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+const MEASURE_OPERATION: &str = "measure_worktree_bytes";
+const WORKTREE_SIZE_OVERFLOW: &str = "worktree byte count exceeds u64";
+
+pub fn worktree_disk_bytes(path: &Path) -> SharedResult<u64> {
+    let mut pending = vec![path.to_path_buf()];
+    let mut bytes = 0_u64;
+    while let Some(current) = pending.pop() {
+        let metadata = match std::fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(Error::Worktree {
+                    operation: MEASURE_OPERATION,
+                    detail: format!("{}: {error}", current.display()),
+                });
+            }
+        };
+        if metadata.is_dir() {
+            for entry in std::fs::read_dir(&current).map_err(|error| Error::Worktree {
+                operation: MEASURE_OPERATION,
+                detail: format!("{}: {error}", current.display()),
+            })? {
+                let entry = entry.map_err(|error| Error::Worktree {
+                    operation: MEASURE_OPERATION,
+                    detail: format!("{}: {error}", current.display()),
+                })?;
+                pending.push(entry.path());
+            }
+        } else {
+            bytes = bytes.checked_add(metadata.len()).ok_or_else(|| Error::Worktree {
+                operation: MEASURE_OPERATION,
+                detail: WORKTREE_SIZE_OVERFLOW.to_owned(),
+            })?;
+        }
+    }
+    Ok(bytes)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchCleanupSkipReason {
@@ -78,6 +117,18 @@ pub fn classify(repo_path: &str, base_ref: &str) -> SharedResult<BranchHygieneRe
         base_ref,
         git_engine::BranchHygieneLimits::standard(),
     )
+}
+
+pub fn remove(
+    repo_path: &str,
+    base_ref: &str,
+    request: &BranchRemovalRequest,
+) -> SharedResult<BranchRemovalOutcome> {
+    git_engine::remove_branch_and_worktree(repo_path, base_ref, request)
+}
+
+pub fn undo(repo_path: &str, branch_name: &str) -> SharedResult<BranchRemovalUndo> {
+    git_engine::undo_branch_removal(repo_path, branch_name)
 }
 
 pub fn cleanup_plan(report: &BranchHygieneReport) -> Vec<BranchCleanupDecision> {
@@ -173,12 +224,6 @@ fn cleanup_decision(entry: &BranchHygieneEntry, base_ref_name: &str) -> BranchCl
         .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Dirty)
     {
         Some(BranchCleanupSkipReason::Dirty)
-    } else if entry
-        .worktrees
-        .iter()
-        .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Ignored)
-    {
-        Some(BranchCleanupSkipReason::Ignored)
     } else if entry.worktrees.iter().any(|worktree| {
         worktree.cleanliness == BranchWorktreeCleanliness::Unavailable && !worktree.prunable
     }) {

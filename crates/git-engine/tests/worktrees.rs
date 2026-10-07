@@ -76,6 +76,9 @@ const HEAD_FILE: &str = "HEAD";
 const CORRUPT_WORKTREE_HEAD: &str = "invalid head\n";
 const CHECKOUT_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
+const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+const STAGED_DELETE_FIXTURE_FILES: usize = 1000;
+const CONCURRENT_STAGED_WRITES: usize = 32;
 const DIFFERENT_WORKTREE_DIRECTORY: &str = "checkout-with-different-name";
 const SAVED_ADMIN_DIRECTORY: &str = "saved-registration";
 #[cfg(unix)]
@@ -533,6 +536,68 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
             .iter()
             .any(|entry| { entry.file_name().to_string_lossy().starts_with(ADMIN_STAGING_PREFIX) })
     );
+}
+
+#[test]
+fn prune_recovers_staged_removal_while_files_are_created() {
+    let fixture = build_fixture("prune-staged-removal");
+    let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}fixture"));
+    std::fs::create_dir(&staged).unwrap();
+    for index in 0..STAGED_DELETE_FIXTURE_FILES {
+        std::fs::write(staged.join(format!("file-{index}")), b"fixture").unwrap();
+    }
+    assert!(std::fs::read_dir(&staged).unwrap().count() > 1);
+    let admin_staged = fixture.repo.commondir().join(format!("{ADMIN_STAGING_PREFIX}fixture"));
+    std::fs::create_dir(&admin_staged).unwrap();
+    std::fs::write(admin_staged.join("HEAD"), b"fixture").unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(staged.file_name().unwrap());
+    std::fs::write(&marker, staged.to_str().unwrap()).unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn({
+        let staged = staged.clone();
+        move || {
+            for index in 0..CONCURRENT_STAGED_WRITES {
+                if std::fs::write(staged.join(format!("finder-{index}.DS_Store")), b"finder")
+                    .is_ok()
+                    && index == 0
+                {
+                    started_tx.send(()).unwrap();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    });
+    started_rx.recv().unwrap();
+
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+    writer.join().unwrap();
+
+    assert!(pruned.is_empty());
+    assert!(!staged.exists());
+    assert!(!admin_staged.exists());
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_recovers_legacy_finder_only_staging_directory() {
+    let fixture = build_fixture("prune-legacy-finder-staging");
+    let staged = fixture
+        .path
+        .parent()
+        .unwrap()
+        .join(format!("{CHECKOUT_STAGING_PREFIX}legacy-{}", process::id()));
+    let _cleanup = RemoveDirectory(staged.clone());
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(staged.join(".DS_Store"), b"finder").unwrap();
+    assert_eq!(std::fs::read_dir(&staged).unwrap().count(), 1);
+
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert!(pruned.is_empty());
+    assert!(!staged.exists());
 }
 
 #[test]

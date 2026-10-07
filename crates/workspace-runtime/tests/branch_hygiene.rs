@@ -352,7 +352,7 @@ fn cleanup_from_linked_checkout_skips_main_worktree_and_keeps_later_candidate() 
 }
 
 #[tokio::test]
-async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
+async fn ignored_only_landed_worktree_is_removed_by_hygiene_cleanup() {
     let root = tempfile::tempdir().unwrap();
     let repository_path = root.path().join("repository");
     let repository = git2::Repository::init(&repository_path).unwrap();
@@ -393,10 +393,11 @@ async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
     assert_eq!(topic.worktrees[0].cleanliness, BranchWorktreeCleanliness::Ignored);
     let plan = cleanup_plan(&report);
     assert!(!plan.is_empty());
-    assert!(plan.contains(&BranchCleanupDecision::Skip {
-        branch_name: "topic".to_owned(),
-        reason: BranchCleanupSkipReason::Ignored,
-    }));
+    assert!(plan.iter().any(|decision| matches!(decision, BranchCleanupDecision::Remove {
+        branch_name,
+        worktree_path: Some(path),
+        ..
+    } if branch_name == "topic" && path == worktree_path_text)));
     let dry = workspace_runtime::branch_hygiene::execute_cleanup(
         &report,
         true,
@@ -406,7 +407,7 @@ async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
     .await;
     assert!(dry.error.is_none());
     assert!(!dry.actions.is_empty());
-    assert!(dry.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "topic" && reason == &BranchCleanupSkipReason::Ignored)));
+    assert!(dry.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::WouldRemoveWorktree { worktree_path } if worktree_path == worktree_path_text)));
     assert!(ignored_path.is_file());
     assert!(repository.find_branch("topic", git2::BranchType::Local).is_ok());
 
@@ -425,6 +426,8 @@ async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
         &condition,
         git_engine::GitEnvironmentPolicy::HonourCaller,
     );
-    assert!(matches!(actual, Err(shared_errors::Error::WorktreeRemoveIgnored { count: 1, .. })));
-    assert!(ignored_path.is_file());
+    assert!(actual.is_ok(), "{actual:?}");
+    assert!(!ignored_path.exists());
+    assert!(!worktree_path.exists());
+    assert!(repository.find_branch("topic", git2::BranchType::Local).is_err());
 }

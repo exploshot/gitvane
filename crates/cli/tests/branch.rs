@@ -7,6 +7,7 @@ use std::process::Command;
 const FAST_FORWARD_BRANCH: &str = "topic";
 const FAST_FORWARD_TARGET: &str = "base";
 const FAST_FORWARD_MESSAGE: &str = "advance";
+const IGNORED_BUILD_BYTES: usize = 37;
 
 fn fast_forward_fixture() -> (common::Fixture, git2::Oid) {
     let fixture = common::repository();
@@ -434,6 +435,39 @@ fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
             .find_branch("landed-clean", BranchType::Local)
             .is_err()
     );
+}
+
+#[test]
+fn branch_hygiene_cleanup_removes_ignored_only_worktree_and_reports_reclaimed_bytes() {
+    let fixture = common::repository();
+    std::fs::write(fixture.repo.path().join("info/exclude"), "build-output/\n").unwrap();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-ignored", &head_commit, false).unwrap();
+    let worktree = fixture.temp.path().join("landed-ignored-worktree");
+    let worktree_text = worktree.to_str().unwrap();
+    let (add_exit, add_reply) =
+        json_in(&fixture.path, ["worktree", "add", worktree_text, "--branch", "landed-ignored"]);
+    assert_eq!(add_exit, 0, "{add_reply}");
+    let ignored = worktree.join("build-output");
+    std::fs::create_dir(&ignored).unwrap();
+    std::fs::write(ignored.join("artifact"), vec![b'x'; IGNORED_BUILD_BYTES]).unwrap();
+    let worktree_population = fixture.repo.worktrees().unwrap().len();
+    assert!(worktree_population >= 1);
+
+    let (exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(exit, 0, "{reply}");
+    let removed = reply["result"]["removed"].as_array().unwrap();
+    assert!(removed.len() >= 2);
+    assert!(removed.iter().any(|change| change["kind"] == "worktree"
+        && change["worktreePath"] == worktree_text
+        && change["bytesReclaimed"].as_u64().unwrap() >= IGNORED_BUILD_BYTES as u64));
+    assert!(
+        removed
+            .iter()
+            .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-ignored")
+    );
+    assert!(!worktree.exists());
+    assert!(fixture.repo.find_branch("landed-ignored", BranchType::Local).is_err());
 }
 
 #[test]

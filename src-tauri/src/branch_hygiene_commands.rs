@@ -14,7 +14,7 @@ pub async fn classify_branch_hygiene(
     base_ref: String,
 ) -> Result<BranchHygieneReport, IpcError> {
     run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
-        gitvane_core::branch_hygiene::classify(&path.to_string_lossy(), &base_ref)
+        workspace_runtime::branch_hygiene::classify(&path.to_string_lossy(), &base_ref)
     })
     .await
 }
@@ -28,7 +28,7 @@ pub async fn remove_branch_and_worktree(
 ) -> Result<BranchRemovalOutcome, IpcError> {
     run_custom_repository_mutation(repo_path, move |path, checkpoint| {
         checkpoint()?;
-        gitvane_core::branch_hygiene::remove(&path.to_string_lossy(), &base_ref, &request)
+        workspace_runtime::branch_hygiene::remove(&path.to_string_lossy(), &base_ref, &request)
     })
     .await
 }
@@ -41,7 +41,7 @@ pub async fn undo_branch_removal(
 ) -> Result<BranchRemovalUndo, IpcError> {
     run_custom_repository_mutation(repo_path, move |path, checkpoint| {
         checkpoint()?;
-        gitvane_core::branch_hygiene::undo(&path.to_string_lossy(), &branch_name)
+        workspace_runtime::branch_hygiene::undo(&path.to_string_lossy(), &branch_name)
     })
     .await
 }

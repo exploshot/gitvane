@@ -7,7 +7,11 @@ use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardRequest, BranchRenameRequest,
     BranchUpstreamRequest,
 };
-use workspace_runtime::branch_hygiene::{BranchCleanupAction, BranchCleanupSkipReason};
+use std::collections::HashMap;
+use std::path::Path;
+use workspace_runtime::branch_hygiene::{
+    BranchCleanupAction, BranchCleanupDecision, BranchCleanupSkipReason,
+};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -41,6 +45,8 @@ enum CleanupChange {
     Worktree {
         #[serde(rename = "worktreePath")]
         worktree_path: String,
+        #[serde(rename = "bytesReclaimed", skip_serializing_if = "Option::is_none")]
+        bytes_reclaimed: Option<u64>,
     },
     Branch {
         #[serde(rename = "branchName")]
@@ -71,6 +77,7 @@ impl HygieneCleanupResult {
         report: Option<shared_types::BranchHygieneReport>,
         report_error: Option<String>,
         actions: Vec<BranchCleanupAction>,
+        worktree_bytes: &HashMap<String, u64>,
     ) -> Self {
         let mut result = Self {
             removed: Vec::new(),
@@ -84,14 +91,15 @@ impl HygieneCleanupResult {
                 BranchCleanupAction::Skip { branch_name, reason } => {
                     result.skipped.push(CleanupSkip { branch_name, reason: reason.to_string() })
                 }
-                BranchCleanupAction::WouldRemoveWorktree { worktree_path } => {
-                    result.planned.push(CleanupChange::Worktree { worktree_path })
-                }
+                BranchCleanupAction::WouldRemoveWorktree { worktree_path } => result
+                    .planned
+                    .push(CleanupChange::Worktree { worktree_path, bytes_reclaimed: None }),
                 BranchCleanupAction::WouldRemoveBranch { branch_name } => {
                     result.planned.push(CleanupChange::Branch { branch_name })
                 }
                 BranchCleanupAction::RemovedWorktree { worktree_path } => {
-                    result.removed.push(CleanupChange::Worktree { worktree_path })
+                    let bytes_reclaimed = worktree_bytes.get(&worktree_path).copied();
+                    result.removed.push(CleanupChange::Worktree { worktree_path, bytes_reclaimed })
                 }
                 BranchCleanupAction::RemovedBranch { branch_name } => {
                     result.removed.push(CleanupChange::Branch { branch_name })
@@ -126,7 +134,13 @@ impl HygieneCleanupResult {
 impl CleanupChange {
     fn line(&self, verb: &str) -> String {
         match self {
-            Self::Worktree { worktree_path } => {
+            Self::Worktree { worktree_path, bytes_reclaimed: Some(bytes) } => {
+                format!(
+                    "{verb} worktree {} ({bytes} bytes reclaimed)",
+                    views::sanitize(worktree_path)
+                )
+            }
+            Self::Worktree { worktree_path, bytes_reclaimed: None } => {
                 format!("{verb} worktree {}", views::sanitize(worktree_path))
             }
             Self::Branch { branch_name } => {
@@ -221,6 +235,16 @@ async fn cleanup_branches(
     report: shared_types::BranchHygieneReport,
     dry_run: bool,
 ) -> Result<Output, Failure> {
+    let mut worktree_bytes = HashMap::new();
+    if !dry_run {
+        for decision in workspace_runtime::branch_hygiene::cleanup_plan(&report) {
+            if let BranchCleanupDecision::Remove { worktree_path: Some(path), .. } = decision {
+                let bytes =
+                    workspace_runtime::branch_hygiene::worktree_disk_bytes(Path::new(&path))?;
+                worktree_bytes.insert(path, bytes);
+            }
+        }
+    }
     let run = workspace_runtime::branch_hygiene::execute_cleanup(
         &report,
         dry_run,
@@ -258,6 +282,7 @@ async fn cleanup_branches(
         post_report,
         report_error.as_ref().map(ToString::to_string),
         run.actions,
+        &worktree_bytes,
     );
     let text = result.text();
     let output = Output::new(HYGIENE_COMMAND, &result, text.clone())?;

@@ -129,6 +129,19 @@ fn refuse_worktree_cleanup_blocker(path: &str, blocker: CleanupWorktreeBlocker) 
     }
 }
 
+fn check_cleanup_worktree(
+    linked: &Repository,
+    path: &str,
+    environment: GitEnvironmentPolicy,
+    allow_ignored: bool,
+) -> Result<(), Error> {
+    match cleanup_worktree_blocker(linked, environment)? {
+        Some(CleanupWorktreeBlocker::Ignored { .. }) if allow_ignored => Ok(()),
+        Some(blocker) => Err(refuse_worktree_cleanup_blocker(path, blocker)),
+        None => Ok(()),
+    }
+}
+
 fn partial_failure(path: &str, branch_name: &str, detail: String) -> Error {
     Error::WorktreeRemovalPartiallySucceeded {
         worktree_path: path.to_owned(),
@@ -797,6 +810,7 @@ pub fn cleanup_branch(
             }
         }
     }
+    let allow_ignored = matches!(condition, BranchCleanupCondition::Hygiene { .. });
     let worktrees = list_worktrees(repo_path)?;
     let mut bound = None;
     for worktree in &worktrees {
@@ -831,9 +845,7 @@ pub fn cleanup_branch(
             if state.worktree.locked {
                 return Err(Error::WorktreeRemoveLocked { worktree_path: worktree.path.clone() });
             }
-            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
-                return Err(refuse_worktree_cleanup_blocker(&worktree.path, blocker));
-            }
+            check_cleanup_worktree(&linked, &worktree.path, environment, allow_ignored)?;
             if bound.is_some() {
                 return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
             }
@@ -870,9 +882,7 @@ pub fn cleanup_branch(
             if linked.state() != RepositoryState::Clean {
                 return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
             }
-            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
-                return Err(refuse_worktree_cleanup_blocker(path, blocker));
-            }
+            check_cleanup_worktree(&linked, path, environment, allow_ignored)?;
             linked.set_head_detached(tip).map_err(|error| git_err(OPERATION, error))
         })();
         if let Err(error) = preparation {
@@ -927,9 +937,7 @@ pub fn cleanup_branch(
         }
         let removal = (|| -> Result<(), Error> {
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
-            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
-                return Err(refuse_worktree_cleanup_blocker(path, blocker));
-            }
+            check_cleanup_worktree(&linked, path, environment, allow_ignored)?;
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

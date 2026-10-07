@@ -261,7 +261,7 @@ fn merge_cleanup_removes_clean_linked_checkout_without_unborn_head() {
 }
 
 #[test]
-fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
+fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() {
     let (_root, path, _, _) = fixture();
     let repo = git2::Repository::open(&path).unwrap();
     branch_with_new_commit(&repo, "finished");
@@ -303,15 +303,6 @@ fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
         base_tip_oid: report.base_tip_oid.clone(),
         verdict: Box::new(finished.verdict.clone()),
     };
-    let hygiene_error = git_engine::cleanup_branch(
-        path_text,
-        &candidate,
-        &hygiene_condition,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-    assert!(matches!(hygiene_error, Error::WorktreeRemoveIgnored { count: 2, .. }));
-
     let error = git_engine::cleanup_merged_branch(
         path_text,
         &candidate,
@@ -325,6 +316,18 @@ fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
     assert!(second_ignored.is_file());
     assert!(repo.find_reference("refs/heads/finished").is_ok());
     assert!(git2::Repository::open(&linked.worktree.path).is_ok());
+
+    let hygiene_result = git_engine::cleanup_branch(
+        path_text,
+        &candidate,
+        &hygiene_condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(hygiene_result.branch_deleted);
+    assert_eq!(hygiene_result.worktree_removed, Some(linked.worktree.path.clone()));
+    assert!(!ignored.exists());
+    assert!(!second_ignored.exists());
 }
 
 #[cfg(unix)]

@@ -1,6 +1,6 @@
 use agents::microvm::session::McpHostChannel;
 use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, SystemLeaseClock};
-use gitvane_core::agent_run_setup::{configured_pool, initialize_run_services, submit_agent_run};
+use gitvane_core::agent_run_setup::{initialize_run_services, submit_agent_run};
 use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
@@ -15,6 +15,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, open_app_sql_store};
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_run_accounts::configured_pool;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;

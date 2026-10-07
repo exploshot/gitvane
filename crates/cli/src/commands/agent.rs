@@ -17,12 +17,14 @@ use std::sync::Arc;
 use store::{AccountRegistryMutation, SqlStore};
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_run_remote::{
+    AgentRunOperation, AgentRunResult, PERSISTENT_AGENT_RUN_HOST,
+};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 
 const AGENT_MODEL_ONLY: &str = "model accounts do not require a repository target";
 const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
-const AGENT_HOST_UNAVAILABLE: &str = "persistent agent run host";
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const REQUEST_INVALID: &str = "agent run request is invalid";
@@ -230,7 +232,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
     };
     let local = match target {
         Target::Local(local) => local,
-        Target::Remote(_) => return Err(remote_unavailable()),
+        Target::Remote(_) => return run_remote(command, target).await,
     };
     if matches!(&command, RunCommand::Start { .. }) {
         return Err(host_unavailable());
@@ -307,6 +309,75 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
     run_with_services(command, local, store, root, &services).await
 }
 
+async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Failure> {
+    let (name, operation) = match command {
+        RunCommand::Start { request } => {
+            (START_COMMAND, AgentRunOperation::Start(parse_payload(&request, REQUEST_INVALID)?))
+        }
+        RunCommand::Show { run_id } => {
+            (SHOW_COMMAND, AgentRunOperation::Show { run_id: run_id_value(run_id)? })
+        }
+        RunCommand::List { cursor, limit } => {
+            (LIST_COMMAND, AgentRunOperation::List { cursor, limit })
+        }
+        RunCommand::Replay { since_sequence } => {
+            (REPLAY_COMMAND, AgentRunOperation::Replay { since_sequence })
+        }
+        RunCommand::Pause { run_id, revision } => (
+            PAUSE_COMMAND,
+            AgentRunOperation::Pause {
+                run_id: run_id_value(run_id)?,
+                revision,
+                expected_fence: None,
+            },
+        ),
+        RunCommand::Resume { run_id, revision } => (
+            RESUME_COMMAND,
+            AgentRunOperation::Resume {
+                run_id: run_id_value(run_id)?,
+                revision,
+                expected_fence: None,
+            },
+        ),
+        RunCommand::Cancel { run_id, revision } => (
+            CANCEL_COMMAND,
+            AgentRunOperation::Cancel {
+                run_id: run_id_value(run_id)?,
+                revision,
+                expected_fence: None,
+            },
+        ),
+        RunCommand::Detail { .. }
+        | RunCommand::Artifact { .. }
+        | RunCommand::Author { .. }
+        | RunCommand::Session { .. }
+        | RunCommand::Owners => return Err(remote_unavailable()),
+    };
+    match target.agent_run(operation).await? {
+        AgentRunResult::Run(run) => run_output(name, &run),
+        AgentRunResult::List(page) => list_output(&page),
+        AgentRunResult::Replay(replay) => replay_output(&replay),
+    }
+}
+
+fn list_output(page: &shared_types::agent_runtime::AgentRunPage) -> Result<Output, Failure> {
+    let text = page.rows().iter().take(MAX_HUMAN_ROWS).map(run_line).collect::<Vec<_>>().join("\n");
+    bounded_output(LIST_COMMAND, page, text)
+}
+
+fn replay_output(replay: &shared_types::agent_runtime::AgentRunReplay) -> Result<Output, Failure> {
+    let text = replay
+        .events
+        .iter()
+        .take(MAX_HUMAN_ROWS)
+        .map(|event| {
+            format!("{}\t{}\t{:?}\t{}", event.sequence, event.run_id, event.state, event.revision)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    bounded_output(REPLAY_COMMAND, replay, text)
+}
+
 pub async fn cancel_headless_queued(
     record: store::AgentRunRecord,
     store: &SqlStore,
@@ -368,30 +439,11 @@ pub async fn run_with_services(
         }
         RunCommand::List { cursor, limit } => {
             let page = services.list(repository, cursor, limit).await?;
-            let text = page
-                .rows()
-                .iter()
-                .take(MAX_HUMAN_ROWS)
-                .map(run_line)
-                .collect::<Vec<_>>()
-                .join("\n");
-            bounded_output(LIST_COMMAND, &page, text)
+            list_output(&page)
         }
         RunCommand::Replay { since_sequence } => {
             let replay = services.replay_events_since(repository, since_sequence).await?;
-            let text = replay
-                .events
-                .iter()
-                .take(MAX_HUMAN_ROWS)
-                .map(|event| {
-                    format!(
-                        "{}\t{}\t{:?}\t{}",
-                        event.sequence, event.run_id, event.state, event.revision
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            bounded_output(REPLAY_COMMAND, &replay, text)
+            replay_output(&replay)
         }
         RunCommand::Artifact { run_id, artifact_id, offset, max_bytes } => {
             let run_id = run_id_value(run_id)?;
@@ -495,9 +547,11 @@ pub async fn model(command: ModelCommand, global: &GlobalArgs) -> Result<Output,
     model_with_store(command, store, &root, local).await
 }
 
-fn host_unavailable() -> Failure {
+pub(crate) fn host_unavailable() -> Failure {
     Error::AgentRun {
-        reason: AgentRunError::IsolationUnavailable { required: AGENT_HOST_UNAVAILABLE.to_owned() },
+        reason: AgentRunError::IsolationUnavailable {
+            required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+        },
     }
     .into()
 }

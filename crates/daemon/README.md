@@ -1,6 +1,6 @@
 # GitVane daemon
 
-This headless executable serves authenticated typed repository reads and mutations over a private, same-user Unix socket. It does not start SSH, register hosts, access the desktop keyring, or accept repository paths from clients.
+This headless executable serves authenticated typed repository reads, mutations, and agent run controls over a private, same-user Unix socket. It does not start SSH, register hosts, or access the desktop keyring. Agent run requests must target the selected repository grant.
 
 Pass one absolute runtime-directory path to `gitvane-daemon`. Every directory component must be a real directory, not a symlink. The final directory must belong to the current user and have mode `0700`. It contains:
 
@@ -22,6 +22,8 @@ Configuration version 1:
 At most 64 repositories can be configured for automatic watching. Every configured repository must exist and be readable. Invalid entries refuse startup. Startup explicitly enrolls these exact roots; authenticated sessions receive fresh opaque IDs and configured labels. Catalogs contain no filesystem paths. Mutations use the same explicitly injected agent lease service and the existing engine preconditions. Credentials and fetch/push are not exposed. A sent mutation without a confirmed reply has an unknown outcome and is never automatically retried. Existing admissions stay tied to their original runtime generation, including after revocation and re-enrollment.
 
 Standalone serving prints `GitVane daemon ready` only after binding successfully. `SIGINT`, `SIGTERM` and `SIGHUP` stop admission, cancel sessions, wait for tracked backend workers to finish, then close connections and remove the owned socket. Native watch startup and cleanup also drain before the scheduler stops. Repository data is never deleted during shutdown.
+
+Agent runs use the same SQL app data directory as the GUI and `gv`, including the `GITVANE_DATA_DIR` override. The daemon serves start, show, list, replay, pause, resume, and cancel through repository grants. Run records share durable SQL state; repository leases and fence checks prevent two hosts from controlling a live run. `gv --remote <runtime-directory> --grant <label> agent run ...` uses this host; an absent socket reports a typed unavailable run host. A verified guest bundle from `GITVANE_RESOURCE_DIR` enables isolated run execution. The daemon guest gateway denies network egress.
 
 The process tests exercise a real child executable and authenticated transport. The dependency test traverses the resolved normal/build Cargo graph, including external packages and selected features, and rejects desktop/keyring packages. CI must execute these tests before claiming release acceptance. SSH bootstrap, remote deployment and GUI host connection remain separate work.
 

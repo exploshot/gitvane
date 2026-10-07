@@ -1,0 +1,322 @@
+#![cfg(unix)]
+
+use crate::common;
+use agents::{DirectProcessRunner, LeaseService, SystemLeaseClock};
+use clap::Parser;
+use daemon_binding::DaemonReadBinding;
+use gitvane_cli::{Cli, commands, reply::Reply};
+use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
+    RunState,
+};
+use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
+use std::ffi::OsString;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::UnixListener;
+use tokio::task::JoinHandle;
+use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
+use workspace_runtime::agent_run_remote::AgentRunOperation;
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::ReadServices;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+
+const SECRET: [u8; 32] = [87; 32];
+const LABEL: &str = "Fixture repository";
+const TASK_REF: &str = "daemon-agent-test";
+const PROGRAM: &str = "/bin/sh";
+const PROGRAM_ARGUMENT: &str = "read -r task || :; trap 'exit 0' TERM; while :; do sleep 1; done";
+const RUN_SEED: u8 = 81;
+const GUI_RUN_SEED: u8 = 82;
+const FOREIGN_RUN_SEED: u8 = 83;
+const DEADLINE: Duration = Duration::from_secs(30);
+
+struct Fixture {
+    repository: common::Fixture,
+    runtime: tempfile::TempDir,
+    store: Arc<store::SqlStore>,
+    server: JoinHandle<()>,
+}
+
+fn launch() -> RunLaunchConfig {
+    let mut launch = RunLaunchConfig::default();
+    launch.register_local_task_ref(TASK_REF.to_owned()).unwrap();
+    launch
+        .insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            PROGRAM.into(),
+            vec![OsString::from("-c"), OsString::from(PROGRAM_ARGUMENT)],
+            vec![(OsString::from("PATH"), std::env::var_os("PATH").unwrap())],
+        )
+        .unwrap();
+    launch
+}
+
+async fn fixture() -> Fixture {
+    let repository = common::repository();
+    let runtime = tempfile::tempdir().unwrap();
+    std::fs::write(runtime.path().join("token"), SECRET).unwrap();
+    let store = Arc::new(store::open_app_sql_store(&repository.temp.path().join("data")).unwrap());
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository.path).unwrap(),
+            &repository.path,
+            GrantSource::HostConfiguration,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&repository.path).unwrap());
+    let scheduler = GitScheduler::default();
+    let leases = Arc::new(
+        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default())).unwrap(),
+    );
+    let services = RunServices::new(
+        Arc::clone(&scope),
+        Arc::clone(&store),
+        scheduler.clone(),
+        Arc::clone(&leases),
+        DEFAULT_RUN_CAPACITY,
+        launch(),
+    )
+    .unwrap()
+    .with_runner_for_test(Arc::new(DirectProcessRunner::new(Arc::clone(&leases))));
+    services.reconcile().await.unwrap();
+    let binding = DaemonReadBinding::with_repositories(
+        scope,
+        scheduler,
+        ReadServices::default(),
+        leases,
+        vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
+    )
+    .unwrap()
+    .with_agent_runs(Arc::new(services));
+    let server = Arc::new(
+        RemoteServer::new(
+            binding,
+            AuthSecret::from_bytes(SECRET),
+            RemoteIncarnationId::try_from("agent-daemon-fixture".to_owned()).unwrap(),
+            ProtocolText::try_from("fixture".to_owned()).unwrap(),
+            TransportLimits::default(),
+        )
+        .unwrap(),
+    );
+    let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).unwrap();
+    let serving = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let server = Arc::clone(&server);
+            tokio::spawn(async move {
+                let _ = server.serve_private_stream(stream).await;
+            });
+        }
+    });
+    Fixture { repository, runtime, store, server: serving }
+}
+
+async fn call(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
+    let mut cli_args = vec![
+        "gv".to_owned(),
+        "--remote".to_owned(),
+        fixture.runtime.path().display().to_string(),
+        "--grant".to_owned(),
+        LABEL.to_owned(),
+        "--json".to_owned(),
+        "agent".to_owned(),
+        "run".to_owned(),
+    ];
+    cli_args.extend_from_slice(arguments);
+    let cli = Cli::try_parse_from(cli_args).unwrap();
+    let output = commands::run(cli.command, &cli.global).await.unwrap();
+    serde_json::from_str(&Reply::from_output(&output).to_json().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn daemon_socket_starts_lists_replays_pauses_resumes_and_cancels_cli_run() {
+    let fixture = fixture().await;
+    let run_id = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let request = AgentRunRequest::new(
+        run_id,
+        fixture.repository.path.to_str().unwrap().to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).unwrap(), Vec::new()).unwrap(),
+    )
+    .unwrap();
+    let started = call(
+        &fixture,
+        &["start".to_owned(), "--request".to_owned(), serde_json::to_string(&request).unwrap()],
+    )
+    .await;
+    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    assert_eq!(running.state, RunState::Running);
+    let shown = call(&fixture, &["show".to_owned(), run_id.to_hex()]).await;
+    assert_eq!(shown["result"]["runId"], run_id.to_hex());
+    let listed = call(&fixture, &["list".to_owned()]).await;
+    assert_eq!(listed["result"]["rows"].as_array().unwrap().len(), 1);
+    let replayed = call(&fixture, &["replay".to_owned()]).await;
+    assert!(!replayed["result"]["events"].as_array().unwrap().is_empty());
+    let stale_fence = fixture.store.get_agent_run(run_id).await.unwrap().lease_fence.unwrap();
+    let paused = call(
+        &fixture,
+        &[
+            "pause".to_owned(),
+            run_id.to_hex(),
+            "--revision".to_owned(),
+            running.revision.to_string(),
+        ],
+    )
+    .await;
+    let paused: AgentRun = serde_json::from_value(paused["result"].clone()).unwrap();
+    assert_eq!(paused.state, RunState::Paused);
+    let resumed = call(
+        &fixture,
+        &[
+            "resume".to_owned(),
+            run_id.to_hex(),
+            "--revision".to_owned(),
+            paused.revision.to_string(),
+        ],
+    )
+    .await;
+    let resumed: AgentRun = serde_json::from_value(resumed["result"].clone()).unwrap();
+    assert_eq!(resumed.state, RunState::Running);
+    let next_fence = fixture.store.get_agent_run(run_id).await.unwrap().lease_fence.unwrap();
+    assert_ne!(stale_fence, next_fence);
+    let cli = Cli::try_parse_from([
+        "gv",
+        "--remote",
+        fixture.runtime.path().to_str().unwrap(),
+        "--grant",
+        LABEL,
+        "agent",
+        "run",
+        "show",
+        &run_id.to_hex(),
+    ])
+    .unwrap();
+    let target = gitvane_cli::Target::open(&cli.global).await.unwrap();
+    let stale = target
+        .agent_run(AgentRunOperation::Cancel {
+            run_id,
+            revision: resumed.revision,
+            expected_fence: Some(stale_fence),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "agent_run_lease_fenced");
+    let cancelled = tokio::time::timeout(
+        DEADLINE,
+        call(
+            &fixture,
+            &[
+                "cancel".to_owned(),
+                run_id.to_hex(),
+                "--revision".to_owned(),
+                resumed.revision.to_string(),
+            ],
+        ),
+    )
+    .await
+    .unwrap();
+    let cancelled: AgentRun = serde_json::from_value(cancelled["result"].clone()).unwrap();
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    fixture.server.abort();
+}
+
+#[tokio::test]
+async fn daemon_refuses_to_control_gui_owned_run() {
+    let fixture = fixture().await;
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&fixture.repository.path).unwrap(),
+            &fixture.repository.path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let leases = Arc::new(
+        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default())).unwrap(),
+    );
+    let gui = RunServices::new(
+        scope,
+        Arc::clone(&fixture.store),
+        GitScheduler::default(),
+        Arc::clone(&leases),
+        DEFAULT_RUN_CAPACITY,
+        launch(),
+    )
+    .unwrap()
+    .with_runner_for_test(Arc::new(DirectProcessRunner::new(leases)));
+    gui.reconcile().await.unwrap();
+    let run_id = AgentRunId::from_bytes([GUI_RUN_SEED; 16]);
+    let request = AgentRunRequest::new(
+        run_id,
+        fixture.repository.path.to_str().unwrap().to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).unwrap(), Vec::new()).unwrap(),
+    )
+    .unwrap();
+    let running = gui.submit_external(request).await.unwrap();
+    let cli = Cli::try_parse_from([
+        "gv",
+        "--remote",
+        fixture.runtime.path().to_str().unwrap(),
+        "--grant",
+        LABEL,
+        "agent",
+        "run",
+        "pause",
+        &run_id.to_hex(),
+        "--revision",
+        &running.revision.to_string(),
+    ])
+    .unwrap();
+    let refusal = commands::run(cli.command, &cli.global).await.unwrap_err();
+    assert_eq!(refusal.code(), "agent_run_lease_occupied");
+    assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run, running);
+    gui.cancel(run_id, running.revision).await.unwrap();
+    fixture.server.abort();
+}
+
+#[tokio::test]
+async fn daemon_rejects_run_start_outside_the_authenticated_grant() {
+    let fixture = fixture().await;
+    let foreign = common::repository();
+    let request = AgentRunRequest::new(
+        AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]),
+        foreign.path.to_str().unwrap().to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).unwrap(), Vec::new()).unwrap(),
+    )
+    .unwrap();
+    let arguments = vec![
+        "gv".to_owned(),
+        "--remote".to_owned(),
+        fixture.runtime.path().display().to_string(),
+        "--grant".to_owned(),
+        LABEL.to_owned(),
+        "agent".to_owned(),
+        "run".to_owned(),
+        "start".to_owned(),
+        "--request".to_owned(),
+        serde_json::to_string(&request).unwrap(),
+    ];
+    let cli = Cli::try_parse_from(arguments).unwrap();
+    let refusal = commands::run(cli.command, &cli.global).await.unwrap_err();
+    assert_eq!(refusal.code(), "repository_not_in_session");
+    assert!(matches!(
+        fixture.store.get_agent_run(request.run_id).await,
+        Err(shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::NotFound { .. }
+        })
+    ));
+    fixture.server.abort();
+}

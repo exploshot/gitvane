@@ -13,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixStream;
 use workspace_runtime::{
+    agent_run_remote::{AgentRunOperation, AgentRunResult},
     credential_settlement::settle_credentials_off_runtime,
     graph_cache::GraphCacheService,
     jobs::{GitScheduler, JobContext, MutationInterruption},
@@ -46,6 +47,7 @@ const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
 const TRANSPORT_COMMAND: &str = "transport";
+const AGENT_RUN_COMMAND: &str = "agent run";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
@@ -197,6 +199,18 @@ impl Target {
                 match remote.request(RepositoryOperation::Read(operation)).await? {
                     RepositoryResult::Read(result) => Ok(result),
                     _ => Err(result_mismatch(READ_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn agent_run(&self, operation: AgentRunOperation) -> Result<AgentRunResult, Failure> {
+        match self {
+            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::AgentRun(operation)).await? {
+                    RepositoryResult::AgentRun(result) => Ok(result),
+                    _ => Err(result_mismatch(AGENT_RUN_COMMAND)),
                 }
             }
         }

@@ -1,4 +1,4 @@
-use agents::{AccountPool, CoolingUntil, ModelAccount, PoolAccountStatus, SystemAccountPoolClock};
+use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
 use shared_errors::{AgentHistoryRejection, AgentRunError, Error, Result};
 use shared_types::account_registry::{
@@ -11,10 +11,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{AccountRegistryMutation, SqlStore};
+use workspace_runtime::agent_run_accounts::{model_accounts, model_accounts_for_tool};
 
 pub const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
-const CLAUDE_MODEL_FAMILY: &str = "claude";
-const CODEX_MODEL_FAMILY: &str = "codex";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task failed";
@@ -330,31 +329,6 @@ fn reconcile_pool(
         revision,
     )?;
     Ok(pool.is_some())
-}
-
-pub(crate) fn model_accounts(registry: &AccountRegistry) -> Vec<ModelAccount> {
-    registry
-        .accounts()
-        .iter()
-        .map(|profile| ModelAccount {
-            id: profile.id.clone(),
-            credential_id: profile.id.clone(),
-            tool: profile.tool,
-            enabled: profile.enabled,
-            concurrency_cap: profile.concurrency_cap,
-            model_families: model_accounts_for_tool(profile.tool),
-        })
-        .collect()
-}
-
-fn model_accounts_for_tool(tool: AccountToolKind) -> Vec<String> {
-    vec![
-        match tool {
-            AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,
-            AccountToolKind::Codex => CODEX_MODEL_FAMILY,
-        }
-        .to_owned(),
-    ]
 }
 
 fn account_view(

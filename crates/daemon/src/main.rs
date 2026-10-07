@@ -21,6 +21,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
+use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_run_accounts::initialize_model_pool;
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::agent_tooling::{
+    AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
+};
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
 use workspace_runtime::jobs::GitScheduler;
@@ -262,6 +269,16 @@ async fn serve_claimed(
     })()
     .map_err(owned_runtime::lifecycle)?;
     let (scope, scheduler, services, leases, repositories, graph_cache, history_index) = setup;
+    let agent_runs =
+        match initialize_agent_runs(Arc::clone(&scope), scheduler.clone(), Arc::clone(&leases))
+            .await
+        {
+            Ok(services) => Some(services),
+            Err(error) => {
+                eprintln!("agent run host unavailable: {error}");
+                None
+            }
+        };
     let binding = match DaemonReadBinding::with_repositories_and_watches(
         scope,
         scheduler,
@@ -269,7 +286,13 @@ async fn serve_claimed(
         leases,
         repositories,
     ) {
-        Ok(binding) => binding.with_worker_host(workers).with_transport_credentials(credentials),
+        Ok(binding) => {
+            let binding = binding.with_worker_host(workers).with_transport_credentials(credentials);
+            match agent_runs {
+                Some(services) => binding.with_agent_runs(services),
+                None => binding,
+            }
+        }
         Err(primary) => {
             let stopped = join_history_index(&history_index).await;
             return owned_runtime::combine(
@@ -305,6 +328,71 @@ async fn serve_claimed(
             ),
         ),
     )
+}
+
+async fn initialize_agent_runs(
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    leases: Arc<agents::LeaseService>,
+) -> Result<Arc<RunServices>> {
+    let app_data_dir = workspace_runtime::app_data::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&app_data_dir)?);
+    let (registry, pool, dispatcher) = initialize_model_pool(&store, &app_data_dir)?;
+    let launch = RunLaunchConfig::from_host_environment();
+    let bus = BusService::new(store.bus()?);
+    let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
+    let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
+    let tooling = AgentToolingService::new(Arc::clone(&scope), Arc::clone(&store), source);
+    let host = Arc::new(agent_mcp::run_host::SharedMcpHost::new(
+        tooling.tooling(),
+        Arc::clone(&scope),
+        scheduler.clone(),
+        Arc::clone(&store),
+        bus.clone(),
+    ));
+    let mut services = if registry.accounts().is_empty() {
+        RunServices::new_isolated_no_accounts(
+            scope,
+            Arc::clone(&store),
+            scheduler,
+            leases,
+            MAX_AGENT_WORKERS,
+            launch,
+        )?
+    } else {
+        RunServices::new_isolated(
+            scope,
+            Arc::clone(&store),
+            scheduler,
+            leases,
+            MAX_AGENT_WORKERS,
+            launch,
+        )?
+    }
+    .with_history_root(app_data_dir.clone())
+    .with_granted_scope()
+    .with_mcp_host(host)
+    .with_bus(bus);
+    if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
+        services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
+    }
+    if let Some(resource_dir) = std::env::var_os(RESOURCE_DIRECTORY_ENV) {
+        match workspace_runtime::agent_run_microvm::MicroVmBundle::locate(
+            Path::new(&resource_dir),
+            &app_data_dir,
+        )
+        .and_then(|bundle| {
+            bundle.runner(
+                Arc::clone(&store),
+                Arc::new(workspace_runtime::agent_run_microvm::NoEgressGateway),
+            )
+        }) {
+            Ok(runner) => services = services.with_micro_vm_runner(runner),
+            Err(error) => eprintln!("agent run isolation unavailable: {error}"),
+        }
+    }
+    services.reconcile().await?;
+    Ok(Arc::new(services))
 }
 
 // see NGG-241

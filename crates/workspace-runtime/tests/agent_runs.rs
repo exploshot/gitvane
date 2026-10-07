@@ -1097,6 +1097,40 @@ fn add_repository(fixture: &Fixture, name: &str) -> PathBuf {
     path
 }
 
+#[tokio::test]
+async fn granted_daemon_reconciliation_preserves_foreign_gui_queue() {
+    let fixture = fixture().await;
+    let foreign = add_repository(&fixture, "foreign-repository");
+    let queued =
+        fixture.services.admit_queued_for_test(request(&foreign)).await.expect("queued run");
+    assert_eq!(queued.state, RunState::Queued);
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&fixture.path).expect("repository identity"),
+            &fixture.path,
+            GrantSource::HostConfiguration,
+        )
+        .expect("daemon grant");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("daemon leases"),
+    );
+    let daemon = RunServices::new(
+        scope,
+        Arc::clone(&fixture.store),
+        fixture.scheduler.clone(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        process_config(PROCESS_ARGUMENT),
+    )
+    .expect("daemon services")
+    .with_granted_scope();
+    daemon.reconcile().await.expect("daemon reconciliation");
+    let after = fixture.store.get_agent_run(queued.run_id).await.expect("foreign run").run;
+    assert_eq!(after, queued);
+}
+
 fn agent_root(repository_path: &std::path::Path) -> PathBuf {
     git2::Repository::open(repository_path)
         .expect("repository")

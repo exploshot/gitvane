@@ -27,7 +27,7 @@ use git_engine::{
     inspect_agent_worktree_pinned, list_worktrees, validate_agent_worktree_directory,
 };
 use rustix::fs::{Mode, OFlags, open};
-use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
+use shared_errors::{AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_bus::BusPrincipalId;
 use shared_types::agent_runtime::{
@@ -310,6 +310,7 @@ pub struct RunServices {
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     history_root: Option<PathBuf>,
+    granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
     #[cfg(feature = "test-support")]
     resume_before_transition: Option<Arc<RunGate>>,
@@ -458,6 +459,7 @@ impl RunServices {
             retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
             history_root: None,
+            granted_only: false,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             #[cfg(feature = "test-support")]
             resume_before_transition: None,
@@ -847,6 +849,19 @@ impl RunServices {
         self
     }
 
+    pub fn with_granted_scope(mut self) -> Self {
+        self.granted_only = true;
+        self
+    }
+
+    fn in_granted_scope(&self, record: &AgentRunRecord) -> bool {
+        !self.granted_only
+            || self
+                .scope
+                .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))
+                .is_ok()
+    }
+
     pub fn with_account_pool(mut self, account_pool: Arc<agents::AccountPool>) -> Self {
         self.account_pool = Some(account_pool);
         self.durable_account_pool = false;
@@ -1080,6 +1095,15 @@ impl RunServices {
             return Ok(run);
         }
         self.try_dispatch_locked(run, launch).await
+    }
+
+    pub async fn submit_external(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        if request.kind == RunKind::Conflict {
+            return Err(Error::ConflictAgentRefused {
+                reason: ConflictAgentRefusal::InvalidBundle,
+            });
+        }
+        self.submit(request).await
     }
 
     #[cfg(feature = "test-support")]
@@ -2365,6 +2389,18 @@ impl RunServices {
         Ok(record.run)
     }
 
+    pub async fn verify_fence(&self, run_id: AgentRunId, expected_fence: u64) -> Result<()> {
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_record(&record)?;
+        if record.lease_fence != Some(expected_fence) {
+            return Err(run_error(AgentRunError::LeaseFenced {
+                run_id: run_id.to_hex(),
+                attempt: record.run.attempt.value(),
+            }));
+        }
+        Ok(())
+    }
+
     pub async fn get_author_artifact(&self, run_id: AgentRunId) -> Result<AuthorArtifact> {
         let record = self.store.get_agent_run(run_id).await?;
         if self.admit_record(&record).is_err() {
@@ -2850,6 +2886,9 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for mut record in page.rows {
+                if !self.in_granted_scope(&record) {
+                    continue;
+                }
                 report.examined = report.examined.checked_add(1).ok_or_else(persistence)?;
                 let mut unavailable =
                     self.admit_record(&record).is_err() || self.worktree_changed(&record);
@@ -3016,15 +3055,17 @@ impl RunServices {
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
                 None => {
-                    match self.current_account_pool() {
-                        Ok(Some(pool)) => {
-                            if let Err(error) = pool.reconcile(&live_agents) {
-                                eprintln!("agent run account reconciliation failed: {error}");
+                    if !self.granted_only {
+                        match self.current_account_pool() {
+                            Ok(Some(pool)) => {
+                                if let Err(error) = pool.reconcile(&live_agents) {
+                                    eprintln!("agent run account reconciliation failed: {error}");
+                                }
                             }
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            eprintln!("agent run account pool unavailable: {error}");
+                            Ok(None) => {}
+                            Err(error) => {
+                                eprintln!("agent run account pool unavailable: {error}");
+                            }
                         }
                     }
                     self.reconciled.store(true, Ordering::Release);
@@ -3075,6 +3116,9 @@ impl RunServices {
             let page =
                 self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
             for record in page.rows {
+                if !self.in_granted_scope(&record) {
+                    continue;
+                }
                 if record.run.state == RunState::Queued {
                     queued.push(record);
                 } else if record.run.state == RunState::WaitingForAccount {

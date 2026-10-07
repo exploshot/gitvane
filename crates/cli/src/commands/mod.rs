@@ -20,6 +20,8 @@ pub mod stack;
 pub mod stage;
 pub mod stash;
 pub mod status;
+pub mod submodule;
+pub mod subtree;
 pub mod tag;
 pub mod transport;
 pub mod worktree;
@@ -35,6 +37,8 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
+const SUBMODULE_ABOUT: &str = "Inspect and manage submodules";
+const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
 const LOG_ABOUT: &str = "Show commit history";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
@@ -105,6 +109,16 @@ pub enum Command {
     Worktree {
         #[command(subcommand)]
         command: worktree::WorktreeCommand,
+    },
+    #[command(about = SUBMODULE_ABOUT)]
+    Submodule {
+        #[command(subcommand)]
+        command: submodule::SubmoduleCommand,
+    },
+    #[command(about = SUBTREE_ABOUT)]
+    Subtree {
+        #[command(subcommand)]
+        command: subtree::SubtreeCommand,
     },
     #[command(about = LOG_ABOUT)]
     Log {
@@ -387,6 +401,8 @@ async fn dispatch(
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target, placement).await,
+        Command::Submodule { command } => submodule::run(command, target).await,
+        Command::Subtree { command } => subtree::run(command, target).await,
         Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
             log::run(
                 target,

@@ -1,0 +1,71 @@
+use crate::reply::{Failure, Output, result_mismatch};
+use crate::target::Target;
+use crate::views;
+use clap::Subcommand;
+use shared_types::{SubtreeAddRequest, SubtreePullRequest};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const LIST_COMMAND: &str = "subtree.list";
+const ADD_COMMAND: &str = "subtree.add";
+const PULL_COMMAND: &str = "subtree.pull";
+const ADD_COMPLETE: &str = "Added subtree";
+const PULL_COMPLETE: &str = "Pulled subtree";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum SubtreeCommand {
+    #[command(about = "List subtrees")]
+    List,
+    #[command(about = "Add a subtree from a remote")]
+    Add {
+        #[arg(help = "Directory for the subtree", value_parser = crate::parse_text)]
+        prefix: String,
+        #[arg(help = "Remote URL or local repository path", value_parser = crate::parse_text)]
+        remote_url: String,
+        #[arg(help = "Remote Git ref", value_parser = crate::parse_text)]
+        git_ref: String,
+        #[arg(long, help = "Create a squash commit")]
+        squash: bool,
+    },
+    #[command(about = "Pull a subtree from a remote")]
+    Pull {
+        #[arg(help = "Existing subtree directory", value_parser = crate::parse_text)]
+        prefix: String,
+        #[arg(help = "Remote URL or local repository path", value_parser = crate::parse_text)]
+        remote_url: String,
+        #[arg(help = "Remote Git ref", value_parser = crate::parse_text)]
+        git_ref: String,
+        #[arg(long, help = "Create a squash commit")]
+        squash: bool,
+    },
+}
+
+pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        SubtreeCommand::List => {
+            let result = target.read(ReadOperation::Subtrees {}).await?;
+            let ReadResult::Subtrees(listing) = &result else {
+                return Err(result_mismatch(LIST_COMMAND));
+            };
+            Output::new(LIST_COMMAND, &result, views::subtrees(listing))
+        }
+        SubtreeCommand::Add { prefix, remote_url, git_ref, squash } => {
+            let prefix = target.path_argument(&prefix)?;
+            let request = SubtreeAddRequest { prefix, remote_url, git_ref, squash };
+            let result = target.mutate(MutationOperation::AddSubtree { request }).await?;
+            let MutationResult::AddSubtree(entry) = &result else {
+                return Err(result_mismatch(ADD_COMMAND));
+            };
+            Output::new(ADD_COMMAND, &result, views::subtree_entry(ADD_COMPLETE, entry))
+        }
+        SubtreeCommand::Pull { prefix, remote_url, git_ref, squash } => {
+            let prefix = target.path_argument(&prefix)?;
+            let request = SubtreePullRequest { prefix, remote_url, git_ref, squash };
+            let result = target.mutate(MutationOperation::PullSubtree { request }).await?;
+            let MutationResult::PullSubtree(entry) = &result else {
+                return Err(result_mismatch(PULL_COMMAND));
+            };
+            Output::new(PULL_COMMAND, &result, views::subtree_entry(PULL_COMPLETE, entry))
+        }
+    }
+}

@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_TEST_REPOSITORY, agentEvent, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
+import { AgentRunApiError } from '@/api/agentRuns'
+import { AGENT_RUN_ALREADY_ADMITTED_CODE } from '@/constants/agentRuns'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 
 const mocks = vi.hoisted(() => ({
@@ -11,7 +13,12 @@ const mocks = vi.hoisted(() => ({
   pauseAgentRun: vi.fn(), resumeAgentRun: vi.fn(), cancelAgentRun: vi.fn(),
 }))
 
-vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
+vi.mock('@/api/agentRuns', () => ({
+  ...mocks,
+  AgentRunApiError: class extends Error {
+    constructor(readonly ipcError: { code: string; message: string }) { super(ipcError.message) }
+  },
+}))
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -25,6 +32,22 @@ beforeEach(() => {
 })
 
 describe('agent runs store', () => {
+  it('refreshes an already admitted run so a second cancel uses its running revision', async () => {
+    const store = useAgentRunsStore()
+    await store.open(AGENT_TEST_REPOSITORY)
+    mocks.cancelAgentRun.mockRejectedValueOnce(new AgentRunApiError({
+      code: AGENT_RUN_ALREADY_ADMITTED_CODE, message: 'already admitted',
+    } as never))
+    mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'running', revision: 5 }))
+    await store.act(agentRun(), 'cancel')
+    expect(store.phase).toBe('ready')
+    expect(store.runs[agentRun().runId].revision).toBe(5)
+    mocks.cancelAgentRun.mockResolvedValueOnce(agentRun({ state: 'cancelled', revision: 6 }))
+    await store.act(store.runs[agentRun().runId], 'cancel')
+    expect(mocks.cancelAgentRun).toHaveBeenLastCalledWith(agentRun().runId, 5)
+    expect(store.runs[agentRun().runId].state).toBe('cancelled')
+  })
+
   it('loads the unavailable reason from a live failed event', async () => {
     const store = useAgentRunsStore()
     await store.open(AGENT_TEST_REPOSITORY)

@@ -5,7 +5,7 @@ import {
   AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, listAgentRuns,
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
-import { AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup } from '@/constants/agentRuns'
+import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_PAGE_LIMIT, agentRunGroup } from '@/constants/agentRuns'
 import type { AgentRunGroup } from '@/constants/agentRuns'
 import type { AgentRun, AgentRunEvent, AgentWorktreeOwnership } from '@/types/generated/bindings'
 
@@ -221,7 +221,19 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       const currentRun = runs.value[updated.runId]
       if (currentRun === undefined || updated.revision >= currentRun.revision) runs.value[updated.runId] = updated
       await loadOwners(path, epoch)
-    } catch (reason) { fail(reason, path, epoch) }
+    } catch (reason) {
+      if (action === 'cancel' && reason instanceof AgentRunApiError
+        && reason.ipcError.code === AGENT_RUN_ALREADY_ADMITTED_CODE) {
+        try {
+          const updated = await getAgentRun(run.runId)
+          if (updated.runId !== run.runId) throw new Error(AGENT_RUN_COPY.failed)
+          const known = runs.value[run.runId]
+          if (current(path, epoch) && (known === undefined || updated.revision >= known.revision)) {
+            runs.value[run.runId] = updated
+          }
+        } catch (refreshError) { fail(refreshError, path, epoch) }
+      } else fail(reason, path, epoch)
+    }
     finally { if (current(path, epoch)) delete pending.value[run.runId] }
   }
 

@@ -1550,6 +1550,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_run_not_found", IpcErrorCode::AgentRunNotFound),
         ("agent_run_invalid_transition", IpcErrorCode::AgentRunInvalidTransition),
         ("agent_run_revision_conflict", IpcErrorCode::AgentRunRevisionConflict),
+        ("agent_run_already_admitted", IpcErrorCode::AgentRunAlreadyAdmitted),
         ("agent_run_step_conflict", IpcErrorCode::AgentRunStepConflict),
         ("agent_run_capacity", IpcErrorCode::AgentRunCapacity),
         ("agent_run_limit_attempts_exhausted", IpcErrorCode::AgentRunLimitAttemptsExhausted),

@@ -25,7 +25,7 @@ const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const STATE_COUNT: usize = 12;
 const EVENT_COUNT: usize = 15;
-const LEGAL_COUNT: usize = 41;
+const LEGAL_COUNT: usize = 42;
 const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
@@ -127,11 +127,7 @@ fn events() -> Vec<RunTransition> {
         RunTransition::Started(IsolationClass::DirectProcess),
         RunTransition::PauseRequested,
         RunTransition::Paused,
-        RunTransition::Resume {
-            lease_id: LEASE_ID.to_owned(),
-            fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
-            owner_instance_id: OWNER.to_owned(),
-        },
+        RunTransition::ResumeQueued,
         RunTransition::CancelRequested,
         RunTransition::Cancelled,
         RunTransition::Completed,
@@ -154,7 +150,7 @@ fn events() -> Vec<RunTransition> {
 fn allowed(state: RunState, event: usize) -> bool {
     use RunState::*;
     match state {
-        Queued => matches!(event, 0 | 6 | 9 | 10 | 11),
+        Queued => matches!(event, 0 | 6 | 7 | 9 | 10 | 11),
         WaitingForAccount => matches!(event, 6 | 9),
         Preparing => matches!(event, 1 | 2 | 6 | 9 | 10 | 13),
         Running => matches!(event, 3 | 6 | 8 | 9 | 10 | 14),
@@ -410,8 +406,10 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
         let lease_path = common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id().to_hex());
         let lease = Arc::new(permit(&common, &lease_path, FIRST_FENCE));
         let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FencedRunner(isolation)));
-        let prepared =
-            lifecycle.prepare(run_id(), 0, lease.as_ref(), NEXT_TIME).await.expect("prepare");
+        let prepared = lifecycle
+            .prepare(run_id(), 0, lease.as_ref(), NEXT_TIME, WORKER_CAPACITY, OUTPUT_CAPACITY)
+            .await
+            .expect("prepare");
         let created = lifecycle
             .create_worktree(
                 run_id(),
@@ -761,10 +759,28 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
 }
 
 #[test]
+fn limit_retry_persists_session_for_queued_dispatch() {
+    let running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    let session_id = CliSessionId::new(CLI_SESSION.to_owned()).expect("session ID");
+    let (queued, _) = apply_run_transition(
+        &running,
+        &RunTransition::RetryAfterLimit { session_id: Some(session_id.clone()) },
+        NEXT_TIME,
+    )
+    .expect("queued retry");
+    assert_eq!(queued.run.state, RunState::Queued);
+    assert_eq!(queued.resume_session_id, Some(session_id));
+}
+
+#[test]
 fn limit_retry_at_attempt_cap_returns_typed_failure() {
     let mut running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
     running.run.attempt = RunAttempt::new(MAX_LIMIT_ATTEMPTS);
-    let result = apply_run_transition(&running, &RunTransition::RetryAfterLimit, NEXT_TIME);
+    let result = apply_run_transition(
+        &running,
+        &RunTransition::RetryAfterLimit { session_id: None },
+        NEXT_TIME,
+    );
     assert!(matches!(
         result,
         Err(Error::AgentRun {
@@ -780,17 +796,15 @@ fn pause_resume_and_cancel_keep_identity_and_advance_attempts() {
         .expect("pause intent");
     let (paused, _) =
         apply_run_transition(&pausing, &RunTransition::Paused, NEXT_TIME).expect("paused");
-    let resumed = RunTransition::Resume {
-        lease_id: LEASE_ID.to_owned(),
-        fence: RepositoryLeaseFence::new(NEXT_FENCE).expect("fence"),
-        owner_instance_id: OWNER.to_owned(),
-    };
+    let resumed = RunTransition::ResumeQueued;
     let (queued, _) = apply_run_transition(&paused, &resumed, NEXT_TIME).expect("resumed");
     assert_eq!(queued.run.run_id, running.run.run_id);
     assert_eq!(queued.run.worktree_id, running.run.worktree_id);
     assert_eq!(queued.run.worktree_path, running.run.worktree_path);
     assert_eq!(queued.run.attempt.value(), running.run.attempt.value() + 1);
-    assert_eq!(queued.lease_fence, Some(NEXT_FENCE));
+    assert!(queued.lease_id.is_none());
+    assert!(queued.lease_fence.is_none());
+    assert!(queued.owner_instance_id.is_none());
     assert_eq!(queued.run.state, RunState::Queued);
     let (cancelling, _) = apply_run_transition(&queued, &RunTransition::CancelRequested, NEXT_TIME)
         .expect("cancel intent");
@@ -1133,10 +1147,13 @@ async fn prepare_requires_a_live_publication_before_cas() {
     let granted = permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), FIRST_FENCE);
     let stale = TestPermit(granted.0.clone(), false);
     assert!(matches!(
-        lifecycle.prepare(run_id(), 0, &stale, NEXT_TIME).await,
+        lifecycle.prepare(run_id(), 0, &stale, NEXT_TIME, WORKER_CAPACITY, OUTPUT_CAPACITY).await,
         Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } })
     ));
-    let prepared = lifecycle.prepare(run_id(), 0, &granted, NEXT_TIME).await.expect("prepare");
+    let prepared = lifecycle
+        .prepare(run_id(), 0, &granted, NEXT_TIME, WORKER_CAPACITY, OUTPUT_CAPACITY)
+        .await
+        .expect("prepare");
     assert_eq!(prepared.run.state, RunState::Preparing);
     assert_eq!(prepared.lease_fence, Some(FIRST_FENCE));
     assert_eq!(prepared.run.attempt.value(), 1);

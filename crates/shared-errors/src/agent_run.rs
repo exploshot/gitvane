@@ -8,6 +8,8 @@ pub enum AgentRunError {
     InvalidTransition { from: String, to: String },
     #[error("agent run {run_id} has a different revision")]
     RevisionConflict { run_id: String },
+    #[error("agent run {run_id} was already admitted")]
+    AlreadyAdmitted { run_id: String },
     #[error("agent run {run_id} step conflicts with a recorded step")]
     StepConflict { run_id: String },
     #[error("agent run capacity is exhausted")]

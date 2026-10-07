@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commands } from '@/types/generated/bindings'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
+import { AGENT_RUN_COPY, agentRunUnavailableReason } from '@/constants/agentRuns'
+import type { AgentRun } from '@/types/generated/bindings'
 import {
   AGENT_RUN_SUBSCRIPTION_RENEW_MS,
   AgentRunApiError,
@@ -21,6 +23,13 @@ vi.mock('@/types/generated/bindings', () => ({ commands: {
 afterEach(() => {
   vi.useRealTimers()
   vi.resetAllMocks()
+})
+
+describe('agent run unavailable state', () => {
+  it('shows the source unavailable reason from queue preflight', () => {
+    expect(agentRunUnavailableReason('sourceUnavailable' as AgentRun['failure']))
+      .toBe(AGENT_RUN_COPY.runSourceUnavailable)
+  })
 })
 
 describe('agent history IPC validation', () => {

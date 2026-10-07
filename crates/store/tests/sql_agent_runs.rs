@@ -41,6 +41,8 @@ const SECOND_TRANSITION_SEQUENCE: u64 = 3;
 const MIGRATION_READ_LIMIT: u32 = 10;
 const FIRST_MIGRATION_RUN_SEED: u8 = 1;
 const SECOND_MIGRATION_RUN_SEED: u8 = 2;
+const ADMISSION_ORDER_SEEDS: [u8; 3] = [3, 1, 2];
+const REQUEUE_ORDER_SEEDS: [u8; 3] = [40, 41, 42];
 const FIRST_MIGRATION_CREATED_AT_MS: i64 = 10;
 const SECOND_MIGRATION_CREATED_AT_MS: i64 = 20;
 const PRE_SOURCE_WORKTREE_RUN_INSERT: &str = "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
@@ -70,6 +72,175 @@ const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const ARTIFACT_OWNER_RUN_SEED: u8 = 33;
 const ARTIFACT_OTHER_RUN_SEED: u8 = 34;
+const ADMISSION_CAPACITY: usize = 1;
+const ADMISSION_CONTENDERS: usize = 2;
+const ADMISSION_OUTPUT_CAPACITY: usize = 4;
+const ADMISSION_OWNER: &str = "test-owner";
+const ADMISSION_LEASE: &str = "0123456789abcdef0123456789abcdef";
+const ADMISSION_FENCE: u64 = 1;
+
+#[test]
+fn concurrent_run_admission_reserves_global_and_repository_capacity() {
+    for (second_repository, capacity) in
+        [(OTHER_REPOSITORY, ADMISSION_CAPACITY), (REPOSITORY, ADMISSION_CONTENDERS)]
+    {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+        let second =
+            record(SECOND_MIGRATION_RUN_SEED, second_repository, SECOND_MIGRATION_CREATED_AT_MS);
+        AgentRunRepository::insert(&mut connection, &first).expect("first queued run");
+        AgentRunRepository::insert(&mut connection, &second).expect("second queued run");
+        drop(connection);
+        let path = sql_database_path(directory.path());
+        let barrier = Arc::new(Barrier::new(ADMISSION_CONTENDERS));
+        let writers = [first, second]
+            .into_iter()
+            .map(|record| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let mut connection = open_migrated(&path).expect("writer opened");
+                    let (mut preparing, mut step) = advance(
+                        &record,
+                        RunState::Preparing,
+                        RunStepKind::Admission,
+                        FIRST_TRANSITION_SEQUENCE,
+                    );
+                    preparing.run.attempt = RunAttempt::new(record.run.attempt.value() + 1);
+                    preparing.lease_id = Some(ADMISSION_LEASE.to_owned());
+                    preparing.lease_fence = Some(ADMISSION_FENCE);
+                    preparing.owner_instance_id = Some(ADMISSION_OWNER.to_owned());
+                    step.attempt = preparing.run.attempt;
+                    barrier.wait();
+                    AgentRunRepository::transition_admitting(
+                        &mut connection,
+                        record.run.run_id,
+                        record.run.revision,
+                        &preparing,
+                        &step,
+                        capacity,
+                        ADMISSION_OUTPUT_CAPACITY,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(writers.len(), ADMISSION_CONTENDERS);
+        let results = writers
+            .into_iter()
+            .map(|writer| writer.join().expect("writer completed"))
+            .collect::<Vec<_>>();
+        assert_eq!(results.len(), ADMISSION_CONTENDERS);
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), ADMISSION_CAPACITY);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(
+                    result,
+                    Err(Error::AgentRun { reason: AgentRunError::Capacity })
+                ))
+                .count(),
+            ADMISSION_CAPACITY
+        );
+        let mut connection = open_migrated(&path).expect("reopened store");
+        let states = [FIRST_MIGRATION_RUN_SEED, SECOND_MIGRATION_RUN_SEED].map(|seed| {
+            AgentRunRepository::get(&mut connection, AgentRunId::from_bytes([seed; 16]))
+                .expect("persisted run")
+                .run
+                .state
+        });
+        assert_eq!(states.iter().filter(|state| **state == RunState::Preparing).count(), 1);
+        assert_eq!(states.iter().filter(|state| **state == RunState::Queued).count(), 1);
+    }
+}
+
+#[test]
+fn queued_cancel_and_admission_each_settle_in_one_conditional_transition() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &initial).expect("queued run");
+    let (cancelled, cancel_step) =
+        advance(&initial, RunState::Cancelled, RunStepKind::Stop, FIRST_TRANSITION_SEQUENCE);
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &cancelled,
+        &cancel_step,
+    )
+    .expect("queued cancel");
+    let steps = AgentRunRepository::steps_since(
+        &mut connection,
+        initial.run.run_id,
+        Some(0),
+        HISTORY_PAGE_LIMIT,
+    )
+    .expect("cancel steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].run_state, RunState::Cancelled);
+    let (mut preparing, mut admission_step) =
+        advance(&initial, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    preparing.run.attempt = RunAttempt::new(initial.run.attempt.value() + 1);
+    preparing.lease_id = Some(ADMISSION_LEASE.to_owned());
+    preparing.lease_fence = Some(ADMISSION_FENCE);
+    preparing.owner_instance_id = Some(ADMISSION_OWNER.to_owned());
+    admission_step.attempt = preparing.run.attempt;
+    assert!(matches!(
+        AgentRunRepository::transition_admitting(
+            &mut connection,
+            initial.run.run_id,
+            initial.run.revision,
+            &preparing,
+            &admission_step,
+            ADMISSION_CAPACITY,
+            ADMISSION_OUTPUT_CAPACITY,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+    ));
+
+    let second =
+        record(SECOND_MIGRATION_RUN_SEED, OTHER_REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &second).expect("second queued run");
+    let (mut admitted, mut admitted_step) =
+        advance(&second, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    admitted.run.attempt = RunAttempt::new(second.run.attempt.value() + 1);
+    admitted.lease_id = Some(ADMISSION_LEASE.to_owned());
+    admitted.lease_fence = Some(ADMISSION_FENCE);
+    admitted.owner_instance_id = Some(ADMISSION_OWNER.to_owned());
+    admitted_step.attempt = admitted.run.attempt;
+    AgentRunRepository::transition_admitting(
+        &mut connection,
+        second.run.run_id,
+        second.run.revision,
+        &admitted,
+        &admitted_step,
+        ADMISSION_CAPACITY,
+        ADMISSION_OUTPUT_CAPACITY,
+    )
+    .expect("admission wins");
+    let (cancelled_second, cancel_step_second) =
+        advance(&second, RunState::Cancelled, RunStepKind::Stop, FIRST_TRANSITION_SEQUENCE);
+    assert!(matches!(
+        AgentRunRepository::transition(
+            &mut connection,
+            second.run.run_id,
+            second.run.revision,
+            &cancelled_second,
+            &cancel_step_second,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+    ));
+    let second_steps = AgentRunRepository::steps_since(
+        &mut connection,
+        second.run.run_id,
+        Some(0),
+        HISTORY_PAGE_LIMIT,
+    )
+    .expect("admission steps");
+    assert_eq!(second_steps.len(), 2);
+    assert_eq!(second_steps[1].run_state, RunState::Preparing);
+}
 
 #[test]
 fn waiting_migration_83_is_additive_and_reversible() {
@@ -196,6 +367,106 @@ fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
         owner_instance_id: None,
         ended_at_ms: None,
     }
+}
+
+#[test]
+fn queued_runs_follow_durable_admission_order_when_timestamps_tie() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let created_at_ms = FIRST_MIGRATION_CREATED_AT_MS;
+    for seed in ADMISSION_ORDER_SEEDS {
+        AgentRunRepository::insert(&mut connection, &record(seed, REPOSITORY, created_at_ms))
+            .expect("insert queued run");
+    }
+    let queued = AgentRunRepository::list_queued_in_admission_order(&mut connection)
+        .expect("queued admission order");
+    assert_eq!(queued.len(), ADMISSION_ORDER_SEEDS.len());
+    let actual = queued.iter().map(|record| record.run.run_id).collect::<Vec<_>>();
+    let expected = ADMISSION_ORDER_SEEDS.map(|seed| AgentRunId::from_bytes([seed; 16]));
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn queued_runs_follow_latest_queue_transition_after_pause_and_retry() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut paused = record(REQUEUE_ORDER_SEEDS[0], REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &paused).expect("insert paused candidate");
+    for (state, kind) in [
+        (RunState::Preparing, RunStepKind::Admission),
+        (RunState::Running, RunStepKind::RunnerStart),
+        (RunState::Pausing, RunStepKind::Pause),
+        (RunState::Paused, RunStepKind::Pause),
+    ] {
+        let (next, step) =
+            advance(&paused, state, kind, paused.run.revision + FIRST_TRANSITION_SEQUENCE);
+        AgentRunRepository::transition(
+            &mut connection,
+            paused.run.run_id,
+            paused.run.revision,
+            &next,
+            &step,
+        )
+        .expect("pause run");
+        paused = next;
+    }
+
+    let retried = record(REQUEUE_ORDER_SEEDS[1], REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &retried).expect("insert retry candidate");
+    let (blocked, step) = advance(
+        &retried,
+        RunState::RecoveryBlocked,
+        RunStepKind::Reconcile,
+        FIRST_TRANSITION_SEQUENCE,
+    );
+    AgentRunRepository::transition(
+        &mut connection,
+        retried.run.run_id,
+        retried.run.revision,
+        &blocked,
+        &step,
+    )
+    .expect("block retry candidate");
+
+    let waiting = record(REQUEUE_ORDER_SEEDS[2], REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &waiting).expect("insert waiting run");
+
+    for current in [&paused, &blocked] {
+        let (mut next, mut step) = advance(
+            current,
+            RunState::Queued,
+            RunStepKind::Reconcile,
+            current.run.revision + FIRST_TRANSITION_SEQUENCE,
+        );
+        next.run.attempt = RunAttempt::new(current.run.attempt.value() + 1);
+        step.attempt = next.run.attempt;
+        AgentRunRepository::transition(
+            &mut connection,
+            current.run.run_id,
+            current.run.revision,
+            &next,
+            &step,
+        )
+        .expect("requeue run");
+    }
+
+    let (still_waiting, step) =
+        advance(&waiting, RunState::Queued, RunStepKind::Reconcile, FIRST_TRANSITION_SEQUENCE);
+    AgentRunRepository::transition(
+        &mut connection,
+        waiting.run.run_id,
+        waiting.run.revision,
+        &still_waiting,
+        &step,
+    )
+    .expect("retain waiting run");
+
+    let queued = AgentRunRepository::list_queued_in_admission_order(&mut connection)
+        .expect("queued transition order");
+    assert_eq!(queued.len(), REQUEUE_ORDER_SEEDS.len());
+    let actual = queued.iter().map(|record| record.run.run_id).collect::<Vec<_>>();
+    let expected = [waiting.run.run_id, paused.run.run_id, retried.run.run_id];
+    assert_eq!(actual, expected);
 }
 
 #[test]
@@ -895,8 +1166,13 @@ fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let initial = record(1, REPOSITORY, 10);
-    AgentRunRepository::insert_bounded(&mut connection, &initial, OUTPUT_CAPACITY)
-        .expect("run and output reserved");
+    AgentRunRepository::insert(&mut connection, &initial).expect("run inserted");
+    AgentRunRepository::reserve_pending_output(
+        &mut connection,
+        initial.run.run_id,
+        OUTPUT_CAPACITY,
+    )
+    .expect("output reserved");
     let (mut next, step) = advance(&initial, RunState::Preparing, RunStepKind::Admission, 2);
     next.run.attempt = RunAttempt::new(1);
     let mut step = step;
@@ -945,25 +1221,48 @@ fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
 }
 
 #[test]
-fn concurrent_admissions_share_one_durable_output_slot() {
+fn concurrent_dispatches_reserve_one_durable_output_slot() {
     use store::sql_schema::{agent_run_unread_output, agent_runs};
 
     const OUTPUT_CAPACITY: usize = 1;
     const CONTENDERS: usize = 2;
     let directory = scratch();
-    let connection = open_in(directory.path());
+    let mut connection = open_in(directory.path());
+    let records = [record(11, REPOSITORY, 110), record(12, OTHER_REPOSITORY, 120)];
+    for record in &records {
+        AgentRunRepository::insert(&mut connection, record).expect("queued run");
+    }
     drop(connection);
     let path = sql_database_path(directory.path());
     let barrier = Arc::new(Barrier::new(CONTENDERS));
-    let writers = [record(11, REPOSITORY, 110), record(12, REPOSITORY, 120)]
+    let writers = records
         .into_iter()
         .map(|record| {
             let path = path.clone();
             let barrier = Arc::clone(&barrier);
             std::thread::spawn(move || {
                 let mut connection = open_migrated(&path).expect("writer opened");
+                let (mut preparing, mut step) = advance(
+                    &record,
+                    RunState::Preparing,
+                    RunStepKind::Admission,
+                    FIRST_TRANSITION_SEQUENCE,
+                );
+                preparing.run.attempt = RunAttempt::new(record.run.attempt.value() + 1);
+                preparing.lease_id = Some(ADMISSION_LEASE.to_owned());
+                preparing.lease_fence = Some(ADMISSION_FENCE);
+                preparing.owner_instance_id = Some(ADMISSION_OWNER.to_owned());
+                step.attempt = preparing.run.attempt;
                 barrier.wait();
-                AgentRunRepository::insert_bounded(&mut connection, &record, OUTPUT_CAPACITY)
+                AgentRunRepository::transition_admitting(
+                    &mut connection,
+                    record.run.run_id,
+                    record.run.revision,
+                    &preparing,
+                    &step,
+                    CONTENDERS,
+                    OUTPUT_CAPACITY,
+                )
             })
         })
         .collect::<Vec<_>>();
@@ -987,13 +1286,12 @@ fn concurrent_admissions_share_one_durable_output_slot() {
     let mut connection = open_migrated(&path).expect("reopened store");
     let population: i64 =
         agent_runs::table.count().get_result(&mut connection).expect("run population");
-    assert!(population >= 1);
-    assert_eq!(population, OUTPUT_CAPACITY as i64);
+    assert_eq!(population, CONTENDERS as i64);
     let reservations: i64 = agent_run_unread_output::table
         .count()
         .get_result(&mut connection)
         .expect("reservation population");
-    assert_eq!(reservations, population);
+    assert_eq!(reservations, OUTPUT_CAPACITY as i64);
     assert_eq!(AgentRunRepository::unread_output_count(&mut connection).expect("unread count"), 0);
 }
 

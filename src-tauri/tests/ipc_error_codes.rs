@@ -8,7 +8,7 @@ use shared_errors::{
 };
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 26;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 27;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 4;
 const LIMIT_ATTEMPTS: u64 = 3;
 
@@ -24,6 +24,10 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         (
             AgentRunError::RevisionConflict { run_id: "run".into() },
             IpcErrorCode::AgentRunRevisionConflict,
+        ),
+        (
+            AgentRunError::AlreadyAdmitted { run_id: "run".into() },
+            IpcErrorCode::AgentRunAlreadyAdmitted,
         ),
         (AgentRunError::StepConflict { run_id: "run".into() }, IpcErrorCode::AgentRunStepConflict),
         (AgentRunError::Capacity, IpcErrorCode::AgentRunCapacity),

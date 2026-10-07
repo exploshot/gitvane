@@ -186,6 +186,7 @@ pub fn require_isolation(kind: RunKind, provenance: RunProvenance) -> Result<Iso
 struct LiveRun {
     handle: Arc<RunHandle>,
     permit: Arc<RepositoryLocalLeasePermit>,
+    repository_id: String,
     repository_path: String,
     account_lease: Option<AccountLeaseGuard>,
     account_package: Option<PoolPackage>,
@@ -338,6 +339,10 @@ pub struct RunServices {
     before_limit_pool: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     fallback_after_account_acquire: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
+    before_store_admission: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
+    before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
 }
@@ -494,6 +499,10 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             fallback_after_account_acquire: None,
             #[cfg(feature = "test-support")]
+            before_store_admission: None,
+            #[cfg(feature = "test-support")]
+            before_queued_cancel_transition: None,
+            #[cfg(feature = "test-support")]
             state_notify: Arc::new(Notify::new()),
         })
     }
@@ -527,6 +536,18 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_fallback_after_account_acquire_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.fallback_after_account_acquire = Some(gate);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_before_store_admission_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.before_store_admission = Some(gate);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_before_queued_cancel_transition_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.before_queued_cancel_transition = Some(gate);
         self
     }
 
@@ -986,59 +1007,31 @@ impl RunServices {
         &self,
         run_id: AgentRunId,
         lease: AccountLeaseGuard,
-        session: Option<CliSessionId>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
         Box::pin(async move {
             let _dispatch = self.dispatch_lock.lock().await;
-            self.dispatch_fallback_inner(run_id, lease, session).await
+            self.dispatch_fallback_inner(run_id, lease).await
         })
     }
 
     async fn dispatch_fallback_inner(
         &self,
         run_id: AgentRunId,
-        lease: AccountLeaseGuard,
-        session: Option<CliSessionId>,
+        mut lease: AccountLeaseGuard,
     ) -> Result<()> {
         let record = self.store.get_agent_run(run_id).await?;
         if record.run.state != RunState::Queued {
             return Ok(());
         }
-        let package = self.account_package(&record)?.ok_or_else(persistence)?;
-        let (account_lease, mut lane_launch) =
-            self.prepare_account_dispatch(&record, &package, lease)?;
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.fallback_after_account_acquire {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
-        if let Some(session) = session.or(record.resume_session_id.clone()) {
-            let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
-                return Err(run_error(AgentRunError::InvalidRequest));
-            };
-            let model = command
-                .input
-                .provider_model()
-                .cloned()
-                .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
-            let input = if self.store.agent_run_has_active_inbox_wake(run_id).await? {
-                inbox_wake_input(model.clone())?
-            } else {
-                command.input.clone()
-            };
-            let request =
-                AgentLaunchRequest::new(input, vec![model.clone()], command.environment.clone())?;
-            let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
-            let driver: Box<dyn AgentCliDriver> = match tool {
-                AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
-                AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
-            };
-            let resumed =
-                driver.resume_session(&session, &AgentResumeRequest::new(request)).await?;
-            lane_launch = Some(LaneLaunch::Subscription(resumed));
-        }
-        let launch = self.launch.resolve(LOCAL_TASK_PROFILE)?;
-        self.dispatch(record.run, launch, account_lease, lane_launch).await?;
+        lease.release()?;
+        self.drain_queue_locked(None).await?;
+        #[cfg(feature = "test-support")]
+        self.state_notify.notify_waiters();
         Ok(())
     }
 
@@ -1048,7 +1041,7 @@ impl RunServices {
             return Ok(self.capacity.min(worker_limit));
         };
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-        Ok(pool.capacity(&package.model_family)?.min(worker_limit))
+        Ok(self.capacity.min(pool.capacity(&package.model_family)?).min(worker_limit))
     }
 
     pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
@@ -1088,8 +1081,7 @@ impl RunServices {
         let request = self.authorize_request(request)?;
         self.select_runner(request.required_isolation)?;
         self.validate_guest_launch(request.required_isolation)?;
-        let launch = self
-            .launch
+        self.launch
             .resolve(LOCAL_TASK_PROFILE)
             .map_err(|_| launch_unavailable(request.required_isolation))?;
         let _dispatch = self.dispatch_lock.lock().await;
@@ -1104,7 +1096,8 @@ impl RunServices {
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        self.try_dispatch_locked(run, launch).await
+        self.drain_queue_locked(Some(run.run_id)).await?;
+        Ok(self.store.get_agent_run(run.run_id).await?.run)
     }
 
     pub async fn submit_external(&self, request: AgentRunRequest) -> Result<AgentRun> {
@@ -1157,11 +1150,6 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let serial = Arc::clone(&self.admission);
-        let retained =
-            self.retained_outputs.lock().await.values().map(VecDeque::len).sum::<usize>();
-        let output_capacity = MAX_RETAINED_RUN_OUTPUTS
-            .checked_sub(retained)
-            .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?;
         self.scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let _serial = serial.lock().map_err(|_| persistence())?;
@@ -1204,7 +1192,7 @@ impl RunServices {
                     ended_at_ms: None,
                 };
                 record.run.validate()?;
-                match block_on(store.insert_bounded_agent_run(record.clone(), output_capacity)) {
+                match block_on(store.insert_agent_run(record.clone())) {
                     Ok(()) => Ok(record.run),
                     Err(error) => match existing_run(store.as_ref(), &request, &repository_id)? {
                         Some(existing) => Ok(existing),
@@ -1249,22 +1237,11 @@ impl RunServices {
         )
     }
 
-    async fn try_dispatch(
-        &self,
-        run: AgentRun,
-        launch: agents::WorkerProcessLaunch,
-    ) -> Result<AgentRun> {
-        let _dispatch = self.dispatch_lock.lock().await;
-        if Arc::strong_count(&self.queue_lifetime) == 1 {
-            return Ok(run);
-        }
-        self.try_dispatch_locked(run, launch).await
-    }
-
     async fn try_dispatch_locked(
         &self,
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
+        in_flight_admissions: &HashSet<AgentRunId>,
     ) -> Result<AgentRun> {
         let mut record = self.store.get_agent_run(run.run_id).await?;
         if record.run.state != RunState::Queued || record.run.revision != run.revision {
@@ -1274,6 +1251,14 @@ impl RunServices {
             transition_record_async(self.store.as_ref(), &record, RunTransition::Requeued).await?;
             record = self.store.get_agent_run(run.run_id).await?;
         }
+        if self.admit_source(&record).is_err() {
+            self.fail_queued(run.run_id, RunFailure::SourceUnavailable).await?;
+            return Ok(self.store.get_agent_run(run.run_id).await?.run);
+        }
+        if self.worktree_changed(&record) {
+            self.fail_queued(run.run_id, RunFailure::WorktreeChanged).await?;
+            return Ok(self.store.get_agent_run(run.run_id).await?.run);
+        }
         let run = record.run.clone();
         let awaiting_approval = match self.awaiting_tool_approval(&run).await {
             Ok(awaiting_approval) => awaiting_approval,
@@ -1281,7 +1266,13 @@ impl RunServices {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 return Err(error);
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                if self.admit_source(&record).is_err() {
+                    self.fail_queued(run.run_id, RunFailure::SourceUnavailable).await?;
+                    return Ok(self.store.get_agent_run(run.run_id).await?.run);
+                }
+                return Err(error);
+            }
         };
         if awaiting_approval {
             return Ok(run);
@@ -1294,13 +1285,24 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        if capacity > 0 && count_active(self.store.as_ref()).await? >= capacity {
+        let (occupied, repository_active) =
+            active_run_counts(self.store.as_ref(), &run.repository_id, in_flight_admissions)
+                .await?;
+        if occupied >= self.capacity.min(self.leases.capacity())
+            || (capacity > 0 && occupied >= capacity)
+            || repository_active > 0
+        {
+            return Ok(run);
+        }
+        if self.live.lock().await.values().any(|entry| entry.repository_id == run.repository_id) {
             return Ok(run);
         }
         if self.store.agent_run_has_unread_output(run.run_id).await? {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run.run_id.to_hex() }));
         }
-        let account = match self.acquire_account(&record) {
+        let session = record.resume_session_id.clone();
+        let account = self.acquire_account(&record);
+        let account = match account {
             Ok(account) => account,
             Err(error @ Error::AgentTooling { .. })
             | Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
@@ -1309,20 +1311,57 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        let Some((account_lease, lane_launch)) = account else {
+        let Some((account_lease, mut lane_launch)) = account else {
             return Ok(run);
         };
-        if let Some(session) = record.resume_session_id.clone() {
-            self.dispatch_fallback_inner(
-                run.run_id,
-                account_lease.ok_or_else(persistence)?,
-                Some(session),
-            )
-            .await?;
-            return Ok(self.store.get_agent_run(run.run_id).await?.run);
+        if let Some(session) = session {
+            let resumed = async {
+                let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
+                    return Err(run_error(AgentRunError::SessionUnavailable {
+                        run_id: run.run_id.to_hex(),
+                    }));
+                };
+                let model = command.input.provider_model().cloned().ok_or_else(|| {
+                    run_error(AgentRunError::SessionUnavailable { run_id: run.run_id.to_hex() })
+                })?;
+                let input = if self.store.agent_run_has_active_inbox_wake(run.run_id).await? {
+                    inbox_wake_input(model.clone())?
+                } else {
+                    command.input.clone()
+                };
+                let request = AgentLaunchRequest::new(
+                    input,
+                    vec![model.clone()],
+                    command.environment.clone(),
+                )?;
+                let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
+                let driver: Box<dyn AgentCliDriver> = match tool {
+                    AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
+                    AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
+                };
+                driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(
+                    |_| {
+                        run_error(AgentRunError::SessionUnavailable { run_id: run.run_id.to_hex() })
+                    },
+                )
+            }
+            .await;
+            match resumed {
+                Ok(command) => lane_launch = Some(LaneLaunch::Subscription(command)),
+                Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } }) => {
+                    self.fail_queued(run.run_id, RunFailure::SessionUnavailable).await?;
+                    return Ok(self.store.get_agent_run(run.run_id).await?.run);
+                }
+                Err(error) => return Err(error),
+            }
         }
         match self.dispatch(run.clone(), launch, account_lease, lane_launch).await {
-            Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => Ok(run),
+            Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
+                Err(error)
+            }
+            Err(Error::AgentRun {
+                reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
+            }) => Ok(run),
             Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 Err(error)
@@ -1393,11 +1432,17 @@ impl RunServices {
         self.select_runner(run.required_isolation)?;
         let run_id = run.run_id;
         let record = self.store.get_agent_run(run_id).await?;
-        let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
-        let admission = Arc::new(self.scope.admit(&path)?);
-        if admission.common() != Path::new(&run.repository_id) || admission.canonical() != path {
-            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+        if record.run.revision != run.revision || record.run.state != RunState::Queued {
+            return Ok(record.run);
         }
+        let admission = match self.admit_source(&record) {
+            Ok(admission) => Arc::new(admission),
+            Err(_) => {
+                self.fail_queued(run_id, RunFailure::SourceUnavailable).await?;
+                return Ok(self.store.get_agent_run(run_id).await?.run);
+            }
+        };
+        let path = admission.canonical().to_path_buf();
         let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
         #[cfg(feature = "test-support")]
@@ -1406,9 +1451,6 @@ impl RunServices {
                 || !self.launch.proves_local_task_ref(&record.task_ref))
         {
             return Err(isolation_unavailable());
-        }
-        if record.run.revision != run.revision || record.run.state != RunState::Queued {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
         let worktree_path = agent_worktree_path(&repository_path, run_id)?;
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
@@ -1442,11 +1484,40 @@ impl RunServices {
         #[cfg(feature = "test-support")]
         let observe_cli_limits = observe_cli_limits
             || run.required_isolation == IsolationClass::DirectProcess && account_lease.is_some();
-        let account_package = self.account_package(&self.store.get_agent_run(run_id).await?)?;
-        let prepared = self
+        let record = self.store.get_agent_run(run_id).await?;
+        let account_package = self.account_package(&record)?;
+        let capacity = self.dispatch_capacity(&record)?;
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.before_store_admission {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
+        let prepared = match self
             .lifecycle
-            .prepare(run_id, run.revision, permit.as_ref(), now_ms()?.max(run.updated_at_ms))
-            .await?;
+            .prepare(
+                run_id,
+                run.revision,
+                permit.as_ref(),
+                now_ms()?.max(run.updated_at_ms),
+                if capacity > 0 { capacity } else { self.capacity.min(self.leases.capacity()) },
+                MAX_RETAINED_RUN_OUTPUTS
+                    .checked_sub(
+                        self.retained_outputs.lock().await.values().map(VecDeque::len).sum(),
+                    )
+                    .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?,
+            )
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                let current = self.store.get_agent_run(run_id).await?;
+                if current.run.state != RunState::Queued {
+                    return Ok(current.run);
+                }
+                return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+            }
+            Err(error) => return Err(error),
+        };
         let started = self
             .start_prepared(
                 prepared.clone(),
@@ -1647,6 +1718,7 @@ impl RunServices {
                     LiveRun {
                         handle: Arc::clone(&handle),
                         permit,
+                        repository_id: running.run.repository_id.clone(),
                         repository_path,
                         account_lease,
                         account_package,
@@ -1862,7 +1934,9 @@ impl RunServices {
                                 reset_at_ms: reset.at_ms(),
                                 session_id: session.clone(),
                             },
-                            _ => RunTransition::RetryAfterLimit,
+                            _ => RunTransition::RetryAfterLimit {
+                                session_id: resume_session.clone(),
+                            },
                         };
                         let waiting = matches!(transition, RunTransition::WaitForAccount { .. });
                         let terminal_limit = matches!(transition, RunTransition::Failed(_));
@@ -1941,8 +2015,7 @@ impl RunServices {
                             return;
                         }
                         if let Some(lease) = fallback
-                            && let Err(error) =
-                                services.dispatch_fallback(run_id, lease, resume_session).await
+                            && let Err(error) = services.dispatch_fallback(run_id, lease).await
                         {
                             eprintln!("agent run fallback dispatch failed: {error}");
                         }
@@ -2744,8 +2817,7 @@ impl RunServices {
         if !matches!(record.run.state, RunState::Paused | RunState::Idle) {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
-        let launch = self
-            .launch
+        self.launch
             .resolve(LOCAL_TASK_PROFILE)
             .map_err(|_| launch_unavailable(record.run.required_isolation))?;
         self.validate_guest_launch(record.run.required_isolation)?;
@@ -2755,66 +2827,21 @@ impl RunServices {
         if unread && !retain_unread {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
         }
-        let retained =
-            self.retained_outputs.lock().await.values().map(VecDeque::len).sum::<usize>();
-        let preserving =
-            usize::from(retain_unread && self.outputs.lock().await.contains_key(&run_id));
-        let output_capacity = MAX_RETAINED_RUN_OUTPUTS
-            .checked_sub(retained + preserving)
-            .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?;
-        let capacity = self.dispatch_capacity(&record)?;
-        if capacity > 0 && count_active(self.store.as_ref()).await? >= capacity {
-            return Err(run_error(AgentRunError::Capacity));
-        }
+        self.dispatch_capacity(&record)?;
         if self.worktree_changed(&record) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        if self.owner_live(&record)? {
-            return Err(self.owner_conflict(&record)?);
-        }
-        let (account_lease, mut lane_launch) =
-            self.acquire_account(&record)?.ok_or_else(|| run_error(AgentRunError::Capacity))?;
-        if let Some(session) = record.resume_session_id.as_ref() {
-            let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
-                return Err(run_error(AgentRunError::SessionUnavailable {
-                    run_id: run_id.to_hex(),
-                }));
-            };
-            let model = command.input.provider_model().cloned().ok_or_else(|| {
-                run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() })
-            })?;
-            let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
-            let driver: Box<dyn AgentCliDriver> = match tool {
-                AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model.clone())),
-                AccountToolKind::Codex => Box::new(CodexDriver::new(model.clone(), None)),
-            };
-            let wake_input = inbox_wake_input(model.clone())?;
-            let request =
-                AgentLaunchRequest::new(wake_input, vec![model], command.environment.clone())?;
-            lane_launch = Some(LaneLaunch::Subscription(
-                driver.resume_session(session, &AgentResumeRequest::new(request)).await?,
-            ));
-        }
-        let path = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
-        let admission = Arc::new(self.scope.admit(&path)?);
+        let source = PathBuf::from(record.source_worktree_path.as_deref().ok_or_else(persistence)?);
+        let admission = self.scope.admit(&source)?;
         if admission.common() != Path::new(&record.run.repository_id)
-            || admission.canonical() != path
+            || admission.canonical() != source
         {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
-        let repository_path = path.to_str().ok_or_else(persistence)?.to_owned();
-        let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
-        let worktree_path = agent_worktree_path(&repository_path, run_id)?;
-        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
-        let permit = Arc::new(
-            gate.acquire_run_lease(
-                Arc::clone(&admission),
-                &owner,
-                &record.task_ref,
-                &worktree_path,
-            )
-            .map_err(map_lease_conflict)?,
-        );
+        self.scope.validate_repository_admission(&admission)?;
+        if self.owner_live(&record)? {
+            return Err(self.owner_conflict(&record)?);
+        }
         let resume_at_ms = now_ms()?.max(record.run.updated_at_ms);
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.resume_before_transition {
@@ -2827,14 +2854,15 @@ impl RunServices {
         {
             self.store.record_agent_run_inbox_wake(run_id, delivery_id, revision).await?;
         }
-        let queued = self
-            .lifecycle
-            .resume(
+        let (queued, step) =
+            apply_run_transition(&record, &RunTransition::ResumeQueued, resume_at_ms)?;
+        self.store
+            .transition_agent_run_requeueing_output(
                 run_id,
                 revision,
-                RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
-                resume_at_ms,
-                output_capacity,
+                queued.clone(),
+                step,
+                retain_unread,
             )
             .await?;
         if retain_unread {
@@ -2857,8 +2885,10 @@ impl RunServices {
             gate.release.notified().await;
         }
         self.paused_proofs.lock().await.remove(&run_id);
-        let grant = RunGrant { permit, admission, repository_path, owner };
-        self.dispatch_with_permit(queued.run, launch, grant, account_lease, lane_launch).await
+        self.start_queue_worker();
+        self.queue_notify.notify_one();
+        self.drain_queue_locked(Some(run_id)).await?;
+        Ok(self.store.get_agent_run(run_id).await?.run)
     }
 
     pub async fn events_since(
@@ -3128,8 +3158,15 @@ impl RunServices {
     }
 
     async fn drain_queue(&self) -> Result<bool> {
+        let _dispatch = self.dispatch_lock.lock().await;
+        if Arc::strong_count(&self.queue_lifetime) == 1 {
+            return Ok(false);
+        }
+        self.drain_queue_locked(None).await
+    }
+
+    async fn drain_queue_locked(&self, submitted_run: Option<AgentRunId>) -> Result<bool> {
         let mut cursor = None;
-        let mut queued = Vec::new();
         let mut pending = false;
         loop {
             let page =
@@ -3138,9 +3175,7 @@ impl RunServices {
                 if !self.in_granted_scope(&record) {
                     continue;
                 }
-                if record.run.state == RunState::Queued {
-                    queued.push(record);
-                } else if record.run.state == RunState::WaitingForAccount {
+                if submitted_run.is_none() && record.run.state == RunState::WaitingForAccount {
                     let now = now_ms()?;
                     if self.admit_record(&record).is_err() || self.worktree_changed(&record) {
                         self.fail_waiting(&record, RunFailure::WorktreeChanged).await?;
@@ -3166,7 +3201,6 @@ impl RunServices {
                                     RunTransition::CooldownElapsed,
                                 )
                                 .await?;
-                                queued.push(self.store.get_agent_run(record.run.run_id).await?);
                             }
                             Ok(false) => {}
                             Err(_) => self.fail_waiting(&record, RunFailure::Admission).await?,
@@ -3179,14 +3213,18 @@ impl RunServices {
                 None => break,
             }
         }
-        queued.sort_by_key(|record| (record.run.created_at_ms, record.run.run_id.to_hex()));
+        let queued = self.store.list_queued_agent_runs_in_admission_order().await?;
+        let mut in_flight_admissions = HashSet::new();
         for record in queued {
+            if !self.in_granted_scope(&record) {
+                continue;
+            }
             if record.input.is_none() {
                 self.fail_queued(record.run.run_id, RunFailure::Admission).await?;
                 continue;
             }
-            if self.admit_record(&record).is_err() {
-                self.fail_queued(record.run.run_id, RunFailure::WorktreeChanged).await?;
+            if self.admit_source(&record).is_err() {
+                self.fail_queued(record.run.run_id, RunFailure::SourceUnavailable).await?;
                 continue;
             }
             if self.select_runner(record.run.required_isolation).is_err() {
@@ -3205,15 +3243,33 @@ impl RunServices {
                 continue;
             }
             let run_id = record.run.run_id;
-            match self.try_dispatch(record.run, launch).await {
+            match self.try_dispatch_locked(record.run, launch, &in_flight_admissions).await {
                 Ok(run) => pending |= run.state == RunState::Queued,
-                Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
-                    self.fail_queued(run_id, RunFailure::IsolationUnavailable).await?;
+                Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { owner, .. } }) => {
+                    pending = true;
+                    if owner == format!("{RUN_OWNER_PREFIX}{run_id}") {
+                        in_flight_admissions.insert(run_id);
+                    }
+                    continue;
                 }
-                Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
+                Err(
+                    error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },
+                ) => {
+                    self.fail_queued(run_id, RunFailure::IsolationUnavailable).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(error @ Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
                     self.fail_queued(run_id, RunFailure::WorktreeChanged).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
                 }
                 Err(error) => {
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
                     pending = true;
                     eprintln!("agent run queued dispatch failed: {error}");
                 }
@@ -3225,8 +3281,28 @@ impl RunServices {
     async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.state == RunState::Queued {
-            transition_record_async(self.store.as_ref(), &current, RunTransition::Failed(failure))
+            let failed = match transition_record_async(
+                self.store.as_ref(),
+                &current,
+                RunTransition::Failed(failure),
+            )
+            .await
+            {
+                Ok(failed) => failed,
+                Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
+            if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
+                let current = self.store.get_agent_run(run_id).await?;
+                transition_record_async(
+                    self.store.as_ref(),
+                    &current,
+                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                )
                 .await?;
+            }
             #[cfg(feature = "test-support")]
             self.state_notify.notify_waiters();
         }
@@ -3305,6 +3381,24 @@ impl RunServices {
             }));
         }
         Ok(())
+    }
+
+    fn admit_source(&self, record: &AgentRunRecord) -> Result<RepositoryAdmission> {
+        let source = record.source_worktree_path.as_deref().ok_or_else(|| {
+            run_error(AgentRunError::WorktreeChanged { run_id: record.run.run_id.to_hex() })
+        })?;
+        let path = Path::new(source);
+        self.scope.validate_stored_repository_grant(path, Path::new(&record.run.repository_id))?;
+        let admission = self.scope.admit(path)?;
+        if admission.common() != Path::new(&record.run.repository_id)
+            || admission.canonical() != path
+            || !list_worktrees(source)?.iter().any(|worktree| worktree.path == source)
+        {
+            return Err(run_error(AgentRunError::WorktreeChanged {
+                run_id: record.run.run_id.to_hex(),
+            }));
+        }
+        Ok(admission)
     }
 
     fn worktree_changed(&self, record: &AgentRunRecord) -> bool {
@@ -3394,8 +3488,27 @@ impl RunServices {
         revision: u64,
         action: Control,
     ) -> Result<AgentRun> {
+        let _dispatch = self.dispatch_lock.lock().await;
         let record = self.store.get_agent_run(run_id).await?;
+        if matches!(action, Control::Cancel) {
+            let source = record.source_worktree_path.as_deref().ok_or_else(|| {
+                run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+            })?;
+            self.scope.validate_stored_repository_grant(
+                Path::new(source),
+                Path::new(&record.run.repository_id),
+            )?;
+        }
         if record.run.revision != revision {
+            if matches!(action, Control::Cancel) {
+                return match record.run.state {
+                    RunState::Cancelled | RunState::Failed | RunState::Completed => Ok(record.run),
+                    RunState::Queued => {
+                        Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }))
+                    }
+                    _ => Err(run_error(AgentRunError::AlreadyAdmitted { run_id: run_id.to_hex() })),
+                };
+            }
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
         }
         if matches!(
@@ -3414,8 +3527,52 @@ impl RunServices {
         {
             return Err(invalid_transition(record.run.state, RunState::Cancelling));
         }
+        if matches!(action, Control::Cancel) && record.run.state == RunState::Queued {
+            #[cfg(feature = "test-support")]
+            if let Some(gate) = &self.before_queued_cancel_transition {
+                gate.reached.notify_one();
+                gate.release.notified().await;
+            }
+            let cancelled = match transition_record_async(
+                self.store.as_ref(),
+                &record,
+                RunTransition::Cancelled,
+            )
+            .await
+            {
+                Ok(cancelled) => cancelled,
+                Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                    let winner = self.store.get_agent_run(run_id).await?;
+                    return match winner.run.state {
+                        RunState::Cancelled | RunState::Failed | RunState::Completed => {
+                            Ok(winner.run)
+                        }
+                        RunState::Queued => Err(run_error(AgentRunError::RevisionConflict {
+                            run_id: run_id.to_hex(),
+                        })),
+                        _ => Err(run_error(AgentRunError::AlreadyAdmitted {
+                            run_id: run_id.to_hex(),
+                        })),
+                    };
+                }
+                Err(error) => return Err(error),
+            };
+            self.queue_notify.notify_one();
+            if cancelled.worktree_id.is_some()
+                && cancelled.disposition == WorktreeDisposition::Active
+            {
+                let current = self.store.get_agent_run(run_id).await?;
+                return transition_record_async(
+                    self.store.as_ref(),
+                    &current,
+                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                )
+                .await;
+            }
+            return Ok(cancelled);
+        }
         if matches!(action, Control::Cancel)
-            && matches!(record.run.state, RunState::Queued | RunState::WaitingForAccount)
+            && record.run.state == RunState::WaitingForAccount
             && record.owner_instance_id.is_none()
             && (self.admit_record(&record).is_err() || self.worktree_changed(&record))
         {
@@ -3425,14 +3582,12 @@ impl RunServices {
             let cancelled =
                 transition_record_async(self.store.as_ref(), &intent, RunTransition::Cancelled)
                     .await?;
-            if record.run.state == RunState::WaitingForAccount {
-                let cleanup = self.current_account_pool().and_then(|pool| match pool {
-                    Some(pool) => pool.cancel(run_id),
-                    None => Ok(()),
-                });
-                if let Err(error) = cleanup {
-                    eprintln!("agent run account cancellation failed: {error}");
-                }
+            let cleanup = self.current_account_pool().and_then(|pool| match pool {
+                Some(pool) => pool.cancel(run_id),
+                None => Ok(()),
+            });
+            if let Err(error) = cleanup {
+                eprintln!("agent run account cancellation failed: {error}");
             }
             self.queue_notify.notify_one();
             if cancelled.worktree_id.is_some()
@@ -3450,7 +3605,7 @@ impl RunServices {
         }
         if !matches!(
             record.run.state,
-            RunState::Queued | RunState::Idle | RunState::Paused | RunState::WaitingForAccount
+            RunState::Idle | RunState::Paused | RunState::WaitingForAccount
         ) {
             let mut live = self.live.lock().await;
             let Some(entry) = live.get_mut(&run_id) else {
@@ -3547,16 +3702,12 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let leases = Arc::clone(&self.leases);
-        let queued = record.run.state == RunState::Queued;
         let task_ref = record.task_ref.clone();
         let controlled = self
             .scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let admission = Arc::new(scope.admit(&path)?);
                 job.checkpoint()?;
-                if queued {
-                    return apply_control(store.as_ref(), run_id, revision, action);
-                }
                 let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
                 let repository_path = path.to_str().ok_or_else(persistence)?;
                 let worktree_path = agent_worktree_path(repository_path, run_id)?;
@@ -3853,7 +4004,7 @@ fn apply_control(
         Control::Cancel
             if matches!(
                 current.run.state,
-                RunState::Queued | RunState::Idle | RunState::Paused | RunState::WaitingForAccount
+                RunState::Idle | RunState::Paused | RunState::WaitingForAccount
             ) =>
         {
             RunTransition::Cancelled
@@ -3885,29 +4036,37 @@ async fn transition_record_async(
     store.transition_agent_run(record.run.run_id, record.run.revision, next, step).await
 }
 
-async fn count_active(store: &SqlStore) -> Result<usize> {
+async fn active_run_counts(
+    store: &SqlStore,
+    repository_id: &str,
+    in_flight_admissions: &HashSet<AgentRunId>,
+) -> Result<(usize, usize)> {
     let mut cursor = None;
-    let mut count = 0usize;
+    let mut total = in_flight_admissions.len();
+    let mut repository = 0usize;
     loop {
         let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
-        let active = page
-            .rows
-            .iter()
-            .filter(|record| {
-                matches!(
-                    record.run.state,
-                    RunState::Preparing
-                        | RunState::Running
-                        | RunState::Pausing
-                        | RunState::Cancelling
-                        | RunState::RecoveryBlocked
-                ) && record.owner_instance_id.is_some()
-            })
-            .count();
-        count = count.checked_add(active).ok_or_else(persistence)?;
+        for record in page.rows {
+            if matches!(
+                record.run.state,
+                RunState::Preparing
+                    | RunState::Running
+                    | RunState::Pausing
+                    | RunState::Cancelling
+                    | RunState::RecoveryBlocked
+            ) && record.owner_instance_id.is_some()
+            {
+                if !in_flight_admissions.contains(&record.run.run_id) {
+                    total = total.checked_add(1).ok_or_else(persistence)?;
+                }
+                if record.run.repository_id == repository_id {
+                    repository = repository.checked_add(1).ok_or_else(persistence)?;
+                }
+            }
+        }
         match page.next_cursor {
             Some(next) => cursor = Some(next),
-            None => return Ok(count),
+            None => return Ok((total, repository)),
         }
     }
 }

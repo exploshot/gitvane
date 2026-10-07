@@ -1,6 +1,7 @@
 import type { AgentRun } from '@/types/generated/bindings'
 
 export const AGENT_RUN_PAGE_LIMIT = 100
+export const AGENT_RUN_ALREADY_ADMITTED_CODE = 'agent_run_already_admitted'
 export const AGENT_HISTORY_CHUNK_MAX_BYTES = 64 * 1024
 export const AGENT_HISTORY_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 export const AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS = 60_000
@@ -179,6 +180,7 @@ export const AGENT_RUN_COPY = {
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   switch (String(failure)) {
     case 'worktreeChanged': return AGENT_RUN_COPY.runSourceUnavailable
+    case 'sourceUnavailable': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sessionUnavailable': return AGENT_RUN_COPY.sessionUnavailable
     default: return null
   }
